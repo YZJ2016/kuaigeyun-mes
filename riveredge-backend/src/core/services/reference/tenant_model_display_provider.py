@@ -35,6 +35,7 @@ def make_tenant_model_display_provider(
     order_by: str | None = None,
     scope_resource: str | None = None,
     base_filter: Callable[[], Q] | None = None,
+    extra_fields: tuple[str, ...] = (),
 ):
     """生成 ReferenceDisplayProvider；scope_resource 非空时对列表/resolve 施加 DataScope。"""
     order = order_by or code_field
@@ -46,6 +47,12 @@ def make_tenant_model_display_provider(
     _order = order
     _scope_key = scope_key
     _base_filter = base_filter
+    _extra_fields = extra_fields
+
+    def _extra_of(r: Model) -> dict[str, Any]:
+        if not _extra_fields:
+            return {}
+        return {f: getattr(r, f, None) for f in _extra_fields}
 
     class _Provider:
         resource_key = _resource_key
@@ -92,6 +99,7 @@ def make_tenant_model_display_provider(
                         uuid=getattr(r, "uuid", None),
                         code=getattr(r, _code_field, None),
                         name=getattr(r, _name_field, None),
+                        **_extra_of(r),
                     )
                     for r in rows
                 ],
@@ -136,6 +144,7 @@ def make_tenant_model_display_provider(
                     uuid=getattr(r, "uuid", None),
                     code=getattr(r, _code_field, None),
                     name=getattr(r, _name_field, None),
+                    **_extra_of(r),
                 )
                 for r in rows
             ]

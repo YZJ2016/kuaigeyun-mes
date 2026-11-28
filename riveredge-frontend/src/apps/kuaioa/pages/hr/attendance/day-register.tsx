@@ -10,14 +10,16 @@ import {
   type ActionType,
   type ProColumns,
 } from '@ant-design/pro-components';
-import { App, Button, Form, Typography } from 'antd';
+import { App, Button, Descriptions, Drawer, Form, Popconfirm, Typography } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import {
+  DRAWER_CONFIG,
   FormModalTemplate,
   ListPageTemplate,
   MODAL_CONFIG,
 } from '../../../../../components/layout-templates';
 import { UniTable } from '../../../../../components/uni-table';
+import { UniBatchMenuButton } from '../../../../../components/uni-batch';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { formatDateBySiteSetting } from '../../../../../utils/format';
@@ -31,7 +33,10 @@ import { buildDocumentAuditColumns } from '../../../../kuaizhizao/pages/shared/d
 import { listEmployees } from '../../../services/employees';
 import {
   createAttendanceDayRegister,
+  deleteAttendanceDayRegister,
+  getAttendanceDayRegister,
   listAttendanceDayRegisters,
+  updateAttendanceDayRegister,
 } from '../../../services/attendance';
 import {
   loadOaProductionLineNameOptions,
@@ -51,8 +56,12 @@ const AttendanceDayRegisterPage: React.FC = () => {
   const mode: Mode = params.get('mode') === 'night' ? 'night' : 'rest';
   const perms = useResourcePermissions('kuaioa:attendance');
   const actionRef = useRef<ActionType>();
+  const tableRowsRef = useRef<Record<string, unknown>[]>([]);
   const [form] = Form.useForm();
   const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
+  const [detailRecord, setDetailRecord] = useState<Record<string, unknown> | null>(null);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [employeeOptions, setEmployeeOptions] = useState<Array<{ label: string; value: number }>>(
     [],
   );
@@ -106,12 +115,83 @@ const AttendanceDayRegisterPage: React.FC = () => {
       message.error(t('common.noPermission'));
       return;
     }
+    setEditing(null);
     form.resetFields();
     form.setFieldsValue({
       date_range: [dayjs(), dayjs()],
     });
     setModalOpen(true);
   }, [form, message, perms.canUpdate, t]);
+
+  const openEdit = useCallback(
+    (record: Record<string, unknown>) => {
+      if (!perms.canUpdate) {
+        message.error(t('common.noPermission'));
+        return;
+      }
+      setEditing(record);
+      form.resetFields();
+      const from = record.date_from ? dayjs(String(record.date_from)) : null;
+      const to = record.date_to ? dayjs(String(record.date_to)) : null;
+      form.setFieldsValue({
+        workshop_name: record.workshop_name ?? undefined,
+        production_line_name: record.production_line_name ?? undefined,
+        employment_types: Array.isArray(record.employment_types)
+          ? record.employment_types
+          : undefined,
+        date_range: from && to ? [from, to] : undefined,
+        employee_ids: Array.isArray(record.employee_ids)
+          ? (record.employee_ids as number[])
+          : undefined,
+      });
+      setModalOpen(true);
+    },
+    [form, message, perms.canUpdate, t],
+  );
+
+  const openDetail = useCallback(
+    async (record: Record<string, unknown>) => {
+      try {
+        const data = await getAttendanceDayRegister(Number(record.id));
+        setDetailRecord(data);
+      } catch (error) {
+        message.error(getApiErrorMessage(error));
+      }
+    },
+    [message],
+  );
+
+  const deleteRegister = useCallback(
+    async (id: number) => {
+      try {
+        await deleteAttendanceDayRegister(id);
+        message.success(t('common.success'));
+        actionRef.current?.reload();
+      } catch (error) {
+        message.error(getApiErrorMessage(error));
+      }
+    },
+    [message, t],
+  );
+
+  const handleBatchDelete = useCallback(
+    async (keys: React.Key[]) => {
+      const rows = tableRowsRef.current.filter((row) => keys.includes(Number(row.id)));
+      let count = 0;
+      for (const row of rows) {
+        try {
+          await deleteAttendanceDayRegister(Number(row.id));
+          count += 1;
+        } catch (error) {
+          message.error(getApiErrorMessage(error));
+        }
+      }
+      message.success(t('common.batchDeleteSuccess', { count }));
+      setSelectedRowKeys([]);
+      actionRef.current?.reload();
+    },
+    [message, t],
+  );
 
   const handleFinish = useCallback(
     async (values: Record<string, unknown>) => {
@@ -145,24 +225,29 @@ const AttendanceDayRegisterPage: React.FC = () => {
         .filter(Boolean);
 
       try {
-        await createAttendanceDayRegister({
-          register_type: mode,
+        const payload = {
           date_from: dateFrom,
           date_to: dateTo,
           workshop_name: workshopName,
           production_line_name: String(values.production_line_name || '').trim() || null,
           employment_types: employmentTypes.length > 0 ? employmentTypes : undefined,
           employee_ids: employeeIds.length > 0 ? employeeIds : undefined,
-        });
+        };
+        if (editing) {
+          await updateAttendanceDayRegister(Number(editing.id), payload);
+        } else {
+          await createAttendanceDayRegister({ ...payload, register_type: mode });
+        }
         message.success(t('common.success'));
         setModalOpen(false);
+        setEditing(null);
         actionRef.current?.reload();
       } catch (error) {
         message.error(getApiErrorMessage(error));
         throw error;
       }
     },
-    [message, mode, perms.canUpdate, t],
+    [editing, message, mode, perms.canUpdate, t],
   );
 
   const columns = useMemo<ProColumns<Record<string, unknown>>[]>(() => {
@@ -172,8 +257,10 @@ const AttendanceDayRegisterPage: React.FC = () => {
         dataIndex: 'register_code',
         key: 'register_code',
         width: 150,
-        copyable: true,
         uniTableKeepWidth: true,
+        render: (_, record) => (
+          <a onClick={() => void openDetail(record)}>{String(record.register_code ?? '')}</a>
+        ),
       },
       {
         title: t('app.kuaioa.attendance.workDateRange'),
@@ -239,9 +326,35 @@ const AttendanceDayRegisterPage: React.FC = () => {
         uniTableKeepWidth: true,
       },
       ...buildDocumentAuditColumns(t),
+      {
+        title: t('common.actions'),
+        valueType: 'option',
+        width: 110,
+        render: (_, record) => (
+          <>
+            {perms.canUpdate ? (
+              <a key="edit" onClick={() => openEdit(record)}>
+                {t('common.edit')}
+              </a>
+            ) : null}
+            {perms.canDelete ? (
+              <Popconfirm
+                key="delete"
+                title={t('common.confirmDelete')}
+                description={t('app.kuaioa.attendance.registerDeleteHint')}
+                onConfirm={() => void deleteRegister(Number(record.id))}
+              >
+                <a style={{ marginLeft: perms.canUpdate ? 8 : 0 }}>
+                  {t('common.delete')}
+                </a>
+              </Popconfirm>
+            ) : null}
+          </>
+        ),
+      },
     ];
     return alignProColumns(base, GLOBAL_DOC_LIST_FIELD_RANK);
-  }, [t]);
+  }, [t, perms.canUpdate, perms.canDelete, openDetail, openEdit, deleteRegister]);
 
   return (
     <ListPageTemplate>
@@ -269,6 +382,31 @@ const AttendanceDayRegisterPage: React.FC = () => {
               ]
             : []
         }
+        enableRowSelection={perms.canDelete}
+        selectedRowKeys={selectedRowKeys}
+        onRowSelectionChange={setSelectedRowKeys}
+        onTableDataChange={(rows) => {
+          tableRowsRef.current = rows;
+        }}
+        showDeleteButton={false}
+        toolBarActionsAfterDelete={
+          perms.canDelete
+            ? [
+                <UniBatchMenuButton
+                  key="day-register-batch"
+                  selectedRowKeys={selectedRowKeys}
+                  buttonText={t('components.uniBatch.batchActions')}
+                  menuItems={[
+                    {
+                      key: 'batch-delete',
+                      label: t('common.batchDelete'),
+                      onClick: (keys) => void handleBatchDelete(keys),
+                    },
+                  ]}
+                />,
+              ]
+            : []
+        }
         request={async (_params, _sort, _filter, searchFormValues) => {
           const res = await listAttendanceDayRegisters({
             register_type: mode,
@@ -281,11 +419,20 @@ const AttendanceDayRegisterPage: React.FC = () => {
 
       <FormModalTemplate
         open={modalOpen}
-        title={createButtonText}
+        title={
+          editing
+            ? mode === 'night'
+              ? t('app.kuaioa.attendance.nightRegisterEdit')
+              : t('app.kuaioa.attendance.restRegisterEdit')
+            : createButtonText
+        }
         width={MODAL_CONFIG.STANDARD_WIDTH}
         form={form}
         grid
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          setModalOpen(false);
+          setEditing(null);
+        }}
         onFinish={handleFinish}
         submitText={t('common.confirm')}
       >
@@ -337,6 +484,50 @@ const AttendanceDayRegisterPage: React.FC = () => {
           colProps={{ span: 12 }}
         />
       </FormModalTemplate>
+
+      <Drawer
+        open={detailRecord != null}
+        title={String(detailRecord?.register_code || '')}
+        size={DRAWER_CONFIG.STANDARD_WIDTH}
+        onClose={() => setDetailRecord(null)}
+      >
+        {detailRecord ? (
+          <Descriptions column={1} size="small" bordered>
+            <Descriptions.Item label={t('app.kuaioa.attendance.registerCode')}>
+              {String(detailRecord.register_code || '-')}
+            </Descriptions.Item>
+            <Descriptions.Item label={t('app.kuaioa.attendance.workDateRange')}>
+              {`${formatDateBySiteSetting(detailRecord.date_from as string, '') || '-'} ~ ${
+                formatDateBySiteSetting(detailRecord.date_to as string, '') || '-'
+              }`}
+            </Descriptions.Item>
+            <Descriptions.Item label={t('app.kuaioa.attendance.workshop')}>
+              {String(detailRecord.workshop_name || '-')}
+            </Descriptions.Item>
+            <Descriptions.Item label={t('app.kuaioa.attendance.productionLine')}>
+              {String(detailRecord.production_line_name || '-')}
+            </Descriptions.Item>
+            <Descriptions.Item label={t('app.kuaioa.employee.employmentTypeLabel')}>
+              {(() => {
+                const raw = detailRecord.employment_types;
+                const values = Array.isArray(raw)
+                  ? raw.map((v) => String(v ?? '').trim()).filter(Boolean)
+                  : [];
+                if (values.length === 0) {
+                  return t('app.kuaioa.attendance.employmentTypesAll');
+                }
+                return values.map((code) => resolveOaEmploymentTypeLabel(code, t)).join('、');
+              })()}
+            </Descriptions.Item>
+            <Descriptions.Item label={t('app.kuaioa.attendance.employeeSummary')}>
+              {String(detailRecord.employee_summary || '-')}
+            </Descriptions.Item>
+            <Descriptions.Item label={t('app.kuaioa.attendance.markedCellCount')}>
+              {String(detailRecord.marked_cell_count ?? '-')}
+            </Descriptions.Item>
+          </Descriptions>
+        ) : null}
+      </Drawer>
     </ListPageTemplate>
   );
 };

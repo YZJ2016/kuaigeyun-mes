@@ -28,11 +28,17 @@ class PostSubsidyService:
         *,
         keyword: Optional[str] = None,
         year_month: Optional[str] = None,
+        year_month_from: Optional[str] = None,
+        year_month_to: Optional[str] = None,
         workshop_name: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         q = KuaioaPostSubsidy.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if year_month:
             q = q.filter(year_month=year_month.strip())
+        if year_month_from:
+            q = q.filter(year_month__gte=year_month_from.strip())
+        if year_month_to:
+            q = q.filter(year_month__lte=year_month_to.strip())
         if workshop_name:
             q = q.filter(workshop_name=workshop_name.strip())
         if keyword:

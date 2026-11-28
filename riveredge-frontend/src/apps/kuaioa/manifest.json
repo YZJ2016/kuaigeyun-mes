@@ -127,21 +127,21 @@
                 "sort_order": 7
               },
               {
-                "title": "app.kuaioa.menu.attendance",
-                "path": "/apps/kuaioa/hr/attendance",
-                "permission": "kuaioa:attendance:read",
-                "sort_order": 8
-              },
-              {
                 "title": "app.kuaioa.menu.attendance-rest",
                 "path": "/apps/kuaioa/hr/attendance/day-register?mode=rest",
                 "permission": "kuaioa:attendance:update",
-                "sort_order": 9
+                "sort_order": 8
               },
               {
                 "title": "app.kuaioa.menu.attendance-night",
                 "path": "/apps/kuaioa/hr/attendance/day-register?mode=night",
                 "permission": "kuaioa:attendance:update",
+                "sort_order": 9
+              },
+              {
+                "title": "app.kuaioa.menu.attendance",
+                "path": "/apps/kuaioa/hr/attendance",
+                "permission": "kuaioa:attendance:read",
                 "sort_order": 10
               }
             ]
@@ -192,31 +192,37 @@
                 "path": "/apps/kuaioa/hr/welfare-batches",
                 "permission": "kuaioa:welfare:read",
                 "sort_order": 6
-              },
+              }
+            ]
+          },
+          {
+            "title": "app.kuaioa.menu.group.payroll-reports",
+            "sort_order": 2,
+            "children": [
               {
                 "title": "app.kuaioa.menu.living-payout",
                 "path": "/apps/kuaioa/hr/living-payout",
-                "permission": "kuaioa:living-advance:read",
-                "sort_order": 7
+                "permission": "kuaioa:living-payout:read",
+                "sort_order": 0
               },
               {
                 "title": "app.kuaioa.menu.personal-payroll",
                 "path": "/apps/kuaioa/hr/personal-payroll",
                 "permission": "kuaioa:payroll:read",
-                "sort_order": 8
+                "sort_order": 1
               },
               {
                 "title": "app.kuaioa.menu.annual-payroll-stats",
                 "path": "/apps/kuaioa/hr/annual-payroll-stats",
                 "permission": "kuaioa:payroll:read",
-                "sort_order": 9
+                "sort_order": 2
               }
             ]
           },
           {
             "title": "app.kuaioa.menu.group.training",
             "icon": "bookOpen",
-            "sort_order": 2,
+            "sort_order": 3,
             "children": [
               {
                 "title": "app.kuaioa.menu.dept-training-applications",
@@ -247,7 +253,7 @@
           {
             "title": "app.kuaioa.menu.group.shopfloor-pay",
             "icon": "activity",
-            "sort_order": 3,
+            "sort_order": 4,
             "children": [
               {
                 "title": "app.kuaioa.menu.skills",
@@ -303,7 +309,7 @@
           {
             "title": "app.kuaioa.menu.group.compliance",
             "icon": "shield",
-            "sort_order": 4,
+            "sort_order": 5,
             "children": [
               {
                 "title": "app.kuaioa.menu.licenses",
@@ -345,9 +351,15 @@
             "sort_order": 1
           },
           {
+            "title": "app.kuaioa.menu.expense",
+            "path": "/apps/kuaioa/admin/expense",
+            "permission": "kuaioa:expense:read",
+            "sort_order": 2
+          },
+          {
             "title": "app.kuaioa.menu.group.assets",
             "icon": "package",
-            "sort_order": 2,
+            "sort_order": 3,
             "children": [
               {
                 "title": "app.kuaioa.menu.asset-purchases",
@@ -473,6 +485,8 @@
     "kuaioa:living-advance:delete",
     "kuaioa:living-advance:export",
     "kuaioa:living-advance:import",
+    "kuaioa:living-payout:read",
+    "kuaioa:living-payout:export",
     "kuaioa:reward:read",
     "kuaioa:reward:create",
     "kuaioa:reward:update",
@@ -535,7 +549,15 @@
     "kuaioa:seal:submit",
     "kuaioa:seal:approve",
     "kuaioa:seal:reject",
-    "kuaioa:seal:revoke"
+    "kuaioa:seal:revoke",
+    "kuaioa:expense:read",
+    "kuaioa:expense:create",
+    "kuaioa:expense:update",
+    "kuaioa:expense:delete",
+    "kuaioa:expense:submit",
+    "kuaioa:expense:approve",
+    "kuaioa:expense:reject",
+    "kuaioa:expense:revoke"
   ],
   "dependencies": {
     "riveredge-backend": ">=1.0.0",
@@ -555,6 +577,76 @@
       "entity_type": "kuaioa_form_request",
       "resource": "kuaioa:form-request",
       "name": "轻办公自定义申请审核",
+      "template": "simple",
+      "config_category": "office",
+      "config_section": "office_admin"
+    },
+    {
+      "node_key": "kuaioa_form_request_five_m_change",
+      "entity_type": "kuaioa_form_request",
+      "business_type": "five_m_change",
+      "resource": "kuaioa:form-request",
+      "name": "5M 变更报告申请审核",
+      "template": "simple",
+      "config_category": "office",
+      "config_section": "office_admin"
+    },
+    {
+      "node_key": "kuaioa_form_request_material_request",
+      "entity_type": "kuaioa_form_request",
+      "business_type": "material_request",
+      "resource": "kuaioa:form-request",
+      "name": "物料申请审核",
+      "template": "simple",
+      "config_category": "office",
+      "config_section": "office_admin"
+    },
+    {
+      "node_key": "kuaioa_form_request_sample_inspection",
+      "entity_type": "kuaioa_form_request",
+      "business_type": "sample_inspection",
+      "resource": "kuaioa:form-request",
+      "name": "样品检验申请审核",
+      "template": "simple",
+      "config_category": "office",
+      "config_section": "office_admin"
+    },
+    {
+      "node_key": "kuaioa_form_request_tech_work_contact",
+      "entity_type": "kuaioa_form_request",
+      "business_type": "tech_work_contact",
+      "resource": "kuaioa:form-request",
+      "name": "技术工作联系申请审核",
+      "template": "simple",
+      "config_category": "office",
+      "config_section": "office_admin"
+    },
+    {
+      "node_key": "kuaioa_form_request_confirmation",
+      "entity_type": "kuaioa_form_request",
+      "business_type": "confirmation",
+      "resource": "kuaioa:form-request",
+      "name": "确认书申请审核",
+      "template": "simple",
+      "config_category": "office",
+      "config_section": "office_admin"
+    },
+    {
+      "node_key": "kuaioa_form_request_review_sheet",
+      "entity_type": "kuaioa_form_request",
+      "business_type": "review_sheet",
+      "resource": "kuaioa:form-request",
+      "name": "评审单申请审核",
+      "template": "simple",
+      "config_category": "office",
+      "config_section": "office_admin"
+    },
+    {
+      "node_key": "kuaioa_form_request_material_issue",
+      "entity_type": "kuaioa_form_request",
+      "business_type": "material_issue",
+      "resource": "kuaioa:form-request",
+      "name": "领料单申请审核",
       "template": "simple",
       "config_category": "office",
       "config_section": "office_admin"
@@ -582,6 +674,15 @@
       "entity_type": "kuaioa_seal",
       "resource": "kuaioa:seal",
       "name": "用章申请审核",
+      "template": "simple",
+      "config_category": "office",
+      "config_section": "office_admin"
+    },
+    {
+      "node_key": "kuaioa_expense",
+      "entity_type": "kuaioa_expense",
+      "resource": "kuaioa:expense",
+      "name": "费用报销单审核",
       "template": "simple",
       "config_category": "office",
       "config_section": "office_admin"
@@ -640,5 +741,18 @@
       "config_category": "office",
       "config_section": "office_training"
     }
-  ]
+  ],
+  "reference_resources": {
+    "employee": {
+      "permission_prefix": "kuaioa:employee",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaioa:employee"
+    }
+  }
 }

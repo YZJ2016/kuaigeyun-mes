@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { App, Alert, Button, InputNumber, Modal, Select, Space, Table, Typography, Upload } from 'antd';
+import { App, Alert, Button, Input, InputNumber, Modal, Select, Space, Table, Typography, Upload } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ListPageTemplate } from '../../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
@@ -29,6 +29,8 @@ const PayrollSettlementDetailPage: React.FC = () => {
   const [sheet, setSheet] = useState<Record<string, unknown> | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importTarget, setImportTarget] = useState<'basic_wage' | 'piece_wage'>('basic_wage');
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpKeyword, setHelpKeyword] = useState('');
 
   const load = useCallback(async () => {
     if (!Number.isFinite(settlementId) || settlementId <= 0) return;
@@ -151,6 +153,58 @@ const PayrollSettlementDetailPage: React.FC = () => {
     },
   ];
 
+  /** 帮助弹窗：列来源说明清单（可搜索） */
+  const helpEntries = useMemo(() => {
+    const fieldToSourceKey: Array<[string, string]> = [
+      ['basic_wage', 'basicWage'],
+      ['time_wage', 'timeWage'],
+      ['piece_wage', 'pieceWage'],
+      ['night_subsidy', 'nightSubsidy'],
+      ['heat_subsidy', 'heatSubsidy'],
+      ['post_allowance', 'postAllowance'],
+      ['earning_subtotal', 'earningSubtotal'],
+      ['living_deduct', 'livingDeduct'],
+      ['rent_utility_deduct', 'rentUtilityDeduct'],
+      ['insurance_deduct', 'insuranceDeduct'],
+      ['leave_deduct', 'leaveDeduct'],
+      ['tax_deduct', 'taxDeduct'],
+      ['compensation', 'compensation'],
+      ['deduct_subtotal', 'deductSubtotal'],
+      ['card_pay', 'cardPay'],
+      ['balance', 'balance'],
+    ];
+    const fieldTitleKey: Record<string, string> = {
+      basic_wage: 'app.kuaioa.payroll.basicWage',
+      time_wage: 'app.kuaioa.payroll.timeWage',
+      piece_wage: 'app.kuaioa.payroll.pieceWage',
+      night_subsidy: 'app.kuaioa.payroll.nightSubsidy',
+      heat_subsidy: 'app.kuaioa.payroll.heatSubsidy',
+      post_allowance: 'app.kuaioa.payroll.postAllowance',
+      earning_subtotal: 'app.kuaioa.payroll.earningSubtotal',
+      living_deduct: 'app.kuaioa.payroll.livingDeduct',
+      rent_utility_deduct: 'app.kuaioa.payroll.rentUtilityDeduct',
+      insurance_deduct: 'app.kuaioa.payroll.insuranceDeduct',
+      leave_deduct: 'app.kuaioa.payroll.leaveDeduct',
+      tax_deduct: 'app.kuaioa.payroll.taxDeduct',
+      compensation: 'app.kuaioa.payroll.compensation',
+      deduct_subtotal: 'app.kuaioa.payroll.deductSubtotal',
+      card_pay: 'app.kuaioa.payroll.cardPay',
+      balance: 'app.kuaioa.payroll.balance',
+    };
+    const kw = helpKeyword.trim().toLowerCase();
+    return fieldToSourceKey
+      .map(([field, sourceKey]) => ({
+        label: t(fieldTitleKey[field]),
+        text: t(`app.kuaioa.payroll.columnSource.${sourceKey}`),
+      }))
+      .filter(
+        (e) =>
+          !kw ||
+          e.label.toLowerCase().includes(kw) ||
+          e.text.toLowerCase().includes(kw),
+      );
+  }, [helpKeyword, t]);
+
   const handleImportFile = async (file: File) => {
     const XLSX = await import('xlsx');
     const buffer = await file.arrayBuffer();
@@ -237,12 +291,10 @@ const PayrollSettlementDetailPage: React.FC = () => {
             </Button>
           ) : null}
           <Button onClick={() => window.print()}>{t('app.kuaioa.payroll.print')}</Button>
+          <Button onClick={() => setHelpOpen(true)}>{t('app.kuaioa.payroll.help')}</Button>
         </Space>
       }
     >
-      <Typography.Paragraph type="secondary">
-        {t('app.kuaioa.payroll.detailHint')}
-      </Typography.Paragraph>
       {showEmptyLinesTip ? (
         <Alert
           type="warning"
@@ -345,6 +397,50 @@ const PayrollSettlementDetailPage: React.FC = () => {
           <Upload beforeUpload={(file) => void handleImportFile(file)} maxCount={1} accept=".xlsx,.xls">
             <Button>{t('app.kuaioa.payroll.importSelect')}</Button>
           </Upload>
+        </Space>
+      </Modal>
+      <Modal
+        open={helpOpen}
+        title={t('app.kuaioa.payroll.help')}
+        onCancel={() => setHelpOpen(false)}
+        footer={null}
+        destroyOnHidden
+      >
+        <Space orientation="vertical" style={{ width: '100%' }}>
+          <Typography.Paragraph type="secondary">
+            {t('app.kuaioa.payroll.detailHint')}
+          </Typography.Paragraph>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+            {t('app.kuaioa.payroll.columnSource.earningGroup')}
+          </Typography.Paragraph>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+            {t('app.kuaioa.payroll.columnSource.deductGroup')}
+          </Typography.Paragraph>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+            {t('app.kuaioa.payroll.columnSource.balanceGroup')}
+          </Typography.Paragraph>
+          <Input
+            allowClear
+            placeholder={t('common.search')}
+            value={helpKeyword}
+            onChange={(e) => setHelpKeyword(e.target.value)}
+          />
+          <div style={{ maxHeight: '50vh', overflowY: 'auto' }}>
+            {helpEntries.length === 0 ? (
+              <Typography.Text type="secondary">
+                {t('app.kuaioa.payroll.helpNoIssue')}
+              </Typography.Text>
+            ) : (
+              helpEntries.map((entry) => (
+                <div key={entry.label} style={{ marginBottom: 8 }}>
+                  <Typography.Text strong>{entry.label}</Typography.Text>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                    {entry.text}
+                  </Typography.Paragraph>
+                </div>
+              ))
+            )}
+          </div>
         </Space>
       </Modal>
     </ListPageTemplate>

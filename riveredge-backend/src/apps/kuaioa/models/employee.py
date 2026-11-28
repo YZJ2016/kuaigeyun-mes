@@ -25,7 +25,15 @@ class KuaioaEmployeeProfile(BaseModel):
     )
     hire_date = fields.DateField(null=True, description="入职日期")
     hire_introducer = fields.CharField(max_length=100, null=True, description="入职介绍人")
+    hire_recipient_user_id = fields.IntField(null=True, description="入职通知接收人用户ID")
+    hire_recipient_user_name = fields.CharField(
+        max_length=100, null=True, description="入职通知接收人姓名"
+    )
     leave_date = fields.DateField(null=True, description="离职日期")
+    leave_recipient_user_id = fields.IntField(null=True, description="离职通知接收人用户ID")
+    leave_recipient_user_name = fields.CharField(
+        max_length=100, null=True, description="离职通知接收人姓名"
+    )
     bank_account = fields.CharField(max_length=50, null=True, description="工资卡号")
     bank_name = fields.CharField(max_length=100, null=True, description="银行名称")
     bank_branch = fields.CharField(max_length=200, null=True, description="开户行")

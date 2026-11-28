@@ -5,33 +5,69 @@ import type { ColumnsType } from 'antd/es/table';
 import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
 import { ListPageTemplate } from '../../../../../components/layout-templates';
+import { UniImport } from '../../../../../components/uni-import';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { loadOaWorkshopNameOptions } from '../../../utils/oaWorkshopOptions';
-import { listAnnualPayrollStats } from '../../../services/payroll';
+import { listEmployees } from '../../../services/employees';
+import {
+  deleteAnnualPayrollStats,
+  importAnnualPayrollStats,
+  listAnnualPayrollStats,
+} from '../../../services/payroll';
 
 type Row = Record<string, unknown>;
 
+const IMPORT_CHUNK = 40;
+
 const AnnualPayrollStatsPage: React.FC = () => {
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const perms = useResourcePermissions('kuaioa:payroll');
   const [year, setYear] = useState<Dayjs>(() => dayjs());
   const [workshop, setWorkshop] = useState<string | undefined>();
   const [workshopOptions, setWorkshopOptions] = useState<Array<{ label: string; value: string }>>(
     [],
   );
+  const [employeeId, setEmployeeId] = useState<number | undefined>();
+  const [employeeOptions, setEmployeeOptions] = useState<Array<{ label: string; value: number }>>(
+    [],
+  );
   const [keywordInput, setKeywordInput] = useState('');
   const [appliedKeyword, setAppliedKeyword] = useState('');
   const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
 
   useEffect(() => {
     void (async () => {
       setWorkshopOptions(await loadOaWorkshopNameOptions());
     })();
   }, []);
+
+  // 人员下拉随车间联动
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await listEmployees({
+          status: 'active',
+          workshop_name: workshop || undefined,
+          limit: 500,
+        });
+        setEmployeeOptions(
+          res.items.map((e) => ({
+            label: `${e.employee_code || ''} ${e.full_name}`.trim(),
+            value: Number(e.id),
+          })),
+        );
+      } catch {
+        setEmployeeOptions([]);
+      }
+    })();
+    setEmployeeId(undefined);
+  }, [workshop]);
 
   const load = useCallback(async () => {
     if (!year?.isValid()) {
@@ -48,15 +84,17 @@ const AnnualPayrollStatsPage: React.FC = () => {
       const res = await listAnnualPayrollStats({
         year: y,
         workshop_name: workshop || undefined,
+        employee_id: employeeId,
         keyword: appliedKeyword.trim() || undefined,
       });
       setRows(res.items);
+      setSelectedRowKeys([]);
     } catch (error) {
       message.error(getApiErrorMessage(error));
     } finally {
       setLoading(false);
     }
-  }, [appliedKeyword, message, t, workshop, year]);
+  }, [appliedKeyword, employeeId, message, t, workshop, year]);
 
   const runSearch = () => {
     const next = keywordInput.trim();
@@ -67,39 +105,32 @@ const AnnualPayrollStatsPage: React.FC = () => {
     setAppliedKeyword(next);
   };
 
+  useEffect(() => {
+    void load();
+  }, [load]);
+
   const money = (v: unknown) => Number(v || 0).toFixed(2);
 
   const columns: ColumnsType<Row> = useMemo(() => {
-    const monthCols: ColumnsType<Row> = [];
-    for (let m = 1; m <= 12; m += 1) {
-      const key = `wage_m${String(m).padStart(2, '0')}`;
-      monthCols.push({
-        title: t('app.kuaioa.annualStats.monthWage', { month: m }),
-        dataIndex: key,
-        width: 96,
-        render: money,
-      });
-    }
-    const livingCols: ColumnsType<Row> = [];
-    for (let m = 1; m <= 12; m += 1) {
-      const key = `living_m${String(m).padStart(2, '0')}`;
-      livingCols.push({
-        title: t('app.kuaioa.annualStats.monthLiving', { month: m }),
-        dataIndex: key,
-        width: 96,
-        render: money,
-      });
-    }
-    const insuranceCols: ColumnsType<Row> = [];
-    for (let m = 1; m <= 12; m += 1) {
-      const key = `insurance_m${String(m).padStart(2, '0')}`;
-      insuranceCols.push({
-        title: t('app.kuaioa.annualStats.monthInsurance', { month: m }),
-        dataIndex: key,
-        width: 96,
-        render: money,
-      });
-    }
+    const buildMonthCols = (prefix: 'wage' | 'living' | 'insurance'): ColumnsType<Row> => {
+      const titleKey =
+        prefix === 'wage'
+          ? 'app.kuaioa.annualStats.monthWage'
+          : prefix === 'living'
+            ? 'app.kuaioa.annualStats.monthLiving'
+            : 'app.kuaioa.annualStats.monthInsurance';
+      const cols: ColumnsType<Row> = [];
+      for (let m = 1; m <= 12; m += 1) {
+        const key = `${prefix}_m${String(m).padStart(2, '0')}`;
+        cols.push({
+          title: t(titleKey, { month: m }),
+          dataIndex: key,
+          width: 96,
+          render: money,
+        });
+      }
+      return cols;
+    };
     return [
       {
         title: t('app.kuaioa.annualStats.seq'),
@@ -120,7 +151,7 @@ const AnnualPayrollStatsPage: React.FC = () => {
         width: 120,
         fixed: 'left',
       },
-      ...monthCols,
+      ...buildMonthCols('wage'),
       {
         title: t('app.kuaioa.annualStats.annualWage'),
         dataIndex: 'annual_wage',
@@ -133,7 +164,7 @@ const AnnualPayrollStatsPage: React.FC = () => {
         width: 90,
         render: money,
       },
-      ...livingCols,
+      ...buildMonthCols('living'),
       {
         title: t('app.kuaioa.annualStats.rentUtility'),
         dataIndex: 'rent_utility',
@@ -146,7 +177,7 @@ const AnnualPayrollStatsPage: React.FC = () => {
         width: 120,
         render: money,
       },
-      ...insuranceCols,
+      ...buildMonthCols('insurance'),
       {
         title: t('app.kuaioa.annualStats.insuranceTotal'),
         dataIndex: 'insurance_total',
@@ -161,6 +192,113 @@ const AnnualPayrollStatsPage: React.FC = () => {
       },
     ];
   }, [t]);
+
+  const importHeaders = useMemo(() => {
+    const headers = [
+      t('app.kuaioa.annualStats.employeeName'),
+      t('app.kuaioa.employee.code'),
+      t('app.kuaioa.annualStats.unit'),
+    ];
+    for (let m = 1; m <= 12; m += 1) {
+      headers.push(t('app.kuaioa.annualStats.monthWage', { month: m }));
+    }
+    for (let m = 1; m <= 12; m += 1) {
+      headers.push(t('app.kuaioa.annualStats.monthLiving', { month: m }));
+    }
+    for (let m = 1; m <= 12; m += 1) {
+      headers.push(t('app.kuaioa.annualStats.monthInsurance', { month: m }));
+    }
+    headers.push(t('app.kuaioa.annualStats.importTaxDeduct'));
+    headers.push(t('app.kuaioa.annualStats.importRentMisc'));
+    return headers;
+  }, [t]);
+
+  const handleImportConfirm = useCallback(
+    async (data: unknown[][]): Promise<boolean> => {
+      const y = year.year();
+      const parsed: Record<string, unknown>[] = [];
+      for (const raw of data || []) {
+        const cells = (raw || []).map((c) => String(c ?? '').trim());
+        if (cells.every((c) => !c)) continue;
+        const row: Record<string, unknown> = {
+          employee_name: cells[0] || undefined,
+          employee_code: cells[1] || undefined,
+          workshop_name: cells[2] || undefined,
+        };
+        const prefixes = ['wage', 'living', 'insurance'] as const;
+        prefixes.forEach((prefix, pi) => {
+          for (let m = 1; m <= 12; m += 1) {
+            const v = cells[3 + pi * 12 + (m - 1)];
+            if (v) row[`${prefix}_m${String(m).padStart(2, '0')}`] = v;
+          }
+        });
+        if (cells[39]) row.tax_deduct = cells[39];
+        if (cells[40]) row.rent_utility_deduct = cells[40];
+        parsed.push(row);
+      }
+      if (parsed.length === 0) {
+        message.error(t('app.kuaioa.annualStats.importNoMonth'));
+        return false;
+      }
+      try {
+        // 分块导入，避免宽表一次请求超时
+        let totalLines = 0;
+        let totalSettlements = 0;
+        for (let i = 0; i < parsed.length; i += IMPORT_CHUNK) {
+          const chunk = parsed.slice(i, i + IMPORT_CHUNK);
+          const res = (await importAnnualPayrollStats({
+            year: y,
+            workshop_name: workshop || undefined,
+            rows: chunk,
+          })) as Record<string, unknown>;
+          totalLines += Number(res?.lines_created ?? res?.linesCreated ?? 0) || 0;
+          totalSettlements += Number(res?.settlements_created ?? res?.settlementsCreated ?? 0) || 0;
+        }
+        message.success(
+          t('app.kuaioa.annualStats.importSuccess', {
+            lines: totalLines,
+            settlements: totalSettlements,
+          }),
+        );
+        await load();
+        return true;
+      } catch (error) {
+        message.error(getApiErrorMessage(error));
+        return false;
+      }
+    },
+    [load, message, t, workshop, year],
+  );
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedRowKeys.length === 0) return;
+    const y = year.year();
+    modal.confirm({
+      title: t('app.kuaioa.annualStats.deleteConfirm'),
+      content: t('app.kuaioa.annualStats.deleteConfirmContent', {
+        year: y,
+        count: selectedRowKeys.length,
+      }),
+      onOk: async () => {
+        try {
+          const res = (await deleteAnnualPayrollStats({
+            year: y,
+            employee_ids: selectedRowKeys.map(Number),
+          })) as Record<string, unknown>;
+          message.success(
+            t('app.kuaioa.annualStats.deleteSuccess', {
+              employees: Number(res?.employees_affected ?? res?.employeesAffected ?? selectedRowKeys.length),
+              lines: Number(res?.lines_deleted ?? res?.linesDeleted ?? 0),
+            }),
+          );
+          setSelectedRowKeys([]);
+          await load();
+        } catch (error) {
+          message.error(getApiErrorMessage(error));
+        }
+      },
+    });
+  }, [load, message, modal, selectedRowKeys, t, year]);
 
   return (
     <ListPageTemplate
@@ -186,6 +324,16 @@ const AnnualPayrollStatsPage: React.FC = () => {
             onChange={setWorkshop}
             style={{ width: 160 }}
           />
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder={t('app.kuaioa.annualStats.employeePlaceholder')}
+            options={employeeOptions}
+            value={employeeId}
+            onChange={(v) => setEmployeeId(v == null ? undefined : Number(v))}
+            style={{ width: 200 }}
+          />
           <Input
             allowClear
             placeholder={t('app.kuaioa.annualStats.namePlaceholder')}
@@ -201,6 +349,14 @@ const AnnualPayrollStatsPage: React.FC = () => {
           <Button type="primary" loading={loading} onClick={() => runSearch()}>
             {t('common.search')}
           </Button>
+          {perms.canUpdate ? (
+            <Button onClick={() => setImportOpen(true)}>{t('common.import')}</Button>
+          ) : null}
+          {perms.canDelete && selectedRowKeys.length > 0 ? (
+            <Button danger onClick={handleDeleteSelected}>
+              {t('common.batchDelete')}({selectedRowKeys.length})
+            </Button>
+          ) : null}
           {perms.canExport && rows.length > 0 ? (
             <Button
               onClick={() => {
@@ -237,12 +393,24 @@ const AnnualPayrollStatsPage: React.FC = () => {
         dataSource={rows}
         pagination={false}
         bordered
-        scroll={{ x: 2800 }}
+        rowSelection={
+          perms.canDelete
+            ? { selectedRowKeys, onChange: setSelectedRowKeys }
+            : undefined
+        }
+        scroll={{ x: 2800, y: 'calc(100vh - 320px)' }}
         locale={{
           emptyText: appliedKeyword
             ? t('app.kuaioa.annualStats.emptyName')
             : t('app.kuaioa.annualStats.emptyYear'),
         }}
+      />
+      <UniImport
+        open={importOpen}
+        onCancel={() => setImportOpen(false)}
+        onConfirm={handleImportConfirm}
+        headers={importHeaders}
+        templateFileName={t('app.kuaioa.annualStats.importTemplateName')}
       />
     </ListPageTemplate>
   );

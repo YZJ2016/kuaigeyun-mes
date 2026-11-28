@@ -44,6 +44,59 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'kuaioa-attendance-fill-register-enhancements-r01',
+    date: '2026-11-28',
+    type: 'feature',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaioa-attendance-fill-register-enhancements-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaioa-attendance-fill-register-enhancements-r01.description',
+  },
+  {
+    id: 'kuaioa-annual-payroll-stats-import-delete-r01',
+    date: '2026-11-28',
+    type: 'feature',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaioa-annual-payroll-stats-import-delete-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaioa-annual-payroll-stats-import-delete-r01.description',
+  },
+  {
+    id: 'kuaioa-employee-quick-filters-movement-recipient-r01',
+    date: '2026-11-28',
+    type: 'improvement',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaioa-employee-quick-filters-movement-recipient-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaioa-employee-quick-filters-movement-recipient-r01.description',
+  },
+  {
+    id: 'kuaioa-month-range-filter-and-echo-r01',
+    date: '2026-11-28',
+    type: 'improvement',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaioa-month-range-filter-and-echo-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaioa-month-range-filter-and-echo-r01.description',
+  },
+  {
+    id: 'kuaireport-distribution-widgets-extensions-r01',
+    date: '2026-11-28',
+    type: 'feature',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaireport-distribution-widgets-extensions-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaireport-distribution-widgets-extensions-r01.description',
+  },
+  {
+    id: 'iot-line-clear-full-link-r01',
+    date: '2026-11-28',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.iot-line-clear-full-link-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.iot-line-clear-full-link-r01.description',
+  },
+  {
     id: 'finance-doc-submit-approver-selection-r01',
     date: '2026-11-28',
     type: 'feature',

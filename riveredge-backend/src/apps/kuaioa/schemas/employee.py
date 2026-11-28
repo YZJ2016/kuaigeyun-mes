@@ -18,6 +18,9 @@ class EmployeeProfileCreate(BaseModel):
     hire_date: Optional[str] = None
     hire_introducer: Optional[str] = Field(None, max_length=100)
     leave_date: Optional[str] = None
+    recipient_user_id: Optional[int] = Field(
+        None, description="入/离职登记通知接收人（系统用户ID，非档案字段）"
+    )
     bank_account: Optional[str] = Field(None, max_length=50)
     bank_name: Optional[str] = Field(None, max_length=100)
     bank_branch: Optional[str] = Field(None, max_length=200)
@@ -80,6 +83,9 @@ class EmployeeProfileUpdate(BaseModel):
     hire_date: Optional[str] = None
     hire_introducer: Optional[str] = Field(None, max_length=100)
     leave_date: Optional[str] = None
+    recipient_user_id: Optional[int] = Field(
+        None, description="入/离职登记通知接收人（系统用户ID，非档案字段）"
+    )
     bank_account: Optional[str] = Field(None, max_length=50)
     bank_name: Optional[str] = Field(None, max_length=100)
     bank_branch: Optional[str] = Field(None, max_length=200)

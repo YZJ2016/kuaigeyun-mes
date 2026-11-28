@@ -354,6 +354,7 @@ class AnnualPayrollStatsService:
         *,
         workshop_name: Optional[str] = None,
         keyword: Optional[str] = None,
+        employee_id: Optional[int] = None,
     ) -> list[dict[str, Any]]:
         y = _parse_year(int(year))
         prefix = f"{y}-"
@@ -433,6 +434,17 @@ class AnnualPayrollStatsService:
                     b["workshop_name"] = emp.workshop_name
                 b["employee_name"] = emp.full_name
                 b["employee_code"] = emp.employee_code
+
+        if employee_id:
+            # 车间联动选人：即使该员工当年无结算也返回空桶行
+            target = int(employee_id)
+            if target not in buckets:
+                emp = await KuaioaEmployeeProfile.get_or_none(
+                    id=target, tenant_id=tenant_id, deleted_at__isnull=True
+                )
+                if emp:
+                    buckets[target] = _empty_annual_bucket(emp, y)
+            buckets = {k: v for k, v in buckets.items() if k == target}
 
         term = (keyword or "").strip()
         if term:

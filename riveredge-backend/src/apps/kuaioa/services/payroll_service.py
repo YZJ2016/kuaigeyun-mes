@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any, Optional
 
 from tortoise.expressions import Q
+from tortoise.transactions import in_transaction
 
 from apps.kuaioa.models.attendance import KuaioaAttendanceDay, KuaioaAttendanceSheet
 from apps.kuaioa.models.employee import KuaioaEmployeeProfile
@@ -26,7 +27,10 @@ from apps.kuaioa.schemas.payroll import (
     RewardRecordCreate,
     RewardRecordUpdate,
 )
-from apps.kuaioa.schemas.payroll_import import PayrollLineImportRequest
+from apps.kuaioa.schemas.payroll_import import (
+    PayrollAnnualImportRequest,
+    PayrollLineImportRequest,
+)
 from apps.kuaioa.services.employment_types import normalize_employment_types
 from apps.kuaioa.services.kuaioa_list_core import (
     apply_create_audit_by_user_id,
@@ -162,11 +166,17 @@ class LivingAdvanceService:
         *,
         keyword: Optional[str] = None,
         year_month: Optional[str] = None,
+        year_month_from: Optional[str] = None,
+        year_month_to: Optional[str] = None,
         status: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         q = KuaioaLivingAdvance.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if year_month:
             q = q.filter(year_month=year_month.strip())
+        if year_month_from:
+            q = q.filter(year_month__gte=year_month_from.strip())
+        if year_month_to:
+            q = q.filter(year_month__lte=year_month_to.strip())
         if status:
             q = q.filter(status=status)
         if keyword:
@@ -275,11 +285,17 @@ class RewardRecordService:
         *,
         keyword: Optional[str] = None,
         year_month: Optional[str] = None,
+        year_month_from: Optional[str] = None,
+        year_month_to: Optional[str] = None,
         status: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         q = KuaioaRewardRecord.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if year_month:
             q = q.filter(year_month=year_month.strip())
+        if year_month_from:
+            q = q.filter(year_month__gte=year_month_from.strip())
+        if year_month_to:
+            q = q.filter(year_month__lte=year_month_to.strip())
         if status:
             q = q.filter(status=status)
         if keyword:
@@ -365,12 +381,18 @@ class PayrollSettlementService:
         *,
         keyword: Optional[str] = None,
         year_month: Optional[str] = None,
+        year_month_from: Optional[str] = None,
+        year_month_to: Optional[str] = None,
         workshop_name: Optional[str] = None,
         status: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         q = KuaioaPayrollSettlement.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if year_month:
             q = q.filter(year_month=year_month.strip())
+        if year_month_from:
+            q = q.filter(year_month__gte=year_month_from.strip())
+        if year_month_to:
+            q = q.filter(year_month__lte=year_month_to.strip())
         if workshop_name:
             q = q.filter(workshop_name=workshop_name.strip())
         if status:
@@ -831,6 +853,197 @@ class PayrollSettlementService:
         await touch_updated(sheet, user_id)
         await sheet.save()
         return await self.get_settlement(tenant_id, settlement_id)
+
+    async def import_annual_wage_details(
+        self,
+        tenant_id: int,
+        data: PayrollAnnualImportRequest,
+        user_id: int,
+    ) -> dict[str, Any]:
+        """年度工资宽表导入：各月金额写结算行（应发小计=basic_wage，不叠加岗位工资）。
+
+        - 车间回落：行内车间 → 页筛选车间 → 档案车间。
+        - 已确认结算先 reopen 写入再确认；缺失结算按「车间+年月」新建。
+        - 按「年月×车间」分块事务，防单次长事务超时。
+        """
+        year = int(data.year)
+        default_ws = (data.workshop_name or "").strip() or None
+
+        codes = {
+            (r.employee_code or "").strip()
+            for r in data.rows
+            if (r.employee_code or "").strip()
+        }
+        names = {
+            (r.employee_name or "").strip()
+            for r in data.rows
+            if (r.employee_name or "").strip()
+        }
+        if not codes and not names:
+            raise BusinessLogicError("导入行缺少员工姓名或工号")
+        q = KuaioaEmployeeProfile.filter(tenant_id=tenant_id, deleted_at__isnull=True)
+        cond = Q()
+        if codes:
+            cond |= Q(employee_code__in=list(codes))
+        if names:
+            cond |= Q(full_name__in=list(names))
+        profiles = await q.filter(cond)
+        by_code = {e.employee_code: e for e in profiles if e.employee_code}
+        by_name: dict[str, list[KuaioaEmployeeProfile]] = {}
+        for e in profiles:
+            if e.full_name:
+                by_name.setdefault(e.full_name, []).append(e)
+
+        # 分块：(workshop, month) -> [(emp, row)]
+        work: dict[tuple[str, int], list[tuple[KuaioaEmployeeProfile, Any]]] = {}
+        for row in data.rows:
+            code = (row.employee_code or "").strip()
+            name = (row.employee_name or "").strip()
+            emp = by_code.get(code) if code else None
+            if not emp and name:
+                candidates = by_name.get(name) or []
+                row_ws = (row.workshop_name or "").strip() or default_ws
+                if row_ws:
+                    same = [e for e in candidates if (e.workshop_name or "") == row_ws]
+                    emp = same[0] if same else (candidates[0] if candidates else None)
+                else:
+                    emp = candidates[0] if candidates else None
+            if not emp:
+                raise BusinessLogicError(f"未找到员工档案：{name or code}")
+            workshop = (row.workshop_name or "").strip() or default_ws or (
+                emp.workshop_name or ""
+            ).strip()
+            if not workshop:
+                raise BusinessLogicError(
+                    f"员工 {name or code} 缺少车间（请填行内车间、筛选车间或档案车间）"
+                )
+            for m in range(1, 13):
+                touched = any(
+                    getattr(row, f"{prefix}_m{m:02d}") is not None
+                    for prefix in ("wage", "living", "insurance")
+                )
+                if touched:
+                    work.setdefault((workshop, m), []).append((emp, row))
+
+        lines_written = 0
+        settlements_touched = 0
+        for (workshop, month) in sorted(work.keys()):
+            items = work[(workshop, month)]
+            ym = f"{year:04d}-{month:02d}"
+            async with in_transaction():
+                sheet = await KuaioaPayrollSettlement.filter(
+                    tenant_id=tenant_id,
+                    deleted_at__isnull=True,
+                    year_month=ym,
+                    workshop_name=workshop,
+                ).first()
+                was_confirmed = bool(sheet and sheet.status == "confirmed")
+                if was_confirmed:
+                    sheet.status = "draft"
+                    sheet.confirmed_at = None
+                    sheet.confirmed_by = None
+                    sheet.confirmed_by_name = None
+                    await sheet.save()
+                if not sheet:
+                    code = await generate_daily_code(
+                        KuaioaPayrollSettlement,
+                        tenant_id,
+                        "PAY",
+                        code_field="settlement_code",
+                    )
+                    payload: dict[str, Any] = {
+                        "tenant_id": tenant_id,
+                        "settlement_code": code,
+                        "year_month": ym,
+                        "workshop_name": workshop,
+                        "employment_types": [],
+                        "status": "draft",
+                    }
+                    await apply_create_audit_by_user_id(payload, user_id)
+                    sheet = await KuaioaPayrollSettlement.create(**payload)
+
+                existing = await KuaioaPayrollSettlementLine.filter(
+                    tenant_id=tenant_id,
+                    settlement_id=int(sheet.id),
+                    deleted_at__isnull=True,
+                )
+                by_emp = {int(l.employee_id): l for l in existing}
+                for emp, row in items:
+                    line = by_emp.get(int(emp.id))
+                    if not line:
+                        line = KuaioaPayrollSettlementLine(
+                            tenant_id=tenant_id,
+                            settlement_id=int(sheet.id),
+                            employee_id=int(emp.id),
+                            employee_code=emp.employee_code,
+                            employee_name=emp.full_name,
+                            bank_name=emp.bank_name,
+                            bank_account=emp.bank_account,
+                        )
+                        by_emp[int(emp.id)] = line
+                    wage = getattr(row, f"wage_m{month:02d}")
+                    if wage is not None:
+                        # 导入值即应发小计，不叠加岗位工资等其它应发项
+                        line.basic_wage = _d(wage)
+                        line.post_wage = ZERO
+                        line.time_wage = ZERO
+                        line.piece_wage = ZERO
+                        line.night_subsidy = ZERO
+                        line.heat_subsidy = ZERO
+                        line.post_allowance = ZERO
+                        line.allowance = ZERO
+                    living = getattr(row, f"living_m{month:02d}")
+                    if living is not None:
+                        line.living_deduct = _d(living)
+                    insurance = getattr(row, f"insurance_m{month:02d}")
+                    if insurance is not None:
+                        line.insurance_deduct = _d(insurance)
+                    if row.tax_deduct is not None:
+                        line.tax_deduct = _d(row.tax_deduct)
+                    if row.rent_utility_deduct is not None:
+                        line.rent_utility_deduct = _d(row.rent_utility_deduct)
+                    _recalc_line(line)
+                    await touch_updated(line, user_id)
+                    await line.save()
+                    lines_written += 1
+
+                if was_confirmed or data.auto_confirm:
+                    sheet.status = "confirmed"
+                    sheet.confirmed_at = resolve_business_datetime()
+                    sheet.confirmed_by = user_id
+                    confirmer = await User.get_or_none(id=user_id)
+                    sheet.confirmed_by_name = (
+                        confirmer.full_name or confirmer.username
+                        if confirmer
+                        else None
+                    )
+                await touch_updated(sheet, user_id)
+                await sheet.save()
+                settlements_touched += 1
+        return {"lines": lines_written, "settlements": settlements_touched}
+
+    async def delete_annual_wage_details(
+        self, tenant_id: int, year: int, employee_ids: list[int], user_id: int
+    ) -> dict[str, Any]:
+        """勾选人员删除当年各月结算明细行（软删，可重新导入）。"""
+        ids = [int(x) for x in set(employee_ids or []) if int(x) > 0]
+        if not ids:
+            raise BusinessLogicError("请先勾选人员")
+        settlements = await KuaioaPayrollSettlement.filter(
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+            year_month__startswith=f"{int(year):04d}-",
+        ).only("id")
+        sids = [int(s.id) for s in settlements]
+        deleted = 0
+        if sids:
+            deleted = await KuaioaPayrollSettlementLine.filter(
+                tenant_id=tenant_id,
+                settlement_id__in=sids,
+                employee_id__in=ids,
+                deleted_at__isnull=True,
+            ).update(deleted_at=resolve_business_datetime())
+        return {"employees": len(ids), "lines": int(deleted)}
 
     async def list_personal_stats(
         self, tenant_id: int, employee_id: int, year: int

@@ -1,16 +1,20 @@
 {
   "antd": "^6.4.4",
-  "scanned_files": 2952,
-  "pattern_types": 3,
-  "total_hits": 9,
+  "scanned_files": 2963,
+  "pattern_types": 4,
+  "total_hits": 12,
   "by_severity": {
     "med": {
-      "hits": 6,
+      "hits": 8,
       "patterns": 1
     },
     "high": {
       "hits": 3,
       "patterns": 2
+    },
+    "low": {
+      "hits": 1,
+      "patterns": 1
     }
   },
   "rows": [
@@ -18,8 +22,8 @@
       "api": "addonBefore/After → Space.Compact",
       "component": "InputNumber",
       "severity": "med",
-      "hits": 6,
-      "files": 3,
+      "hits": 8,
+      "files": 4,
       "samples": [
         {
           "file": "src/components/quantity-with-unit/DocumentLineDualQuantity.tsx",
@@ -37,9 +41,9 @@
           "snippet": "addonAfter={auxEnabled ? auxUnit : undefined}"
         },
         {
-          "file": "src/apps/kuaizhizao/components/PaymentMethodWithMixFormItems.tsx",
-          "line": 253,
-          "snippet": "addonAfter=\"%\""
+          "file": "src/apps/kuaioa/pages/hr/attendance/fill.tsx",
+          "line": 350,
+          "snippet": "addonBefore={t('app.kuaioa.attendance.regularHoursShort')}"
         }
       ]
     },
@@ -63,6 +67,20 @@
       ]
     },
     {
+      "api": "Drawer width= (prefer size)",
+      "component": "Drawer",
+      "severity": "low",
+      "hits": 1,
+      "files": 1,
+      "samples": [
+        {
+          "file": "src/apps/kuaioa/pages/hr/attendance/day-register.tsx",
+          "line": 487,
+          "snippet": "<Drawer"
+        }
+      ]
+    },
+    {
       "api": "size=\"middle\" → \"medium\"",
       "component": "size enum",
       "severity": "high",
@@ -79,10 +97,6 @@
   ],
   "top_files": [
     {
-      "file": "src/apps/kuaizhizao/components/InspectionSamplingSpecFields.tsx",
-      "approx_hits": 2
-    },
-    {
       "file": "src/components/quantity-with-unit/DocumentLineDualQuantity.tsx",
       "approx_hits": 2
     },
@@ -91,11 +105,23 @@
       "approx_hits": 2
     },
     {
+      "file": "src/apps/kuaioa/pages/hr/attendance/fill.tsx",
+      "approx_hits": 2
+    },
+    {
+      "file": "src/apps/kuaizhizao/components/InspectionSamplingSpecFields.tsx",
+      "approx_hits": 2
+    },
+    {
       "file": "src/pages/system/roles-permissions/components/RoleMemberSearchHint.tsx",
       "approx_hits": 1
     },
     {
       "file": "src/apps/kuaizhizao/pages/plan-management/scheduling/index.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaioa/pages/hr/attendance/day-register.tsx",
       "approx_hits": 1
     },
     {

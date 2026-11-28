@@ -8,7 +8,7 @@ keywords:
   - 权限矩阵
   - module_references
   - reference_resources
-updated: 2026-10-12
+updated: 2026-11-28
 ---
 
 # 权限回显（display）
@@ -48,6 +48,10 @@ updated: 2026-10-12
 ## 扩展点
 
 补单据回显：在前后端应用 manifest 的 `reference_resources` 登记（`permission_prefix` + `display_fields` + `data_scope_key`）。若要走 reference-display 取数，再补 Provider。同组对照：同一 `menu_config` 分组内已有登记、本模块没有 → 缺口候选。
+
+- **Provider 附带业务字段**：`make_tenant_model_display_provider(..., extra_fields=(...))` 把模型属性并入 item 顶层键，服务端 `_to_item` 统一收进 `extra` 下发（前端读 `item.extra.<field>`）；kuaioa 员工 Provider 已带 `workshop_name/production_line_name/bank_name/bank_account/living_allowance/status/employment_type`，主数据产线 Provider 已带 `workshop_name`。
+- **免业务 read 的引用下拉**：前端 `loadOaEmployeeOptions` / `loadOaWorkshopNameOptions` / `loadOaProductionLineNameOptions`（`src/apps/kuaioa/utils/oaEmployeeOptions.ts`、`oaWorkshopOptions.ts`）走 `searchReferenceDisplayAll({resource, hostResource:'kuaioa:attendance'})`，失败返回 `[]`，禁止旁路回业务 list API。
+- `type:'month'` 字段在 `KuaioaCrudListPage` 高级搜索自动渲染起止月选择（截止可勾「至今」，提交 `year_month_from/to`）；对应后端 list 端点须接 `year_month_from`/`year_month_to` 查询参数。
 
 预设角色还要默认勾某回显：只往 `PRESET_DEFAULT_DISPLAY_CODES` 加码，勿改 baseline。
 

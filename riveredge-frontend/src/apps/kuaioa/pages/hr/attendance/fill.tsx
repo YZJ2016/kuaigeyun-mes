@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -6,7 +6,9 @@ import {
   App,
   Button,
   DatePicker,
+  Input,
   InputNumber,
+  Modal,
   Select,
   Space,
   Switch,
@@ -41,6 +43,8 @@ type DayCell = {
   mark: string;
   is_night: boolean;
   day_kind?: DayKind;
+  leave_request_id?: number | null;
+  updated_by_name?: string | null;
 };
 
 type EmpRow = {
@@ -48,12 +52,18 @@ type EmpRow = {
   employee_id: number;
   employee_name: string;
   employee_code?: string;
+  leave_date?: string | null;
+  regular_total: number;
   daily_ot_total: number;
   weekend_ot_total: number;
   legal_ot_total: number;
   night_count: number;
+  leave_days: number;
+  rest_days: number;
   days: Record<string, DayCell>;
 };
+
+const ROSTER_CHUNK = 10;
 
 function asDayKind(raw: unknown): DayKind {
   if (raw === 'weekend' || raw === 'legal' || raw === 'weekday') return raw;
@@ -75,6 +85,14 @@ function asDayCell(raw: Record<string, unknown>, fallback?: DayCell): DayCell {
     mark: String(raw.mark ?? fallback?.mark ?? 'normal'),
     is_night: Boolean(raw.is_night ?? fallback?.is_night ?? false),
     day_kind: asDayKind(raw.day_kind ?? fallback?.day_kind),
+    leave_request_id:
+      (raw.leave_request_id as number | null | undefined) ??
+      fallback?.leave_request_id ??
+      null,
+    updated_by_name:
+      raw.updated_by_name != null
+        ? String(raw.updated_by_name)
+        : fallback?.updated_by_name ?? null,
   };
 }
 
@@ -109,12 +127,15 @@ const AttendanceFillPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const sheetId = Number(id);
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const navigate = useNavigate();
   const perms = useResourcePermissions('kuaioa:attendance');
   const [loading, setLoading] = useState(false);
   const [sheet, setSheet] = useState<Record<string, unknown> | null>(null);
   const [batchDate, setBatchDate] = useState<string | null>(null);
+  const [rosterKeyword, setRosterKeyword] = useState('');
+  const [visibleCount, setVisibleCount] = useState(ROSTER_CHUNK);
+  const tableWrapRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     if (!Number.isFinite(sheetId) || sheetId <= 0) return;
@@ -154,6 +175,16 @@ const AttendanceFillPage: React.FC = () => {
 
   const { dayKeys, rows } = useMemo(() => {
     const days = (sheet?.days as DayCell[] | undefined) || [];
+    const summaries = (sheet?.employee_summaries as
+      | Array<Record<string, unknown>>
+      | undefined) || [];
+    const leaveMap = new Map<number, string | null>();
+    for (const s of summaries) {
+      leaveMap.set(
+        Number(s.employee_id),
+        s.leave_date != null ? String(s.leave_date).slice(0, 10) : null,
+      );
+    }
     const keySet = new Set<string>();
     const byEmp = new Map<number, EmpRow>();
     for (const cell of days) {
@@ -166,18 +197,27 @@ const AttendanceFillPage: React.FC = () => {
           employee_id: cell.employee_id,
           employee_name: cell.employee_name,
           employee_code: cell.employee_code,
+          leave_date: leaveMap.get(cell.employee_id) ?? null,
+          regular_total: 0,
           daily_ot_total: 0,
           weekend_ot_total: 0,
           legal_ot_total: 0,
           night_count: 0,
+          leave_days: 0,
+          rest_days: 0,
           days: {},
         };
         byEmp.set(cell.employee_id, row);
       }
       row.days[dateKey] = cell;
-      if (cell.mark === 'normal') {
+      if (cell.mark === 'leave') {
+        row.leave_days += 1;
+      } else if (cell.mark === 'rest') {
+        row.rest_days += 1;
+      } else {
         const kind = asDayKind(cell.day_kind);
         if (kind === 'weekday') {
+          row.regular_total += Number(cell.regular_hours || 0);
           row.daily_ot_total += Number(cell.ot_hours || 0);
         } else if (kind === 'weekend') {
           row.weekend_ot_total += workedHours(cell);
@@ -190,6 +230,36 @@ const AttendanceFillPage: React.FC = () => {
     const sortedKeys = Array.from(keySet).sort();
     return { dayKeys: sortedKeys, rows: Array.from(byEmp.values()) };
   }, [sheet]);
+
+  const filteredRows = useMemo(() => {
+    const kw = rosterKeyword.trim().toLowerCase();
+    if (!kw) return rows;
+    return rows.filter(
+      (r) =>
+        String(r.employee_name || '').toLowerCase().includes(kw) ||
+        String(r.employee_code || '').toLowerCase().includes(kw),
+    );
+  }, [rows, rosterKeyword]);
+
+  const shownRows = useMemo(
+    () => filteredRows.slice(0, visibleCount),
+    [filteredRows, visibleCount],
+  );
+
+  useEffect(() => {
+    setVisibleCount(ROSTER_CHUNK);
+  }, [rosterKeyword, sheet?.id]);
+
+  const handleTableScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      const el = e.currentTarget;
+      if (el.scrollTop + el.clientHeight < el.scrollHeight - 40) return;
+      setVisibleCount((prev) =>
+        prev >= filteredRows.length ? prev : prev + ROSTER_CHUNK,
+      );
+    },
+    [filteredRows.length],
+  );
 
   const patchCell = async (cell: DayCell, patch: Record<string, unknown>) => {
     if (locked || !perms.canUpdate) return;
@@ -235,19 +305,33 @@ const AttendanceFillPage: React.FC = () => {
     if (!cell) return '—';
     const isLeaveOrRest = cell.mark === 'leave' || cell.mark === 'rest';
     const kind = asDayKind(cell.day_kind);
+    const leaveLinked = Boolean(cell.leave_request_id);
+    const partialLeave =
+      leaveLinked && cell.mark === 'normal' && Number(cell.regular_hours) < standardHours;
+    const partialHours = partialLeave
+      ? Math.max(standardHours - Number(cell.regular_hours || 0), 0)
+      : 0;
     const night = hasNight && cell.is_night ? ' ☆' : '';
     let statusHint: string;
     if (cell.mark === 'leave') {
-      statusHint = t('app.kuaioa.attendance.mark.leave');
+      statusHint = leaveLinked
+        ? t('app.kuaioa.attendance.mark.leaveLinked')
+        : t('app.kuaioa.attendance.mark.leave');
     } else if (cell.mark === 'rest') {
       statusHint = t('app.kuaioa.attendance.mark.rest');
+    } else if (partialLeave) {
+      statusHint = t('app.kuaioa.attendance.partialLeaveHint', {
+        hours: formatQuantity(partialHours),
+      });
     } else if (kind === 'legal') {
       statusHint = t('app.kuaioa.attendance.dayKind.legal');
     } else if (kind === 'weekend') {
       statusHint = t('app.kuaioa.attendance.dayKind.weekend');
     } else {
-      statusHint = `${formatQuantity(cell.regular_hours)}h`;
+      statusHint = t('app.kuaioa.attendance.mark.normal');
     }
+    const regularReadonly =
+      locked || !perms.canUpdate || isLeaveOrRest || leaveLinked || kind !== 'weekday';
     return (
       <Space orientation="vertical" size={2} style={{ width: '100%' }}>
         <Typography.Text type="secondary" style={{ fontSize: 11 }}>
@@ -257,22 +341,41 @@ const AttendanceFillPage: React.FC = () => {
         <InputNumber
           size="small"
           min={0}
+          max={standardHours}
+          step={0.5}
+          changeOnBlur
+          value={Number(cell.regular_hours)}
+          disabled={regularReadonly}
+          title={t('app.kuaioa.attendance.regularHoursEditTitle')}
+          addonBefore={t('app.kuaioa.attendance.regularHoursShort')}
+          onChange={(value) => {
+            if (value === null || value === undefined) return;
+            if (Number(value) === Number(cell.regular_hours)) return;
+            void patchCell(cell, { regular_hours: value, mark: 'normal' });
+          }}
+          style={{ width: 96 }}
+        />
+        <InputNumber
+          size="small"
+          min={0}
           step={0.5}
           changeOnBlur
           value={Number(cell.ot_hours)}
           disabled={locked || !perms.canUpdate || isLeaveOrRest}
+          title={t('app.kuaioa.attendance.otHoursEditTitle')}
+          addonBefore={t('app.kuaioa.attendance.otHoursShort')}
           onChange={(value) => {
             if (value === null || value === undefined) return;
             if (Number(value) === Number(cell.ot_hours)) return;
             void patchCell(cell, { ot_hours: value, mark: 'normal' });
           }}
-          style={{ width: 72 }}
+          style={{ width: 96 }}
         />
         <Select
           size="small"
           value={cell.mark}
           disabled={locked || !perms.canUpdate}
-          style={{ width: 72 }}
+          style={{ width: 96 }}
           options={[
             { value: 'normal', label: t('app.kuaioa.attendance.mark.normal') },
             { value: 'leave', label: t('app.kuaioa.attendance.mark.leave') },
@@ -289,12 +392,16 @@ const AttendanceFillPage: React.FC = () => {
             checked={Boolean(cell.is_night)}
             disabled={locked || !perms.canUpdate}
             checkedChildren="☆"
-            unCheckedChildren="—"
+            unCheckedChildren={t('app.kuaioa.attendance.nightShort')}
             onChange={(checked) => {
               void patchCell(cell, { is_night: checked });
             }}
           />
         ) : null}
+        <Typography.Text type="secondary" style={{ fontSize: 10 }}>
+          {t('app.kuaioa.attendance.registrar')}：
+          {cell.updated_by_name || t('app.kuaioa.attendance.registrarUnknown')}
+        </Typography.Text>
       </Space>
     );
   };
@@ -304,7 +411,26 @@ const AttendanceFillPage: React.FC = () => {
       title: t('app.kuaioa.employee.fullName'),
       dataIndex: 'employee_name',
       fixed: 'left',
-      width: 100,
+      width: 110,
+      render: (v: string, row: EmpRow) => (
+        <Space orientation="vertical" size={0}>
+          <span>{v}</span>
+          {row.leave_date ? (
+            <Typography.Text type="warning" style={{ fontSize: 11 }}>
+              {t('app.kuaioa.attendance.rosterLeftHint', {
+                date: row.leave_date,
+              })}
+            </Typography.Text>
+          ) : null}
+        </Space>
+      ),
+    },
+    {
+      title: t('app.kuaioa.attendance.regularTotal'),
+      dataIndex: 'regular_total',
+      fixed: 'left',
+      width: 84,
+      render: (v: number) => formatQuantity(v),
     },
     {
       title: t('app.kuaioa.attendance.dailyOtTotal'),
@@ -326,6 +452,18 @@ const AttendanceFillPage: React.FC = () => {
       fixed: 'left',
       width: 96,
       render: (v: number) => formatQuantity(v),
+    },
+    {
+      title: t('app.kuaioa.attendance.leaveDaysTotal'),
+      dataIndex: 'leave_days',
+      fixed: 'left',
+      width: 72,
+    },
+    {
+      title: t('app.kuaioa.attendance.restDaysTotal'),
+      dataIndex: 'rest_days',
+      fixed: 'left',
+      width: 72,
     },
     ...(hasNight
       ? [
@@ -350,11 +488,19 @@ const AttendanceFillPage: React.FC = () => {
       return {
         title: suffix ? `${dayLabel}${suffix}` : dayLabel,
         key: dk,
-        width: 96,
+        width: 108,
         render: (_: unknown, row: EmpRow) => renderCell(row.days[dk]),
       };
     }),
   ];
+
+  const syncError = sheet?.sync_error ? String(sheet.sync_error) : null;
+  const rosterEmpty = rows.length === 0;
+  const linePrefix = sheet?.production_line_name
+    ? t('app.kuaioa.attendance.hintRosterEmptyLinePrefix', {
+        line: String(sheet.production_line_name),
+      })
+    : '';
 
   return (
     <ListPageTemplate
@@ -363,6 +509,16 @@ const AttendanceFillPage: React.FC = () => {
           <Button onClick={() => navigate('/apps/kuaioa/hr/attendance')}>
             {t('common.back')}
           </Button>
+          <Input.Search
+            allowClear
+            size="medium"
+            placeholder={t('app.kuaioa.attendance.rosterKeywordPlaceholder')}
+            style={{ width: 200 }}
+            onSearch={(v) => setRosterKeyword(v)}
+            onChange={(e) => {
+              if (!e.target.value) setRosterKeyword('');
+            }}
+          />
           {perms.canExport ? (
             <Button
               onClick={async () => {
@@ -381,14 +537,20 @@ const AttendanceFillPage: React.FC = () => {
           <Button
             disabled={locked || !perms.canUpdate}
             loading={loading}
-            onClick={async () => {
-              try {
-                await refreshAttendanceRoster(sheetId);
-                message.success(t('app.kuaioa.attendance.rosterRefreshed'));
-                await load();
-              } catch (error) {
-                message.error(getApiErrorMessage(error));
-              }
+            onClick={() => {
+              modal.confirm({
+                title: t('app.kuaioa.attendance.refreshRosterConfirmTitle'),
+                content: t('app.kuaioa.attendance.refreshRosterHint'),
+                onOk: async () => {
+                  try {
+                    await refreshAttendanceRoster(sheetId);
+                    message.success(t('app.kuaioa.attendance.rosterRefreshed'));
+                    await load();
+                  } catch (error) {
+                    message.error(getApiErrorMessage(error));
+                  }
+                },
+              });
             }}
           >
             {t('app.kuaioa.attendance.refreshRoster')}
@@ -470,48 +632,121 @@ const AttendanceFillPage: React.FC = () => {
       <Typography.Paragraph type="secondary">
         {t('app.kuaioa.attendance.fillHint')}
       </Typography.Paragraph>
-      {(() => {
-        const hints = sheet?.attendance_hints as Record<string, unknown[]> | undefined;
-        const newHires = hints?.new_hires || [];
-        const leftBlocked = hints?.left_blocked || [];
-        if (newHires.length === 0 && leftBlocked.length === 0) return null;
-        return (
-          <Space orientation="vertical" style={{ width: '100%', marginBottom: 12 }}>
-            {newHires.length > 0 ? (
-              <Alert
-                type="info"
-                showIcon
-                title={t('app.kuaioa.attendance.hintNewHires', {
-                  names: newHires
-                    .map((h) => String((h as Record<string, unknown>).employee_name))
-                    .join('、'),
-                })}
-              />
-            ) : null}
-            {leftBlocked.length > 0 ? (
-              <Alert
-                type="warning"
-                showIcon
-                title={t('app.kuaioa.attendance.hintLeftBlocked', {
-                  names: leftBlocked
-                    .map((h) => String((h as Record<string, unknown>).employee_name))
-                    .join('、'),
-                })}
-              />
-            ) : null}
-          </Space>
-        );
-      })()}
-      <Table<EmpRow>
-        size="small"
-        loading={loading}
-        rowKey="key"
-        columns={columns}
-        dataSource={rows}
-        scroll={{ x: 400 + dayKeys.length * 96 }}
-        pagination={false}
-        bordered
-      />
+      <Space orientation="vertical" style={{ width: '100%', marginBottom: 12 }}>
+        {syncError ? (
+          <Alert
+            type="error"
+            showIcon
+            title={t('app.kuaioa.attendance.rosterSyncFailed', {
+              detail: syncError,
+            })}
+          />
+        ) : null}
+        {rosterEmpty && !loading ? (
+          <Alert
+            type="warning"
+            showIcon
+            title={t('app.kuaioa.attendance.hintRosterEmpty', {
+              workshop: String(sheet?.workshop_name || ''),
+              productionLine: linePrefix,
+            })}
+          />
+        ) : null}
+        {(() => {
+          const hints = sheet?.attendance_hints as Record<string, unknown[]> | undefined;
+          const newHires = hints?.new_hires || [];
+          const leftBlocked = hints?.left_blocked || [];
+          const leaveOtherMonth = hints?.leave_other_month || [];
+          const nightSkipped = (hints?.night_register_skipped || []) as Array<
+            Record<string, unknown>
+          >;
+          return (
+            <>
+              {newHires.length > 0 ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  title={t('app.kuaioa.attendance.hintNewHires', {
+                    names: newHires
+                      .map((h) => String((h as Record<string, unknown>).employee_name))
+                      .join('、'),
+                  })}
+                />
+              ) : null}
+              {leftBlocked.length > 0 ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={t('app.kuaioa.attendance.hintLeftBlocked', {
+                    names: leftBlocked
+                      .map((h) => String((h as Record<string, unknown>).employee_name))
+                      .join('、'),
+                  })}
+                />
+              ) : null}
+              {leaveOtherMonth.length > 0 ? (
+                <Alert
+                  type="info"
+                  showIcon
+                  title={t('app.kuaioa.attendance.hintLeaveOtherMonth', {
+                    month: String(sheet?.year_month || ''),
+                    detail: leaveOtherMonth
+                      .map(
+                        (h) =>
+                          `${String(
+                            (h as Record<string, unknown>).employee_name || '',
+                          )} ${String((h as Record<string, unknown>).detail || '')}`,
+                      )
+                      .join('、'),
+                  })}
+                />
+              ) : null}
+              {!hasNight && nightSkipped.length > 0 ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={t('app.kuaioa.attendance.hintNightTemplateOff', {
+                    detail: nightSkipped
+                      .map((h) => String(h.register_code || h.detail || ''))
+                      .join('、'),
+                  })}
+                />
+              ) : null}
+            </>
+          );
+        })()}
+        {rosterKeyword && !rosterEmpty ? (
+          <Typography.Text type="secondary">
+            {t('app.kuaioa.attendance.rosterFilteredHint', {
+              count: filteredRows.length,
+            })}
+          </Typography.Text>
+        ) : null}
+      </Space>
+      <div
+        ref={tableWrapRef}
+        onScroll={handleTableScroll}
+        style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 320px)' }}
+      >
+        <Table<EmpRow>
+          size="small"
+          loading={loading}
+          rowKey="key"
+          columns={columns}
+          dataSource={shownRows}
+          scroll={{ x: 700 + dayKeys.length * 108 }}
+          pagination={false}
+          bordered
+          sticky
+        />
+      </div>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {t('app.kuaioa.attendance.rosterScrollLoadHint', {
+          total: filteredRows.length,
+          shown: shownRows.length,
+          chunk: ROSTER_CHUNK,
+        })}
+      </Typography.Text>
     </ListPageTemplate>
   );
 };

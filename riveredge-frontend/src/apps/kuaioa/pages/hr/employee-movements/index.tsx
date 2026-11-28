@@ -36,6 +36,7 @@ import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { getDepartmentTree } from '../../../../../services/department';
+import { getUserList } from '../../../../../services/user';
 import { getPopupContainerInModal } from '../../../../../utils/modalEventIsolation';
 import OaSingleFileField, {
   extractOaSingleFileUuid,
@@ -94,6 +95,7 @@ const EmployeeMovementsPage: React.FC = () => {
   const [departmentOptions, setDepartmentOptions] = useState<{ label: string; value: string }[]>(
     [],
   );
+  const [userOptions, setUserOptions] = useState<{ label: string; value: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [registerKind, setRegisterKind] = useState<RegisterKind>(null);
@@ -202,12 +204,14 @@ const EmployeeMovementsPage: React.FC = () => {
     void (async () => {
       // 员工 / 部门 / 车间 / 产线各自加载：人事专员常无主数据车间权限，
       // 不可再用 Promise.all 一把失败清空在职员工（离职登记姓名下拉会空）。
-      const [empSettled, deptSettled, workshopSettled, lineSettled] = await Promise.allSettled([
-        listEmployees({ status: 'active' }),
-        getDepartmentTree({ host_resource: 'kuaioa:employee' }),
-        loadOaWorkshopNameOptions(),
-        loadOaProductionLineNameOptions(),
-      ]);
+      const [empSettled, deptSettled, workshopSettled, lineSettled, userSettled] =
+        await Promise.allSettled([
+          listEmployees({ status: 'active' }),
+          getDepartmentTree({ host_resource: 'kuaioa:employee' }),
+          loadOaWorkshopNameOptions(),
+          loadOaProductionLineNameOptions(),
+          getUserList({ page: 1, page_size: 200, is_active: true }),
+        ]);
       if (cancelled) return;
       if (empSettled.status === 'fulfilled') {
         setActiveEmployees(empSettled.value.items);
@@ -228,6 +232,18 @@ const EmployeeMovementsPage: React.FC = () => {
         setLineOptions(lineSettled.value.map(({ label, value }) => ({ label, value })));
       } else {
         setLineOptions([]);
+      }
+      if (userSettled.status === 'fulfilled') {
+        setUserOptions(
+          (userSettled.value.items || [])
+            .map((u) => ({
+              label: String(u.full_name || u.username || '').trim(),
+              value: Number(u.id),
+            }))
+            .filter((o) => o.label && o.value > 0),
+        );
+      } else {
+        setUserOptions([]);
       }
     })();
     return () => {
@@ -268,6 +284,7 @@ const EmployeeMovementsPage: React.FC = () => {
       { key: 'workshop_name', title: t('app.kuaioa.attendance.workshop') },
       { key: 'movement_date', title: t('app.kuaioa.movement.date') },
       { key: 'employment_type', title: t('app.kuaioa.employee.employmentTypeLabel') },
+      { key: 'recipient_name', title: t('app.kuaioa.movement.recipient') },
     ],
     [t],
   );
@@ -290,6 +307,12 @@ const EmployeeMovementsPage: React.FC = () => {
       width: 100,
       render: (v) => resolveOaEmploymentTypeLabel(v as string | undefined, t),
     },
+    {
+      title: t('app.kuaioa.movement.recipient'),
+      dataIndex: 'recipient_name',
+      width: 110,
+      render: (v) => (v ? String(v) : '-'),
+    },
   ];
 
   const handleHireFinish = async (values: Record<string, unknown>) => {
@@ -311,6 +334,7 @@ const EmployeeMovementsPage: React.FC = () => {
         hourly_rate: optionalNumber(values.hourly_rate),
         hire_date: hireDay.format('YYYY-MM-DD'),
         hire_introducer: optionalTrimmed(values.hire_introducer),
+        recipient_user_id: optionalNumber(values.recipient_user_id),
         bank_account: optionalTrimmed(values.bank_account),
         bank_name: optionalTrimmed(values.bank_name),
         bank_branch: optionalTrimmed(values.bank_branch),
@@ -362,6 +386,12 @@ const EmployeeMovementsPage: React.FC = () => {
         leave_date: leaveDay.format('YYYY-MM-DD'),
         status: 'left',
       };
+      const recipientId = optionalNumber(values.recipient_user_id);
+      if (!recipientId) {
+        message.error(t('app.kuaioa.movement.recipientRequired'));
+        return;
+      }
+      payload.recipient_user_id = recipientId;
       const notes = values.notes ? String(values.notes).trim() : '';
       if (notes) payload.notes = notes;
       await updateEmployee(employeeId, payload);
@@ -560,6 +590,21 @@ const EmployeeMovementsPage: React.FC = () => {
                       colProps={{ span: 12 }}
                       fieldProps={{ maxLength: 100 }}
                     />
+                    <ProFormSelect
+                      name="recipient_user_id"
+                      label={t('app.kuaioa.movement.recipient')}
+                      placeholder={t('app.kuaioa.movement.recipientHirePlaceholder')}
+                      options={userOptions}
+                      rules={[
+                        { required: true, message: t('app.kuaioa.movement.recipientRequired') },
+                      ]}
+                      showSearch
+                      colProps={{ span: 12 }}
+                      fieldProps={{
+                        optionFilterProp: 'label',
+                        getPopupContainer: getPopupContainerInModal,
+                      }}
+                    />
                     <ProFormText
                       name="bank_account"
                       label={t('app.kuaioa.employee.bankAccount')}
@@ -687,6 +732,21 @@ const EmployeeMovementsPage: React.FC = () => {
           rules={[{ required: true, message: t('app.kuaioa.movement.leaveDateRequired') }]}
           colProps={{ span: 12 }}
           fieldProps={{ style: { width: '100%' } }}
+        />
+        <ProFormSelect
+          name="recipient_user_id"
+          label={t('app.kuaioa.movement.recipient')}
+          placeholder={t('app.kuaioa.movement.recipientLeavePlaceholder')}
+          options={userOptions}
+          rules={[
+            { required: true, message: t('app.kuaioa.movement.recipientRequired') },
+          ]}
+          showSearch
+          colProps={{ span: 12 }}
+          fieldProps={{
+            optionFilterProp: 'label',
+            getPopupContainer: getPopupContainerInModal,
+          }}
         />
         <ProFormTextArea name="notes" label={t('common.remark')} colProps={{ span: 24 }} />
       </FormModalTemplate>

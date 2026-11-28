@@ -1,6 +1,7 @@
 """月度考勤 API。"""
 
 from typing import Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from fastapi.responses import StreamingResponse
@@ -8,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from apps.kuaioa.schemas.attendance import (
     AttendanceBatchMark,
     AttendanceDayRegisterCreate,
+    AttendanceDayRegisterUpdate,
     AttendanceDayUpdate,
     AttendanceSheetCreate,
     AttendanceSheetUpdate,
@@ -27,8 +29,11 @@ service = AttendanceService()
 async def list_sheets(
     keyword: Optional[str] = Query(None),
     year_month: Optional[str] = Query(None),
+    year_month_from: Optional[str] = Query(None),
+    year_month_to: Optional[str] = Query(None),
     workshop_name: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
+    current_user: User = Depends(get_current_user),
     _auth=Depends(require_permission_codes("kuaioa:attendance:read")),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -36,8 +41,11 @@ async def list_sheets(
         tenant_id,
         keyword=keyword,
         year_month=year_month,
+        year_month_from=year_month_from,
+        year_month_to=year_month_to,
         workshop_name=workshop_name,
         status=status_filter,
+        user_id=current_user.id,
     )
     return {"data": rows, "total": len(rows), "success": True}
 
@@ -45,11 +53,12 @@ async def list_sheets(
 @router.get("/sheets/{sheet_id}", summary="Get attendance sheet")
 async def get_sheet(
     sheet_id: int = Path(..., ge=1),
+    current_user: User = Depends(get_current_user),
     _auth=Depends(require_permission_codes("kuaioa:attendance:read")),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
-        row = await service.get_sheet(tenant_id, sheet_id)
+        row = await service.get_sheet(tenant_id, sheet_id, user_id=current_user.id)
         return {"data": row, "success": True}
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"message": str(e)})
@@ -158,6 +167,7 @@ async def list_day_registers(
     keyword: Optional[str] = Query(None),
     register_type: Optional[str] = Query(None, description="rest 或 night"),
     workshop_name: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_user),
     _auth=Depends(require_permission_codes("kuaioa:attendance:read")),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -166,6 +176,7 @@ async def list_day_registers(
         register_type=register_type,
         keyword=keyword,
         workshop_name=workshop_name,
+        user_id=current_user.id,
     )
     return {"data": rows, "total": len(rows), "success": True}
 
@@ -195,6 +206,39 @@ async def create_day_register(
         return {"data": row, "success": True}
     except BusinessLogicError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": str(e)})
+
+
+@router.put("/day-registers/{register_id}", summary="Update rest/night day register")
+async def update_day_register(
+    data: AttendanceDayRegisterUpdate,
+    register_id: int = Path(..., ge=1),
+    current_user: User = Depends(get_current_user),
+    _auth=Depends(require_permission_codes("kuaioa:attendance:update")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        row = await service.update_day_register(
+            tenant_id, register_id, data, current_user.id
+        )
+        return {"data": row, "success": True}
+    except NotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"message": str(e)})
+    except BusinessLogicError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": str(e)})
+
+
+@router.delete("/day-registers/{register_id}", summary="Delete rest/night day register")
+async def delete_day_register(
+    register_id: int = Path(..., ge=1),
+    current_user: User = Depends(get_current_user),
+    _auth=Depends(require_permission_codes("kuaioa:attendance:delete")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        await service.delete_day_register(tenant_id, register_id, current_user.id)
+        return {"success": True}
+    except NotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"message": str(e)})
 
 
 @router.post("/sheets/{sheet_id}/submit", summary="Submit attendance sheet")
@@ -239,10 +283,15 @@ async def export_sheet(
         sheet = await service._get_sheet_row(tenant_id, sheet_id)
         stream = await service.export_sheet_excel(tenant_id, sheet_id)
         filename = f"attendance_{sheet.year_month}_{sheet.workshop_name}.xlsx"
+        filename_ascii = filename.encode("ascii", "ignore").decode() or "attendance.xlsx"
+        disposition = (
+            f"attachment; filename=\"{filename_ascii}\"; "
+            f"filename*=UTF-8''{quote(filename)}"
+        )
         return StreamingResponse(
             stream,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": disposition},
         )
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"message": str(e)})

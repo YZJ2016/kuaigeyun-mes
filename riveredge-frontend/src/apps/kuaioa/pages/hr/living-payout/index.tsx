@@ -17,7 +17,7 @@ type Row = Record<string, unknown>;
 const LivingPayoutPage: React.FC = () => {
   const { t } = useTranslation();
   const { message } = App.useApp();
-  const perms = useResourcePermissions('kuaioa:living-advance');
+  const perms = useResourcePermissions('kuaioa:living-payout');
   const [yearMonth, setYearMonth] = useState<Dayjs>(() => dayjs());
   const [workshop, setWorkshop] = useState<string | undefined>();
   const [workshopOptions, setWorkshopOptions] = useState<Array<{ label: string; value: string }>>(

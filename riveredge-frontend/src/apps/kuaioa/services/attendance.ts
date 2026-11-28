@@ -37,6 +37,12 @@ export const getAttendanceDayRegister = (id: number) =>
 export const createAttendanceDayRegister = (data: Record<string, unknown>) =>
   kuaioaPost<Record<string, unknown>>(`${BASE}/day-registers`, data);
 
+export const updateAttendanceDayRegister = (id: number, data: Record<string, unknown>) =>
+  kuaioaPut<Record<string, unknown>>(`${BASE}/day-registers/${id}`, data);
+
+export const deleteAttendanceDayRegister = (id: number) =>
+  kuaioaDelete(`${BASE}/day-registers/${id}`);
+
 export const submitAttendanceSheet = (id: number) =>
   kuaioaPost<Record<string, unknown>>(`${BASE}/sheets/${id}/submit`, {});
 

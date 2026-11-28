@@ -55,3 +55,16 @@ class AttendanceDayRegisterCreate(BaseModel):
         None, description="用工类型多选 formal/temp/labor，空表示全部"
     )
     employee_ids: Optional[list[int]] = None
+
+
+class AttendanceDayRegisterUpdate(BaseModel):
+    """编辑休息 / 夜班登记（保存后重写草稿日格）。"""
+
+    date_from: Optional[str] = Field(None, description="YYYY-MM-DD")
+    date_to: Optional[str] = Field(None, description="YYYY-MM-DD")
+    workshop_name: Optional[str] = Field(None, max_length=100)
+    production_line_name: Optional[str] = Field(None, max_length=100)
+    employment_types: Optional[list[str]] = Field(
+        None, description="用工类型多选 formal/temp/labor，空表示全部"
+    )
+    employee_ids: Optional[list[int]] = None

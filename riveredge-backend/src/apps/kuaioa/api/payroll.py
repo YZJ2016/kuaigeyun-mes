@@ -13,7 +13,11 @@ from apps.kuaioa.schemas.payroll import (
     RewardRecordCreate,
     RewardRecordUpdate,
 )
-from apps.kuaioa.schemas.payroll_import import PayrollLineImportRequest
+from apps.kuaioa.schemas.payroll_import import (
+    PayrollAnnualDeleteRequest,
+    PayrollAnnualImportRequest,
+    PayrollLineImportRequest,
+)
 from apps.kuaioa.services.payroll_service import (
     LivingAdvanceService,
     PayrollSettlementService,
@@ -48,12 +52,19 @@ def _http(exc: Exception):
 async def list_living_advances(
     keyword: Optional[str] = Query(None),
     year_month: Optional[str] = Query(None),
+    year_month_from: Optional[str] = Query(None),
+    year_month_to: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
     _auth=Depends(require_permission_codes("kuaioa:living-advance:read")),
     tenant_id: int = Depends(get_current_tenant),
 ):
     rows = await living_svc.list_rows(
-        tenant_id, keyword=keyword, year_month=year_month, status=status_filter
+        tenant_id,
+        keyword=keyword,
+        year_month=year_month,
+        year_month_from=year_month_from,
+        year_month_to=year_month_to,
+        status=status_filter,
     )
     return {"data": rows, "total": len(rows), "success": True}
 
@@ -124,12 +135,19 @@ async def delete_living_advance(
 async def list_rewards(
     keyword: Optional[str] = Query(None),
     year_month: Optional[str] = Query(None),
+    year_month_from: Optional[str] = Query(None),
+    year_month_to: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
     _auth=Depends(require_permission_codes("kuaioa:reward:read")),
     tenant_id: int = Depends(get_current_tenant),
 ):
     rows = await reward_svc.list_rows(
-        tenant_id, keyword=keyword, year_month=year_month, status=status_filter
+        tenant_id,
+        keyword=keyword,
+        year_month=year_month,
+        year_month_from=year_month_from,
+        year_month_to=year_month_to,
+        status=status_filter,
     )
     return {"data": rows, "total": len(rows), "success": True}
 
@@ -200,6 +218,8 @@ async def delete_reward(
 async def list_settlements(
     keyword: Optional[str] = Query(None),
     year_month: Optional[str] = Query(None),
+    year_month_from: Optional[str] = Query(None),
+    year_month_to: Optional[str] = Query(None),
     workshop_name: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
     _auth=Depends(require_permission_codes("kuaioa:payroll:read")),
@@ -209,6 +229,8 @@ async def list_settlements(
         tenant_id,
         keyword=keyword,
         year_month=year_month,
+        year_month_from=year_month_from,
+        year_month_to=year_month_to,
         workshop_name=workshop_name,
         status=status_filter,
     )
@@ -348,7 +370,7 @@ async def reopen_settlement(
 async def living_payout_report(
     year_month: str = Query(..., min_length=7, max_length=7),
     workshop_name: Optional[str] = Query(None),
-    _auth=Depends(require_permission_codes("kuaioa:living-advance:read")),
+    _auth=Depends(require_permission_codes("kuaioa:living-payout:read")),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
@@ -365,14 +387,55 @@ async def annual_payroll_stats(
     year: int = Query(..., ge=2000, le=2100),
     workshop_name: Optional[str] = Query(None),
     keyword: Optional[str] = Query(None),
+    employee_id: Optional[int] = Query(None),
     _auth=Depends(require_permission_codes("kuaioa:payroll:read")),
     tenant_id: int = Depends(get_current_tenant),
 ):
     try:
         rows = await annual_svc.list_annual_stats(
-            tenant_id, year, workshop_name=workshop_name, keyword=keyword
+            tenant_id,
+            year,
+            workshop_name=workshop_name,
+            keyword=keyword,
+            employee_id=employee_id,
         )
         return {"data": rows, "total": len(rows), "success": True}
+    except Exception as e:
+        _http(e)
+
+
+@router.post("/annual-stats/import")
+async def import_annual_payroll_stats(
+    data: PayrollAnnualImportRequest,
+    current_user: User = Depends(get_current_user),
+    _auth=Depends(require_permission_codes("kuaioa:payroll:update")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        return {
+            "data": await payroll_svc.import_annual_wage_details(
+                tenant_id, data, current_user.id
+            ),
+            "success": True,
+        }
+    except Exception as e:
+        _http(e)
+
+
+@router.post("/annual-stats/delete")
+async def delete_annual_payroll_stats(
+    data: PayrollAnnualDeleteRequest,
+    current_user: User = Depends(get_current_user),
+    _auth=Depends(require_permission_codes("kuaioa:payroll:delete")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        return {
+            "data": await payroll_svc.delete_annual_wage_details(
+                tenant_id, data.year, list(data.employee_ids), current_user.id
+            ),
+            "success": True,
+        }
     except Exception as e:
         _http(e)
 

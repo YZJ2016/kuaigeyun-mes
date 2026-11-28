@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { App, List, Typography } from 'antd';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { App, List, Select, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import KuaioaCrudListPage from '../../../components/KuaioaCrudListPage';
 import { runKuaioaListExport } from '../../../utils/kuaioaListExport';
@@ -17,6 +17,7 @@ import {
   listEmployees,
   updateEmployee,
 } from '../../../services/employees';
+import { getDepartmentTree } from '../../../../../services/department';
 import BoundAccountQuickCreate from './BoundAccountQuickCreate';
 import {
   buildFactoryImportTemplate,
@@ -50,6 +51,11 @@ const EmployeesPage: React.FC = () => {
   const { message: messageApi } = App.useApp();
   const [workshopOptions, setWorkshopOptions] = useState<OptionItem[]>([]);
   const [lineOptions, setLineOptions] = useState<OptionItem[]>([]);
+  const [departmentOptions, setDepartmentOptions] = useState<OptionItem[]>([]);
+  const [qfWorkshop, setQfWorkshop] = useState<string | undefined>();
+  const [qfDepartment, setQfDepartment] = useState<string | undefined>();
+  const [qfEmployment, setQfEmployment] = useState<string | undefined>();
+  const [quickFilterSignal, setQuickFilterSignal] = useState(0);
 
   const employmentOptions = useMemo(() => buildOaEmploymentTypeOptions(t), [t]);
 
@@ -77,6 +83,23 @@ const EmployeesPage: React.FC = () => {
         if (cancelled) return;
         setWorkshopOptions([]);
         setLineOptions([]);
+      });
+    void getDepartmentTree()
+      .then((res) => {
+        if (cancelled) return;
+        const names: string[] = [];
+        const walk = (items: typeof res.items) => {
+          for (const item of items || []) {
+            if (item?.name) names.push(String(item.name));
+            if (Array.isArray(item?.children)) walk(item.children);
+          }
+        };
+        walk(res.items || []);
+        setDepartmentOptions(Array.from(new Set(names)).map((n) => ({ label: n, value: n })));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDepartmentOptions([]);
       });
     return () => {
       cancelled = true;
@@ -754,7 +777,61 @@ const EmployeesPage: React.FC = () => {
         { key: 'basic', labelKey: 'app.kuaioa.employee.tabBasic' },
         { key: 'attachments', labelKey: 'app.kuaioa.employee.tabAttachments' },
       ]}
-      listFn={listEmployees}
+      listFn={useCallback(
+        (params?: Record<string, unknown>) =>
+          listEmployees({
+            ...params,
+            workshop_name: qfWorkshop || params?.workshop_name || undefined,
+            department_name: qfDepartment || params?.department_name || undefined,
+            employment_type: qfEmployment || params?.employment_type || undefined,
+          }),
+        [qfDepartment, qfEmployment, qfWorkshop],
+      )}
+      reloadSignal={quickFilterSignal}
+      toolBarActionsBeforeCreate={[
+        <Select
+          key="qf-workshop"
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          placeholder={t('app.kuaioa.employee.workshop')}
+          options={workshopOptions}
+          value={qfWorkshop}
+          onChange={(v) => {
+            setQfWorkshop(v);
+            setQuickFilterSignal((n) => n + 1);
+          }}
+          style={{ width: 140 }}
+        />,
+        <Select
+          key="qf-department"
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          placeholder={t('app.kuaioa.common.department')}
+          options={departmentOptions}
+          value={qfDepartment}
+          onChange={(v) => {
+            setQfDepartment(v);
+            setQuickFilterSignal((n) => n + 1);
+          }}
+          style={{ width: 140 }}
+        />,
+        <Select
+          key="qf-employment"
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          placeholder={t('app.kuaioa.employee.employmentType')}
+          options={employmentOptions}
+          value={qfEmployment}
+          onChange={(v) => {
+            setQfEmployment(v);
+            setQuickFilterSignal((n) => n + 1);
+          }}
+          style={{ width: 130 }}
+        />,
+      ]}
       createFn={createEmployee}
       updateFn={updateEmployee}
       deleteFn={deleteEmployee}

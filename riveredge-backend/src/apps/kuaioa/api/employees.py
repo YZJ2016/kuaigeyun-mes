@@ -29,6 +29,7 @@ async def list_employees(
     status_filter: Optional[str] = Query(None, alias="status"),
     employment_type: Optional[str] = Query(None),
     workshop_name: Optional[str] = Query(None),
+    department_name: Optional[str] = Query(None),
     _auth=Depends(require_permission_codes("kuaioa:employee:read")),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -38,6 +39,7 @@ async def list_employees(
         status=status_filter,
         employment_type=employment_type,
         workshop_name=workshop_name,
+        department_name=department_name,
     )
     return {"data": rows, "total": len(rows), "success": True}
 

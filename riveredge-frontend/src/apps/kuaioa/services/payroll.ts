@@ -72,6 +72,12 @@ export const listLivingPayout = (params: Record<string, unknown>) =>
 export const listAnnualPayrollStats = (params: Record<string, unknown>) =>
   kuaioaList<Record<string, unknown>>(`${BASE}/annual-stats`, params);
 
+export const importAnnualPayrollStats = (data: Record<string, unknown>) =>
+  kuaioaPost<Record<string, unknown>>(`${BASE}/annual-stats/import`, data);
+
+export const deleteAnnualPayrollStats = (data: Record<string, unknown>) =>
+  kuaioaPost<Record<string, unknown>>(`${BASE}/annual-stats/delete`, data);
+
 export const getPersonalPayrollStats = async (params: Record<string, unknown>) => {
   const res = await apiRequest(`${BASE}/personal-stats`, { method: 'GET', params });
   return ((res as Record<string, unknown>)?.data ?? res) as Record<string, unknown>;

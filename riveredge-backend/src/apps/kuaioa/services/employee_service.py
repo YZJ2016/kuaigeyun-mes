@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import calendar
+import logging
 import re
 import secrets
 from datetime import date
@@ -37,6 +38,8 @@ from infra.domain.security.reserved_username import (
     assert_tenant_user_username_allowed,
 )
 from infra.models.user import User
+
+logger = logging.getLogger(__name__)
 
 _ALLOWED_EMPLOYMENT = frozenset({"formal", "temp", "labor"})
 _ALLOWED_PAY = frozenset({"piece", "time", "line", "month"})
@@ -75,6 +78,7 @@ class EmployeeProfileService:
         status: Optional[str] = None,
         employment_type: Optional[str] = None,
         workshop_name: Optional[str] = None,
+        department_name: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         q = KuaioaEmployeeProfile.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if status:
@@ -83,6 +87,8 @@ class EmployeeProfileService:
             q = q.filter(employment_type=employment_type)
         if workshop_name:
             q = q.filter(workshop_name=workshop_name)
+        if department_name:
+            q = q.filter(department_name=department_name.strip())
         if keyword:
             q = q.filter(
                 build_keyword_q(
@@ -149,6 +155,63 @@ class EmployeeProfileService:
             query = query.exclude(id=exclude_profile_id)
         if await query.exists():
             raise BusinessLogicError("该登录账号已绑定其他员工档案")
+
+    async def _resolve_recipient_user(
+        self, tenant_id: int, recipient_user_id: Optional[int]
+    ) -> Optional[User]:
+        """解析入/离职通知接收人（系统用户 id）；无效时提示业务错误。"""
+        if not recipient_user_id:
+            return None
+        user = await User.filter(
+            id=recipient_user_id,
+            tenant_id=tenant_id,
+            is_active=True,
+            deleted_at__isnull=True,
+        ).first()
+        if user is None:
+            raise BusinessLogicError("通知接收人不存在或已停用")
+        return user
+
+    async def _notify_movement_recipient(
+        self,
+        tenant_id: int,
+        *,
+        recipient_user_id: int,
+        movement_type: str,
+        employee_name: str,
+        employee_code: str,
+        movement_date: Any,
+        workshop_name: Optional[str],
+    ) -> None:
+        """入/离职登记完成后向接收人发站内信；失败仅记录日志，不回滚档案。"""
+        from core.schemas.message_template import SendMessageRequest
+        from core.services.messaging.message_service import MessageService
+
+        movement_label = "入职" if movement_type == "hire" else "离职"
+        date_text = movement_date.isoformat() if movement_date else "-"
+        subject = f"员工{movement_label}通知：{employee_name}"
+        content = (
+            f"员工 {employee_name}（{employee_code}）已登记{movement_label}，"
+            f"{movement_label}日期 {date_text}，所属车间 {workshop_name or '未分配'}。"
+        )
+        try:
+            await MessageService.send_message(
+                tenant_id,
+                SendMessageRequest(
+                    type="internal",
+                    recipient=str(recipient_user_id),
+                    subject=subject,
+                    content=content,
+                ),
+            )
+        except Exception as exc:
+            logger.error(
+                "入离职通知站内信发送失败 tenant=%s recipient=%s employee=%s: %s",
+                tenant_id,
+                recipient_user_id,
+                employee_code,
+                exc,
+            )
 
     async def _suggest_username(self, tenant_id: int, full_name: str) -> str:
         base = _username_base_from_name(full_name)
@@ -234,6 +297,13 @@ class EmployeeProfileService:
         if linked_user_id is not None:
             await self._validate_linked_user(tenant_id, linked_user_id)
 
+        recipient = await self._resolve_recipient_user(tenant_id, data.recipient_user_id)
+        # 同一表单字段按本次登记的事件落位：优先离职，其次入职
+        movement_type = "leave" if (recipient and leave_date) else "hire"
+        recipient_name = (
+            (recipient.full_name or recipient.username) if recipient else None
+        )
+
         create_payload: dict[str, Any] = {
             "tenant_id": tenant_id,
             "full_name": full_name,
@@ -245,7 +315,19 @@ class EmployeeProfileService:
             "hourly_rate": data.hourly_rate,
             "hire_date": hire_date,
             "hire_introducer": (data.hire_introducer or "").strip() or None,
+            "hire_recipient_user_id": (
+                recipient.id if (recipient and movement_type == "hire") else None
+            ),
+            "hire_recipient_user_name": (
+                recipient_name if (recipient and movement_type == "hire") else None
+            ),
             "leave_date": leave_date,
+            "leave_recipient_user_id": (
+                recipient.id if (recipient and movement_type == "leave") else None
+            ),
+            "leave_recipient_user_name": (
+                recipient_name if (recipient and movement_type == "leave") else None
+            ),
             "bank_account": (data.bank_account or "").strip() or None,
             "bank_name": (data.bank_name or "").strip() or None,
             "bank_branch": (data.bank_branch or "").strip() or None,
@@ -281,6 +363,18 @@ class EmployeeProfileService:
             create_payload["employee_code"] = provided_code
             try:
                 row = await KuaioaEmployeeProfile.create(**create_payload)
+                if recipient is not None:
+                    await self._notify_movement_recipient(
+                        tenant_id,
+                        recipient_user_id=recipient.id,
+                        movement_type=movement_type,
+                        employee_name=full_name,
+                        employee_code=row.employee_code,
+                        movement_date=(
+                            leave_date if movement_type == "leave" else hire_date
+                        ),
+                        workshop_name=create_payload.get("workshop_name"),
+                    )
                 return model_to_dict(row)
             except Exception as exc:
                 if "employee_code" in str(exc).lower() or "unique" in str(exc).lower():
@@ -294,6 +388,18 @@ class EmployeeProfileService:
             )
             try:
                 row = await KuaioaEmployeeProfile.create(**create_payload)
+                if recipient is not None:
+                    await self._notify_movement_recipient(
+                        tenant_id,
+                        recipient_user_id=recipient.id,
+                        movement_type=movement_type,
+                        employee_name=full_name,
+                        employee_code=row.employee_code,
+                        movement_date=(
+                            leave_date if movement_type == "leave" else hire_date
+                        ),
+                        workshop_name=create_payload.get("workshop_name"),
+                    )
                 return model_to_dict(row)
             except Exception as exc:
                 if "employee_code" in str(exc).lower() or "unique" in str(exc).lower():
@@ -324,6 +430,9 @@ class EmployeeProfileService:
         if not row:
             raise NotFoundError("员工档案不存在")
         payload = data.model_dump(exclude_unset=True)
+        # recipient_user_id 是表单字段而非档案字段，先弹出避免 setattr 到模型
+        recipient_user_id = payload.pop("recipient_user_id", None)
+        recipient = await self._resolve_recipient_user(tenant_id, recipient_user_id)
         if "full_name" in payload:
             name = (payload["full_name"] or "").strip()
             if not name:
@@ -374,10 +483,35 @@ class EmployeeProfileService:
         status_in = payload.get("status") if "status" in payload else row.status
         payload["status"] = _resolve_status(leave_date=leave_date, status=status_in)
 
+        movement_type: Optional[str] = None
+        if recipient is not None:
+            # 本次登记带离职日期走离职通知，否则按入职通知处理
+            movement_type = "leave" if leave_date else "hire"
+            recipient_name = recipient.full_name or recipient.username
+            if movement_type == "leave":
+                payload["leave_recipient_user_id"] = recipient.id
+                payload["leave_recipient_user_name"] = recipient_name
+            else:
+                payload["hire_recipient_user_id"] = recipient.id
+                payload["hire_recipient_user_name"] = recipient_name
+
         for key, value in payload.items():
             setattr(row, key, value)
         await touch_updated(row, user_id)
         await row.save()
+
+        if recipient is not None and movement_type is not None:
+            await self._notify_movement_recipient(
+                tenant_id,
+                recipient_user_id=recipient.id,
+                movement_type=movement_type,
+                employee_name=row.full_name,
+                employee_code=row.employee_code,
+                movement_date=(
+                    row.leave_date if movement_type == "leave" else row.hire_date
+                ),
+                workshop_name=row.workshop_name,
+            )
         return model_to_dict(row)
 
     async def list_movements(
@@ -416,6 +550,7 @@ class EmployeeProfileService:
                         "workshop_name": emp.workshop_name,
                         "movement_date": emp.hire_date.isoformat(),
                         "employment_type": emp.employment_type,
+                        "recipient_name": emp.hire_recipient_user_name,
                         "year_month": text,
                     }
                 )
@@ -429,6 +564,7 @@ class EmployeeProfileService:
                         "workshop_name": emp.workshop_name,
                         "movement_date": emp.leave_date.isoformat(),
                         "employment_type": emp.employment_type,
+                        "recipient_name": emp.leave_recipient_user_name,
                         "year_month": text,
                     }
                 )

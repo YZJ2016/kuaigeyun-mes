@@ -20,12 +20,19 @@ svc = PostSubsidyService()
 async def list_post_subsidies(
     keyword: Optional[str] = Query(None),
     year_month: Optional[str] = Query(None),
+    year_month_from: Optional[str] = Query(None),
+    year_month_to: Optional[str] = Query(None),
     workshop_name: Optional[str] = Query(None),
     _auth=Depends(require_permission_codes("kuaioa:post-subsidy:read")),
     tenant_id: int = Depends(get_current_tenant),
 ):
     rows = await svc.list_rows(
-        tenant_id, keyword=keyword, year_month=year_month, workshop_name=workshop_name
+        tenant_id,
+        keyword=keyword,
+        year_month=year_month,
+        year_month_from=year_month_from,
+        year_month_to=year_month_to,
+        workshop_name=workshop_name,
     )
     return {"data": rows, "total": len(rows), "success": True}
 

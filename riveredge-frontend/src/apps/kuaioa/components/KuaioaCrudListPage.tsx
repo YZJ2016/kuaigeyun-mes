@@ -15,8 +15,9 @@ import {
   ProFormTextArea,
   ProFormTimePicker,
 } from '@ant-design/pro-components';
-import { App, Button, Col, Form, Row, Tabs } from 'antd';
+import { App, Button, Checkbox, Col, DatePicker, Form, Row, Space, Tabs } from 'antd';
 import type { FormInstance } from 'antd';
+import dayjs, { type Dayjs } from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { ThemedSegmented } from '../../../components/themed-segmented';
@@ -107,6 +108,8 @@ export type KuaioaFieldConfig = {
   userIdFillNameField?: string;
   /** 配合 formTabs：字段归属的 Tab key；未设时归入第一个 Tab */
   formTab?: string;
+  /** type='month' 高级搜索：允许截止月勾选「至今」（默认开） */
+  monthSearchAllowPresentEnd?: boolean;
   width?: number;
   /** 表单栅格列宽；未设时 textarea/file 通栏 24，其余半宽 12 */
   formColSpan?: 12 | 24;
@@ -127,12 +130,106 @@ export type KuaioaActionConfig = {
 export type KuaioaAuditWorkflowConfig = {
   entityType: string;
   resourcePrefix: string;
-  auditNodeKey?: string;
+  /** 静态 node key；函数形态按行解析（如自定义申请按 business_type 分流） */
+  auditNodeKey?: string | ((record: Record<string, unknown>) => string | undefined);
   entityNameKey?: string;
+  /** 工作流动作前置校验；返回错误文案则中断 */
+  beforeAction?: (
+    action: string,
+    record: Record<string, unknown>,
+  ) => string | null | undefined | Promise<string | null | undefined>;
 };
 
 /** lifecycle：审批流程态右固定 StatusTag；marker：台账/启用类 MarkerTag */
 export type KuaioaStatusPresentation = 'lifecycle' | 'marker';
+
+/** 月份范围搜索「至今」哨兵（与上游 pro 契约一致） */
+const OA_MONTH_PRESENT = '__present__';
+
+type OaMonthRangeSearchValue =
+  | [Dayjs | undefined, Dayjs | typeof OA_MONTH_PRESENT | undefined]
+  | undefined;
+
+function currentMonthKey(): string {
+  return dayjs().format('YYYY-MM');
+}
+
+/** 月份搜索值 → {from,to}（「至今」按站点当前自然月解析） */
+function resolveOaMonthRangeParam(raw: unknown): { from?: string; to?: string } {
+  const toYm = (v: unknown): string | undefined => {
+    if (v == null || v === '') return undefined;
+    if (v === OA_MONTH_PRESENT) return OA_MONTH_PRESENT;
+    if (dayjs.isDayjs(v)) return v.isValid() ? v.format('YYYY-MM') : undefined;
+    const text = String(v).trim();
+    if (/^\d{4}-\d{2}$/.test(text)) return text;
+    const parsed = dayjs(text);
+    return parsed.isValid() ? parsed.format('YYYY-MM') : undefined;
+  };
+  if (Array.isArray(raw)) {
+    const from = toYm(raw[0]);
+    if (!from) return {};
+    const endRaw = raw[1];
+    if (endRaw === OA_MONTH_PRESENT) return { from, to: currentMonthKey() };
+    const to = toYm(endRaw);
+    if (!to) return { from, to: from };
+    return from > to ? { from: to, to: from } : { from, to };
+  }
+  const single = toYm(raw);
+  if (!single) return {};
+  if (single === OA_MONTH_PRESENT) return { from: currentMonthKey(), to: currentMonthKey() };
+  return { from: single, to: single };
+}
+
+/** 高级搜索：月份范围选择（截止可勾选「至今」） */
+const OaMonthRangeSearch: React.FC<{
+  value?: OaMonthRangeSearchValue;
+  onChange?: (v: OaMonthRangeSearchValue) => void;
+  allowPresentEnd?: boolean;
+}> = ({ value, onChange, allowPresentEnd = true }) => {
+  const { t } = useTranslation();
+  const start = Array.isArray(value) ? value[0] : undefined;
+  const endRaw = Array.isArray(value) ? value[1] : undefined;
+  const present = endRaw === OA_MONTH_PRESENT;
+  return (
+    <Space size={4}>
+      <DatePicker.RangePicker
+        picker="month"
+        allowClear
+        size="small"
+        disabled={[false, present]}
+        value={
+          [start ?? null, present ? null : ((endRaw as Dayjs | undefined) ?? null)] as [
+            Dayjs | null,
+            Dayjs | null,
+          ]
+        }
+        onChange={(v) => {
+          const s = v?.[0] ?? undefined;
+          const e = v?.[1] ?? undefined;
+          if (!s && !e) {
+            onChange?.(undefined);
+            return;
+          }
+          onChange?.([s, present ? OA_MONTH_PRESENT : e]);
+        }}
+      />
+      {allowPresentEnd ? (
+        <Checkbox
+          checked={present}
+          onChange={(e) => {
+            if (e.target.checked) {
+              onChange?.([start, OA_MONTH_PRESENT]);
+            } else {
+              onChange?.(start ? [start, undefined] : undefined);
+            }
+          }}
+        >
+          {t('app.kuaioa.payroll.yearMonthEndPresent')}
+        </Checkbox>
+      ) : null}
+    </Space>
+  );
+};
 
 const OA_WORKFLOW_DRAFT = ['draft'];
 const OA_WORKFLOW_PENDING = ['pending'];
@@ -160,6 +257,10 @@ type Props = {
   detailVariant?: KuaioaDetailDrawerVariant;
   getDetailFn?: (id: number) => Promise<Record<string, unknown>>;
   renderDetailExtra?: (record: Record<string, unknown>, reload: () => void) => React.ReactNode;
+  /** 详情抽屉正文板块（申请内容/明细表等），渲染进 lines 插槽而非右上角 extra */
+  renderDetailBody?: (record: Record<string, unknown>) => React.ReactNode;
+  /** renderDetailBody 板块标题 key；默认明细 */
+  detailBodyTitleKey?: string;
   /** 自定义 Modal 表单区（替换默认 fields 渲染） */
   renderModalBody?: (form: FormInstance, editing: Record<string, unknown> | null) => React.ReactNode;
   /** 表单按 Tab 分组；字段用 formTab 指定归属，未指定归入首个 Tab */
@@ -255,6 +356,8 @@ const KuaioaCrudListPage: React.FC<Props> = ({
   detailVariant = 'master',
   getDetailFn,
   renderDetailExtra,
+  renderDetailBody,
+  detailBodyTitleKey,
   renderModalBody,
   formTabs,
   mapRecordToFormValues,
@@ -550,6 +653,23 @@ const KuaioaCrudListPage: React.FC<Props> = ({
         return col;
       }
 
+      if (field.type === 'month') {
+        col.render = (_, row) => {
+          const raw = row[field.name];
+          return raw == null || raw === '' ? '—' : String(raw);
+        };
+        col.search = {
+          renderFormItem: (_dom, { value, onChange }) => (
+            <OaMonthRangeSearch
+              value={value as OaMonthRangeSearchValue}
+              onChange={onChange}
+              allowPresentEnd={field.monthSearchAllowPresentEnd !== false}
+            />
+          ),
+        };
+        return col;
+      }
+
       if (field.type === 'date' || field.name.endsWith('_date')) {
         col.hideInSearch = true;
         col.render = (_, row) => {
@@ -766,7 +886,11 @@ const KuaioaCrudListPage: React.FC<Props> = ({
               entityType={auditWorkflow.entityType}
               unifiedAudit
               resourcePrefix={auditWorkflow.resourcePrefix}
-              auditNodeKey={auditWorkflow.auditNodeKey}
+              auditNodeKey={
+                typeof auditWorkflow.auditNodeKey === 'function'
+                  ? auditWorkflow.auditNodeKey(record)
+                  : auditWorkflow.auditNodeKey
+              }
               entityName={
                 auditWorkflow.entityNameKey
                   ? t(auditWorkflow.entityNameKey)
@@ -779,6 +903,7 @@ const KuaioaCrudListPage: React.FC<Props> = ({
               rejectedStatuses={OA_WORKFLOW_REJECTED}
               theme="link"
               size="small"
+              beforeAction={auditWorkflow.beforeAction}
               onSuccess={() => {
                 reloadTable();
                 if (detailOpen && detailRecord?.id === record.id) {
@@ -872,10 +997,18 @@ const KuaioaCrudListPage: React.FC<Props> = ({
             if (raw == null) continue;
             selectFilters[field.name] = raw;
           }
+          const monthRangeFilters: Record<string, unknown> = {};
+          for (const field of fields) {
+            if (field.type !== 'month') continue;
+            const { from, to } = resolveOaMonthRangeParam(searchFormValues?.[field.name]);
+            if (from) monthRangeFilters[`${field.name}_from`] = from;
+            if (to) monthRangeFilters[`${field.name}_to`] = to;
+          }
           const res = await fetchFn({
             keyword: pickListSearchKeyword(searchFormValues),
             status: pickSearchString(searchFormValues, 'status'),
             ...selectFilters,
+            ...monthRangeFilters,
           });
           return { data: res.items, success: true, total: res.total };
         }}
@@ -1207,6 +1340,8 @@ const KuaioaCrudListPage: React.FC<Props> = ({
         variant={detailVariant}
         statusEnum={statusEnum}
         statusPresentation={statusPresentation}
+        detailBody={detailRecord && renderDetailBody ? renderDetailBody(detailRecord) : undefined}
+        linesTitle={detailBodyTitleKey ? t(detailBodyTitleKey) : undefined}
         extra={
           detailRecord ? (
             <>
@@ -1216,7 +1351,11 @@ const KuaioaCrudListPage: React.FC<Props> = ({
                   entityType={auditWorkflow.entityType}
                   unifiedAudit
                   resourcePrefix={auditWorkflow.resourcePrefix}
-                  auditNodeKey={auditWorkflow.auditNodeKey}
+                  auditNodeKey={
+                    typeof auditWorkflow.auditNodeKey === 'function'
+                      ? auditWorkflow.auditNodeKey(detailRecord)
+                      : auditWorkflow.auditNodeKey
+                  }
                   entityName={
                     auditWorkflow.entityNameKey
                       ? t(auditWorkflow.entityNameKey)
@@ -1227,6 +1366,7 @@ const KuaioaCrudListPage: React.FC<Props> = ({
                   pendingStatuses={OA_WORKFLOW_PENDING}
                   approvedStatuses={OA_WORKFLOW_APPROVED}
                   rejectedStatuses={OA_WORKFLOW_REJECTED}
+                  beforeAction={auditWorkflow.beforeAction}
                   onSuccess={() => {
                     reloadTable();
                     void openDetail(detailRecord);
