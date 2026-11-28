@@ -24,7 +24,7 @@ import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { formatDateBySiteSetting } from '../../../../../utils/format';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
-import { pickListSearchKeyword } from '../../../../../utils/tableQueryKey';
+import { pickListSearchKeyword, pickSearchString } from '../../../../../utils/tableQueryKey';
 import {
   alignProColumns,
   GLOBAL_DOC_LIST_FIELD_RANK,
@@ -89,9 +89,13 @@ const AttendanceDayRegisterPage: React.FC = () => {
     })();
   }, []);
 
+  const modeInitRef = useRef(false);
   useEffect(() => {
     setModalOpen(false);
-    actionRef.current?.reload();
+    if (modeInitRef.current) {
+      actionRef.current?.reload();
+    }
+    modeInitRef.current = true;
   }, [mode]);
 
   const createButtonText = useMemo(
@@ -258,6 +262,7 @@ const AttendanceDayRegisterPage: React.FC = () => {
         key: 'register_code',
         width: 150,
         uniTableKeepWidth: true,
+        search: false,
         render: (_, record) => (
           <a onClick={() => void openDetail(record)}>{String(record.register_code ?? '')}</a>
         ),
@@ -400,6 +405,10 @@ const AttendanceDayRegisterPage: React.FC = () => {
                     {
                       key: 'batch-delete',
                       label: t('common.batchDelete'),
+                      requireConfirm: true,
+                      confirmTitle: t('common.confirmBatchDelete'),
+                      confirmDescription: (count) =>
+                        t('common.confirmBatchDeleteContent', { count }),
                       onClick: (keys) => void handleBatchDelete(keys),
                     },
                   ]}
@@ -411,6 +420,7 @@ const AttendanceDayRegisterPage: React.FC = () => {
           const res = await listAttendanceDayRegisters({
             register_type: mode,
             keyword: pickListSearchKeyword(searchFormValues),
+            workshop_name: pickSearchString(searchFormValues, 'workshop_name'),
           });
           return { data: res.items, success: true, total: res.total };
         }}

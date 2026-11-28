@@ -217,7 +217,8 @@
                 "permission": "kuaioa:payroll:read",
                 "sort_order": 2
               }
-            ]
+            ],
+            "icon": "barChart3"
           },
           {
             "title": "app.kuaioa.menu.group.training",
@@ -750,7 +751,15 @@
         "uuid",
         "code",
         "name",
-        "label"
+        "label",
+        "workshop_name",
+        "production_line_name",
+        "department_name",
+        "status",
+        "employment_type",
+        "bank_name",
+        "bank_account",
+        "living_allowance"
       ],
       "data_scope_key": "kuaioa:employee"
     }

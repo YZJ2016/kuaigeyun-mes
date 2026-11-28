@@ -20,15 +20,20 @@ _PROVIDERS = [
         name_field="full_name",
         order_by="employee_code",
         scope_resource="kuaioa:employee",
+        status_field="status",
+        active_status="active",
         extra_fields=(
             "workshop_name",
             "production_line_name",
             "department_name",
+            "status",
+            "employment_type",
+        ),
+        # display 码默认授予全员：收款账户/生活费标准仅 employee:read 持有者可见
+        sensitive_extra_fields=(
             "bank_name",
             "bank_account",
             "living_allowance",
-            "status",
-            "employment_type",
         ),
     ),
 ]

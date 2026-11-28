@@ -44,6 +44,60 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'kuaiplm-system-archive-merge-r01',
+    date: '2026-11-28',
+    type: 'major',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaiplm-system-archive-merge-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaiplm-system-archive-merge-r01.description',
+  },
+  {
+    id: 'kuaiplm-workbench-project-loop-r01',
+    date: '2026-11-28',
+    type: 'feature',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaiplm-workbench-project-loop-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaiplm-workbench-project-loop-r01.description',
+  },
+  {
+    id: 'kuaiplm-proposal-push-rd-r01',
+    date: '2026-11-28',
+    type: 'feature',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaiplm-proposal-push-rd-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaiplm-proposal-push-rd-r01.description',
+  },
+  {
+    id: 'kuaiplm-forms-dict-bom-import-r01',
+    date: '2026-11-28',
+    type: 'feature',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaiplm-forms-dict-bom-import-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaiplm-forms-dict-bom-import-r01.description',
+  },
+  {
+    id: 'kuaioa-employee-sensitive-fields-permission-gate-r01',
+    date: '2026-11-28',
+    type: 'security',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaioa-employee-sensitive-fields-permission-gate-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaioa-employee-sensitive-fields-permission-gate-r01.description',
+  },
+  {
+    id: 'kuaioa-attendance-payroll-review-hardening-r01',
+    date: '2026-11-28',
+    type: 'fix',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaioa-attendance-payroll-review-hardening-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaioa-attendance-payroll-review-hardening-r01.description',
+  },
+  {
     id: 'kuaioa-attendance-fill-register-enhancements-r01',
     date: '2026-11-28',
     type: 'feature',

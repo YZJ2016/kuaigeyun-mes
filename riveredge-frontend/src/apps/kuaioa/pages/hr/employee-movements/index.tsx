@@ -36,7 +36,7 @@ import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { getDepartmentTree } from '../../../../../services/department';
-import { getUserList } from '../../../../../services/user';
+import { searchUserDisplay } from '../../../../../services/user';
 import { getPopupContainerInModal } from '../../../../../utils/modalEventIsolation';
 import OaSingleFileField, {
   extractOaSingleFileUuid,
@@ -210,7 +210,13 @@ const EmployeeMovementsPage: React.FC = () => {
           getDepartmentTree({ host_resource: 'kuaioa:employee' }),
           loadOaWorkshopNameOptions(),
           loadOaProductionLineNameOptions(),
-          getUserList({ page: 1, page_size: 200, is_active: true }),
+          // 人事专员常无 system:user:read：接收人走 display-search 免系统用户读权限
+          searchUserDisplay({
+            page: 1,
+            page_size: 200,
+            is_active: true,
+            host_resource: 'kuaioa:employee',
+          }),
         ]);
       if (cancelled) return;
       if (empSettled.status === 'fulfilled') {

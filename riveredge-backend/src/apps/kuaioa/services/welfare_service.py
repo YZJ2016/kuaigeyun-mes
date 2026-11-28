@@ -446,7 +446,7 @@ class AnnualPayrollStatsService:
                     buckets[target] = _empty_annual_bucket(emp, y)
             buckets = {k: v for k, v in buckets.items() if k == target}
 
-        term = (keyword or "").strip()
+        term = "" if employee_id else (keyword or "").strip()
         if term:
             name_q = KuaioaEmployeeProfile.filter(
                 tenant_id=tenant_id, deleted_at__isnull=True

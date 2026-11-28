@@ -46,6 +46,7 @@ from apps.master_data.services.performance_service import HOLIDAY_TYPE_LEGAL
 from core.utils.timezone_utils import resolve_business_datetime, to_site_date
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError
 from infra.models.user import User
+from tortoise.transactions import in_transaction
 
 _ALLOWED_MARK = frozenset({"normal", "leave", "rest"})
 _DEFAULT_HOURS = Decimal("8")
@@ -215,6 +216,7 @@ class AttendanceService:
                 await self._normalize_seeded_calendar_hours(sheet, legal_dates)
                 await self._prune_days_after_leave(sheet)
                 await self.sync_linked_marks(sheet, user_id=user_id)
+                await self._replay_leave_marks(sheet, user_id)
             except Exception as exc:
                 # 名单/联动同步失败不再静默：透出原因供填报页提示
                 logger.warning(
@@ -311,11 +313,22 @@ class AttendanceService:
         leave_other_month = await self._approved_leaves_outside_month(
             tenant_id, employees, first, last
         )
+        night_register_skipped = 0
+        if not sheet.has_night:
+            night_register_skipped = await KuaioaAttendanceDayRegister.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+                register_type="night",
+                workshop_name=sheet.workshop_name,
+                date_from__lte=last,
+                date_to__gte=first,
+            ).count()
         return {
             "new_hires": new_hires,
             "left_blocked": left_blocked,
             "missing_roster": missing_roster,
             "leave_other_month": leave_other_month,
+            "night_register_skipped": night_register_skipped,
         }
 
     async def _approved_leaves_outside_month(
@@ -620,7 +633,7 @@ class AttendanceService:
         return result
 
     async def _replay_leave_marks(
-        self, sheet: KuaioaAttendanceSheet, user_id: int
+        self, sheet: KuaioaAttendanceSheet, user_id: Optional[int] = None
     ) -> int:
         """名单刷新补格后回放：重放与本单月份重叠的已审批请假/出差回写。"""
         year, month = _parse_year_month(sheet.year_month)
@@ -660,8 +673,10 @@ class AttendanceService:
         if not day:
             raise NotFoundError("考勤日格不存在")
         payload = data.model_dump(exclude_unset=True)
-        if day.leave_request_id and "regular_hours" in payload:
-            raise BusinessLogicError("关联请假的日格正班工时不可修改")
+        if day.leave_request_id and (
+            "regular_hours" in payload or "mark" in payload
+        ):
+            raise BusinessLogicError("关联请假的日格正班工时与标记不可修改")
         year, month = _parse_year_month(sheet.year_month)
         first, last, _ = _month_bounds(year, month)
         legal_dates = await _load_legal_holiday_dates(tenant_id, first, last)
@@ -719,6 +734,8 @@ class AttendanceService:
             raise BusinessLogicError("结束日期无效")
         if end_date < work_date:
             raise BusinessLogicError("结束日期不能早于开始日期")
+        if (end_date - work_date).days > 62:
+            raise BusinessLogicError("一次批量标记最多 62 天")
         if data.mark and data.mark not in _ALLOWED_MARK:
             raise BusinessLogicError("日格标记无效")
         if data.is_night and not sheet.has_night:
@@ -771,8 +788,8 @@ class AttendanceService:
         first, last, _ = _month_bounds(year, month)
         legal_dates = await _load_legal_holiday_dates(int(sheet.tenant_id), first, last)
         for day in rows:
-            if mark == "rest" and day.leave_request_id:
-                # 已通过请假优先：休息登记不覆盖
+            if day.leave_request_id:
+                # 已通过请假优先：登记联动不覆盖（与 sync_linked_marks 口径一致）
                 continue
             if mark is not None:
                 day.mark = mark
@@ -928,52 +945,54 @@ class AttendanceService:
             by_month.setdefault(key, []).append(cur)
             cur += timedelta(days=1)
 
-        marked = 0
-        for year_month, dates in by_month.items():
-            sheet = await self._resolve_draft_sheet_for_register(
+        async with in_transaction():
+            marked = 0
+            for year_month, dates in by_month.items():
+                sheet = await self._resolve_draft_sheet_for_register(
+                    tenant_id,
+                    year_month=year_month,
+                    workshop_name=workshop,
+                    production_line_name=line,
+                    register_type=register_type,
+                    user_id=user_id,
+                    employment_types=employment_types or None,
+                )
+                await self.refresh_roster(tenant_id, int(sheet.id), user_id)
+                sheet = await self._get_sheet_row(tenant_id, int(sheet.id))
+                marked += await self._apply_marks_for_dates(
+                    sheet,
+                    dates,
+                    mark="rest" if register_type == "rest" else None,
+                    is_night=True if register_type == "night" else None,
+                    employee_ids=mark_employee_ids or None,
+                    user_id=user_id,
+                )
+
+            summary = await self._register_employee_summary(
+                tenant_id, employee_ids, employment_types
+            )
+
+            code = await generate_daily_code(
+                KuaioaAttendanceDayRegister,
                 tenant_id,
-                year_month=year_month,
-                workshop_name=workshop,
-                production_line_name=line,
-                register_type=register_type,
-                user_id=user_id,
-                employment_types=employment_types or None,
+                "ADR",
+                code_field="register_code",
             )
-            if register_type == "night" and not sheet.has_night:
-                raise BusinessLogicError("请先使用夜班模板考勤单，或新建时勾选夜班模板")
-            await self.refresh_roster(tenant_id, int(sheet.id), user_id)
-            sheet = await self._get_sheet_row(tenant_id, int(sheet.id))
-            marked += await self._apply_marks_for_dates(
-                sheet,
-                dates,
-                mark="rest" if register_type == "rest" else None,
-                is_night=True if register_type == "night" else None,
-                employee_ids=mark_employee_ids or None,
-                user_id=user_id,
-            )
-
-        summary = await self._register_employee_summary(
-            tenant_id, employee_ids, employment_types
-        )
-
-        code = await generate_daily_code(
-            KuaioaAttendanceDayRegister, tenant_id, "ADR", code_field="register_code"
-        )
-        payload: dict[str, Any] = {
-            "tenant_id": tenant_id,
-            "register_code": code,
-            "register_type": register_type,
-            "date_from": date_from,
-            "date_to": date_to,
-            "workshop_name": workshop,
-            "production_line_name": line,
-            "employment_types": employment_types,
-            "employee_ids": employee_ids,
-            "employee_summary": summary,
-            "marked_cell_count": marked,
-        }
-        await apply_create_audit_by_user_id(payload, user_id)
-        row = await KuaioaAttendanceDayRegister.create(**payload)
+            payload: dict[str, Any] = {
+                "tenant_id": tenant_id,
+                "register_code": code,
+                "register_type": register_type,
+                "date_from": date_from,
+                "date_to": date_to,
+                "workshop_name": workshop,
+                "production_line_name": line,
+                "employment_types": employment_types,
+                "employee_ids": employee_ids,
+                "employee_summary": summary,
+                "marked_cell_count": marked,
+            }
+            await apply_create_audit_by_user_id(payload, user_id)
+            row = await KuaioaAttendanceDayRegister.create(**payload)
         return model_to_dict(row)
 
     async def _get_day_register_row(
@@ -1152,9 +1171,19 @@ class AttendanceService:
                 # 已通过请假优先，登记联动不覆盖
                 continue
             eid = int(day.employee_id)
-            cov = cover_all.get(day.work_date) or cover_scoped.get(
-                (eid, day.work_date)
+            cov_all = cover_all.get(day.work_date) or {}
+            cov_scoped = cover_scoped.get((eid, day.work_date)) or {}
+            cov = (
+                {
+                    "rest": bool(cov_all.get("rest") or cov_scoped.get("rest")),
+                    "night": bool(cov_all.get("night") or cov_scoped.get("night")),
+                }
+                if (cov_all or cov_scoped)
+                else None
             )
+            if cov and cov["night"] and not sheet.has_night:
+                # 非夜班考勤单不写夜班标记（登记仍覆盖其它夜班单）
+                cov["night"] = False
             in_reset = bool(
                 reset_dates
                 and day.work_date in reset_dates
@@ -1281,35 +1310,40 @@ class AttendanceService:
         row.employee_summary = await self._register_employee_summary(
             tenant_id, employee_ids, employment_types
         )
-        await touch_updated(row, user_id)
-        await row.save()
+        async with in_transaction():
+            await touch_updated(row, user_id)
+            await row.save()
 
-        months = self._register_month_keys(old_snapshot.date_from, old_snapshot.date_to)
-        months |= self._register_month_keys(date_from, date_to)
-        workshops = {old_snapshot.workshop_name, workshop}
-        sheets = await self._affected_draft_sheets(tenant_id, workshops, months)
-        marked = 0
-        for sheet in sheets:
-            reset_scope = await self._register_reset_scope(old_snapshot, sheet)
-            await self.sync_linked_marks(sheet, user_id=user_id, reset_scope=reset_scope)
-            scope = await self._register_reset_scope(row, sheet)
-            if not scope:
-                continue
-            q = KuaioaAttendanceDay.filter(
-                tenant_id=tenant_id,
-                sheet_id=sheet.id,
-                deleted_at__isnull=True,
-                work_date__in=list(scope["dates"]),
+            months = self._register_month_keys(
+                old_snapshot.date_from, old_snapshot.date_to
             )
-            if scope["employee_ids"] is not None:
-                q = q.filter(employee_id__in=list(scope["employee_ids"]))
-            if row.register_type == "rest":
-                q = q.filter(mark="rest")
-            else:
-                q = q.filter(is_night=True)
-            marked += await q.count()
-        row.marked_cell_count = marked
-        await row.save()
+            months |= self._register_month_keys(date_from, date_to)
+            workshops = {old_snapshot.workshop_name, workshop}
+            sheets = await self._affected_draft_sheets(tenant_id, workshops, months)
+            marked = 0
+            for sheet in sheets:
+                reset_scope = await self._register_reset_scope(old_snapshot, sheet)
+                await self.sync_linked_marks(
+                    sheet, user_id=user_id, reset_scope=reset_scope
+                )
+                scope = await self._register_reset_scope(row, sheet)
+                if not scope:
+                    continue
+                q = KuaioaAttendanceDay.filter(
+                    tenant_id=tenant_id,
+                    sheet_id=sheet.id,
+                    deleted_at__isnull=True,
+                    work_date__in=list(scope["dates"]),
+                )
+                if scope["employee_ids"] is not None:
+                    q = q.filter(employee_id__in=list(scope["employee_ids"]))
+                if row.register_type == "rest":
+                    q = q.filter(mark="rest")
+                else:
+                    q = q.filter(is_night=True)
+                marked += await q.count()
+            row.marked_cell_count = marked
+            await row.save()
         return model_to_dict(row)
 
     async def delete_day_register(
@@ -1320,14 +1354,15 @@ class AttendanceService:
         sheets = await self._affected_draft_sheets(
             tenant_id, {row.workshop_name}, months
         )
-        row.deleted_at = resolve_business_datetime()
-        await touch_updated(row, user_id)
-        await row.save()
-        for sheet in sheets:
-            reset_scope = await self._register_reset_scope(row, sheet)
-            await self.sync_linked_marks(
-                sheet, user_id=user_id, reset_scope=reset_scope
-            )
+        async with in_transaction():
+            row.deleted_at = resolve_business_datetime()
+            await touch_updated(row, user_id)
+            await row.save()
+            for sheet in sheets:
+                reset_scope = await self._register_reset_scope(row, sheet)
+                await self.sync_linked_marks(
+                    sheet, user_id=user_id, reset_scope=reset_scope
+                )
 
     async def _register_employee_summary(
         self,
@@ -1421,7 +1456,7 @@ class AttendanceService:
         return None
 
     async def apply_leave_to_attendance(
-        self, tenant_id: int, leave: KuaioaLeaveRequest, user_id: int
+        self, tenant_id: int, leave: KuaioaLeaveRequest, user_id: Optional[int]
     ) -> int:
         """请假/出差审批通过后回写未提交考勤日格。返回更新格数。
 
@@ -1469,6 +1504,9 @@ class AttendanceService:
                 deleted_at__isnull=True,
             )
             for day in days:
+                if day.leave_request_id and int(day.leave_request_id) != int(leave.id):
+                    # 已被另一张请假单挂链，避免覆盖后反审写乱对方考勤
+                    continue
                 sheet = await KuaioaAttendanceSheet.get_or_none(
                     id=day.sheet_id, tenant_id=tenant_id, deleted_at__isnull=True
                 )
@@ -1502,7 +1540,7 @@ class AttendanceService:
         return updated
 
     async def clear_leave_from_attendance(
-        self, tenant_id: int, leave: KuaioaLeaveRequest, user_id: int
+        self, tenant_id: int, leave: KuaioaLeaveRequest, user_id: Optional[int]
     ) -> int:
         """审批撤销/反审时清除该请假单回写的日格，按日类型恢复默认工时。"""
         days = await KuaioaAttendanceDay.filter(
@@ -1586,11 +1624,17 @@ class AttendanceService:
         )
         standard = Decimal(str(sheet.standard_hours or _DEFAULT_HOURS))
         existing: set[tuple[int, date]] = set()
+        soft_deleted: dict[tuple[int, date], KuaioaAttendanceDay] = {}
         if only_missing:
             rows = await KuaioaAttendanceDay.filter(
-                tenant_id=sheet.tenant_id, sheet_id=sheet.id, deleted_at__isnull=True
-            ).only("employee_id", "work_date")
-            existing = {(int(r.employee_id), r.work_date) for r in rows}
+                tenant_id=sheet.tenant_id, sheet_id=sheet.id
+            )
+            for r in rows:
+                key = (int(r.employee_id), r.work_date)
+                if r.deleted_at is None:
+                    existing.add(key)
+                else:
+                    soft_deleted[key] = r
 
         created = 0
         for emp in employees:
@@ -1601,6 +1645,14 @@ class AttendanceService:
                     continue
                 key = (int(emp.id), cur)
                 if key in existing:
+                    cur += timedelta(days=1)
+                    continue
+                stale = soft_deleted.pop(key, None)
+                if stale is not None:
+                    # 离职日期后移/清空后刷新名单：复活软删日格，避免唯一约束冲突
+                    stale.deleted_at = None
+                    await stale.save()
+                    created += 1
                     cur += timedelta(days=1)
                     continue
                 kind = _classify_day(cur, legal_dates)

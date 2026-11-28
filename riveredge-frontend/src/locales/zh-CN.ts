@@ -2632,6 +2632,30 @@ export default {
   'components.syncFromSource.stepIncrementalEmpty': '水位内无变更',
   'components.syncFromSource.stepSourceEmptyContinue':
     '源端未返回分组行（拉取 0 条），本步完成；后续物料同步会按物料行补齐本地分组',
+  'pages.dashboard.updateLog.entries.kuaiplm-system-archive-merge-r01.title':
+    '研发项目体系归档并入交付物',
+  'pages.dashboard.updateLog.entries.kuaiplm-system-archive-merge-r01.description':
+    '研发项目的 25 项体系归档清单直接落入项目交付物，支持上传、关联既有单据、标记缺项与验收流转；过阶段门时自动校验本阶段必备归档是否齐全，关联单据可按 9 类单据搜索选择并校验归属与样机轮次。',
+  'pages.dashboard.updateLog.entries.kuaiplm-workbench-project-loop-r01.title':
+    '研发项目工作台实验委托与工程变更闭环',
+  'pages.dashboard.updateLog.entries.kuaiplm-workbench-project-loop-r01.description':
+    '项目详情新增使用指引与实验委托、工程变更磁贴深链，按 project_id 直达过滤列表；实验委托新建默认研发类型，工程变更支持按项目过滤并随标签页软刷新。',
+  'pages.dashboard.updateLog.entries.kuaiplm-proposal-push-rd-r01.title':
+    '项目建议书一键下推研发项目',
+  'pages.dashboard.updateLog.entries.kuaiplm-proposal-push-rd-r01.description':
+    '已审核或已下发的项目建议可一键下推生成研发项目并自动建立关联，避免重复建档。',
+  'pages.dashboard.updateLog.entries.kuaiplm-forms-dict-bom-import-r01.title':
+    '研发单据规范与多级 BOM 导入',
+  'pages.dashboard.updateLog.entries.kuaiplm-forms-dict-bom-import-r01.description':
+    '交付物类型接入系统字典并支持下拉快速新增；样机制作书、物料评审、模具样品单、BOM 协同项目字段支持手填旧项目代号；BOM 协同可导入 ERP 多级展开 Excel 并自动拆分电子与结构分区；图纸反查发放借阅子菜单并入图纸管理。',
+  'pages.dashboard.updateLog.entries.kuaioa-employee-sensitive-fields-permission-gate-r01.title':
+    '员工敏感字段回显按权限控制',
+  'pages.dashboard.updateLog.entries.kuaioa-employee-sensitive-fields-permission-gate-r01.description':
+    '员工引用回显中的银行账户、开户行与生活补助等敏感字段，仅对具备员工查看权限的账号返回；无权限账号仍可获得工号、姓名、车间、部门等基础信息。需重启后端并同步应用清单。',
+  'pages.dashboard.updateLog.entries.kuaioa-attendance-payroll-review-hardening-r01.title':
+    '考勤与年度工资导入修正加固',
+  'pages.dashboard.updateLog.entries.kuaioa-attendance-payroll-review-hardening-r01.description':
+    '年度工资导入拒绝负数金额，个税与房租水电仅写入首个涉及月份避免重复累计，删除与重新导入更安全。考勤日登记编辑与删除纳入事务保护，夜班登记不再误覆盖普通登记，批量删除增加二次确认；员工列表高级搜索的部门条件恢复生效。需重启后端并更新 Web 端。',
   'pages.dashboard.updateLog.entries.kuaioa-attendance-fill-register-enhancements-r01.title':
     '轻办公考勤填报与日登记增强',
   'pages.dashboard.updateLog.entries.kuaioa-attendance-fill-register-enhancements-r01.description':
@@ -4849,7 +4873,7 @@ export default {
   'app.ind-foreign-trade.field.capacity': '所需生产能力',
   'app.ind-foreign-trade.createExportCustomer': '新建外贸客户',
   'app.ind-foreign-trade.dashboard.loadFailed': '外贸工作台加载失败',
-  'app.ind-foreign-trade.dashboard.inactiveHint': '连续7天未新增跟进',
+  'app.ind-foreign-trade.dashboard.inactiveHint': '连续{{days}}天未新增跟进',
   'app.ind-foreign-trade.dashboard.recordsHint': '累计跟进 {{count}} 条',
   'app.ind-foreign-trade.exportFileName': '外贸客户_{{date}}.csv',
   'app.ind-foreign-trade.followUpExportFileName': '外贸客户跟进_{{date}}.csv',
@@ -5047,6 +5071,8 @@ export default {
   'app.ind-relay.autoReport.autoClearConnectionHint':
     '需先在 IoT 接入配置中创建方向为「发送」的 MQTT 连接',
   'app.ind-relay.autoReport.autoClearConnectionPlaceholder': '请选择发送型 MQTT 连接',
+  'app.ind-relay.autoReport.autoClearConnectionEmpty': '暂无发送型连接，请先在 IoT 接入配置创建',
+  'app.ind-relay.autoReport.zscl': '在制数量',
   'app.ind-relay.autoReport.autoClearTopic': '发送主题',
   'app.ind-relay.autoReport.autoClearTopicHint': '留空时使用所选连接上配置的发送主题',
   'app.ind-relay.autoReport.autoClearTopicPlaceholder': '例如 factory/line1/command',
@@ -9744,11 +9770,13 @@ export default {
   'app.kuaiplm.projectProposal.status.rejected': '已驳回',
   'app.kuaiplm.projectProposal.actions.fillSupplier': '填供应商',
   'app.kuaiplm.projectProposal.actions.issue': '下发研发',
+  'app.kuaiplm.projectProposal.actions.pushRdProject': '下推研发项目',
   'app.kuaiplm.projectProposal.messages.submitSuccess': '已提交审核',
   'app.kuaiplm.projectProposal.messages.approveSuccess': '审核通过',
   'app.kuaiplm.projectProposal.messages.rejectSuccess': '已驳回',
   'app.kuaiplm.projectProposal.messages.noExportData': '暂无可导出的项目建议',
   'app.kuaiplm.projectProposal.messages.issueSuccess': '已下发研发',
+  'app.kuaiplm.projectProposal.messages.pushRdSuccess': '已下推研发项目并建立关联',
   'app.kuaiplm.projectProposal.messages.supplierSuccess': '供应商信息已保存',
   'app.kuaiplm.projectProposal.messages.deleteOnlyDraft': '仅草稿或已驳回可删除，请重新勾选',
   'app.kuaiplm.projectProposal.capabilitiesColumn': '建议书进度',
@@ -34394,6 +34422,21 @@ export default {
   'app.kuaizhizao.quality.traceability.nodeType.salesReturn': '销售退货',
   'app.kuaizhizao.quality.traceability.nodeType.materialBinding': '物料绑定',
   'app.kuaizhizao.quality.traceability.nodeType.productionPicking': '生产领料',
+  'app.kuaizhizao.quality.traceability.nodeType.salesForecast': '销售预测',
+  'app.kuaizhizao.quality.traceability.nodeType.salesOrder': '销售订单',
+  'app.kuaizhizao.quality.traceability.nodeType.demand': '需求',
+  'app.kuaizhizao.quality.traceability.nodeType.demandComputation': '需求计算',
+  'app.kuaizhizao.quality.traceability.nodeType.purchaseRequisition': '采购申请',
+  'app.kuaizhizao.quality.traceability.nodeType.purchaseOrder': '采购订单',
+  'app.kuaizhizao.quality.traceability.nodeType.otherInbound': '其他入库',
+  'app.kuaizhizao.quality.traceability.nodeType.otherOutbound': '其他出库',
+  'app.kuaizhizao.quality.traceability.nodeType.inventoryTransfer': '库存调拨',
+  'app.kuaizhizao.quality.traceability.nodeType.materialReturn': '生产退料',
+  'app.kuaizhizao.quality.traceability.nodeType.materialBorrow': '物料借用',
+  'app.kuaizhizao.quality.traceability.nodeType.purchaseReturn': '采购退货',
+  'app.kuaizhizao.quality.traceability.nodeType.deliveryNotice': '发货通知',
+  'app.kuaizhizao.quality.traceability.nodeType.salesInvoice': '销售发票',
+  'app.kuaizhizao.quality.traceability.nodeType.receivable': '应收单',
   'app.kuaizhizao.quality.spc.noPermission': '暂无SPC查看权限',
   'app.kuaizhizao.quality.spc.pageTitle': 'SPC 监控（I-MR）',
   'app.kuaizhizao.quality.spc.characteristicName': '质量特性',
@@ -50802,6 +50845,7 @@ export default {
   'app.kuaireport.menu.reports.edit': '设计报表',
   'app.kuaireport.menu.reports.view': '预览报表',
   'app.kuaireport.menu.dashboards': '大屏中心',
+  'app.kuaireport.menu.distribution': '订阅分发',
   'app.kuaireport.menu.dashboards.list': '大屏列表',
   'app.kuaireport.menu.dashboards.new': '新建大屏',
   'app.kuaireport.menu.dashboards.design': '设计大屏',
@@ -52984,12 +53028,16 @@ export default {
   'app.kuaioa.common.uploadFile': '上传文件（txt/md/csv/json）',
   'app.kuaioa.common.viewAttachment': '查看附件',
   'app.kuaioa.formRequest.formData': '表单数据',
+  'app.kuaioa.formRequest.presetFieldsMissing':
+    '表单模板缺少约定字段（{{fields}}），请在模板设计器套用约定字段后重新提交',
+  'app.kuaioa.formRequest.fieldRequired': '字段「{{label}}」必填',
   'app.kuaioa.formRequest.applicationContent': '申请内容',
   'app.kuaioa.formRequest.template': '表单模板',
   'app.kuaioa.formRequest.templatePlaceholder': '请选择表单模板',
   'app.kuaioa.formSchema.comp.date': '日期',
   'app.kuaioa.formSchema.comp.datetime': '日期时间',
   'app.kuaioa.formSchema.comp.department': '部门',
+  'app.kuaioa.formSchema.comp.department_ids': '部门多选',
   'app.kuaioa.formSchema.comp.file': '附件',
   'app.kuaioa.formSchema.comp.number': '数字',
   'app.kuaioa.formSchema.comp.select': '下拉选择',
@@ -52997,6 +53045,7 @@ export default {
   'app.kuaioa.formSchema.comp.text': '单行文本',
   'app.kuaioa.formSchema.comp.textarea': '多行文本',
   'app.kuaioa.formSchema.comp.user': '用户',
+  'app.kuaioa.formSchema.comp.user_ids': '用户多选',
   'app.kuaioa.formSchema.duplicateName': '字段名称重复',
   'app.kuaioa.formSchema.empty': '暂无表单字段，请从左侧拖入组件',
   'app.kuaioa.formSchema.fieldLabel': '显示名称',
@@ -54901,6 +54950,7 @@ export default {
   'app.kuaiai.guide.title': '智能实施引导',
   'app.kuaiai.guide.subtitle': '按角色选择实施问题，AI 实施顾问将逐步反问并给出配置路径',
   'app.kuaiai.guide.noPermission': '当前账号没有 AI 对话权限（kuaiai:act:execute），请联系管理员授权',
+  'app.kuaiai.guide.entryUnavailable': 'KU-AI 应用未启用或当前账号无入口权限（kuaiai:entry:read），请联系管理员',
   'app.kuaiai.guide.roles.admin': '管理员',
   'app.kuaiai.guide.roles.production': '生产',
   'app.kuaiai.guide.roles.purchase': '采购',

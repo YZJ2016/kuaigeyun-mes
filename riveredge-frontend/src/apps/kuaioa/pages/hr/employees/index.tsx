@@ -84,7 +84,7 @@ const EmployeesPage: React.FC = () => {
         setWorkshopOptions([]);
         setLineOptions([]);
       });
-    void getDepartmentTree()
+    void getDepartmentTree({ host_resource: 'kuaioa:employee' })
       .then((res) => {
         if (cancelled) return;
         const names: string[] = [];

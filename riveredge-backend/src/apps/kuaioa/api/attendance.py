@@ -1,7 +1,6 @@
 """月度考勤 API。"""
 
 from typing import Optional
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from fastapi.responses import StreamingResponse
@@ -16,6 +15,7 @@ from apps.kuaioa.schemas.attendance import (
 )
 from apps.kuaioa.services.attendance_service import AttendanceService
 from core.api.deps.access import require_permission_codes
+from core.utils.content_disposition import build_attachment_content_disposition
 from core.api.deps.deps import get_current_tenant
 from infra.api.deps.deps import get_current_user
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError
@@ -239,6 +239,8 @@ async def delete_day_register(
         return {"success": True}
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"message": str(e)})
+    except BusinessLogicError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": str(e)})
 
 
 @router.post("/sheets/{sheet_id}/submit", summary="Submit attendance sheet")
@@ -283,11 +285,7 @@ async def export_sheet(
         sheet = await service._get_sheet_row(tenant_id, sheet_id)
         stream = await service.export_sheet_excel(tenant_id, sheet_id)
         filename = f"attendance_{sheet.year_month}_{sheet.workshop_name}.xlsx"
-        filename_ascii = filename.encode("ascii", "ignore").decode() or "attendance.xlsx"
-        disposition = (
-            f"attachment; filename=\"{filename_ascii}\"; "
-            f"filename*=UTF-8''{quote(filename)}"
-        )
+        disposition = build_attachment_content_disposition(filename)
         return StreamingResponse(
             stream,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

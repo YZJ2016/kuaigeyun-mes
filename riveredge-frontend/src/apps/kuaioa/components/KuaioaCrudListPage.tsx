@@ -992,7 +992,7 @@ const KuaioaCrudListPage: React.FC<Props> = ({
           const fetchFn = listScope === 'expiring' && expiringListFn ? expiringListFn : listFn;
           const selectFilters: Record<string, unknown> = {};
           for (const field of fields) {
-            if (field.type !== 'select') continue;
+            if (field.type !== 'select' && field.type !== 'department') continue;
             const raw = pickSearchString(searchFormValues, field.name);
             if (raw == null) continue;
             selectFilters[field.name] = raw;

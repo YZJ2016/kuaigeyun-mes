@@ -54,7 +54,6 @@ const AnnualPayrollStatsPage: React.FC = () => {
         const res = await listEmployees({
           status: 'active',
           workshop_name: workshop || undefined,
-          limit: 500,
         });
         setEmployeeOptions(
           res.items.map((e) => ({
@@ -217,7 +216,8 @@ const AnnualPayrollStatsPage: React.FC = () => {
     async (data: unknown[][]): Promise<boolean> => {
       const y = year.year();
       const parsed: Record<string, unknown>[] = [];
-      for (const raw of data || []) {
+      // UniImport onConfirm 传完整矩阵：第 0 行表头、第 1 行示例
+      for (const raw of (data || []).slice(2)) {
         const cells = (raw || []).map((c) => String(c ?? '').trim());
         if (cells.every((c) => !c)) continue;
         const row: Record<string, unknown> = {
@@ -360,15 +360,26 @@ const AnnualPayrollStatsPage: React.FC = () => {
           {perms.canExport && rows.length > 0 ? (
             <Button
               onClick={() => {
-                const exportCols = [
-                  { key: 'workshop_name', title: t('app.kuaioa.attendance.workshop') },
-                  { key: 'employee_name', title: t('app.kuaioa.employee.fullName') },
-                  ...Array.from({ length: 12 }, (_, i) => {
+                const monthCol = (prefix: string, key: string) =>
+                  Array.from({ length: 12 }, (_, i) => {
                     const m = i + 1;
-                    const key = `wage_m${String(m).padStart(2, '0')}`;
-                    return { key, title: t('app.kuaioa.annualStats.monthWage', { month: m }) };
-                  }),
+                    return {
+                      key: `${prefix}_m${String(m).padStart(2, '0')}`,
+                      title: t(`app.kuaioa.annualStats.${key}`, { month: m }),
+                    };
+                  });
+                const exportCols = [
+                  { key: 'employee_name', title: t('app.kuaioa.employee.fullName') },
+                  { key: 'workshop_name', title: t('app.kuaioa.annualStats.unit') },
+                  ...monthCol('wage', 'monthWage'),
                   { key: 'annual_wage', title: t('app.kuaioa.annualStats.annualWage') },
+                  { key: 'tax_total', title: t('app.kuaioa.payroll.taxDeduct') },
+                  ...monthCol('living', 'monthLiving'),
+                  { key: 'rent_utility', title: t('app.kuaioa.annualStats.rentUtility') },
+                  { key: 'living_total', title: t('app.kuaioa.annualStats.livingTotal') },
+                  ...monthCol('insurance', 'monthInsurance'),
+                  { key: 'insurance_total', title: t('app.kuaioa.annualStats.insuranceTotal') },
+                  { key: 'balance_total', title: t('app.kuaioa.annualStats.balanceTotal') },
                 ];
                 void downloadRecordsAsXlsx(rows, exportCols, t('app.kuaioa.annualStats.exportFileName'));
               }}

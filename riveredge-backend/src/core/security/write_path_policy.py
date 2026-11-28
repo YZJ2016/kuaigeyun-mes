@@ -12,7 +12,7 @@ WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _CRITICAL_PATH_RE = re.compile(
     r"/(submit(-[a-z0-9\-]+|_[a-z0-9_]+)?|approve|unapprove|reject|confirm|unconfirm|cancel|"
     r"withdraw(-[a-z0-9\-]+)?|release|revoke(-[a-z0-9\-]+)?|execute|"
-    r"complete|freeze|unfreeze|push-[a-z0-9\-]+|pull-from-[a-z0-9\-]+|"
+    r"complete|freeze|unfreeze|reopen|push-[a-z0-9\-]+|pull-from-[a-z0-9\-]+|"
     r"generate-orders|push-all|recompute|firm-planned|resume|"
     r"repair-settlement)(/|$)",
     re.IGNORECASE,

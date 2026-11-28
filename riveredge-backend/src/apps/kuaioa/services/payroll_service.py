@@ -917,13 +917,35 @@ class PayrollSettlementService:
                 raise BusinessLogicError(
                     f"员工 {name or code} 缺少车间（请填行内车间、筛选车间或档案车间）"
                 )
-            for m in range(1, 13):
-                touched = any(
+            amounts = [
+                getattr(row, f"{prefix}_m{m:02d}")
+                for prefix in ("wage", "living", "insurance")
+                for m in range(1, 13)
+            ] + [row.tax_deduct, row.rent_utility_deduct]
+            if any(v is not None and v < 0 for v in amounts):
+                raise BusinessLogicError(
+                    f"员工 {name or code} 存在负数金额，请核对导入表"
+                )
+            month_cols = [
+                m
+                for m in range(1, 13)
+                if any(
                     getattr(row, f"{prefix}_m{m:02d}") is not None
                     for prefix in ("wage", "living", "insurance")
                 )
-                if touched:
-                    work.setdefault((workshop, m), []).append((emp, row))
+            ]
+            has_annual = (
+                row.tax_deduct is not None or row.rent_utility_deduct is not None
+            )
+            if not month_cols and has_annual:
+                # 仅填年度扣项：挂 1 月结算行，保证年度合计可见
+                month_cols = [1]
+            # 个税/杂项为年度单列值，只写首个触及月份，避免年合计放大 12 倍
+            annual_month = month_cols[0] if has_annual and month_cols else None
+            for m in month_cols:
+                work.setdefault((workshop, m), []).append(
+                    (emp, row, m == annual_month)
+                )
 
         lines_written = 0
         settlements_touched = 0
@@ -968,18 +990,20 @@ class PayrollSettlementService:
                     deleted_at__isnull=True,
                 )
                 by_emp = {int(l.employee_id): l for l in existing}
-                for emp, row in items:
+                for emp, row, apply_annual in items:
                     line = by_emp.get(int(emp.id))
                     if not line:
-                        line = KuaioaPayrollSettlementLine(
-                            tenant_id=tenant_id,
-                            settlement_id=int(sheet.id),
-                            employee_id=int(emp.id),
-                            employee_code=emp.employee_code,
-                            employee_name=emp.full_name,
-                            bank_name=emp.bank_name,
-                            bank_account=emp.bank_account,
-                        )
+                        line_payload: dict[str, Any] = {
+                            "tenant_id": tenant_id,
+                            "settlement_id": int(sheet.id),
+                            "employee_id": int(emp.id),
+                            "employee_code": emp.employee_code,
+                            "employee_name": emp.full_name,
+                            "bank_name": emp.bank_name,
+                            "bank_account": emp.bank_account,
+                        }
+                        await apply_create_audit_by_user_id(line_payload, user_id)
+                        line = await KuaioaPayrollSettlementLine.create(**line_payload)
                         by_emp[int(emp.id)] = line
                     wage = getattr(row, f"wage_m{month:02d}")
                     if wage is not None:
@@ -998,9 +1022,9 @@ class PayrollSettlementService:
                     insurance = getattr(row, f"insurance_m{month:02d}")
                     if insurance is not None:
                         line.insurance_deduct = _d(insurance)
-                    if row.tax_deduct is not None:
+                    if apply_annual and row.tax_deduct is not None:
                         line.tax_deduct = _d(row.tax_deduct)
-                    if row.rent_utility_deduct is not None:
+                    if apply_annual and row.rent_utility_deduct is not None:
                         line.rent_utility_deduct = _d(row.rent_utility_deduct)
                     _recalc_line(line)
                     await touch_updated(line, user_id)
@@ -1020,7 +1044,10 @@ class PayrollSettlementService:
                 await touch_updated(sheet, user_id)
                 await sheet.save()
                 settlements_touched += 1
-        return {"lines": lines_written, "settlements": settlements_touched}
+        return {
+            "lines_created": lines_written,
+            "settlements_created": settlements_touched,
+        }
 
     async def delete_annual_wage_details(
         self, tenant_id: int, year: int, employee_ids: list[int], user_id: int
@@ -1037,13 +1064,20 @@ class PayrollSettlementService:
         sids = [int(s.id) for s in settlements]
         deleted = 0
         if sids:
+            operator = await User.get_or_none(id=int(user_id))
             deleted = await KuaioaPayrollSettlementLine.filter(
                 tenant_id=tenant_id,
                 settlement_id__in=sids,
                 employee_id__in=ids,
                 deleted_at__isnull=True,
-            ).update(deleted_at=resolve_business_datetime())
-        return {"employees": len(ids), "lines": int(deleted)}
+            ).update(
+                deleted_at=resolve_business_datetime(),
+                updated_by=int(user_id),
+                updated_by_name=(
+                    (operator.full_name or operator.username) if operator else None
+                ),
+            )
+        return {"employees_affected": len(ids), "lines_deleted": int(deleted)}
 
     async def list_personal_stats(
         self, tenant_id: int, employee_id: int, year: int
@@ -1051,11 +1085,10 @@ class PayrollSettlementService:
         from apps.kuaioa.services.welfare_service import AnnualPayrollStatsService
 
         rows = await AnnualPayrollStatsService().list_annual_stats(
-            tenant_id, year, keyword=None
+            tenant_id, year, employee_id=employee_id
         )
-        for row in rows:
-            if int(row["employee_id"]) == employee_id:
-                return row
+        if rows:
+            return rows[0]
         emp = await _get_employee(tenant_id, employee_id)
         empty: dict[str, Any] = {
             "employee_id": employee_id,
@@ -1067,12 +1100,15 @@ class PayrollSettlementService:
             "living_total": ZERO,
             "balance_total": ZERO,
             "tax_total": ZERO,
+            "rent_utility": ZERO,
+            "insurance_total": ZERO,
         }
         for m in range(1, 13):
             empty[f"wage_m{m:02d}"] = ZERO
             empty[f"deduct_m{m:02d}"] = ZERO
             empty[f"balance_m{m:02d}"] = ZERO
             empty[f"living_m{m:02d}"] = ZERO
+            empty[f"insurance_m{m:02d}"] = ZERO
         return empty
 
     async def _resolve_minimum_wage(

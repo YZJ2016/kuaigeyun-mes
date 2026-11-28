@@ -8,6 +8,9 @@ from tortoise.expressions import Q
 from tortoise.models import Model
 
 from core.services.authorization.data_scope_service import DataScopeService
+from core.services.authorization.user_permission_service import (
+    UserPermissionService,
+)
 from core.models.model_fields import model_has_field
 from core.utils.search_utils import page_queryset_by_keyword
 from infra.models.user import User
@@ -36,8 +39,17 @@ def make_tenant_model_display_provider(
     scope_resource: str | None = None,
     base_filter: Callable[[], Q] | None = None,
     extra_fields: tuple[str, ...] = (),
+    status_field: str | None = None,
+    active_status: str = "active",
+    sensitive_extra_fields: tuple[str, ...] = (),
 ):
-    """生成 ReferenceDisplayProvider；scope_resource 非空时对列表/resolve 施加 DataScope。"""
+    """生成 ReferenceDisplayProvider；scope_resource 非空时对列表/resolve 施加 DataScope。
+
+    - status_field：模型无 is_active 字段时，用 `status_field == active_status` 映射
+      is_active 过滤（如 status="active" / "left"）。
+    - sensitive_extra_fields：仅当调用方持有 `scope_resource:read` 时才下发的字段
+      （display 码默认授予全员，敏感字段按 read 权限收窄）。
+    """
     order = order_by or code_field
     scope_key = (scope_resource or "").strip() or None
     _resource_key = resource_key
@@ -48,11 +60,33 @@ def make_tenant_model_display_provider(
     _scope_key = scope_key
     _base_filter = base_filter
     _extra_fields = extra_fields
+    _status_field = status_field
+    _active_status = active_status
+    _sensitive_fields = sensitive_extra_fields
 
-    def _extra_of(r: Model) -> dict[str, Any]:
-        if not _extra_fields:
-            return {}
-        return {f: getattr(r, f, None) for f in _extra_fields}
+    async def _include_sensitive(tenant_id: int, user: User) -> bool:
+        if not _sensitive_fields or not _scope_key:
+            return False
+        return await UserPermissionService.has_any_permission(
+            user_id=int(user.id),
+            tenant_id=tenant_id,
+            permission_codes=[f"{_scope_key}:read"],
+        )
+
+    def _extra_of(r: Model, include_sensitive: bool) -> dict[str, Any]:
+        out = {f: getattr(r, f, None) for f in _extra_fields}
+        if include_sensitive:
+            out.update({f: getattr(r, f, None) for f in _sensitive_fields})
+        return out
+
+    def _apply_active_filter(query, is_active: bool):
+        if model_has_field(_model, "is_active"):
+            return query.filter(is_active=is_active)
+        if _status_field and model_has_field(_model, _status_field):
+            if is_active:
+                return query.filter(**{_status_field: _active_status})
+            return query.exclude(**{_status_field: _active_status})
+        return query
 
     class _Provider:
         resource_key = _resource_key
@@ -75,8 +109,8 @@ def make_tenant_model_display_provider(
             extra: dict[str, Any] | None,
         ) -> dict[str, Any]:
             query = self._base_query(tenant_id)
-            if is_active is not None and model_has_field(_model, "is_active"):
-                query = query.filter(is_active=is_active)
+            if is_active is not None:
+                query = _apply_active_filter(query, is_active)
             if _scope_key:
                 query = await DataScopeService.apply(
                     query,
@@ -92,6 +126,7 @@ def make_tenant_model_display_provider(
                 page_size=page_size,
                 order_by=(_order,),
             )
+            include_sensitive = await _include_sensitive(tenant_id, user)
             return {
                 "items": [
                     _row(
@@ -99,7 +134,7 @@ def make_tenant_model_display_provider(
                         uuid=getattr(r, "uuid", None),
                         code=getattr(r, _code_field, None),
                         name=getattr(r, _name_field, None),
-                        **_extra_of(r),
+                        **_extra_of(r, include_sensitive),
                     )
                     for r in rows
                 ],
@@ -138,13 +173,14 @@ def make_tenant_model_display_provider(
                     resource=_scope_key,
                 )
             rows = await query.all()
+            include_sensitive = await _include_sensitive(tenant_id, user)
             return [
                 _row(
                     record_id=r.id,
                     uuid=getattr(r, "uuid", None),
                     code=getattr(r, _code_field, None),
                     name=getattr(r, _name_field, None),
-                    **_extra_of(r),
+                    **_extra_of(r, include_sensitive),
                 )
                 for r in rows
             ]
