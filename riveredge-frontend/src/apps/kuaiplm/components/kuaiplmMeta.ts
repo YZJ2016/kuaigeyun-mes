@@ -126,6 +126,9 @@ export const KUAIPLM_ENGINEERING_LINK_I18N: Record<string, string> = {
   material: 'app.kuaiplm.common.engineeringLink.material',
   work_order: 'app.kuaiplm.common.engineeringLink.workOrder',
   requirement: 'app.kuaiplm.common.engineeringLink.requirement',
+  design_review: 'app.kuaiplm.common.engineeringLink.designReview',
+  fmea: 'app.kuaiplm.common.engineeringLink.fmea',
+  other: 'app.kuaiplm.common.engineeringLink.other',
 };
 
 export const KUAIPLM_KNOWLEDGE_STATUS_I18N: Record<string, string> = {
@@ -301,8 +304,19 @@ export function getKuaiplmEngineeringLinkText(t: TFunction, linkType?: string | 
   return key ? t(key) : linkType;
 }
 
+const KUAIPLM_ENGINEERING_LINK_OPTION_KEYS = [
+  'bom',
+  'drawing',
+  'route',
+  'sop',
+  'material',
+  'work_order',
+  'requirement',
+  'other',
+];
+
 export function getKuaiplmEngineeringLinkOptions(t: TFunction) {
-  return Object.keys(KUAIPLM_ENGINEERING_LINK_I18N).map((value) => ({
+  return KUAIPLM_ENGINEERING_LINK_OPTION_KEYS.map((value) => ({
     value,
     label: getKuaiplmEngineeringLinkText(t, value),
   }));

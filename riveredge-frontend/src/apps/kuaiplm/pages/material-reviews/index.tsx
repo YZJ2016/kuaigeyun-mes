@@ -4,7 +4,7 @@
  */
 
 import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import type { ProColumns, ProDescriptionsItemProps } from '@ant-design/pro-components';
@@ -42,10 +42,8 @@ import {
   detailDrawerBasicColumn,
 } from '../../../../components/layout-templates';
 import { detailDrawerDescriptionItems } from '../../../../components/layout-templates/detailDrawerDescriptionItems';
-import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
 import { useAuditRequired } from '../../../../hooks/useAuditRequired';
 import { useResourcePermissions } from '../../../../hooks/useResourcePermissions';
-import { useAuditRequired } from '../../../../hooks/useAuditRequired';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import { todaySiteDateString } from '../../../../utils/format';
 import { downloadRecordsAsXlsx, type ExportXlsxColumn } from '../../../../utils/exportRecordsXlsx';
@@ -62,7 +60,11 @@ import {
 import { buildDocumentAuditColumns } from '../../../kuaizhizao/pages/shared/documentAuditColumns';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { NEW_SHORTCUT_HINT } from '../../../../utils/globalNewShortcut';
-import Phase2ProjectSelect from '../../components/Phase2ProjectSelect';
+import Phase2ProjectSelect, {
+  formatProjectRefLabel,
+  resolveProjectRefPick,
+} from '../../components/Phase2ProjectSelect';
+import { getRdProject } from '../../services/rd-project';
 import {
   materialReviewApi,
   type MaterialReview,
@@ -127,6 +129,28 @@ const MaterialReviewsPage: React.FC = () => {
   const filterProjectId = searchParams.get('project_id')
     ? Number(searchParams.get('project_id'))
     : undefined;
+
+  const projectRefIdMapRef = useRef(new Map<string, number>());
+  const [filterProjectLabel, setFilterProjectLabel] = useState<string>();
+  useEffect(() => {
+    if (!filterProjectId) {
+      setFilterProjectLabel(undefined);
+      return;
+    }
+    let cancelled = false;
+    void getRdProject(filterProjectId)
+      .then((p) => {
+        if (!cancelled) {
+          const label = formatProjectRefLabel(p.project_code, p.project_name);
+          projectRefIdMapRef.current.set(label, Number(p.id ?? filterProjectId));
+          setFilterProjectLabel(label);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [filterProjectId]);
 
   const actionRef = useRef<ActionType>(null);
   const tableRowsRef = useRef<MaterialReview[]>([]);
@@ -756,7 +780,9 @@ const MaterialReviewsPage: React.FC = () => {
         initialValues={
           editing
             ? {
-                project_id: editing.project_id,
+                project_ref: editing.project_id
+                  ? formatProjectRefLabel(editing.project_code, editing.project_name)
+                  : editing.project_code || '',
                 title: editing.title,
                 remarks: editing.remarks,
                 lines: (editing.lines || []).map((line) => ({
@@ -765,7 +791,7 @@ const MaterialReviewsPage: React.FC = () => {
                 })),
               }
             : {
-                project_id: filterProjectId,
+                project_ref: filterProjectLabel,
                 lines: [{ usage_status: 'preferred' }],
               }
         }
@@ -784,8 +810,15 @@ const MaterialReviewsPage: React.FC = () => {
               messageApi.error(t('app.kuaiplm.materialReview.messages.lineRequired'));
               throw new Error('line required');
             }
+            const projectFields = editing
+              ? null
+              : resolveProjectRefPick(values.project_ref, projectRefIdMapRef.current);
             const payload = {
-              project_id: Number(values.project_id),
+              ...(projectFields?.project_id
+                ? { project_id: projectFields.project_id }
+                : projectFields
+                  ? { project_code: projectFields.project_code || undefined }
+                  : {}),
               title: String(values.title || '').trim(),
               remarks: values.remarks || null,
               lines,
@@ -810,9 +843,10 @@ const MaterialReviewsPage: React.FC = () => {
         <Row gutter={16}>
           <Col span={12}>
             <Phase2ProjectSelect
-              name="project_id"
+              allowManualProjectCode
+              idByLabelRef={projectRefIdMapRef}
               label={t('app.kuaiplm.materialReview.fields.project')}
-              rules={[{ required: true }]}
+              rules={editing ? [] : [{ required: true }]}
               disabled={!!editing}
             />
           </Col>

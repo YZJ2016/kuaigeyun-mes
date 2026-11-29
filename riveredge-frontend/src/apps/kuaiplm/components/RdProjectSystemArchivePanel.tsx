@@ -22,7 +22,6 @@ import {
   LinkOutlined,
 } from '@ant-design/icons';
 import {
-  ProFormText,
   ProFormTextArea,
   ProFormUploadDragger,
 } from '@ant-design/pro-components';
@@ -33,13 +32,17 @@ import { uploadMultipleFiles } from '../../../services/file';
 import {
   acceptSystemArchiveItem,
   clearSystemArchiveItem,
-  linkSystemArchiveItem,
+  linkSystemArchiveTarget,
   markSystemArchiveMissing,
   rejectSystemArchiveItem,
-  uploadSystemArchiveItem,
+  uploadSystemArchiveFile,
+  withdrawSystemArchiveAcceptance,
+  type RdProjectDeliverable,
   type RdProjectSystemArchiveItem,
   type RdProjectSystemArchiveList,
 } from '../services/rd-project';
+import { DeliverableSystemArchiveLinkFormFields } from './DeliverableSystemArchiveLinkFormFields';
+import { buildSystemArchiveLinkPayload } from '../utils/deliverableSystemArchiveLinkForm';
 import { SystemArchiveCapabilitiesTags } from './SystemArchiveCapabilitiesTags';
 
 const FILE_CATEGORY = 'kuaiplm-rd-project-system-archive';
@@ -60,14 +63,28 @@ const ACCEPT_COLOR: Record<string, string> = {
 
 export interface RdProjectSystemArchivePanelProps {
   projectId: number;
+  projectCode?: string;
   archive?: RdProjectSystemArchiveList | null;
+  projectDeliverables?: RdProjectDeliverable[];
   canUpdate: boolean;
   onChanged: () => void;
 }
 
+/** 合并态验收态：优先 acceptance_status，其次交付物 status 推导 */
+export function archiveAcceptanceStatus(row: RdProjectSystemArchiveItem): string {
+  const acc = String(row.acceptance_status ?? '').trim().toLowerCase();
+  if (acc && acc !== 'none') return acc;
+  const status = String(row.status ?? '').trim().toUpperCase();
+  if (status === 'APPROVED') return 'accepted';
+  if (status === 'REJECTED') return 'rejected';
+  return 'none';
+}
+
 export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelProps> = ({
   projectId,
+  projectCode,
   archive,
+  projectDeliverables,
   canUpdate,
   onChanged,
 }) => {
@@ -85,7 +102,15 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
   const rejectFormRef = useRef<any>(null);
 
   const summary = archive?.summary;
-  const items = archive?.items ?? [];
+  const items = useMemo(
+    () =>
+      [...(archive?.items ?? [])].sort(
+        (a, b) =>
+          (a.system_archive_sort_order ?? 99999) -
+          (b.system_archive_sort_order ?? 99999),
+      ),
+    [archive],
+  );
 
   const fillLabel = useCallback(
     (status: string) => t(`app.kuaiplm.rdProjects.systemArchive.fillStatus.${status}`, status),
@@ -100,8 +125,9 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
     () => [
       {
         title: t('app.kuaiplm.rdProjects.systemArchive.columns.type'),
-        dataIndex: 'archive_type_name',
+        dataIndex: 'system_archive_type_name',
         width: 160,
+        render: (v: string, row: RdProjectSystemArchiveItem) => v || row.name || '-',
       },
       {
         title: t('app.kuaiplm.rdProjects.systemArchive.columns.fill'),
@@ -126,9 +152,12 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
       },
       {
         title: t('app.kuaiplm.rdProjects.systemArchive.columns.acceptance'),
-        dataIndex: 'acceptance_status',
+        key: 'acceptance',
         width: 100,
-        render: (v: string) => <Tag variant="filled" color={ACCEPT_COLOR[v] ?? 'default'}>{acceptLabel(v)}</Tag>,
+        render: (_: unknown, row: RdProjectSystemArchiveItem) => {
+          const v = archiveAcceptanceStatus(row);
+          return <Tag variant="filled" color={ACCEPT_COLOR[v] ?? 'default'}>{acceptLabel(v)}</Tag>;
+        },
       },
       {
         title: t('common.actions'),
@@ -172,10 +201,12 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
                   setLinkOpen(true);
                 }}
               >
-                {t('app.kuaiplm.rdProjects.systemArchive.link')}
+                {row.fill_status === 'linked'
+                  ? t('app.kuaiplm.rdProjects.systemArchive.relink')
+                  : t('app.kuaiplm.rdProjects.systemArchive.link')}
               </Button>
             ) : null}
-            {canUpdate ? (
+            {canUpdate && row.fill_status === 'empty' ? (
               <Button
                 type="link"
                 size="small"
@@ -188,7 +219,9 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
                 {t('app.kuaiplm.rdProjects.systemArchive.markMissing')}
               </Button>
             ) : null}
-            {canUpdate && (row.fill_status === 'uploaded' || row.fill_status === 'linked') ? (
+            {canUpdate &&
+            archiveAcceptanceStatus(row) !== 'accepted' &&
+            row.fill_status !== 'empty' ? (
               <>
                 <Button
                   type="link"
@@ -230,6 +263,22 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
                 </Button>
               </ActionConfirmPopconfirm>
             ) : null}
+            {canUpdate && archiveAcceptanceStatus(row) === 'accepted' ? (
+              <ActionConfirmPopconfirm
+                title={t('app.kuaiplm.rdProjects.systemArchive.withdrawAcceptanceConfirm')}
+                onConfirm={async () => {
+                  await withdrawSystemArchiveAcceptance(projectId, row.id!);
+                  messageApi.success(
+                    t('app.kuaiplm.rdProjects.systemArchive.withdrawAcceptanceSuccess'),
+                  );
+                  onChanged();
+                }}
+              >
+                <Button type="link" size="small">
+                  {t('app.kuaiplm.rdProjects.systemArchive.withdrawAcceptance')}
+                </Button>
+              </ActionConfirmPopconfirm>
+            ) : null}
           </Space>
         ),
       },
@@ -267,7 +316,7 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
 
       <Modal
         open={templateOpen}
-        title={activeItem?.upload_template?.title ?? activeItem?.archive_type_name}
+        title={activeItem?.upload_template?.title ?? activeItem?.system_archive_type_name ?? activeItem?.name}
         onCancel={() => setTemplateOpen(false)}
         footer={null}
         destroyOnHidden
@@ -288,7 +337,7 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
 
       <FormModalTemplate
         title={t('app.kuaiplm.rdProjects.systemArchive.uploadTitle', {
-          name: activeItem?.archive_type_name ?? '',
+          name: activeItem?.system_archive_type_name ?? activeItem?.name ?? '',
         })}
         open={uploadOpen}
         onClose={() => {
@@ -297,16 +346,18 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
         }}
         formRef={uploadFormRef}
         onFinish={async (values) => {
-          const files = values.file_upload as Array<{ response?: { uuid?: string; file_name?: string; url?: string } }>;
+          const files = values.file_upload as Array<{
+            response?: { uuid?: string; name?: string; original_name?: string; file_path?: string };
+          }>;
           const file = files?.[0]?.response;
           if (!file?.uuid) {
             messageApi.error(t('app.kuaiplm.rdProjects.systemArchive.uploadRequired'));
             return;
           }
-          await uploadSystemArchiveItem(projectId, activeItem!.id!, {
+          await uploadSystemArchiveFile(projectId, activeItem!.id!, {
             file_uuid: file.uuid,
-            file_name: file.file_name,
-            file_url: file.url,
+            file_name: file.original_name || file.name,
+            file_url: file.file_path,
             notes: values.notes,
           });
           messageApi.success(t('common.success'));
@@ -345,7 +396,7 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
 
       <FormModalTemplate
         title={t('app.kuaiplm.rdProjects.systemArchive.linkTitle', {
-          name: activeItem?.archive_type_name ?? '',
+          name: activeItem?.system_archive_type_name ?? activeItem?.name ?? '',
         })}
         open={linkOpen}
         onClose={() => {
@@ -354,31 +405,32 @@ export const RdProjectSystemArchivePanel: React.FC<RdProjectSystemArchivePanelPr
         }}
         formRef={linkFormRef}
         onFinish={async (values) => {
-          await linkSystemArchiveItem(projectId, activeItem!.id!, values);
+          const payload = buildSystemArchiveLinkPayload(values as Record<string, unknown>);
+          if (!payload.linked_target_id && !payload.linked_target_uuid) {
+            messageApi.error(t('app.kuaiplm.rdProjects.systemArchive.linkTargetId'));
+            return;
+          }
+          await linkSystemArchiveTarget(projectId, activeItem!.id!, payload);
           messageApi.success(t('common.success'));
           setLinkOpen(false);
           setActiveItem(null);
           onChanged();
         }}
       >
-        <ProFormText
-          name="linked_target_type"
-          label={t('app.kuaiplm.rdProjects.systemArchive.linkType')}
-          rules={[{ required: true }]}
-          extra={(activeItem?.link_target_types ?? []).join(', ')}
+        <DeliverableSystemArchiveLinkFormFields
+          key={`${activeItem?.id ?? 'new'}-${String(linkOpen)}`}
+          linkTargetTypes={activeItem?.link_target_types}
+          projectId={projectId}
+          projectCode={projectCode}
+          archiveTypeCode={activeItem?.system_archive_type_code ?? undefined}
+          projectDeliverables={projectDeliverables}
+          formRef={linkFormRef}
         />
-        <ProFormText
-          name="linked_target_id"
-          label={t('app.kuaiplm.rdProjects.systemArchive.linkTargetId')}
-        />
-        <ProFormText name="linked_target_code" label={t('common.code')} />
-        <ProFormText name="linked_target_name" label={t('common.name')} rules={[{ required: true }]} />
-        <ProFormTextArea name="notes" label={t('common.remark')} />
       </FormModalTemplate>
 
       <FormModalTemplate
         title={t('app.kuaiplm.rdProjects.systemArchive.missingTitle', {
-          name: activeItem?.archive_type_name ?? '',
+          name: activeItem?.system_archive_type_name ?? activeItem?.name ?? '',
         })}
         open={missingOpen}
         onClose={() => {

@@ -3,7 +3,7 @@
  * 项目发起 → 电子/结构并行填写 → 审核下发 → 制造/质量会签
  */
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { ProColumns, ProFormInstance } from '@ant-design/pro-components';
 import {
@@ -38,13 +38,17 @@ import {
 import { buildDocumentAuditColumns } from '../../../kuaizhizao/pages/shared/documentAuditColumns';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { NEW_SHORTCUT_HINT } from '../../../../utils/globalNewShortcut';
-import Phase2ProjectSelect from '../../components/Phase2ProjectSelect';
+import Phase2ProjectSelect, {
+  formatProjectRefLabel,
+  resolveProjectRefPick,
+} from '../../components/Phase2ProjectSelect';
 import {
   prototypeBuildSheetApi,
   type PrototypeBuildRound,
   type PrototypeBuildSheet,
   type PrototypeBuildSheetStatus,
 } from '../../services/prototype-build-sheet';
+import { getRdProject } from '../../services/rd-project';
 import { resolvePlmStandardDocListSearch } from '../../utils/plmListCore';
 import { PrototypeBuildCapabilitiesTags } from '../../components/PrototypeBuildCapabilitiesTags';
 
@@ -82,6 +86,28 @@ const PrototypeBuildSheetsPage: React.FC = () => {
   const filterProjectId = searchParams.get('project_id')
     ? Number(searchParams.get('project_id'))
     : undefined;
+
+  const projectRefIdMapRef = useRef(new Map<string, number>());
+  const [filterProjectLabel, setFilterProjectLabel] = useState<string>();
+  useEffect(() => {
+    if (!filterProjectId) {
+      setFilterProjectLabel(undefined);
+      return;
+    }
+    let cancelled = false;
+    void getRdProject(filterProjectId)
+      .then((p) => {
+        if (!cancelled) {
+          const label = formatProjectRefLabel(p.project_code, p.project_name);
+          projectRefIdMapRef.current.set(label, Number(p.id ?? filterProjectId));
+          setFilterProjectLabel(label);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [filterProjectId]);
 
   const actionRef = useRef<ActionType>(null);
   const tableRowsRef = useRef<PrototypeBuildSheet[]>([]);
@@ -425,14 +451,16 @@ const PrototypeBuildSheetsPage: React.FC = () => {
         initialValues={
           editing
             ? {
-                project_id: editing.project_id,
+                project_ref: editing.project_id
+                  ? formatProjectRefLabel(editing.project_code, editing.project_name)
+                  : editing.project_code || '',
                 round_key: editing.round_key,
                 title: editing.title,
                 project_requirements: editing.project_requirements,
                 remarks: editing.remarks,
               }
-            : filterProjectId
-              ? { project_id: filterProjectId, round_key: 't1' }
+            : filterProjectLabel
+              ? { project_ref: filterProjectLabel, round_key: 't1' }
               : { round_key: 't1' }
         }
         onFinish={async (values) => {
@@ -445,8 +473,14 @@ const PrototypeBuildSheetsPage: React.FC = () => {
             if (editing?.id) {
               await prototypeBuildSheetApi.update(editing.id, payload);
             } else {
+              const projectFields = resolveProjectRefPick(
+                values.project_ref,
+                projectRefIdMapRef.current,
+              );
               await prototypeBuildSheetApi.create({
-                project_id: Number(values.project_id),
+                ...(projectFields.project_id
+                  ? { project_id: projectFields.project_id }
+                  : { project_code: projectFields.project_code || undefined }),
                 round_key: values.round_key as string,
                 ...payload,
               });
@@ -464,8 +498,9 @@ const PrototypeBuildSheetsPage: React.FC = () => {
         <Row gutter={16}>
           <Col span={12}>
             <Phase2ProjectSelect
-              name="project_id"
-              rules={[{ required: true }]}
+              allowManualProjectCode
+              idByLabelRef={projectRefIdMapRef}
+              rules={editing ? [] : [{ required: true }]}
               disabled={!!editing}
             />
           </Col>

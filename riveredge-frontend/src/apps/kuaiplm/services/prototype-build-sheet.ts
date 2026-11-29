@@ -77,7 +77,8 @@ export const prototypeBuildSheetApi = {
     return apiRequest<PrototypeBuildSheet>(`${BASE}/${id}`);
   },
   create(data: {
-    project_id: number;
+    project_id?: number;
+    project_code?: string | null;
     title: string;
     sheet_code?: string;
     round_key?: string;

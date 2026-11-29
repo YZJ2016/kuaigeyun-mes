@@ -486,6 +486,7 @@ class RdProjectService(AppBaseService[RdProject]):
         created_by: int,
         inherit_links_from: Optional[RdProject] = None,
         gate_template_id: Optional[int] = None,
+        source_proposal_id: Optional[int] = None,
     ) -> RdProject:
         template, gate_defs, deliverable_map, tasks_map = await self._resolve_gate_template(
             tenant_id, project_type, gate_template_id
@@ -500,6 +501,7 @@ class RdProjectService(AppBaseService[RdProject]):
             status=RdProjectStatus.DRAFT.value,
             project_type=project_type,
             source_project_id=source_project_id,
+            source_proposal_id=source_proposal_id,
             gate_template_id=template.id if template else None,
             material_id=material_id,
             material_code=material_code,
@@ -538,12 +540,15 @@ class RdProjectService(AppBaseService[RdProject]):
             await self._copy_inherit_links(
                 tenant_id, inherit_links_from.id, project.id, created_by
             )
-        from apps.kuaiplm.services.rd_project_system_archive_service import (
-            RdProjectSystemArchiveService,
+        from apps.kuaiplm.services.rd_project_deliverable_system_archive_service import (
+            RdProjectDeliverableSystemArchiveService,
         )
 
-        await RdProjectSystemArchiveService().seed_for_project(
-            tenant_id, int(project.id), actor_id=created_by
+        await RdProjectDeliverableSystemArchiveService().ensure_seed_for_project(
+            tenant_id,
+            int(project.id),
+            actor_id=created_by,
+            actor_name=user_info["name"],
         )
         return project
 
@@ -656,6 +661,7 @@ class RdProjectService(AppBaseService[RdProject]):
             project_id=project_id,
             gate_id=gate_id,
             deleted_at__isnull=True,
+            system_archive_type_code__isnull=True,
         ).exclude(status=RdDeliverableStatus.APPROVED.value).all()
         if pending:
             names = "、".join(d.name for d in pending[:5])
@@ -715,11 +721,11 @@ class RdProjectService(AppBaseService[RdProject]):
         not_executed_flags = await self._load_not_executed_flags(
             tenant_id, [int(r.id) for r in rows]
         )
-        from apps.kuaiplm.services.rd_project_system_archive_service import (
-            RdProjectSystemArchiveService,
+        from apps.kuaiplm.services.rd_project_deliverable_system_archive_service import (
+            RdProjectDeliverableSystemArchiveService,
         )
 
-        archive_summaries = await RdProjectSystemArchiveService().load_summaries_for_projects(
+        archive_summaries = await RdProjectDeliverableSystemArchiveService().summaries_for_projects(
             tenant_id, [int(r.id) for r in rows]
         )
         return [
@@ -739,11 +745,11 @@ class RdProjectService(AppBaseService[RdProject]):
         gates_by_project = await self._load_gates_by_project(tenant_id, [int(project.id)])
         members = await self._load_project_members(tenant_id, int(project.id))
         not_executed_flags = await self._load_not_executed_flags(tenant_id, [project_id])
-        from apps.kuaiplm.services.rd_project_system_archive_service import (
-            RdProjectSystemArchiveService,
+        from apps.kuaiplm.services.rd_project_deliverable_system_archive_service import (
+            RdProjectDeliverableSystemArchiveService,
         )
 
-        archive_summaries = await RdProjectSystemArchiveService().load_summaries_for_projects(
+        archive_summaries = await RdProjectDeliverableSystemArchiveService().summaries_for_projects(
             tenant_id, [project_id]
         )
         return self._to_project_response(
@@ -798,6 +804,7 @@ class RdProjectService(AppBaseService[RdProject]):
 
         from apps.kuaiplm.models.bom_collaboration import BomCollaboration
         from apps.kuaiplm.models.engineering_change import EngineeringChange
+        from apps.kuaiplm.models.lab_request import LabRequest
         from apps.kuaiplm.models.material_review import MaterialReview
         from apps.kuaiplm.models.mold_sample_order import MoldSampleOrder
         from apps.kuaiplm.models.product_firmware import ProductFirmware
@@ -829,8 +836,15 @@ class RdProjectService(AppBaseService[RdProject]):
         engineering_change_count = await EngineeringChange.filter(
             tenant_id=tenant_id, project_id=project_id, deleted_at__isnull=True
         ).count()
+        lab_request_count = await LabRequest.filter(
+            tenant_id=tenant_id, project_id=project_id, deleted_at__isnull=True
+        ).count()
 
-        progress = compute_project_progress(gates, tasks, deliverables)
+        progress = compute_project_progress(
+            gates,
+            tasks,
+            [d for d in deliverables if not d.system_archive_type_code],
+        )
         source_codes = await self._load_source_project_codes(tenant_id, [project])
         members = await self._load_project_members(tenant_id, int(project.id))
         not_executed_flags = await self._load_not_executed_flags(tenant_id, [project_id])
@@ -841,23 +855,40 @@ class RdProjectService(AppBaseService[RdProject]):
             members,
             not_executed=not_executed_flags.get(project_id, True),
         )
-        from apps.kuaiplm.schemas.rd_project import RdProjectSystemArchiveListResponse
-        from apps.kuaiplm.services.rd_project_system_archive_service import (
-            RdProjectSystemArchiveService,
+        from apps.kuaiplm.services.rd_project_deliverable_system_archive_service import (
+            RdProjectDeliverableSystemArchiveService,
+            enrich_deliverable_system_archive_fields,
+            summarize_archive_deliverables,
+        )
+        from apps.kuaiplm.utils.system_archive_capabilities import (
+            compute_system_archive_capabilities,
         )
 
-        archive_payload = await RdProjectSystemArchiveService().list_for_project(
-            tenant_id, project_id
+        archive_service = RdProjectDeliverableSystemArchiveService()
+        archive_items = await archive_service.list_for_project(tenant_id, project_id)
+        archive_summary = summarize_archive_deliverables(archive_items)
+        archive_summary["capabilities"] = compute_system_archive_capabilities(
+            archive_summary
         )
+
+        def _deliverable_payload(d: RdProjectDeliverable) -> dict:
+            payload = RdProjectDeliverableResponse.model_validate(d).model_dump()
+            if d.system_archive_type_code:
+                payload.update(enrich_deliverable_system_archive_fields(d))
+            return payload
+
         return RdProjectWorkbenchResponse.model_validate({
             **base.model_dump(),
             "gates": [RdProjectGateResponse.model_validate(g) for g in gates],
             "tasks": [self._to_task_response(t) for t in tasks],
-            "deliverables": [RdProjectDeliverableResponse.model_validate(d) for d in deliverables],
+            "deliverables": [_deliverable_payload(d) for d in deliverables],
             "links": [RdProjectLinkResponse.model_validate(l) for l in links],
             "related_articles": related_articles,
             "progress": progress,
-            "system_archive": RdProjectSystemArchiveListResponse.model_validate(archive_payload),
+            "system_archive": {
+                "items": [_deliverable_payload(d) for d in archive_items],
+                "summary": archive_summary,
+            },
             "collaboration": ProjectCollaborationSummary(
                 requirement_count=req_count,
                 design_review_count=dr_count,
@@ -870,6 +901,7 @@ class RdProjectService(AppBaseService[RdProject]):
                 mold_sample_count=mold_sample_count,
                 trial_flow_count=trial_flow_count,
                 engineering_change_count=engineering_change_count,
+                lab_request_count=lab_request_count,
             ),
         })
 
@@ -1020,6 +1052,13 @@ class RdProjectService(AppBaseService[RdProject]):
         if data.status == RdGateStatus.PASSED.value:
             await self._assert_previous_gate_passed(tenant_id, project_id, gate)
             await self._assert_gate_deliverables_ready(tenant_id, project_id, gate_id)
+            from apps.kuaiplm.services.rd_project_deliverable_system_archive_service import (
+                RdProjectDeliverableSystemArchiveService,
+            )
+
+            await RdProjectDeliverableSystemArchiveService().assert_gate_system_archive_ready(
+                tenant_id, project_id, gate.gate_key
+            )
         update_fields = {}
         for field in (
             "status", "planned_date", "actual_date", "reviewer_id",
@@ -1033,7 +1072,9 @@ class RdProjectService(AppBaseService[RdProject]):
         if update_fields:
             await gate.update_from_dict(update_fields).save()
         if data.status == RdGateStatus.PASSED.value:
-            project = await RdProject.get(id=project_id)
+            project = await RdProject.get(
+                tenant_id=tenant_id, id=project_id, deleted_at__isnull=True
+            )
             user_info = await self.get_user_info(user_id)
             next_gate_key = await self._resolve_current_gate_key_after_pass(tenant_id, project_id)
             await project.update_from_dict({
@@ -1368,6 +1409,14 @@ class RdProjectService(AppBaseService[RdProject]):
             user_id=current_user_id,
         )
         base = RdProjectDeliverableResponse.model_validate(row)
+        if row.system_archive_type_code:
+            from apps.kuaiplm.services.rd_project_deliverable_system_archive_service import (
+                enrich_deliverable_system_archive_fields,
+            )
+
+            base = base.model_copy(
+                update=enrich_deliverable_system_archive_fields(row)
+            )
         return base.model_copy(
             update={
                 "capabilities": RdProjectDeliverableCapabilities.model_validate(caps),
@@ -1655,8 +1704,13 @@ class RdProjectService(AppBaseService[RdProject]):
         row = await self._get_scoped_deliverable(
             tenant_id, deliverable_id, scope_project_id
         )
-        user_info = await self.get_user_info(updated_by)
         patch = data.model_dump(exclude_unset=True)
+        if row.system_archive_type_code and any(
+            patch.get(f) is not None
+            for f in ("project_id", "gate_id", "deliverable_type")
+        ):
+            raise BusinessLogicError("体系归档条目归属不可通过交付物编辑变更")
+        user_info = await self.get_user_info(updated_by)
         update_fields: Dict[str, Any] = {
             "updated_by": updated_by,
             "updated_by_name": user_info["name"],
@@ -2218,6 +2272,8 @@ class RdProjectService(AppBaseService[RdProject]):
         row = await self._get_scoped_deliverable(
             tenant_id, deliverable_id, scope_project_id
         )
+        if row.system_archive_type_code:
+            raise BusinessLogicError("体系归档预置条目不可删除，请使用归档操作")
         status = (row.status or "").strip().upper()
         # PENDING = 待提交草稿；无 DRAFT 枚举。已提交/生效只能升版。
         if status not in {

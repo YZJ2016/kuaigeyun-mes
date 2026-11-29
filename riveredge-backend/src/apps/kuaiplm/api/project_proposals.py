@@ -173,6 +173,23 @@ async def issue_project_proposal(
         raise _http(e)
 
 
+@router.post(
+    "/{proposal_id}/push-rd-project",
+    response_model=ProjectProposalResponse,
+    summary="Push to RD project",
+)
+async def push_rd_project(
+    proposal_id: int,
+    current_user: User = Depends(get_current_user),
+    _auth=Depends(require_permission_codes("kuaiplm:project-proposal:execute")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        return await service.push_rd_project(tenant_id, proposal_id, current_user)
+    except Exception as e:
+        raise _http(e)
+
+
 @router.delete(
     "/{proposal_id}",
     status_code=status.HTTP_204_NO_CONTENT,

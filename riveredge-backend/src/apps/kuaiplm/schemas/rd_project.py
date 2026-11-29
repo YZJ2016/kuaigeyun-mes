@@ -221,6 +221,30 @@ class RdProjectDeliverableResponse(RdProjectDeliverableBase):
     issued_at: Optional[datetime] = None
     issued_by: Optional[int] = None
     issued_by_name: Optional[str] = None
+    # 体系归档合并态字段（system_archive_type_code 非空即体系预置条目）
+    system_archive_type_code: Optional[str] = None
+    linked_target_type: Optional[str] = None
+    linked_target_id: Optional[int] = None
+    linked_target_uuid: Optional[str] = None
+    linked_target_code: Optional[str] = None
+    linked_target_name: Optional[str] = None
+    missing_notes: Optional[str] = None
+    missing_marked_at: Optional[datetime] = None
+    missing_marked_by: Optional[int] = None
+    missing_marked_by_name: Optional[str] = None
+    acceptance_notes: Optional[str] = None
+    accepted_at: Optional[datetime] = None
+    accepted_by: Optional[int] = None
+    accepted_by_name: Optional[str] = None
+    # 归档计算态（服务层富化）
+    fill_status: Optional[str] = None
+    acceptance_status: Optional[str] = None
+    modes: Optional[List[str]] = None
+    link_target_types: Optional[List[str]] = None
+    system_archive_type_name: Optional[str] = None
+    system_archive_sort_order: Optional[int] = None
+    system_archive_type_description: Optional[str] = None
+    upload_template: Optional["RdProjectSystemArchiveUploadTemplate"] = None
     created_by: Optional[int] = None
     created_by_name: Optional[str] = None
     created_at: datetime
@@ -359,6 +383,7 @@ class RdProjectResponse(BaseModel):
     project_type: str = "RD"
     source_project_id: Optional[int] = None
     source_project_code: Optional[str] = None
+    source_proposal_id: Optional[int] = None
     gate_template_id: Optional[int] = None
     material_id: Optional[int] = None
     material_code: Optional[str] = None
@@ -450,6 +475,13 @@ class RdProjectSystemArchiveListResponse(BaseModel):
     templates: Dict[str, RdProjectSystemArchiveUploadTemplate] = Field(default_factory=dict)
 
 
+class RdProjectSystemArchiveMergedListResponse(BaseModel):
+    """合并态：归档条目即交付物行（富化后）。"""
+
+    items: List["RdProjectDeliverableResponse"] = Field(default_factory=list)
+    summary: RdProjectSystemArchiveSummary
+
+
 class RdProjectSystemArchiveUploadRequest(BaseModel):
     file_uuid: str
     file_name: Optional[str] = None
@@ -497,6 +529,7 @@ class ProjectCollaborationSummary(BaseModel):
     mold_sample_count: int = 0
     trial_flow_count: int = 0
     engineering_change_count: int = 0
+    lab_request_count: int = 0
 
 
 class PendingInboxItem(BaseModel):
@@ -525,7 +558,7 @@ class RdProjectWorkbenchResponse(RdProjectResponse):
     links: List[RdProjectLinkResponse] = Field(default_factory=list)
     related_articles: List[RelatedArticleSummary] = Field(default_factory=list)
     collaboration: ProjectCollaborationSummary = Field(default_factory=ProjectCollaborationSummary)
-    system_archive: Optional[RdProjectSystemArchiveListResponse] = None
+    system_archive: Optional[RdProjectSystemArchiveMergedListResponse] = None
 
 
 class PushTrialWorkOrderRequest(BaseModel):

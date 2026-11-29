@@ -287,14 +287,35 @@ class ProjectProposalService(AppBaseService[ProjectProposal]):
             query = query.filter(title__icontains=keyword)
         total = await query.count()
         rows = await query.order_by("-updated_at", "-id").offset(skip).limit(limit)
+        items = [self._to_api_response(r) for r in rows]
+        await self._fill_rd_project_codes(tenant_id, items)
         return ProjectProposalListResponse(
-            items=[self._to_api_response(r) for r in rows],
+            items=items,
             total=total,
         )
 
+    @staticmethod
+    async def _fill_rd_project_codes(
+        tenant_id: int, items: List[ProjectProposalResponse]
+    ) -> None:
+        from apps.kuaiplm.models.rd_project import RdProject
+
+        ids = {int(i.project_id) for i in items if i.project_id}
+        if not ids:
+            return
+        projects = await RdProject.filter(
+            tenant_id=tenant_id, id__in=list(ids), deleted_at__isnull=True
+        ).all()
+        code_by_id = {int(p.id): p.project_code for p in projects}
+        for item in items:
+            if item.project_id:
+                item.rd_project_code = code_by_id.get(int(item.project_id))
+
     async def get(self, tenant_id: int, proposal_id: int) -> ProjectProposalResponse:
         row = await self._get_row(tenant_id, proposal_id)
-        return self._to_api_response(row)
+        resp = self._to_api_response(row)
+        await self._fill_rd_project_codes(tenant_id, [resp])
+        return resp
 
     async def update(
         self, tenant_id: int, proposal_id: int, payload: ProjectProposalUpdate, user: User
@@ -453,3 +474,54 @@ class ProjectProposalService(AppBaseService[ProjectProposal]):
         row.deleted_at = resolve_business_datetime()
         apply_update_audit(row, user)
         await row.save()
+
+    async def push_rd_project(
+        self, tenant_id: int, proposal_id: int, user: User
+    ) -> ProjectProposalResponse:
+        """一键下推研发项目：approved/issued 且未关联项目时创建研发项目并回写关联。"""
+        from tortoise.transactions import in_transaction
+
+        from apps.kuaiplm.services.rd_project_service import RdProjectService
+
+        async with in_transaction():
+            row = (
+                await ProjectProposal.filter(
+                    tenant_id=tenant_id, id=proposal_id, deleted_at__isnull=True
+                )
+                .select_for_update()
+                .first()
+            )
+            if not row:
+                raise NotFoundError("项目建议书不存在")
+            if row.status not in {"approved", "issued"}:
+                raise BusinessLogicError("仅已审核或已下发的建议书可下推研发项目")
+            if row.project_id:
+                raise BusinessLogicError("该建议书已关联研发项目，不可重复下推")
+
+            project = await RdProjectService()._create_project_with_gates(
+                tenant_id,
+                project_type="RD",
+                project_code=str(row.project_code or "").strip()
+                or await RdProjectService()._generate_project_code(tenant_id, "RD"),
+                project_name=row.project_name,
+                description=row.summary,
+                material_id=None,
+                material_code=None,
+                material_name=row.customer_product_model,
+                owner_id=user.id,
+                owner_name=getattr(user, "name", None) or getattr(user, "username", None),
+                priority="normal",
+                planned_start_date=None,
+                planned_end_date=None,
+                notes=None,
+                source_project_id=None,
+                created_by=user.id,
+                source_proposal_id=row.id,
+            )
+            row.project_id = project.id
+            apply_update_audit(row, user)
+            await row.save()
+
+        resp = self._to_api_response(row)
+        resp.rd_project_code = project.project_code
+        return resp

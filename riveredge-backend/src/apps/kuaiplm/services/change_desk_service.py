@@ -150,10 +150,13 @@ class ChangeDeskService:
         keyword: Optional[str],
         change_code: Optional[str],
         target_name: Optional[str],
+        project_id: Optional[int] = None,
         page: int,
         page_size: int,
     ):
         query = EngineeringChange.filter(tenant_id=tenant_id, deleted_at__isnull=True)
+        if project_id:
+            query = query.filter(project_id=int(project_id))
         if status:
             query = query.filter(status=status)
         if change_code:
@@ -178,6 +181,7 @@ class ChangeDeskService:
         created_end_date: Optional[str] = None,
         updated_start_date: Optional[str] = None,
         updated_end_date: Optional[str] = None,
+        project_id: Optional[int] = None,
         page: int = 1,
         page_size: int = 20,
     ) -> ChangeDeskListResponse:
@@ -261,38 +265,41 @@ class ChangeDeskService:
 
         if change_type is None:
             fetch_limit = page * page_size
-            bom_resp = await BOMChangeService.list_changes(
-                tenant_id=tenant_id,
-                status=status,
-                page=1,
-                page_size=fetch_limit,
-                **search_kwargs,
-            )
-            bom_total = bom_resp.total
-            for row in bom_resp.items:
-                append_bom_row(row)
+            bom_total = route_total = drawing_total = 0
+            if not project_id:
+                # BOM/工艺/图纸变更属主数据域，无项目归属：按项目过滤时只返回 ECN
+                bom_resp = await BOMChangeService.list_changes(
+                    tenant_id=tenant_id,
+                    status=status,
+                    page=1,
+                    page_size=fetch_limit,
+                    **search_kwargs,
+                )
+                bom_total = bom_resp.total
+                for row in bom_resp.items:
+                    append_bom_row(row)
 
-            route_resp = await ProcessRouteChangeService.list_changes(
-                tenant_id=tenant_id,
-                status=status,
-                page=1,
-                page_size=fetch_limit,
-                **search_kwargs,
-            )
-            route_total = route_resp.total
-            for row in route_resp.items:
-                append_route_row(row)
+                route_resp = await ProcessRouteChangeService.list_changes(
+                    tenant_id=tenant_id,
+                    status=status,
+                    page=1,
+                    page_size=fetch_limit,
+                    **search_kwargs,
+                )
+                route_total = route_resp.total
+                for row in route_resp.items:
+                    append_route_row(row)
 
-            drawing_resp = await DrawingChangeService.list_changes(
-                tenant_id=tenant_id,
-                status=status,
-                page=1,
-                page_size=fetch_limit,
-                **search_kwargs,
-            )
-            drawing_total = drawing_resp.total
-            for row in drawing_resp.items:
-                append_drawing_row(row)
+                drawing_resp = await DrawingChangeService.list_changes(
+                    tenant_id=tenant_id,
+                    status=status,
+                    page=1,
+                    page_size=fetch_limit,
+                    **search_kwargs,
+                )
+                drawing_total = drawing_resp.total
+                for row in drawing_resp.items:
+                    append_drawing_row(row)
 
             ecn_rows, ecn_total = await self._list_ecn_rows(
                 tenant_id,
@@ -300,6 +307,7 @@ class ChangeDeskService:
                 keyword=keyword,
                 change_code=change_code,
                 target_name=target_name,
+                project_id=project_id,
                 page=1,
                 page_size=fetch_limit,
             )
@@ -361,6 +369,7 @@ class ChangeDeskService:
                 keyword=keyword,
                 change_code=change_code,
                 target_name=target_name,
+                project_id=project_id,
                 page=page,
                 page_size=page_size,
             )

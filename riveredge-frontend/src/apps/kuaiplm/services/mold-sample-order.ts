@@ -53,7 +53,8 @@ export interface MoldSampleOrder {
 }
 
 export interface MoldSampleOrderPayload {
-  project_id: number;
+  project_id?: number;
+  project_code?: string | null;
   doc_kind: MoldSampleDocKind;
   title: string;
   contract_no?: string | null;

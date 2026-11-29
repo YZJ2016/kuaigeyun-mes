@@ -22,6 +22,7 @@ export interface RdProject {
   project_type?: ProjectType;
   source_project_id?: number | null;
   source_project_code?: string | null;
+  source_proposal_id?: number | null;
   status?: string;
   material_id?: number | null;
   material_code?: string | null;
@@ -109,6 +110,28 @@ export interface RdProjectDeliverable {
   legacy_material_code?: string | null;
   issued_at?: string | null;
   issued_by_name?: string | null;
+  // 体系归档合并态字段（system_archive_type_code 非空即体系预置条目）
+  system_archive_type_code?: string | null;
+  linked_target_type?: string | null;
+  linked_target_id?: number | null;
+  linked_target_uuid?: string | null;
+  linked_target_code?: string | null;
+  linked_target_name?: string | null;
+  missing_notes?: string | null;
+  missing_marked_at?: string | null;
+  missing_marked_by_name?: string | null;
+  acceptance_notes?: string | null;
+  accepted_at?: string | null;
+  accepted_by_name?: string | null;
+  // 归档计算态（后端富化）
+  fill_status?: string;
+  acceptance_status?: string;
+  modes?: string[];
+  link_target_types?: string[];
+  system_archive_type_name?: string;
+  system_archive_sort_order?: number;
+  system_archive_type_description?: string | null;
+  upload_template?: RdProjectSystemArchiveUploadTemplate | null;
   capabilities?: RdProjectDeliverableCapabilities | null;
   issue_grants?: RdProjectDeliverableIssueGrant[] | null;
 }
@@ -178,35 +201,12 @@ export interface RdProjectSystemArchiveSummary {
   capabilities?: RdProjectSystemArchiveCapabilities | null;
 }
 
-export interface RdProjectSystemArchiveItem {
-  id?: number;
-  uuid?: string;
-  project_id?: number;
-  archive_type_code?: string;
-  archive_type_name?: string;
-  sort_order?: number;
-  fill_status?: string;
-  modes?: string[];
-  link_target_types?: string[];
-  template_key?: string | null;
-  upload_template?: RdProjectSystemArchiveUploadTemplate | null;
-  file_uuid?: string | null;
-  file_name?: string | null;
-  file_url?: string | null;
-  linked_target_type?: string | null;
-  linked_target_id?: number | null;
-  linked_target_uuid?: string | null;
-  linked_target_code?: string | null;
-  linked_target_name?: string | null;
-  acceptance_status?: string;
-  acceptance_notes?: string | null;
-  missing_notes?: string | null;
-}
+/** 合并态：归档条目即交付物行（富化后） */
+export type RdProjectSystemArchiveItem = RdProjectDeliverable;
 
 export interface RdProjectSystemArchiveList {
   items: RdProjectSystemArchiveItem[];
   summary: RdProjectSystemArchiveSummary;
-  templates?: Record<string, RdProjectSystemArchiveUploadTemplate>;
 }
 
 export interface ProjectCollaborationSummary {
@@ -221,6 +221,7 @@ export interface ProjectCollaborationSummary {
   mold_sample_count?: number;
   trial_flow_count?: number;
   engineering_change_count?: number;
+  lab_request_count?: number;
 }
 
 const WORKBENCH_NESTED_KEYS = new Set([
@@ -454,26 +455,22 @@ export async function rejectRdProjectDeliverable(
   );
 }
 
-export async function getRdProjectSystemArchive(projectId: number | string) {
-  return apiRequest<RdProjectSystemArchiveList>(`${BASE}/${projectId}/system-archive`);
-}
-
-export async function uploadSystemArchiveItem(
+export async function uploadSystemArchiveFile(
   projectId: number | string,
-  itemId: number | string,
+  deliverableId: number | string,
   data: { file_uuid: string; file_name?: string; file_url?: string; notes?: string },
 ) {
-  return apiRequest<RdProjectSystemArchiveItem>(
-    `${BASE}/${projectId}/system-archive/${itemId}/upload`,
+  return apiRequest<RdProjectDeliverable>(
+    `${BASE}/${projectId}/deliverables/${deliverableId}/system-archive/upload`,
     { method: 'POST', data },
   );
 }
 
-export async function linkSystemArchiveItem(
+export async function linkSystemArchiveTarget(
   projectId: number | string,
-  itemId: number | string,
+  deliverableId: number | string,
   data: {
-    linked_target_type: string;
+    linked_target_type?: string;
     linked_target_id?: number;
     linked_target_uuid?: string;
     linked_target_code?: string;
@@ -481,49 +478,59 @@ export async function linkSystemArchiveItem(
     notes?: string;
   },
 ) {
-  return apiRequest<RdProjectSystemArchiveItem>(
-    `${BASE}/${projectId}/system-archive/${itemId}/link`,
+  return apiRequest<RdProjectDeliverable>(
+    `${BASE}/${projectId}/deliverables/${deliverableId}/system-archive/link`,
     { method: 'POST', data },
   );
 }
 
 export async function markSystemArchiveMissing(
   projectId: number | string,
-  itemId: number | string,
+  deliverableId: number | string,
   data: { missing_notes: string },
 ) {
-  return apiRequest<RdProjectSystemArchiveItem>(
-    `${BASE}/${projectId}/system-archive/${itemId}/mark-missing`,
+  return apiRequest<RdProjectDeliverable>(
+    `${BASE}/${projectId}/deliverables/${deliverableId}/system-archive/mark-missing`,
     { method: 'POST', data },
   );
 }
 
-export async function clearSystemArchiveItem(projectId: number | string, itemId: number | string) {
-  return apiRequest<RdProjectSystemArchiveItem>(
-    `${BASE}/${projectId}/system-archive/${itemId}/clear`,
+export async function clearSystemArchiveItem(projectId: number | string, deliverableId: number | string) {
+  return apiRequest<RdProjectDeliverable>(
+    `${BASE}/${projectId}/deliverables/${deliverableId}/system-archive/clear`,
     { method: 'POST' },
   );
 }
 
 export async function acceptSystemArchiveItem(
   projectId: number | string,
-  itemId: number | string,
+  deliverableId: number | string,
   data?: { acceptance_notes?: string },
 ) {
-  return apiRequest<RdProjectSystemArchiveItem>(
-    `${BASE}/${projectId}/system-archive/${itemId}/accept`,
+  return apiRequest<RdProjectDeliverable>(
+    `${BASE}/${projectId}/deliverables/${deliverableId}/system-archive/accept`,
     { method: 'POST', data: data ?? {} },
   );
 }
 
 export async function rejectSystemArchiveItem(
   projectId: number | string,
-  itemId: number | string,
+  deliverableId: number | string,
   data: { acceptance_notes: string },
 ) {
-  return apiRequest<RdProjectSystemArchiveItem>(
-    `${BASE}/${projectId}/system-archive/${itemId}/reject`,
+  return apiRequest<RdProjectDeliverable>(
+    `${BASE}/${projectId}/deliverables/${deliverableId}/system-archive/reject`,
     { method: 'POST', data },
+  );
+}
+
+export async function withdrawSystemArchiveAcceptance(
+  projectId: number | string,
+  deliverableId: number | string,
+) {
+  return apiRequest<RdProjectDeliverable>(
+    `${BASE}/${projectId}/deliverables/${deliverableId}/system-archive/withdraw-acceptance`,
+    { method: 'POST' },
   );
 }
 

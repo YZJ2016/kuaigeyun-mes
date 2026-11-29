@@ -30,6 +30,7 @@ export interface ProjectProposal {
   uuid: string;
   proposal_code: string;
   project_id?: number | null;
+  rd_project_code?: string | null;
   project_code: string;
   project_name: string;
   title: string;
@@ -156,6 +157,10 @@ export const projectProposalApi = {
   },
   issue: async (id: number) => {
     const res = await api.post(`${BASE}/${id}/issue`);
+    return res as ProjectProposal;
+  },
+  pushRdProject: async (id: number) => {
+    const res = await api.post(`${BASE}/${id}/push-rd-project`);
     return res as ProjectProposal;
   },
   remove: async (id: number) => {

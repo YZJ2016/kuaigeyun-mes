@@ -50,6 +50,7 @@ async def list_changes(
     created_end_date: Optional[str] = Query(None, description="创建结束日期 YYYY-MM-DD"),
     updated_start_date: Optional[str] = Query(None, description="更新开始日期 YYYY-MM-DD"),
     updated_end_date: Optional[str] = Query(None, description="更新结束日期 YYYY-MM-DD"),
+    project_id: Optional[int] = Query(None, description="研发项目ID（ECN 过滤）"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     _auth=Depends(require_permission_codes("kuaiplm:change:read")),
@@ -66,6 +67,7 @@ async def list_changes(
         created_end_date=created_end_date,
         updated_start_date=updated_start_date,
         updated_end_date=updated_end_date,
+        project_id=project_id,
         page=page,
         page_size=page_size,
     )

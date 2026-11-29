@@ -120,6 +120,9 @@ const ChangeManagementPage: React.FC = () => {
   }, [searchParams, activeTab]);
   useNewShortcut(handleCreateBomChange);
 
+  const projectIdParam = searchParams.get('project_id');
+  const filterProjectId = projectIdParam ? Number(projectIdParam) : undefined;
+
   const fetchList = async (
     params: { current?: number; pageSize?: number },
     category: TabKey,
@@ -127,7 +130,12 @@ const ChangeManagementPage: React.FC = () => {
   ) => {
     const skip = ((params.current || 1) - 1) * (params.pageSize || 20);
     const limit = params.pageSize || 20;
-    const base = { skip, limit, ...listParams };
+    const base = {
+      skip,
+      limit,
+      ...(filterProjectId ? { project_id: filterProjectId } : {}),
+      ...listParams,
+    };
     if (category === 'bom') return listBomChanges(base);
     if (category === 'route') return listRouteChanges(base);
     if (category === 'drawing') return listDrawingChanges(base);

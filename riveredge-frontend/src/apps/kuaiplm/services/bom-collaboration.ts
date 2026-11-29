@@ -81,7 +81,8 @@ export interface BomCollaboration {
 }
 
 export interface BomCollabCreatePayload {
-  project_id: number;
+  project_id?: number;
+  project_code?: string | null;
   title: string;
   remarks?: string | null;
   electronics_lines?: BomCollabLine[];

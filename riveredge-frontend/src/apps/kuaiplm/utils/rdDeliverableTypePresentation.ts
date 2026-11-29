@@ -87,3 +87,19 @@ export function buildRdDeliverableTypeSelectOptions(t: TFunction) {
 
 /** 类型列定宽：须完整显示「材料部品规格书」「测试报告（整机）」等（勿用 markerBadge 80px 窄列） */
 export const RD_DELIVERABLE_TYPE_COLUMN_WIDTH = 200;
+
+/** 系统字典 RD_DELIVERABLE_TYPE 的字典码（后端 `system_dictionaries.py` 唯一真源） */
+export const RD_DELIVERABLE_TYPE_DICT_CODE = 'RD_DELIVERABLE_TYPE';
+
+/**
+ * 部门 preset 的 `excludeValues`：只排除不在本部门的 canonical 码；
+ * 租户自建字典项（不在 canonical 内）一律保留，避免 options 白名单挡掉自定义类型。
+ */
+export function rdDeliverableTypeExcludeValuesForPreset(
+  presetTypes: string[] | undefined,
+): string[] | undefined {
+  if (!presetTypes?.length) return undefined;
+  const allowed = new Set(presetTypes.map((v) => v.toLowerCase()));
+  const excluded = RD_DELIVERABLE_TYPE_SELECT_VALUES.filter((v) => !allowed.has(v));
+  return excluded.length ? [...excluded] : undefined;
+}

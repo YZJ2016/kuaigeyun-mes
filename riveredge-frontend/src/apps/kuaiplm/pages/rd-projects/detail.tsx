@@ -100,7 +100,12 @@ import { openMasterDataInNewTab, openProjectLinkInNewTab, type EngineeringLinkTy
 import { RdDeliverableTypeFormFields } from '../../components/RdDeliverableTypeFormFields';
 import { RdProjectGateStepper } from '../../components/RdProjectGateStepper';
 import { RdProjectSystemArchivePanel } from '../../components/RdProjectSystemArchivePanel';
-import { buildRdDeliverableTypeSelectOptions } from '../../utils/rdDeliverableTypePresentation';
+import {
+  buildRdDeliverableTypeSelectOptions,
+  RD_DELIVERABLE_TYPE_DICT_CODE,
+} from '../../utils/rdDeliverableTypePresentation';
+import { DictionarySelect } from '../../../../components/dictionary-select';
+import { DictionaryLabel } from '../../../../components/dictionary-label';
 import EngineeringLinkTargetSelect from '../../components/EngineeringLinkTargetSelect';
 import {
   getKuaiplmDeliverableStatusOptions,
@@ -785,10 +790,18 @@ const RdProjectDetailPage: React.FC = () => {
                   title: t('app.kuaiplm.common.columns.type'),
                   dataIndex: 'deliverable_type',
                   width: 120,
-                  render: (v: string) => {
-                    const opt = deliverableTypeOptions.find((o) => o.value === v);
-                    return opt?.label || v || '—';
-                  },
+                  render: (v: string) =>
+                    v ? (
+                      <DictionaryLabel
+                        dictionaryCode={RD_DELIVERABLE_TYPE_DICT_CODE}
+                        value={v}
+                        notFoundPlaceholder={
+                          deliverableTypeOptions.find((o) => o.value === v)?.label || v
+                        }
+                      />
+                    ) : (
+                      '—'
+                    ),
                 },
                 {
                   title: t('common.status'),
@@ -971,7 +984,7 @@ const RdProjectDetailPage: React.FC = () => {
     );
   }
 
-  const projectId = project.id ?? id;
+  const projectId = Number(project.id ?? id);
   const projectType = (project.project_type ?? 'RD') as ProjectType;
   const isRdProject = projectType === 'RD';
 
@@ -1124,11 +1137,18 @@ const RdProjectDetailPage: React.FC = () => {
           path: `/apps/kuaiplm/trial-flows?project_id=${projectId}`,
         },
         {
+          key: 'lab-requests',
+          title: t('app.kuaiplm.rdProjects.detail.shortcut.labRequest'),
+          count: collaboration.lab_request_count ?? 0,
+          icon: ExperimentOutlined,
+          path: `/apps/kuaiplm/lab-requests?project_id=${projectId}`,
+        },
+        {
           key: 'engineering-changes',
           title: t('app.kuaiplm.rdProjects.detail.shortcut.engineeringChange'),
           count: collaboration.engineering_change_count ?? 0,
           icon: SwapOutlined,
-          path: `/apps/kuaiplm/engineering-changes?project_id=${projectId}`,
+          path: `/apps/kuaiplm/change-management?tab=ecn&project_id=${projectId}`,
         },
       ]
     : [];
@@ -1219,6 +1239,8 @@ const RdProjectDetailPage: React.FC = () => {
               >
                 <RdProjectSystemArchivePanel
                   projectId={projectId}
+                  projectCode={project?.project_code}
+                  projectDeliverables={deliverables}
                   archive={systemArchive}
                   canUpdate={projectPerms.canUpdate}
                   onChanged={load}
@@ -1275,6 +1297,29 @@ const RdProjectDetailPage: React.FC = () => {
                     );
                   })}
                 </Row>
+              </Card>
+            ) : null}
+
+            {isRdProject ? (
+              <Card
+                size="small"
+                title={t('app.kuaiplm.rdProjects.detail.section.usageGuide')}
+                style={{ marginBottom: 16 }}
+              >
+                <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('app.kuaiplm.rdProjects.detail.usageGuide.collaboration')}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('app.kuaiplm.rdProjects.detail.usageGuide.engineeringLinks')}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('app.kuaiplm.rdProjects.detail.usageGuide.gates')}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t('app.kuaiplm.rdProjects.detail.usageGuide.systemArchive')}
+                  </Typography.Text>
+                </Space>
               </Card>
             ) : null}
 
@@ -1543,13 +1588,14 @@ const RdProjectDetailPage: React.FC = () => {
           label={t('app.kuaiplm.rdProjects.detail.deliverable.name')}
           rules={[{ required: true }]}
         />
-        <ProFormSelect
+        <DictionarySelect
+          dictionaryCode={RD_DELIVERABLE_TYPE_DICT_CODE}
           name="deliverable_type"
           label={t('app.kuaiplm.common.columns.type')}
-          options={deliverableTypeOptions}
           placeholder={t('app.kuaiplm.rdProjects.detail.deliverable.typePlaceholder')}
-          showSearch
-          allowClear
+          simpleQuickCreate
+          hostResource="kuaiplm:project"
+          formRef={deliverableFormRef}
         />
         <RdDeliverableTypeFormFields linkedProjectCode={project?.project_code} />
         <ProFormSelect

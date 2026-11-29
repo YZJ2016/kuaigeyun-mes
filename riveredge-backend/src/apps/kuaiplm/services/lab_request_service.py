@@ -353,6 +353,7 @@ class LabRequestService(AppBaseService[LabRequest]):
         status: Optional[str] = None,
         business_type: Optional[str] = None,
         priority: Optional[str] = None,
+        project_id: Optional[int] = None,
         board: bool = False,
         mine: bool = False,
         current_user: Optional[User] = None,
@@ -371,6 +372,8 @@ class LabRequestService(AppBaseService[LabRequest]):
             query = query.filter(business_type=self._validate_business_type(business_type))
         if priority:
             query = query.filter(priority=self._validate_priority(priority))
+        if project_id:
+            query = query.filter(project_id=int(project_id))
         if keyword:
             kw = keyword.strip()
             if kw:

@@ -327,6 +327,11 @@ const LabRequestsPage: React.FC = () => {
   const { message: messageApi } = App.useApp();
   const location = useLocation();
   const isBoard = location.pathname.includes('/lab-board');
+  const routeProjectId = useMemo(() => {
+    const raw = new URLSearchParams(location.search).get('project_id');
+    const n = raw ? Number(raw) : NaN;
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  }, [location.search]);
   const currentUser = useCurrentUser();
   const defaultRequesterName = useMemo(
     () => (currentUser ? formatUserDisplayLabel(currentUser) : undefined),
@@ -1772,6 +1777,7 @@ const LabRequestsPage: React.FC = () => {
               skip,
               limit,
               mine: listScope === 'mine' ? true : undefined,
+              project_id: routeProjectId,
             });
             return { items: res.items, total: res.total };
           });
@@ -1798,6 +1804,7 @@ const LabRequestsPage: React.FC = () => {
             status,
             business_type,
             priority,
+            project_id: routeProjectId,
             mine: params.listScope === 'mine' ? true : undefined,
           });
           return { data: res.items, success: true, total: res.total };
@@ -1835,9 +1842,10 @@ const LabRequestsPage: React.FC = () => {
                 })),
               }
             : {
-                business_type: 'general',
+                business_type: routeProjectId ? 'rd' : 'general',
                 priority: 'normal',
                 requester_name: defaultRequesterName,
+                ...(routeProjectId ? { project_id: routeProjectId } : {}),
                 ...(defaultDelegateDept ? { delegate_dept: defaultDelegateDept } : {}),
                 measure_items: [],
               }

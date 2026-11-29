@@ -4,7 +4,7 @@
  * 路由 /apps/kuaiplm/mold-sample-orders
  */
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import type { ProColumns, ProDescriptionsItemProps } from '@ant-design/pro-components';
@@ -44,7 +44,11 @@ import {
 import { buildDocumentAuditColumns } from '../../../kuaizhizao/pages/shared/documentAuditColumns';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { NEW_SHORTCUT_HINT } from '../../../../utils/globalNewShortcut';
-import Phase2ProjectSelect from '../../components/Phase2ProjectSelect';
+import Phase2ProjectSelect, {
+  formatProjectRefLabel,
+  resolveProjectRefPick,
+} from '../../components/Phase2ProjectSelect';
+import { getRdProject } from '../../services/rd-project';
 import {
   moldSampleOrderApi,
   type MoldSampleDocKind,
@@ -93,6 +97,28 @@ const MoldSampleOrdersPage: React.FC = () => {
   const filterProjectId = searchParams.get('project_id')
     ? Number(searchParams.get('project_id'))
     : undefined;
+
+  const projectRefIdMapRef = useRef(new Map<string, number>());
+  const [filterProjectLabel, setFilterProjectLabel] = useState<string>();
+  useEffect(() => {
+    if (!filterProjectId) {
+      setFilterProjectLabel(undefined);
+      return;
+    }
+    let cancelled = false;
+    void getRdProject(filterProjectId)
+      .then((p) => {
+        if (!cancelled) {
+          const label = formatProjectRefLabel(p.project_code, p.project_name);
+          projectRefIdMapRef.current.set(label, Number(p.id ?? filterProjectId));
+          setFilterProjectLabel(label);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [filterProjectId]);
 
   const actionRef = useRef<ActionType>(null);
   const tableRowsRef = useRef<MoldSampleOrder[]>([]);
@@ -529,7 +555,9 @@ const MoldSampleOrdersPage: React.FC = () => {
         initialValues={
           editing
             ? {
-                project_id: editing.project_id,
+                project_ref: editing.project_id
+                  ? formatProjectRefLabel(editing.project_code, editing.project_name)
+                  : editing.project_code || '',
                 doc_kind: editing.doc_kind,
                 title: editing.title,
                 contract_no: editing.contract_no,
@@ -551,8 +579,8 @@ const MoldSampleOrdersPage: React.FC = () => {
                   : [],
                 remarks: editing.remarks,
               }
-            : filterProjectId
-              ? { project_id: filterProjectId, doc_kind: 'mold_contract', file_upload: [] }
+            : filterProjectLabel
+              ? { project_ref: filterProjectLabel, doc_kind: 'mold_contract', file_upload: [] }
               : { doc_kind: 'mold_contract', file_upload: [] }
         }
         onFinish={async (values) => {
@@ -572,8 +600,14 @@ const MoldSampleOrdersPage: React.FC = () => {
               done?.name ||
               values.file_name ||
               null;
+            const projectFields = resolveProjectRefPick(
+              values.project_ref,
+              projectRefIdMapRef.current,
+            );
             const payload = {
-              project_id: Number(values.project_id),
+              ...(projectFields.project_id
+                ? { project_id: projectFields.project_id }
+                : { project_code: projectFields.project_code || undefined }),
               doc_kind: values.doc_kind as MoldSampleDocKind,
               title: String(values.title || '').trim(),
               contract_no: values.contract_no || null,
@@ -606,9 +640,10 @@ const MoldSampleOrdersPage: React.FC = () => {
         }}
       >
         <Phase2ProjectSelect
-          name="project_id"
+          allowManualProjectCode
+          idByLabelRef={projectRefIdMapRef}
           label={t('app.kuaiplm.moldSample.fields.project')}
-          rules={[{ required: true }]}
+          rules={editing ? [] : [{ required: true }]}
           disabled={!!editing}
           colProps={{ span: 12 }}
         />

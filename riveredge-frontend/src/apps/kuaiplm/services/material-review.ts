@@ -54,7 +54,8 @@ export interface MaterialReviewRevision {
 }
 
 export interface MaterialReviewPayload {
-  project_id: number;
+  project_id?: number;
+  project_code?: string | null;
   title: string;
   review_code?: string;
   remarks?: string | null;

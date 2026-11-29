@@ -37,6 +37,7 @@ class RdProject(BaseModel):
         description="项目类型 RD | DELIVERY",
     )
     source_project_id = fields.IntField(null=True, description="来源研发项目ID")
+    source_proposal_id = fields.IntField(null=True, description="来源项目建议书ID")
     gate_template_id = fields.IntField(null=True, description="阶段门模板ID")
     material_id = fields.IntField(null=True, description="目标物料ID")
     material_code = fields.CharField(max_length=50, null=True, description="目标物料编码")
@@ -61,6 +62,7 @@ class RdProject(BaseModel):
             ("status",),
             ("tenant_id", "project_type"),
             ("source_project_id",),
+            ("source_proposal_id",),
             ("gate_template_id",),
         ]
 
@@ -187,6 +189,24 @@ class RdProjectDeliverable(BaseModel):
     issued_at = fields.DatetimeField(null=True, description="下发时间")
     issued_by = fields.IntField(null=True, description="下发人ID")
     issued_by_name = fields.CharField(max_length=100, null=True, description="下发人姓名")
+    system_archive_type_code = fields.CharField(
+        max_length=50, null=True, description="体系归档类型编码（非空即体系预置条目）"
+    )
+    linked_target_type = fields.CharField(max_length=50, null=True, description="关联目标类型")
+    linked_target_id = fields.IntField(null=True, description="关联目标ID")
+    linked_target_uuid = fields.CharField(max_length=36, null=True, description="关联目标UUID")
+    linked_target_code = fields.CharField(max_length=100, null=True, description="关联目标编码")
+    linked_target_name = fields.CharField(max_length=200, null=True, description="关联目标名称")
+    missing_notes = fields.TextField(null=True, description="缺项说明")
+    missing_marked_at = fields.DatetimeField(null=True, description="标记缺项时间")
+    missing_marked_by = fields.IntField(null=True, description="标记缺项人")
+    missing_marked_by_name = fields.CharField(
+        max_length=100, null=True, description="标记缺项人姓名"
+    )
+    acceptance_notes = fields.TextField(null=True, description="验收备注")
+    accepted_at = fields.DatetimeField(null=True, description="验收时间")
+    accepted_by = fields.IntField(null=True, description="验收人")
+    accepted_by_name = fields.CharField(max_length=100, null=True, description="验收人姓名")
     created_by = fields.IntField(null=True, description="创建人")
     created_by_name = fields.CharField(max_length=100, null=True, description="创建人姓名")
     updated_by = fields.IntField(null=True, description="更新人")

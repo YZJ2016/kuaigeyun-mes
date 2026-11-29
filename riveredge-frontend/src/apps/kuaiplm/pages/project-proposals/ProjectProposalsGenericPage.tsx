@@ -18,6 +18,7 @@ import {
 import { App, Button, Descriptions, Result } from 'antd';
 import { UniTable } from '../../../../components/uni-table';
 import { rowActionKind } from '../../../../components/uni-action';
+import { ActionConfirmPopconfirm } from '../../../../components/action-confirm';
 import {
   DetailDrawerTemplate,
   FormModalGridBlock,
@@ -329,6 +330,32 @@ const ProjectProposalsGenericPage: React.FC = () => {
               >
                 {t('app.kuaiplm.projectProposal.actions.issue')}
               </Button>,
+            );
+          }
+          if (
+            (row.status === 'approved' || row.status === 'issued') &&
+            !row.project_id &&
+            perms.canAction?.('execute') &&
+            row.id
+          ) {
+            actions.push(
+              <ActionConfirmPopconfirm
+                key="push-rd-project"
+                title={t('app.kuaiplm.projectProposal.messages.pushRdConfirm')}
+                onConfirm={async () => {
+                  try {
+                    await projectProposalApi.pushRdProject(row.id);
+                    messageApi.success(t('app.kuaiplm.projectProposal.messages.pushRdSuccess'));
+                    reload();
+                  } catch (e) {
+                    messageApi.error(getApiErrorMessage(e));
+                  }
+                }}
+              >
+                <Button type="link" size="small" {...rowActionKind('execute')}>
+                  {t('app.kuaiplm.projectProposal.actions.pushRdProject')}
+                </Button>
+              </ActionConfirmPopconfirm>,
             );
           }
           return actions;

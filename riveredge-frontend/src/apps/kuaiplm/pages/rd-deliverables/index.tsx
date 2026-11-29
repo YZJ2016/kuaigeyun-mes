@@ -49,10 +49,13 @@ import {
   rdDeliverableTypesQueryParam,
 } from '../../utils/rdDeliverableDepartmentPresets';
 import {
-  buildRdDeliverableTypeSelectOptions,
   RD_DELIVERABLE_TYPE_COLUMN_WIDTH,
+  RD_DELIVERABLE_TYPE_DICT_CODE,
+  rdDeliverableTypeExcludeValuesForPreset,
   resolveRdDeliverableTypeLabel,
 } from '../../utils/rdDeliverableTypePresentation';
+import { DictionaryLabel } from '../../../../components/dictionary-label';
+import { DictionarySelect } from '../../../../components/dictionary-select';
 import type { RdProjectDeliverable } from '../../services/rd-project';
 import {
   approveRdDeliverable,
@@ -122,12 +125,10 @@ const RdDeliverablesPage: React.FC = () => {
     [presetTypeCodes],
   );
 
-  const deliverableTypeOptions = useMemo(() => {
-    const all = buildRdDeliverableTypeSelectOptions(t);
-    if (!presetTypeCodes?.length) return all;
-    const allowed = new Set(presetTypeCodes);
-    return all.filter((o) => allowed.has(o.value));
-  }, [t, presetTypeCodes]);
+  const deliverableTypeExcludeValues = useMemo(
+    () => rdDeliverableTypeExcludeValuesForPreset(presetTypeCodes),
+    [presetTypeCodes],
+  );
 
   const typeLabel = useCallback(
     (v?: string | null) => resolveRdDeliverableTypeLabel(t, v),
@@ -203,10 +204,16 @@ const RdDeliverablesPage: React.FC = () => {
             uniTableKeepWidth: true,
             resizable: false,
             ellipsis: false,
-            render: (_, row) => {
-              const label = typeLabel(row.deliverable_type);
-              return label ? <MarkerTag>{label}</MarkerTag> : null;
-            },
+            render: (_, row) =>
+              row.deliverable_type ? (
+                <MarkerTag>
+                  <DictionaryLabel
+                    dictionaryCode={RD_DELIVERABLE_TYPE_DICT_CODE}
+                    value={row.deliverable_type}
+                    notFoundPlaceholder={typeLabel(row.deliverable_type)}
+                  />
+                </MarkerTag>
+              ) : null,
           },
           {
             title: t('app.kuaiplm.rdDeliverables.columns.capabilities'),
@@ -574,12 +581,16 @@ const RdDeliverablesPage: React.FC = () => {
           label={t('app.kuaiplm.rdProjects.detail.deliverable.name')}
           rules={[{ required: true }]}
         />
-        <ProFormSelect
+        <DictionarySelect
+          dictionaryCode={RD_DELIVERABLE_TYPE_DICT_CODE}
           name="deliverable_type"
           label={t('app.kuaiplm.common.columns.type')}
-          options={deliverableTypeOptions}
-          showSearch
+          required
           rules={[{ required: true }]}
+          simpleQuickCreate
+          hostResource="kuaiplm:project"
+          excludeValues={deliverableTypeExcludeValues}
+          formRef={formRef}
         />
         <Phase2ProjectSelect
           name="project_id"
@@ -650,7 +661,13 @@ const RdDeliverablesPage: React.FC = () => {
           <Space orientation="vertical" size="medium" style={{ width: '100%' }}>
             <div>
               <Typography.Text type="secondary">{t('app.kuaiplm.common.columns.type')}</Typography.Text>
-              <div>{typeLabel(detailRow.deliverable_type)}</div>
+              <div>
+                <DictionaryLabel
+                  dictionaryCode={RD_DELIVERABLE_TYPE_DICT_CODE}
+                  value={detailRow.deliverable_type ?? undefined}
+                  notFoundPlaceholder={typeLabel(detailRow.deliverable_type)}
+                />
+              </div>
             </div>
             <div>
               <Typography.Text type="secondary">

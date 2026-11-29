@@ -66,6 +66,7 @@ export interface ChangeListParams {
   created_end_date?: string;
   updated_start_date?: string;
   updated_end_date?: string;
+  project_id?: number;
 }
 
 function unwrapList<T>(res: unknown): { items: T[]; total: number } {
@@ -145,6 +146,7 @@ async function listFromChangeDesk(params?: ChangeListParams, category?: ChangeDe
       created_end_date: params?.created_end_date,
       updated_start_date: params?.updated_start_date,
       updated_end_date: params?.updated_end_date,
+      project_id: params?.project_id,
     },
   });
   const { items, total } = unwrapList<Record<string, unknown>>(res);

@@ -602,7 +602,11 @@ const SampleProcessApplicationsPage: React.FC = () => {
 
       <FormModalTemplate
         key={editing?.uuid ?? `create-${defaultKind}-${defaultAttachment}`}
-        title={editing ? t('common.edit') : t('common.create')}
+        title={
+          editing
+            ? t('app.kuaiplm.sampleProcess.editTitle')
+            : t('app.kuaiplm.sampleProcess.createButton')
+        }
         open={modalOpen}
         onClose={() => {
           setModalOpen(false);

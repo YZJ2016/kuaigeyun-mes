@@ -27,6 +27,7 @@ import {
   Row,
   Space,
   Table,
+  Typography,
   Upload,
 } from 'antd';
 import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
@@ -59,7 +60,11 @@ import {
 import { buildDocumentAuditColumns } from '../../../kuaizhizao/pages/shared/documentAuditColumns';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { NEW_SHORTCUT_HINT } from '../../../../utils/globalNewShortcut';
-import Phase2ProjectSelect from '../../components/Phase2ProjectSelect';
+import Phase2ProjectSelect, {
+  formatProjectRefLabel,
+  resolveProjectRefPick,
+} from '../../components/Phase2ProjectSelect';
+import { getRdProject } from '../../services/rd-project';
 import { isIndustryFormProfileActive } from '../../../../utils/industryFormProfile';
 import {
   buildEmptyLineRecord,
@@ -73,7 +78,8 @@ import {
 import {
   buildBomLineTemplateColumns,
   buildBomLineTemplateSample,
-  parseBomCollabLinesFromRows,
+  parseBomCollabWorkbook,
+  type BomCollabImportTarget,
 } from '../../utils/bomCollabExcelImport';
 import {
   bomCollabApi,
@@ -130,6 +136,28 @@ const BomCollaborationsPage: React.FC = () => {
   const filterProjectId = searchParams.get('project_id')
     ? Number(searchParams.get('project_id'))
     : undefined;
+
+  const projectRefIdMapRef = useRef(new Map<string, number>());
+  const [filterProjectLabel, setFilterProjectLabel] = useState<string>();
+  useEffect(() => {
+    if (!filterProjectId) {
+      setFilterProjectLabel(undefined);
+      return;
+    }
+    let cancelled = false;
+    void getRdProject(filterProjectId)
+      .then((p) => {
+        if (!cancelled) {
+          const label = formatProjectRefLabel(p.project_code, p.project_name);
+          projectRefIdMapRef.current.set(label, Number(p.id ?? filterProjectId));
+          setFilterProjectLabel(label);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [filterProjectId]);
 
   const [formProfile, setFormProfile] = useState<BomCollabFormProfile | null>(null);
 
@@ -272,22 +300,18 @@ const BomCollaborationsPage: React.FC = () => {
     [electronicsLabel, structureLabel, profileLineColumns, templateColumns, messageApi, t],
   );
 
-  const importSectionFromFile = useCallback(
-    async (sectionKey: 'electronics' | 'structure', file: File) => {
+  const importLinesFromFile = useCallback(
+    async (file: File, target: BomCollabImportTarget) => {
       try {
         const XLSX = await import('xlsx');
         const buffer = await file.arrayBuffer();
         const workbook = XLSX.read(buffer, { type: 'array' });
-        const sheetName = workbook.SheetNames[0];
-        if (!sheetName) {
-          messageApi.error(t('app.kuaiplm.bomCollab.messages.templateEmpty'));
-          return false;
-        }
-        const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
-          workbook.Sheets[sheetName],
-          { defval: '' },
+        const parsed = parseBomCollabWorkbook(
+          workbook,
+          profileLineColumns,
+          XLSX.utils as never,
+          { target },
         );
-        const parsed = parseBomCollabLinesFromRows(rows, profileLineColumns);
         if (!parsed.ok) {
           if (parsed.error === 'row_invalid') {
             messageApi.error(
@@ -300,17 +324,39 @@ const BomCollaborationsPage: React.FC = () => {
           }
           return false;
         }
-        const field =
-          sectionKey === 'electronics' ? 'electronics_lines' : 'structure_lines';
-        const sectionName =
-          sectionKey === 'electronics' ? electronicsLabel : structureLabel;
-        formRef.current?.setFieldsValue?.({ [field]: parsed.lines });
-        messageApi.success(
-          t('app.kuaiplm.bomCollab.messages.templateImported', {
-            count: parsed.lines.length,
-            section: sectionName,
-          }),
-        );
+        const patch: Record<string, unknown> = {};
+        if (target === 'both') {
+          patch.electronics_lines = parsed.electronics ?? [];
+          patch.structure_lines = parsed.structure ?? [];
+        } else {
+          const field =
+            target === 'electronics' ? 'electronics_lines' : 'structure_lines';
+          patch[field] = parsed.lines ?? [];
+        }
+        if (
+          parsed.productHint?.name &&
+          !formRef.current?.getFieldValue?.('title')
+        ) {
+          patch.title = parsed.productHint.name;
+        }
+        formRef.current?.setFieldsValue?.(patch);
+        if (target === 'both') {
+          messageApi.success(
+            t('app.kuaiplm.bomCollab.messages.kingdeeFullImported', {
+              electronics: parsed.electronics?.length ?? 0,
+              structure: parsed.structure?.length ?? 0,
+            }),
+          );
+        } else {
+          const sectionName =
+            target === 'electronics' ? electronicsLabel : structureLabel;
+          messageApi.success(
+            t('app.kuaiplm.bomCollab.messages.templateImported', {
+              count: parsed.lines?.length ?? 0,
+              section: sectionName,
+            }),
+          );
+        }
         return false;
       } catch (e) {
         messageApi.error(getApiErrorMessage(e));
@@ -754,7 +800,9 @@ const BomCollaborationsPage: React.FC = () => {
         initialValues={
           editing
             ? {
-                project_id: editing.project_id,
+                project_ref: editing.project_id
+                  ? formatProjectRefLabel(editing.project_code, editing.project_name)
+                  : editing.project_code || '',
                 title: editing.title,
                 remarks: editing.remarks,
                 electronics_lines: editing.electronics_lines?.length
@@ -765,7 +813,7 @@ const BomCollaborationsPage: React.FC = () => {
                   : [emptyLineRecord],
               }
             : {
-                project_id: filterProjectId,
+                project_ref: filterProjectLabel,
                 electronics_lines: [emptyLineRecord],
                 structure_lines: [emptyLineRecord],
               }
@@ -791,8 +839,14 @@ const BomCollaborationsPage: React.FC = () => {
               await bomCollabApi.updateSection(editing.id, 'electronics', electronics);
               await bomCollabApi.updateSection(editing.id, 'structure', structure);
             } else {
+              const projectFields = resolveProjectRefPick(
+                values.project_ref,
+                projectRefIdMapRef.current,
+              );
               await bomCollabApi.create({
-                project_id: Number(values.project_id),
+                ...(projectFields.project_id
+                  ? { project_id: projectFields.project_id }
+                  : { project_code: projectFields.project_code || undefined }),
                 title: String(values.title || '').trim(),
                 remarks: values.remarks || null,
                 electronics_lines: electronics,
@@ -812,9 +866,10 @@ const BomCollaborationsPage: React.FC = () => {
         <Row gutter={16}>
           <Col span={12}>
             <Phase2ProjectSelect
-              name="project_id"
+              allowManualProjectCode
+              idByLabelRef={projectRefIdMapRef}
               label={t('app.kuaiplm.bomCollab.fields.project')}
-              rules={[{ required: true }]}
+              rules={editing ? [] : [{ required: true }]}
               disabled={!!editing}
             />
           </Col>
@@ -824,6 +879,27 @@ const BomCollaborationsPage: React.FC = () => {
               label={t('app.kuaiplm.bomCollab.fields.title')}
               rules={[{ required: true }]}
             />
+          </Col>
+        </Row>
+        <Row gutter={16} style={{ marginBottom: 8 }}>
+          <Col span={24}>
+            <Space wrap>
+              <Upload
+                accept=".xlsx,.xls"
+                showUploadList={false}
+                beforeUpload={(file) => {
+                  void importLinesFromFile(file, 'both');
+                  return false;
+                }}
+              >
+                <Button type="primary" icon={<UploadOutlined />}>
+                  {t('app.kuaiplm.bomCollab.actions.importKingdeeBom')}
+                </Button>
+              </Upload>
+              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                {t('app.kuaiplm.bomCollab.hints.kingdeeMultilevelImport')}
+              </Typography.Text>
+            </Space>
           </Col>
         </Row>
         <UniTableDetail
@@ -844,7 +920,7 @@ const BomCollaborationsPage: React.FC = () => {
                 accept=".xlsx,.xls"
                 showUploadList={false}
                 beforeUpload={(file) => {
-                  void importSectionFromFile('electronics', file);
+                  void importLinesFromFile(file, 'electronics');
                   return false;
                 }}
               >
@@ -873,7 +949,7 @@ const BomCollaborationsPage: React.FC = () => {
                 accept=".xlsx,.xls"
                 showUploadList={false}
                 beforeUpload={(file) => {
-                  void importSectionFromFile('structure', file);
+                  void importLinesFromFile(file, 'structure');
                   return false;
                 }}
               >

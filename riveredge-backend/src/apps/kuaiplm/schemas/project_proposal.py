@@ -91,6 +91,7 @@ class ProjectProposalResponse(BaseModel):
     uuid: UUID
     proposal_code: str
     project_id: Optional[int] = None
+    rd_project_code: Optional[str] = None
     project_code: str
     project_name: str
     title: str

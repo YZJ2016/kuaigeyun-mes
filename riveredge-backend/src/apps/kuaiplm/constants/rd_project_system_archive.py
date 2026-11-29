@@ -69,7 +69,7 @@ SYSTEM_ARCHIVE_TYPE_DEFINITIONS: List[SystemArchiveTypeDef] = [
         "name": "设计评审",
         "sort_order": 50,
         "modes": ["link"],
-        "link_target_types": ["kuaioa_form_request"],
+        "link_target_types": ["design_review", "kuaioa_form_request"],
         "description": "关联设计开发/色彩合并/样机评审单",
     },
     {
@@ -190,8 +190,8 @@ SYSTEM_ARCHIVE_TYPE_DEFINITIONS: List[SystemArchiveTypeDef] = [
         "name": "体系资料",
         "sort_order": 220,
         "modes": ["upload", "link"],
-        "link_target_types": ["rd_deliverable", "qms_system_document"],
-        "description": "项目体系类受控资料，可上传或关联已有受控文件",
+        "link_target_types": ["rd_deliverable"],
+        "description": "项目体系类受控资料，可上传或关联已有交付物",
     },
     {
         "code": "product_tech_detail_sheet",
@@ -208,14 +208,6 @@ SYSTEM_ARCHIVE_TYPE_DEFINITIONS: List[SystemArchiveTypeDef] = [
         "link_target_types": ["mold_sample_order", "kuaioa_form_request"],
     },
     {
-        "code": "prototype_build_sheet",
-        "name": "样机制作书",
-        "sort_order": 250,
-        "modes": ["link"],
-        "link_target_types": ["prototype_build_sheet"],
-        "template_key": "prototype_build_sheet",
-    },
-    {
         "code": "test_report",
         "name": "测试报告",
         "sort_order": 260,
@@ -226,6 +218,49 @@ SYSTEM_ARCHIVE_TYPE_DEFINITIONS: List[SystemArchiveTypeDef] = [
 
 SYSTEM_ARCHIVE_TYPE_BY_CODE: Dict[str, SystemArchiveTypeDef] = {
     str(d["code"]): d for d in SYSTEM_ARCHIVE_TYPE_DEFINITIONS
+}
+
+# 归档类型 → 过门校验的阶段门 key（过 PASSED 时本阶段归档须非 empty）
+SYSTEM_ARCHIVE_GATE_KEY_BY_CODE: Dict[str, str] = {
+    "project_proposal": "concept",
+    "design_task_plan": "design",
+    "product_implementation_plan": "design",
+    "drawing_design": "design",
+    "design_review": "design",
+    "handboard_prototype_build": "prototype",
+    "handboard_prototype_review": "prototype",
+    "t1_prototype_build": "prototype",
+    "t1_prototype_verify": "prototype",
+    "t1_prototype_review": "prototype",
+    "t2_prototype_build": "prototype",
+    "t2_prototype_verify": "prototype",
+    "t2_prototype_review": "prototype",
+    "t3_prototype_build": "prototype",
+    "t3_prototype_verify": "prototype",
+    "t3_prototype_review": "prototype",
+    "customer_confirmation": "pilot",
+    "bom_release": "pilot",
+    "material_confirmation": "pilot",
+    "trial_production": "pilot",
+    "project_summary": "service_handover",
+    "qms_materials": "release",
+    "product_tech_detail_sheet": "release",
+    "sample_contact": "prototype",
+    "test_report": "prototype",
+}
+
+
+def system_archive_gate_key(code: str) -> str | None:
+    """归档类型 → 阶段门 key；未知类型返回 None。"""
+    return SYSTEM_ARCHIVE_GATE_KEY_BY_CODE.get(str(code or "").strip())
+
+
+# 样机制作归档类型 → 样机制作书轮次（关联时强校验目标单据 round_key）
+ARCHIVE_PROTOTYPE_ROUND_BY_CODE: Dict[str, str] = {
+    "handboard_prototype_build": "handboard",
+    "t1_prototype_build": "t1",
+    "t2_prototype_build": "t2",
+    "t3_prototype_build": "t3",
 }
 
 # 客户模板字段列（R01-归档三模板与样机制作书.xlsx）
