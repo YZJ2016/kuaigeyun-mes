@@ -519,3 +519,263 @@ async def test_apply_department_purchase_requisition_filters_by_created_by():
     assert isinstance(filter_q, Q)
     assert filter_q.filters.get("created_by__in") == dept_user_ids
     assert "applicant_id__in" not in filter_q.filters
+
+
+# spec 221：resolve_scope_user_ids（数据集执行器的归属人集合投影）
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_admin_bypass_is_unrestricted():
+    access = _access(roles=[], is_admin_bypass=True)
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=1), resource="kuaizhizao:work-order"
+        )
+    assert out is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_no_role_denies_all():
+    role = SimpleNamespace(uuid="role-a", role_type="internal", external_partner_type=None)
+    access = _access(roles=[role], role_resource_keys={"role-a": frozenset()})
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=1), resource="kuaizhizao:work-order"
+        )
+    assert out == []
+
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_no_policies_internal_is_all():
+    role = SimpleNamespace(uuid="role-a", role_type="internal", external_partner_type=None)
+    access = _access(roles=[role])
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ), patch.object(
+        DataScopeService, "_load_policies", new=AsyncMock(return_value=[])
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=1), resource="kuaizhizao:work-order"
+        )
+    assert out is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_external_only_denies():
+    role = SimpleNamespace(
+        uuid="role-x", role_type="external", external_partner_type="supplier"
+    )
+    access = _access(roles=[role])
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ), patch.object(
+        DataScopeService, "_load_policies", new=AsyncMock(return_value=[])
+    ), patch.object(
+        DataScopeService,
+        "_role_is_external_partner",
+        new=classmethod(lambda cls, r: True),
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=1), resource="kuaizhizao:work-order"
+        )
+    assert out == []
+
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_all_policy_unrestricted():
+    role = SimpleNamespace(uuid="role-a", role_type="internal", external_partner_type=None)
+    access = _access(roles=[role])
+    policy = SimpleNamespace(scope_type="scope_all", role_uuid="role-a", scope_payload=None)
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ), patch.object(
+        DataScopeService, "_load_policies", new=AsyncMock(return_value=[policy])
+    ), patch.object(
+        DataScopeService,
+        "_department_context",
+        new=AsyncMock(return_value=([], [1])),
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=1), resource="kuaizhizao:work-order"
+        )
+    assert out is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_self_and_department_merge():
+    role_a = SimpleNamespace(uuid="role-a", role_type="internal", external_partner_type=None)
+    role_b = SimpleNamespace(uuid="role-b", role_type="internal", external_partner_type=None)
+    access = _access(roles=[role_a, role_b])
+    p_self = SimpleNamespace(scope_type="scope_self", role_uuid="role-a", scope_payload=None)
+    p_dept = SimpleNamespace(scope_type="scope_department", role_uuid="role-b", scope_payload=None)
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ), patch.object(
+        DataScopeService, "_load_policies", new=AsyncMock(return_value=[p_self, p_dept])
+    ), patch.object(
+        DataScopeService,
+        "_department_context",
+        new=AsyncMock(return_value=(["dept-1"], [5, 6])),
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=5), resource="kuaizhizao:work-order"
+        )
+    assert out == [5, 6]
+
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_custom_only_denies():
+    """scope_custom 无法投影到用户 id 维 → 不贡献集合（失败关闭）。"""
+    role = SimpleNamespace(uuid="role-a", role_type="internal", external_partner_type=None)
+    access = _access(roles=[role])
+    policy = SimpleNamespace(
+        scope_type="scope_custom",
+        role_uuid="role-a",
+        scope_payload={"resolver": "partner"},
+    )
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ), patch.object(
+        DataScopeService, "_load_policies", new=AsyncMock(return_value=[policy])
+    ), patch.object(
+        DataScopeService,
+        "_department_context",
+        new=AsyncMock(return_value=([], [1])),
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=1), resource="kuaizhizao:work-order"
+        )
+    assert out == []
+
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_no_policy_default_resolver_denies():
+    """画像挂 no_policy_default_resolver（客户池类资源）：apply 走自定义解析，
+    无法用归属人 id 集合投影 → 失败关闭。"""
+    role = SimpleNamespace(uuid="role-a", role_type="internal", external_partner_type=None)
+    access = _access(roles=[role])
+    profile = SimpleNamespace(
+        partner_code_field=None,
+        no_policy_default_resolver="customer_owned_only",
+        self_scope_resolver=None,
+    )
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ), patch.object(
+        DataScopeService, "_load_policies", new=AsyncMock(return_value=[])
+    ), patch(
+        "core.services.authorization.data_scope_service.get_resource_profile",
+        return_value=profile,
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=1), resource="kuaizhizao:work-order"
+        )
+    assert out == []
+
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_mixed_external_partner_field_denies():
+    """无策略 + 合作方编码画像 + 任一外部角色：apply 按绑定编码过滤，
+    无法投影 → 失败关闭。"""
+    role_in = SimpleNamespace(uuid="role-a", role_type="internal", external_partner_type=None)
+    role_ex = SimpleNamespace(
+        uuid="role-x", role_type="external", external_partner_type="supplier"
+    )
+    access = _access(roles=[role_in, role_ex])
+    profile = SimpleNamespace(
+        partner_code_field="partner_code",
+        no_policy_default_resolver=None,
+        self_scope_resolver=None,
+    )
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ), patch.object(
+        DataScopeService, "_load_policies", new=AsyncMock(return_value=[])
+    ), patch(
+        "core.services.authorization.data_scope_service.get_resource_profile",
+        return_value=profile,
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=1), resource="kuaizhizao:work-order"
+        )
+    assert out == []
+
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_self_scope_resolver_denies():
+    """画像挂 self_scope_resolver（父客户类资源）：SELF 由自定义解析，
+    无法投影 → 失败关闭。"""
+    role = SimpleNamespace(uuid="role-a", role_type="internal", external_partner_type=None)
+    access = _access(roles=[role])
+    policy = SimpleNamespace(scope_type="scope_self", role_uuid="role-a", scope_payload=None)
+    profile = SimpleNamespace(
+        partner_code_field=None,
+        no_policy_default_resolver=None,
+        self_scope_resolver="customer_salesman_pool",
+    )
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ), patch.object(
+        DataScopeService, "_load_policies", new=AsyncMock(return_value=[policy])
+    ), patch(
+        "core.services.authorization.data_scope_service.get_resource_profile",
+        return_value=profile,
+    ), patch.object(
+        DataScopeService,
+        "_department_context",
+        new=AsyncMock(return_value=([], [1])),
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=1), resource="kuaizhizao:work-order"
+        )
+    assert out == []
+
+
+@pytest.mark.asyncio
+async def test_resolve_scope_user_ids_external_partner_policies_skipped():
+    """有策略 + 合作方编码画像：外部角色的 SELF 策略不投影到归属人 id
+    （apply 走绑定编码维），仅厂内角色 SELF 贡献集合。"""
+    role_in = SimpleNamespace(uuid="role-a", role_type="internal", external_partner_type=None)
+    role_ex = SimpleNamespace(
+        uuid="role-x", role_type="external", external_partner_type="supplier"
+    )
+    access = _access(roles=[role_in, role_ex])
+    p_self_in = SimpleNamespace(scope_type="scope_self", role_uuid="role-a", scope_payload=None)
+    p_self_ex = SimpleNamespace(scope_type="scope_self", role_uuid="role-x", scope_payload=None)
+    profile = SimpleNamespace(
+        partner_code_field="partner_code",
+        no_policy_default_resolver=None,
+        self_scope_resolver=None,
+    )
+    with patch(
+        "core.services.authorization.effective_access_service.EffectiveAccessService.get",
+        new=AsyncMock(return_value=access),
+    ), patch.object(
+        DataScopeService,
+        "_load_policies",
+        new=AsyncMock(return_value=[p_self_in, p_self_ex]),
+    ), patch(
+        "core.services.authorization.data_scope_service.get_resource_profile",
+        return_value=profile,
+    ), patch.object(
+        DataScopeService,
+        "_department_context",
+        new=AsyncMock(return_value=([], [1])),
+    ):
+        out = await DataScopeService.resolve_scope_user_ids(
+            tenant_id=1, user=SimpleNamespace(id=7), resource="kuaizhizao:work-order"
+        )
+    assert out == [7]

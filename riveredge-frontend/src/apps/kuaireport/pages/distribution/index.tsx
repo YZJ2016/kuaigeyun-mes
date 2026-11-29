@@ -6,10 +6,13 @@ import {
   Form,
   Input,
   InputNumber,
+  Modal,
+  Popconfirm,
   Select,
   Space,
   Switch,
   Table,
+  Tag,
 } from 'antd';
 import { getUserList, type User } from '../../../../services/user';
 import { listReports, type ReportCenterRow } from '../reports/api';
@@ -18,14 +21,21 @@ import {
   backfillDashboards,
   canView,
   createSubscription,
+  deleteSubscription,
   grantShare,
   listDashboardVersions,
   listGrants,
   listReportVersions,
+  listShareAccessLogs,
+  listSubscriptions,
   restoreDashboardVersion,
   restoreReportVersion,
+  runSubscription,
+  updateSubscription,
   type GrantRow,
   type ResourceType,
+  type ShareAccessLogRow,
+  type SubscriptionRow,
 } from './api';
 
 const RESOURCE_TYPE_OPTIONS = [
@@ -33,16 +43,31 @@ const RESOURCE_TYPE_OPTIONS = [
   { value: 'dashboard', label: '大屏' },
 ];
 
+const DENIED_DETAIL_MESSAGES: Record<string, string> = {
+  ok: '成功',
+  not_shared: '未开启分享',
+  missing_password_hash: '未设口令',
+  missing_expiry: '未设有效期',
+  expired: '已过期',
+  password_mismatch: '口令错误',
+  password_required: '需要口令',
+  ip_denied: 'IP 不在白名单',
+  data_unavailable: '数据不可用',
+  file_not_shared: '文件未分享',
+  widget_not_shared: '组件未分享',
+};
+
 /**
- * 分发余项：角色授权、站内信订阅、版本回看。
- * 不打开免登录分享，也不在这里发 Excel。
- * 后端无订阅列表/停用/删除端点，本页只做登记；授权用 role_id 数字 id
+ * 分发余项：角色授权、站内信订阅治理、版本回看与分享访问审计。
+ * 不打开免登录分享，也不在这里发 Excel。授权用 role_id 数字 id
  *（/core/roles 列表只暴露 uuid，这里保留手填 id）。
  */
 export default function DistributionPage() {
   const { message } = App.useApp();
   const [grantForm] = Form.useForm();
   const [checkForm] = Form.useForm();
+  const [editForm] = Form.useForm();
+  const [logForm] = Form.useForm();
   const [reportId, setReportId] = useState<number>();
   const [dashboardId, setDashboardId] = useState<number>();
   const [reportVersions, setReportVersions] = useState<any[]>([]);
@@ -51,6 +76,11 @@ export default function DistributionPage() {
   const [reports, setReports] = useState<ReportCenterRow[]>([]);
   const [dashboards, setDashboards] = useState<DashboardRow[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  const [subscriptions, setSubscriptions] = useState<SubscriptionRow[]>([]);
+  const [editingSub, setEditingSub] = useState<SubscriptionRow | null>(null);
+  const [logs, setLogs] = useState<ShareAccessLogRow[]>([]);
+  const [logsTotal, setLogsTotal] = useState(0);
+  const [logsPage, setLogsPage] = useState(1);
 
   const grantResourceType = (Form.useWatch('resource_type', grantForm) ||
     'report') as ResourceType;
@@ -64,9 +94,11 @@ export default function DistributionPage() {
     listDashboards()
       .then((list) => setDashboards(Array.isArray(list) ? list : []))
       .catch(() => undefined);
-    getUserList({ page: 1, page_size: 500 })
+    getUserList({ page: 1, page_size: 2000 })
       .then((res) => setUsers(res?.items || []))
       .catch(() => undefined);
+    void reloadSubscriptions();
+    void reloadLogs(1);
   }, []);
 
   const resourceOptions = (type: ResourceType) =>
@@ -92,6 +124,76 @@ export default function DistributionPage() {
     run(async () => {
       setGrants((await listGrants(resourceType, resourceId)) || []);
     });
+
+  const reloadSubscriptions = () =>
+    run(async () => {
+      setSubscriptions((await listSubscriptions()) || []);
+    });
+
+  const reloadLogs = (page: number, filters?: { resource_type?: ResourceType; resource_id?: number }) =>
+    run(async () => {
+      const limit = 20;
+      const result = await listShareAccessLogs({
+        ...(filters || {}),
+        limit,
+        offset: (page - 1) * limit,
+      });
+      setLogs(result?.items || []);
+      setLogsTotal(result?.total || 0);
+      setLogsPage(page);
+    });
+
+  const logFilters = () => {
+    const values = logForm.getFieldsValue() as {
+      resource_type?: ResourceType;
+      resource_id?: number;
+    };
+    return {
+      resource_type: values.resource_type || undefined,
+      resource_id: values.resource_id || undefined,
+    };
+  };
+
+  const parseFiltersJson = (raw?: string): Record<string, unknown> | undefined => {
+    const text = (raw || '').trim();
+    if (!text) return undefined;
+    const parsed: unknown = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('not-object');
+    }
+    return parsed as Record<string, unknown>;
+  };
+
+  const onEditSubscription = (values: {
+    name: string;
+    recipient_user_ids: number[];
+    cron?: string;
+    attach_excel?: boolean;
+    is_active?: boolean;
+    filters?: string;
+  }) => {
+    if (!editingSub) return Promise.resolve();
+    let filters: Record<string, unknown> | undefined;
+    try {
+      filters = parseFiltersJson(values.filters);
+    } catch {
+      message.error('筛选需是 JSON 对象，例如 {"status":"ok"}');
+      return Promise.resolve();
+    }
+    return run(async () => {
+      await updateSubscription(editingSub.id, {
+        name: values.name,
+        recipient_user_ids: values.recipient_user_ids,
+        cron: values.cron || '0 8 * * 1-5',
+        attach_excel: values.attach_excel ?? true,
+        is_active: values.is_active ?? true,
+        filters,
+      });
+      message.success('订阅已更新');
+      setEditingSub(null);
+      await reloadSubscriptions();
+    });
+  };
 
   const onGrant = (values: {
     resource_type: ResourceType;
@@ -120,18 +222,11 @@ export default function DistributionPage() {
     filters?: string;
   }) => {
     let filters: Record<string, unknown> | undefined;
-    const raw = (values.filters || '').trim();
-    if (raw) {
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('not-object');
-        }
-        filters = parsed as Record<string, unknown>;
-      } catch {
-        message.error('筛选需是 JSON 对象，例如 {"status":"ok"}');
-        return Promise.resolve();
-      }
+    try {
+      filters = parseFiltersJson(values.filters);
+    } catch {
+      message.error('筛选需是 JSON 对象，例如 {"status":"ok"}');
+      return Promise.resolve();
     }
     return run(async () => {
       await createSubscription({
@@ -145,6 +240,7 @@ export default function DistributionPage() {
         is_active: true,
       });
       message.success('已登记站内信订阅');
+      await reloadSubscriptions();
     });
   };
 
@@ -267,6 +363,146 @@ export default function DistributionPage() {
             保存订阅
           </Button>
         </Form>
+        <Table<SubscriptionRow>
+          style={{ marginTop: 16 }}
+          rowKey="id"
+          size="small"
+          dataSource={subscriptions}
+          pagination={{ pageSize: 10, showTotal: (total) => `共 ${total} 条` }}
+          columns={[
+            { title: '名称', dataIndex: 'name' },
+            {
+              title: '报表',
+              dataIndex: 'report_id',
+              render: (id: number) => reports.find((row) => row.id === id)?.name || `#${id}`,
+            },
+            { title: 'Cron', dataIndex: 'cron' },
+            {
+              title: '启用',
+              dataIndex: 'is_active',
+              render: (v: boolean) =>
+                v ? <Tag variant="filled" color="green">启用</Tag> : <Tag variant="filled">停用</Tag>,
+            },
+            {
+              title: '最近试发',
+              dataIndex: 'last_run_status',
+              render: (v: string | null, row) =>
+                v ? (
+                  <span title={row.last_run_error || ''}>{v === 'success' ? '成功' : `失败 ${row.last_run_error || ''}`}</span>
+                ) : (
+                  '—'
+                ),
+            },
+            {
+              title: '操作',
+              render: (_value, row) => (
+                <Space size={0}>
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => {
+                      setEditingSub(row);
+                      editForm.setFieldsValue({
+                        name: row.name,
+                        recipient_user_ids: row.recipient_user_ids,
+                        cron: row.cron,
+                        attach_excel: row.attach_excel,
+                        is_active: row.is_active,
+                        filters: row.filters ? JSON.stringify(row.filters) : '',
+                      });
+                    }}
+                  >
+                    编辑
+                  </Button>
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() =>
+                      run(async () => {
+                        const result = await runSubscription(row.id);
+                        if (result?.success) message.success('试发完成');
+                        else message.error(result?.error || '试发失败');
+                        await reloadSubscriptions();
+                      })
+                    }
+                  >
+                    试发
+                  </Button>
+                  <Popconfirm
+                    title="删除该订阅？"
+                    onConfirm={() =>
+                      run(async () => {
+                        await deleteSubscription(row.id);
+                        message.success('订阅已删除');
+                        await reloadSubscriptions();
+                      })
+                    }
+                  >
+                    <Button type="link" size="small" danger>
+                      删除
+                    </Button>
+                  </Popconfirm>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </Card>
+
+      <Card title="分享访问日志">
+        <Form
+          form={logForm}
+          layout="inline"
+          onFinish={() => void reloadLogs(1, logFilters())}
+        >
+          <Form.Item name="resource_type" label="资源类型">
+            <Select
+              allowClear
+              style={{ width: 120 }}
+              options={RESOURCE_TYPE_OPTIONS}
+              placeholder="全部"
+            />
+          </Form.Item>
+          <Form.Item name="resource_id" label="资源 ID">
+            <InputNumber min={1} />
+          </Form.Item>
+          <Button htmlType="submit">查询</Button>
+        </Form>
+        <Table<ShareAccessLogRow>
+          style={{ marginTop: 12 }}
+          rowKey="id"
+          size="small"
+          dataSource={logs}
+          pagination={{
+            current: logsPage,
+            pageSize: 20,
+            total: logsTotal,
+            onChange: (page) => void reloadLogs(page, logFilters()),
+          }}
+          columns={[
+            { title: '资源', render: (_v, row) => `${row.resource_type} #${row.resource_id}` },
+            { title: 'Token', dataIndex: 'share_token' },
+            { title: 'IP', dataIndex: 'client_ip' },
+            {
+              title: '结果',
+              dataIndex: 'success',
+              render: (v: boolean, row) =>
+                v ? (
+                  <Tag variant="filled" color="green">成功</Tag>
+                ) : (
+                  <Tag variant="filled" color="red">
+                    {DENIED_DETAIL_MESSAGES[row.detail || ''] || row.detail || '失败'}
+                  </Tag>
+                ),
+            },
+            { title: '时间', dataIndex: 'created_at' },
+            {
+              title: 'UA',
+              dataIndex: 'user_agent',
+              ellipsis: true,
+            },
+          ]}
+        />
       </Card>
 
       <Card title="账表版本">
@@ -370,6 +606,41 @@ export default function DistributionPage() {
           ]}
         />
       </Card>
+      <Modal
+        open={Boolean(editingSub)}
+        title={`编辑订阅${editingSub ? `：${editingSub.name}` : ''}`}
+        okText="保存"
+        onOk={() => editForm.submit()}
+        onCancel={() => setEditingSub(null)}
+        destroyOnHidden
+      >
+        <Form form={editForm} layout="vertical" onFinish={onEditSubscription}>
+          <Form.Item name="name" label="名称" rules={[{ required: true, max: 100 }]}>
+            <Input maxLength={100} />
+          </Form.Item>
+          <Form.Item
+            name="recipient_user_ids"
+            label="收件人（可多选）"
+            rules={[{ required: true, message: '请选择至少一个收件人' }]}
+          >
+            <Select mode="multiple" showSearch optionFilterProp="label" options={userOptions} />
+          </Form.Item>
+          <Form.Item name="cron" label="Cron" rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="filters" label="筛选（JSON 对象，可选）">
+            <Input.TextArea rows={2} placeholder='{"status":"ok"}' />
+          </Form.Item>
+          <Space size={24}>
+            <Form.Item name="attach_excel" label="附全量 Excel" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+            <Form.Item name="is_active" label="启用" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </Space>
+        </Form>
+      </Modal>
     </Space>
   );
 }

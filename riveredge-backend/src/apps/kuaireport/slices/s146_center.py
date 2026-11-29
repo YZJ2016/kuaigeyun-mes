@@ -1,6 +1,7 @@
 """星报表 P2：报表中心列表、KRP-D6 十张系统报表种入、后端全量 Excel。
 
-执行数据只调用 spec 145 的 ``execute_report(tenant_id, report_id, filters)``。
+执行数据只调用 spec 145 的 ``execute_report(tenant_id, report_id, filters, user=)``；
+登录态入口透传当前用户，数据集声明数据域时按其 DataScope 收敛（spec 221）。
 本文件不查询数据集、不写 SQL 正文。
 """
 
@@ -685,6 +686,7 @@ async def export_full_excel(
     *,
     viewer_id: int | None = None,
     apply_grant: bool = False,
+    viewer: User | None = None,
 ) -> tuple[bytes, str]:
     """按同一套筛选翻页调用 execute_report，写成 xlsx。忽略调用方自带的 limit/offset。"""
     tenant_id = require_tenant_id()
@@ -706,7 +708,9 @@ async def export_full_excel(
     offset = 0
     while True:
         page_filters = {**base, "limit": FULL_EXPORT_PAGE_SIZE, "offset": offset}
-        result = await execute_report(tenant_id, report_id, page_filters)
+        result = await execute_report(
+            tenant_id, report_id, page_filters, user=viewer
+        )
         page, _total, page_summary = _execute_page(result)
         if page_summary:
             summary = page_summary
@@ -825,7 +829,11 @@ async def export_report_excel_api(
     current_user: User = Depends(get_current_user),
 ) -> Response:
     content, filename = await export_full_excel(
-        report_id, body.filters, viewer_id=current_user.id, apply_grant=True
+        report_id,
+        body.filters,
+        viewer_id=current_user.id,
+        apply_grant=True,
+        viewer=current_user,
     )
     return Response(
         content=content,

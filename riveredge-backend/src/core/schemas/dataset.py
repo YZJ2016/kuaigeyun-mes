@@ -4,10 +4,11 @@
 定义数据集相关的 Pydantic Schema，用于数据验证和序列化。
 """
 
-from pydantic import BaseModel, Field, ConfigDict, field_validator
+from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 from uuid import UUID
+import re
 
 
 OUTPUT_TYPE_LIST = "list"
@@ -25,6 +26,8 @@ class DatasetBase(BaseModel):
     query_config: Dict[str, Any] = Field(..., description="查询配置")
     output_type: str = Field(OUTPUT_TYPE_LIST, max_length=20, description="输出类型：list/metric/multi_metric")
     display_config: Optional[Dict[str, Any]] = Field(None, description="指标展示配置")
+    data_domain: Optional[str] = Field(None, max_length=100, description="数据域（数据范围资源键，spec 221）")
+    data_scope_field: Optional[str] = Field(None, max_length=64, description="范围字段（结果集归属人用户 id 列名）")
     is_active: bool = Field(True, description="是否启用")
 
     @field_validator('query_type')
@@ -44,6 +47,25 @@ class DatasetBase(BaseModel):
             raise ValueError(f'输出类型必须是 {list(OUTPUT_TYPES)} 之一')
         return v
 
+    @field_validator('data_scope_field')
+    @classmethod
+    def validate_data_scope_field(cls, v):
+        """范围字段必须是合法 SQL 标识符（spec 221，防注入）"""
+        if v is not None:
+            v = v.strip()
+            if v and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', v):
+                raise ValueError('范围字段必须是合法 SQL 标识符')
+            if not v:
+                return None
+        return v
+
+    @model_validator(mode='after')
+    def validate_scope_pair(self):
+        """data_domain 与 data_scope_field 必须同时提供或同时为空"""
+        if bool(self.data_domain and self.data_domain.strip()) != bool(self.data_scope_field):
+            raise ValueError('data_domain 与 data_scope_field 必须同时配置')
+        return self
+
 
 class DatasetCreate(DatasetBase):
     """创建数据集 Schema"""
@@ -60,6 +82,20 @@ class DatasetUpdate(BaseModel):
     query_config: Optional[Dict[str, Any]] = Field(None, description="查询配置")
     output_type: Optional[str] = Field(None, max_length=20, description="输出类型")
     display_config: Optional[Dict[str, Any]] = Field(None, description="指标展示配置")
+    data_domain: Optional[str] = Field(None, max_length=100, description="数据域（数据范围资源键，spec 221；传 null 清除）")
+    data_scope_field: Optional[str] = Field(None, max_length=64, description="范围字段（结果集归属人用户 id 列名；传 null 清除）")
+
+    @field_validator('data_scope_field')
+    @classmethod
+    def validate_data_scope_field(cls, v):
+        """范围字段必须是合法 SQL 标识符（spec 221，防注入）"""
+        if v is not None:
+            v = v.strip()
+            if v and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', v):
+                raise ValueError('范围字段必须是合法 SQL 标识符')
+            if not v:
+                return None
+        return v
     is_active: Optional[bool] = Field(None, description="是否启用")
     category_uuid: Optional[UUID] = Field(None, description="所属分类 UUID（可选，传 null 清除分类）")
 

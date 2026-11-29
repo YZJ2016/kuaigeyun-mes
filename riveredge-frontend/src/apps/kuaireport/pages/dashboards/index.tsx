@@ -10,6 +10,7 @@ import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { useNavigate } from 'react-router-dom';
 import { ListPageTemplate } from '../../../../components/layout-templates';
 import { downloadRecordsAsXlsx } from '../../../../utils/exportRecordsXlsx';
+import { formatDateTimeBySiteSetting } from '../../../../utils/format';
 import { renderUniTableOperationCell, rowActionKind, rowActionLabelKeep } from '../../../../components/uni-action';
 import { UniTable } from '../../../../components/uni-table';
 import { UniBatchDeleteButton } from '../../../../components/uni-batch';
@@ -26,6 +27,7 @@ import {
   shareDashboard,
   type DashboardRow,
 } from './api';
+import { updateShareSettings } from '../distribution/api';
 import { DASHBOARD_TEMPLATES, templateCreateBody } from './dashboardTemplates';
 
 const BOARD_PARENT_NAMES = ['app.kuaireport.menu.board-design', '看板设计'];
@@ -41,13 +43,7 @@ function statusLabel(status: string): string {
   return status;
 }
 
-function formatTime(value?: string): string {
-  if (!value) return '-';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
+
 
 function rawField(row: DashboardRow, field: string): string {
   const value = (row as unknown as Record<string, unknown>)[field];
@@ -57,7 +53,7 @@ function rawField(row: DashboardRow, field: string): string {
 function fieldText(row: DashboardRow, field: string): string {
   const value = rawField(row, field);
   if (field === 'status') return statusLabel(value);
-  if (field === 'updated_at') return formatTime(value);
+  if (field === 'updated_at') return formatDateTimeBySiteSetting(value);
   return value;
 }
 
@@ -84,7 +80,7 @@ function applySearch(rows: DashboardRow[], search: Record<string, unknown> | und
   const keyword = typeof search.keyword === 'string' ? search.keyword.trim().toLowerCase() : '';
   if (keyword) {
     next = next.filter((row) =>
-      [row.code, row.name, statusLabel(row.status), formatTime(row.updated_at)]
+      [row.code, row.name, statusLabel(row.status), formatDateTimeBySiteSetting(row.updated_at)]
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(keyword)),
     );
@@ -112,7 +108,6 @@ export default function DashboardListPage() {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const actionRef = useRef<ActionType>();
-  const [rows, setRows] = useState<DashboardRow[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [shareTarget, setShareTarget] = useState<DashboardRow | null>(null);
   const [mountTarget, setMountTarget] = useState<DashboardRow | null>(null);
@@ -201,7 +196,7 @@ export default function DashboardListPage() {
       uniTableAuditStackedColumn: false,
       resizable: false,
       ellipsis: true,
-      render: (_, row) => formatTime(row.updated_at),
+      render: (_, row) => formatDateTimeBySiteSetting(row.updated_at),
     },
     {
       title: '状态',
@@ -280,12 +275,14 @@ export default function DashboardListPage() {
         viewTypes={['card', 'table', 'help']}
         showImportButton={false}
         onExport={async (type, keys, pageData) => {
+          const res = await listDashboards();
+          const allRows = (Array.isArray(res) ? res : []) as DashboardRow[];
           const source =
             type === 'currentPage'
               ? ((pageData as DashboardRow[] | undefined) ?? [])
               : type === 'selected'
-                ? rows.filter((row) => keys?.some((key) => Number(key) === row.id))
-                : rows;
+                ? allRows.filter((row) => keys?.some((key) => Number(key) === row.id))
+                : allRows;
           if (!source.length) {
             message.warning('没有可导出的数据');
             return;
@@ -294,7 +291,7 @@ export default function DashboardListPage() {
             source.map((row) => ({
               code: row.code,
               name: row.name,
-              updated_at: formatTime(row.updated_at),
+              updated_at: formatDateTimeBySiteSetting(row.updated_at),
               status: statusLabel(row.status),
             })),
             'dashboards.xlsx',
@@ -343,13 +340,13 @@ export default function DashboardListPage() {
         request={async (params, _sort, _filter, searchFormValues) => {
           const data = await listDashboards();
           const loaded = Array.isArray(data) ? data : [];
-          setRows(loaded);
           const filtered = applySearch(loaded, searchFormValues as Record<string, unknown> | undefined);
           const current = Number(params?.current || 1);
           const pageSize = Number(params?.pageSize || 20);
           const start = (current - 1) * pageSize;
+          const pageRows = filtered.slice(start, start + pageSize);
           return {
-            data: filtered.slice(start, start + pageSize),
+            data: pageRows,
             success: true,
             total: filtered.length,
           };
@@ -398,7 +395,16 @@ export default function DashboardListPage() {
       <ShareModal
         open={shareTarget != null}
         resourceName={shareTarget?.name}
-        onSubmit={(body) => shareDashboard(shareTarget!.id, body)}
+        shared={shareTarget?.is_shared}
+        onSubmit={(body) =>
+          shareTarget?.is_shared
+            ? updateShareSettings('dashboards', shareTarget!.id, {
+                expires_at: body.expires_at,
+                password: body.password,
+                allow_ip_cidrs: body.allow_ip_cidrs,
+              })
+            : shareDashboard(shareTarget!.id, body as { password: string; expires_at: string; allow_ip_cidrs?: string[] })
+        }
         onClose={(changed) => {
           setShareTarget(null);
           if (changed) reload();

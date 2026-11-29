@@ -12,7 +12,8 @@ import { toApiDateTimeString } from '../../../../utils/formDate';
 import { formatDateTimeBySiteSetting } from '../../../../utils/format';
 
 export interface ShareBody {
-  password: string;
+  /** 已分享就地更新时可省略：保持原口令 */
+  password?: string;
   expires_at: string;
   allow_ip_cidrs?: string[];
 }
@@ -26,11 +27,14 @@ interface ShareFormValues {
 export function ShareModal({
   open,
   resourceName,
+  shared,
   onSubmit,
   onClose,
 }: {
   open: boolean;
   resourceName?: string;
+  /** 已开启分享时走就地更新（PUT share-settings）：链接不变，口令留空保持原样 */
+  shared?: boolean;
   onSubmit: (body: ShareBody) => Promise<ShareResult>;
   /** changed 为 true 表示本次弹窗内成功开启了分享，父级应刷新列表 */
   onClose: (changed: boolean) => void;
@@ -65,11 +69,12 @@ export function ShareModal({
         password: values.password,
         expires_at: toApiDateTimeString(values.expires_at) ?? '',
       };
+      if (shared && !values.password) delete body.password;
       if (cidrs.length) body.allow_ip_cidrs = cidrs;
       const saved = await onSubmit(body);
       setResult(saved);
       setChanged(true);
-      message.success('分享已开启');
+      message.success(shared ? '分享设置已更新' : '分享已开启');
     } catch (err) {
       message.error(err instanceof Error ? err.message : '分享失败');
     } finally {
@@ -80,8 +85,8 @@ export function ShareModal({
   return (
     <Modal
       open={open}
-      title={`分享${resourceName ? `：${resourceName}` : ''}`}
-      okText="开启分享"
+      title={`${shared ? '更新分享设置' : '分享'}${resourceName ? `：${resourceName}` : ''}`}
+      okText={shared ? '保存设置' : '开启分享'}
       confirmLoading={submitting}
       onOk={result ? () => onClose(changed) : () => void handleOk()}
       okButtonProps={result ? { style: { display: 'none' } } : undefined}
@@ -94,7 +99,7 @@ export function ShareModal({
           <Alert
             type="success"
             showIcon
-            title="分享链接已签发"
+            title={shared ? '分享设置已更新' : '分享链接已签发'}
             description="口令不会出现在链接与日志中，请把口令单独告知访问方。"
             style={{ marginBottom: 12 }}
           />
@@ -119,9 +124,10 @@ export function ShareModal({
           <Form.Item
             name="password"
             label="访问口令"
-            rules={[{ required: true, message: '请填写访问口令' }]}
+            extra={shared ? '留空则保持原口令不变' : undefined}
+            rules={shared ? [] : [{ required: true, message: '请填写访问口令' }]}
           >
-            <Input.Password maxLength={64} autoComplete="new-password" />
+            <Input.Password maxLength={128} autoComplete="new-password" />
           </Form.Item>
           <Form.Item
             name="allow_ip_cidrs"

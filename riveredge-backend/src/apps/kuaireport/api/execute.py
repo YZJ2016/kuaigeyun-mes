@@ -27,13 +27,16 @@ async def execute_report_for_viewer(
     *,
     grant_store: Any = None,
     http_get: HttpGet | None = None,
+    user: User | None = None,
 ) -> ExecuteReportResult:
     await enforce_grant_view(
         tenant_id, user_id, RESOURCE_REPORT, int(report_id), store=grant_store
     )
     if http_get is None:
-        return await execute_report(tenant_id, report_id, filters)
-    return await execute_report(tenant_id, report_id, filters, http_get=http_get)
+        return await execute_report(tenant_id, report_id, filters, user=user)
+    return await execute_report(
+        tenant_id, report_id, filters, http_get=http_get, user=user
+    )
 
 
 @router.post(
@@ -54,4 +57,5 @@ async def api_execute_report(
         report_id,
         filters,
         http_get=forward_auth_http_get(request),
+        user=current_user,
     )

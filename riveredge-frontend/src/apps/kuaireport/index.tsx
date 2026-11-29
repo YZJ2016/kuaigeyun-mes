@@ -25,6 +25,9 @@ const DashboardListPage = lazy(() => import('./pages/dashboards'));
 const DashboardDesignPage = lazy(() => import('./pages/dashboards/DashboardDesignPage'));
 const DashboardPreviewPage = lazy(() => import('./pages/dashboards/DashboardPreviewPage'));
 const DistributionPage = lazy(() => import('./pages/distribution'));
+const SalesOrderFullTracePage = lazy(() => import('./pages/sales-order-full-trace'));
+const PurchaseOrderFullTracePage = lazy(() => import('./pages/purchase-order-full-trace'));
+const MaterialLifecycleTracePage = lazy(() => import('./pages/material-lifecycle-trace'));
 
 const NAV_ITEMS = [
   { key: 'reports', label: '报表中心' },
@@ -58,6 +61,9 @@ const KuaireportApp: React.FC = () => {
         <Route path="reports/new" element={withPageSuspense(ReportWizardPage)} />
         <Route path="reports/:reportId/edit" element={withPageSuspense(ReportWizardPage)} />
         <Route path="reports/view/:reportId" element={withPageSuspense(ReportPreviewPage)} />
+        <Route path="reports/sales-order-full-trace" element={withPageSuspense(SalesOrderFullTracePage)} />
+        <Route path="reports/purchase-order-full-trace" element={withPageSuspense(PurchaseOrderFullTracePage)} />
+        <Route path="reports/material-lifecycle-trace" element={withPageSuspense(MaterialLifecycleTracePage)} />
         <Route path="designer" element={withPageSuspense(ReportDesignerPage)} />
         <Route path="dashboards" element={withPageSuspense(DashboardListPage)} />
         <Route path="dashboards/design" element={withPageSuspense(DashboardDesignPage)} />

@@ -205,3 +205,43 @@
 .kb-meter__gauge{width:96px;height:96px;border-radius:50%;display:flex;align-items:center;justify-content:center}
 .kb-meter__core{width:68px;height:68px;border-radius:50%;background:#071426;flex-direction:column;font-size:14px}
 .kb-meter__core span{font-size:11px;font-weight:400;color:rgba(255,255,255,.65)}
+
+/* spec 231：8 个制造领域组件 */
+.kb-mfg-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;box-shadow:0 0 6px currentColor}
+.kb-mfg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;width:100%;height:100%;overflow:auto;box-sizing:border-box}
+.kb-mfg-card{border:1px solid rgba(0,212,255,.28);border-radius:6px;padding:10px 12px;background:rgba(0,212,255,.05);display:flex;flex-direction:column;gap:4px;box-sizing:border-box}
+.kb-mfg-card__head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.kb-mfg-card__name{font-size:14px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kb-mfg-card__status{font-size:12px;white-space:nowrap}
+.kb-mfg-card__sub{font-size:12px;color:rgba(255,255,255,.5)}
+.kb-mfg-card__metric{font-size:20px;font-weight:700;color:var(--kb-accent,#00d4ff)}
+.kb-mfg-list{display:flex;flex-direction:column;gap:10px;width:100%;height:100%;overflow:auto;box-sizing:border-box}
+.kb-mfg-order{border:1px solid rgba(0,212,255,.28);border-radius:6px;padding:8px 12px;background:rgba(0,212,255,.05);box-sizing:border-box}
+.kb-mfg-order__head{display:flex;align-items:center;gap:10px;font-size:13px}
+.kb-mfg-order__code{color:var(--kb-accent,#00d4ff);font-weight:600;white-space:nowrap}
+.kb-mfg-order__name{color:rgba(255,255,255,.8);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kb-mfg-order__pct{color:#fff;font-weight:700}
+.kb-mfg-order__foot{font-size:12px;color:rgba(255,255,255,.5);margin-top:4px;text-align:right}
+.kb-mfg-bar{height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden;margin-top:6px}
+.kb-mfg-bar i{display:block;height:100%;background:var(--kb-accent,#00d4ff);border-radius:3px}
+.kb-mfg-quality,.kb-mfg-oee{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;gap:6px;box-sizing:border-box}
+.kb-mfg-quality__rate,.kb-mfg-oee__main{font-size:44px;font-weight:800;line-height:1;letter-spacing:1px}
+.kb-mfg-quality__unit{font-size:18px;margin-left:4px;opacity:.7}
+.kb-mfg-quality__label{font-size:13px;color:rgba(255,255,255,.6)}
+.kb-mfg-quality__stats{display:flex;gap:14px;font-size:12px;color:rgba(255,255,255,.55)}
+.kb-mfg-oee__parts{width:100%;max-width:360px;display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.kb-mfg-oee__part-head{display:flex;justify-content:space-between;font-size:12px;color:rgba(255,255,255,.7)}
+.kb-mfg-andon{display:flex;flex-wrap:wrap;gap:10px;width:100%;height:100%;align-content:flex-start;overflow:auto;box-sizing:border-box}
+.kb-mfg-andon__seg{border:1px solid;border-radius:6px;padding:8px 14px;display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.04);box-sizing:border-box}
+.kb-mfg-andon__name{font-size:14px;color:#fff;font-weight:600;white-space:nowrap}
+.kb-mfg-andon__status{font-size:12px;white-space:nowrap}
+.kb-mfg-alert{border:1px solid;border-radius:6px;padding:8px 12px;display:flex;align-items:center;gap:12px;background:rgba(255,255,255,.04);box-sizing:border-box}
+.kb-mfg-alert__level{font-size:12px;font-weight:700;white-space:nowrap}
+.kb-mfg-alert__name{color:#fff;font-size:13px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kb-mfg-alert__qty{font-size:12px;color:rgba(255,255,255,.6);white-space:nowrap}
+.kb-mfg-pva{display:flex;align-items:center;gap:10px;box-sizing:border-box}
+.kb-mfg-pva__name{flex:0 0 30%;font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kb-mfg-pva__track{flex:1;height:10px;border-radius:5px;background:rgba(255,255,255,.12);overflow:hidden}
+.kb-mfg-pva__track i{display:block;height:100%;border-radius:5px}
+.kb-mfg-pva__pct{flex:0 0 48px;text-align:right;font-size:13px;font-weight:700}
+.kb-mfg-empty{display:flex;align-items:center;justify-content:center;width:100%;height:100%;color:rgba(255,255,255,.45);font-size:13px;box-sizing:border-box}

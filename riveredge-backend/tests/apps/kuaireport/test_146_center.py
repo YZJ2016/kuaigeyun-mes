@@ -247,7 +247,7 @@ async def test_full_excel_pages_through_execute_report(store: MemoryStore, monke
         def model_dump(self):
             return {"data": self.data, "total": self.total, "summary": self.summary}
 
-    async def fake_execute(tenant_id, report_id, filters):
+    async def fake_execute(tenant_id, report_id, filters, user=None):
         assert tenant_id == TENANT
         assert report_id == report["id"]
         calls.append(dict(filters))
@@ -357,7 +357,7 @@ async def test_full_excel_pages_until_short_page_even_when_total_lies(
         def model_dump(self):
             return {"data": self.data, "total": self.total, "summary": self.summary}
 
-    async def fake_execute(tenant_id, report_id, filters):
+    async def fake_execute(tenant_id, report_id, filters, user=None):
         calls.append(filters["offset"])
         all_rows = [{"qty": index} for index in range(5)]
         return _Page(all_rows[filters["offset"] : filters["offset"] + filters["limit"]])
@@ -384,7 +384,7 @@ async def test_full_excel_stops_on_exact_page_boundary(
             self.total = 4
             self.summary = {}
 
-    async def fake_execute(tenant_id, report_id, filters):
+    async def fake_execute(tenant_id, report_id, filters, user=None):
         all_rows = [{"qty": index} for index in range(4)]
         return _Page(all_rows[filters["offset"] : filters["offset"] + filters["limit"]])
 
@@ -499,7 +499,7 @@ async def test_s146_endpoints_route_with_tenant_context(
                 self.total = 1
                 self.summary = {"qty": 1}
 
-        async def fake_execute(tenant_id, rid, filters):
+        async def fake_execute(tenant_id, rid, filters, user=None):
             assert tenant_id == TENANT
             return _Page()
 

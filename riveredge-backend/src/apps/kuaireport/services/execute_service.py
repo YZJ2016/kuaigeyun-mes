@@ -253,14 +253,18 @@ async def load_dataset(dataset_uuid: str):
     return await Dataset.get_or_none(uuid=dataset_uuid)
 
 
-async def run_dataset_query(tenant_id: int, dataset_uuid: str, request):
-    """调用已有数据集执行器。请求体只有 parameters、limit、offset。"""
+async def run_dataset_query(tenant_id: int, dataset_uuid: str, request, user=None):
+    """调用已有数据集执行器。请求体只有 parameters、limit、offset。
+
+    ``user`` 为 None 时（免登分享 / 订阅调度）仅租户隔离；登录用户调用
+    须透传，数据集声明数据域时按其 DataScope 收敛（spec 221）。"""
     from core.services.data.dataset_service import DatasetService
 
     return await DatasetService().execute_query(
         tenant_id=tenant_id,
         dataset_uuid=UUID(dataset_uuid),
         execute_request=request,
+        user=user,
     )
 
 
@@ -465,6 +469,7 @@ async def _execute_platform_dataset(
     dataset_uuid: str,
     filters: dict[str, Any],
     report_config: dict[str, Any],
+    user=None,
 ) -> tuple[list[dict[str, Any]], Optional[int], bool]:
     """直接执行平台数据集。自制报表不经过星报表数据源登记。"""
     dataset = await load_dataset(dataset_uuid)
@@ -482,7 +487,7 @@ async def _execute_platform_dataset(
         limit=limit,
         offset=offset,
     )
-    result = await run_dataset_query(tenant_id, dataset_uuid, request)
+    result = await run_dataset_query(tenant_id, dataset_uuid, request, user=user)
     if not result.success:
         raise ValidationError("数据集执行失败")
     rows = [row for row in (result.data or []) if isinstance(row, dict)]
@@ -495,6 +500,7 @@ async def _load_rows(
     filters: dict[str, Any],
     report_config: dict[str, Any],
     http_get: HttpGet,
+    user=None,
 ) -> tuple[list[dict[str, Any]], Optional[int], bool]:
     """返回 (行, 数据集给出的 total, 是否已由数据集按 limit/offset 分页)。"""
     config = source.config if isinstance(source.config, dict) else {}
@@ -508,7 +514,7 @@ async def _load_rows(
         if not isinstance(dataset_uuid, str) or not dataset_uuid:
             raise ValidationError("dataset 配置必须包含数据集 uuid")
         return await _execute_platform_dataset(
-            tenant_id, dataset_uuid, filters, report_config
+            tenant_id, dataset_uuid, filters, report_config, user=user
         )
     if source.type == "http":
         url = config.get(HTTP_URL_KEY)
@@ -527,6 +533,7 @@ async def execute_report(
     filters: Optional[dict[str, Any]] = None,
     *,
     http_get: HttpGet = default_http_get,
+    user=None,
 ) -> ExecuteReportResult:
     """按 report_config 执行一张报表。无租户上下文时不读报表表。"""
     tid = await _tenant_id(tenant_id)
@@ -543,11 +550,11 @@ async def execute_report(
         if source is None:
             raise NotFoundError("数据源", source_uuid)
         rows, remote_total, paged = await _load_rows(
-            source, tid, incoming, report_config, http_get
+            source, tid, incoming, report_config, http_get, user=user
         )
     elif isinstance(platform_uuid, str) and platform_uuid.strip():
         rows, remote_total, paged = await _execute_platform_dataset(
-            tid, platform_uuid.strip(), incoming, report_config
+            tid, platform_uuid.strip(), incoming, report_config, user=user
         )
     else:
         raise ValidationError("报表未绑定数据源")

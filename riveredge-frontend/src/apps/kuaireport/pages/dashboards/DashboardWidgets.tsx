@@ -1,10 +1,15 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Table } from 'antd';
 import { AppstoreOutlined, CopyOutlined, DeleteOutlined } from '@ant-design/icons';
 import * as echarts from 'echarts';
+import { apiRequest } from '../../../../services/api';
+import { useSiteLogoUrl } from '../../../../hooks/useSiteLogoUrl';
 import { SecureImage } from '../../../../components/secure-image';
 import { BoardButton, BoardTitle, IndicatorFrame, PanelFrame, accentStyle } from './boardFrames';
 import './dashboardWidgets.css';
+
+/** 免登分享页下发的站点 Logo URL（后端 site_logo_url），为空时回落本地站点配置。 */
+export const SharedSiteLogoContext = createContext<string>('');
 
 export type WidgetResult = {
   data?: Record<string, unknown>[];
@@ -176,6 +181,11 @@ function ChartWidget({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return undefined;
+    // 空态切回有数据时 host 是重建的新 DOM，旧 chart 绑在已脱离节点上，须 dispose 重建
+    if (chartRef.current && chartRef.current.getDom() !== host) {
+      chartRef.current.dispose();
+      chartRef.current = null;
+    }
     if (!chartRef.current) chartRef.current = echarts.init(host);
     const chart = chartRef.current;
     const keys = rows.length ? Object.keys(rows[0]) : [];
@@ -387,10 +397,10 @@ function PhotoCards({
         className={axis === 'y' ? 'card-strip__viewport card-strip__viewport--y' : 'card-strip__viewport card-strip__viewport--x'}
         style={axis === 'y' ? { display: 'flex', flexDirection: 'column', overflowY: 'auto' } : undefined}
       >
-        {cards.map((card) => {
+        {cards.map((card, index) => {
           const tone = cardStatus(card.status);
           return (
-            <article key={card.code} className={orientation === 'horizontal' ? 'list-photo-card' : 'list-photo-card list-photo-card--vertical'} style={{ width: cardWidth, minWidth: cardWidth }}>
+            <article key={card.code || index} className={orientation === 'horizontal' ? 'list-photo-card' : 'list-photo-card list-photo-card--vertical'} style={{ width: cardWidth, minWidth: cardWidth }}>
               <div className="list-photo-card__media">
                 <div className="list-photo-card__placeholder" aria-hidden>
                   <AppstoreOutlined />
@@ -579,6 +589,368 @@ function BoundTable({
   );
 }
 
+/* ===== spec 231：8 个制造领域组件 ===== */
+
+type Row = Record<string, unknown>;
+
+function pickField(row: Row, keys: string[]): unknown {
+  for (const key of keys) {
+    const value = row[key];
+    if (value != null && value !== '') return value;
+  }
+  return undefined;
+}
+
+function strField(row: Row, keys: string[], fallback = ''): string {
+  const value = pickField(row, keys);
+  return value == null || value === '' ? fallback : String(value);
+}
+
+function numField(row: Row, keys: string[]): number | undefined {
+  const value = pickField(row, keys);
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+const STATUS_TONES: [RegExp, string][] = [
+  [/故障|异常|报警|停机|fail|error|alarm|offline/i, '#ff4d4f'],
+  [/待机|保养|闲置|调试|warn|idle|standby/i, '#faad14'],
+  [/运行|正常|在线|运行中|ok|normal|running|online/i, '#52c41a'],
+];
+
+function statusTone(text: string): string {
+  for (const [pattern, color] of STATUS_TONES) {
+    if (pattern.test(text)) return color;
+  }
+  return '#00d4ff';
+}
+
+const SAMPLE_DEVICES: Row[] = [
+  { equipment_name: '挤出机-01', equipment_code: 'EQ-001', status: '运行', output: 128 },
+  { equipment_name: '成型机-03', equipment_code: 'EQ-012', status: '待机' },
+  { equipment_name: '组装线-A', equipment_code: 'EQ-021', status: '异常', output: 0 },
+];
+const SAMPLE_WORK_ORDERS: Row[] = [
+  { order_no: 'MO-202608-101', product_name: '电机壳体', plan_qty: 2000, actual_qty: 1650 },
+  { order_no: 'MO-202608-102', product_name: '传动轴', plan_qty: 800, actual_qty: 800 },
+];
+const SAMPLE_QUALITY: Row[] = [
+  { pass_rate: 98.6, inspect_count: 5200, pass_count: 5127, fail_count: 73 },
+];
+const SAMPLE_OEE: Row[] = [
+  { availability: 92.4, performance: 88.1, quality: 98.6, oee: 80.2 },
+];
+const SAMPLE_ANDON: Row[] = [
+  { station: '一号产线', status: '正常' },
+  { station: '二号产线', status: '待料' },
+  { station: '三号产线', status: '故障' },
+];
+const SAMPLE_PARETO: Row[] = [
+  { defect_type: '划痕', count: 42 },
+  { defect_type: '尺寸偏差', count: 30 },
+  { defect_type: '毛刺', count: 18 },
+  { defect_type: '色差', count: 10 },
+];
+const SAMPLE_SHORTAGES: Row[] = [
+  { material_name: '铝合金型材', shortage_qty: 120, level: '紧急' },
+  { material_name: '紧固件 M6', shortage_qty: 2400, level: '一般' },
+];
+const SAMPLE_PLAN_ACTUAL: Row[] = [
+  { product_name: '电机壳体', plan_qty: 2000, actual_qty: 1650 },
+  { product_name: '传动轴', plan_qty: 800, actual_qty: 800 },
+];
+
+/** 制造组件统一从 liveWidget.result.data 取行；未绑数据集时吃样例行，
+ * 已绑数据集但结果为空返回 []（由 MfgEmpty 渲染空态，不拿样例冒充真实数据）。 */
+function mfgRows(liveWidget: DashboardWidget, sample: Row[]): Row[] {
+  const rows = liveWidget.result?.data;
+  if (Array.isArray(rows) && rows.length) return rows;
+  return liveWidget.data_source_id ? [] : sample;
+}
+
+function MfgEmpty() {
+  return <div className="kb-mfg-empty">暂无数据</div>;
+}
+
+function DeviceCardWidget({ liveWidget, options }: { liveWidget: DashboardWidget; options: Record<string, unknown> }) {
+  const rows = mfgRows(liveWidget, SAMPLE_DEVICES);
+  if (!rows.length) return <MfgEmpty />;
+  return (
+    <div className="kb-mfg-grid">
+      {rows.map((row, index) => {
+        const status = strField(row, [optionText(options, 'status_field', ''), 'status', 'state', 'device_status'], '未知');
+        const tone = statusTone(status);
+        return (
+          <div className="kb-mfg-card" key={index}>
+            <div className="kb-mfg-card__head">
+              <span className="kb-mfg-card__name">{strField(row, [optionText(options, 'name_field', ''), 'equipment_name', 'device_name', 'name'], `设备${index + 1}`)}</span>
+              <span className="kb-mfg-card__status" style={{ color: tone }}>
+                <i className="kb-mfg-dot" style={{ background: tone }} />
+                {status}
+              </span>
+            </div>
+            <div className="kb-mfg-card__sub">{strField(row, [optionText(options, 'code_field', ''), 'equipment_code', 'device_code', 'code'], '—')}</div>
+            {(() => {
+              const metric = numField(row, [optionText(options, 'metric_field', ''), 'output', 'value', 'count']);
+              return metric != null ? <div className="kb-mfg-card__metric">{metric}</div> : null;
+            })()}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function WorkOrderCardWidget({ liveWidget, options }: { liveWidget: DashboardWidget; options: Record<string, unknown> }) {
+  const rows = mfgRows(liveWidget, SAMPLE_WORK_ORDERS);
+  if (!rows.length) return <MfgEmpty />;
+  return (
+    <div className="kb-mfg-list">
+      {rows.map((row, index) => {
+        const plan = numField(row, [optionText(options, 'plan_field', ''), 'plan_qty', 'planned_qty', 'plan', 'qty']) ?? 0;
+        const actual = numField(row, [optionText(options, 'actual_field', ''), 'actual_qty', 'completed_qty', 'actual', 'finished_qty']) ?? 0;
+        const pct = plan > 0 ? Math.min(100, (actual / plan) * 100) : 0;
+        return (
+          <div className="kb-mfg-order" key={index}>
+            <div className="kb-mfg-order__head">
+              <span className="kb-mfg-order__code">{strField(row, [optionText(options, 'code_field', ''), 'order_no', 'work_order_no', 'code'], '—')}</span>
+              <span className="kb-mfg-order__name">{strField(row, [optionText(options, 'name_field', ''), 'product_name', 'material_name', 'name'], '—')}</span>
+              <span className="kb-mfg-order__pct">{pct.toFixed(1)}%</span>
+            </div>
+            <div className="kb-mfg-bar"><i style={{ width: `${pct}%` }} /></div>
+            <div className="kb-mfg-order__foot">{actual} / {plan}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function QualityCardWidget({ liveWidget, options }: { liveWidget: DashboardWidget; options: Record<string, unknown> }) {
+  const row = mfgRows(liveWidget, SAMPLE_QUALITY)[0];
+  if (!row) return <MfgEmpty />;
+  const rate =
+    numField(row, [optionText(options, 'rate_field', ''), 'pass_rate', 'fpy', 'qualified_rate', 'rate']) ?? 0;
+  const inspected = numField(row, [optionText(options, 'inspect_field', ''), 'inspect_count', 'inspected', 'total_count']);
+  const passed = numField(row, ['pass_count', 'qualified_count', 'good_count']);
+  const failed = numField(row, ['fail_count', 'defect_count', 'ng_count']);
+  return (
+    <div className="kb-mfg-quality">
+      <div className="kb-mfg-quality__rate" style={{ color: statusTone(rate >= 98 ? '正常' : rate >= 95 ? '待机' : '异常') }}>
+        {rate.toFixed(1)}<span className="kb-mfg-quality__unit">%</span>
+      </div>
+      <div className="kb-mfg-quality__label">{liveWidget.title || '一次合格率'}</div>
+      <div className="kb-mfg-quality__stats">
+        <span>检验 {inspected ?? '—'}</span>
+        <span>合格 {passed ?? '—'}</span>
+        <span>不良 {failed ?? '—'}</span>
+      </div>
+    </div>
+  );
+}
+
+function OeeBoardWidget({ liveWidget, options }: { liveWidget: DashboardWidget; options: Record<string, unknown> }) {
+  const row = mfgRows(liveWidget, SAMPLE_OEE)[0];
+  if (!row) return <MfgEmpty />;
+  const read = (keys: string[]) => {
+    const raw = numField(row, keys);
+    if (raw == null) return 0;
+    return raw > 0 && raw <= 1 ? raw * 100 : raw;
+  };
+  const oee = read([optionText(options, 'oee_field', ''), 'oee', 'oee_rate']);
+  const parts: [string, number][] = [
+    ['时间稼动率', read([optionText(options, 'availability_field', ''), 'availability', 'availability_rate'])],
+    ['性能稼动率', read([optionText(options, 'performance_field', ''), 'performance', 'performance_rate'])],
+    ['良品率', read([optionText(options, 'quality_field', ''), 'quality', 'quality_rate', 'pass_rate'])],
+  ];
+  const tone = oee >= 85 ? '#52c41a' : oee >= 60 ? '#faad14' : '#ff4d4f';
+  return (
+    <div className="kb-mfg-oee">
+      <div className="kb-mfg-oee__main" style={{ color: tone }}>
+        {oee.toFixed(1)}<span className="kb-mfg-quality__unit">%</span>
+      </div>
+      <div className="kb-mfg-quality__label">OEE</div>
+      <div className="kb-mfg-oee__parts">
+        {parts.map(([label, value]) => (
+          <div className="kb-mfg-oee__part" key={label}>
+            <div className="kb-mfg-oee__part-head"><span>{label}</span><span>{value.toFixed(1)}%</span></div>
+            <div className="kb-mfg-bar"><i style={{ width: `${Math.min(100, value)}%` }} /></div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AndonStripWidget({ liveWidget, options }: { liveWidget: DashboardWidget; options: Record<string, unknown> }) {
+  const rows = mfgRows(liveWidget, SAMPLE_ANDON);
+  if (!rows.length) return <MfgEmpty />;
+  return (
+    <div className="kb-mfg-andon">
+      {rows.map((row, index) => {
+        const status = strField(row, [optionText(options, 'status_field', ''), 'status', 'level', 'state'], '正常');
+        const tone = statusTone(status === '待料' ? '待机' : status);
+        return (
+          <div className="kb-mfg-andon__seg" key={index} style={{ borderColor: tone }}>
+            <span className="kb-mfg-dot" style={{ background: tone }} />
+            <span className="kb-mfg-andon__name">{strField(row, [optionText(options, 'name_field', ''), 'station', 'line_name', 'workshop_name', 'name'], `工位${index + 1}`)}</span>
+            <span className="kb-mfg-andon__status" style={{ color: tone }}>{status}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ParetoBarWidget({ liveWidget, options }: { liveWidget: DashboardWidget; options: Record<string, unknown> }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const rows = mfgRows(liveWidget, SAMPLE_PARETO);
+  if (!rows.length) return <MfgEmpty />;
+  const catKey = optionText(options, 'category_field', '') || 'category';
+  const valKey = optionText(options, 'value_field', '') || 'value';
+  const serial = JSON.stringify(rows);
+  const items = useMemo(
+    () =>
+      rows
+        .map((row) => ({
+          name: strField(row, [catKey, 'defect_type', 'type', 'category', 'name', 'reason'], '未分类'),
+          value: numField(row, [valKey, 'count', 'value', 'qty', 'defect_count']) ?? 0,
+        }))
+        .sort((a, b) => b.value - a.value),
+    [serial, catKey, valKey],
+  );
+  const total = items.reduce((sum, item) => sum + item.value, 0) || 1;
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const chart = echarts.getInstanceByDom(el) || echarts.init(el);
+    let acc = 0;
+    chart.setOption({
+      animation: false,
+      grid: { top: 28, left: 40, right: 44, bottom: 40 },
+      tooltip: { trigger: 'axis' },
+      xAxis: {
+        type: 'category',
+        data: items.map((i) => i.name),
+        axisLabel: { color: 'rgba(255,255,255,0.65)', rotate: items.length > 5 ? 30 : 0 },
+      },
+      yAxis: [
+        { type: 'value', axisLabel: { color: 'rgba(255,255,255,0.65)' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.08)' } } },
+        { type: 'value', max: 100, axisLabel: { color: 'rgba(255,255,255,0.45)', formatter: '{value}%' }, splitLine: { show: false } },
+      ],
+      series: [
+        { type: 'bar', data: items.map((i) => i.value), itemStyle: { color: optionText(options, 'color', '#00d4ff') }, barMaxWidth: 36 },
+        {
+          type: 'line',
+          yAxisIndex: 1,
+          smooth: true,
+          itemStyle: { color: '#faad14' },
+          data: items.map((i) => {
+            acc += i.value;
+            return Math.round((acc / total) * 1000) / 10;
+          }),
+        },
+      ],
+    });
+    const resize = () => chart.resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      chart.dispose();
+    };
+  }, [items, total, options.color]);
+  return <div ref={hostRef} style={{ width: '100%', height: '100%', minHeight: 160 }} />;
+}
+
+function ShortageAlertWidget({ liveWidget, options }: { liveWidget: DashboardWidget; options: Record<string, unknown> }) {
+  const rows = mfgRows(liveWidget, SAMPLE_SHORTAGES);
+  if (!rows.length) return <MfgEmpty />;
+  return (
+    <div className="kb-mfg-list">
+      {rows.map((row, index) => {
+        const level = strField(row, [optionText(options, 'level_field', ''), 'level', 'severity', 'alert_level'], '一般');
+        const tone = /紧急|严重|high|critical/i.test(level) ? '#ff4d4f' : /一般|提示|low|info/i.test(level) ? '#00d4ff' : '#faad14';
+        return (
+          <div className="kb-mfg-alert" key={index} style={{ borderColor: tone }}>
+            <span className="kb-mfg-alert__level" style={{ color: tone }}>{level}</span>
+            <span className="kb-mfg-alert__name">{strField(row, [optionText(options, 'name_field', ''), 'material_name', 'material_code', 'name'], '—')}</span>
+            <span className="kb-mfg-alert__qty">
+              缺口 {numField(row, [optionText(options, 'qty_field', ''), 'shortage_qty', 'gap_qty', 'shortage']) ?? '—'}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PlanVsActualWidget({ liveWidget, options }: { liveWidget: DashboardWidget; options: Record<string, unknown> }) {
+  const rows = mfgRows(liveWidget, SAMPLE_PLAN_ACTUAL);
+  if (!rows.length) return <MfgEmpty />;
+  return (
+    <div className="kb-mfg-list">
+      {rows.map((row, index) => {
+        const plan = numField(row, [optionText(options, 'plan_field', ''), 'plan_qty', 'plan', 'target', 'planned_qty']) ?? 0;
+        const actual = numField(row, [optionText(options, 'actual_field', ''), 'actual_qty', 'actual', 'completed_qty', 'done']) ?? 0;
+        const pct = plan > 0 ? (actual / plan) * 100 : 0;
+        const tone = pct >= 100 ? '#52c41a' : pct >= 80 ? '#00d4ff' : '#faad14';
+        return (
+          <div className="kb-mfg-pva" key={index}>
+            <span className="kb-mfg-pva__name">{strField(row, [optionText(options, 'name_field', ''), 'product_name', 'name', 'material_name'], `项${index + 1}`)}</span>
+            <div className="kb-mfg-pva__track"><i style={{ width: `${Math.min(100, pct)}%`, background: tone }} /></div>
+            <span className="kb-mfg-pva__pct" style={{ color: tone }}>{pct.toFixed(0)}%</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const SHARED_DATA_WIDGET_TYPES = new Set(['metric', 'table', 'chart', 'card_list', 'resource_list', 'device_card', 'work_order_card', 'quality_card', 'oee_board', 'andon_strip', 'pareto_bar', 'shortage_alert', 'plan_vs_actual']);
+
+/**
+ * 免登录分享大屏的单组件轮询：shareToken 存在且组件绑了数据源时，
+ * 按 refresh_seconds 走 query-metric / query-list 拿该组件新结果。
+ * 轮询失败（过期/口令失效）停在上一份数据，不打断整屏。
+ */
+function useSharedWidgetResult(widget: DashboardWidget, shareToken?: string) {
+  const [result, setResult] = useState(widget.result);
+  const seconds = Math.max(0, Number(widget.refresh_seconds) || 0);
+  useEffect(() => {
+    setResult(widget.result);
+  }, [widget.result]);
+  useEffect(() => {
+    if (!shareToken || !SHARED_DATA_WIDGET_TYPES.has(widget.type) || seconds <= 0) {
+      return undefined;
+    }
+    const kind = widget.type === 'metric' ? 'query-metric' : 'query-list';
+    const url =
+      `/apps/kuaireport/dashboards/shared/${kind}` +
+      `?token=${encodeURIComponent(shareToken)}&widget=${encodeURIComponent(widget.id)}`;
+    let alive = true;
+    let inFlight = false;
+    const tick = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const body = await apiRequest<{ result?: DashboardWidget['result'] }>(url);
+        if (alive && body?.result) setResult(body.result);
+      } catch {
+        // 静默停在上一份数据
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = window.setInterval(() => void tick(), seconds * 1000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [shareToken, widget.id, widget.type, seconds]);
+  return result;
+}
+
 function WidgetBody({
   widget,
   shareToken,
@@ -588,15 +960,20 @@ function WidgetBody({
   shareToken?: string;
   interactive?: boolean;
 }) {
+  const liveResult = useSharedWidgetResult(widget, shareToken);
+  const liveWidget = liveResult === widget.result ? widget : { ...widget, result: liveResult };
+  const sharedSiteLogo = useContext(SharedSiteLogoContext);
+  const localSiteLogo = useSiteLogoUrl();
+  const siteLogoUrl = sharedSiteLogo || localSiteLogo;
   const options = widget.options || {};
   const title = widget.title || '';
   if (widget.type === 'metric') {
-    const summary = widget.result?.summary || {};
+    const summary = liveWidget.result?.summary || {};
     const preferred = typeof options.field === 'string' ? options.field : '';
-    const raw = widget.result
+    const raw = liveWidget.result
       ? preferred && preferred in summary
         ? summary[preferred]
-        : preferred ? undefined : Object.values(summary)[0] ?? widget.result.total
+        : preferred ? undefined : Object.values(summary)[0] ?? liveWidget.result.total
       : Number(options.value ?? 8888);
     const numeric = raw == null || raw === '' ? NaN : typeof raw === 'number' ? raw : Number(raw);
     const shown = Number.isFinite(numeric) ? numeric.toLocaleString('zh-CN') : raw == null || raw === '' ? '—' : String(raw);
@@ -637,25 +1014,25 @@ function WidgetBody({
     );
   }
   if (widget.type === 'table') {
-    const sample = !widget.result;
-    const rows = sample ? SAMPLE_TABLE : widget.result?.data || [];
+    const sample = !liveWidget.result;
+    const rows = sample ? SAMPLE_TABLE : liveWidget.result?.data || [];
     const columns = sample
       ? SAMPLE_TABLE_COLUMNS
       : Object.keys(rows[0] || { value: 'value' }).map((key) => ({ title: key, dataIndex: key }));
     return <BoundTable rows={rows} columns={columns} options={options} />;
   }
   if (widget.type === 'chart') {
-    const sample = !widget.result;
+    const sample = !liveWidget.result;
     return (
       <ChartWidget
-        rows={sample ? SAMPLE_CHART : widget.result?.data || []}
+        rows={sample ? SAMPLE_CHART : liveWidget.result?.data || []}
         options={sample ? { chart_type: 'line', x_field: 'x', y_field: 'y', ...options } : options}
         title={title}
       />
     );
   }
   if (widget.type === 'card_list') {
-    const rows = rowsFrom(widget, SAMPLE_CARDS);
+    const rows = rowsFrom(liveWidget, SAMPLE_CARDS);
     const cards = rows.map((row, index) => ({
       title: String(row.title ?? row.name ?? Object.values(row)[0] ?? ''),
       code: String(row.code ?? row.equipment_code ?? ''),
@@ -678,8 +1055,8 @@ function WidgetBody({
   if (widget.type === 'resource_list') {
     const scrollMode = optionText(options, 'scrollMode', 'page');
     const scrollInterval = Number(options.scrollInterval) || 5000;
-    if (!widget.result) return <ProgressList items={SAMPLE_PROGRESS} scrollMode={scrollMode} scrollInterval={scrollInterval} />;
-    const rows = widget.result.data || [];
+    if (!liveWidget.result) return <ProgressList items={SAMPLE_PROGRESS} scrollMode={scrollMode} scrollInterval={scrollInterval} />;
+    const rows = liveWidget.result.data || [];
     const items = rows.map((row, index) => ({
       title: String(Object.values(row)[0] ?? `行${index + 1}`),
       subtitle: String(Object.values(row)[1] ?? ''),
@@ -688,6 +1065,14 @@ function WidgetBody({
     }));
     return <ProgressList items={items} scrollMode={scrollMode} scrollInterval={scrollInterval} />;
   }
+  if (widget.type === 'device_card') return <DeviceCardWidget liveWidget={liveWidget} options={options} />;
+  if (widget.type === 'work_order_card') return <WorkOrderCardWidget liveWidget={liveWidget} options={options} />;
+  if (widget.type === 'quality_card') return <QualityCardWidget liveWidget={liveWidget} options={options} />;
+  if (widget.type === 'oee_board') return <OeeBoardWidget liveWidget={liveWidget} options={options} />;
+  if (widget.type === 'andon_strip') return <AndonStripWidget liveWidget={liveWidget} options={options} />;
+  if (widget.type === 'pareto_bar') return <ParetoBarWidget liveWidget={liveWidget} options={options} />;
+  if (widget.type === 'shortage_alert') return <ShortageAlertWidget liveWidget={liveWidget} options={options} />;
+  if (widget.type === 'plan_vs_actual') return <PlanVsActualWidget liveWidget={liveWidget} options={options} />;
   if (widget.type === 'border') {
     return (
       <PanelFrame
@@ -738,7 +1123,12 @@ function WidgetBody({
     const textAlign = optionText(options, 'textAlign', 'right');
     const align = optionText(options, 'align', 'left');
     const fileUuid = typeof options.file_uuid === 'string' ? options.file_uuid : '';
-    const url = options.source === 'custom' ? safeHttpUrl(options.url) : '';
+    const url =
+      options.source === 'custom'
+        ? safeHttpUrl(options.url)
+        : options.source === 'site'
+          ? siteLogoUrl
+          : '';
     const mark = fileUuid ? (
       <SecureImage fileUuid={fileUuid} sharePreviewToken={shareToken} alt={text || 'logo'} width={width} height={height} />
     ) : url ? (
@@ -887,7 +1277,7 @@ export function DashboardWidgets({
           >
             {positioned ? null : (
               <div style={{ opacity: 0.75, marginBottom: 8, fontSize: 12 }}>
-                {`${title} · ${widget.refresh_seconds}s · 源 ${widget.data_source_id ?? '-'}`}
+                {`${title} / ${widget.refresh_seconds}s / 源 ${widget.data_source_id ?? '-'}`}
               </div>
             )}
             <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
@@ -937,6 +1327,11 @@ function itemHeight(widget: DashboardWidget): number {
   if (widget.type === 'columns' && Number(widget.options?.rows) >= 2) return 480;
   if (widget.type === 'card_list') return 320;
   if (widget.type === 'web') return 320;
+  if (widget.type === 'andon_strip') return 80;
+  if (widget.type === 'shortage_alert' || widget.type === 'plan_vs_actual') return 160;
+  if (widget.type === 'device_card' || widget.type === 'work_order_card' || widget.type === 'quality_card') return 200;
+  if (widget.type === 'oee_board') return 240;
+  if (widget.type === 'pareto_bar') return 280;
   return 240;
 }
 
@@ -1366,10 +1761,11 @@ function CarouselSlides({ slides, interval }: { slides: string[]; interval: numb
     const timer = window.setInterval(() => setIndex((current) => (current + 1) % slides.length), Math.max(1500, interval));
     return () => window.clearInterval(timer);
   }, [interval, slides.length]);
+  const safeIndex = slides.length ? Math.min(index, slides.length - 1) : 0;
   return (
     <div className="dashboard-carousel" style={{ position: 'relative', width: '100%', height: '100%', minHeight: 240 }}>
       <div style={{ width: '100%', height: '100%', minHeight: 240, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
-        {slides.length ? slides[index] : null}
+        {slides.length ? slides[safeIndex] : null}
       </div>
       {slides.length === 0 ? (
         <div style={{ position: 'absolute', inset: 0, border: '1px dashed rgba(0,212,255,0.3)', color: 'rgba(255,255,255,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, pointerEvents: 'none' }}>
@@ -1384,7 +1780,7 @@ function CarouselSlides({ slides, interval }: { slides: string[]; interval: numb
               type="button"
               aria-label={`slide-${dot + 1}`}
               onClick={() => setIndex(dot)}
-              style={{ width: 8, height: 8, borderRadius: '50%', border: 'none', padding: 0, cursor: 'pointer', background: dot === index ? 'var(--kb-accent, #00d4ff)' : 'rgba(255,255,255,0.35)' }}
+              style={{ width: 8, height: 8, borderRadius: '50%', border: 'none', padding: 0, cursor: 'pointer', background: dot === safeIndex ? 'var(--kb-accent, #00d4ff)' : 'rgba(255,255,255,0.35)' }}
             />
           ))}
         </div>

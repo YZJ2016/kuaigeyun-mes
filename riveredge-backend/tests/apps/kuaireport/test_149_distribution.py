@@ -25,11 +25,14 @@ from apps.kuaireport.slices.s149_distribution import (
     backfill_dashboard_versions,
     can_view_by_grant,
     create_subscription,
+    delete_subscription,
     grant_share,
     restore_dashboard_version,
     restore_report_version,
     router,
+    run_subscription,
     save_dashboard,
+    update_subscription,
 )
 from core.schemas.message_template import SendMessageResponse
 from core.schemas.scheduled_task import ScheduledTaskCreate
@@ -175,6 +178,30 @@ class MemoryStore:
         if row is None or row["tenant_id"] != tenant_id:
             return None
         return copy.deepcopy(row)
+
+    async def list_subscriptions(self, tenant_id, report_id=None):
+        rows = [
+            row
+            for row in self.subs.values()
+            if row["tenant_id"] == tenant_id
+            and (report_id is None or row["report_id"] == int(report_id))
+        ]
+        return sorted(copy.deepcopy(rows), key=lambda item: item["id"], reverse=True)
+
+    async def update_subscription(self, tenant_id, subscription_id, fields):
+        row = self.subs.get(subscription_id)
+        if row is None or row["tenant_id"] != tenant_id:
+            return None
+        for key, value in fields.items():
+            row[key] = copy.deepcopy(value)
+        return copy.deepcopy(row)
+
+    async def delete_subscription(self, tenant_id, subscription_id):
+        row = self.subs.get(subscription_id)
+        if row is None or row["tenant_id"] != tenant_id:
+            return False
+        del self.subs[subscription_id]
+        return True
 
     async def mark_run(self, tenant_id, subscription_id, status, error):
         row = self.subs[subscription_id]
@@ -405,7 +432,7 @@ async def test_execute_runs_report_then_sends_inbox():
     order: list[str] = []
     workbook = b"workbook-bytes"
 
-    async def fake_execute(tenant_id, report_id, filters):
+    async def fake_execute(tenant_id, report_id, filters, user=None):
         order.append("execute")
         assert tenant_id == 1
         assert report_id == 10
@@ -477,7 +504,7 @@ async def test_execute_omits_attachment_when_excel_disabled():
         "filters": {},
     }
 
-    async def fake_execute(tenant_id, report_id, filters):
+    async def fake_execute(tenant_id, report_id, filters, user=None):
         return ExecuteReportResult(data=[], total=1, summary={})
 
     export = AsyncMock(return_value=(b"workbook-bytes", "inv_ledger.xlsx"))
@@ -918,7 +945,7 @@ async def test_execute_partial_recipient_failure_aggregates():
             return SendMessageResponse(success=False, error="smtp password=abc /tmp/x")
         return SendMessageResponse(success=True)
 
-    async def fake_execute(tenant_id, report_id, filters):
+    async def fake_execute(tenant_id, report_id, filters, user=None):
         return ExecuteReportResult(data=[{"qty": 1}], total=1, summary={})
 
     with (
@@ -1034,7 +1061,7 @@ async def test_entries_stay_open_when_resource_has_no_grants(monkeypatch):
     monkeypatch.setattr(center, "report_center_transaction", _tx)
     set_current_tenant_id(1)
 
-    async def fake_execute(tenant_id, report_id, filters):
+    async def fake_execute(tenant_id, report_id, filters, user=None):
         return ExecuteReportResult(data=[{"qty": 1}], total=1, summary={"qty": 1})
 
     async def fake_load(report_id, tenant_id=None):
@@ -1103,7 +1130,7 @@ async def test_grant_hides_list_and_rejects_other_role(monkeypatch):
     set_current_tenant_id(1)
     executed = {"called": False}
 
-    async def fake_execute(tenant_id, report_id, filters):
+    async def fake_execute(tenant_id, report_id, filters, user=None):
         executed["called"] = True
         return ExecuteReportResult(data=[], total=0, summary={})
 
@@ -1170,7 +1197,7 @@ async def test_grant_allows_matching_role(monkeypatch):
     monkeypatch.setattr(center, "report_center_transaction", _tx)
     set_current_tenant_id(1)
 
-    async def fake_execute(tenant_id, report_id, filters):
+    async def fake_execute(tenant_id, report_id, filters, user=None):
         return ExecuteReportResult(data=[{"qty": 2}], total=1, summary={"qty": 2})
 
     async def fake_load(report_id, tenant_id=None):
@@ -1212,3 +1239,126 @@ async def test_grant_allows_matching_role(monkeypatch):
         assert preview["code"] == "board"
     finally:
         clear_tenant_context()
+
+
+def _seed_subscription(store: MemoryStore, sub_id=5, tenant_id=1, **overrides):
+    row = {
+        "id": sub_id,
+        "tenant_id": tenant_id,
+        "report_id": 10,
+        "name": "早报",
+        "cron": "0 8 * * 1-5",
+        "channel": "inbox",
+        "recipient_user_ids": [5],
+        "filters": None,
+        "attach_excel": True,
+        "is_active": True,
+        "scheduled_task_uuid": "task-uuid-5",
+        "last_run_at": None,
+        "last_run_status": None,
+        "last_run_error": None,
+    }
+    row.update(overrides)
+    store.subs[sub_id] = row
+    return row
+
+
+@pytest.mark.asyncio
+async def test_list_subscriptions_filters_by_report():
+    store = MemoryStore()
+    _seed_subscription(store, sub_id=5, report_id=10)
+    _seed_subscription(store, sub_id=6, report_id=11)
+    all_rows = await dist.list_subscriptions(1, store=store)
+    assert [row["id"] for row in all_rows] == [6, 5]
+    only = await dist.list_subscriptions(1, report_id=10, store=store)
+    assert [row["id"] for row in only] == [5]
+
+
+@pytest.mark.asyncio
+async def test_update_subscription_syncs_scheduled_task():
+    store = MemoryStore()
+    _seed_report(store)
+    _seed_subscription(store)
+    store.users.add((1, 5))
+    store.users.add((1, 9))
+    captured = {}
+
+    async def fake_update(tenant_id, task_uuid, fields):
+        captured["task_uuid"] = task_uuid
+        captured["fields"] = fields
+        return None
+
+    saved = await update_subscription(
+        1,
+        5,
+        name="晚报",
+        cron="0 18 * * *",
+        recipient_user_ids=[5, 9],
+        filters={"w": "A"},
+        attach_excel=False,
+        is_active=False,
+        store=store,
+        update_task=fake_update,
+    )
+    assert saved["name"] == "晚报"
+    assert saved["is_active"] is False
+    assert captured["task_uuid"] == "task-uuid-5"
+    assert captured["fields"]["trigger_config"] == {"cron": "0 18 * * *"}
+    assert captured["fields"]["is_active"] is False
+
+
+@pytest.mark.asyncio
+async def test_update_subscription_missing_and_bad_recipient():
+    store = MemoryStore()
+    _seed_report(store)
+    _seed_subscription(store)
+    with pytest.raises(DistributionNotFoundError):
+        await update_subscription(
+            1, 99, name="x", cron="0 8 * * *", recipient_user_ids=[5], store=store
+        )
+    with pytest.raises(DistributionError):
+        await update_subscription(
+            1, 5, name="x", cron="0 8 * * *", recipient_user_ids=[77], store=store
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_subscription_removes_task():
+    store = MemoryStore()
+    _seed_subscription(store)
+    deleted: list[str] = []
+
+    async def fake_delete(tenant_id, task_uuid):
+        deleted.append(task_uuid)
+
+    result = await delete_subscription(1, 5, store=store, delete_task=fake_delete)
+    assert result["deleted"] is True
+    assert deleted == ["task-uuid-5"]
+    assert 5 not in store.subs
+    with pytest.raises(DistributionNotFoundError):
+        await delete_subscription(1, 5, store=store, delete_task=fake_delete)
+
+
+@pytest.mark.asyncio
+async def test_run_subscription_delegates_to_service(monkeypatch):
+    store = MemoryStore()
+    _seed_subscription(store)
+    called = {}
+
+    async def fake_execute(self, tenant_id, subscription_id):
+        called["args"] = (tenant_id, subscription_id)
+        return {"success": True, "excel_attached": True}
+
+    monkeypatch.setattr(SubscriptionService, "execute_subscription", fake_execute)
+    result = await run_subscription(1, 5, store=store)
+    assert result["success"] is True
+    assert called["args"] == (1, 5)
+    with pytest.raises(DistributionNotFoundError):
+        await run_subscription(1, 99, store=store)
+
+
+def test_subscription_routes_expose_contract_paths():
+    paths = {getattr(route, "path", "") for route in router.routes}
+    assert "/reports/subscriptions" in paths
+    assert "/reports/subscriptions/{subscription_id}" in paths
+    assert "/reports/subscriptions/{subscription_id}/run" in paths

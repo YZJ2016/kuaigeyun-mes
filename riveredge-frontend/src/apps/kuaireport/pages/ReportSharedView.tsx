@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, Button, Form, Input, Spin, Table } from 'antd';
 import { apiRequest } from '../../../services/api';
@@ -42,6 +42,31 @@ function deniedReason(error: unknown): { reason: string; message: string } {
   return { reason: '', message: fallback || '分享打不开' };
 }
 
+/** URL 里的 f_<字段>=<值> 作为预置筛选，分享链接可带默认口径。 */
+function seedFilters(search: URLSearchParams): Record<string, string> {
+  const filters: Record<string, string> = {};
+  search.forEach((value, key) => {
+    if (key.startsWith('f_') && key.length > 2) filters[key.slice(2)] = value;
+  });
+  return filters;
+}
+
+/** 「字段=值」逗号/分号/空格分隔串 → 筛选对象。空串返回 undefined。 */
+function parseFilterText(text: string): Record<string, string> | undefined {
+  const pairs = text
+    .split(/[,，;；\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (!pairs.length) return undefined;
+  const filters: Record<string, string> = {};
+  for (const pair of pairs) {
+    const eq = pair.indexOf('=');
+    if (eq <= 0) return undefined;
+    filters[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
+  }
+  return filters;
+}
+
 export default function ReportSharedView() {
   const [search] = useSearchParams();
   const token = search.get('token') || '';
@@ -51,19 +76,26 @@ export default function ReportSharedView() {
   const [needsPassword, setNeedsPassword] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [filterText, setFilterText] = useState('');
+  const [filters, setFilters] = useState<Record<string, string>>(() => seedFilters(search));
+  const sharePasswordRef = useRef<string | undefined>(undefined);
 
   const openReport = useCallback(
-    async (sharePassword: string | undefined, limit: number, offset: number) => {
+    async (
+      sharePassword: string | undefined,
+      limit: number,
+      offset: number,
+      nextFilters: Record<string, string>,
+    ) => {
       setLoading(true);
       setError('');
       try {
         const params = new URLSearchParams({ token });
-        params.set('limit', String(limit));
-        params.set('offset', String(offset));
         const body = await apiRequest<SharedReport>(
-          `/apps/kuaireport/reports/shared?${params.toString()}`,
+          `/apps/kuaireport/reports/shared/execute?${params.toString()}`,
           {
-            method: 'GET',
+            method: 'POST',
+            data: { filters: nextFilters, limit, offset },
             headers: sharePassword ? { 'X-Share-Password': sharePassword } : {},
           },
         );
@@ -84,7 +116,8 @@ export default function ReportSharedView() {
 
   // 挂载时不带口令先探一次：8h 解锁 cookie 有效时后端直接放行
   useEffect(() => {
-    if (token) void openReport(undefined, DEFAULT_PAGE_SIZE, 0);
+    if (token) void openReport(undefined, DEFAULT_PAGE_SIZE, 0, seedFilters(search));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, openReport]);
 
   if (!token) return <Alert type="error" title="缺少分享参数" />;
@@ -97,7 +130,8 @@ export default function ReportSharedView() {
           style={{ maxWidth: 360, margin: '15vh auto' }}
           onFinish={(values: { password?: string }) => {
             setPage(1);
-            void openReport(values.password || '', pageSize, 0);
+            sharePasswordRef.current = values.password || '';
+            void openReport(sharePasswordRef.current, pageSize, 0, filters);
           }}
         >
           <Form.Item name="password" label="访问口令" rules={[{ required: true }]}>
@@ -120,9 +154,42 @@ export default function ReportSharedView() {
   const rows = report.data || [];
   const columns = Object.keys(rows[0] || {}).map((key) => ({ title: key, dataIndex: key }));
   const summaryEntries = Object.entries(report.summary || {});
+  const activeFilters = Object.entries(filters);
   return (
     <div style={{ padding: 24 }}>
       <h1>{report.name}</h1>
+      <Form
+        layout="inline"
+        style={{ marginBottom: 12 }}
+        onFinish={() => {
+          const next = parseFilterText(filterText);
+          if (filterText.trim() && !next) {
+            setError('筛选需形如 字段=值，多个用逗号分隔');
+            return;
+          }
+          setPage(1);
+          setFilters(next || {});
+          void openReport(sharePasswordRef.current, pageSize, 0, next || {});
+        }}
+      >
+        <Form.Item label="筛选">
+          <Input
+            allowClear
+            style={{ width: 320 }}
+            placeholder="字段=值，多个用逗号分隔"
+            value={filterText}
+            onChange={(event) => setFilterText(event.target.value)}
+          />
+        </Form.Item>
+        <Button htmlType="submit" loading={loading}>
+          重算
+        </Button>
+        {activeFilters.length ? (
+          <span style={{ color: '#888' }}>
+            当前：{activeFilters.map(([k, v]) => `${k}=${v}`).join('，')}
+          </span>
+        ) : null}
+      </Form>
       {summaryEntries.length ? (
         <p>合计：{summaryEntries.map(([k, v]) => `${k} ${v}`).join('；')}</p>
       ) : null}
@@ -144,7 +211,12 @@ export default function ReportSharedView() {
           const nextSize = pagination.pageSize ?? pageSize;
           setPage(nextPage);
           setPageSize(nextSize);
-          void openReport(undefined, nextSize, (nextPage - 1) * nextSize);
+          void openReport(
+            sharePasswordRef.current,
+            nextSize,
+            (nextPage - 1) * nextSize,
+            filters,
+          );
         }}
       />
     </div>

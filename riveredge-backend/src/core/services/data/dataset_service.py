@@ -322,6 +322,12 @@ class DatasetService:
         for key, value in update_data.items():
             setattr(dataset, key, value)
 
+        # spec 221：数据域与范围字段合并后必须同时配置或同时为空
+        merged_domain = str(getattr(dataset, 'data_domain', '') or '').strip()
+        merged_field = str(getattr(dataset, 'data_scope_field', '') or '').strip()
+        if bool(merged_domain) != bool(merged_field):
+            raise ValidationError("data_domain 与 data_scope_field 必须同时配置或同时为空")
+
         if 'category_uuid' in dataset_data.model_fields_set:
             if dataset_data.category_uuid is None:
                 dataset.category_id = None
@@ -400,6 +406,7 @@ class DatasetService:
         tenant_id: int,
         dataset_uuid: UUID,
         execute_request: ExecuteQueryRequest,
+        user: Optional[Any] = None,
     ) -> ExecuteQueryResponse:
         """
         执行数据集查询
@@ -408,10 +415,13 @@ class DatasetService:
             tenant_id: 组织ID
             dataset_uuid: 数据集UUID
             execute_request: 执行查询请求
-            
+            user: 当前用户（spec 221）。数据集声明 ``data_domain`` +
+                ``data_scope_field`` 时按该用户 DataScope 注入归属人过滤；
+                ``None``（免登分享 / 订阅调度 / 系统流）仅租户隔离。
+
         Returns:
             ExecuteQueryResponse: 查询结果
-            
+
         Raises:
             NotFoundError: 数据集不存在
         """
@@ -454,6 +464,45 @@ class DatasetService:
             **{k: v for k, v in override_qc.items() if k in _QUERY_CONFIG_OVERRIDE_WHITELIST},
         }
 
+        # 用户级数据范围（spec 221）：数据集声明数据域与范围字段时，SQL 执行
+        # 按当前用户 DataScope 外包归属人 id 集合；无 user（免登分享/订阅调度）
+        # 保持仅租户隔离；未声明数据域维持现状（例外清单见 spec 221 §4）。
+        scope_restriction: Optional[Tuple[str, List[int]]] = None
+        data_domain = str(getattr(dataset, "data_domain", "") or "").strip()
+        scope_field = str(getattr(dataset, "data_scope_field", "") or "").strip()
+        if user is not None and (data_domain or scope_field):
+            # 声明不完整或非 SQL 执行器：无法注入归属人过滤，失败关闭
+            qt = dataset.query_type if dataset.query_type in ('sql', 'sql_write', 'api') else 'sql'
+            if not data_domain or not scope_field or qt != 'sql':
+                return ExecuteQueryResponse(
+                    success=False,
+                    data=[],
+                    total=None,
+                    columns=None,
+                    elapsed_time=0.0,
+                    error="数据集数据域配置不完整或查询类型不支持用户级数据范围",
+                )
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", scope_field):
+                return ExecuteQueryResponse(
+                    success=False,
+                    data=[],
+                    total=None,
+                    columns=None,
+                    elapsed_time=0.0,
+                    error="数据集范围字段非法",
+                )
+            from core.services.authorization.data_scope_service import (
+                DataScopeService,
+            )
+
+            scope_user_ids = await DataScopeService.resolve_scope_user_ids(
+                tenant_id=tenant_id,
+                user=user,
+                resource=data_domain,
+            )
+            if scope_user_ids is not None:
+                scope_restriction = (scope_field, scope_user_ids)
+
         try:
             # 应用连接器类型：使用 REST 拉取（query_config 含 endpoint、method）
             if integration_config.type in APPLICATION_CONNECTOR_TYPES:
@@ -483,6 +532,7 @@ class DatasetService:
                         limit=execute_request.limit,
                         offset=execute_request.offset,
                         fill_missing_sql_parameters=execute_request.fill_missing_sql_parameters,
+                        scope_restriction=scope_restriction,
                     )
                 elif qt == 'api':
                     result = await self._execute_api_query(
@@ -1025,6 +1075,30 @@ class DatasetService:
         )
 
     @staticmethod
+    def _inject_scope_filter_sql(sql: str, *, field: str, value_count: int) -> str:
+        """在租户包裹之外再包一层归属人集合过滤（spec 221 数据域范围）。
+
+        ``field`` 已由调用方按标识符白名单校验，不可来自用户输入；
+        空集合退化为 ``1=0``（无可见行，失败关闭）。占位符 ``:__scope_N``
+        由执行器绑定，用户 SQL 即便同名也会被后置 update 覆盖为真实集合。
+        """
+        assert re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", field), (
+            "scope field must be a safe identifier"
+        )
+        text = sql.strip()
+        while text.endswith(";"):
+            text = text[:-1].rstrip()
+        if value_count <= 0:
+            return f"SELECT * FROM (\n{text}\n) AS dataset_scope_q WHERE 1=0"
+        placeholders = ", ".join(f":__scope_{i}" for i in range(value_count))
+        return (
+            "SELECT * FROM (\n"
+            f"{text}\n"
+            ") AS dataset_scope_q\n"
+            f"WHERE dataset_scope_q.{field} IN ({placeholders})"
+        )
+
+    @staticmethod
     def _normalize_single_write_sql(sql: str) -> str:
         """只允许一条 INSERT 或 UPDATE，去掉末尾分号后不得再有分号。"""
         text = str(sql or "").strip()
@@ -1229,6 +1303,7 @@ class DatasetService:
         limit: int = 100,
         offset: int = 0,
         fill_missing_sql_parameters: bool = False,
+        scope_restriction: Optional[Tuple[str, List[int]]] = None,
     ) -> Dict[str, Any]:
         """
         执行 SQL 查询
@@ -1291,6 +1366,16 @@ class DatasetService:
                 sql, injected_tenant_column = self._project_tenant_id_for_filter(sql)
                 sql = self._inject_tenant_filter_sql(sql, param_name=tenant_param_name)
 
+            scope_params: Dict[str, Any] = {}
+            if scope_restriction:
+                scope_field, scope_values = scope_restriction
+                sql = self._inject_scope_filter_sql(
+                    sql, field=scope_field, value_count=len(scope_values)
+                )
+                scope_params = {
+                    f"__scope_{i}": int(v) for i, v in enumerate(scope_values)
+                }
+
             query_params = self._build_sql_query_parameters(
                 sql,
                 query_config,
@@ -1300,6 +1385,9 @@ class DatasetService:
                 fill_missing_sql_parameters=fill_missing_sql_parameters,
                 tenant_param_name=tenant_param_name,
             )
+            if scope_params:
+                # 范围参数由执行器注入，放最后避免调用方同名参数覆盖。
+                query_params.update(scope_params)
 
             if db_type == "postgresql":
                 # 在追加分页前的 SQL 上外包 COUNT 求全集行数；计数失败回退当页长度，不阻断主查询
@@ -1927,6 +2015,7 @@ class DatasetService:
         self,
         tenant_id: int,
         page_path: str,
+        user: Optional[Any] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         按页面路径获取指标卡。
@@ -1962,6 +2051,7 @@ class DatasetService:
             tenant_id=tenant_id,
             dataset_uuid=dataset.uuid,
             execute_request=ExecuteQueryRequest(parameters=None, limit=1, offset=0),
+            user=user,
         )
         if not resp.success or not resp.data:
             return {"stat_cards": [], "dataset_code": config.dataset_code}
@@ -2273,6 +2363,7 @@ SELECT
         parameters: Optional[Dict[str, Any]] = None,
         limit: int = 100,
         offset: int = 0,
+        user: Optional[Any] = None,
     ) -> ExecuteQueryResponse:
         """
         通过数据集代码查询数据集数据（供业务模块使用）
@@ -2313,6 +2404,7 @@ SELECT
                 limit=limit,
                 offset=offset,
             ),
+            user=user,
         )
     
     @staticmethod

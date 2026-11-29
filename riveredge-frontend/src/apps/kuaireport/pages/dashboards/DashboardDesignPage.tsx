@@ -105,6 +105,17 @@ function stepZoom(zoom: typeof ZOOM_FIT | number, scale: number, direction: -1 |
   return ZOOM_STOPS[next];
 }
 
+const MFG_WIDGET_TYPES = new Set([
+  'device_card',
+  'work_order_card',
+  'quality_card',
+  'oee_board',
+  'andon_strip',
+  'pareto_bar',
+  'shortage_alert',
+  'plan_vs_actual',
+]);
+
 const PALETTE: PaletteItem[] = [
   { group: '容器', type: 'columns', label: '分栏容器', contentTitle: '', w: 640, h: 200, options: { columns: 2, columnRatios: '1:1', gap: 12, fillHeight: 'off', minHeight: 200 } },
   { group: '容器', type: 'columns', label: '分行容器', contentTitle: '', w: 960, h: 480, options: { rows: 3, rowRatios: '1:4:2', gap: 12, fillHeight: 'on', minHeight: 200 } },
@@ -124,6 +135,14 @@ const PALETTE: PaletteItem[] = [
   { group: '数据', type: 'table', label: '表格', contentTitle: '', w: 640, h: 240, options: { height: 240, fillHeight: 'off', themeMode: 'dark', displayMode: 'table', columnKeys: '', scrollMode: 'none', valueSource: 'manual' } },
   { group: '数据', type: 'card_list', label: '卡片列表', contentTitle: '', w: 680, h: 320, options: { height: 320, orientation: 'vertical', scrollAxis: 'x', fillHeight: 'off', cardWidth: 196, scrollMode: 'auto', scrollInterval: 3000, valueSource: 'manual' } },
   { group: '数据', type: 'resource_list', label: '进度列表', contentTitle: '', w: 960, h: 220, options: { fillHeight: 'on', scrollMode: 'page', scrollInterval: 5000, valueSource: 'manual' } },
+  { group: '数据', type: 'device_card', label: '设备状态卡', contentTitle: '', w: 480, h: 200, options: { fillHeight: 'on', valueSource: 'manual' } },
+  { group: '数据', type: 'work_order_card', label: '工单进度卡', contentTitle: '', w: 480, h: 200, options: { fillHeight: 'on', valueSource: 'manual' } },
+  { group: '数据', type: 'quality_card', label: '质量指标卡', contentTitle: '质量指标', w: 260, h: 200, options: { fillHeight: 'on', valueSource: 'manual' } },
+  { group: '数据', type: 'oee_board', label: 'OEE看板', contentTitle: '', w: 320, h: 240, options: { fillHeight: 'on', valueSource: 'manual' } },
+  { group: '数据', type: 'andon_strip', label: '安灯条', contentTitle: '', w: 640, h: 80, options: { fillHeight: 'on', valueSource: 'manual' } },
+  { group: '数据', type: 'pareto_bar', label: '缺陷帕累托', contentTitle: '', w: 480, h: 280, options: { fillHeight: 'on', color: '#00d4ff', valueSource: 'manual' } },
+  { group: '数据', type: 'shortage_alert', label: '缺料告警', contentTitle: '', w: 480, h: 160, options: { fillHeight: 'on', valueSource: 'manual' } },
+  { group: '数据', type: 'plan_vs_actual', label: '计划达成', contentTitle: '', w: 480, h: 160, options: { fillHeight: 'on', valueSource: 'manual' } },
 ];
 
 const GROUPS = ['容器', '装饰', '数据'] as const;
@@ -146,6 +165,10 @@ function paletteIcon(item: PaletteItem) {
   if (item.type === 'metric') return <AppstoreOutlined />;
   if (item.type === 'table') return <TableOutlined />;
   if (item.type === 'card_list') return <AppstoreOutlined />;
+  if (item.type === 'device_card' || item.type === 'andon_strip') return <DesktopOutlined />;
+  if (item.type === 'work_order_card' || item.type === 'plan_vs_actual') return <TableOutlined />;
+  if (item.type === 'quality_card' || item.type === 'oee_board' || item.type === 'pareto_bar') return <BarChartOutlined />;
+  if (item.type === 'shortage_alert') return <SoundOutlined />;
   return <UnorderedListOutlined />;
 }
 
@@ -1576,6 +1599,31 @@ function WidgetInspector({
         <Choice label="滚动模式" value={text('scrollMode', 'page')} options={[{ value: 'none', label: '静态' }, { value: 'page', label: '整屏切换' }]} onChange={(value) => setOption('scrollMode', value)} />
         <NumberField label="滚动间隔(ms)" min={2500} value={number('scrollInterval', 5000)} onChange={(value) => setOption('scrollInterval', value || 2500)} />
         {sourceFields}
+      </>
+    );
+  } else if (MFG_WIDGET_TYPES.has(widget.type)) {
+    const filled = onOff(options.fillHeight, 'on') === 'on';
+    body = (
+      <>
+        <Field label="标题">
+          <Input value={widget.title} onChange={(event) => onChange({ title: event.target.value })} />
+        </Field>
+        <Choice label="占满高度" value={onOff(options.fillHeight, 'on')} options={ON_OFF} onChange={(value) => setOption('fillHeight', value)} />
+        {filled ? null : <NumberField label="高度" min={80} value={number('height', widget.layout.h || 200)} onChange={(value) => setHeight('height', value || 80)} />}
+        {widget.type === 'pareto_bar' ? (
+          <ColorField label="柱色" value={text('color', '#00d4ff')} onChange={(value) => setOption('color', value)} />
+        ) : null}
+        {sourceFields}
+        {dataset ? (
+          <>
+            <Field label="名称字段">
+              <Input value={text('name_field')} onChange={(event) => setOption('name_field', event.target.value)} />
+            </Field>
+            <Field label="状态/数值字段">
+              <Input value={text('status_field') || text('value_field')} onChange={(event) => setOption(widget.type === 'pareto_bar' ? 'value_field' : 'status_field', event.target.value)} />
+            </Field>
+          </>
+        ) : null}
       </>
     );
   }

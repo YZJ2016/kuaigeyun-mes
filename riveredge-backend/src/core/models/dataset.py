@@ -58,6 +58,19 @@ class Dataset(BaseModel):
         description="指标展示配置（仅 metric/multi_metric 使用）",
     )
 
+    # 用户级数据范围（spec 221）：声明数据域与范围字段后，SQL 执行器按当前
+    # 用户 DataScope 外包 user_id 集合过滤；未声明则维持仅租户隔离。
+    data_domain = fields.CharField(
+        max_length=100,
+        null=True,
+        description="数据域（数据范围资源键，如 kuaizhizao:sales-order）",
+    )
+    data_scope_field = fields.CharField(
+        max_length=64,
+        null=True,
+        description="范围字段（结果集内承载归属人用户 id 的列名）",
+    )
+
     is_active = fields.BooleanField(default=True, description="是否启用")
     last_executed_at = fields.DatetimeField(null=True, description="最后执行时间")
     last_error = fields.TextField(null=True, description="最后执行错误信息")

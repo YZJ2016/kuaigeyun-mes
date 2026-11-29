@@ -545,6 +545,107 @@ class DataScopeService:
         return queryset.filter(combined)
 
     @classmethod
+    async def resolve_scope_user_ids(
+        cls,
+        *,
+        tenant_id: int,
+        user: User,
+        resource: str,
+    ) -> list[int] | None:
+        """把资源数据范围解析为「可见归属人用户 id 集合」（spec 221 数据集执行器用）。
+
+        - ``None``：不限制（管理员旁路 / 任一授予角色为全部 / 无显式策略的厂内默认全部）
+        - ``list[int]``：可见归属人集合；空集 = 无可见行（失败关闭）
+
+        合并口径与 ``apply`` 一致：多角色取并集，任一 ALL 直接放开；
+        无法用用户维度表达的策略（外部合作方编码维、scope_custom、
+        自定义 self/no_policy resolver、未知类型）一律失败关闭，
+        不向「放开」方向偏移。
+        """
+        from core.services.authorization.effective_access_service import EffectiveAccessService
+
+        cls._ensure_builtin_resolvers()
+        access = await EffectiveAccessService.get(
+            user.id,
+            tenant_id,
+            user=user,
+        )
+        if access.is_admin_bypass:
+            return None
+
+        resource_key = normalize_resource_key(resource)
+        profile = get_resource_profile(resource_key)
+        roles_for_scope = access.roles_for_data_scope(resource_key)
+        if not roles_for_scope:
+            return []
+
+        granted_role_uuids = [
+            (getattr(role, "uuid", None) or "").strip()
+            for role in roles_for_scope
+            if (getattr(role, "uuid", None) or "").strip()
+        ]
+        policies = await cls._load_policies(tenant_id, granted_role_uuids, resource_key)
+        grant_source_key = resolve_data_scope_function_grant_resource(resource_key)
+        if not policies and grant_source_key != resource_key:
+            policies = await cls._load_policies(tenant_id, granted_role_uuids, grant_source_key)
+
+        if not policies:
+            # 无显式策略时 apply 先走画像默认：外部合作方编码维过滤与
+            # no_policy_default_resolver 均无法用「归属人 id 集合」表达，
+            # 一律失败关闭；其余厂内默认全部（与 _apply_no_explicit_policies 一致）。
+            partner_field = (getattr(profile, "partner_code_field", None) or "").strip()
+            if partner_field and any(
+                cls._role_is_external_partner(role) for role in roles_for_scope
+            ):
+                return []
+            if all(cls._role_is_external_partner(role) for role in roles_for_scope):
+                # 全部为外部合作方角色：归属人维不可用，失败关闭
+                return []
+            if (getattr(profile, "no_policy_default_resolver", None) or "").strip():
+                return []
+            return None
+
+        policies_by_role: dict[str, list[DataPermissionPolicy]] = {}
+        for policy in policies:
+            role_uuid = (getattr(policy, "role_uuid", None) or "").strip()
+            if role_uuid:
+                policies_by_role.setdefault(role_uuid, []).append(policy)
+
+        if any(
+            (p.scope_type or "").strip().lower() == DataScopeType.ALL
+            for p in policies
+        ):
+            return None
+
+        partner_field = (getattr(profile, "partner_code_field", None) or "").strip()
+        self_resolver = (getattr(profile, "self_scope_resolver", None) or "").strip().lower()
+        if self_resolver:
+            # 自定义 self 解析（父客户画像等）无法用「归属人 id 集合」表达，失败关闭
+            return []
+        _dept_uuids, dept_user_ids = await cls._department_context(tenant_id, user)
+        allowed: set[int] = set()
+        for role in roles_for_scope:
+            role_uuid = (getattr(role, "uuid", None) or "").strip()
+            if not role_uuid:
+                continue
+            # 外部合作方角色 + 合作方编码画像：apply 按绑定编码过滤，
+            # 无法用用户 id 投影，跳过该角色（其 ALL 已在上方全局判断）
+            if cls._role_is_external_partner(role) and partner_field:
+                continue
+            role_policies = policies_by_role.get(role_uuid, [])
+            if not role_policies:
+                # 该角色无策略行：不参与放宽（与 apply 一致）
+                continue
+            for policy in role_policies:
+                scope = (policy.scope_type or "").strip().lower()
+                if scope == DataScopeType.SELF:
+                    allowed.add(int(user.id))
+                elif scope == DataScopeType.DEPARTMENT:
+                    allowed.update(int(i) for i in dept_user_ids)
+                # scope_custom / 未知类型：无法用用户 id 表达，不贡献集合
+        return sorted(allowed)
+
+    @classmethod
     async def row_visible(
         cls,
         row: Any,

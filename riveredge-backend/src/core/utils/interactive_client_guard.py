@@ -58,6 +58,9 @@ _EXEMPT_PREFIXES = (
     "/api/v1/apps/kuaiiot/ingest/",
     "/api/v1/apps/kuaivision/ingest/",
     "/api/v1/apps/kuaivision/edge/",
+    # 免登分享报表带筛重算（鉴权靠 share token + evaluate_share 链）
+    "/api/v1/apps/kuaireport/reports/shared/",
+    "/api/v1/apps/kuaireport/dashboards/shared/",
 )
 
 

@@ -45,8 +45,30 @@ WIDGET_TYPES = (
     "marquee",
     "card_list",
     "resource_list",
+    "device_card",
+    "work_order_card",
+    "quality_card",
+    "oee_board",
+    "andon_strip",
+    "pareto_bar",
+    "shortage_alert",
+    "plan_vs_actual",
 )
-DATA_WIDGET_TYPES = frozenset({"metric", "table", "chart", "card_list", "resource_list"})
+DATA_WIDGET_TYPES = frozenset({
+    "metric",
+    "table",
+    "chart",
+    "card_list",
+    "resource_list",
+    "device_card",
+    "work_order_card",
+    "quality_card",
+    "oee_board",
+    "andon_strip",
+    "pareto_bar",
+    "shortage_alert",
+    "plan_vs_actual",
+})
 SYSTEM_REPORT_CODES = frozenset(
     {
         "inv_ledger",
@@ -88,6 +110,7 @@ DETAIL_PASSWORD_REQUIRED = "password_required"
 DETAIL_IP = "ip_denied"
 DETAIL_DATA = "data_unavailable"
 DETAIL_FILE_NOT_SHARED = "file_not_shared"
+DETAIL_WIDGET_NOT_SHARED = "widget_not_shared"
 ALLOWED_DETAILS = frozenset(
     {
         DETAIL_OK,
@@ -100,6 +123,7 @@ ALLOWED_DETAILS = frozenset(
         DETAIL_IP,
         DETAIL_DATA,
         DETAIL_FILE_NOT_SHARED,
+        DETAIL_WIDGET_NOT_SHARED,
     }
 )
 
@@ -116,6 +140,10 @@ WHERE tenant_id = $1 AND code = ANY($2::varchar[])
 
 class ShareLogError(RuntimeError):
     """访问日志没写上。此时不能把大屏或账表数据返回。"""
+
+
+class WidgetNotSharedError(RuntimeError):
+    """组件不在已分享大屏的数据组件集合内。"""
 
 
 class FileNotSharedError(RuntimeError):
@@ -410,6 +438,7 @@ async def default_execute_source(
     data_source_id: int,
     *,
     http_get: Any = None,
+    user: Any = None,
 ) -> dict:
     """指标/表格/图表走 145 的取数。分享打开时用大屏所属租户，不读客户端租户。
 
@@ -457,7 +486,7 @@ async def default_execute_source(
             data_rows = filtered[offset : offset + limit]
             return {"data": data_rows, "total": len(filtered), "summary": summary}
         rows, remote_total, paged = await _load_rows(
-            source, tenant_id, {}, report_config, http_get
+            source, tenant_id, {}, report_config, http_get, user=user
         )
         if paged:
             data_rows = rows
@@ -712,6 +741,37 @@ class MemoryShareStore:
         if record.detail not in ALLOWED_DETAILS:
             raise ShareLogError("access log detail rejected")
         self.logs.append(record)
+
+    async def list_access_logs(
+        self,
+        tenant_id: int,
+        resource_type: Optional[str] = None,
+        resource_id: Optional[int] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[AccessLogRecord]:
+        rows = [
+            row
+            for row in self.logs
+            if row.tenant_id == tenant_id
+            and (resource_type is None or row.resource_type == resource_type)
+            and (resource_id is None or row.resource_id == int(resource_id))
+        ]
+        return list(reversed(rows))[offset : offset + limit]
+
+    async def count_access_logs(
+        self,
+        tenant_id: int,
+        resource_type: Optional[str] = None,
+        resource_id: Optional[int] = None,
+    ) -> int:
+        return sum(
+            1
+            for row in self.logs
+            if row.tenant_id == tenant_id
+            and (resource_type is None or row.resource_type == resource_type)
+            and (resource_id is None or row.resource_id == int(resource_id))
+        )
 
 
 class SqlShareStore:
@@ -1138,6 +1198,55 @@ class SqlShareStore:
             ],
         )
 
+    async def list_access_logs(
+        self,
+        tenant_id: int,
+        resource_type: Optional[str] = None,
+        resource_id: Optional[int] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict]:
+        sql = """
+            SELECT id, resource_type, resource_id, share_token, action,
+                   client_ip, user_agent, success, detail, created_at
+            FROM apps_kuaireport_share_access_logs
+            WHERE tenant_id = $1
+        """
+        params: list[Any] = [tenant_id]
+        if resource_type:
+            sql += f" AND resource_type = ${len(params) + 1}"
+            params.append(resource_type)
+        if resource_id is not None:
+            sql += f" AND resource_id = ${len(params) + 1}"
+            params.append(int(resource_id))
+        sql += f" ORDER BY id DESC LIMIT ${len(params) + 1} OFFSET ${len(params) + 2}"
+        params.extend([int(limit), int(offset)])
+        conn = await self._connection()
+        rows = await conn.execute_query_dict(sql, params)
+        return list(rows or [])
+
+    async def count_access_logs(
+        self,
+        tenant_id: int,
+        resource_type: Optional[str] = None,
+        resource_id: Optional[int] = None,
+    ) -> int:
+        sql = """
+            SELECT COUNT(*) AS count
+            FROM apps_kuaireport_share_access_logs
+            WHERE tenant_id = $1
+        """
+        params: list[Any] = [tenant_id]
+        if resource_type:
+            sql += f" AND resource_type = ${len(params) + 1}"
+            params.append(resource_type)
+        if resource_id is not None:
+            sql += f" AND resource_id = ${len(params) + 1}"
+            params.append(int(resource_id))
+        conn = await self._connection()
+        rows = await conn.execute_query_dict(sql, params)
+        return int(rows[0]["count"]) if rows else 0
+
 
 async def _assert_dashboard_visible(
     store: Any, tenant_id: int, user_id: int | None, dashboard_id: int
@@ -1301,12 +1410,13 @@ class ShareService:
         dashboard_id: int,
         user_id: int | None = None,
         http_get: Any = None,
+        user: Any = None,
     ) -> dict:
         row = await self.store.get_dashboard(tenant_id, dashboard_id)
         if row is None:
             raise LookupError("dashboard not found")
         await _assert_dashboard_visible(self.store, tenant_id, user_id, dashboard_id)
-        body = await self._dashboard_payload(row, http_get=http_get)
+        body = await self._dashboard_payload(row, http_get=http_get, user=user)
         body["id"] = row.id
         body["code"] = row.code
         body["status"] = row.status
@@ -1483,6 +1593,193 @@ class ShareService:
             build=lambda: self._report_payload(row, page),
         )
 
+    async def open_dashboard_widget(
+        self,
+        *,
+        share_token: str,
+        widget_id: str,
+        kind: str,
+        password: Optional[str],
+        client_ip: Optional[str],
+        user_agent: Optional[str],
+        unlock_cookie: Optional[str],
+    ) -> tuple[str, Optional[dict], Optional[str]]:
+        """免登录单组件取数：沿用分享校验链，只回目标组件的结果。"""
+        row = await self.store.find_dashboard_by_token(share_token)
+        if row is None:
+            return "missing", None, None
+
+        async def build() -> dict:
+            from apps.kuaireport.services.execute_service import project_widget_field
+
+            widget = None
+            for item in row.widgets_config or []:
+                if isinstance(item, dict) and str(item.get("id") or "") == widget_id:
+                    widget = item
+                    break
+            if widget is None:
+                raise WidgetNotSharedError("widget not in shared dashboard")
+            if widget.get("type") not in DATA_WIDGET_TYPES:
+                raise WidgetNotSharedError("widget type has no data")
+            if kind == "metric" and widget.get("type") != "metric":
+                raise WidgetNotSharedError("widget is not a metric")
+            if kind == "list" and widget.get("type") == "metric":
+                raise WidgetNotSharedError("widget is not a list")
+            source_id = widget.get("data_source_id")
+            if not isinstance(source_id, int):
+                raise WidgetNotSharedError("widget has no data source")
+            raw = await self._source_executor(None)(row.tenant_id, source_id)
+            return {
+                "widget_id": widget_id,
+                "type": widget.get("type"),
+                "result": project_widget_field(widget, _shape_result(raw)),
+            }
+
+        return await self._open_resource(
+            resource_type="dashboard",
+            resource_id=row.id,
+            tenant_id=row.tenant_id,
+            share_token=share_token,
+            is_shared=row.is_shared,
+            share_expires_at=row.share_expires_at,
+            share_password_hash=row.share_password_hash,
+            share_allow_ip_cidrs=row.share_allow_ip_cidrs,
+            password=password,
+            client_ip=client_ip,
+            user_agent=user_agent,
+            unlock_cookie=unlock_cookie,
+            build=build,
+        )
+
+    async def open_report_execute(
+        self,
+        *,
+        share_token: str,
+        params: Optional[dict],
+        password: Optional[str],
+        client_ip: Optional[str],
+        user_agent: Optional[str],
+        unlock_cookie: Optional[str],
+    ) -> tuple[str, Optional[dict], Optional[str]]:
+        """免登录分享报表带筛重算：params 是筛选与分页合并后的执行参数。"""
+        row = await self.store.find_report_by_token(share_token)
+        if row is None:
+            return "missing", None, None
+        return await self._open_resource(
+            resource_type="report",
+            resource_id=row.id,
+            tenant_id=row.tenant_id,
+            share_token=share_token,
+            is_shared=row.is_shared,
+            share_expires_at=row.share_expires_at,
+            share_password_hash=row.share_password_hash,
+            share_allow_ip_cidrs=row.share_allow_ip_cidrs,
+            password=password,
+            client_ip=client_ip,
+            user_agent=user_agent,
+            unlock_cookie=unlock_cookie,
+            build=lambda: self._report_payload(row, params),
+        )
+
+    async def update_share_settings(
+        self,
+        *,
+        tenant_id: int,
+        resource_type: str,
+        resource_id: int,
+        expires_at: datetime,
+        password: Optional[str],
+        allow_ip_cidrs: Any,
+    ) -> dict:
+        """就地更新分享设置：保留原 token，只改到期/口令/IP 白名单。"""
+        expires = as_utc(expires_at)
+        if expires <= self.now():
+            raise ValueError("expires_at must be in the future")
+        allow = _normalize_cidrs(allow_ip_cidrs)
+        if resource_type == "dashboards":
+            row = await self.store.get_dashboard(tenant_id, resource_id)
+            path = "/apps/kuaireport/dashboards/shared?token="
+        elif resource_type == "reports":
+            row = await self.store.get_report(tenant_id, resource_id)
+            path = "/apps/kuaireport/reports/shared?token="
+        else:
+            raise ValueError("resource_type must be dashboards or reports")
+        if row is None:
+            raise LookupError("resource not found")
+        if not row.is_shared or not (row.share_token or ""):
+            raise LookupError("share not enabled")
+        if password is None:
+            hashed = row.share_password_hash
+        elif not password or len(password) > MAX_SHARE_PASSWORD_LENGTH:
+            raise ValueError("password invalid")
+        else:
+            hashed = self._hash_password(password)
+        if resource_type == "dashboards":
+            await self.store.set_dashboard_share(
+                tenant_id=tenant_id,
+                dashboard_id=resource_id,
+                share_token=row.share_token,
+                share_expires_at=expires,
+                share_password_hash=hashed,
+                share_allow_ip_cidrs=allow,
+            )
+        else:
+            await self.store.set_report_share(
+                tenant_id=tenant_id,
+                report_id=resource_id,
+                share_token=row.share_token,
+                share_expires_at=expires,
+                share_password_hash=hashed,
+                share_allow_ip_cidrs=allow,
+            )
+        return {
+            "is_shared": True,
+            "share_path": f"{path}{row.share_token}",
+            "expires_at": expires.isoformat(),
+        }
+
+    async def list_share_access_logs(
+        self,
+        tenant_id: int,
+        resource_type: Optional[str] = None,
+        resource_id: Optional[int] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict:
+        """分享访问审计。share_token 脱敏成前 8 位，不回全量。"""
+        if resource_type is not None and resource_type not in ("report", "dashboard"):
+            raise ValueError("resource_type must be report or dashboard")
+        limit = min(max(int(limit), 1), SHARED_REPORT_MAX_LIMIT)
+        offset = max(int(offset), 0)
+        rows = await self.store.list_access_logs(
+            tenant_id, resource_type, resource_id, limit, offset
+        )
+        total = await self.store.count_access_logs(
+            tenant_id, resource_type, resource_id
+        )
+        items = []
+        for row in rows:
+            if isinstance(row, dict):
+                item = dict(row)
+                token = str(item.get("share_token") or "")
+            else:
+                item = {
+                    "id": getattr(row, "id", None),
+                    "resource_type": row.resource_type,
+                    "resource_id": row.resource_id,
+                    "share_token": row.share_token,
+                    "action": row.action,
+                    "client_ip": row.client_ip,
+                    "user_agent": row.user_agent,
+                    "success": row.success,
+                    "detail": row.detail,
+                    "created_at": getattr(row, "created_at", None),
+                }
+                token = row.share_token or ""
+            item["share_token"] = f"{token[:8]}***" if token else None
+            items.append(item)
+        return {"items": items, "total": int(total)}
+
     async def open_file_preview(
         self,
         *,
@@ -1566,6 +1863,10 @@ class ShareService:
                 ok = False
                 reason = DETAIL_FILE_NOT_SHARED
                 payload = None
+            except WidgetNotSharedError:
+                ok = False
+                reason = DETAIL_WIDGET_NOT_SHARED
+                payload = None
             except Exception:
                 ok = False
                 reason = DETAIL_DATA
@@ -1621,22 +1922,27 @@ class ShareService:
         except Exception as exc:
             raise ShareLogError("access log write failed") from exc
 
-    def _source_executor(self, http_get: Any) -> SourceExecutor:
-        """登录预览可注入转发请求头的 http_get；自定义执行器与分享路径不受影响。"""
-        if http_get is None or self.execute_source is not default_execute_source:
+    def _source_executor(self, http_get: Any, user: Any = None) -> SourceExecutor:
+        """登录预览可注入转发请求头的 http_get 与数据范围 user；
+        自定义执行器与免登分享路径不受影响。"""
+        if (
+            http_get is None and user is None
+        ) or self.execute_source is not default_execute_source:
             return self.execute_source
 
         async def _run(tenant_id: int, data_source_id: int) -> dict:
             return await default_execute_source(
-                tenant_id, data_source_id, http_get=http_get
+                tenant_id, data_source_id, http_get=http_get, user=user
             )
 
         return _run
 
-    async def _dashboard_payload(self, row: DashboardRecord, http_get: Any = None) -> dict:
+    async def _dashboard_payload(
+        self, row: DashboardRecord, http_get: Any = None, user: Any = None
+    ) -> dict:
         from apps.kuaireport.services.execute_service import project_widget_field
 
-        execute_source = self._source_executor(http_get)
+        execute_source = self._source_executor(http_get, user=user)
         rendered = []
         for widget in row.widgets_config or []:
             item = dict(widget)
@@ -1645,13 +1951,42 @@ class ShareService:
                 raw = await execute_source(row.tenant_id, source_id)
                 item["result"] = project_widget_field(widget, _shape_result(raw))
             rendered.append(item)
-        return {
+        payload: dict[str, Any] = {
             "name": row.name,
             "layout_config": row.layout_config,
             "widgets_config": rendered,
             "theme_config": row.theme_config,
             "tv_config": row.tv_config,
         }
+        # spec 231：免登分享页站点 Logo——存在 source=site 的 Logo 组件时
+        # 直接下发可渲染 URL（UUID 经 preview_url 解析），免登页不读站点配置接口
+        logo_url = await self._shared_site_logo_url(row)
+        if logo_url:
+            payload["site_logo_url"] = logo_url
+        return payload
+
+    async def _shared_site_logo_url(self, row: DashboardRecord) -> str:
+        needs_logo = any(
+            isinstance(widget, dict)
+            and widget.get("type") == "image"
+            and isinstance(widget.get("options"), dict)
+            and widget["options"].get("role") == "logo"
+            and widget["options"].get("source") == "site"
+            for widget in (row.widgets_config or [])
+        )
+        if not needs_logo:
+            return ""
+        from core.services.system.site_setting_service import SiteSettingService
+
+        settings = await SiteSettingService.get_settings_with_platform_fallback(
+            row.tenant_id
+        )
+        value = str((settings or {}).get("site_logo") or "").strip()
+        if not value:
+            return ""
+        if value.startswith(("http://", "https://", "/")):
+            return value
+        return await self.preview_url(value, row.tenant_id, None) or ""
 
     async def _report_payload(
         self, row: ReportRecord, page: Optional[dict] = None
@@ -2020,6 +2355,7 @@ def create_router(service: ShareService) -> APIRouter:
                 dashboard_id=dashboard_id,
                 user_id=getattr(user, "id", None),
                 http_get=forward_auth_http_get(request),
+                user=user,
             )
         except LookupError as exc:
             raise HTTPException(status_code=404, detail="dashboard not found") from exc
@@ -2195,6 +2531,188 @@ def create_router(service: ShareService) -> APIRouter:
         except ShareLogError:
             return _log_unavailable()
         return _finish_open(request, response, opened)
+
+    @router.put(
+        "/{resource_type}/{resource_id}/share-settings",
+        dependencies=[Depends(SHARE_MANAGE_DEP)],
+    )
+    async def update_share_settings_endpoint(
+        resource_type: str,
+        resource_id: int,
+        request: Request,
+        user: Any = Depends(get_current_user),
+    ):
+        body = await _read_json(request)
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="invalid body")
+        try:
+            expires_at = _parse_expires(body.get("expires_at"))
+            password = body.get("password")
+            if password is not None and not isinstance(password, str):
+                raise ValueError("password invalid")
+            return await service.update_share_settings(
+                tenant_id=_tenant_of(user),
+                resource_type=resource_type,
+                resource_id=resource_id,
+                expires_at=expires_at,
+                password=password,
+                allow_ip_cidrs=body.get("allow_ip_cidrs"),
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.get(
+        "/share-access-logs",
+        dependencies=[Depends(SHARE_MANAGE_DEP)],
+    )
+    async def share_access_logs_endpoint(
+        request: Request,
+        resource_type: Optional[str] = Query(default=None),
+        resource_id: Optional[int] = Query(default=None),
+        limit: Optional[int] = Query(default=None),
+        offset: Optional[int] = Query(default=None),
+        user: Any = Depends(get_current_user),
+    ):
+        try:
+            return await service.list_share_access_logs(
+                _tenant_of(user),
+                resource_type=resource_type,
+                resource_id=resource_id,
+                limit=100 if limit is None else int(limit),
+                offset=0 if offset is None else int(offset),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.get("/dashboards/shared/query-metric")
+    async def shared_query_metric(
+        request: Request,
+        response: Response,
+        token: str = Query(...),
+        widget: str = Query(...),
+        share_password: Optional[str] = Header(default=None, alias=PASSWORD_HEADER),
+        unlock_cookie: Optional[str] = Cookie(default=None, alias=UNLOCK_COOKIE),
+    ):
+        try:
+            opened = await service.open_dashboard_widget(
+                share_token=token,
+                widget_id=widget,
+                kind="metric",
+                password=share_password,
+                client_ip=get_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+                unlock_cookie=unlock_cookie,
+            )
+        except ShareLogError:
+            return _log_unavailable()
+        return _finish_open(request, response, opened)
+
+    @router.get("/dashboards/shared/query-list")
+    async def shared_query_list(
+        request: Request,
+        response: Response,
+        token: str = Query(...),
+        widget: str = Query(...),
+        share_password: Optional[str] = Header(default=None, alias=PASSWORD_HEADER),
+        unlock_cookie: Optional[str] = Cookie(default=None, alias=UNLOCK_COOKIE),
+    ):
+        try:
+            opened = await service.open_dashboard_widget(
+                share_token=token,
+                widget_id=widget,
+                kind="list",
+                password=share_password,
+                client_ip=get_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+                unlock_cookie=unlock_cookie,
+            )
+        except ShareLogError:
+            return _log_unavailable()
+        return _finish_open(request, response, opened)
+
+    def _shared_execute_params(filters: Any, limit: Any, offset: Any) -> dict:
+        params: dict[str, Any] = {}
+        if isinstance(filters, dict):
+            # limit/offset 只允许顶层入参，filters 内的同名字段剔除以免绕过上限
+            params.update(
+                {k: v for k, v in filters.items() if k not in ("limit", "offset")}
+            )
+        try:
+            if limit is not None:
+                params["limit"] = min(max(int(limit), 1), SHARED_REPORT_MAX_LIMIT)
+            if offset is not None:
+                params["offset"] = max(int(offset), 0)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=400,
+                detail="limit/offset 必须为整数",
+            )
+        return params
+
+    async def _shared_report_execute(
+        request: Request,
+        response: Response,
+        token: str,
+        params: dict,
+        share_password: Optional[str],
+        unlock_cookie: Optional[str],
+    ):
+        try:
+            opened = await service.open_report_execute(
+                share_token=token,
+                params=params,
+                password=share_password,
+                client_ip=get_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+                unlock_cookie=unlock_cookie,
+            )
+        except ShareLogError:
+            return _log_unavailable()
+        return _finish_open(request, response, opened)
+
+    @router.get("/reports/shared/execute")
+    async def shared_report_execute_get(
+        request: Request,
+        response: Response,
+        token: str = Query(...),
+        filters: Optional[str] = Query(default=None),
+        limit: Optional[int] = Query(default=None),
+        offset: Optional[int] = Query(default=None),
+        share_password: Optional[str] = Header(default=None, alias=PASSWORD_HEADER),
+        unlock_cookie: Optional[str] = Cookie(default=None, alias=UNLOCK_COOKIE),
+    ):
+        parsed: Any = None
+        if filters:
+            try:
+                parsed = json.loads(filters)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="invalid filters") from exc
+        params = _shared_execute_params(parsed, limit, offset)
+        return await _shared_report_execute(
+            request, response, token, params, share_password, unlock_cookie
+        )
+
+    @router.post("/reports/shared/execute")
+    async def shared_report_execute_post(
+        request: Request,
+        response: Response,
+        token: str = Query(...),
+        share_password: Optional[str] = Header(default=None, alias=PASSWORD_HEADER),
+        unlock_cookie: Optional[str] = Cookie(default=None, alias=UNLOCK_COOKIE),
+    ):
+        body = await _read_json(request)
+        if body is None:
+            body = {}
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="invalid body")
+        params = _shared_execute_params(
+            body.get("filters"), body.get("limit"), body.get("offset")
+        )
+        return await _shared_report_execute(
+            request, response, token, params, share_password, unlock_cookie
+        )
 
     return router
 

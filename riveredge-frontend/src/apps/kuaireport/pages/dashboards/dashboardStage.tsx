@@ -5,7 +5,7 @@ import { DashboardWidgets, FlowBoard, type DashboardWidget } from './DashboardWi
 export const CANVAS_WIDTH = 1920;
 export const CANVAS_HEIGHT = 1080;
 
-export const DATA_WIDGET_TYPES = new Set(['metric', 'table', 'chart', 'card_list', 'resource_list']);
+export const DATA_WIDGET_TYPES = new Set(['metric', 'table', 'chart', 'card_list', 'resource_list', 'device_card', 'work_order_card', 'quality_card', 'oee_board', 'andon_strip', 'pareto_bar', 'shortage_alert', 'plan_vs_actual']);
 
 export type PagePadding = { top: number; right: number; bottom: number; left: number };
 

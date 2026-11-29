@@ -203,7 +203,7 @@ async def test_dataset_calls_existing_executor_without_summary_field(db):
     async def fake_load(dataset_uuid: str):
         return SimpleNamespace(query_type="sql", uuid=dataset_uuid)
 
-    async def fake_run(tenant_id: int, dataset_uuid: str, request):
+    async def fake_run(tenant_id: int, dataset_uuid: str, request, user=None):
         captured["tenant_id"] = tenant_id
         captured["dataset_uuid"] = dataset_uuid
         captured["request"] = request

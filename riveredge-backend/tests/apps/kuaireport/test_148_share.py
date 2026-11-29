@@ -937,3 +937,230 @@ def test_public_link_opens_without_password_and_missing_hash_stays_denied():
     )
     assert denied is False
     assert denied_reason == share.DETAIL_MISSING_HASH
+
+
+@pytest.mark.asyncio
+async def test_share_settings_update_keeps_token_and_rotates_credentials():
+    store = share.MemoryShareStore()
+    service = _service(store)
+    saved = await _save_dashboard(service, store)
+    client = _client(service)
+    issued = client.post(
+        f"/api/v1/apps/kuaireport/dashboards/{saved['id']}/share",
+        json={"expires_at": LATER.isoformat(), "password": PLAIN},
+    )
+    assert issued.status_code == 200
+    token = issued.json()["share_path"].split("token=", 1)[1]
+
+    new_expiry = LATER + timedelta(days=1)
+    updated = client.put(
+        f"/api/v1/apps/kuaireport/dashboards/{saved['id']}/share-settings",
+        json={
+            "expires_at": new_expiry.isoformat(),
+            "password": "share-plain-new",
+            "allow_ip_cidrs": ["10.0.0.0/8"],
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["share_path"].endswith(f"token={token}")
+    row = store.dashboards[saved["id"]]
+    assert row.share_token == token
+    assert row.share_allow_ip_cidrs == ["10.0.0.0/8"]
+    _assert_no_secret(updated.json(), row.share_password_hash)
+
+    denied = client.get(
+        "/api/v1/apps/kuaireport/dashboards/shared",
+        params={"token": token},
+        headers={"X-Share-Password": PLAIN},
+    )
+    assert denied.status_code == 403
+    opened = client.get(
+        "/api/v1/apps/kuaireport/dashboards/shared",
+        params={"token": token},
+        headers={"X-Share-Password": "share-plain-new", "X-Forwarded-For": "10.0.0.8"},
+    )
+    assert opened.status_code == 200
+
+    store.dashboards[77] = share.DashboardRecord(
+        id=77, uuid="d-77", tenant_id=TENANT, code="x", name="x"
+    )
+    not_shared = client.put(
+        "/api/v1/apps/kuaireport/dashboards/77/share-settings",
+        json={"expires_at": new_expiry.isoformat()},
+    )
+    assert not_shared.status_code == 404
+    bad_type = client.put(
+        "/api/v1/apps/kuaireport/widgets/1/share-settings",
+        json={"expires_at": new_expiry.isoformat()},
+    )
+    assert bad_type.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_share_access_logs_endpoint_masks_token_and_filters():
+    store = share.MemoryShareStore()
+    service = _service(store)
+    saved = await _save_dashboard(service, store)
+    client = _client(service)
+    issued = client.post(
+        f"/api/v1/apps/kuaireport/dashboards/{saved['id']}/share",
+        json={"expires_at": LATER.isoformat(), "password": PLAIN},
+    )
+    token = issued.json()["share_path"].split("token=", 1)[1]
+    opened = client.get(
+        "/api/v1/apps/kuaireport/dashboards/shared",
+        params={"token": token},
+        headers={"X-Share-Password": PLAIN},
+    )
+    assert opened.status_code == 200
+
+    resp = client.get(
+        "/api/v1/apps/kuaireport/share-access-logs",
+        params={"resource_type": "dashboard", "resource_id": saved["id"]},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] == 1
+    item = body["items"][0]
+    assert item["resource_type"] == "dashboard"
+    assert item["resource_id"] == saved["id"]
+    assert item["success"] is True
+    assert item["share_token"].endswith("***")
+    assert token not in _blob(body)
+    assert PLAIN not in _blob(body)
+
+    empty = client.get(
+        "/api/v1/apps/kuaireport/share-access-logs",
+        params={"resource_type": "report", "resource_id": 999},
+    )
+    assert empty.json()["total"] == 0
+    bad = client.get(
+        "/api/v1/apps/kuaireport/share-access-logs",
+        params={"resource_type": "weird"},
+    )
+    assert bad.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_shared_widget_query_metric_and_list_gate():
+    store = share.MemoryShareStore()
+    calls = []
+
+    async def source(tenant_id, source_id):
+        calls.append((tenant_id, source_id))
+        return {"data": [{"v": source_id}], "total": 1, "summary": {"v": source_id}}
+
+    service = _service(store, execute_source=source)
+    saved = await _save_dashboard(service, store)
+    client = _client(service)
+    issued = client.post(
+        f"/api/v1/apps/kuaireport/dashboards/{saved['id']}/share",
+        json={"expires_at": LATER.isoformat(), "password": PLAIN},
+    )
+    token = issued.json()["share_path"].split("token=", 1)[1]
+    headers = {"X-Share-Password": PLAIN}
+
+    metric = client.get(
+        "/api/v1/apps/kuaireport/dashboards/shared/query-metric",
+        params={"token": token, "widget": "w1"},
+        headers=headers,
+    )
+    assert metric.status_code == 200
+    assert metric.json()["widget_id"] == "w1"
+    assert metric.json()["result"]["data"] == [{"v": 1}]
+    assert calls == [(TENANT, 1)]
+
+    wrong_kind = client.get(
+        "/api/v1/apps/kuaireport/dashboards/shared/query-metric",
+        params={"token": token, "widget": "w2"},
+        headers=headers,
+    )
+    assert wrong_kind.status_code == 403
+    assert wrong_kind.json()["detail"]["reason"] == "widget_not_shared"
+
+    table = client.get(
+        "/api/v1/apps/kuaireport/dashboards/shared/query-list",
+        params={"token": token, "widget": "w2"},
+        headers=headers,
+    )
+    assert table.status_code == 200
+    assert table.json()["result"]["data"] == [{"v": 2}]
+
+    decorative = client.get(
+        "/api/v1/apps/kuaireport/dashboards/shared/query-list",
+        params={"token": token, "widget": "w4"},
+        headers=headers,
+    )
+    assert decorative.status_code == 403
+    assert decorative.json()["detail"]["reason"] == "widget_not_shared"
+
+    missing = client.get(
+        "/api/v1/apps/kuaireport/dashboards/shared/query-list",
+        params={"token": token, "widget": "nope"},
+        headers=headers,
+    )
+    assert missing.status_code == 403
+
+    client.cookies.clear()
+    without_password = client.get(
+        "/api/v1/apps/kuaireport/dashboards/shared/query-metric",
+        params={"token": token, "widget": "w1"},
+    )
+    assert without_password.status_code == 403
+    assert without_password.json()["detail"]["reason"] == "password_required"
+
+
+@pytest.mark.asyncio
+async def test_shared_report_execute_merges_filters_and_page():
+    store = share.MemoryShareStore()
+    pages = []
+
+    async def report_exec(tenant_id, report_id, report_config, page=None):
+        pages.append(page)
+        return {"data": [{"w": "A"}], "total": 1, "summary": {}}
+
+    service = _service(store, execute_report=report_exec)
+    report = share.ReportRecord(
+        id=92, uuid="rep-92", tenant_id=TENANT, code="rep-92", name="报表92"
+    )
+    await store.add_report(report)
+    client = _client(service)
+    issued = client.post(
+        f"/api/v1/apps/kuaireport/reports/{report.id}/share",
+        json={"expires_at": LATER.isoformat(), "password": PLAIN},
+    )
+    token = issued.json()["share_path"].split("token=", 1)[1]
+    headers = {"X-Share-Password": PLAIN}
+
+    posted = client.post(
+        "/api/v1/apps/kuaireport/reports/shared/execute",
+        params={"token": token},
+        json={"filters": {"w": "A"}, "limit": 5, "offset": 10},
+        headers=headers,
+    )
+    assert posted.status_code == 200
+    assert posted.json()["data"] == [{"w": "A"}]
+    assert pages[-1] == {"w": "A", "limit": 5, "offset": 10}
+
+    got = client.get(
+        "/api/v1/apps/kuaireport/reports/shared/execute",
+        params={"token": token, "filters": '{"w":"B"}', "limit": 2},
+        headers=headers,
+    )
+    assert got.status_code == 200
+    assert pages[-1] == {"w": "B", "limit": 2}
+
+    bad = client.get(
+        "/api/v1/apps/kuaireport/reports/shared/execute",
+        params={"token": token, "filters": "not-json"},
+        headers=headers,
+    )
+    assert bad.status_code == 400
+
+    client.cookies.clear()
+    denied = client.post(
+        "/api/v1/apps/kuaireport/reports/shared/execute",
+        params={"token": token},
+        json={},
+    )
+    assert denied.status_code == 403

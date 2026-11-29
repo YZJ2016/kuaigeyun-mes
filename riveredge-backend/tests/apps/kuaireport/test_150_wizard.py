@@ -93,7 +93,7 @@ async def test_wizard_saves_dataset_binding_and_execute_skips_data_source(db):
     dataset = SimpleNamespace(query_type="sql", tenant_id=1, uuid=DATASET, display_config={})
     captured: dict = {}
 
-    async def fake_run(tenant_id, dataset_uuid, request):
+    async def fake_run(tenant_id, dataset_uuid, request, user=None):
         captured["dataset_uuid"] = dataset_uuid
         captured["parameters"] = request.parameters
         captured["limit"] = request.limit
@@ -136,7 +136,7 @@ async def test_preview_caps_sample_at_50(db):
     dataset = SimpleNamespace(query_type="api", tenant_id=1, uuid=DATASET)
     captured: dict = {}
 
-    async def fake_run(tenant_id, dataset_uuid, request):
+    async def fake_run(tenant_id, dataset_uuid, request, user=None):
         captured["limit"] = request.limit
         return SimpleNamespace(success=True, data=[{"code": "A"}], total=80)
 

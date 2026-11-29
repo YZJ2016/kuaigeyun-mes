@@ -25,6 +25,24 @@
             "path": "/apps/kuaireport/reports",
             "permission": "kuaireport:report:display",
             "sort_order": 1
+          },
+          {
+            "title": "app.kuaireport.menu.reports.sales-order-full-trace",
+            "path": "/apps/kuaireport/reports/sales-order-full-trace",
+            "permission": "kuaireport:report:display",
+            "sort_order": 2
+          },
+          {
+            "title": "app.kuaireport.menu.reports.purchase-order-full-trace",
+            "path": "/apps/kuaireport/reports/purchase-order-full-trace",
+            "permission": "kuaireport:report:display",
+            "sort_order": 3
+          },
+          {
+            "title": "app.kuaireport.menu.reports.material-lifecycle-trace",
+            "path": "/apps/kuaireport/reports/material-lifecycle-trace",
+            "permission": "kuaireport:report:display",
+            "sort_order": 4
           }
         ]
       },
@@ -36,6 +54,18 @@
             "title": "app.kuaireport.menu.dashboards",
             "path": "/apps/kuaireport/dashboards",
             "permission": "kuaireport:dashboard:display",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "title": "app.kuaireport.menu.distribution",
+        "sort_order": 3,
+        "children": [
+          {
+            "title": "app.kuaireport.menu.distribution",
+            "path": "/apps/kuaireport/distribution",
+            "permission": "kuaireport:distribution:display",
             "sort_order": 1
           }
         ]

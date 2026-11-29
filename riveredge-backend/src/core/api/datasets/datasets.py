@@ -68,6 +68,8 @@ def model_to_response(dataset, data_source_uuid: UUID) -> DatasetResponse:
         query_config=dataset.query_config,
         output_type=output_type,
         display_config=getattr(dataset, 'display_config', None),
+        data_domain=getattr(dataset, 'data_domain', None),
+        data_scope_field=getattr(dataset, 'data_scope_field', None),
         is_active=dataset.is_active,
         data_source_uuid=data_source_uuid,
         category_uuid=category_uuid,
@@ -213,6 +215,7 @@ async def get_metrics_by_page(
     result = await DatasetService().get_metrics_by_page(
         tenant_id=tenant_id,
         page_path=page_path,
+        user=current_user,
     )
     if not result:
         return PageMetricsResponse(stat_cards=[], dataset_code=None)
@@ -606,6 +609,7 @@ async def execute_dataset_query(
             tenant_id=tenant_id,
             dataset_uuid=dataset_uuid,
             execute_request=execute_request,
+            user=current_user,
         )
         
         return result
@@ -762,6 +766,7 @@ async def query_dataset_by_code(
             parameters=execute_request.parameters,
             limit=execute_request.limit or 100,
             offset=execute_request.offset or 0,
+            user=current_user,
         )
         
         return result

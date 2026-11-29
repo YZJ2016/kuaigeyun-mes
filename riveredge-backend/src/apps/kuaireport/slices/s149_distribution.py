@@ -17,9 +17,13 @@ from pydantic import ValidationError as ModelValidationError
 from apps.kuaireport.services.subscription_service import TASK_TYPE, public_error
 from core.api.deps.access import require_permission_codes
 from core.api.deps.deps import get_current_tenant, get_current_user
-from core.schemas.scheduled_task import ScheduledTaskCreate
+from core.schemas.scheduled_task import ScheduledTaskCreate, ScheduledTaskUpdate
 from core.services.scheduling.scheduled_task_service import ScheduledTaskService
-from infra.exceptions.exceptions import AuthorizationError, RiverEdgeException
+from infra.exceptions.exceptions import (
+    AuthorizationError,
+    NotFoundError,
+    RiverEdgeException,
+)
 from infra.models.user import User
 
 RESOURCE_REPORT = "report"
@@ -58,6 +62,15 @@ def _load_json(value: Any) -> Any:
     if isinstance(value, str):
         return json.loads(value)
     return value
+
+
+def _decode_subscription_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    """原生查询下 jsonb 列以字符串返回，统一解码后交服务层/响应。"""
+    if row is None:
+        return None
+    row["recipient_user_ids"] = _load_json(row.get("recipient_user_ids")) or []
+    row["filters"] = _load_json(row.get("filters"))
+    return row
 
 
 def _dump_json(value: Any) -> str:
@@ -312,7 +325,67 @@ class TortoiseDistributionStore:
             """,
             [tenant_id, subscription_id],
         )
-        return rows[0] if rows else None
+        return _decode_subscription_row(rows[0]) if rows else None
+
+    async def list_subscriptions(
+        self, tenant_id: int, report_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        sql = """
+            SELECT id, tenant_id, report_id, name, cron, channel, recipient_user_ids,
+                   filters, attach_excel, is_active, scheduled_task_uuid,
+                   last_run_at, last_run_status, last_run_error
+            FROM apps_kuaireport_report_subscriptions
+            WHERE tenant_id = $1
+        """
+        params: list[Any] = [tenant_id]
+        if report_id is not None:
+            sql += " AND report_id = $2"
+            params.append(int(report_id))
+        sql += " ORDER BY id DESC"
+        rows = await self._select(sql, params)
+        return [_decode_subscription_row(row) for row in rows]
+
+    async def update_subscription(
+        self, tenant_id: int, subscription_id: int, fields: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        rows = await self._select(
+            """
+            UPDATE apps_kuaireport_report_subscriptions
+            SET name = $3,
+                cron = $4,
+                recipient_user_ids = $5::jsonb,
+                filters = $6::jsonb,
+                attach_excel = $7,
+                is_active = $8,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE tenant_id = $1 AND id = $2
+            RETURNING id
+            """,
+            [
+                tenant_id,
+                subscription_id,
+                fields["name"],
+                fields["cron"],
+                _dump_json(fields["recipient_user_ids"]),
+                _dump_json(fields.get("filters")),
+                bool(fields["attach_excel"]),
+                bool(fields["is_active"]),
+            ],
+        )
+        if not rows:
+            return None
+        return await self.get_subscription(tenant_id, subscription_id)
+
+    async def delete_subscription(self, tenant_id: int, subscription_id: int) -> bool:
+        rows = await self._select(
+            """
+            DELETE FROM apps_kuaireport_report_subscriptions
+            WHERE tenant_id = $1 AND id = $2
+            RETURNING id
+            """,
+            [tenant_id, subscription_id],
+        )
+        return bool(rows)
 
     async def mark_run(
         self, tenant_id: int, subscription_id: int, status: str, error: str | None
@@ -715,7 +788,12 @@ async def create_subscription(
     cron_text = str(cron or DEFAULT_CRON).strip() or DEFAULT_CRON
     if len(cron_text) > 64:
         raise DistributionError("cron 过长")
-    user_ids = [int(item) for item in recipient_user_ids]
+    if len(cron_text.split()) not in (5, 6):
+        raise DistributionError("cron 需为 5 或 6 段表达式")
+    try:
+        user_ids = sorted({int(item) for item in recipient_user_ids})
+    except (TypeError, ValueError) as exc:
+        raise DistributionError("接收人 ID 必须为整数") from exc
     if not user_ids:
         raise DistributionError("没有接收人")
 
@@ -765,6 +843,158 @@ async def create_subscription(
     if saved is None or not saved.get("scheduled_task_uuid") or not saved.get("name"):
         raise DistributionError("订阅未写入", status_code=500)
     return saved
+
+
+def _subscription_fields(
+    *,
+    name: str,
+    cron: str,
+    recipient_user_ids: list[int],
+    filters: dict[str, Any] | None,
+    attach_excel: bool,
+    is_active: bool,
+) -> tuple[str, str, list[int], dict[str, Any]]:
+    """创建与编辑共用的字段校验。返回清洗后的标题、cron、接收人与字段字典。"""
+    title = str(name or "").strip()
+    if not title:
+        raise DistributionError("订阅名称不能为空")
+    if len(title) > 100:
+        raise DistributionError("订阅名称超过 100 字")
+    cron_text = str(cron or DEFAULT_CRON).strip() or DEFAULT_CRON
+    if len(cron_text) > 64:
+        raise DistributionError("cron 过长")
+    if len(cron_text.split()) not in (5, 6):
+        raise DistributionError("cron 需为 5 或 6 段表达式")
+    try:
+        user_ids = sorted({int(item) for item in recipient_user_ids})
+    except (TypeError, ValueError) as exc:
+        raise DistributionError("接收人 ID 必须为整数") from exc
+    if not user_ids:
+        raise DistributionError("没有接收人")
+    fields = {
+        "name": title,
+        "cron": cron_text,
+        "recipient_user_ids": user_ids,
+        "filters": filters,
+        "attach_excel": bool(attach_excel),
+        "is_active": bool(is_active),
+    }
+    return title, cron_text, user_ids, fields
+
+
+async def _default_update_task(tenant_id: int, task_uuid: str, fields: dict[str, Any]) -> Any:
+    data = ScheduledTaskUpdate(**fields)
+    return await ScheduledTaskService.update_scheduled_task(tenant_id, task_uuid, data)
+
+
+async def _default_delete_task(tenant_id: int, task_uuid: str) -> None:
+    await ScheduledTaskService.delete_scheduled_task(tenant_id, task_uuid)
+
+
+async def list_subscriptions(
+    tenant_id: int, report_id: int | None = None, store: Any = None
+) -> list[dict[str, Any]]:
+    store = _store(store)
+    return await store.list_subscriptions(tenant_id, report_id)
+
+
+async def update_subscription(
+    tenant_id: int,
+    subscription_id: int,
+    *,
+    name: str,
+    cron: str,
+    recipient_user_ids: list[int],
+    filters: dict[str, Any] | None = None,
+    attach_excel: bool = True,
+    is_active: bool = True,
+    store: Any = None,
+    update_task: Any = None,
+) -> dict[str, Any]:
+    """编辑订阅并同步既有定时任务的名称/cron/启停。channel 仍是站内信，不可改。"""
+    title, cron_text, user_ids, fields = _subscription_fields(
+        name=name,
+        cron=cron,
+        recipient_user_ids=recipient_user_ids,
+        filters=filters,
+        attach_excel=attach_excel,
+        is_active=is_active,
+    )
+    store = _store(store)
+    async with store.transaction() as tx:
+        current = await tx.get_subscription(tenant_id, int(subscription_id))
+        if current is None:
+            raise DistributionNotFoundError("订阅不存在")
+        found = await tx.users_in_tenant(tenant_id, user_ids)
+        if set(user_ids) != set(found):
+            raise DistributionError("接收人不是本组织用户")
+        # 先同步定时任务再落订阅行：任务失败则整体中止不留脏数据，
+        # 行写失败时任务仍指向既有订阅，重试可自愈
+        task_uuid = str(current.get("scheduled_task_uuid") or "")
+        if task_uuid:
+            task_fields = {
+                "name": title,
+                "trigger_type": "cron",
+                "trigger_config": {"cron": cron_text},
+                "is_active": bool(is_active),
+            }
+            runner = update_task if update_task is not None else _default_update_task
+            try:
+                await runner(tenant_id, task_uuid, task_fields)
+            except Exception as exc:
+                raise DistributionError(
+                    "定时任务同步失败，订阅未更新", status_code=500
+                ) from exc
+        saved = await tx.update_subscription(tenant_id, int(subscription_id), fields)
+    if saved is None:
+        raise DistributionNotFoundError("订阅不存在")
+    return saved
+
+
+async def delete_subscription(
+    tenant_id: int,
+    subscription_id: int,
+    store: Any = None,
+    delete_task: Any = None,
+) -> dict[str, Any]:
+    """先注销定时任务再删订阅行：任务注销失败则中止删除，
+    避免行已删而任务残留空转；任务已不存在时视为已注销。"""
+    store = _store(store)
+    async with store.transaction() as tx:
+        row = await tx.get_subscription(tenant_id, int(subscription_id))
+        if row is None:
+            raise DistributionNotFoundError("订阅不存在")
+    task_uuid = str(row.get("scheduled_task_uuid") or "")
+    if task_uuid:
+        runner = delete_task if delete_task is not None else _default_delete_task
+        try:
+            await runner(tenant_id, task_uuid)
+        except NotFoundError:
+            pass
+        except Exception as exc:
+            raise DistributionError(
+                "定时任务注销失败，订阅未删除", status_code=500
+            ) from exc
+    async with store.transaction() as tx:
+        removed = await tx.delete_subscription(tenant_id, int(subscription_id))
+    if not removed:
+        raise DistributionNotFoundError("订阅不存在")
+    return {"deleted": True}
+
+
+async def run_subscription(
+    tenant_id: int, subscription_id: int, store: Any = None
+) -> dict[str, Any]:
+    """一键试发：走 SubscriptionService 既有执行链。"""
+    store = _store(store)
+    row = await store.get_subscription(tenant_id, int(subscription_id))
+    if row is None:
+        raise DistributionNotFoundError("订阅不存在")
+    from apps.kuaireport.services.subscription_service import SubscriptionService
+
+    return await SubscriptionService(store).execute_subscription(
+        tenant_id, int(subscription_id)
+    )
 
 
 async def list_report_versions(
@@ -1126,3 +1356,111 @@ async def post_restore_dashboard(
         )
     except Exception as exc:
         _raise_http(exc)
+
+
+class SubscriptionUpdateIn(BaseModel):
+    name: str = Field(..., max_length=100)
+    recipient_user_ids: list[int]
+    cron: str = DEFAULT_CRON
+    filters: dict[str, Any] | None = None
+    attach_excel: bool = True
+    is_active: bool = True
+
+
+# 订阅管理挂在应用根级 /reports/subscriptions，与契约路径一致；
+# 登记入口仍留在 /distribution/subscriptions。
+subscriptions_router = APIRouter(tags=["kuaireport-distribution"])
+
+
+@subscriptions_router.get(
+    "/reports/subscriptions",
+    dependencies=[Depends(require_permission_codes("kuaireport:distribution:display"))],
+)
+async def get_subscriptions(
+    report_id: int | None = None,
+    tenant_id: int = Depends(get_current_tenant),
+    _: User = Depends(get_current_user),
+):
+    try:
+        return await list_subscriptions(tenant_id, report_id)
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@subscriptions_router.get(
+    "/reports/subscriptions/{subscription_id}",
+    dependencies=[Depends(require_permission_codes("kuaireport:distribution:display"))],
+)
+async def get_subscription_endpoint(
+    subscription_id: int,
+    tenant_id: int = Depends(get_current_tenant),
+    _: User = Depends(get_current_user),
+):
+    try:
+        row = await _store(None).get_subscription(tenant_id, subscription_id)
+        if row is None:
+            raise DistributionNotFoundError("订阅不存在")
+        return row
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@subscriptions_router.put(
+    "/reports/subscriptions/{subscription_id}",
+    dependencies=[Depends(require_permission_codes("kuaireport:distribution:manage"))],
+)
+async def put_subscription(
+    subscription_id: int,
+    body: SubscriptionUpdateIn,
+    tenant_id: int = Depends(get_current_tenant),
+    _: User = Depends(get_current_user),
+):
+    try:
+        return await update_subscription(
+            tenant_id,
+            subscription_id,
+            name=body.name,
+            cron=body.cron,
+            recipient_user_ids=body.recipient_user_ids,
+            filters=body.filters,
+            attach_excel=body.attach_excel,
+            is_active=body.is_active,
+        )
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@subscriptions_router.delete(
+    "/reports/subscriptions/{subscription_id}",
+    dependencies=[Depends(require_permission_codes("kuaireport:distribution:manage"))],
+)
+async def delete_subscription_endpoint(
+    subscription_id: int,
+    tenant_id: int = Depends(get_current_tenant),
+    _: User = Depends(get_current_user),
+):
+    try:
+        return await delete_subscription(tenant_id, subscription_id)
+    except Exception as exc:
+        _raise_http(exc)
+
+
+@subscriptions_router.post(
+    "/reports/subscriptions/{subscription_id}/run",
+    dependencies=[Depends(require_permission_codes("kuaireport:distribution:manage"))],
+)
+async def post_run_subscription(
+    subscription_id: int,
+    tenant_id: int = Depends(get_current_tenant),
+    _: User = Depends(get_current_user),
+):
+    try:
+        return await run_subscription(tenant_id, subscription_id)
+    except Exception as exc:
+        _raise_http(exc)
+
+
+_app_router = APIRouter(tags=["kuaireport-distribution"])
+_app_router.include_router(router)
+_app_router.include_router(subscriptions_router)
+router = _app_router

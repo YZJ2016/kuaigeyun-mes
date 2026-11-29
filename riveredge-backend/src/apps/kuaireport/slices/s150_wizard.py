@@ -331,6 +331,7 @@ async def detect_dataset_fields(
     *,
     dataset_uuid: str | None,
     dataset_code: str | None,
+    user: User | None = None,
 ) -> dict[str, Any]:
     tenant_id = _tenant_id()
     if dataset_uuid:
@@ -343,6 +344,7 @@ async def detect_dataset_fields(
             dataset_uuid.strip(),
             {"limit": 1, "offset": 0},
             {"page_size": 1},
+            user=user,
         )
     elif dataset_code:
         raise ValidationError("请选择数据集")
@@ -356,7 +358,9 @@ async def detect_dataset_fields(
     }
 
 
-async def preview_dataset(body: PreviewBody) -> dict[str, Any]:
+async def preview_dataset(
+    body: PreviewBody, *, user: User | None = None
+) -> dict[str, Any]:
     tenant_id = _tenant_id()
     if not body.dataset_uuid:
         raise ValidationError("请选择数据集")
@@ -375,6 +379,7 @@ async def preview_dataset(body: PreviewBody) -> dict[str, Any]:
         dataset_uuid,
         filters,
         {"page_size": page_size, "parameters": []},
+        user=user,
     )
     return {"data": rows, "total": total if total is not None else len(rows), "success": True}
 
@@ -420,8 +425,11 @@ async def dataset_fields_api(
     dataset_uuid: str | None = None,
     dataset_code: str | None = None,
     tenant_id: int = Depends(get_current_tenant),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    return await detect_dataset_fields(dataset_uuid=dataset_uuid, dataset_code=dataset_code)
+    return await detect_dataset_fields(
+        dataset_uuid=dataset_uuid, dataset_code=dataset_code, user=user
+    )
 
 
 @router.post(
@@ -431,5 +439,6 @@ async def dataset_fields_api(
 async def preview_dataset_api(
     body: PreviewBody,
     tenant_id: int = Depends(get_current_tenant),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    return await preview_dataset(body)
+    return await preview_dataset(body, user=user)
