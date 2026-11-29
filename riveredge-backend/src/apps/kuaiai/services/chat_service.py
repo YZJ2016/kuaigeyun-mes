@@ -44,6 +44,7 @@ from tortoise.transactions import in_transaction
 
 from apps.kuaiai.constants import (
     KNOWLEDGE_RESULT_MAX_CHARS,
+    KUAI_GUIDE_APPEND,
     MODEL_TYPE_CHAT,
     STATUS_ENABLED,
 )
@@ -1111,7 +1112,7 @@ async def create_chat_completion(
         "guide",
         "agent",
     }:
-        raise ValidationError("capability_mode 仅支持 ask|query|guide")
+        raise ValidationError("capability_mode 仅支持 ask|query|guide|agent")
     if agent_key:
         from apps.kuaiai.services.agent_scene_service import (
             guard_scene_agent_key,
@@ -1238,6 +1239,10 @@ async def create_chat_completion(
     )
     if knowledge_summary:
         lc_messages.insert(0, SystemMessage(content=knowledge_summary))
+    # spec 231 G5-AI-GUIDE：智能实施引导追加实施顾问口径提示词，
+    # 在 custom_system_prompt 之后、页摘要/知识摘要之前（insert(0) 逆序构造）
+    if capability_mode == "guide":
+        lc_messages.insert(0, SystemMessage(content=KUAI_GUIDE_APPEND))
     custom_prompt = (custom_system_prompt or "").strip()
     if custom_prompt:
         lc_messages.insert(0, SystemMessage(content=custom_prompt))

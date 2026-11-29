@@ -529,6 +529,57 @@ class TestSendPathBGate:
         assert mock_assemble.await_args.args[4] is None
 
     @pytest.mark.asyncio
+    async def test_capability_mode_guide_injects_guide_append(self):
+        """spec 231 G5-AI-GUIDE：capability_mode=='guide' → lc_messages 前部
+        注入 KUAI_GUIDE_APPEND SystemMessage；纯对话不注入。"""
+        from langchain_core.messages import SystemMessage
+
+        from apps.kuaiai.constants import KUAI_GUIDE_APPEND
+
+        chat = _FakeChat()
+        with (
+            patch.object(cs, "assemble", new=AsyncMock(return_value=None)),
+            patch.object(
+                cs, "build_chat_model", new=AsyncMock(return_value=chat)
+            ),
+            _patch_runtime_config(),
+        ):
+            result = await cs.create_chat_completion(
+                TENANT,
+                [{"role": "user", "content": "如何上线？"}],
+                user=_user(),
+                context={"extra": {"capability_mode": "guide"}},
+            )
+        assert result["object"] == "chat.completion"
+        sent = chat.invoked_with[0]
+        guide_msgs = [
+            m
+            for m in sent
+            if isinstance(m, SystemMessage) and m.content == KUAI_GUIDE_APPEND
+        ]
+        assert len(guide_msgs) == 1
+
+        chat2 = _FakeChat()
+        with (
+            patch.object(cs, "assemble", new=AsyncMock(return_value=None)),
+            patch.object(
+                cs, "build_chat_model", new=AsyncMock(return_value=chat2)
+            ),
+            _patch_runtime_config(),
+        ):
+            await cs.create_chat_completion(
+                TENANT,
+                [{"role": "user", "content": "hi"}],
+                user=_user(),
+                context=None,
+            )
+        sent2 = chat2.invoked_with[0]
+        assert not any(
+            isinstance(m, SystemMessage) and m.content == KUAI_GUIDE_APPEND
+            for m in sent2
+        )
+
+    @pytest.mark.asyncio
     async def test_profile_ignores_request_level_model(self):
         """KR-F3：选中档案只用 default_model_id，请求级 model 覆盖被忽略。"""
         fake_agent = _FakeAgent([AIMessage(content="档案回答")])

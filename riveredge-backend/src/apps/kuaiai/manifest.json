@@ -48,6 +48,13 @@
             "icon": "message",
             "permission": "kuaiai:entry:read",
             "sort_order": 4
+          },
+          {
+            "title": "app.kuaiai.menu.guide",
+            "path": "/apps/kuaiai/guide",
+            "icon": "compass",
+            "permission": "kuaiai:entry:read",
+            "sort_order": 5
           }
         ]
       },
@@ -1525,6 +1532,35 @@
           "focus": { "type": "string", "enum": ["production","quality","equipment","inventory","all"], "description": "聚焦域（可选，默认 all）" }
         },
         "required": []
+      }
+    },
+    {
+      "name": "list_accessible_reports",
+      "label": "列出可见报表",
+      "kind": "read",
+      "description": "列出当前用户在报表中心可见的报表（id/编码/名称/描述），供后续 execute_report 选用",
+      "permission": "kuaireport:report:display",
+      "handler": "apps.kuaiai.services.tools.report_query:list_accessible_reports",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "execute_report",
+      "label": "执行报表",
+      "kind": "read",
+      "description": "按报表 id 或编码执行报表并返回前 20 行与合计；受报表授权与数据集数据域范围约束，与报表中心口径一致",
+      "permission": "kuaireport:report:execute",
+      "handler": "apps.kuaiai.services.tools.report_query:execute_report",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "report_id": { "type": "string", "description": "报表 id 或编码（code）" },
+          "filters": { "type": "object", "description": "筛选参数（键须为报表已声明的筛选项/参数键；分页键由工具接管）" }
+        },
+        "required": ["report_id"]
       }
     }
   ],

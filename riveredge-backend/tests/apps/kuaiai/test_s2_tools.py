@@ -109,6 +109,9 @@ _EXPECTED_PERMISSIONS = {
         "kuaizhizao:warehouse-management-reports-stocktaking-history:read",
     ],
     "get_management_brief": "kuaiai:entry:read",
+    # spec 231 报表中心问数（数据域范围见 spec 221）
+    "list_accessible_reports": "kuaireport:report:display",
+    "execute_report": "kuaireport:report:execute",
 }
 
 

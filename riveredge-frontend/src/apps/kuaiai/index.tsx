@@ -23,6 +23,7 @@ const withPageSuspense = (LazyComponent: React.LazyExoticComponent<React.Compone
 
 // 业务运营层
 const HubPage = lazy(() => import('./pages/hub'));
+const GuidePage = lazy(() => import('./pages/guide'));
 const AgentLibraryPage = lazy(() => import('./pages/agent-library'));
 const PulsePage = lazy(() => import('./pages/pulse'));
 const CorpusPage = lazy(() => import('./pages/corpus'));
@@ -41,6 +42,7 @@ const KuaiaiApp: React.FC = () => {
     <Routes>
       <Route index element={<Navigate to="hub" replace />} />
       <Route path="hub" element={withPageSuspense(HubPage)} />
+      <Route path="guide" element={withPageSuspense(GuidePage)} />
       <Route path="agent-library" element={withPageSuspense(AgentLibraryPage)} />
       <Route path="pulse" element={withPageSuspense(PulsePage)} />
       <Route path="corpus" element={withPageSuspense(CorpusPage)} />

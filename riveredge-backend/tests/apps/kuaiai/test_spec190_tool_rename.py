@@ -122,6 +122,9 @@ _EXPECTED_CLOSED_SET = {
     "analyze_stocktaking_variance",
     # spec 218
     "get_management_brief",
+    # spec 231 报表中心问数（数据域范围见 spec 221）
+    "list_accessible_reports",
+    "execute_report",
 }
 
 # spec 201：预置档案只读 Tool 闭集 = ENABLED − 写 Tool
