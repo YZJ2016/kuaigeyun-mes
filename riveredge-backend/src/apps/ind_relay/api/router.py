@@ -1,7 +1,7 @@
 """继电器制造行业插件 API。"""
 
 from datetime import date as date_cls
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 
@@ -760,12 +760,20 @@ class AutoReportConfigResponse(BaseModel):
 
 class AutoReportBindingCreate(BaseModel):
     iot_device_id: int
-    is_enabled: bool = True
+    is_enabled: Optional[bool] = None
+    auto_clear_enabled: Optional[bool] = None
+    auto_clear_command_code: Optional[str] = Field(None, max_length=10)
+    auto_clear_topic: Optional[str] = Field(None, max_length=200)
+    auto_clear_connection_id: Optional[int] = None
     remarks: Optional[str] = None
 
 
 class AutoReportBindingUpdate(BaseModel):
     is_enabled: Optional[bool] = None
+    auto_clear_enabled: Optional[bool] = None
+    auto_clear_command_code: Optional[str] = Field(None, max_length=10)
+    auto_clear_topic: Optional[str] = Field(None, max_length=200)
+    auto_clear_connection_id: Optional[int] = None
     remarks: Optional[str] = None
 
 
@@ -795,6 +803,10 @@ class AutoReportBindingResponse(BaseModel):
     production_line_code: Optional[str] = None
     production_line_name: Optional[str] = None
     bound_product_id: Optional[int] = None
+    auto_clear_enabled: bool = False
+    auto_clear_command_code: Optional[str] = None
+    auto_clear_topic: Optional[str] = None
+    auto_clear_connection_id: Optional[int] = None
     remarks: Optional[str] = None
     process_operation_count: int = 0
 
@@ -812,6 +824,8 @@ class AutoReportLogResponse(BaseModel):
     work_order_code: Optional[str] = None
     operation_id: Optional[int] = None
     reporting_record_id: Optional[int] = None
+    log_source: str = "settle"
+    dispatch_type: Optional[str] = None
     created_at: Optional[datetime] = None
 
 
@@ -856,6 +870,10 @@ def _binding_response(row, process_operation_count: int = 0) -> AutoReportBindin
         production_line_code=getattr(row, "production_line_code", None),
         production_line_name=getattr(row, "production_line_name", None),
         bound_product_id=getattr(row, "bound_product_id", None),
+        auto_clear_enabled=bool(getattr(row, "auto_clear_enabled", False)),
+        auto_clear_command_code=getattr(row, "auto_clear_command_code", None),
+        auto_clear_topic=getattr(row, "auto_clear_topic", None),
+        auto_clear_connection_id=getattr(row, "auto_clear_connection_id", None),
         remarks=row.remarks,
         process_operation_count=int(process_operation_count or 0),
     )
@@ -960,6 +978,10 @@ async def create_auto_report_binding(
             iot_device_id=body.iot_device_id,
             is_enabled=body.is_enabled,
             remarks=body.remarks,
+            auto_clear_enabled=body.auto_clear_enabled,
+            auto_clear_command_code=body.auto_clear_command_code,
+            auto_clear_topic=body.auto_clear_topic,
+            auto_clear_connection_id=body.auto_clear_connection_id,
         )
     except NotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -1011,14 +1033,34 @@ async def update_auto_report_binding(
                 user_id=current_user.id,
             )
         else:
-            rows = await AutoReportService.list_bindings(tenant_id)
-            row = next((r for r in rows if int(r.id) == binding_id), None)
+            row = await AutoReportService.get_binding_or_none(tenant_id, binding_id)
             if not row:
                 raise NotFoundError("绑定不存在")
+        if "auto_clear_enabled" in data and data["auto_clear_enabled"] is not None:
+            row.auto_clear_enabled = bool(data["auto_clear_enabled"])
+        if "auto_clear_command_code" in data:
+            row.auto_clear_command_code = (
+                str(data["auto_clear_command_code"]).strip().lower() or None
+                if data["auto_clear_command_code"] is not None
+                else None
+            )
+        if "auto_clear_topic" in data:
+            row.auto_clear_topic = (
+                str(data["auto_clear_topic"]).strip() or None
+                if data["auto_clear_topic"] is not None
+                else None
+            )
+        if "auto_clear_connection_id" in data:
+            row.auto_clear_connection_id = data["auto_clear_connection_id"]
         if "remarks" in data:
             row.remarks = data["remarks"]
-            row.updated_by = current_user.id
-            await row.save()
+        await AutoReportService.validate_auto_clear_fields(
+            tenant_id,
+            command_code=row.auto_clear_command_code,
+            connection_id=row.auto_clear_connection_id,
+        )
+        row.updated_by = current_user.id
+        await row.save()
     except NotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValidationError as exc:
@@ -1057,29 +1099,69 @@ async def list_auto_report_logs(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
 ):
+    from apps.ind_relay.models.auto_report import RelayAutoReportLog
     from apps.ind_relay.services.auto_report_service import AutoReportService
+    from apps.kuaiiot.models.iot import IotDeviceCommand
+    from apps.kuaiiot.services.line_clear_service import LINE_CLEAR_FUNCTION_KEY
 
-    rows, total = await AutoReportService.list_logs(
-        tenant_id, binding_id=binding_id, skip=skip, limit=limit
+    # 运行日志 = 自动报工日志 + 产线清零指令（IotDeviceCommand），按时间倒序合并分页
+    iot_device_id: Optional[int] = None
+    if binding_id is not None:
+        bindings = await AutoReportService.list_bindings(tenant_id)
+        bound = next((r for r in bindings if int(r.id) == binding_id), None)
+        iot_device_id = int(bound.iot_device_id) if bound else -1
+
+    log_q = RelayAutoReportLog.filter(tenant_id=tenant_id, deleted_at__isnull=True)
+    if binding_id is not None:
+        log_q = log_q.filter(binding_id=binding_id)
+    cmd_q = IotDeviceCommand.filter(
+        tenant_id=tenant_id,
+        function_key=LINE_CLEAR_FUNCTION_KEY,
+        deleted_at__isnull=True,
     )
-    return {
-        "total": total,
-        "items": [
-            AutoReportLogResponse(
-                id=int(r.id),
-                binding_id=r.binding_id,
-                iot_device_id=r.iot_device_id,
-                level=r.level,
-                event=r.event,
-                message=r.message,
-                zscl=float(r.zscl) if r.zscl is not None else None,
-                increment_qty=float(r.increment_qty) if r.increment_qty is not None else None,
-                work_order_id=r.work_order_id,
-                work_order_code=r.work_order_code,
-                operation_id=r.operation_id,
-                reporting_record_id=r.reporting_record_id,
-                created_at=r.created_at,
-            )
-            for r in rows
-        ],
-    }
+    if iot_device_id is not None:
+        cmd_q = cmd_q.filter(device_id=iot_device_id)
+
+    log_rows = await log_q.order_by("-created_at", "-id").offset(0).limit(skip + limit)
+    cmd_rows = await cmd_q.order_by("-created_at", "-id").offset(0).limit(skip + limit)
+    total = await log_q.count() + await cmd_q.count()
+
+    merged: list[AutoReportLogResponse] = [
+        AutoReportLogResponse(
+            id=int(r.id),
+            binding_id=r.binding_id,
+            iot_device_id=r.iot_device_id,
+            level=r.level,
+            event=r.event,
+            message=r.message,
+            zscl=float(r.zscl) if r.zscl is not None else None,
+            increment_qty=float(r.increment_qty) if r.increment_qty is not None else None,
+            work_order_id=r.work_order_id,
+            work_order_code=r.work_order_code,
+            operation_id=r.operation_id,
+            reporting_record_id=r.reporting_record_id,
+            created_at=r.created_at,
+        )
+        for r in log_rows
+    ]
+    merged += [
+        AutoReportLogResponse(
+            id=int(c.id),
+            iot_device_id=int(c.device_id),
+            level="error" if c.status == "failed" else "info",
+            event="line_clear",
+            log_source="command",
+            message=(
+                f"产线清零下发 {((c.params or {}).get('command_code') or '-')} "
+                f"（{c.status}）{(' ' + c.error_message) if c.error_message else ''}"
+            ),
+            dispatch_type=str((c.params or {}).get("dispatch_type") or (c.params or {}).get("source") or "manual"),
+            created_at=c.created_at,
+        )
+        for c in cmd_rows
+    ]
+    merged.sort(
+        key=lambda item: (item.created_at or datetime.min.replace(tzinfo=timezone.utc), item.id),
+        reverse=True,
+    )
+    return {"total": total, "items": merged[skip : skip + limit]}

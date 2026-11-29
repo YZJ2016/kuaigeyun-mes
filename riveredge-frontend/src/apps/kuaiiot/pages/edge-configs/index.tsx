@@ -10,7 +10,7 @@ import { formatDateTimeBySiteSetting } from '../../../../utils/format';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { buildDetailDrawerEditExtra } from '../../../kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
 import { IotMasterDetailDrawer } from '../shared/iotMasterDetailDrawer';
-import { buildProtocolOptions } from '../../constants/formOptions';
+import { buildProtocolOptions, EDGE_AGENT_IMPLEMENTED_PROTOCOLS } from '../../constants/formOptions';
 import {
   IOT_LIST_COL,
   renderIotAgentStatusMarker,
@@ -48,6 +48,7 @@ const EdgeConfigsPage: React.FC = () => {
   const perms = useResourcePermissions('kuaiiot:edge-config');
   const actionRef = useRef<ActionType>();
   const [form] = Form.useForm();
+  const selectedProtocol = Form.useWatch('protocol', form);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<EdgeConfig | null>(null);
   const [drawerVisible, setDrawerVisible] = useState(false);
@@ -319,8 +320,24 @@ const EdgeConfigsPage: React.FC = () => {
               options={devices.map((item) => ({ label: `${item.code} - ${item.name}`, value: item.id }))}
             />
           </Form.Item>
-          <Form.Item name="protocol" label={t('app.kuaiiot.field.protocol')} rules={[{ required: true }]}>
-            <Select options={protocolOptions} />
+          <Form.Item
+            name="protocol"
+            label={t('app.kuaiiot.field.protocol')}
+            extra={
+              selectedProtocol && !EDGE_AGENT_IMPLEMENTED_PROTOCOLS.has(String(selectedProtocol))
+                ? t('app.kuaiiot.hint.protocolNotImplemented')
+                : undefined
+            }
+            rules={[{ required: true }]}
+          >
+            <Select
+              options={protocolOptions}
+              onChange={(value) => {
+                if (!EDGE_AGENT_IMPLEMENTED_PROTOCOLS.has(String(value))) {
+                  message.warning(t('app.kuaiiot.message.protocolNotImplemented'));
+                }
+              }}
+            />
           </Form.Item>
           <Form.Item name="config_json" label={t('app.kuaiiot.field.edgeConfigJson')} rules={[{ required: true }]}>
             <Input.TextArea rows={12} />

@@ -23,6 +23,10 @@ class TagService:
         raise ValidationError(f"无效的映射目标: {map_target}")
 
     @staticmethod
+    def _validate_fill_target(fill_target: Optional[str]) -> Optional[str]:
+        return _validate_fill_target(fill_target)
+
+    @staticmethod
     async def list_tags(
         tenant_id: int,
         page: int = 1,
@@ -101,7 +105,6 @@ _LOCAL_MONITOR_COLUMNS = (
     "other_parameters",
 )
 _LOCAL_OTHER_PARAMETERS_PREFIX = "other_parameters."
-_LOCAL_FILL_PREFIXES = ("sop_parameters.", "spot_check.")
 
 
 def _validate_map_target(map_target: str) -> str:
@@ -121,12 +124,9 @@ def _validate_fill_target(fill_target: Optional[str]) -> Optional[str]:
     text = str(fill_target).strip()
     if not text:
         return None
-    for prefix in _LOCAL_FILL_PREFIXES:
+    for prefix in FILL_TARGET_PREFIXES:
         suffix = text[len(prefix) :] if text.startswith(prefix) else ""
         if suffix and " " not in suffix and "." not in suffix:
             return text
-    raise ValidationError("fill_target 仅允许 sop_parameters.* 或 spot_check.*")
-
-
-# 本地测试与旧代码按类属性调用校验器
-TagService._validate_fill_target = staticmethod(_validate_fill_target)
+    allowed = " / ".join(f"{prefix}*" for prefix in FILL_TARGET_PREFIXES)
+    raise ValidationError(f"fill_target 仅允许 {allowed}")

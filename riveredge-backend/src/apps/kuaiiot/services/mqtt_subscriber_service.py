@@ -12,7 +12,9 @@ from datetime import timedelta
 from tortoise.expressions import Q
 from core.utils.timezone_utils import resolve_business_datetime
 
+from apps.kuaiiot.constants import CONNECTION_DIRECTIONS
 from apps.kuaiiot.models.connection import KuaiiotConnection
+from apps.kuaiiot.services.line_clear_service import LineClearService
 from apps.kuaiiot.services.mqtt_message_buffer import MqttMessageBuffer
 from apps.kuaiiot.services.platform_telemetry import TOPIC_FIELD, deliver_registered_telemetry, normalize_mqtt
 from infra.domain.tenant_context import unscoped, with_tenant
@@ -27,8 +29,16 @@ class MqttSubscriberService:
     _reload_lock = asyncio.Lock()
 
     @staticmethod
+    def _connection_direction(connection: KuaiiotConnection) -> str:
+        config = connection.config if isinstance(connection.config, dict) else {}
+        direction = str(config.get("direction") or "ingest").strip().lower()
+        return direction if direction in CONNECTION_DIRECTIONS else "ingest"
+
+    @staticmethod
     async def consume(connection: KuaiiotConnection, config: dict, *, expected_owner: str | None = None) -> None:
         import aiomqtt
+        direction = MqttSubscriberService._connection_direction(connection)
+        is_callback = direction == "callback"
         async with aiomqtt.Client(
             hostname=config["host"], port=int(config.get("port", 1883)),
             username=config.get("username") or None, password=config.get("password") or None,
@@ -46,7 +56,10 @@ class MqttSubscriberService:
                             owned = await KuaiiotConnection.filter(id=connection.id, tenant_id=connection.tenant_id, subscriber_owner=expected_owner, subscriber_lease_until__gt=resolve_business_datetime(), is_enabled=True, deleted_at__isnull=True).exists()
                             if not owned:
                                 return
-                        result = await normalize_mqtt(connection, str(message.topic), payload)
+                        if is_callback:
+                            result = {"callback_matched": await LineClearService.handle_callback_inbound(connection, payload)}
+                        else:
+                            result = await normalize_mqtt(connection, str(message.topic), payload)
                         conn_config = connection.config if isinstance(connection.config, dict) else {}
                         await MqttMessageBuffer.persist(
                             int(connection.tenant_id),
@@ -182,6 +195,8 @@ class MqttSubscriberService:
         aligned = 0
         desired = set()
         for row in rows:
+            if MqttSubscriberService._connection_direction(row) == "publish":
+                continue
             async with with_tenant(int(row.tenant_id), reason="订阅配置核对所属租户公共连接"):
                 if not await connection_is_active(row):
                     continue

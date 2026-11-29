@@ -26,6 +26,12 @@ from infra.exceptions.exceptions import NotFoundError, ValidationError
 
 class DeviceService:
     @staticmethod
+    def resolve_command_device_id(device: IotDevice) -> str:
+        """下发指令报文的 device_id：command_device_id 优先，回落 external_device_id。"""
+        override = (device.command_device_id or "").strip()
+        return override or device.external_device_id
+
+    @staticmethod
     async def list_devices(
         tenant_id: int,
         page: int = 1,

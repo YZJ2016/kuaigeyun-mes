@@ -95,6 +95,7 @@ class DeviceBase(BaseModel):
     code: str = Field(..., max_length=50)
     name: str = Field(..., max_length=100)
     external_device_id: str = Field(..., max_length=100)
+    command_device_id: Optional[str] = Field(None, max_length=100)
     connection_id: Optional[int] = None
     product_id: Optional[int] = None
     group_id: Optional[int] = None
@@ -109,6 +110,7 @@ class DeviceCreate(DeviceBase):
 class DeviceUpdate(BaseModel):
     name: Optional[str] = Field(None, max_length=100)
     external_device_id: Optional[str] = Field(None, max_length=100)
+    command_device_id: Optional[str] = Field(None, max_length=100)
     connection_id: Optional[int] = None
     product_id: Optional[int] = None
     group_id: Optional[int] = None
@@ -607,6 +609,12 @@ class DeviceCommandCreate(BaseModel):
     function_key: str = Field(..., max_length=100)
     params: Dict[str, Any] = Field(default_factory=dict)
     dispatch_channel: Optional[str] = Field(None, max_length=30)
+
+
+class LineClearRequest(BaseModel):
+    command_code: str = Field(..., max_length=10)
+    topic: Optional[str] = Field(None, max_length=200)
+    connection_id: Optional[int] = None
 
 
 class DeviceCommandResponse(BaseModel):

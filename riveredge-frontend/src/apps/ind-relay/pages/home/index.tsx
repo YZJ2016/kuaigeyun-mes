@@ -64,6 +64,16 @@ export default function RelayHomePage() {
             />
           )}
 
+          <Card title={t('app.ind-relay.home.checklistTitle')}>
+            <Space orientation="vertical" size={4}>
+              <Typography.Text>{t('app.ind-relay.home.checklistIngest')}</Typography.Text>
+              <Typography.Text>{t('app.ind-relay.home.checklistPublish')}</Typography.Text>
+              <Typography.Text>{t('app.ind-relay.home.checklistCommandDeviceId')}</Typography.Text>
+              <Typography.Text>{t('app.ind-relay.home.checklistAutoClear')}</Typography.Text>
+              <Typography.Text>{t('app.ind-relay.home.checklistCallback')}</Typography.Text>
+            </Space>
+          </Card>
+
           <Card
             title={t('app.ind-relay.home.statusTitle')}
             extra={
@@ -79,10 +89,18 @@ export default function RelayHomePage() {
           >
             <Descriptions column={1} size="small" bordered>
               <Descriptions.Item label={t('app.ind-relay.home.outputBasis')}>
-                {status?.output_basis || '—'}
+                {status?.output_basis
+                  ? t(`app.ind-relay.home.outputBasisValue.${status.output_basis}`, {
+                      defaultValue: status.output_basis,
+                    })
+                  : '—'}
               </Descriptions.Item>
               <Descriptions.Item label={t('app.ind-relay.home.resourceMode')}>
-                {status?.resource_mode || '—'}
+                {status?.resource_mode
+                  ? t(`app.ind-relay.home.resourceModeValue.${status.resource_mode}`, {
+                      defaultValue: status.resource_mode,
+                    })
+                  : '—'}
               </Descriptions.Item>
               <Descriptions.Item label={t('app.ind-relay.home.lineExclusive')}>
                 {status?.line_exclusive ? t('common.yes') : t('common.no')}

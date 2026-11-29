@@ -30,6 +30,7 @@ async def list_connections(
     page_size: int = Query(20, ge=1, le=500),
     q: Optional[str] = None,
     connection_type: Optional[str] = None,
+    direction: Optional[str] = None,
 ):
     items, total = await ConnectionService.list_connections(
         tenant_id=tenant_id,
@@ -37,6 +38,7 @@ async def list_connections(
         page_size=page_size,
         q=q,
         connection_type=connection_type,
+        direction=direction,
     )
     return ConnectionListResponse(
         items=[ConnectionResponse.model_validate(item) for item in items],

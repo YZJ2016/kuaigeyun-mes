@@ -24,6 +24,8 @@ import { API_BASE_URL } from '../../../../services/api';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import { formatDateTimeBySiteSetting } from '../../../../utils/format';
 import {
+  buildLineClearCommandCodeOptions,
+  translateConnectionDirection,
   translateDispatchChannel,
   translateCommandStatus,
   translateMessageDirection,
@@ -40,6 +42,7 @@ import {
   createDeviceCommand,
   createDeviceGroup,
   deleteDevice,
+  dispatchLineClear,
   ingestDeviceData,
   listConnectionDiscoveredDevices,
   listAllDiscoveredMqttDevices,
@@ -219,6 +222,8 @@ const DevicesPage: React.FC = () => {
   const [commands, setCommands] = useState<DeviceCommand[]>([]);
   const [messageLogs, setMessageLogs] = useState<MessageLog[]>([]);
   const [commandForm] = Form.useForm();
+  const [lineClearForm] = Form.useForm();
+  const [lineClearSubmitting, setLineClearSubmitting] = useState(false);
   const [selectedFunctionKey, setSelectedFunctionKey] = useState<string>();
   const hasGroupSelectionInitializedRef = useRef(false);
   const realtimeReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -292,6 +297,11 @@ const DevicesPage: React.FC = () => {
       { title: t('common.code'), dataIndex: 'code', copyable: true },
       { title: t('common.name'), dataIndex: 'name' },
       { title: t('app.kuaiiot.field.externalId'), dataIndex: 'external_device_id' },
+      {
+        title: t('app.kuaiiot.field.commandDeviceId'),
+        dataIndex: 'command_device_id',
+        render: (_, row) => row.command_device_id || row.external_device_id || '-',
+      },
       {
         title: t('app.kuaiiot.field.online'),
         dataIndex: 'is_online',
@@ -617,6 +627,24 @@ const DevicesPage: React.FC = () => {
     commandForm.resetFields();
     setSelectedFunctionKey(undefined);
     await reloadDeviceData(dataDevice);
+  };
+
+  const handleLineClear = async () => {
+    if (!dataDevice) return;
+    const values = await lineClearForm.validateFields();
+    setLineClearSubmitting(true);
+    try {
+      await dispatchLineClear(dataDevice.uuid, {
+        command_code: values.command_code,
+        topic: values.topic || undefined,
+      });
+      message.success(t('app.kuaiiot.message.lineClearDispatched'));
+    } catch (err) {
+      message.error(getApiErrorMessage(err));
+    } finally {
+      setLineClearSubmitting(false);
+      await reloadDeviceData(dataDevice);
+    }
   };
 
   const columns: ProColumns<Device>[] = alignProColumns(
@@ -976,7 +1004,10 @@ const DevicesPage: React.FC = () => {
               showSearch
               optionFilterProp="label"
               options={connections.map((item) => ({
-                label: `${item.name}${item.connection_type === 'mqtt' ? ' (MQTT)' : ''}`,
+                label:
+                  item.connection_type === 'mqtt'
+                    ? `${item.name} (MQTT/${translateConnectionDirection(t, (item.config?.direction as string | undefined) || 'ingest')})`
+                    : item.name,
                 value: item.id,
               }))}
               notFoundContent={t('app.kuaiiot.message.optionsLoadEmpty.connection')}
@@ -999,6 +1030,13 @@ const DevicesPage: React.FC = () => {
               }
               onSelect={(value) => handleMqttDevicePick(String(value))}
             />
+          </Form.Item>
+          <Form.Item
+            name="command_device_id"
+            label={t('app.kuaiiot.field.commandDeviceId')}
+            extra={t('app.kuaiiot.hint.commandDeviceId')}
+          >
+            <Input placeholder={t('app.kuaiiot.placeholder.commandDeviceId')} />
           </Form.Item>
           <Form.Item name="code" label={t('common.code')} rules={[{ required: !editing }]}>
             <Input disabled={!!editing} />
@@ -1200,6 +1238,25 @@ const DevicesPage: React.FC = () => {
                       </Button>
                     </Form>
                   ) : null}
+                  {perms.canUpdate ? (
+                    <Form form={lineClearForm} layout="vertical" style={{ marginBottom: 16 }}>
+                      <Typography.Text strong>{t('app.kuaiiot.section.lineClear')}</Typography.Text>
+                      <Space.Compact block>
+                        <Form.Item name="command_code" rules={[{ required: true }]} noStyle initialValue="z0">
+                          <Select
+                            style={{ width: 220 }}
+                            options={buildLineClearCommandCodeOptions(t)}
+                          />
+                        </Form.Item>
+                        <Form.Item name="topic" noStyle>
+                          <Input style={{ width: 260 }} placeholder={t('app.kuaiiot.placeholder.publishTopic')} />
+                        </Form.Item>
+                        <Button type="primary" loading={lineClearSubmitting} onClick={handleLineClear}>
+                          {t('app.kuaiiot.action.dispatchLineClear')}
+                        </Button>
+                      </Space.Compact>
+                    </Form>
+                  ) : null}
                   <Table
                     loading={dataLoading}
                     rowKey="uuid"
@@ -1217,6 +1274,21 @@ const DevicesPage: React.FC = () => {
                         title: t('common.status'),
                         dataIndex: 'status',
                         render: (value) => translateCommandStatus(t, value),
+                      },
+                      {
+                        title: t('app.kuaiiot.field.callbackData'),
+                        render: (_, row) => {
+                          const callback = (row.result as Record<string, unknown> | undefined)?.callback;
+                          if (callback === undefined || callback === null) return '-';
+                          const text = typeof callback === 'string' ? callback : JSON.stringify(callback);
+                          return (
+                            <Tooltip title={text}>
+                              <span style={{ display: 'inline-block', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'bottom' }}>
+                                {text}
+                              </span>
+                            </Tooltip>
+                          );
+                        },
                       },
                       {
                         title: t('common.createdAt'),

@@ -87,11 +87,22 @@ export type RelayAutoReportBinding = {
   production_line_code?: string | null;
   production_line_name?: string | null;
   bound_product_id?: number | null;
+  auto_clear_enabled: boolean;
+  auto_clear_command_code?: string | null;
+  auto_clear_topic?: string | null;
+  auto_clear_connection_id?: number | null;
   last_settle_at?: string | null;
   last_seen_at?: string | null;
   offline_flushed: boolean;
   remarks?: string | null;
   process_operation_count?: number;
+};
+
+export type RelayAutoReportClearConfig = {
+  auto_clear_enabled?: boolean;
+  auto_clear_command_code?: string | null;
+  auto_clear_topic?: string | null;
+  auto_clear_connection_id?: number | null;
 };
 
 export type RelayAutoReportProcessOperation = {
@@ -141,6 +152,8 @@ export type RelayAutoReportLog = {
   work_order_code?: string | null;
   operation_id?: number | null;
   reporting_record_id?: number | null;
+  log_source?: string;
+  dispatch_type?: string | null;
   created_at?: string | null;
 };
 
@@ -209,12 +222,17 @@ export const industryRelayApi = {
   },
   listAutoReportBindings: () =>
     apiRequest<RelayAutoReportBinding[]>('/apps/ind-relay/auto-report/bindings', { method: 'GET' }),
-  createAutoReportBinding: (data: { iot_device_id: number; is_enabled?: boolean; remarks?: string }) =>
+  createAutoReportBinding: (
+    data: { iot_device_id: number; is_enabled?: boolean; remarks?: string } & RelayAutoReportClearConfig,
+  ) =>
     apiRequest<RelayAutoReportBinding>('/apps/ind-relay/auto-report/bindings', {
       method: 'POST',
       data,
     }),
-  updateAutoReportBinding: (id: number, data: { is_enabled?: boolean; remarks?: string }) =>
+  updateAutoReportBinding: (
+    id: number,
+    data: { is_enabled?: boolean; remarks?: string } & RelayAutoReportClearConfig,
+  ) =>
     apiRequest<RelayAutoReportBinding>(`/apps/ind-relay/auto-report/bindings/${id}`, {
       method: 'PATCH',
       data,

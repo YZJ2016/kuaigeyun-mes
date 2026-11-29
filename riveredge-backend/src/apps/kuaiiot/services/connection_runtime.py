@@ -7,7 +7,8 @@ from infra.exceptions.exceptions import ValidationError
 
 EXTERNAL_TYPES = frozenset({"mqtt", "thingsboard", "jetlinks"})
 MAPPING_KEYS = frozenset({
-    "topic", "device_token_path", "tags_path", "events_path", "timestamp_path", "idempotency_key_path",
+    "topic", "publish_topic", "direction", "payload_format", "device_token_path", "tags_path",
+    "events_path", "timestamp_path", "idempotency_key_path",
 })
 
 

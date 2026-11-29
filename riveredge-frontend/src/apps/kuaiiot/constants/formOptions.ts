@@ -29,6 +29,32 @@ export function translatePayloadFormat(t: TFunction, value?: string | null) {
   return map[value] ?? value;
 }
 
+export function buildConnectionDirectionOptions(t: TFunction) {
+  return [
+    { label: t('app.kuaiiot.option.direction.ingest'), value: 'ingest' },
+    { label: t('app.kuaiiot.option.direction.publish'), value: 'publish' },
+    { label: t('app.kuaiiot.option.direction.callback'), value: 'callback' },
+  ];
+}
+
+export function translateConnectionDirection(t: TFunction, value?: string | null) {
+  if (!value) return '-';
+  const map: Record<string, string> = {
+    ingest: t('app.kuaiiot.option.direction.ingest'),
+    publish: t('app.kuaiiot.option.direction.publish'),
+    callback: t('app.kuaiiot.option.direction.callback'),
+  };
+  return map[value] ?? value;
+}
+
+export function buildLineClearCommandCodeOptions(t: TFunction) {
+  return [
+    { label: t('app.kuaiiot.option.lineClear.t0'), value: 't0' },
+    { label: t('app.kuaiiot.option.lineClear.c0'), value: 'c0' },
+    { label: t('app.kuaiiot.option.lineClear.z0'), value: 'z0' },
+  ];
+}
+
 export function translateConnectionType(t: TFunction, value?: string | null) {
   if (!value) return '-';
   const map: Record<string, string> = {
@@ -137,13 +163,20 @@ export const OPERATOR_OPTIONS = [
   { label: '!=', value: 'ne' },
 ];
 
+// 与后端 kuaiiot.constants.EDGE_AGENT_IMPLEMENTED_PROTOCOLS 一致
+export const EDGE_AGENT_IMPLEMENTED_PROTOCOLS = new Set(['modbus_tcp']);
+
 export function buildProtocolOptions(t: TFunction) {
   return [
     { label: t('app.kuaiiot.option.protocol.modbusTcp'), value: 'modbus_tcp' },
     { label: t('app.kuaiiot.option.protocol.modbusRtu'), value: 'modbus_rtu' },
     { label: t('app.kuaiiot.option.protocol.opcUa'), value: 'opc_ua' },
     { label: t('app.kuaiiot.option.protocol.s7'), value: 's7' },
-  ];
+  ].map((opt) =>
+    EDGE_AGENT_IMPLEMENTED_PROTOCOLS.has(opt.value)
+      ? opt
+      : { ...opt, label: `${opt.label}（${t('app.kuaiiot.option.protocolNotImplemented')}）` },
+  );
 }
 
 export function translateProtocol(t: TFunction, value?: string | null) {
@@ -214,6 +247,7 @@ export function buildDispatchChannelOptions(t: TFunction) {
     { label: t('app.kuaiiot.option.dispatchChannel.edge'), value: 'edge' },
     { label: t('app.kuaiiot.option.dispatchChannel.thingsboard'), value: 'thingsboard' },
     { label: t('app.kuaiiot.option.dispatchChannel.jetlinks'), value: 'jetlinks' },
+    { label: t('app.kuaiiot.option.dispatchChannel.mqtt'), value: 'mqtt' },
   ];
 }
 
@@ -223,6 +257,8 @@ export function translateDispatchChannel(t: TFunction, value?: string | null) {
     edge: t('app.kuaiiot.option.dispatchChannel.edge'),
     thingsboard: t('app.kuaiiot.option.dispatchChannel.thingsboard'),
     jetlinks: t('app.kuaiiot.option.dispatchChannel.jetlinks'),
+    mqtt: t('app.kuaiiot.option.dispatchChannel.mqtt'),
+    http: t('app.kuaiiot.option.dispatchChannel.http'),
   };
   return map[value] ?? value;
 }
@@ -244,6 +280,10 @@ export function translateMessageDirection(t: TFunction, value?: string | null) {
   const map: Record<string, string> = {
     up: t('app.kuaiiot.option.messageDirection.up'),
     down: t('app.kuaiiot.option.messageDirection.down'),
+    in: t('app.kuaiiot.option.messageDirection.up'),
+    inbound: t('app.kuaiiot.option.messageDirection.up'),
+    out: t('app.kuaiiot.option.messageDirection.down'),
+    outbound: t('app.kuaiiot.option.messageDirection.down'),
   };
   return map[value] ?? value;
 }

@@ -125,7 +125,7 @@ class CommandService:
         await MessageLogService.append(
             tenant_id=tenant_id,
             device_id=device.id,
-            direction="down",
+            direction="out",
             msg_type="command",
             result="accepted",
             payload={
@@ -163,7 +163,7 @@ class CommandService:
             await MessageLogService.append(
                 tenant_id=tenant_id,
                 device_id=device.id,
-                direction="up",
+                direction="in",
                 msg_type="command_result",
                 result="synced",
                 payload={"command_uuid": command.uuid, "result": result},
@@ -177,7 +177,7 @@ class CommandService:
             await MessageLogService.append(
                 tenant_id=tenant_id,
                 device_id=device.id,
-                direction="up",
+                direction="in",
                 msg_type="command_result",
                 result="error",
                 payload={"command_uuid": command.uuid},
@@ -284,7 +284,7 @@ class CommandService:
         await MessageLogService.append(
             tenant_id=tenant_id,
             device_id=device_id,
-            direction="up",
+            direction="in",
             msg_type="command_result",
             result="synced" if success else "error",
             payload={"command_uuid": command.uuid, "result": command.result},
@@ -309,7 +309,7 @@ class CommandService:
             await MessageLogService.append(
                 tenant_id=command.tenant_id,
                 device_id=command.device_id,
-                direction="up",
+                direction="in",
                 msg_type="command_result",
                 result="error",
                 payload={"command_uuid": command.uuid},

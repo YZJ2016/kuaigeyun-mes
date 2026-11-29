@@ -30,6 +30,7 @@ export type Device = {
   code: string;
   name: string;
   external_device_id: string;
+  command_device_id?: string | null;
   connection_id?: number;
   product_id?: number;
   group_id?: number;
@@ -136,7 +137,7 @@ export async function getOpsSummary() {
   return apiRequest<OpsSummary>('/apps/kuaiiot/ops/summary', { method: 'GET' });
 }
 
-export async function listConnections(params?: { page?: number; page_size?: number; q?: string }) {
+export async function listConnections(params?: { page?: number; page_size?: number; q?: string; direction?: string }) {
   return apiRequest<{ items: Connection[]; total: number }>('/apps/kuaiiot/connections', {
     method: 'GET',
     params,
@@ -389,7 +390,7 @@ export type DeviceBatchItem = {
 
 export type IngestResponse = {
   accepted: number;
-  mes_updated?: boolean;
+  synced_to_mes?: boolean;
 };
 
 export type TagTemplate = {
@@ -413,8 +414,11 @@ export type DeviceCommand = {
   uuid: string;
   id: number;
   function_key: string;
+  params?: Record<string, unknown>;
   status: string;
   dispatch_channel?: string;
+  result?: Record<string, unknown> | null;
+  error_message?: string | null;
   created_at: string;
 };
 
@@ -514,6 +518,16 @@ export async function createDeviceCommand(
   data: { function_key: string; params?: Record<string, unknown>; dispatch_channel?: string },
 ) {
   return apiRequest<DeviceCommand>(`/apps/kuaiiot/devices/${deviceUuid}/commands`, { method: 'POST', data });
+}
+
+export async function dispatchLineClear(
+  deviceUuid: string,
+  data: { command_code: string; topic?: string; connection_id?: number },
+) {
+  return apiRequest<DeviceCommand>(`/apps/kuaiiot/devices/${deviceUuid}/line-clear`, {
+    method: 'POST',
+    data,
+  });
 }
 
 export async function listDeviceMessageLogs(

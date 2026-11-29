@@ -120,6 +120,14 @@ class AutoReportService:
         return row
 
     @staticmethod
+    async def get_binding_or_none(
+        tenant_id: int, binding_id: int
+    ) -> Optional[RelayAutoReportBinding]:
+        return await RelayAutoReportBinding.get_or_none(
+            tenant_id=tenant_id, id=int(binding_id), deleted_at__isnull=True
+        )
+
+    @staticmethod
     async def list_bindings(tenant_id: int) -> list[RelayAutoReportBinding]:
         return (
             await RelayAutoReportBinding.filter(tenant_id=tenant_id, deleted_at__isnull=True)
@@ -128,13 +136,38 @@ class AutoReportService:
         )
 
     @staticmethod
+    async def validate_auto_clear_fields(
+        tenant_id: int,
+        *,
+        command_code: Optional[str],
+        connection_id: Optional[int],
+    ) -> None:
+        """落库前校验清零指令码与发送连接方向（fail-fast，避免到完工触发才报错）。"""
+        from apps.kuaiiot.constants import LINE_CLEAR_COMMAND_CODES
+        from apps.kuaiiot.models.iot import IotConnection
+        from apps.kuaiiot.services.connection_service import ConnectionService
+
+        if command_code is not None and command_code not in LINE_CLEAR_COMMAND_CODES:
+            raise ValidationError(f"无效清零指令码: {command_code}（允许 t0|c0|z0）")
+        if connection_id is not None:
+            conn = await IotConnection.get_or_none(
+                tenant_id=tenant_id, id=int(connection_id), deleted_at__isnull=True
+            )
+            if not conn or ConnectionService.connection_direction(conn) != "publish":
+                raise ValidationError("自动清零连接必须是方向为「发送」的 MQTT 连接")
+
+    @staticmethod
     async def upsert_binding(
         tenant_id: int,
         *,
         user_id: Optional[int],
         iot_device_id: int,
-        is_enabled: bool = True,
+        is_enabled: Optional[bool] = None,
         remarks: Optional[str] = None,
+        auto_clear_enabled: Optional[bool] = None,
+        auto_clear_command_code: Optional[str] = None,
+        auto_clear_topic: Optional[str] = None,
+        auto_clear_connection_id: Optional[int] = None,
     ) -> RelayAutoReportBinding:
         device = await IotDevice.get_or_none(
             tenant_id=tenant_id, id=int(iot_device_id), deleted_at__isnull=True
@@ -179,9 +212,34 @@ class AutoReportService:
         row.production_line_id = line_id
         row.production_line_code = line_code
         row.production_line_name = line_name
-        row.is_enabled = bool(is_enabled)
+        if is_enabled is not None:
+            row.is_enabled = bool(is_enabled)
+        elif not existing:
+            row.is_enabled = True
+        if auto_clear_enabled is not None:
+            row.auto_clear_enabled = bool(auto_clear_enabled)
+        row.auto_clear_command_code = (
+            str(auto_clear_command_code).strip().lower() or None
+            if auto_clear_command_code is not None
+            else row.auto_clear_command_code
+        )
+        row.auto_clear_topic = (
+            str(auto_clear_topic).strip() or None
+            if auto_clear_topic is not None
+            else row.auto_clear_topic
+        )
+        row.auto_clear_connection_id = (
+            int(auto_clear_connection_id)
+            if auto_clear_connection_id is not None
+            else row.auto_clear_connection_id
+        )
         if remarks is not None:
             row.remarks = remarks
+        await AutoReportService.validate_auto_clear_fields(
+            tenant_id,
+            command_code=row.auto_clear_command_code,
+            connection_id=row.auto_clear_connection_id,
+        )
         if user_id is not None:
             row.updated_by = int(user_id)
             if not existing:
@@ -224,21 +282,6 @@ class AutoReportService:
         if user_id is not None:
             row.updated_by = int(user_id)
         await row.save(update_fields=["deleted_at", "updated_by", "updated_at"])
-
-    @staticmethod
-    async def list_logs(
-        tenant_id: int,
-        *,
-        binding_id: Optional[int] = None,
-        skip: int = 0,
-        limit: int = 50,
-    ) -> tuple[list[RelayAutoReportLog], int]:
-        q = RelayAutoReportLog.filter(tenant_id=tenant_id, deleted_at__isnull=True)
-        if binding_id is not None:
-            q = q.filter(binding_id=binding_id)
-        total = await q.count()
-        rows = await q.order_by("-id").offset(skip).limit(limit)
-        return rows, total
 
     @staticmethod
     async def list_bound_iot_device_options(tenant_id: int) -> list[dict[str, Any]]:
@@ -318,6 +361,97 @@ class AutoReportService:
             reporting_record_id=reporting_record_id,
             extra=extra,
         )
+
+    @staticmethod
+    async def _maybe_dispatch_auto_clear(
+        tenant_id: int,
+        binding: RelayAutoReportBinding,
+        work_order: WorkOrder,
+    ) -> None:
+        """报工成功且工单完工 → 经 publish 方向 MQTT 下发产线清零。
+
+        门禁：绑定 auto_clear_enabled 开 + 本轮报工成功（由调用方保证）+
+        报工工单 status == completed。未完工写 auto_clear_skip；下发失败写
+        auto_clear_error 且不阻断已提交的报工。
+        """
+        if not binding.auto_clear_enabled:
+            return
+        try:
+            await work_order.refresh_from_db()
+            if str(work_order.status or "").strip().lower() != "completed":
+                await AutoReportService._append_log(
+                    tenant_id,
+                    binding=binding,
+                    level="info",
+                    event="auto_clear_skip",
+                    message=f"工单 {work_order.code} 未完工（status={work_order.status}），跳过自动清零",
+                    work_order_id=int(work_order.id),
+                    work_order_code=work_order.code,
+                )
+                return
+            from apps.kuaiiot.models.iot import IotDeviceCommand
+            from apps.kuaiiot.services.line_clear_service import (
+                LINE_CLEAR_FUNCTION_KEY,
+                LineClearService,
+            )
+
+            device = await IotDevice.get_or_none(
+                tenant_id=tenant_id,
+                id=int(binding.iot_device_id),
+                deleted_at__isnull=True,
+            )
+            if device is None:
+                raise ValidationError("绑定的快数采设备不存在")
+            command_code = (binding.auto_clear_command_code or "").strip().lower()
+            if not command_code:
+                last = (
+                    await IotDeviceCommand.filter(
+                        tenant_id=tenant_id,
+                        device_id=int(device.id),
+                        function_key=LINE_CLEAR_FUNCTION_KEY,
+                        deleted_at__isnull=True,
+                    )
+                    .order_by("-created_at", "-id")
+                    .first()
+                )
+                if last and isinstance(last.params, dict):
+                    command_code = str(last.params.get("command_code") or "").strip().lower()
+            command_code = command_code or "z0"
+            command = await LineClearService.dispatch(
+                tenant_id,
+                device,
+                command_code,
+                source="auto",
+                topic=binding.auto_clear_topic or None,
+                connection_id=binding.auto_clear_connection_id,
+            )
+            await AutoReportService._append_log(
+                tenant_id,
+                binding=binding,
+                level="info",
+                event="auto_clear",
+                message=(
+                    f"工单 {work_order.code} 已完工，自动下发产线清零 "
+                    f"{command_code}（指令 #{command.id}）"
+                ),
+                work_order_id=int(work_order.id),
+                work_order_code=work_order.code,
+                extra={"command_id": int(command.id), "command_code": command_code},
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("ind_relay auto clear dispatch failed: {}", exc)
+            try:
+                await AutoReportService._append_log(
+                    tenant_id,
+                    binding=binding,
+                    level="error",
+                    event="auto_clear_error",
+                    message=f"自动清零下发失败: {exc}",
+                    work_order_id=int(work_order.id),
+                    work_order_code=work_order.code,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("ind_relay auto_clear_error log write failed")
 
     @staticmethod
     async def _read_zscl(tenant_id: int, iot_device_id: int) -> tuple[Optional[Decimal], Optional[Any]]:
@@ -1109,6 +1243,9 @@ class AutoReportService:
         )
         if last_ok:
             AutoReportService._apply_bind(binding, last_ok[0], last_ok[1])
+            await AutoReportService._maybe_dispatch_auto_clear(
+                tenant_id, binding, last_ok[0]
+            )
 
         leftover = pending - reported_qty
         binding.pending_quantity = leftover if leftover > ZERO else ZERO

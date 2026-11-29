@@ -6,7 +6,9 @@ import {
   Col,
   Drawer,
   Form,
+  Input,
   InputNumber,
+  Modal,
   Popconfirm,
   Row,
   Select,
@@ -33,6 +35,8 @@ import {
   type RelayAutoReportDeviceOption,
   type RelayAutoReportLog,
 } from '../../services/industryRelayApi';
+import { listConnections } from '../../../kuaiiot/services/kuaiiot';
+import { buildLineClearCommandCodeOptions } from '../../../kuaiiot/constants/formOptions';
 
 const LOG_PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 
@@ -80,6 +84,10 @@ const EVENT_TAG_COLOR: Record<string, string> = {
   allocate: 'geekblue',
   report: 'success',
   error: 'error',
+  auto_clear: 'success',
+  auto_clear_skip: 'default',
+  auto_clear_error: 'error',
+  line_clear: 'purple',
 };
 
 function eventKey(event: string) {
@@ -105,6 +113,11 @@ export default function RelayAutoReportPage() {
   const [opDrawerOpen, setOpDrawerOpen] = useState(false);
   const [opDrawerLoading, setOpDrawerLoading] = useState(false);
   const [opDetail, setOpDetail] = useState<RelayAutoReportBindingOperations | null>(null);
+  const [clearForm] = Form.useForm();
+  const [clearRow, setClearRow] = useState<RelayAutoReportBinding | null>(null);
+  const [clearSaving, setClearSaving] = useState(false);
+  const [publishConnOptions, setPublishConnOptions] = useState<Array<{ label: string; value: number }>>([]);
+  const [clearConnLoading, setClearConnLoading] = useState(false);
 
   const loadLogs = useCallback(
     async (page: number, pageSize: number) => {
@@ -250,6 +263,51 @@ export default function RelayAutoReportPage() {
     [load, loadLogs, logPageSize, t],
   );
 
+  const handleOpenClear = useCallback(
+    async (row: RelayAutoReportBinding) => {
+      setClearRow(row);
+      clearForm.setFieldsValue({
+        auto_clear_enabled: row.auto_clear_enabled,
+        auto_clear_command_code: row.auto_clear_command_code || undefined,
+        auto_clear_topic: row.auto_clear_topic || undefined,
+        auto_clear_connection_id: row.auto_clear_connection_id || undefined,
+      });
+      setClearConnLoading(true);
+      try {
+        const res = await listConnections({ page: 1, page_size: 100, direction: 'publish' });
+        setPublishConnOptions(
+          (res.items || []).map((item) => ({ label: `${item.name} (${item.code})`, value: item.id })),
+        );
+      } catch {
+        setPublishConnOptions([]);
+      } finally {
+        setClearConnLoading(false);
+      }
+    },
+    [clearForm],
+  );
+
+  const handleSaveClear = useCallback(async () => {
+    if (!clearRow) return;
+    const values = await clearForm.validateFields();
+    setClearSaving(true);
+    try {
+      await industryRelayApi.updateAutoReportBinding(clearRow.id, {
+        auto_clear_enabled: Boolean(values.auto_clear_enabled),
+        auto_clear_command_code: values.auto_clear_command_code || null,
+        auto_clear_topic: values.auto_clear_topic || null,
+        auto_clear_connection_id: values.auto_clear_connection_id || null,
+      });
+      message.success(t('common.updateSuccess'));
+      setClearRow(null);
+      await load();
+    } catch (e: unknown) {
+      message.error(e instanceof Error ? e.message : t('common.updateFailed'));
+    } finally {
+      setClearSaving(false);
+    }
+  }, [clearForm, clearRow, load, t]);
+
   const handleOpenOperations = useCallback(
     async (row: RelayAutoReportBinding) => {
       setOpDrawerOpen(true);
@@ -300,7 +358,7 @@ export default function RelayAutoReportPage() {
           row.production_line_name || row.production_line_code || '—',
       },
       {
-        title: 'zscl',
+        title: t('app.ind-relay.autoReport.zscl'),
         dataIndex: 'last_zscl',
         width: 100,
         render: (v: number | null | undefined) => (v == null ? '—' : v),
@@ -344,6 +402,17 @@ export default function RelayAutoReportPage() {
           ),
       },
       {
+        title: t('app.ind-relay.autoReport.autoClear'),
+        dataIndex: 'auto_clear_enabled',
+        width: 110,
+        render: (_: unknown, row: RelayAutoReportBinding) =>
+          row.auto_clear_enabled ? (
+            <Tag color="purple">{row.auto_clear_command_code || 'z0'}</Tag>
+          ) : (
+            <Tag>{t('common.disabled')}</Tag>
+          ),
+      },
+      {
         title: t('common.actions'),
         width: 200,
         render: (_: unknown, row: RelayAutoReportBinding) => (
@@ -355,6 +424,9 @@ export default function RelayAutoReportPage() {
               <>
                 <Button type="link" size="small" onClick={() => void handleToggleBinding(row, !row.is_enabled)}>
                   {row.is_enabled ? t('common.disable') : t('common.enable')}
+                </Button>
+                <Button type="link" size="small" onClick={() => void handleOpenClear(row)}>
+                  {t('app.ind-relay.autoReport.clearConfig')}
                 </Button>
                 <Popconfirm
                   title={t('common.confirmDelete')}
@@ -370,7 +442,7 @@ export default function RelayAutoReportPage() {
         ),
       },
     ],
-    [handleDeleteBinding, handleOpenOperations, handleToggleBinding, perms.canUpdate, renderNameCode, t],
+    [handleDeleteBinding, handleOpenClear, handleOpenOperations, handleToggleBinding, perms.canUpdate, renderNameCode, t],
   );
 
   const logColumns = useMemo(
@@ -397,6 +469,17 @@ export default function RelayAutoReportPage() {
         title: t('app.ind-relay.autoReport.message'),
         dataIndex: 'message',
         ellipsis: true,
+      },
+      {
+        title: t('app.ind-relay.autoReport.dispatchType'),
+        dataIndex: 'dispatch_type',
+        width: 100,
+        render: (v: string | null | undefined) =>
+          v === 'auto'
+            ? t('app.ind-relay.autoReport.dispatchTypeAuto')
+            : v === 'manual'
+              ? t('app.ind-relay.autoReport.dispatchTypeManual')
+              : '—',
       },
       {
         title: t('app.ind-relay.autoReport.qty'),
@@ -572,7 +655,7 @@ export default function RelayAutoReportPage() {
           }
         >
           <Table
-            rowKey="id"
+            rowKey={(r: RelayAutoReportLog) => `${r.log_source ?? 'settle'}-${r.id}`}
             size="medium"
             loading={logsLoading}
             dataSource={logs}
@@ -631,6 +714,56 @@ export default function RelayAutoReportPage() {
           ]}
         />
       </Drawer>
+      <Modal
+        title={t('app.ind-relay.autoReport.clearConfigTitle')}
+        open={!!clearRow}
+        onCancel={() => setClearRow(null)}
+        onOk={() => void handleSaveClear()}
+        confirmLoading={clearSaving}
+        destroyOnHidden
+      >
+        <Typography.Paragraph type="secondary">
+          {t('app.ind-relay.autoReport.clearConfigHint')}
+        </Typography.Paragraph>
+        <Form form={clearForm} layout="vertical">
+          <Form.Item
+            name="auto_clear_enabled"
+            label={t('app.ind-relay.autoReport.autoClearEnabled')}
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
+          <Form.Item
+            name="auto_clear_command_code"
+            label={t('app.ind-relay.autoReport.autoClearCommandCode')}
+            extra={t('app.ind-relay.autoReport.autoClearCommandCodeHint')}
+          >
+            <Select allowClear options={buildLineClearCommandCodeOptions(t)} />
+          </Form.Item>
+          <Form.Item
+            name="auto_clear_connection_id"
+            label={t('app.ind-relay.autoReport.autoClearConnection')}
+            extra={t('app.ind-relay.autoReport.autoClearConnectionHint')}
+          >
+            <Select
+              allowClear
+              loading={clearConnLoading}
+              options={publishConnOptions}
+              placeholder={t('app.ind-relay.autoReport.autoClearConnectionPlaceholder')}
+              notFoundContent={
+                clearConnLoading ? null : t('app.ind-relay.autoReport.autoClearConnectionEmpty')
+              }
+            />
+          </Form.Item>
+          <Form.Item
+            name="auto_clear_topic"
+            label={t('app.ind-relay.autoReport.autoClearTopic')}
+            extra={t('app.ind-relay.autoReport.autoClearTopicHint')}
+          >
+            <Input placeholder={t('app.ind-relay.autoReport.autoClearTopicPlaceholder')} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </ListPageTemplate>
   );
 }

@@ -77,6 +77,10 @@ class RelayAutoReportBinding(BaseModel):
     production_line_code = fields.CharField(max_length=50, null=True)
     production_line_name = fields.CharField(max_length=200, null=True)
     bound_product_id = fields.IntField(null=True, description="当前绑定工单产品 ID")
+    auto_clear_enabled = fields.BooleanField(default=False, description="报工完工后自动下发产线清零")
+    auto_clear_command_code = fields.CharField(max_length=10, null=True, description="清零指令码 t0|c0|z0，空则取设备最近清零码或默认 z0")
+    auto_clear_topic = fields.CharField(max_length=200, null=True, description="覆写清零下发 Topic，空则用 publish 连接的 publish_topic")
+    auto_clear_connection_id = fields.IntField(null=True, description="指定 publish 方向 MQTT 连接 ID，空则自动匹配")
     remarks = fields.TextField(null=True)
     deleted_at = fields.DatetimeField(null=True)
 

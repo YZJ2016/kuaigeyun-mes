@@ -12,7 +12,9 @@ import { formatDateTimeBySiteSetting } from '../../../../utils/format';
 import { getIntegrationConfigList } from '../../../../services/integrationConfig';
 import { IotMasterDetailDrawer } from '../shared/iotMasterDetailDrawer';
 import {
+  buildConnectionDirectionOptions,
   buildConnectionTypeOptions,
+  translateConnectionDirection,
   translateHealthStatus,
   translatePayloadFormat,
 } from '../../constants/formOptions';
@@ -50,6 +52,7 @@ const ConnectionsPage: React.FC = () => {
   const [messageDetail, setMessageDetail] = useState<ConnectionRecentMessage | null>(null);
   const [mqttConnectors, setMqttConnectors] = useState<{ label: string; value: string }[]>([]);
   const connectionType = Form.useWatch('connection_type', form);
+  const direction = Form.useWatch('direction', form);
   const connectionTypeOptions = buildConnectionTypeOptions(t);
 
   useEffect(() => {
@@ -218,6 +221,13 @@ const ConnectionsPage: React.FC = () => {
         render: (_, row) => renderIotConnectionTypeMarker(t, row.connection_type),
       },
       {
+        title: t('app.kuaiiot.field.direction'),
+        render: (_, row) =>
+          row.connection_type === 'mqtt'
+            ? translateConnectionDirection(t, (row.config?.direction as string | undefined) || 'ingest')
+            : '-',
+      },
+      {
         title: t('app.kuaiiot.field.health'),
         dataIndex: 'health_status',
         render: (_, row) => renderIotHealthMarker(t, row.health_status),
@@ -243,6 +253,7 @@ const ConnectionsPage: React.FC = () => {
     form.setFieldsValue({
       is_enabled: true,
       connection_type: 'http_webhook',
+      direction: 'ingest',
       topic: 'kuaiiot/ingest/+',
       device_token_path: 'device_token',
       tags_path: 'tags',
@@ -261,7 +272,9 @@ const ConnectionsPage: React.FC = () => {
       username: row.config?.username,
       password: row.config?.password,
       token: row.config?.token,
+      direction: row.config?.direction || 'ingest',
       topic: row.config?.topic,
+      publish_topic: row.config?.publish_topic,
       device_token_path: row.config?.device_token_path || 'device_token',
       tags_path: row.config?.tags_path || 'tags',
       events_path: row.config?.events_path || 'events',
@@ -273,10 +286,14 @@ const ConnectionsPage: React.FC = () => {
 
   const handleSubmit = async () => {
     const values = await form.validateFields();
+    const connDirection = values.direction || 'ingest';
     const config: Record<string, unknown> =
       values.connection_type === 'mqtt'
         ? {
-            topic: values.topic,
+            direction: connDirection,
+            ...(connDirection === 'publish'
+              ? { publish_topic: values.publish_topic }
+              : { topic: values.topic }),
             device_token_path: values.device_token_path,
             tags_path: values.tags_path,
             events_path: values.events_path,
@@ -512,9 +529,28 @@ const ConnectionsPage: React.FC = () => {
                   placeholder={t('app.kuaiiot.placeholder.mqttConnector')}
                 />
               </Form.Item>
-              <Form.Item name="topic" label={t('app.kuaiiot.field.topicFilter')} rules={[{ required: true }]}>
-                <Input placeholder={t('app.kuaiiot.placeholder.topicFilter')} />
+              <Form.Item
+                name="direction"
+                label={t('app.kuaiiot.field.direction')}
+                extra={t('app.kuaiiot.hint.direction')}
+                rules={[{ required: true }]}
+              >
+                <Select options={buildConnectionDirectionOptions(t)} />
               </Form.Item>
+              {direction === 'publish' ? (
+                <Form.Item
+                  name="publish_topic"
+                  label={t('app.kuaiiot.field.publishTopic')}
+                  extra={t('app.kuaiiot.hint.publishTopic')}
+                  rules={[{ required: true }]}
+                >
+                  <Input placeholder={t('app.kuaiiot.placeholder.publishTopic')} />
+                </Form.Item>
+              ) : (
+                <Form.Item name="topic" label={t('app.kuaiiot.field.topicFilter')} rules={[{ required: true }]}>
+                  <Input placeholder={t('app.kuaiiot.placeholder.topicFilter')} />
+                </Form.Item>
+              )}
               <Form.Item name="device_token_path" label={t('app.kuaiiot.field.deviceTokenPath')} rules={[{ required: true }]}>
                 <Input placeholder="device_token" />
               </Form.Item>

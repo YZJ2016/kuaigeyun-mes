@@ -20,7 +20,13 @@ FILL_TARGET_PREFIXES = (
     "sop_parameters.",
     "other_parameters.",
     "process_params.",
+    "spot_check.",
 )
+
+# MQTT 连接方向：ingest=接入订阅（默认）| publish=下行发送 | callback=回执订阅
+CONNECTION_DIRECTIONS = frozenset({"ingest", "publish", "callback"})
+# 产线清零指令码：t0=清班次 / c0=清累计 / z0=清 zscl
+LINE_CLEAR_COMMAND_CODES = frozenset({"t0", "c0", "z0"})
 
 EVENT_LEVELS = frozenset({"info", "warning", "critical"})
 
@@ -72,6 +78,10 @@ MESSAGE_RESULTS = frozenset(
 COMMAND_DEFAULT_TIMEOUT_SECONDS = 86400
 COMMAND_STATUSES = frozenset({"pending", "sent", "success", "failed", "timeout", "uncertain"})
 DISPATCH_CHANNELS = frozenset({"http", "mqtt", "edge", "edge_heartbeat", "thingsboard", "jetlinks"})
+# 已实现指令下发通道：edge=Agent 拉取、mqtt=产线清零等 MQTT 发送、TB/JL=ConnectorService 真客户端
+DISPATCH_CHANNELS_IMPLEMENTED = frozenset({"edge", "mqtt", "thingsboard", "jetlinks"})
+# 边缘 Agent 当前仅实现 modbus_tcp（agent.py 显式拒绝其它协议）
+EDGE_AGENT_IMPLEMENTED_PROTOCOLS = frozenset({"modbus_tcp"})
 
 TSDB_INTEGRATION_CODE = "kuaiiot_tsdb"
 TSDB_INTEGRATION_TYPE = "influxdb"

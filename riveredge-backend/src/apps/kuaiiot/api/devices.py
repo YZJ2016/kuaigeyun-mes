@@ -14,6 +14,7 @@ from apps.kuaiiot.schemas.iot import (
     DeviceListResponse,
     DeviceResponse,
     DeviceUpdate,
+    LineClearRequest,
     MessageLogListResponse,
     MessageLogResponse,
     TagHistoryListResponse,
@@ -21,6 +22,7 @@ from apps.kuaiiot.schemas.iot import (
 )
 from apps.kuaiiot.services.command_service import CommandService
 from apps.kuaiiot.services.device_service import DeviceService
+from apps.kuaiiot.services.line_clear_service import LineClearService
 from apps.kuaiiot.services.message_log_service import MessageLogService
 from apps.kuaiiot.services.tag_history_store import TagHistoryStore
 from core.api.deps.access import require_permission_codes
@@ -129,6 +131,31 @@ async def create_device_command(
 ):
     device = await DeviceService.get_by_uuid(tenant_id, uuid)
     item = await CommandService.create_command(tenant_id, device, data, requested_by=user_id)
+    return DeviceCommandResponse.model_validate(item)
+
+
+@router.post(
+    "/{uuid}/line-clear",
+    response_model=DeviceCommandResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permission_codes("kuaiiot:device:update"))],
+)
+async def dispatch_line_clear(
+    uuid: str,
+    data: LineClearRequest,
+    tenant_id: int = Depends(get_current_tenant),
+    user_id: int = Depends(get_current_user_id),
+):
+    device = await DeviceService.get_by_uuid(tenant_id, uuid)
+    item = await LineClearService.dispatch(
+        tenant_id,
+        device,
+        data.command_code,
+        source="manual",
+        requested_by=user_id,
+        topic=data.topic,
+        connection_id=data.connection_id,
+    )
     return DeviceCommandResponse.model_validate(item)
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Optional
 
-from apps.kuaiiot.constants import CONNECTION_TYPES
+from apps.kuaiiot.constants import CONNECTION_DIRECTIONS, CONNECTION_TYPES
 from apps.kuaiiot.models.iot import IotConnection
 from apps.kuaiiot.schemas.iot import ConnectionCreate, ConnectionUpdate
 from apps.kuaiiot.services.connection_runtime import validate_mapping, validate_type
@@ -45,12 +45,26 @@ class ConnectionService:
         return core
 
     @staticmethod
+    def connection_direction(connection: IotConnection) -> str:
+        """连接方向：ingest（默认接入订阅）| publish（下行发送）| callback（回执订阅）。"""
+        config = connection.config if isinstance(connection.config, dict) else {}
+        direction = str(config.get("direction") or "ingest").strip().lower()
+        return direction if direction in CONNECTION_DIRECTIONS else "ingest"
+
+    @staticmethod
     def _validate_mqtt_config(config: Optional[dict]) -> None:
-        """订阅器只消费映射键与 config.topic，缺 topic 的连接不会订阅。"""
+        """ingest/callback 方向消费 config.topic；publish 方向消费 config.publish_topic。"""
         validate_mapping(config)
-        topic = (config or {}).get("topic")
+        config = config or {}
+        direction = str(config.get("direction") or "ingest").strip().lower()
+        if direction not in CONNECTION_DIRECTIONS:
+            raise ValidationError(f"无效 MQTT 连接方向: {direction}")
+        field = "publish_topic" if direction == "publish" else "topic"
+        topic = config.get(field)
         if not isinstance(topic, str) or not topic.strip():
-            raise ValidationError("MQTT 连接必须配置订阅 Topic")
+            raise ValidationError(
+                "MQTT 发送连接必须配置发布 Topic" if direction == "publish" else "MQTT 连接必须配置订阅 Topic"
+            )
 
     @staticmethod
     async def _attach_integration_uuid(items: list[IotConnection]) -> None:
@@ -69,14 +83,26 @@ class ConnectionService:
         page_size: int = 20,
         q: Optional[str] = None,
         connection_type: Optional[str] = None,
+        direction: Optional[str] = None,
     ) -> tuple[list[IotConnection], int]:
         query = IotConnection.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if q:
             query = query.filter(name__icontains=q)
         if connection_type:
             query = query.filter(connection_type=connection_type)
-        total = await query.count()
-        items = await query.order_by("-created_at", "-id").offset((page - 1) * page_size).limit(page_size)
+        if direction in CONNECTION_DIRECTIONS:
+            # direction 存于 config JSON，无法 ORM 过滤；先全量内存过滤再分页
+            rows = await query.order_by("-created_at", "-id")
+            rows = [
+                row
+                for row in rows
+                if ConnectionService.connection_direction(row) == direction
+            ]
+            total = len(rows)
+            items = rows[(page - 1) * page_size : page * page_size]
+        else:
+            total = await query.count()
+            items = await query.order_by("-created_at", "-id").offset((page - 1) * page_size).limit(page_size)
         await ConnectionService._attach_integration_uuid(items)
         return items, total
 
