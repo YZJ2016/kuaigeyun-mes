@@ -44,11 +44,13 @@ standard: AttendanceService.apply_leave_to_attendance 优先 employee_id；已�
 
 ## 扩展点
 
-1. 匹配序：`employee_id` → `employee_name` → `applicant_id`（用户）→ `applicant_name`
+1. 匹配序：`employee_id` → `employee_name` → `applicant_id`（用户）→ `applicant_name`；姓名级匹配同名档案多条时 `.order_by("id").first()` 取最小 id，保证确定性
 2. 满勤日：`mark=leave`，工时清零；不足一天：`mark=normal`，`regular_hours = 标准 − 请假小时`，清零加班，挂 `leave_request_id`
-3. 仅未提交考勤单日格可写；已提交跳过
-4. **出差 `business_trip` 不回写考勤**；其余类型（含 `work_injury` 工伤）扣出勤
+3. 仅未提交考勤单日格可写；已提交跳过；已被**另一张**请假单挂链的日格跳过不覆盖
+4. **出差 `business_trip` 回写 `mark=normal` + 满标准工时**（2026-10-31 规则变更，按出勤计）；其余类型（含 `work_injury` 工伤）扣出勤
 5. 免审 / 提交 auto_pass：`LeaveRequestService.submit_request` 在 status=approved 后补 `apply_leave_to_attendance`；流程引擎完成回调登记 `kuaioa_leave`
+6. 审批写回/反审清理/免审回写/已审批编辑重放均在 `in_transaction` 同一事务；已审批编辑仅在假勤字段（`leave_type`/`start_at`/`end_at`/`leave_hours`/`days`/`deduct_*`/`employee_*`/`applicant_name`）变化时重放
+7. `update_day` 拦截挂链日格的 `mark`/`regular_hours`/`ot_hours`/`leave_deduct_amount`；`get_sheet` 草稿块回放 `_replay_leave_marks` 兜底审批早于考勤单创建的场景
 
 ## 踩坑
 

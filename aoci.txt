@@ -1,7 +1,7 @@
 #AOCI-ROOT-MANIFEST: 1
 #Format-Version: cognition-volumes/v1
 #Locale: zh-CN
-#Project: riveredge
-#Global-Invariants: -
+#Project: StarTech MES单仓聚合制造管理平台:FastAPI后端+React PC前端+uni-app移动/工位端,含快制造/快研发/轻办公/主数据/星报表/星AI/星数采等Pro应用
+#Global-Invariants: 1)时区唯一契约:业务时刻经resolve_business_datetime写UTC,API出站点墙钟无时区后缀,前端走formatDateTimeBySiteSetting;2)权限唯一真源manifest+RBAC,禁旁路与白名单第二套;3)禁补丁/兼容/映射/兜底/猜测,只改真源,失败即暴露;4)通用产品优先,代码与manifest禁客户公司名;5)文案走t()且默认仅zh-CN;6)禁批量codemod,同类功能只保留一套标准实现
 #Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
 #Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled

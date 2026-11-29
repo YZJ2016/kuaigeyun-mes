@@ -97,12 +97,15 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | KU-AI 异常感知、Pulse 下线 | `features/kuaiai-pulse-offline.md` |
 | KU-AI 信任中心下线 | `features/kuaiai-trust-offline.md` |
 | KU-AI 只读 Tool、ai_tools 注册、SOP 知识同步、工艺路线 AI 查询 | `features/kuaiai-scene-tools-pattern.md` |
+| 报表订阅治理、分享访问日志、免登大屏轮询、制造大屏组件、全链路追溯页、外贸内外贸客户、KU-AI 引导页 | `features/kuaireport-distribution-widgets-extensions.md` |
+| 数据集数据域、data_scope_field、报表问数 Tool、execute_report 传 user | `features/kuaireport-dataset-data-scope.md` |
 | 构建推送、要不要编前端、只改后端怎么推、web/H5/工位选哪条 | `principles/code-push-routing.md` + 规则 `build-push-aoci.mdc` |
 | 构建推送前 AOCI、提交前先索引、要不要跑 AOCI、每次 push 是否 maintain | `principles/aoci-git-commit.md` |
 | riveredge-app 组装、mklink、工位/TV/小程序私仓 | `features/riveredge-app-client-junctions.md` |
 | kuaicaiwu receivable ModuleNotFound、compose 空壳、external_master_data_sync | `features/compose-kuaicaiwu-empty-husk.md` |
 | 回显权限、display、reference_resources、轻办公人事选人/车间回显、预设角色物料回显 | `features/permission-display-echo.md` |
 | 轻办公报销单、费用报销、kuaioa_expense、报销明细 | `features/kuaioa-expense-reimbursement.md` |
+| 研发体系归档合并、交付物归档列、阶段门归档校验、归档关联弹窗、建议书下推研发项目、BOM多级展开导入、RD_DELIVERABLE_TYPE | `features/kuaiplm-system-archive-merge.md` |
 | 年度工资统计、车间联动人员、月度工资宽表导入、annual-stats | `features/kuaioa-annual-payroll-stats-import.md` |
 | 请假考勤没扣、代录请假、apply_leave_to_attendance、半天假仍正常、自动通过撤销审核 | `features/leave-attendance-employee-match.md` |
 | 月度考勤选产线后人员空白、分产线刷新名单 | `features/kuaioa-attendance-line-roster.md` |
@@ -201,6 +204,8 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/kuaiai-pulse-offline.md` | KU-AI 异常感知下线 | kuaiai | 已交付 |
 | `features/kuaiai-trust-offline.md` | KU-AI 信任中心下线 | kuaiai | 已交付 |
 | `features/kuaiai-scene-tools-pattern.md` | KU-AI 业务只读 Tool 模式（spec 195–200） | kuaiai | 已交付 |
+| `features/kuaireport-distribution-widgets-extensions.md` | 快报表分发治理/制造组件/全链路追溯（spec 231） | kuaireport | 已交付 |
+| `features/kuaireport-dataset-data-scope.md` | 数据集用户级数据范围 + AI 报表问数（spec 221/231） | kuaireport | 已交付 |
 | `features/flow-data-generate-operator-modes.md` | 流程造数步骤操作用户模式 | kuaizhizao-ops | 已交付 |
 | `features/equipment-ops-data-generate.md` | 设备点检保养造数与点检单导入 | kuaizhizao-ops | 已交付 |
 | `features/equipment-spot-check-plan.md` | 点检计划整层拆除（迁移 887；造数改 spot_check_ids） | kuaizhizao-ops | 已拆除 |
@@ -304,6 +309,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/downstream-revoke-delete-original-path.md` | 下推下游原路反审/删除门禁 | mes-production | 已交付 |
 | `features/payment-require-voucher.md` | 付款申请要求付款单上传凭证 | finance | 已交付 |
 | `features/kuaioa-expense-reimbursement.md` | 轻办公费用报销单与独立审核流 | kuaioa | 已交付 |
+| `features/kuaiplm-system-archive-merge.md` | 研发体系归档合并态/阶段门校验/建议书下推/BOM多级导入 | kuaiplm | 已交付 |
 | `features/leave-attendance-employee-match.md` | 请假回写考勤优先档案员工匹配 | kuaioa | 已交付 |
 | `features/kuaioa-attendance-line-roster.md` | 月度考勤按产线拉人 | kuaioa | 已交付 |
 | `features/kuaioa-employee-movement-recipient.md` | 入离职登记人员接收人站内通知 | kuaioa | 已交付 |
