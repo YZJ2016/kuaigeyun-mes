@@ -114,21 +114,148 @@ async def cancel_approval(
         raise BusinessLogicError("审批取消失败，单据保持待审") from exc
 
 
-async def get_approval_status(tenant_id: int, entity_type: str, entity_id: int) -> dict[str, Any]:
+async def get_approval_status(
+    tenant_id: int,
+    entity_type: str,
+    entity_id: int,
+    *,
+    node_key: Optional[str] = None,
+    business_type: Optional[str] = None,
+) -> dict[str, Any]:
     from core.services.approval.approval_instance_service import ApprovalInstanceService
 
     return await ApprovalInstanceService.get_approval_status(
         tenant_id=tenant_id,
         entity_type=entity_type,
         entity_id=entity_id,
+        node_key=node_key,
+        business_type=business_type,
     )
 
 
-async def enrich_with_approval(row_dict: dict[str, Any], tenant_id: int, entity_type: str) -> dict[str, Any]:
+async def _user_display_map(user_ids: set[int]) -> dict[int, str]:
+    if not user_ids:
+        return {}
+    from infra.models.user import User
+
+    users = await User.filter(id__in=sorted(user_ids))
+    return {
+        int(u.id): (getattr(u, "name", None) or getattr(u, "username", None) or str(u.id))
+        for u in users
+    }
+
+
+def _join_approver_names(names: list[str]) -> Optional[str]:
+    seen: list[str] = []
+    for name in names:
+        if name and name not in seen:
+            seen.append(name)
+    return "、".join(seen) if seen else None
+
+
+async def enrich_with_approval(
+    row_dict: dict[str, Any],
+    tenant_id: int,
+    entity_type: str,
+    *,
+    node_key: Optional[str] = None,
+    business_type: Optional[str] = None,
+) -> dict[str, Any]:
     entity_id = row_dict.get("id")
     if not entity_id:
         return row_dict
-    status = await get_approval_status(tenant_id, entity_type, int(entity_id))
+    status = await get_approval_status(
+        tenant_id,
+        entity_type,
+        int(entity_id),
+        node_key=node_key,
+        business_type=business_type,
+    )
     row_dict["approval_status"] = status.get("status")
     row_dict["has_approval_instance"] = status.get("has_instance", False)
+    pending_approver_ids = {
+        int(t["approver_id"])
+        for t in status.get("tasks") or []
+        if t.get("status") == "pending" and t.get("approver_id")
+    }
+    if pending_approver_ids:
+        name_map = await _user_display_map(pending_approver_ids)
+        row_dict["pending_approver_names"] = _join_approver_names(
+            [name_map.get(uid, "") for uid in sorted(pending_approver_ids)]
+        )
+    else:
+        row_dict["pending_approver_names"] = None
     return row_dict
+
+
+async def enrich_rows_with_approval(
+    rows: list[dict[str, Any]],
+    tenant_id: int,
+    entity_type: str,
+) -> list[dict[str, Any]]:
+    """列表批量富化：一次扫描实例 + 一次查 pending 任务，替代逐行 get_approval_status。"""
+    from core.models.approval_instance import ApprovalInstance
+    from core.models.approval_task import ApprovalTask
+
+    entity_ids = {int(r["id"]) for r in rows if r.get("id")}
+    if not entity_ids:
+        return rows
+    instances = await ApprovalInstance.filter(
+        tenant_id=tenant_id,
+        deleted_at__isnull=True,
+        data__contains={"entity_type": entity_type},
+    ).order_by("-created_at").limit(500)
+    by_entity: dict[int, list[ApprovalInstance]] = {}
+    for inst in instances:
+        data = inst.data or {}
+        try:
+            eid = int(data.get("entity_id"))
+        except (TypeError, ValueError):
+            continue
+        if eid in entity_ids:
+            by_entity.setdefault(eid, []).append(inst)
+
+    active_map: dict[int, ApprovalInstance] = {}
+    pending_instance_ids: list[int] = []
+    for eid, insts in by_entity.items():
+        active = next((i for i in insts if i.status == "pending"), insts[0])
+        active_map[eid] = active
+        if active.status == "pending":
+            pending_instance_ids.append(int(active.id))
+
+    approver_names_by_instance: dict[int, str] = {}
+    if pending_instance_ids:
+        tasks = await ApprovalTask.filter(
+            tenant_id=tenant_id,
+            approval_instance_id__in=pending_instance_ids,
+            status="pending",
+        )
+        ids_by_instance: dict[int, list[int]] = {}
+        all_ids: set[int] = set()
+        for task in tasks:
+            if not task.approver_id:
+                continue
+            ids_by_instance.setdefault(int(task.approval_instance_id), []).append(
+                int(task.approver_id)
+            )
+            all_ids.add(int(task.approver_id))
+        name_map = await _user_display_map(all_ids)
+        for inst_id, ids in ids_by_instance.items():
+            approver_names_by_instance[inst_id] = _join_approver_names(
+                [name_map.get(uid, "") for uid in ids]
+            ) or ""
+
+    for row in rows:
+        rid = row.get("id")
+        if not rid:
+            continue
+        inst = active_map.get(int(rid))
+        row["approval_status"] = inst.status if inst else None
+        row["has_approval_instance"] = bool(inst)
+        if inst and inst.status == "pending":
+            row["pending_approver_names"] = (
+                approver_names_by_instance.get(int(inst.id)) or None
+            )
+        else:
+            row["pending_approver_names"] = None
+    return rows

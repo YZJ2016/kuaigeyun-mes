@@ -28,7 +28,9 @@ export type OaFormPuckProps = {
   OaSwitch: FieldProps;
   OaSelect: SelectFieldProps;
   OaUser: FieldProps;
+  OaUserIds: FieldProps;
   OaDepartment: FieldProps;
+  OaDepartmentIds: FieldProps;
   OaFile: FieldProps;
 };
 
@@ -122,7 +124,9 @@ export function createOaFormPuckConfig(t: TFunction): Config<OaFormPuckProps> {
           'OaSwitch',
           'OaSelect',
           'OaUser',
+          'OaUserIds',
           'OaDepartment',
+          'OaDepartmentIds',
           'OaFile',
         ],
       },
@@ -231,6 +235,17 @@ export function createOaFormPuckConfig(t: TFunction): Config<OaFormPuckProps> {
           </FieldPreview>
         ),
       },
+      OaUserIds: {
+        label: t('app.kuaioa.formSchema.comp.user_ids'),
+        fields: commonFields(t),
+        defaultProps: defaultFieldProps(),
+        resolveData: resolveInsertDefaults('user_ids', t('app.kuaioa.formSchema.comp.user_ids')),
+        render: ({ label, required }) => (
+          <FieldPreview label={label} required={required} untitled={untitled}>
+            <Select disabled mode="multiple" {...previewWidth} placeholder={t('app.kuaioa.formSchema.comp.user_ids')} />
+          </FieldPreview>
+        ),
+      },
       OaDepartment: {
         label: t('app.kuaioa.formSchema.comp.department'),
         fields: commonFields(t),
@@ -239,6 +254,17 @@ export function createOaFormPuckConfig(t: TFunction): Config<OaFormPuckProps> {
         render: ({ label, required }) => (
           <FieldPreview label={label} required={required} untitled={untitled}>
             <Select disabled {...previewWidth} placeholder={t('app.kuaioa.formSchema.comp.department')} />
+          </FieldPreview>
+        ),
+      },
+      OaDepartmentIds: {
+        label: t('app.kuaioa.formSchema.comp.department_ids'),
+        fields: commonFields(t),
+        defaultProps: defaultFieldProps(),
+        resolveData: resolveInsertDefaults('department_ids', t('app.kuaioa.formSchema.comp.department_ids')),
+        render: ({ label, required }) => (
+          <FieldPreview label={label} required={required} untitled={untitled}>
+            <Select disabled mode="multiple" {...previewWidth} placeholder={t('app.kuaioa.formSchema.comp.department_ids')} />
           </FieldPreview>
         ),
       },

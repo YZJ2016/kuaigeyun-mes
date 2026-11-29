@@ -62,6 +62,7 @@ const LicensesPage = lazy(() => import('./pages/compliance/licenses/index'));
 const AssetPurchasesPage = lazy(() => import('./pages/assets/purchases/index'));
 const AnnouncementsPage = lazy(() => import('./pages/admin/announcements/index'));
 const SealPage = lazy(() => import('./pages/admin/seal/index'));
+const ExpensePage = lazy(() => import('./pages/admin/expense/index'));
 
 const KuaioaPageNotFound: React.FC = () => {
   const { t } = useTranslation();
@@ -136,6 +137,7 @@ const KuaioaApp: React.FC = () => (
     />
     <Route path="admin/announcements" element={withPageSuspense(AnnouncementsPage)} />
     <Route path="admin/seal" element={withPageSuspense(SealPage)} />
+    <Route path="admin/expense" element={withPageSuspense(ExpensePage)} />
     <Route path="" element={<Navigate to="workbench" replace />} />
     <Route path="*" element={<KuaioaPageNotFound />} />
   </Routes>

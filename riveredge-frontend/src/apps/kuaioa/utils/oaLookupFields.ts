@@ -61,14 +61,15 @@ export function stripOaLookupPayload(values: Record<string, unknown>): Record<st
 export function flattenDepartmentOptions(
   items: DepartmentTreeItem[],
   prefix = '',
-): Array<{ label: string; value: string }> {
-  const options: Array<{ label: string; value: string }> = [];
+  optionValue: 'name' | 'id' = 'name',
+): Array<{ label: string; value: string | number }> {
+  const options: Array<{ label: string; value: string | number }> = [];
   for (const item of items) {
     if (item.is_active === false) continue;
     const label = prefix ? `${prefix} / ${item.name}` : item.name;
-    options.push({ label, value: item.name });
+    options.push({ label, value: optionValue === 'id' ? item.id : item.name });
     if (item.children?.length) {
-      options.push(...flattenDepartmentOptions(item.children, label));
+      options.push(...flattenDepartmentOptions(item.children, label, optionValue));
     }
   }
   return options;

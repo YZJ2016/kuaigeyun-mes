@@ -5931,6 +5931,84 @@ class ApprovalInstanceService:
                 )
                 logger.info(f"请假出差 {entity_id} 审批回调完成: {approval_instance.status}")
 
+            async def _handle_kuaioa_expense() -> None:
+                from apps.common.app_orm import require_app_orm
+
+                require_app_orm("kuaioa", "轻办公")
+                from apps.kuaioa.services.expense_service import (
+                    apply_expense_request_decision,
+                )
+
+                if not entity_id:
+                    return
+                approved = approval_instance.status == "approved"
+                await apply_expense_request_decision(
+                    tenant_id, int(entity_id), approved, approver_id
+                )
+                logger.info(f"费用报销单 {entity_id} 审批回调完成: {approval_instance.status}")
+
+            async def _handle_kuaioa_seal() -> None:
+                from apps.common.app_orm import require_app_orm
+
+                require_app_orm("kuaioa", "轻办公")
+                from apps.kuaioa.services.seal_service import apply_seal_request_decision
+
+                if not entity_id:
+                    return
+                approved = approval_instance.status == "approved"
+                await apply_seal_request_decision(
+                    tenant_id, int(entity_id), approved, approver_id
+                )
+                logger.info(f"用印申请 {entity_id} 审批回调完成: {approval_instance.status}")
+
+            async def _handle_kuaioa_special_price() -> None:
+                from apps.common.app_orm import require_app_orm
+
+                require_app_orm("kuaioa", "轻办公")
+                from apps.kuaioa.services.collaboration_service import (
+                    apply_special_price_decision,
+                )
+
+                if not entity_id:
+                    return
+                approved = approval_instance.status == "approved"
+                await apply_special_price_decision(
+                    tenant_id, int(entity_id), approved, approver_id
+                )
+                logger.info(f"特价申请 {entity_id} 审批回调完成: {approval_instance.status}")
+
+            async def _handle_kuaioa_concession() -> None:
+                from apps.common.app_orm import require_app_orm
+
+                require_app_orm("kuaioa", "轻办公")
+                from apps.kuaioa.services.collaboration_service import (
+                    apply_concession_decision,
+                )
+
+                if not entity_id:
+                    return
+                approved = approval_instance.status == "approved"
+                await apply_concession_decision(
+                    tenant_id, int(entity_id), approved, approver_id
+                )
+                logger.info(f"让步接收 {entity_id} 审批回调完成: {approval_instance.status}")
+
+            async def _handle_kuaioa_process_deviation() -> None:
+                from apps.common.app_orm import require_app_orm
+
+                require_app_orm("kuaioa", "轻办公")
+                from apps.kuaioa.services.collaboration_service import (
+                    apply_process_deviation_decision,
+                )
+
+                if not entity_id:
+                    return
+                approved = approval_instance.status == "approved"
+                await apply_process_deviation_decision(
+                    tenant_id, int(entity_id), approved, approver_id
+                )
+                logger.info(f"工艺偏差 {entity_id} 审批回调完成: {approval_instance.status}")
+
             async def _handle_kuaioa_asset_purchase() -> None:
                 from apps.common.app_orm import require_app_orm
 
@@ -6731,6 +6809,11 @@ class ApprovalInstanceService:
                 "quotation": _handle_quotation,
                 "kuaioa_form_request": _handle_kuaioa_form_request,
                 "kuaioa_leave": _handle_kuaioa_leave,
+                "kuaioa_expense": _handle_kuaioa_expense,
+                "kuaioa_seal": _handle_kuaioa_seal,
+                "kuaioa_special_price": _handle_kuaioa_special_price,
+                "kuaioa_concession": _handle_kuaioa_concession,
+                "kuaioa_process_deviation": _handle_kuaioa_process_deviation,
                 "kuaioa_asset_purchase": _handle_kuaioa_asset_purchase,
                 "kuaioa_dept_training_application": _handle_kuaioa_dept_training_application,
                 "kuaioa_training_plan": _handle_kuaioa_training_plan,

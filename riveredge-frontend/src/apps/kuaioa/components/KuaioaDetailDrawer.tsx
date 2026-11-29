@@ -40,6 +40,9 @@ type Props = {
   statusEnum?: Record<string, { text: string; status?: string }>;
   statusPresentation?: 'lifecycle' | 'marker';
   extra?: React.ReactNode;
+  /** 正文明细/申请内容板块，渲染进 lines 插槽 */
+  detailBody?: React.ReactNode;
+  linesTitle?: React.ReactNode;
 };
 
 const TYPE_MARKER_FIELDS = new Set(['category', 'plan_type', 'license_type', 'asset_category', 'leave_type', 'seal_type']);
@@ -131,6 +134,8 @@ const KuaioaDetailDrawer: React.FC<Props> = ({
   statusEnum,
   statusPresentation = 'marker',
   extra,
+  detailBody,
+  linesTitle,
 }) => {
   const { t } = useTranslation();
   const rankMap = variant === 'approval' ? GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK : MASTER_DATA_DETAIL_BASIC_FIELD_RANK;
@@ -188,6 +193,8 @@ const KuaioaDetailDrawer: React.FC<Props> = ({
           <Descriptions column={2} size="small" items={descriptionItems} />
         ) : null
       }
+      lines={detailBody}
+      linesTitle={linesTitle}
       timeline={lifecycleItems ? <Timeline items={lifecycleItems} /> : undefined}
       timelineTitle={t('app.kuaioa.asset.lifecycle')}
     />

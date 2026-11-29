@@ -10,7 +10,9 @@ export const OA_FORM_PUCK_COMPONENTS = [
   'OaSwitch',
   'OaSelect',
   'OaUser',
+  'OaUserIds',
   'OaDepartment',
+  'OaDepartmentIds',
   'OaFile',
 ] as const;
 
@@ -25,7 +27,9 @@ export const OA_FORM_COMPONENT_TO_TYPE: Record<OaFormPuckComponent, OaFormFieldT
   OaSwitch: 'switch',
   OaSelect: 'select',
   OaUser: 'user',
+  OaUserIds: 'user_ids',
   OaDepartment: 'department',
+  OaDepartmentIds: 'department_ids',
   OaFile: 'file',
 };
 
@@ -38,7 +42,9 @@ export const OA_FORM_TYPE_TO_COMPONENT: Record<OaFormFieldType, OaFormPuckCompon
   switch: 'OaSwitch',
   select: 'OaSelect',
   user: 'OaUser',
+  user_ids: 'OaUserIds',
   department: 'OaDepartment',
+  department_ids: 'OaDepartmentIds',
   file: 'OaFile',
 };
 

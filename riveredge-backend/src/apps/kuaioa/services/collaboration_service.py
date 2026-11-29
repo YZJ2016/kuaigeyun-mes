@@ -77,6 +77,15 @@ class _CollaborationServiceBase:
         )
 
     async def revoke_request(self, tenant_id: int, request_id: int, user_id: int) -> dict[str, Any]:
+        row = await self._model.get_or_none(
+            id=request_id, tenant_id=tenant_id, deleted_at__isnull=True
+        )
+        if not row:
+            from infra.exceptions.exceptions import NotFoundError
+
+            raise NotFoundError(self._config.not_found_message)
+        if row.status == "approved":
+            return await self._svc.unapprove_row(tenant_id, request_id, user_id)
         return await self._svc.revoke_row(tenant_id, request_id, user_id)
 
     async def apply_decision(

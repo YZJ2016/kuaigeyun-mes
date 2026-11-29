@@ -17,6 +17,7 @@ from apps.kuaioa.services.kuaioa_approval_doc_service import (
 from core.utils.timezone_utils import to_site_date
 from infra.exceptions.exceptions import BusinessLogicError
 from infra.models.user import User
+from tortoise.transactions import in_transaction
 
 _CONFIG = KuaioaApprovalDocConfig(
     model=KuaioaLeaveRequest,
@@ -41,6 +42,7 @@ _LEAVE_TYPE_LABELS = {
     "paternity": "陪产假",
     "annual": "年假",
     "business_trip": "出差",
+    "work_injury": "工伤",
 }
 
 
@@ -152,12 +154,22 @@ def _payload_from_create(data: LeaveRequestCreate) -> dict[str, Any]:
     return _normalize_leave_payload(payload, partial=False)
 
 
-def _payload_from_update(data: LeaveRequestUpdate) -> dict[str, Any]:
+def _payload_from_update(
+    data: LeaveRequestUpdate, existing: Optional[KuaioaLeaveRequest] = None
+) -> dict[str, Any]:
     payload = data.model_dump(exclude_unset=True)
     if "start_at" in payload:
         payload["start_at"] = parse_business_datetime(payload["start_at"])
     if "end_at" in payload:
         payload["end_at"] = parse_business_datetime(payload["end_at"])
+    if existing is not None and ("start_at" in payload) != ("end_at" in payload):
+        payload.setdefault("start_at", existing.start_at)
+        payload.setdefault("end_at", existing.end_at)
+    if ("start_at" in payload or "end_at" in payload) and "leave_hours" not in payload:
+        # 日期区间变更后旧的显式小时已失效，置空交给归一按新区间重算
+        payload["leave_hours"] = None
+    if ("start_at" in payload or "end_at" in payload) and "days" not in payload:
+        payload["days"] = None
     if "workshop_name" in payload and payload["workshop_name"] is not None:
         payload["workshop_name"] = str(payload["workshop_name"]).strip() or None
     if "production_line_name" in payload and payload["production_line_name"] is not None:
@@ -235,12 +247,36 @@ class LeaveRequestService:
         return await _SVC.create_row(tenant_id, payload, user)
 
     async def update_request(
-        self, tenant_id: int, request_id: int, data: LeaveRequestUpdate, user: User
+        self,
+        tenant_id: int,
+        request_id: int,
+        data: LeaveRequestUpdate,
+        user: User,
+        *,
+        approval_edit_context: Optional[dict[str, Any]] = None,
+        approval_edit_comment: Optional[str] = None,
     ) -> dict[str, Any]:
-        payload = _payload_from_update(data)
+        del approval_edit_comment
+        editable_statuses = frozenset({"draft", "rejected", "approved"})
+        unset = data.model_dump(exclude_unset=True)
+        existing = None
+        if ("start_at" in unset) != ("end_at" in unset):
+            # 仅改一端时间时从库内补齐另一侧，保证天数/小时归一不缺项
+            existing = await KuaioaLeaveRequest.get_or_none(
+                id=request_id, tenant_id=tenant_id, deleted_at__isnull=True
+            )
+        payload = _payload_from_update(data, existing=existing)
+        if approval_edit_context:
+            from core.config.audit_editable_fields import is_field_editable
+            from infra.exceptions.exceptions import ValidationError
+
+            node_editable = approval_edit_context.get("editable_fields")
+            for field in payload:
+                if not is_field_editable("kuaioa_leave", field, node_editable):
+                    raise ValidationError(f"字段「{field}」不允许在审核中修改")
+            editable_statuses = editable_statuses | {"pending"}
         if "employee_id" in payload or "workshop_name" in payload:
             payload = await _attach_employee_snapshot(tenant_id, payload)
-        unset = data.model_dump(exclude_unset=True)
         touch_summary = any(
             key in payload
             for key in ("leave_type", "employee_id", "employee_name", "start_at", "end_at")
@@ -266,21 +302,86 @@ class LeaveRequestService:
                         "end_at": payload.get("end_at", row.end_at),
                     }
                 )
-        return await _SVC.update_row(tenant_id, request_id, payload, user.id)
+        result = await _SVC.update_row(
+            tenant_id,
+            request_id,
+            payload,
+            user.id,
+            editable_statuses=editable_statuses,
+        )
+        replay_keys = {
+            "leave_type", "start_at", "end_at", "leave_hours", "days",
+            "deduct_enabled", "deduct_amount", "employee_id", "employee_name",
+            "applicant_name",
+        }
+        if result.get("status") == "approved" and replay_keys & set(payload):
+            # 已审批单据假勤字段变更后重放考勤回写（范围缩短的天要清掉旧标记）
+            leave = await KuaioaLeaveRequest.get_or_none(
+                id=request_id, tenant_id=tenant_id, deleted_at__isnull=True
+            )
+            if leave:
+                from apps.kuaioa.services.attendance_service import AttendanceService
+
+                svc = AttendanceService()
+                async with in_transaction():
+                    await svc.clear_leave_from_attendance(tenant_id, leave, user.id)
+                    await svc.apply_leave_to_attendance(tenant_id, leave, user.id)
+        return result
 
     async def delete_request(self, tenant_id: int, request_id: int, user: User) -> None:
         await _SVC.delete_row(tenant_id, request_id, user.id)
 
     async def submit_request(self, tenant_id: int, request_id: int, user_id: int) -> dict[str, Any]:
-        return await _SVC.submit_row(
+        result = await _SVC.submit_row(
             tenant_id,
             request_id,
             user_id,
             title_getter=lambda r: r.title,
             content_getter=lambda r: r.reason or r.title,
         )
+        if result.get("status") == "approved":
+            # 免审/提交即走完流程的单据：直接回写考勤
+            await self._writeback_attendance(tenant_id, request_id, user_id)
+        return result
+
+    async def _writeback_attendance(
+        self, tenant_id: int, request_id: int, user_id: int
+    ) -> None:
+        leave = await KuaioaLeaveRequest.get_or_none(
+            id=request_id, tenant_id=tenant_id, deleted_at__isnull=True
+        )
+        if not leave:
+            return
+        from apps.kuaioa.services.attendance_service import AttendanceService
+
+        async with in_transaction():
+            await AttendanceService().apply_leave_to_attendance(
+                tenant_id, leave, user_id
+            )
 
     async def revoke_request(self, tenant_id: int, request_id: int, user_id: int) -> dict[str, Any]:
+        row = await KuaioaLeaveRequest.get_or_none(
+            id=request_id, tenant_id=tenant_id, deleted_at__isnull=True
+        )
+        if not row:
+            from infra.exceptions.exceptions import NotFoundError
+
+            raise NotFoundError(_CONFIG.not_found_message)
+        if row.status == "approved":
+            async with in_transaction():
+                result = await _SVC.unapprove_row(tenant_id, request_id, user_id)
+                leave = await KuaioaLeaveRequest.get_or_none(
+                    id=request_id, tenant_id=tenant_id, deleted_at__isnull=True
+                )
+                if leave:
+                    from apps.kuaioa.services.attendance_service import (
+                        AttendanceService,
+                    )
+
+                    await AttendanceService().clear_leave_from_attendance(
+                        tenant_id, leave, user_id
+                    )
+            return result
         return await _SVC.revoke_row(tenant_id, request_id, user_id)
 
     async def withdraw_request(self, tenant_id: int, request_id: int, user_id: int) -> dict[str, Any]:
@@ -290,23 +391,26 @@ class LeaveRequestService:
 async def apply_leave_request_decision(
     tenant_id: int, request_id: int, approved: bool, user_id: int
 ) -> None:
-    await apply_approval_decision(
-        KuaioaLeaveRequest,
-        tenant_id,
-        request_id,
-        approved,
-        user_id,
-        audit_node_key=_CONFIG.audit_node_key,
-        entity_type=_CONFIG.entity_type,
-        doc_label=_CONFIG.title_prefix,
-    )
-    if not approved:
-        return
-    leave = await KuaioaLeaveRequest.get_or_none(
-        id=request_id, tenant_id=tenant_id, deleted_at__isnull=True
-    )
-    if not leave:
-        return
-    from apps.kuaioa.services.attendance_service import AttendanceService
+    async with in_transaction():
+        await apply_approval_decision(
+            KuaioaLeaveRequest,
+            tenant_id,
+            request_id,
+            approved,
+            user_id,
+            audit_node_key=_CONFIG.audit_node_key,
+            entity_type=_CONFIG.entity_type,
+            doc_label=_CONFIG.title_prefix,
+        )
+        if not approved:
+            return
+        leave = await KuaioaLeaveRequest.get_or_none(
+            id=request_id, tenant_id=tenant_id, deleted_at__isnull=True
+        )
+        if not leave:
+            return
+        from apps.kuaioa.services.attendance_service import AttendanceService
 
-    await AttendanceService().apply_leave_to_attendance(tenant_id, leave, user_id)
+        await AttendanceService().apply_leave_to_attendance(
+            tenant_id, leave, user_id
+        )

@@ -21,6 +21,7 @@ import {
   oaFormPuckDraftHasIncomplete,
   puckDataToFields,
 } from '../../../puck/mapFields';
+import { mergeMissingPresetFields } from '../../../constants/formRequestFieldPresets';
 import { getFormTemplate, updateFormTemplate } from '../../../services/forms';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { usePuckChrome } from '../../../../../components/puck-chrome/usePuckChrome';
@@ -33,8 +34,10 @@ const DesignerToolbar: React.FC<{
   onNameChange: (value: string) => void;
   onBack: () => void;
   onSave: () => void;
+  onApplyPresets?: () => void;
+  hasBusinessType?: boolean;
   saving: boolean;
-}> = ({ templateName, onNameChange, onBack, onSave, saving }) => {
+}> = ({ templateName, onNameChange, onBack, onSave, onApplyPresets, hasBusinessType, saving }) => {
   const { t } = useTranslation();
   const hasPast = useOaFormDesignerPuck((s) => s.history.hasPast);
   const hasFuture = useOaFormDesignerPuck((s) => s.history.hasFuture);
@@ -66,6 +69,13 @@ const DesignerToolbar: React.FC<{
         </Space>
       </div>
       <div className="oa-form-designer-toolbar__right">
+        {hasBusinessType && onApplyPresets ? (
+          <Tooltip title={t('app.kuaioa.formTemplate.applyPresetFieldsHint')}>
+            <Button onClick={onApplyPresets}>
+              {t('app.kuaioa.formTemplate.applyPresetFields')}
+            </Button>
+          </Tooltip>
+        ) : null}
         <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={onSave}>
           {t('common.save')}
         </Button>
@@ -87,6 +97,7 @@ const FormTemplateDesignerPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [data, setData] = useState<Data>(() => fieldsSchemaToPuckData([]));
   const [templateName, setTemplateName] = useState('');
+  const [businessType, setBusinessType] = useState<string | null>(null);
   const templateNameRef = useRef('');
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -114,6 +125,7 @@ const FormTemplateDesignerPage: React.FC = () => {
         const row = await getFormTemplate(templateId);
         setTemplateName(row.template_name || '');
         templateNameRef.current = row.template_name || '';
+        setBusinessType(row.business_type ?? null);
         setData(fieldsSchemaToPuckData(row.fields_schema));
       } catch (error: unknown) {
         const err = error as { message?: string };
@@ -165,6 +177,12 @@ const FormTemplateDesignerPage: React.FC = () => {
     }
   }, [messageApi, perms.canUpdate, t, templateId, templateName]);
 
+  const handleApplyPresets = useCallback(() => {
+    const merged = mergeMissingPresetFields(puckDataToFields(dataRef.current), businessType);
+    setData(fieldsSchemaToPuckData(merged));
+    messageApi.success(t('app.kuaioa.formTemplate.applyPresetFieldsSuccess'));
+  }, [businessType, messageApi, t]);
+
   const overrides = useMemo(
     () => ({
       ...chromeOverrides,
@@ -177,11 +195,21 @@ const FormTemplateDesignerPage: React.FC = () => {
           }}
           onBack={() => navigate('/apps/kuaioa/approval/form-templates')}
           onSave={() => void handleSave()}
+          onApplyPresets={handleApplyPresets}
+          hasBusinessType={Boolean(businessType)}
           saving={saving}
         />
       ),
     }),
-    [chromeOverrides, handleSave, navigate, saving, templateName],
+    [
+      businessType,
+      chromeOverrides,
+      handleApplyPresets,
+      handleSave,
+      navigate,
+      saving,
+      templateName,
+    ],
   );
 
   if (!Number.isFinite(templateId) || templateId <= 0) {

@@ -9,6 +9,7 @@ from .collaboration import router as collaboration_router
 from .attendance_analysis import router as attendance_analysis_router
 from .daily_attendance import router as daily_attendance_router
 from .employees import router as employees_router
+from .expense import router as expense_router
 from .forms import router as forms_router
 from .leave import router as leave_router
 from .licenses import router as licenses_router
@@ -36,6 +37,7 @@ router.include_router(minimum_wage_router)
 router.include_router(leave_router)
 router.include_router(announcements_router)
 router.include_router(seal_router)
+router.include_router(expense_router)
 router.include_router(collaboration_router)
 router.include_router(training_router)
 router.include_router(licenses_router)

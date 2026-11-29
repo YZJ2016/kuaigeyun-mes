@@ -210,18 +210,20 @@ export const OaDepartmentSelect: React.FC<{
   /** 宿主资源码，如 kuaioa:leave；供部门树引用鉴权 */
   hostResource?: string;
   /** 额外选项（如员工档案部门名），与部门树合并去重 */
-  extraOptions?: Array<{ label: string; value: string }>;
+  extraOptions?: Array<{ label: string; value: string | number }>;
   mode?: 'multiple';
-}> = ({ name, label, rules, colProps, disabled, hostResource, extraOptions, mode }) => {
+  /** 'name' 存部门名（默认）；'id' 存部门主键（会签多选等） */
+  optionValue?: 'name' | 'id';
+}> = ({ name, label, rules, colProps, disabled, hostResource, extraOptions, mode, optionValue = 'name' }) => {
   const { t } = useTranslation();
   const { message } = App.useApp();
-  const [treeOptions, setTreeOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [treeOptions, setTreeOptions] = useState<Array<{ label: string; value: string | number }>>([]);
 
   useEffect(() => {
     let cancelled = false;
     const host = (hostResource || '').trim() || undefined;
     const apply = (items: Parameters<typeof flattenDepartmentOptions>[0]) => {
-      if (!cancelled) setTreeOptions(flattenDepartmentOptions(items ?? []));
+      if (!cancelled) setTreeOptions(flattenDepartmentOptions(items ?? [], '', optionValue));
     };
     const load = async () => {
       try {
@@ -249,15 +251,15 @@ export const OaDepartmentSelect: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [hostResource, message, t]);
+  }, [hostResource, message, optionValue, t]);
 
   const options = useMemo(() => {
-    const map = new Map<string, { label: string; value: string }>();
+    const map = new Map<string | number, { label: string; value: string | number }>();
     for (const opt of treeOptions) map.set(opt.value, opt);
     for (const opt of extraOptions || []) {
       const value = String(opt.value || '').trim();
-      if (!value || map.has(value)) continue;
-      map.set(value, { label: opt.label || value, value });
+      if (!value || map.has(opt.value)) continue;
+      map.set(opt.value, { label: opt.label || value, value: opt.value });
     }
     return Array.from(map.values());
   }, [extraOptions, treeOptions]);

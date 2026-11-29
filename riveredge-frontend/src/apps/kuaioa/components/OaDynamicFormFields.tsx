@@ -283,6 +283,7 @@ const OaDynamicFormFields: React.FC<Props> = ({
               disabled={disabled}
               hostResource={hostResource}
               mode={field.type === 'department_ids' ? 'multiple' : undefined}
+              optionValue={field.type === 'department_ids' ? 'id' : 'name'}
             />
           );
         }

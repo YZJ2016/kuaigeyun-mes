@@ -8,6 +8,7 @@ ORM_MODEL_MODULES: list[str] = [
     "apps.kuaioa.models.license",
     "apps.kuaioa.models.asset",
     "apps.kuaioa.models.leave",
+    "apps.kuaioa.models.expense",
     "apps.kuaioa.models.announcement",
     "apps.kuaioa.models.seal",
     "apps.kuaioa.models.collaboration",

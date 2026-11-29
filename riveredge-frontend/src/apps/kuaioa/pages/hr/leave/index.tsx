@@ -186,6 +186,13 @@ const LeavePage: React.FC = () => {
         hideInTable: true,
       },
       { name: 'applicant_name', labelKey: 'app.kuaioa.common.applicant', width: 100, hideInForm: true },
+      {
+        name: 'pending_approver_names',
+        labelKey: 'app.kuaioa.leave.pendingApprovers',
+        width: 120,
+        hideInForm: true,
+        hideInSearch: true,
+      },
       { name: 'department_name', labelKey: 'app.kuaioa.common.department', hideInTable: true },
       { name: 'destination', labelKey: 'app.kuaioa.leave.destination', hideInTable: true },
       {
@@ -193,14 +200,12 @@ const LeavePage: React.FC = () => {
         labelKey: 'app.kuaioa.leave.reason',
         hideInTable: true,
         type: 'textarea' as const,
-        formColSpan: 12 as const,
       },
       {
         name: 'leave_slip_file_uuid',
         labelKey: 'app.kuaioa.leave.leaveSlipAttachment',
         hideInTable: true,
         type: 'file' as const,
-        formColSpan: 12 as const,
       },
       { name: 'status', labelKey: 'common.status', width: 100 },
       { name: 'notes', labelKey: 'common.remark', hideInTable: true, type: 'textarea' as const },

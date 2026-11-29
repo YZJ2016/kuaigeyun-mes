@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Descriptions, Divider } from 'antd';
+import { Descriptions } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { MODAL_CONFIG } from '../../../../../components/layout-templates';
+import { getFileDownloadUrlWithToken } from '../../../../../services/file';
+import { getDepartmentTree } from '../../../../../services/department';
+import { resolveUserIdLabels } from '../../../../../utils/userDisplay';
+import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import KuaioaCrudListPage from '../../../components/KuaioaCrudListPage';
 import FormRequestModalBody from '../../../components/FormRequestModalBody';
 import {
@@ -10,6 +14,10 @@ import {
   dynamicFormValuesFromRecord,
 } from '../../../components/OaDynamicFormFields';
 import { GENERAL_SIGNOFF_BUSINESS_TYPES } from '../../../constants/generalSignoffBusinessTypes';
+import { resolveFormRequestAuditNodeKey } from '../../../constants/formRequestAuditNode';
+import { validateFormRequestBusinessBeforeSubmit } from '../../../utils/formRequestSubmitValidation';
+import { flattenDepartmentOptions } from '../../../utils/oaLookupFields';
+import type { OaFormFieldSchema } from '../../../utils/oaFormSchema';
 import {
   createFormRequest,
   deleteFormRequest,
@@ -21,6 +29,115 @@ import {
 } from '../../../services/forms';
 import { normalizeFieldsSchema } from '../../../utils/oaFormSchema';
 import { buildOaApprovalStatusEnum } from '../../../utils/oaFormEnums';
+
+function idList(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (item && typeof item === 'object' ? Number((item as { id?: unknown }).id) : Number(item)))
+    .filter((n) => Number.isFinite(n) && n > 0);
+}
+
+const FormRequestDetailBody: React.FC<{
+  record: Record<string, unknown>;
+  template?: FormTemplate;
+}> = ({ record, template }) => {
+  const { t } = useTranslation();
+  const currentUser = useCurrentUser();
+  const schema = useMemo(
+    () => normalizeFieldsSchema(template?.fields_schema),
+    [template],
+  );
+  const formData =
+    record.form_data && typeof record.form_data === 'object'
+      ? (record.form_data as Record<string, unknown>)
+      : {};
+  const [userNameMap, setUserNameMap] = useState<Map<number, string>>(new Map());
+  const [deptNameMap, setDeptNameMap] = useState<Map<number, string>>(new Map());
+
+  useEffect(() => {
+    let cancelled = false;
+    const userIds = new Set<number>();
+    const deptIds = new Set<number>();
+    for (const field of schema) {
+      if (field.type === 'user_ids') {
+        for (const id of idList(formData[field.name])) userIds.add(id);
+      }
+      if (field.type === 'department_ids') {
+        for (const id of idList(formData[field.name])) deptIds.add(id);
+      }
+    }
+    void (async () => {
+      if (userIds.size) {
+        const map = await resolveUserIdLabels(Array.from(userIds), currentUser ?? undefined);
+        if (!cancelled) setUserNameMap(map);
+      }
+      if (deptIds.size) {
+        try {
+          const res = await getDepartmentTree({ host_resource: 'kuaioa:form-request' });
+          const flat = flattenDepartmentOptions(res.items ?? [], '', 'id');
+          if (!cancelled) {
+            setDeptNameMap(new Map(flat.map((o) => [Number(o.value), o.label])));
+          }
+        } catch {
+          const res = await getDepartmentTree().catch(() => null);
+          if (!cancelled && res) {
+            const flat = flattenDepartmentOptions(res.items ?? [], '', 'id');
+            setDeptNameMap(new Map(flat.map((o) => [Number(o.value), o.label])));
+          }
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [schema, record.id]);
+
+  if (!schema.length) return null;
+
+  const renderValue = (field: OaFormFieldSchema, value: unknown): React.ReactNode => {
+    if (field.type === 'user_ids') {
+      const ids = idList(value);
+      if (!ids.length) return '-';
+      return ids.map((id) => userNameMap.get(id) || String(id)).join('、');
+    }
+    if (field.type === 'department_ids') {
+      const ids = idList(value);
+      if (!ids.length) return '-';
+      return ids.map((id) => deptNameMap.get(id) || String(id)).join('、');
+    }
+    if (field.type === 'file') {
+      const uuid = typeof value === 'string' ? value.trim() : '';
+      if (!uuid) return '-';
+      return (
+        <a
+          href="#"
+          onClick={(event) => {
+            event.preventDefault();
+            void getFileDownloadUrlWithToken(uuid).then((url) => {
+              window.open(url, '_blank', 'noopener,noreferrer');
+            });
+          }}
+        >
+          {t('app.kuaioa.common.viewAttachment')}
+        </a>
+      );
+    }
+    return renderDynamicFieldReadonly(field, value);
+  };
+
+  return (
+    <Descriptions
+      column={2}
+      size="small"
+      items={schema.map((field) => ({
+        key: field.name,
+        label: field.label,
+        children: renderValue(field, formData[field.name]),
+      }))}
+    />
+  );
+};
 
 const FormRequestsPage: React.FC = () => {
   const { t } = useTranslation();
@@ -56,8 +173,19 @@ const FormRequestsPage: React.FC = () => {
       auditWorkflow={{
         entityType: 'kuaioa_form_request',
         resourcePrefix: 'kuaioa:form-request',
-        auditNodeKey: 'kuaioa_form_request',
+        auditNodeKey: (record) =>
+          resolveFormRequestAuditNodeKey(record.business_type as string | null),
         entityNameKey: 'app.kuaioa.formRequest.entityName',
+        beforeAction: (action, record) => {
+          if (action !== 'submit' && action !== 'submit_review') return null;
+          const template = templateById.get(Number(record.template_id));
+          return validateFormRequestBusinessBeforeSubmit(
+            t,
+            record.business_type as string | null,
+            (record.form_data ?? null) as Record<string, unknown> | null,
+            template ? normalizeFieldsSchema(template.fields_schema) : null,
+          );
+        },
       }}
       fields={[
         { name: 'request_code', labelKey: 'app.kuaioa.formRequest.code', width: 150 },
@@ -105,29 +233,13 @@ const FormRequestsPage: React.FC = () => {
       renderModalBody={(form, editing) => (
         <FormRequestModalBody form={form} editing={editing} templates={templates} />
       )}
-      renderDetailExtra={(record) => {
-        const template = templateById.get(Number(record.template_id));
-        const schema = normalizeFieldsSchema(template?.fields_schema);
-        if (!schema.length) return null;
-        const formData =
-          record.form_data && typeof record.form_data === 'object'
-            ? (record.form_data as Record<string, unknown>)
-            : {};
-        return (
-          <>
-            <Divider orientation="horizontal">{t('app.kuaioa.formRequest.formData')}</Divider>
-            <Descriptions
-              column={2}
-              size="small"
-              items={schema.map((field) => ({
-                key: field.name,
-                label: field.label,
-                children: renderDynamicFieldReadonly(field, formData[field.name]),
-              }))}
-            />
-          </>
-        );
-      }}
+      renderDetailBody={(record) => (
+        <FormRequestDetailBody
+          record={record}
+          template={templateById.get(Number(record.template_id))}
+        />
+      )}
+      detailBodyTitleKey="app.kuaioa.formRequest.formData"
     />
   );
 };

@@ -58,6 +58,15 @@ class SealRequestService:
         )
 
     async def revoke_request(self, tenant_id: int, request_id: int, user_id: int) -> dict[str, Any]:
+        row = await KuaioaSealRequest.get_or_none(
+            id=request_id, tenant_id=tenant_id, deleted_at__isnull=True
+        )
+        if not row:
+            from infra.exceptions.exceptions import NotFoundError
+
+            raise NotFoundError(_CONFIG.not_found_message)
+        if row.status == "approved":
+            return await _SVC.unapprove_row(tenant_id, request_id, user_id)
         return await _SVC.revoke_row(tenant_id, request_id, user_id)
 
 

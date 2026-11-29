@@ -27,6 +27,8 @@ import {
   type FormTemplate,
 } from '../../../services/forms';
 import { normalizeFieldsSchema } from '../../../utils/oaFormSchema';
+import { resolveFormRequestAuditNodeKey } from '../../../constants/formRequestAuditNode';
+import { validateFormRequestBusinessBeforeSubmit } from '../../../utils/formRequestSubmitValidation';
 import { buildOaApprovalStatusEnum } from '../../../utils/oaFormEnums';
 import { isFormRequestIssueScopedBusinessType } from '../../../utils/formRequestIssueScopedTypes';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
@@ -136,8 +138,20 @@ const MountedFormRequestsPage: React.FC = () => {
         auditWorkflow={{
           entityType: 'kuaioa_form_request',
           resourcePrefix: 'kuaioa:form-request',
-          auditNodeKey: 'kuaioa_form_request',
+          auditNodeKey: (record) =>
+            resolveFormRequestAuditNodeKey(
+              (record.business_type as string | null) ?? template.business_type,
+            ),
           entityNameKey: 'app.kuaioa.formRequest.entityName',
+          beforeAction: (action, record) => {
+            if (action !== 'submit' && action !== 'submit_review') return null;
+            return validateFormRequestBusinessBeforeSubmit(
+              t,
+              (record.business_type as string | null) ?? template.business_type,
+              (record.form_data ?? null) as Record<string, unknown> | null,
+              schema.length ? schema : normalizeFieldsSchema(template.fields_schema),
+            );
+          },
         }}
         listExtraColumns={listExtraColumns}
         fields={[

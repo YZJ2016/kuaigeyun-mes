@@ -674,9 +674,12 @@ class AttendanceService:
             raise NotFoundError("考勤日格不存在")
         payload = data.model_dump(exclude_unset=True)
         if day.leave_request_id and (
-            "regular_hours" in payload or "mark" in payload
+            "regular_hours" in payload
+            or "ot_hours" in payload
+            or "mark" in payload
+            or "leave_deduct_amount" in payload
         ):
-            raise BusinessLogicError("关联请假的日格正班工时与标记不可修改")
+            raise BusinessLogicError("关联请假的日格工时、标记与扣款不可修改")
         year, month = _parse_year_month(sheet.year_month)
         first, last, _ = _month_bounds(year, month)
         legal_dates = await _load_legal_holiday_dates(tenant_id, first, last)
@@ -1430,11 +1433,12 @@ class AttendanceService:
             if emp:
                 return emp
         if leave.employee_name:
+            # 同名档案可能多条：取最小 id 保证确定性
             emp = await KuaioaEmployeeProfile.filter(
                 tenant_id=tenant_id,
                 full_name=leave.employee_name.strip(),
                 deleted_at__isnull=True,
-            ).first()
+            ).order_by("id").first()
             if emp:
                 return emp
         if leave.applicant_id:
@@ -1450,7 +1454,7 @@ class AttendanceService:
                 tenant_id=tenant_id,
                 full_name=leave.applicant_name.strip(),
                 deleted_at__isnull=True,
-            ).first()
+            ).order_by("id").first()
             if emp:
                 return emp
         return None
@@ -1493,23 +1497,37 @@ class AttendanceService:
             if deduct_amount < 0:
                 deduct_amount = None
 
+        all_days = await KuaioaAttendanceDay.filter(
+            tenant_id=tenant_id,
+            employee_id=int(emp.id),
+            work_date__gte=start,
+            work_date__lte=end,
+            deleted_at__isnull=True,
+        )
+        days_by_date: dict[date, list[KuaioaAttendanceDay]] = {}
+        for d in all_days:
+            days_by_date.setdefault(d.work_date, []).append(d)
+        sheet_ids = {int(d.sheet_id) for d in all_days}
+        sheets = (
+            await KuaioaAttendanceSheet.filter(
+                id__in=list(sheet_ids),
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+            )
+            if sheet_ids
+            else []
+        )
+        sheets_by_id = {int(s.id): s for s in sheets}
+
         updated = 0
         deduct_applied = False
         cur = start
         while cur <= end:
-            days = await KuaioaAttendanceDay.filter(
-                tenant_id=tenant_id,
-                employee_id=int(emp.id),
-                work_date=cur,
-                deleted_at__isnull=True,
-            )
-            for day in days:
+            for day in days_by_date.get(cur, []):
                 if day.leave_request_id and int(day.leave_request_id) != int(leave.id):
                     # 已被另一张请假单挂链，避免覆盖后反审写乱对方考勤
                     continue
-                sheet = await KuaioaAttendanceSheet.get_or_none(
-                    id=day.sheet_id, tenant_id=tenant_id, deleted_at__isnull=True
-                )
+                sheet = sheets_by_id.get(int(day.sheet_id))
                 if not sheet or sheet.status == "submitted":
                     continue
                 standard = Decimal(str(sheet.standard_hours or _DEFAULT_HOURS))
@@ -1548,12 +1566,21 @@ class AttendanceService:
             leave_request_id=int(leave.id),
             deleted_at__isnull=True,
         )
+        sheet_ids = {int(d.sheet_id) for d in days}
+        sheets = (
+            await KuaioaAttendanceSheet.filter(
+                id__in=list(sheet_ids),
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+            )
+            if sheet_ids
+            else []
+        )
+        sheets_by_id = {int(s.id): s for s in sheets}
         legal_cache: dict[int, Set[date]] = {}
         updated = 0
         for day in days:
-            sheet = await KuaioaAttendanceSheet.get_or_none(
-                id=day.sheet_id, tenant_id=tenant_id, deleted_at__isnull=True
-            )
+            sheet = sheets_by_id.get(int(day.sheet_id))
             if not sheet or sheet.status == "submitted":
                 continue
             if int(sheet.id) not in legal_cache:

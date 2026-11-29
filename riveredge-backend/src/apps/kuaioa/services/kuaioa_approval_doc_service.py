@@ -11,6 +11,7 @@ from tortoise.models import Model
 from apps.kuaioa.services.approval_helper import (
     assert_kuaioa_manual_approval_action,
     cancel_approval,
+    enrich_rows_with_approval,
     enrich_with_approval,
     is_audit_required,
     start_approval,
@@ -59,12 +60,8 @@ class KuaioaApprovalDocService:
         if keyword:
             q = q.filter(build_keyword_q(keyword, *self.config.keyword_fields))
         rows = await q.order_by("-created_at", "-id")
-        result: list[dict[str, Any]] = []
-        for row in rows:
-            item = model_to_dict(row)
-            await enrich_with_approval(item, tenant_id, self.config.entity_type)
-            result.append(item)
-        return result
+        items = [model_to_dict(row) for row in rows]
+        return await enrich_rows_with_approval(items, tenant_id, self.config.entity_type)
 
     async def get_row(self, tenant_id: int, row_id: int) -> dict[str, Any]:
         row = await self.config.model.get_or_none(
@@ -73,7 +70,12 @@ class KuaioaApprovalDocService:
         if not row:
             raise NotFoundError(self.config.not_found_message)
         item = model_to_dict(row)
-        return await enrich_with_approval(item, tenant_id, self.config.entity_type)
+        return await enrich_with_approval(
+            item,
+            tenant_id,
+            self.config.entity_type,
+            node_key=self.config.audit_node_key,
+        )
 
     async def create_row(
         self,
@@ -225,6 +227,41 @@ class KuaioaApprovalDocService:
         await touch_updated(row, user_id)
         await row.save()
         return model_to_dict(row)
+
+    async def unapprove_row(self, tenant_id: int, row_id: int, user_id: int) -> dict[str, Any]:
+        """已通过（含 auto_pass）反审：流程可重开则落回待审，否则取消后落草稿。"""
+        row = await self.config.model.get_or_none(
+            id=row_id, tenant_id=tenant_id, deleted_at__isnull=True
+        )
+        if not row:
+            raise NotFoundError(self.config.not_found_message)
+        if row.status != "approved":
+            raise BusinessLogicError("仅已通过状态可反审")
+        from core.services.approval.audit_transition import (
+            resolve_revoke_to_draft_landing_phase,
+        )
+        from core.services.approval.uni_audit_service import UniAuditService
+
+        audit_required = await is_audit_required(tenant_id, self.config.audit_node_key)
+
+        async def flow_unapprove(reopened: bool = False) -> dict[str, Any]:
+            landing = resolve_revoke_to_draft_landing_phase(
+                manual_audit_enabled=audit_required,
+                flow_reopened=reopened,
+            )
+            row.status = "pending" if landing == "pending" else "draft"
+            await touch_updated(row, user_id)
+            await row.save()
+            return model_to_dict(row)
+
+        result = await UniAuditService.revoke_with_flow_fallback(
+            tenant_id=tenant_id,
+            entity_type=self.config.entity_type,
+            entity_id=int(row.id),
+            operator_id=user_id,
+            flow_revoke=flow_unapprove,
+        )
+        return result if isinstance(result, dict) else model_to_dict(row)
 
 
 async def apply_approval_decision(

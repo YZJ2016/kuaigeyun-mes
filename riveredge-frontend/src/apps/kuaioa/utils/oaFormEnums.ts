@@ -133,7 +133,20 @@ export function buildLeaveTypeOptions(t: TFunction) {
     { label: t('app.kuaioa.leave.type.maternity'), value: 'maternity' },
     { label: t('app.kuaioa.leave.type.paternity'), value: 'paternity' },
     { label: t('app.kuaioa.leave.type.annual'), value: 'annual' },
+    { label: t('app.kuaioa.leave.type.work_injury'), value: 'work_injury' },
     { label: t('app.kuaioa.leave.type.business_trip'), value: 'business_trip' },
+  ];
+}
+
+export function buildExpenseTypeOptions(t: TFunction) {
+  return [
+    { label: t('app.kuaioa.expense.type.travel'), value: 'travel' },
+    { label: t('app.kuaioa.expense.type.meal'), value: 'meal' },
+    { label: t('app.kuaioa.expense.type.office'), value: 'office' },
+    { label: t('app.kuaioa.expense.type.transport'), value: 'transport' },
+    { label: t('app.kuaioa.expense.type.entertainment'), value: 'entertainment' },
+    { label: t('app.kuaioa.expense.type.training'), value: 'training' },
+    { label: t('app.kuaioa.expense.type.other'), value: 'other' },
   ];
 }
 
