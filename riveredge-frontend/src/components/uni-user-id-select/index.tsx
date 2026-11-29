@@ -84,6 +84,15 @@ export const UniUserIdSelect: React.FC<UniUserIdSelectProps> = ({
 
   const form = Form.useFormInstance();
   const watchedId = Form.useWatch(name, form);
+  const watchedIds = useMemo(() => {
+    if (Array.isArray(watchedId)) {
+      return watchedId
+        .map((item) => Number(item))
+        .filter((n) => Number.isFinite(n) && n > 0);
+    }
+    const single = watchedId != null ? Number(watchedId) : NaN;
+    return Number.isFinite(single) && single > 0 ? [single] : [];
+  }, [watchedId]);
 
   const needsLabelResolve = (id: number): boolean => {
     const lbl = labelByIdRef.current.get(id);
@@ -163,15 +172,15 @@ export const UniUserIdSelect: React.FC<UniUserIdSelectProps> = ({
 
   const applySearchOptions = useCallback(
     (next: Array<{ label: string; value: number }>) => {
-      const wid = watchedId != null ? Number(watchedId) : NaN;
       const opts = [...next];
-      if (Number.isFinite(wid) && !opts.some((o) => o.value === wid)) {
+      for (const wid of watchedIds) {
+        if (opts.some((o) => o.value === wid)) continue;
         const lbl = labelByIdRef.current.get(wid);
         if (lbl) opts.unshift({ label: lbl, value: wid });
       }
       setOptions(opts);
     },
-    [watchedId],
+    [watchedIds],
   );
 
   const fetchUsers = async (searchText: string = '') => {
@@ -182,8 +191,7 @@ export const UniUserIdSelect: React.FC<UniUserIdSelectProps> = ({
     setLoading(true);
     try {
       if (searchUsers) {
-        const wid = watchedId != null ? Number(watchedId) : NaN;
-        const selectedIds = Number.isFinite(wid) ? [wid] : [];
+        const selectedIds = watchedIds;
         const opts = await searchUsers(searchText.trim() || undefined, selectedIds);
         ingestDisplayItems(
           opts.map((o) => ({
@@ -280,16 +288,15 @@ export const UniUserIdSelect: React.FC<UniUserIdSelectProps> = ({
   }, [presetUsers, mergePresets]);
 
   useEffect(() => {
-    const wid = watchedId != null ? Number(watchedId) : NaN;
-    if (!Number.isFinite(wid)) return;
-    void resolveUserIdsToLabels([wid]);
-  }, [watchedId, resolveUserIdsToLabels]);
+    if (!watchedIds.length) return;
+    void resolveUserIdsToLabels(watchedIds);
+  }, [watchedIds, resolveUserIdsToLabels]);
 
   const effectiveReadonly = isReadonlyMode || disabled || !canInteract;
 
-  const handleChange = (val: number | undefined) => {
-    if (val == null) {
-      onUserPicked?.(undefined);
+  const handleChange = (val: number | number[] | undefined) => {
+    if (val == null || Array.isArray(val)) {
+      if (val == null) onUserPicked?.(undefined);
       return;
     }
     const cached = displayCacheRef.current.get(val);

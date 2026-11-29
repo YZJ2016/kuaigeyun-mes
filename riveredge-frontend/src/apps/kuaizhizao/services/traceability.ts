@@ -23,7 +23,7 @@ function parseDownloadFilename(contentDisposition: string, fallback: string): st
 }
 
 export interface TraceAnchor {
-  identifierType: 'serial' | 'batch' | 'work_order';
+  identifierType: 'serial' | 'batch' | 'work_order' | (string & {});
   code: string;
   materialId?: number;
   materialCode?: string;

@@ -427,7 +427,7 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
                 { value: 'both', label: t('app.kuaizhizao.quality.traceability.both') },
               ]}
             />
-            {tracePerms.canPrint && (
+            {(tracePerms.canPrint || tracePerms.canExport) && (
               <Button
                 icon={<FilePdfOutlined />}
                 loading={exporting}

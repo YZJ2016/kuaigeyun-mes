@@ -90,14 +90,14 @@ export default function ForeignTradeDashboardPage() {
         icon: <CustomerServiceOutlined style={{ fontSize: 24, color: '#fff' }} />,
         gradient: 'linear-gradient(135deg, #fa8c16 0%, #ffc069 100%)',
         boxShadow: '0 4px 12px rgba(250, 140, 22, 0.15)',
-        onClick: () => navigate('/apps/ind-foreign-trade/follow-ups'),
+        onClick: () => navigate('/apps/ind-foreign-trade/follow-ups?pendingOnly=true'),
         sideMetrics: [{ label: t('app.kuaizhizao.salesDashboard.kpi.overdue'), value: overdue }],
       },
       {
         key: 'inactive',
         title: t('app.kuaizhizao.salesDashboard.kpi.inactiveDays', { days: inactiveAlertDays }),
         value: inactiveCustomers,
-        subtitle: t('app.ind-foreign-trade.dashboard.inactiveHint'),
+        subtitle: t('app.ind-foreign-trade.dashboard.inactiveHint', { days: inactiveAlertDays }),
         icon: <WarningOutlined style={{ fontSize: 24, color: '#fff' }} />,
         gradient: 'linear-gradient(135deg, #ff4d4f 0%, #ff7875 100%)',
         boxShadow: '0 4px 12px rgba(255, 77, 79, 0.15)',
@@ -134,7 +134,7 @@ export default function ForeignTradeDashboardPage() {
     () => [
       {
         key: 'customers',
-        title: t('app.ind-foreign-trade.menu.exportCustomers'),
+        title: t('app.ind-foreign-trade.menu.salesCustomers'),
         icon: <GlobalOutlined style={{ fontSize: 22, color: '#1890ff' }} />,
         path: '/apps/ind-foreign-trade/export-customers',
       },
@@ -167,7 +167,7 @@ export default function ForeignTradeDashboardPage() {
               : '—'}
           </Text>
         ),
-        onClick: () => navigate('/apps/ind-foreign-trade/follow-ups'),
+        onClick: () => navigate('/apps/ind-foreign-trade/follow-ups?pendingOnly=true'),
       })),
     [navigate, pendingItems, t],
   );
@@ -180,8 +180,15 @@ export default function ForeignTradeDashboardPage() {
           id: code,
           title: code === '_unset' ? t('app.kuaizhizao.salesDashboard.crm.levelUnset') : (levelLabels[code] || code),
           meta: <Text style={{ fontWeight: 600 }}>{count}</Text>,
+          onClick:
+            code === '_unset'
+              ? undefined
+              : () =>
+                  navigate(
+                    `/apps/ind-foreign-trade/export-customers?customerLevelCode=${encodeURIComponent(code)}`,
+                  ),
         })),
-    [levelCounts, levelLabels, t],
+    [levelCounts, levelLabels, navigate, t],
   );
 
   const teamFeed = useMemo(

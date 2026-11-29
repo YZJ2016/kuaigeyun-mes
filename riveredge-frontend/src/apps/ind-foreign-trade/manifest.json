@@ -19,7 +19,7 @@
         "sort_order": 10
       },
       {
-        "title": "app.ind-foreign-trade.menu.exportCustomers",
+        "title": "app.ind-foreign-trade.menu.salesCustomers",
         "path": "/apps/ind-foreign-trade/export-customers",
         "permission": "ind-foreign-trade:export-customer:read",
         "sort_order": 20
@@ -56,7 +56,8 @@
     "ind-foreign-trade:follow-up:read",
     "ind-foreign-trade:follow-up:create",
     "ind-foreign-trade:follow-up:update",
-    "ind-foreign-trade:follow-up:delete"
+    "ind-foreign-trade:follow-up:delete",
+    "ind-foreign-trade:follow-up:export"
   ],
   "dependencies": {
     "riveredge-backend": ">=1.0.0",

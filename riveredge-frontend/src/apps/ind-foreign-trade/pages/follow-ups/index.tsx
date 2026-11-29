@@ -11,6 +11,7 @@ import { MarkerTag } from '../../../../constants/statusBadges';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { useResourcePermissions } from '../../../../hooks/useResourcePermissions';
 import { formatDateTime } from '../../../../utils/format';
+import { downloadFile } from '../../../../utils';
 import { formDateRangeFormItemProps } from '../../../../utils/formDate';
 import {
   extractProTableSort,
@@ -45,6 +46,7 @@ export default function ExportFollowUpsPage() {
   const formRef = useRef<ProFormInstance>(undefined);
   const [searchParams] = useSearchParams();
   const urlKeyRef = useRef('');
+  const lastParamsRef = useRef<Record<string, unknown>>({});
   const perms = useResourcePermissions('ind-foreign-trade:follow-up');
   const teamPerms = useResourcePermissions('ind-foreign-trade:sales-team');
   const [activityOptions, setActivityOptions] = useState<{ label: string; value: string }[]>(
@@ -57,6 +59,7 @@ export default function ExportFollowUpsPage() {
   const [preset, setPreset] = useState<CustomerFollowUpPreset | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailRecord, setDetailRecord] = useState<CustomerFollowUp | null>(null);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
 
   useEffect(() => {
     getDictionaryOptions(DICT_CODE)
@@ -101,7 +104,7 @@ export default function ExportFollowUpsPage() {
       regionText: row.region_text ?? undefined,
       projectDescription: row.project_description ?? undefined,
       intentMaterialName: row.intent_material_name ?? undefined,
-      marketScope: row.market_scope ?? 'export',
+      marketScope: row.market_scope ?? undefined,
     }));
   }, []);
 
@@ -120,6 +123,31 @@ export default function ExportFollowUpsPage() {
 
   const columns: ProColumns<CustomerFollowUp>[] = useMemo(
     () => [
+      {
+        title: t('app.kuaizhizao.customerPool.followStatus'),
+        dataIndex: 'pending_only',
+        hideInTable: true,
+        valueType: 'select',
+        fieldProps: {
+          allowClear: true,
+          options: [
+            { value: 'true', label: t('app.kuaizhizao.customerPool.followStatusPending') },
+          ],
+        },
+      },
+      {
+        title: t('app.ind-foreign-trade.field.marketScope'),
+        dataIndex: 'market_scope',
+        hideInTable: true,
+        valueType: 'select',
+        fieldProps: {
+          allowClear: true,
+          options: [
+            { value: 'export', label: t('app.ind-foreign-trade.market.export') },
+            { value: 'domestic', label: t('app.ind-foreign-trade.market.domestic') },
+          ],
+        },
+      },
       {
         title: t('field.customer.salesman'),
         dataIndex: 'salesmanId',
@@ -246,16 +274,86 @@ export default function ExportFollowUpsPage() {
     setModalOpen(true);
   }, []);
 
+  const handleExport = useCallback(
+    async (
+      type: 'selected' | 'currentPage' | 'all',
+      selectedKeys?: React.Key[],
+      currentPageData?: CustomerFollowUp[],
+    ) => {
+      let exportData: CustomerFollowUp[] = [];
+      if (type === 'selected' && selectedKeys?.length) {
+        const selectedSet = new Set(selectedKeys.map((key) => String(key)));
+        exportData = (currentPageData || []).filter((item) => selectedSet.has(String(item.id)));
+      } else if (type === 'currentPage') {
+        exportData = currentPageData || [];
+      } else {
+        const rows: CustomerFollowUp[] = [];
+        const pageSize = 200;
+        let skip = 0;
+        let total = 0;
+        do {
+          const res = await foreignTradeApi.listFollowUps({
+            skip,
+            limit: pageSize,
+            ...lastParamsRef.current,
+          });
+          rows.push(...(res.items || []));
+          total = res.total || 0;
+          skip += pageSize;
+        } while (skip < total);
+        exportData = rows;
+      }
+      if (exportData.length === 0) {
+        message.warning(t('app.master-data.noExportData'));
+        return;
+      }
+      const headers = [
+        t('app.kuaizhizao.customerFollowUp.colCustomer'),
+        t('app.kuaizhizao.customerFollowUp.colActivityType'),
+        t('app.kuaizhizao.customerFollowUp.colContent'),
+        t('app.kuaizhizao.customerFollowUp.colOccurredAt'),
+        t('app.kuaizhizao.customerFollowUp.colFollowUpCount'),
+        t('app.kuaizhizao.customerFollowUp.colFollowUpPerson'),
+      ];
+      const csvRows = [headers.join(',')];
+      for (const row of exportData) {
+        const cells = [
+          row.customer_name ?? '',
+          activityLabel(row.activity_type_code),
+          row.content ?? '',
+          row.occurred_at ? formatDateTime(row.occurred_at, 'YYYY-MM-DD HH:mm:ss') : '',
+          String(row.follow_up_count ?? 0),
+          row.created_by_name ?? '',
+        ];
+        csvRows.push(cells.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','));
+      }
+      const blob = new Blob(['\ufeff' + csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+
+      downloadFile(
+        blob,
+        t('app.ind-foreign-trade.followUpExportFileName', {
+          date: formatDateTime(new Date(), 'YYYY-MM-DD'),
+        }),
+      );
+      message.success(t('common.exportSuccess', { count: exportData.length }));
+    },
+    [activityLabel, message, t],
+  );
+
   return (
     <ListPageTemplate>
       <UniTable<CustomerFollowUp>
         actionRef={actionRef}
         rowKey="id"
         headerTitle={t('app.ind-foreign-trade.menu.followUps')}
-        columnPersistenceId="apps.ind-foreign-trade.pages.follow-ups-v3"
+        columnPersistenceId="apps.ind-foreign-trade.pages.follow-ups-v4"
         formRef={formRef}
         permissionResource="ind-foreign-trade:follow-up"
         columns={columns}
+        enableRowSelection
+        selectedRowKeys={selectedRowKeys}
+        onRowSelectionChange={setSelectedRowKeys}
+        onExport={perms.canExport ? handleExport : undefined}
         createButtonText={t('app.kuaizhizao.customerFollowUp.new')}
         showCreateButton
         onCreate={openCreate}
@@ -277,18 +375,21 @@ export default function ExportFollowUpsPage() {
           );
           const customerIdRaw = pickSearchString(searchFormValues, 'customer_id');
           let salesmanId = Number(pickSearchString(searchFormValues, 'salesmanId'));
-          const urlKey = searchParams.get('salesmanId') || '';
+          let pendingOnly = pickSearchString(searchFormValues, 'pending_only') === 'true';
+          const urlKey = `${searchParams.get('salesmanId') || ''}|${searchParams.get('pendingOnly') || ''}`;
           if (urlKeyRef.current !== urlKey) {
             urlKeyRef.current = urlKey;
-            const urlSalesman = Number(urlKey);
+            const urlSalesman = Number(searchParams.get('salesmanId'));
             if (teamPerms.canRead && Number.isFinite(urlSalesman) && urlSalesman > 0) {
               salesmanId = urlSalesman;
               formRef.current?.setFieldsValue?.({ salesmanId: urlSalesman });
             }
+            if (searchParams.get('pendingOnly') === 'true') {
+              pendingOnly = true;
+              formRef.current?.setFieldsValue?.({ pending_only: 'true' });
+            }
           }
-          const res = await foreignTradeApi.listFollowUps({
-            skip: ((params.current || 1) - 1) * (params.pageSize || 20),
-            limit: params.pageSize || 20,
+          lastParamsRef.current = {
             keyword: pickListSearchKeyword(searchFormValues),
             salesmanId: Number.isFinite(salesmanId) && salesmanId > 0 ? salesmanId : undefined,
             customerId:
@@ -296,9 +397,16 @@ export default function ExportFollowUpsPage() {
                 ? Number(customerIdRaw)
                 : undefined,
             activityTypeCode: pickSearchString(searchFormValues, 'activity_type_code'),
+            market_scope: pickSearchString(searchFormValues, 'market_scope') || undefined,
+            pendingOnly: pendingOnly || undefined,
             occurredFrom,
             occurredTo,
             orderBy,
+          };
+          const res = await foreignTradeApi.listFollowUps({
+            skip: ((params.current || 1) - 1) * (params.pageSize || 20),
+            limit: params.pageSize || 20,
+            ...lastParamsRef.current,
           });
           return { data: res.items || [], success: true, total: res.total || 0 };
         }}

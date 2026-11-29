@@ -77,6 +77,13 @@ export function resolveSankeyDocumentType(nodeId: string, profileNodes: TraceNod
 const STAGE_RANK: Record<string, number> = {
   serial: 0,
   batch: 0,
+  // 单据关联链（document-relations trace）：订单/需求类单据排在执行单据之前
+  sales_forecast: 0,
+  sales_order: 0,
+  demand: 1,
+  demand_computation: 1,
+  purchase_requisition: 1,
+  purchase_order: 1,
   purchase_receipt: 1,
   customer_material_registration: 1,
   incoming_inspection: 2,
@@ -94,6 +101,17 @@ const STAGE_RANK: Record<string, number> = {
   oqc_inspection: 9,
   sales_delivery: 9,
   sales_return: 10,
+  // 仓储/结算类关联单据：避免落到默认 rank 50 后被 dropBackwardSankeyLinks 误丢真实边
+  other_inbound: 1,
+  inventory_transfer: 4,
+  material_return: 4,
+  material_borrow: 4,
+  material_borrow_withdraw: 4,
+  other_outbound: 4,
+  purchase_return: 10,
+  delivery_notice: 9,
+  sales_invoice: 10,
+  receivable: 10,
 };
 
 const SANKEY_MIN_VALUE_RATIO = 0.12;

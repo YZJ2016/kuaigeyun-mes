@@ -1,8 +1,8 @@
 {
   "antd": "^6.4.4",
-  "scanned_files": 2963,
-  "pattern_types": 4,
-  "total_hits": 12,
+  "scanned_files": 2965,
+  "pattern_types": 3,
+  "total_hits": 11,
   "by_severity": {
     "med": {
       "hits": 8,
@@ -11,10 +11,6 @@
     "high": {
       "hits": 3,
       "patterns": 2
-    },
-    "low": {
-      "hits": 1,
-      "patterns": 1
     }
   },
   "rows": [
@@ -67,20 +63,6 @@
       ]
     },
     {
-      "api": "Drawer width= (prefer size)",
-      "component": "Drawer",
-      "severity": "low",
-      "hits": 1,
-      "files": 1,
-      "samples": [
-        {
-          "file": "src/apps/kuaioa/pages/hr/attendance/day-register.tsx",
-          "line": 487,
-          "snippet": "<Drawer"
-        }
-      ]
-    },
-    {
       "api": "size=\"middle\" → \"medium\"",
       "component": "size enum",
       "severity": "high",
@@ -97,15 +79,7 @@
   ],
   "top_files": [
     {
-      "file": "src/components/quantity-with-unit/DocumentLineDualQuantity.tsx",
-      "approx_hits": 2
-    },
-    {
       "file": "src/apps/kuaizhizao/components/PaymentMethodWithMixFormItems.tsx",
-      "approx_hits": 2
-    },
-    {
-      "file": "src/apps/kuaioa/pages/hr/attendance/fill.tsx",
       "approx_hits": 2
     },
     {
@@ -113,15 +87,19 @@
       "approx_hits": 2
     },
     {
-      "file": "src/pages/system/roles-permissions/components/RoleMemberSearchHint.tsx",
-      "approx_hits": 1
+      "file": "src/components/quantity-with-unit/DocumentLineDualQuantity.tsx",
+      "approx_hits": 2
+    },
+    {
+      "file": "src/apps/kuaioa/pages/hr/attendance/fill.tsx",
+      "approx_hits": 2
     },
     {
       "file": "src/apps/kuaizhizao/pages/plan-management/scheduling/index.tsx",
       "approx_hits": 1
     },
     {
-      "file": "src/apps/kuaioa/pages/hr/attendance/day-register.tsx",
+      "file": "src/pages/system/roles-permissions/components/RoleMemberSearchHint.tsx",
       "approx_hits": 1
     },
     {

@@ -122,7 +122,7 @@ export default function InquiryImportPage() {
             {t('app.ind-foreign-trade.import.button')}
           </Button>
           <Button onClick={() => navigate('/apps/ind-foreign-trade/export-customers')}>
-            {t('app.ind-foreign-trade.menu.exportCustomers')}
+            {t('app.ind-foreign-trade.menu.salesCustomers')}
           </Button>
         </div>
       </div>

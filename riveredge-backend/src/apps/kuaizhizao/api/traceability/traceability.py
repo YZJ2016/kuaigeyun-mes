@@ -82,6 +82,8 @@ async def get_trace_graph_by_work_order(
         "kuaizhizao:quality-management-traceability:print",
         "kuaizhizao:material-lifecycle-trace:print",
         "kuaizhizao:material-lifecycle-trace:read",
+        # spec 231：kuaireport 物料全链路追溯页复用同一导出端点
+        "kuaireport:report:export",
     ))],
 )
 async def export_trace_report(

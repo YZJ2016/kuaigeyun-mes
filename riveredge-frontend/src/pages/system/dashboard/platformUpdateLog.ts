@@ -44,6 +44,42 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'dataset-data-scope-hardening-r01',
+    date: '2026-11-28',
+    type: 'security',
+    titleKey:
+      'pages.dashboard.updateLog.entries.dataset-data-scope-hardening-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.dataset-data-scope-hardening-r01.description',
+  },
+  {
+    id: 'kuaiai-report-query-tools-r01',
+    date: '2026-11-28',
+    type: 'feature',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaiai-report-query-tools-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaiai-report-query-tools-r01.description',
+  },
+  {
+    id: 'kuaioa-approval-completion-and-unapprove-r01',
+    date: '2026-11-28',
+    type: 'fix',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaioa-approval-completion-and-unapprove-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaioa-approval-completion-and-unapprove-r01.description',
+  },
+  {
+    id: 'kuaioa-expense-leave-form-review-hardening-r01',
+    date: '2026-11-28',
+    type: 'fix',
+    titleKey:
+      'pages.dashboard.updateLog.entries.kuaioa-expense-leave-form-review-hardening-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.kuaioa-expense-leave-form-review-hardening-r01.description',
+  },
+  {
     id: 'kuaiplm-system-archive-merge-r01',
     date: '2026-11-28',
     type: 'major',

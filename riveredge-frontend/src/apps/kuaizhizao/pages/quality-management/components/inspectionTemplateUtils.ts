@@ -260,6 +260,21 @@ const TRACEABILITY_NODE_TYPE_I18N: Record<string, string> = {
   sales_return: 'app.kuaizhizao.quality.traceability.nodeType.salesReturn',
   material_binding: 'app.kuaizhizao.quality.traceability.nodeType.materialBinding',
   production_picking: 'app.kuaizhizao.quality.traceability.nodeType.productionPicking',
+  sales_forecast: 'app.kuaizhizao.quality.traceability.nodeType.salesForecast',
+  sales_order: 'app.kuaizhizao.quality.traceability.nodeType.salesOrder',
+  demand: 'app.kuaizhizao.quality.traceability.nodeType.demand',
+  demand_computation: 'app.kuaizhizao.quality.traceability.nodeType.demandComputation',
+  purchase_requisition: 'app.kuaizhizao.quality.traceability.nodeType.purchaseRequisition',
+  purchase_order: 'app.kuaizhizao.quality.traceability.nodeType.purchaseOrder',
+  other_inbound: 'app.kuaizhizao.quality.traceability.nodeType.otherInbound',
+  other_outbound: 'app.kuaizhizao.quality.traceability.nodeType.otherOutbound',
+  inventory_transfer: 'app.kuaizhizao.quality.traceability.nodeType.inventoryTransfer',
+  material_return: 'app.kuaizhizao.quality.traceability.nodeType.materialReturn',
+  material_borrow: 'app.kuaizhizao.quality.traceability.nodeType.materialBorrow',
+  purchase_return: 'app.kuaizhizao.quality.traceability.nodeType.purchaseReturn',
+  delivery_notice: 'app.kuaizhizao.quality.traceability.nodeType.deliveryNotice',
+  sales_invoice: 'app.kuaizhizao.quality.traceability.nodeType.salesInvoice',
+  receivable: 'app.kuaizhizao.quality.traceability.nodeType.receivable',
 };
 
 export function formatTraceEventRemark(remark: string | undefined | null, t: TFunction): string {

@@ -2632,6 +2632,22 @@ export default {
   'components.syncFromSource.stepIncrementalEmpty': '水位内无变更',
   'components.syncFromSource.stepSourceEmptyContinue':
     '源端未返回分组行（拉取 0 条），本步完成；后续物料同步会按物料行补齐本地分组',
+  'pages.dashboard.updateLog.entries.dataset-data-scope-hardening-r01.title':
+    '数据集查询范围加固',
+  'pages.dashboard.updateLog.entries.dataset-data-scope-hardening-r01.description':
+    '修复数据集代码查询、页面指标卡、报表向导预览与看板预览未按当前用户数据范围收敛的问题；声明数据域的数据集在配置不完整或非 SQL 类型时改为拒绝执行，自定义范围解析的资源一律按空集合失败关闭，防止越权读取全租户数据。',
+  'pages.dashboard.updateLog.entries.kuaiai-report-query-tools-r01.title':
+    'AI 助手新增报表问数与数据集范围收紧',
+  'pages.dashboard.updateLog.entries.kuaiai-report-query-tools-r01.description':
+    'AI 助手可按报表 id 或编码列出可见报表并执行查询，返回前 20 行与合计；行级数据按当前用户数据范围收敛，与报表中心口径一致；声明了数据域的数据集按归属人范围过滤，未授权角色的行不再透出。',
+  'pages.dashboard.updateLog.entries.kuaioa-approval-completion-and-unapprove-r01.title':
+    '用印特价等申请审批写回与反审补齐',
+  'pages.dashboard.updateLog.entries.kuaioa-approval-completion-and-unapprove-r01.description':
+    '修复用印、特价、让步接收、工艺偏差申请走完整审批流后单据仍停在待审批的问题；已通过的单据支持反审落回待审或草稿，自定义申请同步按业务类型节点反审并刷新提醒；请假已挂链的考勤日格禁止手工改工时与标记，已审批单据仅假勤字段变化时重放考勤。',
+  'pages.dashboard.updateLog.entries.kuaioa-expense-leave-form-review-hardening-r01.title':
+    '报销请假申请审批链路加固',
+  'pages.dashboard.updateLog.entries.kuaioa-expense-leave-form-review-hardening-r01.description':
+    '修复费用报销单走完整审批流后单据仍停在待审批的问题；审批中改单不再报错并按节点可编辑字段校验；审批写回、反审清考勤与考勤回写均纳入同一事务，失败自动回滚不再残留锁死的考勤日格；表单设计器补齐会签人员与部门字段类型，加载模板不再静默丢弃；按业务类型取对应审核节点，提交前按约定字段校验并提示。',
   'pages.dashboard.updateLog.entries.kuaiplm-system-archive-merge-r01.title':
     '研发项目体系归档并入交付物',
   'pages.dashboard.updateLog.entries.kuaiplm-system-archive-merge-r01.description':
@@ -9777,6 +9793,7 @@ export default {
   'app.kuaiplm.projectProposal.messages.noExportData': '暂无可导出的项目建议',
   'app.kuaiplm.projectProposal.messages.issueSuccess': '已下发研发',
   'app.kuaiplm.projectProposal.messages.pushRdSuccess': '已下推研发项目并建立关联',
+  'app.kuaiplm.projectProposal.messages.pushRdConfirm': '确认将该建议书下推为研发项目？',
   'app.kuaiplm.projectProposal.messages.supplierSuccess': '供应商信息已保存',
   'app.kuaiplm.projectProposal.messages.deleteOnlyDraft': '仅草稿或已驳回可删除，请重新勾选',
   'app.kuaiplm.projectProposal.capabilitiesColumn': '建议书进度',
@@ -41287,7 +41304,7 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-bom-collab-kingdee-import-r01.title':
     'BOM 协同支持 ERP 多级 BOM 整表导入',
   'pages.dashboard.updateLog.entries.funide-oa-bom-collab-kingdee-import-r01.description':
-    '新建 BOM 协同时可上传金蝶「BOM多级展开」Excel，自动映射层次、子项料号、规格、用量、位号与小米料号，并按位号与线路板子树拆入电子/结构分区。',
+    '新建 BOM 协同时可上传金蝶「BOM多级展开」Excel，自动映射层次、子项料号、规格、用量、位号与客户料号，并按位号与线路板子树拆入电子/结构分区。',
   'pages.dashboard.updateLog.entries.funide-oa-rd-deliverable-type-label-r01.title':
     '体系预置交付物类型列显示中文名称',
   'pages.dashboard.updateLog.entries.funide-oa-rd-deliverable-type-label-r01.description':

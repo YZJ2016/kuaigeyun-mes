@@ -40,6 +40,7 @@ export default function ExportCustomersPage() {
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
   const [editUuid, setEditUuid] = useState<string | null>(null);
   const [followOpen, setFollowOpen] = useState(false);
+  const [createScope, setCreateScope] = useState<'export' | 'domestic'>('export');
   const [followPreset, setFollowPreset] = useState<CustomerFollowUpPreset | null>(null);
   const [salesmanOptions, setSalesmanOptions] = useState<{ label: string; value: number }[]>([]);
   const perms = useResourcePermissions('ind-foreign-trade:export-customer');
@@ -101,6 +102,29 @@ export default function ExportCustomersPage() {
         width: 100,
         hideInSearch: true,
         render: (_, row) => row.salesman_name || '—',
+      },
+      {
+        title: t('app.ind-foreign-trade.field.marketScope'),
+        dataIndex: 'market_scope',
+        hideInTable: true,
+        valueType: 'select',
+        fieldProps: {
+          allowClear: true,
+          options: [
+            { value: 'export', label: t('app.ind-foreign-trade.market.export') },
+            { value: 'domestic', label: t('app.ind-foreign-trade.market.domestic') },
+          ],
+        },
+      },
+      {
+        title: t('app.ind-foreign-trade.field.marketScope'),
+        dataIndex: 'market_scope',
+        hideInSearch: true,
+        width: 80,
+        render: (_, row) =>
+          row.market_scope === 'domestic'
+            ? t('app.ind-foreign-trade.market.domestic')
+            : t('app.ind-foreign-trade.market.export'),
       },
       {
         title: t('field.customer.salesman'),
@@ -355,6 +379,7 @@ export default function ExportCustomersPage() {
       const headers = [
         t('field.customer.code'),
         t('field.customer.name'),
+        t('app.ind-foreign-trade.field.marketScope'),
         t('app.ind-foreign-trade.field.country'),
         t('field.customer.contactPerson'),
         t('field.customer.phone'),
@@ -374,9 +399,14 @@ export default function ExportCustomersPage() {
           row.follow_status === 'followed'
             ? t('app.kuaizhizao.customerPool.followStatusFollowed')
             : t('app.kuaizhizao.customerPool.followStatusPending');
+        const marketScope =
+          row.market_scope === 'domestic'
+            ? t('app.ind-foreign-trade.market.domestic')
+            : t('app.ind-foreign-trade.market.export');
         const cells = [
           row.code ?? '',
           row.name ?? '',
+          marketScope,
           row.country_code ?? '',
           row.contact_person ?? '',
           row.phone ?? '',
@@ -407,8 +437,8 @@ export default function ExportCustomersPage() {
       <UniTable<CustomerPoolItem>
         actionRef={actionRef}
         rowKey="id"
-        headerTitle={t('app.ind-foreign-trade.menu.exportCustomers')}
-        columnPersistenceId="apps.ind-foreign-trade.pages.export-customers-v4"
+        headerTitle={t('app.ind-foreign-trade.menu.salesCustomers')}
+        columnPersistenceId="apps.ind-foreign-trade.pages.export-customers-v5"
         formRef={formRef}
         permissionResource="ind-foreign-trade:export-customer"
         columns={columns}
@@ -418,22 +448,35 @@ export default function ExportCustomersPage() {
         showAdvancedSearch
         createButtonText={t('app.ind-foreign-trade.createExportCustomer')}
         showCreateButton
-        onCreate={openCreate}
+        onCreate={() => {
+          setCreateScope('export');
+          openCreate();
+        }}
         onExport={perms.canExport ? handleExport : undefined}
-        toolBarActionsBeforeCreate={
-          perms.canImport
+        toolBarActionsBeforeCreate={[
+          <Button
+            key="domestic"
+            onClick={() => {
+              setCreateScope('domestic');
+              openCreate();
+            }}
+          >
+            {t('app.ind-foreign-trade.createDomesticCustomer')}
+          </Button>,
+          ...(perms.canImport
             ? [
                 <Button key="import" type="primary" onClick={() => navigate('/apps/ind-foreign-trade/inquiry-import')}>
                   {t('app.ind-foreign-trade.import.button')}
                 </Button>,
               ]
-            : []
-        }
+            : []),
+        ]}
         request={async (params, sort, _filter, search) => {
           const core = resolveCustomerPoolListParams(search, sort);
           let salesmanId = core.salesmanId as number | undefined;
           let inactive = core.inactive as boolean | undefined;
-          const urlKey = `${searchParams.get('salesmanId') || ''}|${searchParams.get('inactive') || ''}`;
+          let customerLevelCode = core.customerLevelCode as string | undefined;
+          const urlKey = `${searchParams.get('salesmanId') || ''}|${searchParams.get('inactive') || ''}|${searchParams.get('customerLevelCode') || ''}`;
           if (urlKeyRef.current !== urlKey) {
             urlKeyRef.current = urlKey;
             const urlSalesman = Number(searchParams.get('salesmanId'));
@@ -445,6 +488,11 @@ export default function ExportCustomersPage() {
               inactive = true;
               formRef.current?.setFieldsValue?.({ inactive: 'true' });
             }
+            const urlLevel = searchParams.get('customerLevelCode');
+            if (urlLevel) {
+              customerLevelCode = urlLevel;
+              formRef.current?.setFieldsValue?.({ customerLevelCode: urlLevel });
+            }
           }
           const listParams = {
             skip: ((params.current || 1) - 1) * (params.pageSize || 20),
@@ -453,9 +501,13 @@ export default function ExportCustomersPage() {
             salesmanId,
             followStatus: core.followStatus,
             inactive,
-            customerLevelCode: core.customerLevelCode,
+            customerLevelCode,
             intentMaterialName: core.intentMaterialName,
             countryCode: typeof search?.countryCode === 'string' ? search.countryCode.trim() : undefined,
+            market_scope:
+              typeof search?.market_scope === 'string' && search.market_scope
+                ? search.market_scope
+                : undefined,
             lastFollowUpFrom: core.last_follow_up_from,
             lastFollowUpTo: core.last_follow_up_to,
             createdStartDate: core.created_start_date,
@@ -470,6 +522,7 @@ export default function ExportCustomersPage() {
             customerLevelCode: listParams.customerLevelCode,
             intentMaterialName: listParams.intentMaterialName,
             countryCode: listParams.countryCode,
+            market_scope: listParams.market_scope,
             lastFollowUpFrom: listParams.lastFollowUpFrom,
             lastFollowUpTo: listParams.lastFollowUpTo,
             createdStartDate: listParams.createdStartDate,
@@ -487,7 +540,7 @@ export default function ExportCustomersPage() {
         open={customerModalOpen}
         editUuid={editUuid}
         hostResource="ind-foreign-trade:export-customer"
-        createDefaults={{ marketScope: 'export' }}
+        createDefaults={{ marketScope: createScope }}
         persistApi={persistApi}
         onClose={() => {
           setCustomerModalOpen(false);

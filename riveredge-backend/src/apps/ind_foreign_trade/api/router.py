@@ -73,7 +73,28 @@ INQUIRY_FILE_HEADERS = (
 )
 
 TEAM_READ_PERMISSION = "ind-foreign-trade:sales-team:read"
+VALID_MARKET_SCOPES = ("all", "export", "domestic")
 _EXCEL_SERIAL = re.compile(r"^\d+(\.\d+)?$")
+
+
+def _market_scope(value: Optional[str]) -> str:
+    scope = str(value or "all").strip().lower()
+    if scope not in VALID_MARKET_SCOPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="market_scope 只允许 all、export、domestic",
+        )
+    return scope
+
+
+def _service_market_scope(value: Optional[str]) -> str:
+    scope = _market_scope(value)
+    return "crm" if scope == "all" else scope
+
+
+def _row_market_scope(row: Customer) -> str:
+    scope = str(getattr(row, "market_scope", None) or "").strip().lower()
+    return scope or "domestic"
 
 
 class InquiryImportRow(BaseModel):
@@ -160,6 +181,7 @@ async def list_export_customers(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=200),
     keyword: Optional[str] = Query(None),
+    market_scope: Optional[str] = Query(None, alias="market_scope"),
     salesman_id: Optional[int] = Query(None, alias="salesmanId", ge=1),
     follow_status: Optional[str] = Query(None, alias="followStatus"),
     inactive: Optional[bool] = Query(None, description="仅未联系（按客户池规则未联系提醒天数）"),
@@ -185,7 +207,7 @@ async def list_export_customers(
         limit=limit,
         keyword=keyword,
         follow_status=follow_status,
-        market_scope="export",
+        market_scope=_service_market_scope(market_scope),
         country_code=country_code,
         inactive=inactive,
         customer_level_code=customer_level_code,
@@ -201,9 +223,11 @@ async def list_export_customers(
 async def _assert_export_customer_visible(tenant_id: int, row: Customer, current_user: User) -> None:
     if await _sees_export_team(current_user, tenant_id):
         return
-    owner_ids = await CustomerFollowUpService._owner_customer_ids(tenant_id, current_user.id, "export")
+    owner_ids = await CustomerFollowUpService._owner_customer_ids(
+        tenant_id, current_user.id, _row_market_scope(row)
+    )
     if int(row.id) not in owner_ids:
-        raise NotFoundError("外贸客户不存在")
+        raise NotFoundError("客户不存在")
 
 
 async def _require_export_customer(tenant_id: int, customer_uuid: str, current_user: User) -> Customer:
@@ -213,9 +237,9 @@ async def _require_export_customer(tenant_id: int, customer_uuid: str, current_u
         deleted_at__isnull=True,
     ).first()
     if not row:
-        raise NotFoundError("外贸客户不存在")
-    if str(getattr(row, "market_scope", None) or "").strip().lower() != "export":
-        raise ValidationError("该客户不是外贸客户")
+        raise NotFoundError("客户不存在")
+    if _row_market_scope(row) not in ("export", "domestic"):
+        raise ValidationError("该客户不在客户管理范围内")
     await _assert_export_customer_visible(tenant_id, row, current_user)
     return row
 
@@ -227,9 +251,9 @@ async def _require_export_customer_id(tenant_id: int, customer_id: int, current_
         deleted_at__isnull=True,
     ).first()
     if not row:
-        raise NotFoundError("外贸客户不存在")
-    if str(getattr(row, "market_scope", None) or "").strip().lower() != "export":
-        raise ValidationError("该客户不是外贸客户")
+        raise NotFoundError("客户不存在")
+    if _row_market_scope(row) not in ("export", "domestic"):
+        raise ValidationError("该客户不在客户管理范围内")
     await _assert_export_customer_visible(tenant_id, row, current_user)
     return row
 
@@ -243,6 +267,7 @@ async def export_crm_stats(
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
     limit: int = Query(8, ge=1, le=20),
+    market_scope: Optional[str] = Query(None, alias="market_scope"),
     _auth: object = Depends(require_permission_codes("ind-foreign-trade:entry:read")),
 ):
     sees_team = await _sees_export_team(current_user, tenant_id)
@@ -250,7 +275,7 @@ async def export_crm_stats(
         tenant_id,
         current_user,
         limit=limit,
-        market_scope="export",
+        market_scope=_service_market_scope(market_scope),
         owned_by_user_id=None if sees_team else current_user.id,
     )
 
@@ -263,12 +288,13 @@ async def export_crm_stats(
 async def export_sales_team(
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
+    market_scope: Optional[str] = Query(None, alias="market_scope"),
     _auth: object = Depends(require_permission_codes(TEAM_READ_PERMISSION)),
 ):
     return await CustomerFollowUpService.sales_team_snapshot(
         tenant_id,
         current_user,
-        market_scope="export",
+        market_scope=_service_market_scope(market_scope),
     )
 
 
@@ -286,6 +312,7 @@ async def list_export_follow_ups(
     occurred_from: Optional[datetime] = Query(None, alias="occurredFrom"),
     occurred_to: Optional[datetime] = Query(None, alias="occurredTo"),
     pending_only: bool = Query(False, alias="pendingOnly"),
+    market_scope: Optional[str] = Query(None, alias="market_scope"),
     salesman_id: Optional[int] = Query(None, alias="salesmanId", ge=1),
     order_by: Optional[str] = Query(None, alias="orderBy"),
     current_user: User = Depends(get_current_user),
@@ -310,7 +337,7 @@ async def list_export_follow_ups(
         pending_only=pending_only,
         order_by=safe_order_by,
         current_user=current_user,
-        market_scope="export",
+        market_scope=_service_market_scope(market_scope),
         salesman_id=salesman_id if sees_team else None,
         owned_by_user_id=None if sees_team else current_user.id,
     )
@@ -426,7 +453,18 @@ async def create_export_customer(
     tenant_id: int = Depends(get_current_tenant),
     _auth: object = Depends(require_permission_codes("ind-foreign-trade:export-customer:create")),
 ):
-    payload = body.model_copy(update={"market_scope": "export"})
+    # CustomerCreate.schema 默认 domestic 会先填充：调用方未显式给 market_scope 时按本应用语境默认 export
+    scope = (
+        str(body.market_scope).strip().lower()
+        if "market_scope" in body.model_fields_set
+        else "export"
+    )
+    if scope not in ("export", "domestic"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="market_scope 只允许 export、domestic",
+        )
+    payload = body.model_copy(update={"market_scope": scope})
     if not payload.follow_status:
         payload = payload.model_copy(update={"follow_status": "pending"})
     return await SupplyChainService.create_customer(tenant_id, payload, current_user)
@@ -444,8 +482,14 @@ async def update_export_customer(
     tenant_id: int = Depends(get_current_tenant),
     _auth: object = Depends(require_permission_codes("ind-foreign-trade:export-customer:update")),
 ):
-    await _require_export_customer(tenant_id, customer_uuid, current_user)
-    payload = body.model_copy(update={"market_scope": "export"})
+    existing = await _require_export_customer(tenant_id, customer_uuid, current_user)
+    scope = str(getattr(body, "market_scope", None) or "").strip().lower() or _row_market_scope(existing)
+    if scope not in ("export", "domestic"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="market_scope 只允许 export、domestic",
+        )
+    payload = body.model_copy(update={"market_scope": scope})
     return await SupplyChainService.update_customer(tenant_id, customer_uuid, payload, current_user)
 
 
