@@ -52,6 +52,14 @@ export function purchaseOrderTaxRateToDecimal(percent: unknown): number {
   return n / 100;
 }
 
+/** 行上已填税率（含 0%）；null/undefined/空视为未填，才走默认或价本 */
+export function readExplicitPurchaseLineTaxPercent(raw: unknown): number | undefined {
+  if (raw == null || raw === '') return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return n;
+}
+
 /** 采购入库头表价税合计：列表、详情、取单只读已落库 net_amount，禁止重算。 */
 /** 入库行税率：行优先，否则头表（百分比） */
 export function resolvePurchaseReceiptLineTaxPercent(
@@ -74,6 +82,21 @@ export function resolvePurchaseOrderLineTaxPercent(
     return purchaseOrderTaxRateToPercent(lineRaw);
   }
   return purchaseOrderTaxRateToPercent(headerTaxRate);
+}
+
+/** 详情/列表：行上显式 0% 展示 0，仅 truly 未填（行与头均无税率）展示 — */
+export function formatPurchaseOrderLineTaxPercentForDisplay(
+  item: { tax_rate?: number | null },
+  headerTaxRate?: unknown,
+): number | '—' {
+  const lineExplicit = readExplicitPurchaseLineTaxPercent(item.tax_rate);
+  if (lineExplicit !== undefined) {
+    return lineExplicit;
+  }
+  if (readExplicitPurchaseLineTaxPercent(headerTaxRate) === undefined) {
+    return '—';
+  }
+  return resolvePurchaseOrderLineTaxPercent(item, headerTaxRate);
 }
 
 export type PurchaseOrderLineAmountRow = {
@@ -193,6 +216,45 @@ export function resolvePurchaseOrderDisplayAmount(order: {
   net_amount?: number | null;
 }): number {
   return resolveDocumentStoredNetGrossAmount(order);
+}
+
+/** 列表总数量：优先接口汇总/头表，缺省时按已加载明细 ordered_quantity 求和（与收货进度同源，非金额反推）。 */
+export function resolvePurchaseOrderListTotalQuantity(order: {
+  total_quantity?: number | null;
+  received_total?: number | null;
+  outstanding_total?: number | null;
+  items?: Array<{ ordered_quantity?: number | null }> | null;
+}): number | undefined {
+  const readHeader = (): number | undefined => {
+    const raw = order.total_quantity;
+    if (raw == null || raw === '') return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : undefined;
+  };
+
+  const header = readHeader();
+  if (header != null && header > 0) return header;
+
+  const items = order.items ?? [];
+  if (items.length > 0) {
+    const sum = items.reduce((acc, it) => {
+      const q = Number(it.ordered_quantity ?? 0);
+      return Number.isFinite(q) ? acc + q : acc;
+    }, 0);
+    if (sum > 0) return sum;
+  }
+
+  const received = Number(order.received_total ?? 0);
+  const outstanding = Number(order.outstanding_total ?? 0);
+  if (
+    Number.isFinite(received) &&
+    Number.isFinite(outstanding) &&
+    (received > 0 || outstanding > 0)
+  ) {
+    return received + outstanding;
+  }
+
+  return header;
 }
 
 /** 详情「含税单价」：只读 display_unit_price；缺字段显示「—」，禁止把未税 unit_price 冒充含税。 */

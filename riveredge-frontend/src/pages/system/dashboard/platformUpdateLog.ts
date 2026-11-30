@@ -44,6 +44,120 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'role-matrix-data-field-policy-gate-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.role-matrix-data-field-policy-gate-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.role-matrix-data-field-policy-gate-r01.description',
+  },
+  {
+    id: 'partner-statement-create-excluded-doc-rows-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey:
+      'pages.dashboard.updateLog.entries.partner-statement-create-excluded-doc-rows-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.partner-statement-create-excluded-doc-rows-r01.description',
+  },
+  {
+    id: 'purchase-order-list-total-quantity-r02',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-order-list-total-quantity-r02.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.purchase-order-list-total-quantity-r02.description',
+  },
+  {
+    id: 'purchase-requisition-partial-conversion-status-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey:
+      'pages.dashboard.updateLog.entries.purchase-requisition-partial-conversion-status-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.purchase-requisition-partial-conversion-status-r01.description',
+  },
+  {
+    id: 'warehouse-kingdee-hook-without-connector-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.warehouse-kingdee-hook-without-connector-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.warehouse-kingdee-hook-without-connector-r01.description',
+  },
+  {
+    id: 'purchase-order-detail-zero-tax-display-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-order-detail-zero-tax-display-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.purchase-order-detail-zero-tax-display-r01.description',
+  },
+  {
+    id: 'purchase-order-line-zero-tax-reprice-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-order-line-zero-tax-reprice-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.purchase-order-line-zero-tax-reprice-r01.description',
+  },
+  {
+    id: 'partner-statement-create-doc-select-r01',
+    date: '2026-11-30',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.partner-statement-create-doc-select-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.partner-statement-create-doc-select-r01.description',
+  },
+  {
+    id: 'partner-statement-detail-invoice-header-cap-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.partner-statement-detail-invoice-header-cap-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.partner-statement-detail-invoice-header-cap-r01.description',
+  },
+  {
+    id: 'uni-import-duplicate-precheck-map-add-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.uni-import-duplicate-precheck-map-add-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.uni-import-duplicate-precheck-map-add-r01.description',
+  },
+  {
+    id: 'other-outbound-reason-type-marker-trim-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.other-outbound-reason-type-marker-trim-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.other-outbound-reason-type-marker-trim-r01.description',
+  },
+  {
+    id: 'topbar-menu-search-dropdown-stick-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.topbar-menu-search-dropdown-stick-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.topbar-menu-search-dropdown-stick-r01.description',
+  },
+  {
+    id: 'purchase-invoice-summary-list-light-r01',
+    date: '2026-11-30',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-invoice-summary-list-light-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.purchase-invoice-summary-list-light-r01.description',
+  },
+  {
+    id: 'other-outbound-create-user-display-trim-r01',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey:
+      'pages.dashboard.updateLog.entries.other-outbound-create-user-display-trim-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.other-outbound-create-user-display-trim-r01.description',
+  },
+  {
     id: 'partner-statement-immediate-invoice-pull-cover-r01',
     date: '2026-11-30',
     type: 'fix',
@@ -175,6 +289,30 @@ export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
     type: 'fix',
     titleKey: 'pages.dashboard.updateLog.entries.purchase-receipt-payment-mix-price-trend-r01.title',
     descriptionKey: 'pages.dashboard.updateLog.entries.purchase-receipt-payment-mix-price-trend-r01.description',
+  },
+  {
+    id: 'nas-webdav-flat-object-key-r04',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.nas-webdav-flat-object-key-r04.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.nas-webdav-flat-object-key-r04.description',
+  },
+  {
+    id: 'nas-webdav-mkcol-under-root-r03',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.nas-webdav-mkcol-under-root-r03.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.nas-webdav-mkcol-under-root-r03.description',
+  },
+  {
+    id: 'nas-webdav-root-list-first-r02',
+    date: '2026-11-30',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.nas-webdav-root-list-first-r02.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.nas-webdav-root-list-first-r02.description',
   },
   {
     id: 'nas-webdav-put-only-no-mkcol-r01',

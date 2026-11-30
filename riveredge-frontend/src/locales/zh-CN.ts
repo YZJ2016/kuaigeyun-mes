@@ -410,6 +410,74 @@ export default {
   'ui.placeholder.selectTenant': '请选择组织',
   'ui.placeholder.loading': '加载中...',
   'ui.placeholder.searchMenu': '搜索菜单、功能...',
+  'ui.search.menuPinyinLoading': '正在匹配菜单，请稍候',
+  'pages.dashboard.updateLog.entries.role-matrix-data-field-policy-gate-r01.title':
+    '角色权限页不再误弹权限不足',
+  'pages.dashboard.updateLog.entries.role-matrix-data-field-policy-gate-r01.description':
+    '仅有「角色读取/分配」的组织管理员配置矩阵时，数据与字段策略接口与功能矩阵同源鉴权，不再反复提示权限不足；数据/字段筛选菜单改走导航树。需更新后端与 Web 端。',
+  'pages.dashboard.updateLog.entries.partner-statement-create-excluded-doc-rows-r01.title':
+    '新建对账单展示已对清单据并区分对账单张数',
+  'pages.dashboard.updateLog.entries.partner-statement-create-excluded-doc-rows-r01.description':
+    '待选表已对账金额仍含已对清入库等整单与续对尾差；下方明细追加只读已对清单据行以便与总计核对，并增加「本月对账单张数」列区分 PS 单与业务单据笔数。需重启后端并更新 Web 端。',
+  'pages.dashboard.updateLog.entries.nas-webdav-root-list-first-r02.title':
+    '修复铁威马 NAS 试传误报无法访问 Root Path',
+  'pages.dashboard.updateLog.entries.nas-webdav-root-list-first-r02.description':
+    'WebDAV 根已列出共享文件夹（如 OAfiles）时不再依赖子目录 PROPFIND；先试传根列表匹配再放行 PUT，避免仅 Depth:0 失败时一键试传被挡在写文件之前。',
+  'pages.dashboard.updateLog.entries.nas-webdav-mkcol-under-root-r03.title':
+    'NAS WebDAV 上传前在 Root Path 内逐级建目录',
+  'pages.dashboard.updateLog.entries.nas-webdav-mkcol-under-root-r03.description':
+    '上传前对业务 key 父目录逐级 WebDAV MKCOL（不对共享根误建）；MKCOL 失败即明确报错而非静默跳过，创建后用 PROPFIND 校验，年月子目录由系统自动创建。',
+  'pages.dashboard.updateLog.entries.nas-webdav-flat-object-key-r04.title':
+    '铁威马 NAS WebDAV 改用扁平对象名直写',
+  'pages.dashboard.updateLog.entries.nas-webdav-flat-object-key-r04.description':
+    '共享内 WebDAV MKCOL 常 403 时，试传、附件与图片档位改为租户日期编入文件名、直接 PUT 进 Root Path，不再建年月子目录；迁移本地路径以连字符扁平化。',
+  'pages.dashboard.updateLog.entries.purchase-invoice-summary-list-light-r01.title':
+    '采购汇总发票列表进页减负',
+  'pages.dashboard.updateLog.entries.purchase-invoice-summary-list-light-r01.description':
+    '财务购销发票、往来对账单等列表不再进页预拉上千条客商；高级筛选与表单改关键词远程搜，银行账户在打开拉单预览时再加载。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.other-outbound-create-user-display-trim-r01.title':
+    '修复其他出库新建页人员展示报错',
+  'pages.dashboard.updateLog.entries.other-outbound-create-user-display-trim-r01.description':
+    '领用人远程搜索加载时工号为数字不再触发 trim 报错，其他出库新建页可正常打开。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.purchase-order-list-total-quantity-r02.title':
+    '采购订单列表总数量可正常展示',
+  'pages.dashboard.updateLog.entries.purchase-order-list-total-quantity-r02.description':
+    '列表接口按有效明细汇总总数量并写入响应；列表列与订单金额列同源读取明细或已收/待收数量，头表未同步时不再整列显示为横线。需更新后端与 Web 端。',
+  'pages.dashboard.updateLog.entries.purchase-requisition-partial-conversion-status-r01.title':
+    '采购申请部分转单不再误判为全部转单',
+  'pages.dashboard.updateLog.entries.purchase-requisition-partial-conversion-status-r01.description':
+    '头表转单状态与明细「已转单」一致：按下游采购订单占用数量判定，打开详情即按占用回写部分转单/已通过。需更新后端。',
+  'pages.dashboard.updateLog.entries.warehouse-kingdee-hook-without-connector-r01.title':
+    '未配数据互通时仓储保存不再报错',
+  'pages.dashboard.updateLog.entries.warehouse-kingdee-hook-without-connector-r01.description':
+    '未安装快连接或未配置销售出库等出站绑定时，保存、确认、删除出入库单不再强行加载金蝶同步模块，避免报 No module named apps.kuaiconnect。需更新后端。',
+  'pages.dashboard.updateLog.entries.purchase-order-detail-zero-tax-display-r01.title':
+    '采购订单详情 0% 税率不再显示为横线',
+  'pages.dashboard.updateLog.entries.purchase-order-detail-zero-tax-display-r01.description':
+    '详情明细税率列区分「未填」与「显式 0%」：行上 0% 展示为 0，仅行与头均无税率时显示 —。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.purchase-order-line-zero-tax-reprice-r01.title':
+    '采购订单行填 0% 税改数量不再跳回默认税率',
+  'pages.dashboard.updateLog.entries.purchase-order-line-zero-tax-reprice-r01.description':
+    '行上显式填写的 0% 税率视为有效值；改数量或重取价本时保留用户税率，不再被供应商默认或 13% 盖写。编辑加载与切换供应商时同样保留 0%。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.partner-statement-create-doc-select-r01.title':
+    '新建对账单可勾选本期待纳入单据',
+  'pages.dashboard.updateLog.entries.partner-statement-create-doc-select-r01.description':
+    '客户/供应商新建往来对账单时，「本期待纳入单据」表支持多选；生成时仅纳入勾选的业务单据，不必先整单生成再在详情里反勾选。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.partner-statement-detail-invoice-header-cap-r01.title':
+    '对账单转购销发票表头与行额对齐可开票预算',
+  'pages.dashboard.updateLog.entries.partner-statement-detail-invoice-header-cap-r01.description':
+    '从往来对账单创建采购或销售明细发票时，行占用合计大于对账可开票金额则按行序在各行上限内分摊本期预算，表头价税默认取对账可开票而不再用满行合计盖写。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.uni-import-duplicate-precheck-map-add-r01.title':
+    '修复客商导入预检报错',
+  'pages.dashboard.updateLog.entries.uni-import-duplicate-precheck-map-add-r01.description':
+    '重复键预检里文件内去重误用 Map 的 add 方法导致预检失败；改回 Set 后客户与供应商导入可正常预检。',
+  'pages.dashboard.updateLog.entries.other-outbound-reason-type-marker-trim-r01.title':
+    '修复其他出库新建原因类型展示报错',
+  'pages.dashboard.updateLog.entries.other-outbound-reason-type-marker-trim-r01.description':
+    '出库原因字典值为数字时徽章渲染先转字符串再 trim，新建页列表列不再报 trim is not a function。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.topbar-menu-search-dropdown-stick-r01.title': '修复顶栏菜单搜索下拉过早消失',
+  'pages.dashboard.updateLog.entries.topbar-menu-search-dropdown-stick-r01.description':
+    '拼音检索加载前不再因无结果关闭下拉，点选菜单项前保持展开，仅点击空白处收起。需更新 Web 端。',
   'ui.common.unknownTenant': '未知组织',
   'ui.common.frequentlyUsed': '常用',
   'ui.tabs.favoriteToQuickEntry': '收藏',
@@ -27803,7 +27871,32 @@ export default {
   'app.kuaicaiwu.partnerStatement.batchConfirmOnlyDraft': '仅草稿对账单可确认，不满足条件的记录会由后端拒绝。',
   'app.kuaicaiwu.partnerStatement.deleteConfirm': '确定删除对账单 {{code}}？仅草稿可删除。',
   'app.kuaicaiwu.partnerStatement.deleted': '已删除',
-  'app.kuaicaiwu.partnerStatement.previewHint': '选择往来单位与对账起止日期后，点击「预览」查看明细。',
+  'app.kuaicaiwu.partnerStatement.previewHint':
+    '先选择对账起止日期，在下方表格勾选一家待对账往来单位，直接点击「生成对账单」；明细可在生成后的详情页调整。',
+  'app.kuaicaiwu.partnerStatement.createEligibleSection': '待对账往来单位',
+  'app.kuaicaiwu.partnerStatement.col.partnerCode': '编码',
+  'app.kuaicaiwu.partnerStatement.createEligiblePendingLines': '待对账单据笔数',
+  'app.kuaicaiwu.partnerStatement.createPendingDocumentsSection': '本期待纳入单据',
+  'app.kuaicaiwu.partnerStatement.createPendingDocumentsHint':
+    '每张业务单据单独一行，请勾选本次要纳入对账单的单据；未勾选的待对账单据留待下次再对。上期尾差与新单分列展示，不按单合并。',
+  'app.kuaicaiwu.partnerStatement.selectPendingDocumentsRequired':
+    '请至少勾选一张本期待纳入的业务单据',
+  'app.kuaicaiwu.partnerStatement.createPendingDocType': '单据类型',
+  'app.kuaicaiwu.partnerStatement.createPendingDocCode': '单号',
+  'app.kuaicaiwu.partnerStatement.createPendingDocDate': '日期',
+  'app.kuaicaiwu.partnerStatement.createPendingPriorStated': '已对账金额',
+  'app.kuaicaiwu.partnerStatement.createPendingRemaining': '待对账金额',
+  'app.kuaicaiwu.partnerStatement.createEligibleReconciledLines': '已对账单据笔数',
+  'app.kuaicaiwu.partnerStatement.createEligiblePendingAmount': '待对账金额',
+  'app.kuaicaiwu.partnerStatement.createEligibleReconciledAmount': '已对账金额',
+  'app.kuaicaiwu.partnerStatement.createEligiblePeriodStatementCount': '本月对账单张数',
+  'app.kuaicaiwu.partnerStatement.createPendingDocFullyReconciledTag': '已对清',
+  'app.kuaicaiwu.partnerStatement.createEligibleExistingStatement': '本月已有单号',
+  'app.kuaicaiwu.partnerStatement.createGenerateDirectHint':
+    '默认全选待纳入单据，可取消勾选后仅对选中单生成；生成后仍可在详情调整本次对账金额。',
+  'app.kuaicaiwu.partnerStatement.loadingEligiblePartners': '正在加载有待对账的往来单位…',
+  'app.kuaicaiwu.partnerStatement.noEligiblePartnersInPeriod': '所选期间内暂无有待对账明细的往来单位',
+  'app.kuaicaiwu.partnerStatement.noEligiblePartnersMatchSearch': '无匹配的待对账往来单位',
   'app.kuaicaiwu.partnerStatement.provisionalPricingHint': '本期尚有 {{count}} 行订单待月结定价',
   'app.kuaicaiwu.partnerStatement.goPriceSettlement': '前往月结定价',
   'app.kuaicaiwu.partnerStatement.previewFooter': '对账单汇总已审核应收/应付与已确认收/付款；预览表可勾选本次纳入的单据并调整本次对账金额，汇总按已选行计算。同一单据可多次分批对账直至对清；已对清明细不再出现。确认生成后可导出 Excel/PDF 发送给对方核对。',
@@ -56801,26 +56894,6 @@ export default {
   'app.kuaicaiwu.purchaseInvoice.form.ledgerPostingMode.pending': '待立账',
   'app.kuaicaiwu.purchaseInvoice.form.ledgerPostingModeFromOrderHint':
     '按采购订单立账策略带出：以进项发票为准为待立账，其余为已立账。创建时不可改',
-  'app.kuaicaiwu.partnerStatement.createEligibleSection': '待对账往来单位',
-  'app.kuaicaiwu.partnerStatement.col.partnerCode': '编码',
-  'app.kuaicaiwu.partnerStatement.createEligiblePendingLines': '待对账单据笔数',
-  'app.kuaicaiwu.partnerStatement.createPendingDocumentsSection': '本期待纳入单据',
-  'app.kuaicaiwu.partnerStatement.createPendingDocumentsHint':
-    '每张业务单据单独一行；上期未对清的尾差与本期间新做的入库等分列展示，不会在待选表合并为一行。',
-  'app.kuaicaiwu.partnerStatement.createPendingDocType': '单据类型',
-  'app.kuaicaiwu.partnerStatement.createPendingDocCode': '单号',
-  'app.kuaicaiwu.partnerStatement.createPendingDocDate': '日期',
-  'app.kuaicaiwu.partnerStatement.createPendingPriorStated': '已对账金额',
-  'app.kuaicaiwu.partnerStatement.createPendingRemaining': '待对账金额',
-  'app.kuaicaiwu.partnerStatement.createEligibleReconciledLines': '已对账笔数',
-  'app.kuaicaiwu.partnerStatement.createEligiblePendingAmount': '待对账金额',
-  'app.kuaicaiwu.partnerStatement.createEligibleReconciledAmount': '已对账金额',
-  'app.kuaicaiwu.partnerStatement.createEligibleExistingStatement': '本月已有单号',
-  'app.kuaicaiwu.partnerStatement.createGenerateDirectHint':
-    '将默认纳入当前全部待对账明细行，生成后可进入详情调整金额与勾选。',
-  'app.kuaicaiwu.partnerStatement.loadingEligiblePartners': '正在加载有待对账的往来单位…',
-  'app.kuaicaiwu.partnerStatement.noEligiblePartnersInPeriod': '所选期间内暂无有待对账明细的往来单位',
-  'app.kuaicaiwu.partnerStatement.noEligiblePartnersMatchSearch': '无匹配的待对账往来单位',
   'app.kuaicaiwu.partnerStatement.periodHasApprovedContinuation':
     '同月已有已审核对账单 {{code}}（{{period}}）。本次为明细续对，仅包含上期未结清的物料行尾差，会与首张对账单并存，属正常情况；若不需要续对请勿生成。',
   'app.kuaicaiwu.partnerStatement.col.lineQuantity': '数量',
@@ -56897,7 +56970,7 @@ export default {
   'pages.system.applicationConnections.nasWebdavRootPathExtra':
     '与 NAS 文件管理里文件夹名完全一致（大小写敏感，您侧为 /OAfiles 即按此填写）。WebDAV URL 已含该目录时填 /。',
   'pages.system.applicationConnections.nasTrialUploadHint':
-    '一键试传由服务端自动生成带租户与时间戳的测试文本，按当前表单 WebDAV 配置（可不保存）写入 Root Path 下 _riveredge_trial 多级目录；文件保留在 NAS 供核对，不写入业务文件库。',
+    '一键试传由服务端自动生成带租户与时间戳的测试文本，按当前 WebDAV 配置（可不保存）以扁平文件名直接写入 Root Path（铁威马等禁 WebDAV 建目录时不建子文件夹）；文件保留在 NAS 供核对，不写入业务文件库。',
   'pages.system.applicationConnections.nasTrialUploadAutoButton': '一键试传',
   'pages.system.applicationConnections.nasTrialUploadSelect': '选择试传文件',
   'pages.system.applicationConnections.nasTrialUploadButton': '上传试传',

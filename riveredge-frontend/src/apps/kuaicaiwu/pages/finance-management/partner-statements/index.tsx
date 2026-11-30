@@ -47,10 +47,15 @@ import {
 import { buildPartnerStatementStatusEnum } from '../../../utils/financeSharedOptions';
 import {
   buildLineAmountPayload,
+  filterMaterialLinesByDocumentRowKeys,
+  partnerStatementDocumentRowKey,
   recalcPartnerStatementLines,
   resolvePartnerStatementTableLines,
 } from '../../../utils/partnerStatementAmountUtils';
-import { apiRequest } from '../../../../../services/api';
+import {
+  makeFinanceCustomerSelectRequest,
+  makeFinanceSupplierSelectRequest,
+} from '../shared/financePartnerReferenceSearch';
 import { formatDateTime, formatCurrencyAmount, formatBusinessDateOnly } from '../../../../../utils/format';
 import { renderFinanceHierarchyDocType } from '../../../utils/partnerStatementLineDisplay';
 import type { PartnerStatementLine } from '../../../services/finance/partnerStatement';
@@ -132,11 +137,11 @@ const PartnerStatementsPage: React.FC = () => {
   const [provisionalSummary, setProvisionalSummary] = useState<ProvisionalSummary | null>(null);
   const [partnerId, setPartnerId] = useState<number | null>(null);
   const [createPartnerRowKeys, setCreatePartnerRowKeys] = useState<React.Key[]>([]);
+  const [createPendingDocRowKeys, setCreatePendingDocRowKeys] = useState<React.Key[]>([]);
   const [dateRange, setDateRange] = useState<[Dayjs, Dayjs]>(() => defaultPartnerStatementPeriodRange());
   /** 新建时固定默认；立账方式与金额口径在详情中单据内调整 */
   const createAmountBasis: PartnerStatementAmountBasis = 'tax_inclusive';
   const createLedgerMode = 'immediate' as const;
-  const [listPartnerOptions, setListPartnerOptions] = useState<{ label: string; value: number }[]>([]);
   const [eligiblePartnerRows, setEligiblePartnerRows] = useState<
     Array<{
       partner_id: number;
@@ -146,6 +151,7 @@ const PartnerStatementsPage: React.FC = () => {
       reconciled_line_count: number;
       pending_statement_amount: number;
       reconciled_statement_amount: number;
+      period_statement_count?: number;
       existing_period_statement_code?: string | null;
     }>
   >([]);
@@ -437,31 +443,10 @@ const PartnerStatementsPage: React.FC = () => {
 
   const partnerType = activeTab;
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const path =
-          partnerType === 'Customer'
-            ? '/apps/master-data/supply-chain/customers'
-            : '/apps/master-data/supply-chain/suppliers';
-        const res = await apiRequest<unknown>(path, { params: { limit: 1000, is_active: true } });
-        const list = Array.isArray(res) ? res : (res as any)?.data ?? (res as any)?.items ?? [];
-        setListPartnerOptions(
-          (Array.isArray(list) ? list : []).map((c: any) => ({
-            label: c.name || c.code || String(c.id),
-            value: c.id,
-          })),
-        );
-      } catch {
-        setListPartnerOptions([]);
-      }
-    };
-    void load();
-  }, [partnerType]);
-
   const clearCreatePartnerSelection = useCallback(() => {
     setCreatePartnerContext(null);
     setCreatePartnerRowKeys([]);
+    setCreatePendingDocRowKeys([]);
     setPartnerId(null);
     setProvisionalSummary(null);
   }, []);
@@ -528,6 +513,7 @@ const PartnerStatementsPage: React.FC = () => {
           reconciled_line_count: Number(row.reconciled_line_count) || 0,
           pending_statement_amount: Number(row.pending_statement_amount) || 0,
           reconciled_statement_amount: Number(row.reconciled_statement_amount) || 0,
+          period_statement_count: Number(row.period_statement_count) || 0,
           existing_period_statement_code: row.existing_period_statement_code ?? null,
         }));
         if (cancelled) return;
@@ -577,17 +563,39 @@ const PartnerStatementsPage: React.FC = () => {
   }, [eligiblePartnerRows, eligiblePartnerKeyword]);
 
   const createPendingDocumentRows = useMemo(() => {
-    const docs = createPartnerContext?.document_lines;
-    if (!docs?.length) return [];
-    return docs.map((ln) => {
-      const docId = ln.doc_id ?? (ln as { source_doc_id?: number }).source_doc_id;
-      const docType = String(ln.doc_type || '').trim();
-      return {
-        ...ln,
-        rowKey: `${docType}-${docId ?? ln.doc_code ?? ''}`,
-      };
-    });
+    const docs = createPartnerContext?.document_lines ?? [];
+    const excluded = createPartnerContext?.excluded_document_lines ?? [];
+    const merged = [...docs, ...excluded];
+    if (!merged.length) return [];
+    return merged.map((ln) => ({
+      ...ln,
+      rowKey: partnerStatementDocumentRowKey(ln),
+    }));
   }, [createPartnerContext]);
+
+  useEffect(() => {
+    if (!createPartnerContext || !createPendingDocumentRows.length) {
+      setCreatePendingDocRowKeys([]);
+      return;
+    }
+    setCreatePendingDocRowKeys(
+      createPendingDocumentRows
+        .filter((row) => !row.selection_excluded)
+        .map((row) => row.rowKey),
+    );
+  }, [createPartnerContext, createPendingDocumentRows]);
+
+  const createPendingDocRowSelection = useMemo(
+    () => ({
+      type: 'checkbox' as const,
+      selectedRowKeys: createPendingDocRowKeys,
+      onChange: (keys: React.Key[]) => setCreatePendingDocRowKeys(keys),
+      getCheckboxProps: (record: PartnerStatementLine & { rowKey: string }) => ({
+        disabled: Boolean(record.selection_excluded),
+      }),
+    }),
+    [createPendingDocRowKeys],
+  );
 
   const createPendingDocumentColumns = useMemo(
     () => [
@@ -605,8 +613,17 @@ const PartnerStatementsPage: React.FC = () => {
         key: 'doc_code',
         width: 160,
         ellipsis: true,
-        render: (v: string, record: PartnerStatementLine) =>
-          String(v || record.doc_id || '—').trim() || '—',
+        render: (v: string, record: PartnerStatementLine) => {
+          const code = String(v || record.doc_id || '—').trim() || '—';
+          if (record.selection_excluded) {
+            return (
+              <Typography.Text type="secondary">
+                {code}（{t(`${PS}.createPendingDocFullyReconciledTag`)}）
+              </Typography.Text>
+            );
+          }
+          return code;
+        },
       },
       {
         title: t(`${PS}.createPendingDocDate`),
@@ -652,6 +669,10 @@ const PartnerStatementsPage: React.FC = () => {
       messageApi.warning(t(`${PS}.selectPartner`));
       return;
     }
+    if (!createPendingDocRowKeys.length) {
+      messageApi.warning(t(`${PS}.selectPendingDocumentsRequired`));
+      return;
+    }
     setSubmitting(true);
     try {
       const previewData = await partnerStatementService.preview({
@@ -661,9 +682,13 @@ const PartnerStatementsPage: React.FC = () => {
         end_date: periodRange.end.format('YYYY-MM-DD'),
         amount_basis: createAmountBasis,
       });
-      const tableSource = resolvePartnerStatementTableLines(
-        { lines: previewData.lines, document_lines: previewData.document_lines },
+      const materialFiltered = filterMaterialLinesByDocumentRowKeys(
         previewData.lines || [],
+        createPendingDocRowKeys,
+      );
+      const tableSource = resolvePartnerStatementTableLines(
+        { lines: materialFiltered, document_lines: previewData.document_lines },
+        materialFiltered,
       );
       const recalc = recalcPartnerStatementLines(previewData.summary.opening_balance, tableSource);
       if (!recalc.lines.length) {
@@ -726,7 +751,10 @@ const PartnerStatementsPage: React.FC = () => {
       ...partnerStatementSearchColumns({
         statementCodeLabel: t(`${PS}.col.code`),
         partnerLabel: type === 'Customer' ? t(`${PS}.col.customerName`) : t(`${PS}.col.supplierName`),
-        listPartnerOptions,
+        partnerRequest:
+          type === 'Customer'
+            ? makeFinanceCustomerSelectRequest(PARTNER_STATEMENT_RESOURCE)
+            : makeFinanceSupplierSelectRequest(PARTNER_STATEMENT_RESOURCE),
         periodLabel: t(`${PS}.col.period`),
       }),
       {
@@ -864,7 +892,6 @@ const PartnerStatementsPage: React.FC = () => {
       t,
       navigate,
       statusEnum,
-      listPartnerOptions,
       statementPerms.canDelete,
       partnerStatementAuditColumn,
     ],
@@ -917,6 +944,14 @@ const PartnerStatementsPage: React.FC = () => {
         width: 112,
         align: 'right' as const,
         render: (v: number) => formatCurrencyAmount(v ?? 0),
+      },
+      {
+        title: t(`${PS}.createEligiblePeriodStatementCount`),
+        dataIndex: 'period_statement_count',
+        key: 'period_statement_count',
+        width: 96,
+        align: 'right' as const,
+        render: (n: number) => (Number(n) > 0 ? String(n) : '—'),
       },
       {
         title: t(`${PS}.createEligibleExistingStatement`),
@@ -1245,6 +1280,7 @@ const PartnerStatementsPage: React.FC = () => {
                 pagination={false}
                 scroll={{ x: 640 }}
                 dataSource={createPendingDocumentRows}
+                rowSelection={createPendingDocRowSelection}
                 columns={createPendingDocumentColumns}
               />
             </DetailDrawerSection>

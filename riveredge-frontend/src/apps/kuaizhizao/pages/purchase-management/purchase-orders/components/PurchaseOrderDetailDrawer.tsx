@@ -58,7 +58,7 @@ import {
   calcPurchaseOrderDetailLineAmounts,
   purchaseOrderDetailUnitPriceIncl,
   resolvePurchaseOrderDisplayAmount,
-  resolvePurchaseOrderLineTaxPercent,
+  formatPurchaseOrderLineTaxPercentForDisplay,
 } from '../../shared/purchaseOrderAmounts';
 import { normalizePurchasePriceType } from '../../shared/purchasePriceType';
 
@@ -610,8 +610,7 @@ export const PurchaseOrderDetailDrawer: React.FC<PurchaseOrderDetailDrawerProps>
                   width: 88,
                   align: 'right',
                   render: (_: unknown, row: PurchaseOrderItem) => {
-                    const pct = resolvePurchaseOrderLineTaxPercent(row, effective.tax_rate);
-                    return pct > 0 ? pct : '—';
+                    return formatPurchaseOrderLineTaxPercentForDisplay(row, effective.tax_rate);
                   },
                 },
                 {

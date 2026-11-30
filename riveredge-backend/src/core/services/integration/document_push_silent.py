@@ -44,60 +44,78 @@ _ENTITY_SOURCE_TYPE: Dict[str, str] = {
 }
 
 
-async def _load_binding_row(entity_type: str, tenant_id: int) -> Optional[Any]:
+def _binding_model_class(entity_type: str) -> Optional[Any]:
     source_type = _ENTITY_SOURCE_TYPE.get(entity_type)
     if not source_type:
         return None
     if source_type == "sales_order":
         from apps.kuaizhizao.models.sales_order_sync_binding import SalesOrderSyncBinding
 
-        return await SalesOrderSyncBinding.filter(tenant_id=tenant_id).first()
+        return SalesOrderSyncBinding
     if source_type == "purchase_order":
         from apps.kuaizhizao.models.purchase_order_sync_binding import PurchaseOrderSyncBinding
 
-        return await PurchaseOrderSyncBinding.filter(tenant_id=tenant_id).first()
+        return PurchaseOrderSyncBinding
     if source_type == "purchase_receipt":
         from apps.kuaizhizao.models.purchase_receipt_sync_binding import PurchaseReceiptSyncBinding
 
-        return await PurchaseReceiptSyncBinding.filter(tenant_id=tenant_id).first()
+        return PurchaseReceiptSyncBinding
     if source_type == "sales_delivery":
         from apps.kuaizhizao.models.sales_delivery_sync_binding import SalesDeliverySyncBinding
 
-        return await SalesDeliverySyncBinding.filter(tenant_id=tenant_id).first()
+        return SalesDeliverySyncBinding
     if source_type == "finished_goods_receipt":
         from apps.kuaizhizao.models.finished_goods_receipt_sync_binding import (
             FinishedGoodsReceiptSyncBinding,
         )
 
-        return await FinishedGoodsReceiptSyncBinding.filter(tenant_id=tenant_id).first()
+        return FinishedGoodsReceiptSyncBinding
     if source_type == "production_picking":
         from apps.kuaizhizao.models.production_picking_sync_binding import (
             ProductionPickingSyncBinding,
         )
 
-        return await ProductionPickingSyncBinding.filter(tenant_id=tenant_id).first()
+        return ProductionPickingSyncBinding
     if source_type == "other_outbound":
         from apps.kuaizhizao.models.other_outbound_sync_binding import OtherOutboundSyncBinding
 
-        return await OtherOutboundSyncBinding.filter(tenant_id=tenant_id).first()
+        return OtherOutboundSyncBinding
     if source_type == "other_inbound":
         from apps.kuaizhizao.models.other_inbound_sync_binding import OtherInboundSyncBinding
 
-        return await OtherInboundSyncBinding.filter(tenant_id=tenant_id).first()
+        return OtherInboundSyncBinding
     if source_type == "work_order":
         from apps.kuaizhizao.models.work_order_sync_binding import WorkOrderSyncBinding
 
-        return await WorkOrderSyncBinding.filter(tenant_id=tenant_id).first()
+        return WorkOrderSyncBinding
     if source_type == "reporting_record":
         from apps.kuaizhizao.models.reporting_sync_binding import ReportingSyncBinding
 
-        return await ReportingSyncBinding.filter(tenant_id=tenant_id).first()
+        return ReportingSyncBinding
     if source_type == "material_batch":
         from apps.kuaizhizao.models.inventory_sync_binding import InventorySyncBinding
 
-        return await InventorySyncBinding.filter(tenant_id=tenant_id).first()
+        return InventorySyncBinding
     return None
 
+
+async def _load_binding_row(entity_type: str, tenant_id: int) -> Optional[Any]:
+    cls = _binding_model_class(entity_type)
+    if cls is None:
+        return None
+    return await cls.filter(tenant_id=tenant_id).first()
+
+
+def binding_model_orm_ready(entity_type: str) -> bool:
+    """该单据类型同步绑定表模型已绑定 default 连接。
+
+    半初始化环境（单测未注册绑定表或连接已拆除）下为 False；
+    此时「数据互通是否配置」不可判定，门控一律按未配置处理。
+    """
+    cls = _binding_model_class(entity_type)
+    if cls is None:
+        return False
+    return getattr(cls._meta, "default_connection", None) is not None
 
 def _push_failure_text(result: Any) -> Optional[str]:
     if not isinstance(result, dict) or result.get("success") is not False:

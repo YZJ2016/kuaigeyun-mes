@@ -121,13 +121,15 @@ import { useResourcePermissions } from '../../../../../hooks/useResourcePermissi
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { SalesInvoicePartnerBankInfoField } from '../shared/SalesInvoicePartnerBankInfoField';
 import { FinanceInvoiceSettlementModeAlert } from '../shared/FinanceInvoiceSettlementModeAlert';
+import { makeFinanceCustomerSelectRequest } from '../shared/financePartnerReferenceSearch';
 import {
   buildPurchaseDetailItemsFromPullLines,
   initPullReceiptLineSelection,
   mergePullReceiptLineSelectionState,
   pullReceiptDetailLineRowKey,
   pullReceiptSelectedIdsAsRowKeys,
-  pullLineAmountsFromPullPreviewCaps,
+  resolvePullInvoiceHeaderInclForStatement,
+  seedPartnerStatementPullLineAmounts,
   reconcilePullReceiptLinesForHeaderAmount,
   resolveDefaultInvoiceLineQty,
   sumPullReceiptLineAmounts,
@@ -268,8 +270,8 @@ const SalesInvoicesPage: React.FC = () => {
   const { token } = theme.useToken();
   const pullQueryModalZIndex = token.zIndexPopupBase + MODAL_NESTED_ABOVE_PARENT_OFFSET;
   const pullPreviewZIndex = pullQueryModalZIndex + MODAL_NESTED_ABOVE_PARENT_OFFSET;
-  const [customerOptions, setCustomerOptions] = useState<{ label: string; value: number }[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const bankAccountsLoadedRef = useRef(false);
   const { message: messageApi } = App.useApp();
 
   const showPullFlowNotice = useCallback(
@@ -323,25 +325,19 @@ const SalesInvoicesPage: React.FC = () => {
   const canConcurrentReceipt =
     pullPreviewKind === 'receivable' && receiptPerms.canCreate && Number(pullPreviewData?.remaining_settle_amount ?? 0) > 0;
 
+  const searchCustomers = useCallback(
+    makeFinanceCustomerSelectRequest(SALES_INVOICE_RESOURCE),
+    [],
+  );
+
   useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await apiRequest<unknown>('/apps/master-data/supply-chain/customers', { params: { limit: 1000, is_active: true } });
-        const list = Array.isArray(res) ? res : (res as any)?.data ?? (res as any)?.items ?? [];
-        setCustomerOptions((Array.isArray(list) ? list : []).map((c: any) => ({
-          label: c.name || c.customer_name || c.code || String(c.id),
-          value: c.id,
-        })));
-      } catch {
-        setCustomerOptions([]);
-      }
-    };
-    load();
+    if (!pullPreviewOpen || bankAccountsLoadedRef.current) return;
+    bankAccountsLoadedRef.current = true;
     bankAccountService
       .list({ limit: 200, is_active: true })
       .then((res) => setBankAccounts(res.data))
       .catch(() => setBankAccounts([]));
-  }, []);
+  }, [pullPreviewOpen]);
 
   const pullLineDrivesHeaderRef = useRef(false);
 
@@ -1232,7 +1228,7 @@ const SalesInvoicesPage: React.FC = () => {
         partnerLabel: t('app.kuaicaiwu.common.customer'),
         partnerIdField: 'customer_id',
         partnerNameField: 'customer_name',
-        partnerOptions: customerOptions,
+        partnerRequest: searchCustomers,
       }),
       financeInvoiceNumberSearchColumn(t('app.kuaicaiwu.invoice.col.invoiceNumber')),
       {
@@ -1465,7 +1461,7 @@ const SalesInvoicesPage: React.FC = () => {
         },
       },
     ],
-    [t, navigate, reviewStatusEnum, customerOptions, salesInvoicePerms],
+    [t, navigate, reviewStatusEnum, searchCustomers, salesInvoicePerms],
   );
 
 
@@ -1870,11 +1866,15 @@ const SalesInvoicesPage: React.FC = () => {
     let effectiveAmounts = amounts;
     const headerCap = resolveSalesInvoicePullPreviewCap(pullPreviewData);
     const fromStatement = pullPartnerStatementIdsRef.current.length > 0;
+    let sum = 0;
     if (fromStatement) {
-      effectiveAmounts = pullLineAmountsFromPullPreviewCaps(selectedItemIds, lines);
+      const seeded = seedPartnerStatementPullLineAmounts(selectedItemIds, lines, headerCap);
+      effectiveAmounts = seeded.amounts;
+      sum = seeded.lineSum;
       effectiveIds = selectedItemIds.filter((id) => Number(effectiveAmounts[id] ?? 0) > 0);
+    } else {
+      sum = sumPullReceiptLineAmounts(effectiveIds, effectiveAmounts);
     }
-    let sum = sumPullReceiptLineAmounts(effectiveIds, effectiveAmounts);
     if (!fromStatement && headerCap > 0 && headerCap > sum + 0.009) {
       const reconciled = reconcilePullReceiptLinesForHeaderAmount(
         selectedItemIds,
@@ -1893,7 +1893,8 @@ const SalesInvoicesPage: React.FC = () => {
         ? quantities
         : seedPullReceiptLineQuantitiesFromPullPreview(effectiveIds, lines, prev),
     );
-    syncPullReceiptSumToInvoiceForm(sum > 0 ? sum : headerCap);
+    const headerIncl = resolvePullInvoiceHeaderInclForStatement(sum, headerCap, fromStatement);
+    syncPullReceiptSumToInvoiceForm(headerIncl > 0 ? headerIncl : headerCap);
   }, [pullPreviewOpen, pullPreviewKind, pullPreviewData, syncPullReceiptSumToInvoiceForm]);
 
   const pullAmountInputMode = Form.useWatch('amount_input_mode', pullForm) as InvoiceAmountInputMode | undefined;
@@ -2605,7 +2606,8 @@ const SalesInvoicesPage: React.FC = () => {
         <ProFormSelect
           name="customer_id"
           label={t('app.kuaicaiwu.common.customer')}
-          options={customerOptions}
+          request={searchCustomers}
+          debounceTime={300}
           rules={[{ required: true, message: t('app.kuaicaiwu.common.selectCustomer') }]}
           placeholder={t('app.kuaicaiwu.common.selectCustomer')}
           showSearch

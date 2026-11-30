@@ -11,9 +11,11 @@ from core.services.file.storage.nas_webdav_storage import (
     build_nas_webdav_relative_key,
     build_nas_webdav_auto_trial_payload,
     build_nas_webdav_trial_upload_key,
+    iter_object_key_parent_dir_keys,
     build_storage_migrate_preflight_key,
     _parse_propfind_collection_names,
     _root_path_listed_at_webdav_root,
+    _root_path_tail_listed_at_webdav_root,
     _suggest_root_path_case_fix,
     nas_webdav_base_url_port_hint,
     resolve_nas_webdav_base_url,
@@ -23,10 +25,9 @@ from core.services.file.storage.nas_webdav_storage import (
 from infra.exceptions.exceptions import ValidationError
 
 
-def test_nas_webdav_write_probe_matches_upload_depth():
-    parts = _NAS_WEBDAV_WRITE_PROBE_KEY.split("/")
-    assert len(parts) >= 4
-    assert parts[0] == "_riveredge_probe"
+def test_nas_webdav_write_probe_flat_key():
+    assert "/" not in _NAS_WEBDAV_WRITE_PROBE_KEY
+    assert _NAS_WEBDAV_WRITE_PROBE_KEY.startswith("riveredge-probe-")
 
 
 def test_nas_webdav_auto_trial_payload_non_empty():
@@ -39,24 +40,44 @@ def test_nas_webdav_auto_trial_payload_non_empty():
 
 def test_nas_webdav_trial_upload_key_layout():
     key = build_nas_webdav_trial_upload_key(2, "demo.txt")
-    assert key.startswith("_riveredge_trial/2/")
-    assert key.endswith("_demo.txt")
-    assert len(key.split("/")) >= 5
+    assert "/" not in key
+    assert key.startswith("riveredge-trial-t2-")
+    assert key.endswith("-demo.txt")
 
 
-def test_storage_migrate_preflight_probe_matches_upload_depth():
+def test_iter_object_key_parent_dir_keys_trial_layout():
+    assert iter_object_key_parent_dir_keys("riveredge-trial-t1-x.txt") == []
+    parents = iter_object_key_parent_dir_keys("a/b/c.txt")
+    assert parents == ["a", "a/b"]
+
+
+def test_storage_migrate_preflight_probe_flat():
     key = build_storage_migrate_preflight_key(2)
-    parts = key.split("/")
-    assert len(parts) >= 4
-    assert parts[0] == "_riveredge_migrate_probe"
-    assert parts[2] == "2026"
-    assert parts[3] == "11"
+    assert key == "riveredge-migrate-probe-t2.txt"
+
+
+def test_build_nas_webdav_migrate_dest_key():
+    from core.services.file.storage.nas_webdav_storage import (
+        build_nas_webdav_migrate_dest_key,
+        build_nas_webdav_upload_object_key,
+    )
+
+    assert build_nas_webdav_migrate_dest_key("1/2026/11/uuid.jpg") == "1-2026-11-uuid.jpg"
+    assert build_nas_webdav_upload_object_key(3, "abc.pdf").startswith("t3-")
+    assert build_nas_webdav_upload_object_key(3, "abc.pdf").endswith("-abc.pdf")
 
 
 def test_root_path_listed_at_webdav_root_matches_name():
     names = ["OAfiles", "public", "oAmanager"]
     assert _root_path_listed_at_webdav_root("/OAfiles", names) is True
     assert _root_path_listed_at_webdav_root("/missing", names) is False
+    assert _root_path_listed_at_webdav_root("/OAfiles/sub", names) is True
+
+
+def test_root_path_tail_listed_at_webdav_root():
+    names = ["OAfiles", "public"]
+    assert _root_path_tail_listed_at_webdav_root("http://192.168.1.3:9653/OAfiles/", names) is True
+    assert _root_path_tail_listed_at_webdav_root("http://192.168.1.3:9653/missing/", names) is False
 
 
 def test_parse_propfind_collection_names_and_case_hint():
