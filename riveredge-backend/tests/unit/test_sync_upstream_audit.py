@@ -14,6 +14,7 @@ def _load_module():
     candidates = [
         here.parents[2] / "scripts" / "sync_upstream_audit.py",
         here.parents[4] / "scripts" / "sync_upstream_audit.py",
+        here.parents[5] / "scripts" / "sync_upstream_audit.py",
     ]
     script_path = next((p for p in candidates if p.is_file()), candidates[0])
     spec = importlib.util.spec_from_file_location("sync_upstream_audit", script_path)

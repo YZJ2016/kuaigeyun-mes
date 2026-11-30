@@ -712,6 +712,7 @@ async def test_reconfirm_after_occupancy_cleared_is_not_short():
         return_value=_ItemQuery(),
     ):
         svc._sum_occupied_by_item = AsyncMock(return_value={1: Decimal("113.00")})
+        svc._sum_occupied_qty_by_item = AsyncMock(return_value={})
         with pytest.raises(BusinessLogicError, match="可分摊"):
             await svc._fifo_slices(
                 1,

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ActionType, ProColumns } from '@ant-design/pro-components';
+import type { ActionType, ProColumns, ProFormInstance } from '@ant-design/pro-components';
 import {
+  ProForm,
   ProFormDatePicker,
   ProFormDependency,
   ProFormDigit,
@@ -8,18 +9,28 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Col, Descriptions, Row } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { App, Button, Col, Descriptions, Row, Space, Spin, Typography } from 'antd';
+import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
 import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DetailDrawerActions,
   DetailDrawerTemplate,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
   DRAWER_CONFIG,
-  FormModalTemplate,
   ListPageTemplate,
-  MODAL_CONFIG,
 } from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import {
+  FUND_TRANSFER_LIST_PATH,
+  fundTransferCreatePath,
+  fundTransferEditPath,
+  type FundTransferCopySeedState,
+} from './fundTransferPaths';
 import { UniTable } from '../../../../../components/uni-table';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
@@ -93,6 +104,20 @@ const transferTypeLabel = (type: string, t: (k: string) => string) => {
 
 const FundTransfersPage: React.FC = () => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const editRouteMatch = location.pathname.match(/\/fund-transfers\/(\d+)\/edit$/);
+  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
+  const isEditPage =
+    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
+  const isCreatePage = location.pathname.endsWith('/fund-transfers/new');
+  const isFormPage = isCreatePage || isEditPage;
+  const leaveFundTransferFormPage = useLeaveFormTab(FUND_TRANSFER_LIST_PATH);
+  const formPageInitRef = useRef<string | null>(null);
+  const fundTransferFormRef = useRef<ProFormInstance>();
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [editingForForm, setEditingForForm] = useState<FundTransfer | null>(null);
   const { message: messageApi } = App.useApp();
   const perms = useResourcePermissions(FUND_TRANSFER_RESOURCE);
   const fundTransferAuditEnabled = useAuditRequired(FUND_TRANSFER_ENTITY, false);
@@ -109,9 +134,6 @@ const FundTransfersPage: React.FC = () => {
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [tableRows, setTableRows] = useState<FundTransfer[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<FundTransfer | null>(null);
-  const [createSeed, setCreateSeed] = useState<Record<string, unknown> | undefined>(undefined);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailRecord, setDetailRecord] = useState<FundTransfer | null>(null);
@@ -387,16 +409,16 @@ const FundTransfersPage: React.FC = () => {
   );
 
   const openCreate = useCallback(() => {
-    setEditing(null);
-    setCreateSeed(undefined);
-    setModalOpen(true);
-  }, []);
+    navigate(fundTransferCreatePath());
+  }, [navigate]);
 
-  const openEdit = useCallback((row: FundTransfer) => {
-    setEditing(row);
-    setCreateSeed(undefined);
-    setModalOpen(true);
-  }, []);
+  const openEdit = useCallback(
+    (row: FundTransfer) => {
+      if (row?.id == null) return;
+      navigate(fundTransferEditPath(row.id));
+    },
+    [navigate],
+  );
 
   const openCopySelected = useCallback(() => {
     const row = selectedRecordsForBatch.length === 1 ? selectedRecordsForBatch[0] : null;
@@ -404,21 +426,23 @@ const FundTransfersPage: React.FC = () => {
       messageApi.warning(t(`${P}.selectToCopy`));
       return;
     }
-    setEditing(null);
-    setCreateSeed({
-      transfer_type: row.transfer_type || 'internal',
-      amount: row.amount,
-      from_bank_account_id: row.from_bank_account_id,
-      to_bank_account_id: row.to_bank_account_id,
-      external_account_name: row.external_account_name,
-      external_bank_name: row.external_bank_name,
-      external_account_number: row.external_account_number,
-      payment_method: (row.payment_method as FundTransferPaymentMethod) || '转账',
-      notes: row.notes,
-      transfer_date: dayjs(),
+    navigate(fundTransferCreatePath(), {
+      state: {
+        fundTransferCopySeed: {
+          transfer_type: row.transfer_type || 'internal',
+          amount: row.amount,
+          from_bank_account_id: row.from_bank_account_id,
+          to_bank_account_id: row.to_bank_account_id,
+          external_account_name: row.external_account_name,
+          external_bank_name: row.external_bank_name,
+          external_account_number: row.external_account_number,
+          payment_method: (row.payment_method as FundTransferPaymentMethod) || '转账',
+          notes: row.notes,
+          transfer_date: dayjs(),
+        },
+      } satisfies FundTransferCopySeedState,
     });
-    setModalOpen(true);
-  }, [messageApi, selectedRecordsForBatch, t]);
+  }, [messageApi, navigate, selectedRecordsForBatch, t]);
 
   const loadDetail = useCallback(async (id: number) => {
     setDetailLoading(true);
@@ -515,7 +539,7 @@ const FundTransfersPage: React.FC = () => {
   };
 
   const batchMenuItems = useMemo(() => {
-    const items: UniBatchMenuItem[] = [];
+    const items = [];
     if (perms.canAction?.('audit')) {
       items.push({
         key: 'batch-confirm',
@@ -538,6 +562,17 @@ const FundTransfersPage: React.FC = () => {
     }
     return items;
   }, [perms, t]);
+
+  const fundTransferToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(
+    () => [
+      ...fundTransferToolbarAuditMenus.submitItems,
+      { key: 'fund-transfer-batch-div-audit', label: '—', disabled: true, onClick: () => {} },
+      ...fundTransferToolbarAuditMenus.auditItems,
+      { key: 'fund-transfer-batch-div-ops', label: '—', disabled: true, onClick: () => {} },
+      ...batchMenuItems,
+    ],
+    [batchMenuItems, fundTransferToolbarAuditMenus.auditItems, fundTransferToolbarAuditMenus.submitItems],
+  );
 
   const columns: ProColumns<FundTransfer>[] = useMemo(
     () =>
@@ -758,7 +793,7 @@ const FundTransfersPage: React.FC = () => {
 
   const handleSubmit = async (values: Record<string, unknown>) => {
     const payload = {
-      transfer_date: toApiDateString(values.transfer_date as dayjs.Dayjs | string) ?? '',
+      transfer_date: toApiDateString(values.transfer_date as dayjs.Dayjs | string),
       transfer_type: values.transfer_type as FundTransferType,
       amount: Number(values.amount),
       from_bank_account_id: values.from_bank_account_id
@@ -767,54 +802,246 @@ const FundTransfersPage: React.FC = () => {
       to_bank_account_id: values.to_bank_account_id
         ? Number(values.to_bank_account_id)
         : undefined,
-      external_account_name: pickSearchString(values, 'external_account_name'),
-      external_bank_name: pickSearchString(values, 'external_bank_name'),
-      external_account_number: pickSearchString(values, 'external_account_number'),
+      external_account_name: pickSearchString(values.external_account_name),
+      external_bank_name: pickSearchString(values.external_bank_name),
+      external_account_number: pickSearchString(values.external_account_number),
       payment_method: String(values.payment_method || '转账') as FundTransferPaymentMethod,
-      notes: pickSearchString(values, 'notes'),
-      attachments: normalizeDocumentAttachments(
-        values.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
-      ),
+      notes: pickSearchString(values.notes),
+      attachments: normalizeDocumentAttachments(values.attachments),
     };
     try {
-      if (editing?.id) {
-        await fundTransferService.update(editing.id, payload);
+      setFormSubmitting(true);
+      if (isEditPage && editingForForm?.id) {
+        await fundTransferService.update(editingForForm.id, payload);
         messageApi.success(t('common.updateSuccess'));
       } else {
         await fundTransferService.create(payload);
         messageApi.success(t('common.createSuccess'));
       }
-      setModalOpen(false);
+      leaveFundTransferFormPage();
       actionRef.current?.reload();
-      return true;
     } catch (e: unknown) {
       const err = e as { message?: string };
       messageApi.error(err?.message || t('common.saveFailed'));
-      return false;
+    } finally {
+      setFormSubmitting(false);
     }
   };
 
-  const modalInitialValues = useMemo(() => {
-    if (editing) {
-      return {
-        ...editing,
-        transfer_date: editing.transfer_date ? dayjs(editing.transfer_date) : dayjs(),
-        attachments: editing.attachments,
-      };
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      setEditingForForm(null);
+      return;
     }
-    if (createSeed) {
-      return {
+    if (isCreatePage) {
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setEditingForForm(null);
+      const copyState = location.state as FundTransferCopySeedState | null;
+      const seed = copyState?.fundTransferCopySeed;
+      const base = {
         transfer_date: dayjs(),
         transfer_type: 'internal' as FundTransferType,
-        ...createSeed,
+        payment_method: '转账' as FundTransferPaymentMethod,
       };
+      fundTransferFormRef.current?.resetFields();
+      fundTransferFormRef.current?.setFieldsValue(seed ? { ...base, ...seed } : base);
+      return;
     }
-    return {
-      transfer_date: dayjs(),
-      transfer_type: 'internal' as FundTransferType,
-      payment_method: '转账' as FundTransferPaymentMethod,
-    };
-  }, [createSeed, editing]);
+    if (!isEditPage || editRouteId == null) return;
+    const initKey = `edit-${editRouteId}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void fundTransferService
+      .get(editRouteId)
+      .then((detail) => {
+        setEditingForForm(detail);
+        fundTransferFormRef.current?.setFieldsValue({
+          ...detail,
+          transfer_date: detail.transfer_date ? dayjs(detail.transfer_date) : dayjs(),
+          attachments: detail.attachments,
+        });
+      })
+      .catch((e: unknown) => {
+        const err = e as { message?: string };
+        messageApi.error(err?.message || t('common.loadFailed'));
+        leaveFundTransferFormPage();
+      })
+      .finally(() => setFormPageLoading(false));
+  }, [
+    editRouteId,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    leaveFundTransferFormPage,
+    location.key,
+    location.state,
+    messageApi,
+    t,
+  ]);
+
+  useSubmitShortcut(() => void fundTransferFormRef.current?.submit?.(), isFormPage);
+
+  const fundTransferFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveFundTransferFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {isCreatePage
+            ? t('app.kuaizhizao.menu.finance-management.fund-transfers.new')
+            : t('app.kuaizhizao.menu.finance-management.fund-transfers.edit')}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveFundTransferFormPage}
+        onSaveDraft={() => void fundTransferFormRef.current?.submit?.()}
+        onPrimarySubmit={() => void fundTransferFormRef.current?.submit?.()}
+        isCreatePage={isCreatePage}
+        showSaveDraft={false}
+        showCommitSubmit={false}
+        primaryLoading={formSubmitting}
+      />
+    </>
+  );
+
+  const fundTransferFormFields = (
+    <Row gutter={16}>
+      <Col span={12}>
+        <ProFormDatePicker
+          name="transfer_date"
+          label={t(`${P}.field.date`)}
+          rules={[{ required: true }]}
+          fieldProps={{ style: { width: '100%' } }}
+        />
+      </Col>
+      <Col span={12}>
+        <ProFormSelect
+          name="transfer_type"
+          label={t(`${P}.field.transferType`)}
+          rules={[{ required: true }]}
+          options={transferTypeOptions}
+        />
+      </Col>
+      <Col span={12}>
+        <ProFormDigit
+          name="amount"
+          label={t(`${P}.field.amount`)}
+          min={0.01}
+          rules={[{ required: true }]}
+          fieldProps={{ precision: 2, style: { width: '100%' } }}
+        />
+      </Col>
+      <Col span={12}>
+        <ProFormSelect
+          name="payment_method"
+          label={t(`${P}.field.paymentMethod`)}
+          rules={[{ required: true }]}
+          options={paymentMethodOptions}
+        />
+      </Col>
+      <ProFormDependency name={['transfer_type']}>
+        {({ transfer_type }) => {
+          const type = String(transfer_type || 'internal');
+          const showFrom = type === 'internal' || type === 'external_out';
+          const showTo = type === 'internal' || type === 'external_in';
+          const showExternal = type === 'external_out' || type === 'external_in';
+          return (
+            <>
+              {showFrom ? (
+                <Col span={12}>
+                  <ProFormSelect
+                    name="from_bank_account_id"
+                    label={t(`${P}.field.fromAccount`)}
+                    rules={[{ required: true }]}
+                    options={accountOptions}
+                    showSearch
+                  />
+                </Col>
+              ) : null}
+              {showTo ? (
+                <Col span={12}>
+                  <ProFormSelect
+                    name="to_bank_account_id"
+                    label={t(`${P}.field.toAccount`)}
+                    rules={[{ required: true }]}
+                    options={accountOptions}
+                    showSearch
+                  />
+                </Col>
+              ) : null}
+              {showExternal ? (
+                <>
+                  <Col span={12}>
+                    <ProFormText
+                      name="external_account_name"
+                      label={t(`${P}.field.externalAccountName`)}
+                      rules={[{ required: true }]}
+                    />
+                  </Col>
+                  <Col span={12}>
+                    <ProFormText
+                      name="external_bank_name"
+                      label={t(`${P}.field.externalBankName`)}
+                      rules={[{ required: true }]}
+                    />
+                  </Col>
+                  <Col span={12}>
+                    <ProFormText
+                      name="external_account_number"
+                      label={t(`${P}.field.externalAccountNumber`)}
+                      rules={[{ required: true }]}
+                    />
+                  </Col>
+                </>
+              ) : null}
+            </>
+          );
+        }}
+      </ProFormDependency>
+      <Col span={24}>
+        <DocumentAttachmentsField name="attachments" />
+      </Col>
+      <Col span={24}>
+        <ProFormTextArea name="notes" label={t(`${P}.field.notes`)} fieldProps={{ rows: 2 }} />
+      </Col>
+    </Row>
+  );
+
+  if (isFormPage) {
+    return (
+      <DocumentFormPageLayout header={fundTransferFormPageHeader}>
+        <Spin spinning={formPageLoading || formSubmitting}>
+          <div className="form-modal-content-inner">
+            <ProForm
+              formRef={fundTransferFormRef}
+              grid={false}
+              layout="vertical"
+              submitter={false}
+              onFinish={handleSubmit}
+              onFinishFailed={({ errorFields }) => {
+                const first = errorFields?.[0];
+                const errText = first?.errors?.filter(Boolean)[0];
+                messageApi.error(
+                  errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                );
+              }}
+              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+            >
+              {fundTransferFormFields}
+            </ProForm>
+          </div>
+        </Spin>
+      </DocumentFormPageLayout>
+    );
+  }
 
   return (
     <>
@@ -823,7 +1050,7 @@ const FundTransfersPage: React.FC = () => {
         headerTitle={t(`${P}.pageTitle`)}
         actionRef={actionRef}
         rowKey="id"
-        columnPersistenceId="apps.kuaicaiwu.pages.finance-management.fund-transfers.list-v3"
+        columnPersistenceId="apps.kuaizhizao.pages.finance-management.fund-transfers.list-v3"
         columns={columns}
         showAdvancedSearch
         pinnedTabsField={FINANCE_DOC_PINNED_STATUS_FIELD}
@@ -838,27 +1065,23 @@ const FundTransfersPage: React.FC = () => {
         showCreateButton={false}
         onCreate={openCreate}
         permissionResource={FUND_TRANSFER_RESOURCE}
-        toolBarActionsBeforeCreate={
-          perms.canCreate
-            ? [
-                <UniPullCreateToolbar
-                  key="create-fund-transfer"
-                  compactKey="create-fund-transfer"
-                  createIcon={<PlusOutlined />}
-                  createLabel={t(`${P}.createTitle`)}
-                  onCreate={openCreate}
-                  menuItems={[
-                    {
-                      key: 'copy-selected',
-                      label: t(`${P}.copySelectedCreate`),
-                      disabled: selectedRecordsForBatch.length !== 1,
-                      onClick: openCopySelected,
-                    },
-                  ]}
-                />,
-              ]
-            : []
-        }
+        toolBarActionsBeforeCreate={[
+          <UniPullCreateToolbar
+            key="create-fund-transfer"
+            compactKey="create-fund-transfer"
+            createIcon={<PlusOutlined />}
+            createLabel={t(`${P}.createTitle`)}
+            onCreate={openCreate}
+            menuItems={[
+              {
+                key: 'copy-selected',
+                label: t(`${P}.copySelectedCreate`),
+                disabled: selectedRecordsForBatch.length !== 1,
+                onClick: openCopySelected,
+              },
+            ]}
+          />,
+        ]}
         showDeleteButton={perms.canDelete}
         deleteButtonText={t('common.delete')}
         onDelete={handleBatchDelete}
@@ -896,16 +1119,15 @@ const FundTransfersPage: React.FC = () => {
             );
             return acc?.id;
           };
-          const trimCell = (val: unknown) => String(val ?? '').trim() || undefined;
           const importRows = data.slice(2).filter((row: unknown[]) =>
             row?.some((c) => c != null && String(c).trim() !== ''),
           );
           const items: FundTransferCreateData[] = [];
           for (const row of importRows) {
-            const rawDate = row[headerIndexMap.transferDate];
-            const parsedDate =
-              rawDate != null && String(rawDate).trim() !== '' ? dayjs(rawDate as any) : null;
-            const transferDate = parsedDate && parsedDate.isValid() ? parsedDate.format('YYYY-MM-DD') : '';
+            const transferDate = formatDateTime(
+              row[headerIndexMap.transferDate],
+              'YYYY-MM-DD',
+            );
             const typeLabel = String(row[headerIndexMap.transferType] ?? '').trim();
             const transferType =
               FUND_TRANSFER_TYPE_BY_LABEL[typeLabel]
@@ -935,15 +1157,15 @@ const FundTransfersPage: React.FC = () => {
               to_bank_account_id: toId,
               external_account_name:
                 headerIndexMap.externalAccountName !== undefined
-                  ? trimCell(row[headerIndexMap.externalAccountName])
+                  ? pickSearchString(row[headerIndexMap.externalAccountName])
                   : undefined,
               external_bank_name:
                 headerIndexMap.externalBankName !== undefined
-                  ? trimCell(row[headerIndexMap.externalBankName])
+                  ? pickSearchString(row[headerIndexMap.externalBankName])
                   : undefined,
               external_account_number:
                 headerIndexMap.externalAccountNumber !== undefined
-                  ? trimCell(row[headerIndexMap.externalAccountNumber])
+                  ? pickSearchString(row[headerIndexMap.externalAccountNumber])
                   : undefined,
               notes:
                 headerIndexMap.notes !== undefined && row[headerIndexMap.notes]
@@ -991,7 +1213,8 @@ const FundTransfersPage: React.FC = () => {
             key="fund-transfer-batch"
             selectedRowKeys={selectedRowKeys}
             buttonText={t('components.uniBatch.batchActions')}
-            menuItems={batchMenuItems}
+            menuItems={fundTransferToolbarBatchMenuItems}
+            appendAuditDetail={false}
           />,
         ]}
         request={async (params, sort, _filter, searchFormValues) => {
@@ -1003,10 +1226,10 @@ const FundTransfersPage: React.FC = () => {
             const res = await fundTransferService.list({
               skip: ((current || 1) - 1) * (pageSize || 20),
               limit: pageSize || 20,
-              keyword: pickSearchString(searchFormValues, 'keyword'),
-              transfer_code: pickSearchString(searchFormValues, 'transfer_code'),
+              keyword: pickSearchString(searchFormValues?.keyword),
+              transfer_code: pickSearchString(searchFormValues?.transfer_code),
               transfer_type: searchFormValues?.transfer_type as FundTransferType | undefined,
-              status: pickSearchString(searchFormValues, 'status'),
+              status: pickSearchString(searchFormValues?.status),
               transfer_date_start: range?.[0],
               transfer_date_end: range?.[1],
               sort_field: sortField,
@@ -1021,139 +1244,16 @@ const FundTransfersPage: React.FC = () => {
         }}
       />
 
-      <FormModalTemplate
-        key={
-          editing
-            ? `edit-fund-transfer-${editing.id}`
-            : createSeed
-              ? 'create-fund-transfer-copy'
-              : 'create-fund-transfer'
-        }
-        title={editing ? t(`${P}.editTitle`) : t(`${P}.createTitle`)}
-        open={modalOpen}
-        onOpenChange={(open) => {
-          setModalOpen(open);
-          if (!open) setCreateSeed(undefined);
-        }}
-        width={MODAL_CONFIG.LARGE_WIDTH}
-        grid={false}
-        onFinish={async (values) => {
-          await handleSubmit(values as Record<string, unknown>);
-        }}
-        initialValues={modalInitialValues}
-      >
-        <Row gutter={16}>
-          <Col span={12}>
-            <ProFormDatePicker
-              name="transfer_date"
-              label={t(`${P}.field.date`)}
-              rules={[{ required: true }]}
-              fieldProps={{ style: { width: '100%' } }}
-            />
-          </Col>
-          <Col span={12}>
-            <ProFormSelect
-              name="transfer_type"
-              label={t(`${P}.field.transferType`)}
-              rules={[{ required: true }]}
-              options={transferTypeOptions}
-            />
-          </Col>
-          <Col span={12}>
-            <ProFormDigit
-              name="amount"
-              label={t(`${P}.field.amount`)}
-              min={0.01}
-              rules={[{ required: true }]}
-              fieldProps={{ precision: 2, style: { width: '100%' } }}
-            />
-          </Col>
-          <Col span={12}>
-            <ProFormSelect
-              name="payment_method"
-              label={t(`${P}.field.paymentMethod`)}
-              rules={[{ required: true }]}
-              options={paymentMethodOptions}
-            />
-          </Col>
-          <ProFormDependency name={['transfer_type']}>
-            {({ transfer_type }) => {
-              const type = String(transfer_type || 'internal');
-              const showFrom = type === 'internal' || type === 'external_out';
-              const showTo = type === 'internal' || type === 'external_in';
-              const showExternal = type === 'external_out' || type === 'external_in';
-              return (
-                <>
-                  {showFrom ? (
-                    <Col span={12}>
-                      <ProFormSelect
-                        name="from_bank_account_id"
-                        label={t(`${P}.field.fromAccount`)}
-                        rules={[{ required: true }]}
-                        options={accountOptions}
-                        showSearch
-                      />
-                    </Col>
-                  ) : null}
-                  {showTo ? (
-                    <Col span={12}>
-                      <ProFormSelect
-                        name="to_bank_account_id"
-                        label={t(`${P}.field.toAccount`)}
-                        rules={[{ required: true }]}
-                        options={accountOptions}
-                        showSearch
-                      />
-                    </Col>
-                  ) : null}
-                  {showExternal ? (
-                    <>
-                      <Col span={12}>
-                        <ProFormText
-                          name="external_account_name"
-                          label={t(`${P}.field.externalAccountName`)}
-                          rules={[{ required: true }]}
-                        />
-                      </Col>
-                      <Col span={12}>
-                        <ProFormText
-                          name="external_bank_name"
-                          label={t(`${P}.field.externalBankName`)}
-                          rules={[{ required: true }]}
-                        />
-                      </Col>
-                      <Col span={12}>
-                        <ProFormText
-                          name="external_account_number"
-                          label={t(`${P}.field.externalAccountNumber`)}
-                          rules={[{ required: true }]}
-                        />
-                      </Col>
-                    </>
-                  ) : null}
-                </>
-              );
-            }}
-          </ProFormDependency>
-          <Col span={24}>
-            <DocumentAttachmentsField name="attachments" category="fund_transfer_attachments" />
-          </Col>
-          <Col span={24}>
-            <ProFormTextArea name="notes" label={t(`${P}.field.notes`)} fieldProps={{ rows: 2 }} />
-          </Col>
-        </Row>
-      </FormModalTemplate>
-
       <DetailDrawerTemplate
         open={detailOpen}
         onClose={() => setDetailOpen(false)}
-        size={DRAWER_CONFIG.STANDARD_WIDTH}
+        width={DRAWER_CONFIG.STANDARD_WIDTH}
         title={detailRecord?.transfer_code || t(`${P}.detailTitle`)}
         loading={detailLoading}
         extra={
           detailRecord ? (
             <DetailDrawerActions
-              items={[
+              actions={[
                 {
                   key: 'workflow',
                   visible: true,
@@ -1172,7 +1272,7 @@ const FundTransfersPage: React.FC = () => {
                       approvedStatuses={['已审核']}
                       rejectedStatuses={['已驳回', '驳回']}
                       theme="default"
-                      size="medium"
+                      size="middle"
                       onSuccess={() => void loadDetail(detailRecord.id)}
                     />
                   ),

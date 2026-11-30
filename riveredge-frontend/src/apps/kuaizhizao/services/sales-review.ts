@@ -85,6 +85,8 @@ export interface SalesReview {
   customer_follow_up_id?: number | null;
   salesman_id?: number | null;
   salesman_name?: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
   sales_order_id?: number | null;
   sales_order_code?: string | null;
   total_quantity?: number | string;
@@ -115,6 +117,8 @@ export interface SalesReviewListItem {
   total_quantity?: number | string;
   total_amount?: number | string;
   salesman_name?: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
   sales_order_code?: string | null;
   created_at?: string;
   updated_at?: string;
@@ -181,11 +185,14 @@ export interface SalesReviewCreatePayload {
   production_notes?: string | null;
   sales_opinion?: string | null;
   remarks?: string | null;
+  attachments?: unknown[] | null;
   quotation_id?: number | null;
   quotation_code?: string | null;
   customer_follow_up_id?: number | null;
   salesman_id?: number | null;
   salesman_name?: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
   items: SalesReviewItemInput[];
   review_dept_plan?: SalesReviewDeptPlanItem[];
   documentFlowSourceType?: 'quotation' | string;

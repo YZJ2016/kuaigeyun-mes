@@ -1,7 +1,7 @@
 /**
  * 收款退款 / 付款退款共享列表页
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type Key } from 'react';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import {
   ProForm,
@@ -11,7 +11,7 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Modal, Alert, Table, Form, theme } from 'antd';
+import { App, Button, Modal, Form, theme } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -34,15 +34,22 @@ import {
 } from '../../../utils/financeFormLayout';
 import {
   UniPullQueryModal,
-  filterByPullScope,
-  paginatePullRows,
   renderPullQueryReviewStatus,
-  UNI_PULL_QUERY_MAX_FETCH_LIMIT,
   useUniPullQuery,
 } from '../../../../../components/uni-pull-query';
-import { UniPullLoadButton } from '../../../../../components/uni-pull';
+import { loadFinancePullCandidatePage } from './loadFinancePullCandidatePage';
+import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
+import {
+  UniBatchMenuButton,
+  pickCapability,
+  runCapabilityBatchLoop,
+  useAuditBatchRunner,
+  withDocumentSubmitCombinedItem,
+  type UniBatchMenuItem,
+} from '../../../../../components/uni-batch';
+import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { buildKuaicaiwuPullCreateMenuItems, getKuaicaiwuDocumentAction } from '../../../constants/documentActionRegistry';
-import { getStatusDisplay } from '../../../../kuaizhizao/constants/documentStatus';
+import { getStatusDisplay, isPendingReviewStatus } from '../../../../kuaizhizao/constants/documentStatus';
 import { financeRefundCapabilityReasonMessage } from '../../../utils/financeRefundCapabilityMessages';
 import { getFinanceVoucherLifecycle } from '../../../utils/financeLifecycle';
 import {
@@ -65,6 +72,7 @@ import DocumentAttachmentsField from '../../../../kuaizhizao/components/Document
 import {
   financeDocCodePartnerSearchColumns,
   financeDocCreatedUpdatedColumns,
+  FINANCE_DOC_PINNED_STATUS_FIELD,
   resolveReceiptListParams,
   resolvePaymentListParams,
 } from '../../../utils/financeListCore';
@@ -100,6 +108,19 @@ import {
 type RefundMode = 'receipt-refund' | 'payment-refund';
 type RefundVoucher = ReceiptVoucher | PaymentVoucher;
 type PullCandidate = ReceiptRefundPullCandidate | PaymentRefundPullCandidate;
+
+function refundReviewRaw(record: RefundVoucher): string {
+  return String((record as ReceiptVoucher).review_status || '').trim();
+}
+
+function refundReviewEditable(record: RefundVoucher): boolean {
+  const raw = refundReviewRaw(record);
+  return raw === '' || raw === '草稿' || raw === 'draft' || raw === '驳回' || raw === 'rejected' || raw === '已驳回';
+}
+
+function refundReviewApproved(record: RefundVoucher): boolean {
+  return (record as ReceiptVoucher).audit?.phase === 'approved';
+}
 
 type Props = {
   mode: RefundMode;
@@ -176,10 +197,18 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
     [navigate, openFinanceVoucherDetail],
   );
   const actionRef = useRef<ActionType>();
+  const tableRowsRef = useRef<RefundVoucher[]>([]);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const filterSourceIdRef = useRef<number | null>(null);
   const [filterSourceId, setFilterSourceId] = useState<number | null>(null);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
   const perms = useResourcePermissions(cfg.resource);
+  const refundEntityType = mode === 'receipt-refund' ? 'receipt_refund' : 'payment_refund';
+  const refundEntityName =
+    mode === 'receipt-refund'
+      ? t('app.kuaicaiwu.menu.finance-management.receipt-refunds')
+      : t('app.kuaicaiwu.menu.finance-management.payment-refunds');
+  const refundAuditEnabled = useAuditRequired(refundEntityType, false);
   const refundCapabilityNs =
     mode === 'receipt-refund' ? 'app.kuaicaiwu.receiptRefund' : 'app.kuaicaiwu.paymentRefund';
   const paymentMethodOptions = useMemo(() => getPaymentMethodOptions(t), [t]);
@@ -347,16 +376,14 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
     scopeOptions: pullQueryScopeOptions,
     defaultScope: 'pullable',
     isRowDisabled: (record) => !isPullSelectable(record),
-    loadData: async ({ keyword, page, pageSize, scope }) => {
+    loadData: async (params) => {
       try {
-        const res = await cfg.listPullCandidates({
-          skip: 0,
-          limit: UNI_PULL_QUERY_MAX_FETCH_LIMIT,
-          keyword: keyword.trim() || undefined,
-        });
-        const rows = res.data || [];
-        const filtered = filterByPullScope(rows, scope, isPullSelectable);
-        return paginatePullRows(filtered, page, pageSize);
+        return await loadFinancePullCandidatePage(
+          params,
+          params.scope,
+          isPullSelectable,
+          (api) => cfg.listPullCandidates(api),
+        );
       } catch (e) {
         messageApi.error(getApiErrorMessage(e, t(`${NS}.loadSourceFailed`)));
         return { data: [], total: 0 };
@@ -529,6 +556,246 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
     }
   };
 
+  const handleBatchConfirm = async (keys: Key[]) => {
+    try {
+      let done = 0;
+      for (const key of keys) {
+        const row = tableRowsRef.current.find((item) => Number(item.id) === Number(key));
+        if (row && !refundReviewApproved(row)) {
+          messageApi.warning(t(`${NS}.confirmRequiresApproved`));
+          continue;
+        }
+        await cfg.confirm(Number(key));
+        done += 1;
+      }
+      if (done > 0) {
+        messageApi.success(t(`${NS}.batchConfirmed`, { count: done }));
+      }
+      setSelectedRowKeys([]);
+      actionRef.current?.reload();
+    } catch (e) {
+      messageApi.error(getApiErrorMessage(e, t('app.kuaicaiwu.common.batchConfirmFailed')));
+    }
+  };
+
+  const handleBatchCancel = async (keys: Key[]) => {
+    try {
+      for (const key of keys) {
+        await cfg.cancel(Number(key));
+      }
+      messageApi.success(t(`${NS}.batchVoided`, { count: keys.length }));
+      setSelectedRowKeys([]);
+      actionRef.current?.reload();
+    } catch (e) {
+      messageApi.error(getApiErrorMessage(e, t('app.kuaicaiwu.common.batchVoidFailed')));
+    }
+  };
+
+  const openPullCreate = useCallback(() => {
+    if (!perms.canCreate) return;
+    pullQuery.openModal();
+  }, [perms.canCreate, pullQuery]);
+
+  const refundAuditApi = mode === 'receipt-refund' ? receiptRefundService : paymentRefundService;
+  const {
+    runAction: runRefundAuditBatch,
+    auditModal: refundAuditModal,
+  } = useAuditBatchRunner<RefundVoucher>({
+    permGates: perms,
+    handlers: {
+      approve: (id) => refundAuditApi.approve(id),
+      revoke: (id) => refundAuditApi.revoke(id),
+      withdraw: (id) => refundAuditApi.withdraw(id),
+    },
+    onBatchComplete: () => {
+      setSelectedRowKeys([]);
+      actionRef.current?.reload();
+    },
+    auditEntity: {
+      entityType: refundEntityType,
+      entityName: refundEntityName,
+    },
+  });
+
+  const refundToolbarAuditMenus = useMemo(() => {
+    const selected = tableRowsRef.current.filter((row) => selectedRowKeys.includes(row.id));
+    const reviewOf = (row: RefundVoucher) => refundReviewRaw(row);
+    const allowed = (row: RefundVoucher, key: string) => pickCapability(row, key)?.allowed === true;
+    const run = (
+      records: RefundVoucher[],
+      capabilityKey: string,
+      permAllowed: boolean,
+      onRun: (id: number) => Promise<unknown>,
+      notAllowedMessage?: string,
+    ) =>
+      runCapabilityBatchLoop({
+        keys: records.map((row) => Number(row.id)),
+        records,
+        capabilityKey,
+        permAllowed,
+        notAllowedMessage,
+        onRun,
+        onSuccess: () => {
+          setSelectedRowKeys([]);
+          actionRef.current?.reload();
+        },
+        message: messageApi,
+        t,
+      });
+    const submitRows = selected.filter((row) => allowed(row, 'submit'));
+    const canSubmit = Boolean(perms.canAction?.('submit'));
+    const submitDisabled = !selected.some((row) => allowed(row, 'submit'));
+    const onBatchSuccess = () => {
+      setSelectedRowKeys([]);
+      actionRef.current?.reload();
+    };
+    const submitItems: UniBatchMenuItem[] = withDocumentSubmitCombinedItem(
+      [
+        {
+          key: 'submit',
+          label: t('common.submit'),
+          disabled: submitDisabled,
+          onClick: () => run(submitRows, 'submit', canSubmit, (id) => refundAuditApi.commit(id)),
+        },
+        {
+          key: 'withdraw-submit',
+          label: t(`${NS}.toolbar.withdrawSubmit`),
+          disabled: !selected.some((row) => reviewOf(row) === 'SUBMITTED' && allowed(row, 'withdraw_submit')),
+          onClick: () =>
+            run(
+              selected.filter((row) => reviewOf(row) === 'SUBMITTED' && allowed(row, 'withdraw_submit')),
+              'withdraw_submit',
+              canSubmit,
+              (id) => refundAuditApi.withdraw(id),
+            ),
+        },
+        {
+          key: 'submit-review',
+          label: t(`${NS}.toolbar.submitReview`),
+          disabled: !selected.some((row) => reviewOf(row) === 'SUBMITTED' && allowed(row, 'submit_review')),
+          onClick: () =>
+            run(
+              selected.filter((row) => reviewOf(row) === 'SUBMITTED' && allowed(row, 'submit_review')),
+              'submit_review',
+              canSubmit,
+              (id) => refundAuditApi.submitForReview(id),
+              t(`${NS}.toolbar.submitReviewNotAllowed`),
+            ),
+        },
+      ],
+      {
+        t,
+        message: messageApi,
+        disabled: submitDisabled,
+        commitRecords: submitRows,
+        permAllowed: canSubmit,
+        commit: (id) => refundAuditApi.commit(id),
+        submitReview: (id) => refundAuditApi.submitForReview(id),
+        onSuccess: onBatchSuccess,
+      },
+    );
+    const approveRows = selected.filter(
+      (row) => reviewOf(row) !== 'SUBMITTED' && isPendingReviewStatus(reviewOf(row)) && allowed(row, 'approve'),
+    );
+    const auditItems: UniBatchMenuItem[] = [
+      {
+        key: 'approve',
+        label: t('components.uniAction.audit'),
+        disabled: !selected.some(
+          (row) => reviewOf(row) !== 'SUBMITTED' && isPendingReviewStatus(reviewOf(row)) && allowed(row, 'approve'),
+        ),
+        onClick: () =>
+          void runRefundAuditBatch(
+            'approve',
+            approveRows.map((row) => Number(row.id)),
+            approveRows,
+            refundAuditEnabled,
+          ),
+      },
+      {
+        key: 'withdraw-review',
+        label: t(`${NS}.toolbar.withdrawReview`),
+        disabled: !selected.some(
+          (row) => reviewOf(row) !== 'SUBMITTED' && isPendingReviewStatus(reviewOf(row)) && allowed(row, 'withdraw_submit'),
+        ),
+        onClick: () =>
+          run(
+            selected.filter(
+              (row) => reviewOf(row) !== 'SUBMITTED' && isPendingReviewStatus(reviewOf(row)) && allowed(row, 'withdraw_submit'),
+            ),
+            'withdraw_submit',
+            Boolean(perms.canAction?.('submit')),
+            (id) => refundAuditApi.withdraw(id),
+          ),
+      },
+      {
+        key: 'revoke',
+        label: t(`${NS}.toolbar.revoke`),
+        disabled: !selected.some((row) => allowed(row, 'revoke_approval')),
+        onClick: () =>
+          run(
+            selected.filter((row) => allowed(row, 'revoke_approval')),
+            'revoke_approval',
+            Boolean(perms.canAction?.('revoke')),
+            (id) => refundAuditApi.revoke(id),
+          ),
+      },
+    ];
+    return { submitItems, auditItems };
+  }, [
+    selectedRowKeys,
+    t,
+    messageApi,
+    perms,
+    NS,
+    refundAuditApi,
+    runRefundAuditBatch,
+    refundAuditEnabled,
+  ]);
+
+  const batchMenuItems = useMemo(
+    () => [
+      ...(perms.canAction?.('audit')
+        ? [
+            {
+              key: 'batch-confirm',
+              label: t(`${NS}.confirmAction`),
+              requireConfirm: true,
+              confirmTitle: (count: number) => t(`${NS}.batchConfirmTitle`, { count }),
+              confirmDescription: t(`${NS}.batchConfirmDesc`),
+              onClick: handleBatchConfirm,
+            },
+          ]
+        : []),
+      ...(perms.canAction?.('revoke')
+        ? [
+            {
+              key: 'batch-cancel',
+              label: t('app.kuaicaiwu.common.batchVoid'),
+              requireConfirm: true,
+              confirmTitle: (count: number) => t(`${NS}.batchVoidTitle`, { count }),
+              confirmDescription: t(`${NS}.batchVoidDesc`),
+              onClick: handleBatchCancel,
+            },
+          ]
+        : []),
+    ],
+    [NS, perms, t, mode],
+  );
+
+  const refundToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(
+    () => [
+      ...refundToolbarAuditMenus.submitItems,
+      { key: 'refund-batch-div-audit', label: '—', disabled: true, onClick: () => {} },
+      ...refundToolbarAuditMenus.auditItems,
+      ...(batchMenuItems.length > 0
+        ? [{ key: 'refund-batch-div-ops', label: '—', disabled: true, onClick: () => {} } as UniBatchMenuItem]
+        : []),
+      ...batchMenuItems,
+    ],
+    [batchMenuItems, refundToolbarAuditMenus.auditItems, refundToolbarAuditMenus.submitItems],
+  );
+
   const handleConfirm = (record: RefundVoucher) => {
     getAntdModal().confirm({
       title: t(`${NS}.confirmTitle`),
@@ -635,7 +902,7 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
 
   const columns: ProColumns<RefundVoucher>[] = useMemo(
     () =>
-      alignProColumns<RefundVoucher>(
+      alignProColumns(
         [
           ...financeDocCodePartnerSearchColumns({
             docCodeLabel: t(`${NS}.col.code`),
@@ -764,17 +1031,39 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
               const acts: React.ReactNode[] = [
                 <Button key="det" {...rowActionKind('read')} onClick={() => openDetail(record)} />,
               ];
-              if (record.status === 'Draft' && perms.canAction?.('audit')) {
+              if (
+                record.status === 'Draft'
+                && refundReviewApproved(record)
+                && perms.canAction?.('audit')
+              ) {
                 acts.push(
                   <ActionConfirmPopconfirm title={t(`${NS}.confirmTitle`)} description={t(`${NS}.confirmContent`, { code: (record as Record<string, string>)[cfg.codeField] })} onConfirm={() => executeConfirm(record)}>
-              <Button key="cf" {...rowActionKind('audit')} onClick={(e) => e.stopPropagation()} />
+              <Button
+                key="cf"
+                {...rowActionKind('audit')}
+                {...rowActionLabelKeep()}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {t(`${NS}.confirmAction`)}
+              </Button>
             </ActionConfirmPopconfirm>,
                 );
               }
-              if (record.status === 'Draft' && perms.canAction?.('revoke')) {
+              if (
+                record.status === 'Draft'
+                && refundReviewEditable(record)
+                && perms.canAction?.('revoke')
+              ) {
                 acts.push(
                   <ActionConfirmPopconfirm title={t(`${NS}.cancelTitle`)} description={t(`${NS}.cancelContent`, { code: (record as Record<string, string>)[cfg.codeField] })} onConfirm={() => executeCancel(record)}>
-              <Button key="ca" {...rowActionKind('obsolete')} onClick={(e) => e.stopPropagation()} />
+              <Button
+                key="ca"
+                {...rowActionKind('obsolete')}
+                {...rowActionLabelKeep()}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {t(`${NS}.voidAction`)}
+              </Button>
             </ActionConfirmPopconfirm>,
                 );
               }
@@ -788,7 +1077,14 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
                     })}
                     onConfirm={() => executeUnconfirm(record)}
                   >
-                    <Button key="uc" {...rowActionKind('revoke')} onClick={(e) => e.stopPropagation()} />
+                    <Button
+                      key="uc"
+                      {...rowActionKind('revoke')}
+                      {...rowActionLabelKeep()}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {t(`${NS}.unconfirm`)}
+                    </Button>
                   </ActionConfirmPopconfirm>,
                 );
               }
@@ -818,11 +1114,12 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
         ],
         SALES_DOC_LIST_FIELD_RANK,
       ),
-    [t, cfg, partnerOptions, perms, openDetail, executeConfirm, executeCancel, executeUnconfirm, executeSyncBank, canRepairBankFlow, NS],
+    [t, cfg, partnerOptions, perms, openDetail, executeConfirm, executeCancel, executeUnconfirm, executeSyncBank, canRepairBankFlow, NS, mode],
   );
 
 
   return (
+    <>
     <ListPageTemplate helpViewConfig={undefined}>
       {filterSourceId != null ? (
         <Alert
@@ -850,25 +1147,108 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
         columnPersistenceId={columnPersistenceId}
         columns={columns}
         rowKey="id"
-        headerTitle={undefined}
-        toolBarRender={() => [
-          perms.canCreate ? (
-            <UniPullLoadButton
-              key="pull-refund"
-              compactKey="pull-refund"
-              label={pullAction.label}
-              type="primary"
-              variant="solid"
-              menuItems={buildKuaicaiwuPullCreateMenuItems([
-                {
-                  key: cfg.pullActionKey,
-                  actionKey: cfg.pullActionKey,
-                  onClick: () => pullQuery.openModal(),
-                },
-              ])}
-            />
-          ) : null,
+        showAdvancedSearch
+        pinnedTabsField={FINANCE_DOC_PINNED_STATUS_FIELD}
+        enableRowSelection={
+          Boolean(perms.canAction?.('audit'))
+          || Boolean(perms.canAction?.('revoke'))
+          || Boolean(perms.canAction?.('submit'))
+        }
+        selectedRowKeys={selectedRowKeys}
+        onRowSelectionChange={setSelectedRowKeys}
+        onTableDataChange={(rows) => {
+          tableRowsRef.current = rows;
+        }}
+        showCreateButton={false}
+        createButtonText={t(`${NS}.createTitle`)}
+        onCreate={perms.canCreate ? openPullCreate : undefined}
+        toolBarActions={[
+          <UniBatchMenuButton
+            key={`${mode}-submit`}
+            selectedRowKeys={selectedRowKeys}
+            buttonText={t('common.submit')}
+            menuItems={refundToolbarAuditMenus.submitItems}
+          />,
+          <UniBatchMenuButton
+            key={`${mode}-audit`}
+            selectedRowKeys={selectedRowKeys}
+            buttonText={t('components.uniAction.audit')}
+            menuItems={refundToolbarAuditMenus.auditItems}
+          />,
         ]}
+        toolBarActionsAfterDelete={
+          batchMenuItems.length
+            ? [
+                <UniBatchMenuButton
+                  key="refund-batch-actions"
+                  selectedRowKeys={selectedRowKeys}
+                  buttonText={t('components.uniBatch.batchActions')}
+                  menuItems={refundToolbarBatchMenuItems}
+                  appendAuditDetail={false}
+                />,
+              ]
+            : undefined
+        }
+        toolBarRender={() =>
+          perms.canCreate
+            ? [
+                <UniPullCreateToolbar
+                  key="create-refund-with-pull"
+                  compactKey="create-refund-with-pull"
+                  createIcon={<PlusOutlined />}
+                  createLabel={t(`${NS}.createTitle`)}
+                  onCreate={openPullCreate}
+                  menuItems={[
+                    ...buildKuaicaiwuPullCreateMenuItems([
+                      {
+                        key: cfg.pullActionKey,
+                        actionKey: cfg.pullActionKey,
+                        onClick: () => pullQuery.openModal(),
+                      },
+                    ]),
+                    ...(mode === 'receipt-refund'
+                      ? [
+                          { key: 'copy-divider', type: 'divider' as const },
+                          {
+                            key: 'copy-selected',
+                            label: t(`${NS}.copySelectedCreate`),
+                            disabled: selectedRowKeys.length !== 1,
+                            onClick: () => {
+                              void (async () => {
+                                const row = tableRowsRef.current.find((item) =>
+                                  selectedRowKeys.includes(item.id),
+                                );
+                                if (!row) return;
+                                try {
+                                  const detail = await receiptRefundService.get(row.id);
+                                  const fromLinks = (detail.source_vouchers || [])
+                                    .map((item) => Number(item.id))
+                                    .filter((id) => id > 0);
+                                  const sourceIds = fromLinks.length
+                                    ? fromLinks
+                                    : detail.source_voucher_id
+                                      ? [Number(detail.source_voucher_id)]
+                                      : [];
+                                  if (!sourceIds.length) {
+                                    messageApi.warning(t(`${NS}.selectSource`));
+                                    return;
+                                  }
+                                  await openPullPreview(sourceIds);
+                                } catch (e) {
+                                  messageApi.error(
+                                    getApiErrorMessage(e, t(`${NS}.loadSourceFailed`)),
+                                  );
+                                }
+                              })();
+                            },
+                          },
+                        ]
+                      : []),
+                  ]}
+                />,
+              ]
+            : []
+        }
         request={async (params, sort, _filter, searchFormValues) => {
           const sourceId = filterSourceIdRef.current;
           const listParams = {
@@ -914,6 +1294,7 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
         scopeOptions={pullQuery.scopeOptions}
         scope={pullQuery.scope}
         onScopeChange={pullQuery.handleScopeChange}
+        pullQuery={pullQuery.pullQuery}
         okText={pullAction.targetLabel}
       />
 
@@ -999,9 +1380,15 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
         extra={
           detailRecord ? (
             <>
-              {detailRecord.status === 'Draft' && perms.canAction?.('audit') ? (
-                <Button {...rowActionKind('audit')} onClick={() => handleConfirm(detailRecord)}>
-                  {t('common.confirm')}
+              {detailRecord.status === 'Draft'
+              && refundReviewApproved(detailRecord)
+              && perms.canAction?.('audit') ? (
+                <Button
+                  {...rowActionKind('audit')}
+                  {...rowActionLabelKeep()}
+                  onClick={() => handleConfirm(detailRecord)}
+                >
+                  {t(`${NS}.confirmAction`)}
                 </Button>
               ) : null}
               {detailRecord.status === 'Confirmed' && perms.canAction?.('revoke') ? (
@@ -1012,7 +1399,11 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
                   })}
                   onConfirm={() => executeUnconfirm(detailRecord)}
                 >
-                  <Button {...rowActionKind('revoke')} onClick={(e) => e.stopPropagation()}>
+                  <Button
+                    {...rowActionKind('revoke')}
+                    {...rowActionLabelKeep()}
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     {t(`${NS}.unconfirm`)}
                   </Button>
                 </ActionConfirmPopconfirm>
@@ -1031,6 +1422,8 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
         }
       />
     </ListPageTemplate>
+    {refundAuditModal}
+    </>
   );
 };
 

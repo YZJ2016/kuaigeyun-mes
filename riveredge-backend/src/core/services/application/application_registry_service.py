@@ -275,6 +275,7 @@ class ApplicationRegistryService:
         else:
             logger.warning("没有注册任何应用 API 路由，请检查 core_applications 是否已安装并启用")
 
+
     @classmethod
     def _module_exists(cls, module_path: str) -> bool:
         """

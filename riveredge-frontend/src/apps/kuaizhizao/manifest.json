@@ -545,9 +545,19 @@
             "permission": "kuaizhizao:production-execution-reporting:read"
           },
           {
+            "title": "app.kuaizhizao.menu.production-execution.production-inbound-notices",
+            "path": "/apps/kuaizhizao/production-execution/production-inbound-notices",
+            "sort_order": 4,
+            "meta": {
+              "module": "production",
+              "node": "production_inbound_notice"
+            },
+            "permission": "kuaizhizao:production-inbound-notice:read"
+          },
+          {
             "title": "app.kuaizhizao.menu.production-execution.inbound",
             "path": "/apps/kuaizhizao/production-execution/inbound",
-            "sort_order": 4,
+            "sort_order": 5,
             "meta": {
               "module": "production",
               "node": "finished_goods_receipt"
@@ -557,7 +567,7 @@
           {
             "title": "app.kuaizhizao.menu.production-execution.rework-orders",
             "path": "/apps/kuaizhizao/production-execution/rework-orders",
-            "sort_order": 5,
+            "sort_order": 6,
             "meta": {
               "module": "production",
               "node": "rework_order"
@@ -567,7 +577,7 @@
           {
             "title": "app.kuaizhizao.menu.production-execution.packing-binding",
             "path": "/apps/kuaizhizao/production-execution/packing-binding",
-            "sort_order": 6.5,
+            "sort_order": 7,
             "meta": {
               "module": "production",
               "node": "work_order"
@@ -1705,6 +1715,28 @@
       ],
       "data_scope_key": null
     },
+    "quality-management-inspection-items": {
+      "permission_prefix": "kuaizhizao:quality-management-inspection-items",
+      "display_fields": [
+        "id",
+        "uuid",
+        "item_code",
+        "item_name",
+        "label"
+      ],
+      "data_scope_key": null
+    },
+    "quality-management-inspection-plans": {
+      "permission_prefix": "kuaizhizao:quality-management-inspection-plans",
+      "display_fields": [
+        "id",
+        "uuid",
+        "plan_code",
+        "plan_name",
+        "label"
+      ],
+      "data_scope_key": null
+    },
     "outsource-issue": {
       "permission_prefix": "kuaizhizao:outsource-issue",
       "display_fields": [
@@ -1760,8 +1792,173 @@
       ],
       "data_scope_key": "kuaizhizao:outsource-settlement"
     },
-    "quality-management-nonconformity-reports": {
-      "permission_prefix": "kuaizhizao:quality-management-nonconformity-reports",
+    "customer-follow-up": {
+      "permission_prefix": "kuaizhizao:customer-follow-up",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:customer-follow-up"
+    },
+    "sales-forecast": {
+      "permission_prefix": "kuaizhizao:sales-forecast",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:sales-forecast"
+    },
+    "purchase-order-change": {
+      "permission_prefix": "kuaizhizao:purchase-order-change",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:purchase-order-change"
+    },
+    "receipt-notice": {
+      "permission_prefix": "kuaizhizao:receipt-notice",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:receipt-notice"
+    },
+    "production-inbound-notice": {
+      "permission_prefix": "kuaizhizao:production-inbound-notice",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:production-inbound-notice"
+    },
+    "demand": {
+      "permission_prefix": "kuaizhizao:demand",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:demand"
+    },
+    "plan-management-demand-management": {
+      "permission_prefix": "kuaizhizao:plan-management-demand-management",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:plan-management-demand-management"
+    },
+    "plan-management-demand-computation": {
+      "permission_prefix": "kuaizhizao:plan-management-demand-computation",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:plan-management-demand-computation"
+    },
+    "plan-management-demand-change": {
+      "permission_prefix": "kuaizhizao:plan-management-demand-change",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:plan-management-demand-change"
+    },
+    "plan-management-scheduling": {
+      "permission_prefix": "kuaizhizao:plan-management-scheduling",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:plan-management-scheduling"
+    },
+    "material-return": {
+      "permission_prefix": "kuaizhizao:material-return",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:material-return"
+    },
+    "warehouse-management-customer-material-registration": {
+      "permission_prefix": "kuaizhizao:warehouse-management-customer-material-registration",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:warehouse-management-customer-material-registration"
+    },
+    "material-borrow": {
+      "permission_prefix": "kuaizhizao:material-borrow",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:material-borrow"
+    },
+    "delivery-notice": {
+      "permission_prefix": "kuaizhizao:delivery-notice",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:delivery-notice"
+    },
+    "production-execution-packing-binding": {
+      "permission_prefix": "kuaizhizao:production-execution-packing-binding",
+      "display_fields": [
+        "id",
+        "uuid",
+        "code",
+        "name",
+        "label"
+      ],
+      "data_scope_key": "kuaizhizao:production-execution-packing-binding"
+    },
+    "performance-shifts": {
+      "permission_prefix": "kuaizhizao:performance-shifts",
       "display_fields": [
         "id",
         "uuid",
@@ -1883,6 +2080,11 @@
       "master-data:factory:work-center",
       "master-data:supply-chain:supplier"
     ],
+    "production-inbound-notice": [
+      "kuaizhizao:work-order",
+      "master-data:material",
+      "master-data:warehouse:warehouse"
+    ],
     "sales-delivery": [
       "master-data:supply-chain:customer",
       "master-data:material",
@@ -1936,8 +2138,10 @@
     "inbound": [
       "master-data:material",
       "master-data:warehouse:warehouse",
-      "purchase-order",
-      "receipt-notice"
+      "kuaizhizao:purchase-order",
+      "kuaizhizao:receipt-notice",
+      "kuaizhizao:production-inbound-notice",
+      "kuaizhizao:work-order"
     ],
     "outbound": [
       "master-data:material",
@@ -1992,6 +2196,9 @@
       "master-data:supply-chain:supplier",
       "master-data:material",
       "master-data:process:operation"
+    ],
+    "quality-management-inspection-plans": [
+      "kuaizhizao:quality-management-inspection-items"
     ]
   },
   "permissions": [
@@ -3299,6 +3506,12 @@
     "kuaizhizao:quality-management-incoming-inspection:reject",
     "kuaizhizao:quality-management-incoming-inspection:print",
     "kuaizhizao:quality-management-incoming-inspection:execute",
+    "kuaizhizao:quality-management-inspection-items:read",
+    "kuaizhizao:quality-management-inspection-items:create",
+    "kuaizhizao:quality-management-inspection-items:delete",
+    "kuaizhizao:quality-management-inspection-items:update",
+    "kuaizhizao:quality-management-inspection-items:import",
+    "kuaizhizao:quality-management-inspection-items:export",
     "kuaizhizao:quality-management-inspection-plans:read",
     "kuaizhizao:quality-management-inspection-plans:create",
     "kuaizhizao:quality-management-inspection-plans:delete",
@@ -3492,6 +3705,18 @@
     "kuaizhizao:receipt-notice:audit",
     "kuaizhizao:receipt-notice:reject",
     "kuaizhizao:receipt-notice:print",
+    "kuaizhizao:production-inbound-notice:read",
+    "kuaizhizao:production-inbound-notice:create",
+    "kuaizhizao:production-inbound-notice:delete",
+    "kuaizhizao:production-inbound-notice:update",
+    "kuaizhizao:production-inbound-notice:import",
+    "kuaizhizao:production-inbound-notice:export",
+    "kuaizhizao:production-inbound-notice:submit",
+    "kuaizhizao:production-inbound-notice:revoke",
+    "kuaizhizao:production-inbound-notice:approve",
+    "kuaizhizao:production-inbound-notice:audit",
+    "kuaizhizao:production-inbound-notice:reject",
+    "kuaizhizao:production-inbound-notice:print",
     "kuaizhizao:repair-order:read",
     "kuaizhizao:repair-order:create",
     "kuaizhizao:repair-order:delete",
@@ -4253,6 +4478,24 @@
       "config_section": "procurement_order"
     },
     {
+      "node_key": "production_inbound_notice",
+      "entity_type": "production_inbound_notice",
+      "resource": "kuaizhizao:production-inbound-notice",
+      "name": "生产入库通知审核",
+      "template": "simple",
+      "config_category": "production",
+      "config_section": "production_execution"
+    },
+    {
+      "node_key": "purchase_receipt",
+      "entity_type": "purchase_receipt",
+      "resource": "kuaizhizao:inbound",
+      "name": "采购入库审核",
+      "template": "simple",
+      "config_category": "procurement",
+      "config_section": "procurement_order"
+    },
+    {
       "node_key": "reporting_record",
       "entity_type": "reporting_record",
       "resource": "kuaizhizao:reporting-record",
@@ -4771,6 +5014,18 @@
       "allow_manual_edit": true
     },
     {
+      "page_code": "kuaizhizao-production-inbound-notice",
+      "page_name": "生产入库通知",
+      "page_path": "/apps/kuaizhizao/production-execution/production-inbound-notices",
+      "code_field": "notice_code",
+      "code_field_label": "生产入库通知单编码",
+      "module": "快制造",
+      "module_icon": "tool",
+      "auto_generate": true,
+      "rule_code": "PRODUCTION_INBOUND_NOTICE_CODE",
+      "allow_manual_edit": true
+    },
+    {
       "page_code": "kuaizhizao-sales-forecast",
       "page_name": "销售预测",
       "page_path": "/apps/kuaizhizao/sales-management/sales-forecasts",
@@ -5021,6 +5276,19 @@
       "auto_generate": true,
       "rule_code": "PROCESS_INSPECTION_CODE",
       "allow_manual_edit": true
+    },
+    {
+      "page_code": "kuaizhizao-quality-inspection-item",
+      "page_name": "质检项",
+      "page_path": "/apps/kuaizhizao/quality-management/inspection-items",
+      "code_field": "item_code",
+      "code_field_label": "质检项编码",
+      "module": "快制造",
+      "module_icon": "tool",
+      "auto_generate": true,
+      "rule_code": "QUALITY_INSPECTION_ITEM_CODE",
+      "allow_manual_edit": true,
+      "skip_date": true
     },
     {
       "page_code": "kuaizhizao-quality-inspection-plan",
@@ -5765,6 +6033,15 @@
       "module_icon": "tool"
     },
     {
+      "page_code": "kuaizhizao-production-inbound-notice",
+      "page_name": "生产入库通知",
+      "page_path": "/apps/kuaizhizao/production-execution/production-inbound-notices",
+      "table_name": "apps_kuaizhizao_production_inbound_notices",
+      "table_name_label": "生产入库通知单表",
+      "module": "快制造",
+      "module_icon": "tool"
+    },
+    {
       "page_code": "kuaizhizao-purchase-return",
       "page_name": "采购退货",
       "page_path": "/apps/kuaizhizao/purchase-management/purchase-returns",
@@ -5861,6 +6138,15 @@
       "table_name": "apps_kuaizhizao_finished_goods_inspections",
       "table_name_label": "成品检验表",
       "module": "星制造",
+      "module_icon": "tool"
+    },
+    {
+      "page_code": "kuaizhizao-quality-inspection-item",
+      "page_name": "质检项",
+      "page_path": "/apps/kuaizhizao/quality-management/inspection-items",
+      "table_name": "apps_kuaizhizao_quality_inspection_items",
+      "table_name_label": "质检项表",
+      "module": "快制造",
       "module_icon": "tool"
     },
     {

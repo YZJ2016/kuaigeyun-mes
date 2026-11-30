@@ -1596,6 +1596,18 @@ async def _load_kuaioa_training_plan(tenant_id: int, entity_id: int) -> Any:
     return await AnnualTrainingPlanService().get_plan(tenant_id, entity_id)
 
 
+async def _load_production_inbound_notice(tenant_id: int, entity_id: int) -> Any:
+    from apps.kuaizhizao.services.production_inbound_notice_service import (
+        ProductionInboundNoticeService,
+    )
+
+    return await ProductionInboundNoticeService().get_by_id(
+        tenant_id,
+        entity_id,
+        with_items=True,
+    )
+
+
 DOCUMENT_LOADERS: Dict[str, LoaderFn] = {
     "sales_order": _load_sales_order,
     "sales_order_change": _load_sales_order_change,
@@ -1609,6 +1621,7 @@ DOCUMENT_LOADERS: Dict[str, LoaderFn] = {
     "sales_return": _load_sales_return,
     "purchase_return": _load_purchase_return,
     "receipt_notice": _load_receipt_notice,
+    "production_inbound_notice": _load_production_inbound_notice,
     "purchase_receipt": _load_purchase_receipt,
     "sales_contract_change": _load_sales_contract_change,
     "demand": _load_demand,

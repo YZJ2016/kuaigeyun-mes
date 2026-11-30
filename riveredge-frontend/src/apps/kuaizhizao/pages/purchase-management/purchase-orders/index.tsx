@@ -12,16 +12,10 @@ import { rowActionKind } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { inboundPoEntryPath } from '../../warehouse-management/inbound/inboundPaths';
-import {
-  PurchaseDepartmentFormField,
-  resolvePurchaseDepartmentPayload,
-  usePurchaseDepartmentOptions,
-} from '../shared/PurchaseDepartmentFormField';
 import { completeDeliveryNodeDocumentLinkIfPending } from '../../delivery-project/shared/deliveryNodeDocumentLink';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ActionType, ProColumns, ProForm, ProFormText, ProFormDatePicker, ProFormTextArea, ProFormSelect, ProFormDigit } from '@ant-design/pro-components';
+import { ActionType, ProColumns, ProForm, ProFormText, ProFormDatePicker, ProFormTextArea, ProFormSelect, ProFormDigit, ProFormDependency } from '@ant-design/pro-components';
 import { App, Button, Space, Modal, Row, Col, Table, Empty, Form as AntForm, Input, InputNumber, List, Typography, theme, Spin, Select, Switch, Alert, Radio } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
@@ -43,7 +37,7 @@ import {
   buildDocumentDetailSpecModelFormColumns,
   withMaterialLineFillMapping,
 } from '../../sales-management/shared/materialLineFormDetail';
-import { PlusOutlined, EditOutlined, DeleteOutlined, DownOutlined, FileTextOutlined, AppstoreAddOutlined, ArrowLeftOutlined, ImportOutlined, PrinterOutlined } from '@ant-design/icons';
+import { PlusOutlined, EditOutlined, DeleteOutlined, AppstoreAddOutlined, ArrowLeftOutlined, ImportOutlined, PrinterOutlined } from '@ant-design/icons';
 import { getDataDictionaryByCode, getDictionaryItemList, type DictionaryItem } from '../../../../../services/dataDictionary';
 import { mapSystemDictionaryItemOptions, resolveSystemDictionaryItemLabel } from '../../../../../utils/systemDictionaryI18n';
 import { getFileDownloadUrl } from '../../../../../services/file';
@@ -59,6 +53,7 @@ import DocumentAttachmentsField from '../../../components/DocumentAttachmentsFie
 import { buildDocumentAttachmentsListColumn } from '../../../components/documentAttachmentsListColumn';
 import { LineUnitPriceWithTrendTrigger } from '../../../components/partner-material-price-trend';
 import { UniTable, readPersistedUniTableViewType, type UniTableRequestMeta} from '../../../../../components/uni-table';
+import { UniTableToolbarSwitch } from '../../../../../components/uni-table/UniTableToolbarSwitch';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import {
   UniTableStackedPrimaryCell,
@@ -72,31 +67,38 @@ import {
   renderDocumentLineMaterialsPreview,
 } from '../../sales-management/shared/documentLineMaterialsPreview';
 import {
-  UniAuditBatchMenuButton,
+  UniBatchMenuButton,
   UniCapabilityBatchButton,
+  defaultAuditBatchAllowed,
+  pickCapability,
   runCapabilityBatchLoop,
+  useAuditBatchRunner,
+  withDocumentSubmitCombinedItem,
+  type AuditBatchAction,
   type UniBatchMenuItem,
 } from '../../../../../components/uni-batch';
 import { SyncFreshnessBadge } from '../../../../../components/sync-from-source-modal/SyncFreshnessBadge';
 import { SyncPushHubButton } from '../../../../../components/sync-push-hub';
 import { useToolbarSyncPushFlags, TOOLBAR_SYNC_PUSH_FLAGS_QUERY_KEY } from '../../../../../hooks/useToolbarSyncPushFlags';
 import { getBusinessConfig } from '../../../../../services/businessConfig';
+import { useConfigStore } from '../../../../../stores/configStore';
 import { buildPayableLedgerRecognitionOptions } from '../../../../../utils/documentLedgerRecognition';
 import {
-  applySupplierFormFields,
+  applySupplierFormFieldsWhenSelected,
   resolveOrgPayableDefaultFromBusinessConfig,
 } from '../shared/applySupplierFormFields';
+import {
+  PurchaseSupplierContactFormField,
+  PurchaseSupplierPartnerDetailBridge,
+  PurchaseSupplierPhoneFormField,
+} from '../shared/PurchaseSupplierContactFormFields';
+import { useHydrateSupplierOnCreatePrefill } from '../../../../../utils/partnerFormPrefillHydration';
 import {
   DEFAULT_PURCHASE_PRICE_TYPE,
   DEFAULT_PURCHASE_TAX_RATE_PERCENT,
   purchaseFormPriceType,
   resolveSupplierDefaultTaxRatePercent,
 } from '../shared/purchasePriceType';
-import {
-  PurchaseSupplierContactFormField,
-  PurchaseSupplierPartnerDetailBridge,
-  PurchaseSupplierPhoneFormField,
-} from '../shared/PurchaseSupplierContactFormFields';
 import {
   purchaseOrderFormLineToStored,
   purchaseOrderTaxRateToDecimal,
@@ -129,6 +131,7 @@ import {
 } from '../../../../../components/layout-templates';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
 import { useCustomFields } from '../../../../../hooks/useCustomFields';
 import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
 import {
@@ -137,7 +140,10 @@ import {
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import {
   UniPullQueryModal,
+  buildPullOpenLineQtyColumns,
+  buildPullQueryMaterialIdentityColumn,
   isPullOpenLineSelectable,
+  isPullRequisitionOpenLineSelectable,
   isPullableScope,
   loadPullSourceReferenceOptions,
   PULL_SOURCE_REFERENCE,
@@ -168,10 +174,7 @@ import { UniMaterialSelect } from '../../../../../components/uni-material-select
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
 import { UniWarehouseSelect } from '../../../../../components/uni-warehouse-select';
 import { MaterialUnitSelect } from '../../../../../components/material-unit-select';
-import {
-  DocumentLineDualQuantityFormCell,
-  DocumentLineUnitSelect,
-} from '../../../../../components/quantity-with-unit';
+import { buildDocumentLineDualQuantityPairColumns } from '../../../../../components/quantity-with-unit';
 import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
 import { resolveMaterialScenarioUnit } from '../../../../../utils/materialScenarioUnit';
 import type { Material } from '../../../../master-data/types/material';
@@ -184,29 +187,29 @@ import { quantizeNumericByPlaces } from '../../../../../services/businessConfig'
 import { QuantityWithUnitDisplay } from '../../../../../components/quantity-with-unit';
 import { extractProTableSort } from '../../../../../utils/tableQueryKey';
 import { coerceFormDate, toApiDateString, formDateRangeFormItemProps } from '../../../../../utils/formDate';
+import { resolveFormListFieldForSubmit } from '../../../../../utils/formListItems';
 import {
   listPurchaseOrders, getPurchaseOrder, createPurchaseOrder, updatePurchaseOrder,
-  deletePurchaseOrder, approvePurchaseOrder, submitPurchaseOrder,
+  deletePurchaseOrder, approvePurchaseOrder, submitPurchaseOrder, submitPurchaseOrderForReview,
   withdrawPurchaseOrder,
   revokePurchaseOrder,
-  pushPurchaseOrderToReceipt,
-  pushPurchaseOrderToReceiptNotice, pushPurchaseOrderToReceiptNoticeFromPreview, pushPurchaseOrderToInvoice, pushPurchaseOrderToPrepayment, pushPurchaseOrderToPurchaseReturn,
+  pushPurchaseOrderToReceiptNotice, pushPurchaseOrderToInvoice, pushPurchaseOrderToPrepayment, pushPurchaseOrderToPurchaseReturn,
   getPurchaseOrderStatistics,
   getPurchaseOrderSyncBinding,
-  previewPushToReceiptNotice, previewPushToReceipt, previewPushToInvoice, previewPushToPrepayment,
+  previewPushToReceiptNotice, previewPushToInvoice, previewPushToPrepayment,
   previewPushToPaymentApplication, pushPurchaseOrderToPaymentApplication, previewPushToPurchaseReturn,
   type DocumentPushPreview,
   type PurchaseInvoicePushMode,
   PurchaseOrder,
   PurchaseOrderItem,
-  listPurchaseOrderSalesOrderPullOrders,
   listPurchaseOrderSalesOrderPullLines,
-  type PurchaseOrderSalesOrderPullCandidate,
+  listPurchaseOrderSalesOrderPullOrders,
   type PurchaseOrderSalesOrderPullLine,
+  type PurchaseOrderSalesOrderPullCandidate,
 } from '../../../services/purchase';
 import {
+  listPurchaseRequisitions,
   listPurchaseRequisitionPurchaseOrderPullLines,
-  pullPurchaseOrdersFromRequisitionItems,
   type PurchaseRequisitionPullLine,
 } from '../../../services/purchase-requisition';
 import {
@@ -218,13 +221,18 @@ import {
   continuePoHandoffQueueIfAny,
   handoffInquiryToPurchaseOrderCreate,
   handoffRequisitionToPurchaseOrderCreate,
-  handoffSalesOrderToPurchaseOrderCreate,
+  handoffSalesOrdersToPurchaseOrderCreate,
   hydrateDocumentFlowCreateFormValues,
 } from '../../../utils/documentFlowHandoff';
+import { inboundPoEntryPath } from '../../warehouse-management/inbound/inboundPaths';
+import {
+  PurchaseDepartmentFormField,
+  resolvePurchaseDepartmentPayload,
+  usePurchaseDepartmentOptions,
+} from '../shared/PurchaseDepartmentFormField';
 import {
   listPurchaseInquiries,
   listPurchaseInquiryPurchaseOrderPullLines,
-  pullPurchaseOrdersFromInquiryItems,
   type PurchaseInquiryPurchasePullLine,
 } from '../../../services/purchase-inquiry';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
@@ -252,6 +260,15 @@ import {
   loadBankAccountFormOptions,
   loadMaterialFormReferenceList,
 } from '../../../../../utils/documentFormReferenceLoad';
+import { enrichFormLinesMaterialSpecModel } from '../../../../../utils/documentLineMaterialSpecModel';
+import { PaymentVoucherFormBody } from '../../../../kuaicaiwu/pages/finance-management/shared/PaymentVoucherFormBody';
+import { bankAccountService, type BankAccount } from '../../../../kuaicaiwu/services/finance/bank-account';
+import {
+  assertBankAccountForPaymentMethod,
+  BANK_TRANSFER_PAYMENT_METHOD,
+  getPaymentMethodOptions,
+  getPaymentSettlementTypeOptions,
+} from '../../../../kuaicaiwu/utils/financeSharedOptions';
 
 const LazyUniImport = lazy(() =>
   import('../../../../../components/uni-import').then((m) => ({ default: m.UniImport })),
@@ -279,7 +296,7 @@ import {
   PurchaseOrderDetailDrawer,
   PURCHASE_ORDER_WORKFLOW_PROPS,
 } from './components/PurchaseOrderDetailDrawer';
-import { useKuaiaiEntryAvailable } from '../../../../kuaiai/hooks/useKuaiaiEntryAvailable';
+import { useKuaiaiEntryAvailable } from '../../../../../hooks/useKuaiaiEntryAvailable';
 import { UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
@@ -306,16 +323,20 @@ import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import type { SubStage } from '../../../../../components/uni-lifecycle/types';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { useDeferAfterPaint } from '../../../../../hooks/useDeferAfterPaint';
-import { useRegisterAiContext } from '../../../../../hooks/useRegisterAiContext';
 import { useNumericPrecision } from '../../../../../hooks/useNumericPrecision';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
-import {
-  purchaseOrderBatchPushReceiptNoticeAllowed,
-} from '../../../../../hooks/useDocumentCapabilities';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
 import { importInChunksViaPerItemCreate } from '../../../../../utils/chunkedBulkImport';
 import { buildKuaizhizaoPullCreateMenuItems, resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
-import { warehouseApi as masterWarehouseApi } from '../../../../master-data/services/warehouse';
+import {
+  filterWarehouseTrackingColumns,
+  useWarehouseTrackingFlags,
+} from '../../warehouse-management/shared/warehouseTrackingFlags';
+import {
+  PurchaseInboundLineLocationCell,
+  PurchaseInboundLineWarehouseCell,
+} from '../../warehouse-management/inbound/PurchaseInboundLineWhCells';
+import { lineLocationSelectionRequired } from '../../../../../components/uni-wh-dropdown';
 import {
   collectImportMaterialCodes,
   findMaterialByImportCode,
@@ -458,9 +479,13 @@ const defaultOrderItem = {
   material_spec: '',
   unit: '件',
   ordered_quantity: 1,
+  aux_quantity: undefined as number | undefined,
+  aux_unit: undefined as string | undefined,
+  unit_conversion_rate: undefined as number | undefined,
   unit_price: 0,
-  tax_rate: 0,
+  tax_rate: DEFAULT_PURCHASE_TAX_RATE_PERCENT,
   required_date: undefined,
+  notes: '',
 };
 
 /** 新建采购订单未填采购员时，默认当前登录用户（对齐销售订单业务员） */
@@ -479,7 +504,8 @@ function resolveDefaultPurchaseOrderBuyer(): {
 
 const ORDER_TYPE_FALLBACK_ITEMS: Pick<DictionaryItem, 'value' | 'label' | 'is_system_managed' | 'sort_order'>[] = [
   { value: '标准采购', label: '标准采购', is_system_managed: true, sort_order: 0 },
-  { value: '框架协议', label: '框架协议', is_system_managed: true, sort_order: 1 },
+  { value: '资产采购', label: '资产采购', is_system_managed: true, sort_order: 1 },
+  { value: '服务采购', label: '服务采购', is_system_managed: true, sort_order: 2 },
 ];
 
 const PURCHASE_ORDER_RESOURCE = 'kuaizhizao:purchase-order';
@@ -519,8 +545,14 @@ const PurchaseOrdersPage: React.FC = () => {
     () => resolveOrgPayableDefaultFromBusinessConfig(businessConfig),
     [businessConfig],
   );
+  /** 对齐销售订单：站点 default_currency，缺省人民币 CNY */
+  const defaultPurchaseOrderCurrency = useConfigStore((s) => {
+    const c = s.configs.default_currency;
+    return typeof c === 'string' && c.trim() !== '' ? c.trim().toUpperCase() : 'CNY';
+  });
   const purchaseOrderChangePerms = useResourcePermissions('kuaizhizao:purchase-order-change');
   const { token } = theme.useToken();
+  const warehouseTrackingFlags = useWarehouseTrackingFlags();
   const purchaseOrderDetailDrawerZIndex = token.zIndexPopupBase;
   const navigate = useNavigate();
   const location = useLocation();
@@ -613,6 +645,23 @@ const PurchaseOrdersPage: React.FC = () => {
           { field: 'orderType', labelKey: 'app.kuaizhizao.purchaseOrder.import.orderType', aliases: ['订单类型'] , options: purchaseOrderImportDict.ORDER_TYPE },
           { field: 'buyer', labelKey: 'app.kuaizhizao.purchaseOrder.import.buyer', aliases: ['采购员'] },
           { field: 'currency', labelKey: 'app.kuaizhizao.quotation.form.currency', aliases: ['币种'] , options: purchaseOrderImportDict.CURRENCY },
+          {
+            field: 'paymentMethod',
+            labelKey: 'app.kuaizhizao.purchaseOrder.paymentMethod',
+            aliases: ['付款方式'],
+            options: buildPartnerDefaultPaymentMethodImportOptions(t),
+          },
+          {
+            field: 'settlementTerms',
+            labelKey: 'app.kuaizhizao.purchaseOrder.settlementTerms',
+            aliases: ['结算方式'],
+            options: buildPartnerSettlementTermsImportOptions(t),
+          },
+          {
+            field: 'paymentCycleDays',
+            labelKey: 'app.kuaizhizao.purchaseOrder.paymentCycle',
+            aliases: ['付款周期', '付款账期', '账期天数'],
+          },
           { field: 'priceType', labelKey: 'app.kuaizhizao.salesOrder.priceType', aliases: ['价格类型'] , options: buildImportPriceTypeOptions(t) },
           { field: 'notes', labelKey: 'common.remark', aliases: ['备注'] },
         ],
@@ -629,6 +678,9 @@ const PurchaseOrdersPage: React.FC = () => {
           pickImportExampleValue(purchaseOrderImportDict.ORDER_TYPE, ''),
           '',
           pickImportExampleValue(purchaseOrderImportDict.CURRENCY, 'CNY'),
+          '',
+          '',
+          '30',
           pickImportExampleValue(buildImportPriceTypeOptions(t), t('app.kuaizhizao.salesContract.priceTypeTaxInclusive')),
           '',
         ],
@@ -648,18 +700,6 @@ const PurchaseOrdersPage: React.FC = () => {
     [selectedRowKeys, tableOrders],
   );
 
-  const purchaseOrderHighlightOverdueToolbar = useMemo(
-    () => (
-      <Space key="highlight-overdue-switch" align="center">
-        <Switch checked={highlightDeliveryOverdue} onChange={setHighlightDeliveryOverdue} />
-        <span className="uni-table-toolbar-plain-label">
-          {t('app.kuaizhizao.purchaseOrder.highlightOverdue')}
-        </span>
-      </Space>
-    ),
-    [highlightDeliveryOverdue, t],
-  );
-
   const purchaseOrderAuditBatchHandlers = useMemo(
     () => ({
       submit: (id: number) => submitPurchaseOrder(id),
@@ -676,47 +716,124 @@ const PurchaseOrdersPage: React.FC = () => {
     actionRef.current?.reload();
   }, [invalidateMenuBadgeCounts]);
 
-  const purchaseOrderBatchPushReceiptNoticePermAllowed =
-    purchaseOrderPerms.canAction?.('execute') ?? false;
+  const {
+    runAction: runPurchaseOrderAuditBatch,
+    auditModal: purchaseOrderAuditModal,
+  } = useAuditBatchRunner<PurchaseOrder>({
+    selectedRecords: selectedOrdersForBatch,
+    permGates: purchaseOrderPerms,
+    handlers: purchaseOrderAuditBatchHandlers,
+    onBatchComplete: handlePurchaseOrderAuditBatchSuccess,
+    auditEntity: {
+      entityType: 'purchase_order',
+      entityName: t('app.kuaizhizao.purchaseOrder.entityName'),
+    },
+  });
 
-  const purchaseOrderBatchExtraMenuItems = useMemo<UniBatchMenuItem[]>(
-    () => [
-      {
-        key: 'purchase-order-push-receipt-notice',
-        label: t('app.kuaizhizao.purchaseOrder.batchPushNotice'),
-        icon: <FileTextOutlined />,
-        disabled: !purchaseOrderBatchPushReceiptNoticeAllowed(
-          selectedOrdersForBatch,
-          purchaseOrderBatchPushReceiptNoticePermAllowed,
-        ),
-        onClick: async (keys) => {
-          await runCapabilityBatchLoop({
-            keys,
-            records: selectedOrdersForBatch,
-            capabilityKey: 'push_receipt_notice',
-            permAllowed: purchaseOrderBatchPushReceiptNoticePermAllowed,
-            notAllowedMessage: t('app.kuaizhizao.purchaseOrder.batchPushNoticePartial', {
-              count: 1,
-            }),
-            onRun: (id) => pushPurchaseOrderToReceiptNoticeFromPreview(id),
-            message: messageApi,
-            t,
-            onSuccess: handlePurchaseOrderAuditBatchSuccess,
-          });
-        },
+  const purchaseOrderToolbarAuditMenus = useMemo(() => {
+    const canPerm = (action: AuditBatchAction) => {
+      const perm =
+        action === 'approve' ? 'audit' : action === 'submit' ? 'submit' : 'revoke';
+      return purchaseOrderPerms.canAction?.(perm) ?? false;
+    };
+    const matched = (rows: PurchaseOrder[], action: AuditBatchAction, capKey: string) =>
+      selectedOrdersForBatch.length > 0
+      && !defaultAuditBatchAllowed(rows, canPerm(action), capKey, (row) => row);
+    const item = (
+      key: string,
+      action: AuditBatchAction,
+      label: string,
+      capKey: string,
+      rows: PurchaseOrder[],
+    ): UniBatchMenuItem => ({
+      key,
+      label,
+      disabled: matched(rows, action, capKey),
+      onClick: (keys) => {
+        const idSet = new Set(rows.map((row) => String(row.id)));
+        return runPurchaseOrderAuditBatch(
+          action,
+          keys.filter((rowKey) => idSet.has(String(rowKey))),
+          rows,
+          purchaseOrderAuditEnabled,
+        );
       },
-    ],
-    [
-      handlePurchaseOrderAuditBatchSuccess,
-      messageApi,
-      purchaseOrderBatchPushReceiptNoticePermAllowed,
-      selectedOrdersForBatch,
-      t,
-    ],
-  );
+    });
+    const capOn = (row: PurchaseOrder, capKey: string) => pickCapability(row, capKey)?.allowed === true;
+    const submittedRows = selectedOrdersForBatch.filter(
+      (row) => String(row.status || '').trim() === 'SUBMITTED' && capOn(row, 'withdraw_submit'),
+    );
+    const pendingRows = selectedOrdersForBatch.filter(
+      (row) => isPendingReviewStatus(row.status) && capOn(row, 'withdraw_submit'),
+    );
+    const submitReviewRows = selectedOrdersForBatch.filter((row) =>
+      (row.audit?.allowed_actions ?? []).includes('submit_review'),
+    );
+    const canSubmitReview = purchaseOrderPerms.canAction?.('submit') ?? false;
+    const submitRows = selectedOrdersForBatch.filter((row) => capOn(row, 'submit'));
+    const submitMenuItem = item('submit', 'submit', t('common.submit'), 'submit', submitRows);
+    const submitDisabled = Boolean(submitMenuItem.disabled);
+    return {
+      submit: withDocumentSubmitCombinedItem(
+        [
+          submitMenuItem,
+          item('withdraw-submit', 'withdraw', t('app.kuaizhizao.purchaseOrder.toolbar.withdrawSubmit'), 'withdraw_submit', submittedRows),
+          {
+            key: 'submit-review',
+            label: t('app.kuaizhizao.purchaseOrder.toolbar.submitReview'),
+            disabled: selectedOrdersForBatch.length > 0 && !(canSubmitReview && submitReviewRows.length > 0),
+            onClick: (keys: React.Key[]) => runCapabilityBatchLoop({
+              keys,
+              records: submitReviewRows,
+              capabilityKey: 'submit_review',
+              permAllowed: canSubmitReview,
+              notAllowedMessage: t('app.kuaizhizao.purchaseOrder.toolbar.submitReviewNotAllowed'),
+              onRun: (id) => submitPurchaseOrderForReview(id),
+              message: messageApi,
+              t,
+              onSuccess: handlePurchaseOrderAuditBatchSuccess,
+            }),
+          },
+        ],
+        {
+          t,
+          message: messageApi,
+          disabled: submitDisabled,
+          commitRecords: submitRows,
+          permAllowed: canSubmitReview,
+          commit: (id) => submitPurchaseOrder(id),
+          submitReview: (id) => submitPurchaseOrderForReview(id),
+          onSuccess: handlePurchaseOrderAuditBatchSuccess,
+        },
+      ),
+      audit: [
+        item('approve', 'approve', t('components.uniAction.audit'), 'approve', selectedOrdersForBatch.filter((row) => capOn(row, 'approve'))),
+        item('withdraw-review', 'withdraw', t('app.kuaizhizao.purchaseOrder.toolbar.withdrawReview'), 'withdraw_submit', pendingRows),
+        item('revoke', 'revoke', t('app.kuaizhizao.purchaseOrder.toolbar.revoke'), 'revoke_approval', selectedOrdersForBatch.filter((row) => capOn(row, 'revoke_approval'))),
+      ] satisfies UniBatchMenuItem[],
+    };
+  }, [
+    handlePurchaseOrderAuditBatchSuccess,
+    messageApi,
+    purchaseOrderAuditEnabled,
+    purchaseOrderPerms,
+    runPurchaseOrderAuditBatch,
+    selectedOrdersForBatch,
+    t,
+  ]);
+
+  const purchaseOrderToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(() => {
+    if (viewTypeState === 'detailTable') return [];
+    return [
+      ...purchaseOrderToolbarAuditMenus.submit,
+      { key: 'purchase-order-batch-div-submit-audit', label: '—', disabled: true, onClick: () => {} },
+      ...purchaseOrderToolbarAuditMenus.audit,
+    ];
+  }, [purchaseOrderToolbarAuditMenus.audit, purchaseOrderToolbarAuditMenus.submit, viewTypeState]);
 
   const leavePurchaseOrderFormPage = useLeaveFormTab(PURCHASE_ORDER_LIST_PATH);
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false);
+  const [materialPickSourceType, setMaterialPickSourceType] = useState<string | undefined>();
   const [importModalVisible, setImportModalVisible] = useState(false);
   /** 未税金额正在编辑的行：失焦时反算单价（index/value 用 ref，避免 Form.Item shouldUpdate 闭包过期） */
   const [editingExcl, setEditingExcl] = useState<{ index: number; value: number | null } | null>(null);
@@ -787,16 +904,6 @@ const PurchaseOrdersPage: React.FC = () => {
   const [detailDrawerVisible, setDetailDrawerVisible] = useState(false);
   const [orderDetail, setOrderDetail] = useState<PurchaseOrderDetail | null>(null);
   const [poTrackingRefreshKey, setPoTrackingRefreshKey] = useState(0);
-  useRegisterAiContext(
-    detailDrawerVisible && orderDetail
-      ? {
-          screenLabel: t('app.kuaizhizao.menu.purchase-management.purchase-orders'),
-          resourceKey: 'kuaizhizao:purchase_order',
-          recordId: orderDetail.id,
-          recordLabel: orderDetail.order_code,
-        }
-      : { screenLabel: t('app.kuaizhizao.menu.purchase-management.purchase-orders') },
-  );
 
   const lifecycleValueEnum = useMemo(
     () => buildPurchaseOrderLifecycleValueEnum(t, purchaseOrderAuditEnabled),
@@ -840,6 +947,25 @@ const PurchaseOrdersPage: React.FC = () => {
   const invalidateStatistics = () => {
     queryClient.invalidateQueries({ queryKey: ['purchaseOrderStatistics'] });
   };
+
+  const { runAfterPersist: runPurchaseOrderSaveAndAudit, initiatorModal: purchaseOrderInitiatorModal } =
+    useDocumentFormCommitAndSubmitReview({
+      entityType: 'purchase_order',
+      entityLabel: t('app.kuaizhizao.purchaseOrder.entityName'),
+      commit: submitPurchaseOrder,
+      submitReview: submitPurchaseOrderForReview,
+      onSuccess: () => {
+        createdOrderIdRef.current = null;
+        if (isFormPage) {
+          leavePurchaseOrderFormPage();
+        } else {
+          setModalVisible(false);
+        }
+        invalidateStatistics();
+        invalidateMenuBadgeCounts();
+        actionRef.current?.reload();
+      },
+    });
 
   useEffect(() => {
     if (!isFormPage) return;
@@ -944,12 +1070,17 @@ const PurchaseOrdersPage: React.FC = () => {
       const supplierId = formRef.current?.getFieldValue('supplier_id');
       const orderDate = formRef.current?.getFieldValue('order_date');
       const asOf = orderDate != null ? (dayjs.isDayjs(orderDate) ? orderDate : dayjs(orderDate)) : dayjs();
-      const priceType = String(formRef.current?.getFieldValue('price_type') ?? 'tax_exclusive');
+      const priceType = purchaseFormPriceType(formRef.current?.getFieldValue('price_type'));
+      const supplierRow = supplierList.find((x) => Number(x.id) === Number(supplierId));
+      const fallbackTaxRate = resolveSupplierDefaultTaxRatePercent(
+        (supplierRow as Record<string, unknown> | undefined) ?? null,
+      );
 
       const priced = await resolvePurchaseDocumentMaterialLinesPricing(selected, {
         supplierId: supplierId ? Number(supplierId) : undefined,
         asOf,
         priceType,
+        fallbackTaxRate,
       });
 
       const current = normalizeFormListItems<any>(formRef.current?.getFieldValue('items'));
@@ -978,7 +1109,7 @@ const PurchaseOrdersPage: React.FC = () => {
       }
       messageApi.success(t('app.kuaizhizao.common.materialBatchAdded', { count: selected.length }));
     },
-    [messageApi, t]
+    [messageApi, supplierList, t],
   );
 
   const handleItemImport = useCallback(
@@ -1075,7 +1206,7 @@ const PurchaseOrdersPage: React.FC = () => {
       messageApi.success(t('app.kuaizhizao.salesOrder.importSuccessItems', { count: newItems.length }));
       setImportModalVisible(false);
     },
-    [messageApi, materialUnitImport, t],
+    [messageApi, materialUnitImport, supplierList, t],
   );
 
   // 下推退货 Modal 相关详情状态
@@ -1342,54 +1473,67 @@ const PurchaseOrdersPage: React.FC = () => {
         ];
         if (canEdit) {
           parts.push(
-            <Button {...rowActionKind('update')} key="e" onClick={() => handleEdit(record)}>
+            <Button
+              {...rowActionKind('update')}
+              key="e"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleEdit(record);
+              }}
+            >
               {t('common.edit')}
             </Button>,
           );
         }
-        if (canDelete) {
+        if (viewTypeState === 'detailTable' && canDelete) {
           parts.push(
-            <ActionConfirmPopconfirm title={t('app.kuaizhizao.purchaseOrder.deleteTitle')} description={t('app.kuaizhizao.purchaseOrder.deleteContent', { code: record.order_code })} okType="danger" onConfirm={() => executeDelete(record)}>
-              <Button {...rowActionKind('delete')} key="del" onClick={(e) => e.stopPropagation()}>
-              {t('common.delete')}
-            </Button>
+            <ActionConfirmPopconfirm
+              key="del"
+              title={t('app.kuaizhizao.purchaseOrder.deleteTitle')}
+              description={t('app.kuaizhizao.purchaseOrder.deleteContent', { code: record.order_code })}
+              okType="danger"
+              onConfirm={() => executeDelete(record)}
+            >
+              <Button {...rowActionKind('delete')} onClick={(e) => e.stopPropagation()} />
             </ActionConfirmPopconfirm>,
           );
         }
-        parts.push(
-          <UniWorkflowActions {...rowActionKind('skip')}
-            key="wf"
-            record={record}
-            entityName={t('app.kuaizhizao.purchaseOrder.entityName')}
-            entityType="purchase_order"
-            unifiedAudit
-            resourcePrefix="kuaizhizao:purchase-order"
-            statusField="status"
-            reviewStatusField="review_status"
-            draftStatuses={PO_WORKFLOW_DRAFT_STATUSES}
-            pendingStatuses={PO_WORKFLOW_PENDING_STATUSES}
-            approvedStatuses={PO_WORKFLOW_APPROVED_STATUSES}
-            rejectedStatuses={PO_WORKFLOW_REJECTED_STATUSES}
-            submitActionLabel={t('app.kuaizhizao.purchaseOrder.submitForReview')}
-            theme="link"
-            size="small"
-            onSuccess={() => {
-              invalidateStatistics();
-              invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-              if (detailDrawerVisible && orderDetail?.id === record.id && record.id != null) {
-                void getPurchaseOrder(record.id).then((d) => {
-                  setOrderDetail(d);
-                  setPoTrackingRefreshKey((k) => k + 1);
-                });
-              }
-            }}
-          />
-        );
+        if (viewTypeState === 'detailTable') {
+          parts.push(
+            <UniWorkflowActions {...rowActionKind('skip')}
+              key="wf"
+              record={record}
+              entityName={t('app.kuaizhizao.purchaseOrder.entityName')}
+              entityType="purchase_order"
+              unifiedAudit
+              resourcePrefix="kuaizhizao:purchase-order"
+              statusField="status"
+              reviewStatusField="review_status"
+              draftStatuses={PO_WORKFLOW_DRAFT_STATUSES}
+              pendingStatuses={PO_WORKFLOW_PENDING_STATUSES}
+              approvedStatuses={PO_WORKFLOW_APPROVED_STATUSES}
+              rejectedStatuses={PO_WORKFLOW_REJECTED_STATUSES}
+              submitActionLabel={t('common.submit')}
+              theme="link"
+              size="small"
+              onSuccess={() => {
+                invalidateStatistics();
+                invalidateMenuBadgeCounts();
+                actionRef.current?.reload();
+                if (detailDrawerVisible && orderDetail?.id === record.id && record.id != null) {
+                  void getPurchaseOrder(record.id).then((d) => {
+                    setOrderDetail(d);
+                    setPoTrackingRefreshKey((k) => k + 1);
+                  });
+                }
+              }}
+            />
+          );
+        }
         return parts;
       },
     },
-  ], SALES_DOC_LIST_FIELD_RANK), [t, purchaseOrderAuditEnabled, lifecycleValueEnum, purchaseOrderAuditColumn, purchaseOrderPaymentSettlementEnum, purchaseOrderCustomFieldColumns, purchaseOrderPerms, purchaseOrderSupplierSearchOptions, detailDrawerVisible, orderDetail?.id]);
+  ], SALES_DOC_LIST_FIELD_RANK), [t, purchaseOrderAuditEnabled, lifecycleValueEnum, purchaseOrderAuditColumn, purchaseOrderPaymentSettlementEnum, purchaseOrderCustomFieldColumns, purchaseOrderPerms, purchaseOrderSupplierSearchOptions, detailDrawerVisible, orderDetail?.id, viewTypeState]);
 
   /** 明细表格列序：GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK（禁止套用 LIST rank） */
   const detailTableColumns: ProColumns<PurchaseOrderItemRow>[] = useMemo(
@@ -1598,9 +1742,14 @@ const PurchaseOrdersPage: React.FC = () => {
   const [pushPreviewQuantities, setPushPreviewQuantities] = useState<Record<number, number>>({});
   const [pushPreviewNotes, setPushPreviewNotes] = useState('');
   const [pushPreviewLineWh, setPushPreviewLineWh] = useState<Record<number, number>>({});
-  const [pushPreviewWarehouseOptions, setPushPreviewWarehouseOptions] = useState<Array<{ label: string; value: number }>>([]);
+  const [pushPreviewLineLoc, setPushPreviewLineLoc] = useState<Record<number, number | undefined>>({});
+  const [pushPreviewLineLocCode, setPushPreviewLineLocCode] = useState<Record<number, string>>({});
+  const [pushPreviewBatchNumbers, setPushPreviewBatchNumbers] = useState<Record<number, string>>({});
   const [pushInvoiceMode, setPushInvoiceMode] = useState<PurchaseInvoicePushMode>('remaining');
   const [pushInvoiceAmount, setPushInvoiceAmount] = useState<number>(0);
+  const [prepaymentPushForm] = AntForm.useForm();
+  const prepaymentPushAmount = AntForm.useWatch('total_amount', prepaymentPushForm);
+  const [prepaymentBankAccounts, setPrepaymentBankAccounts] = useState<BankAccount[]>([]);
   const [pushInvoiceNumber, setPushInvoiceNumber] = useState('');
 
   const pushPreviewModalTitle = useMemo(() => {
@@ -1622,6 +1771,22 @@ const PurchaseOrdersPage: React.FC = () => {
     pushToReceiptNoticeAction.label,
     t,
   ]);
+
+  const paymentMethodOptions = useMemo(() => getPaymentMethodOptions(t), [t]);
+  const paymentSettlementTypeOptions = useMemo(() => getPaymentSettlementTypeOptions(t), [t]);
+
+  const pushPreviewModalWidth = useMemo(() => {
+    if (pushPreviewKind === 'payment_application') {
+      return MODAL_CONFIG.TINY_WIDTH;
+    }
+    if (pushPreviewKind === 'prepayment') {
+      return MODAL_CONFIG.LARGE_WIDTH;
+    }
+    if (pushPreviewKind === 'invoice') {
+      return MODAL_CONFIG.STANDARD_WIDTH;
+    }
+    return MODAL_CONFIG.EXTRA_LARGE_WIDTH;
+  }, [pushPreviewKind]);
 
   const pushPreviewQtyColumnTitles = useMemo(() => {
     if (pushPreviewKind === 'receipt_notice' || pushPreviewKind === 'receipt') {
@@ -1657,7 +1822,9 @@ const PurchaseOrdersPage: React.FC = () => {
     pushPreviewKind === 'receipt' ||
     pushPreviewKind === 'incoming_inspection'
       ? t('app.kuaizhizao.salesOrder.confirmPush')
-      : t('common.confirm');
+      : pushPreviewKind === 'prepayment'
+        ? pushToPrepaymentAction.targetLabel
+        : t('common.confirm');
 
   // 处理详情查看
   const handleDetail = async (record: PurchaseOrder) => {
@@ -1694,11 +1861,15 @@ const PurchaseOrdersPage: React.FC = () => {
     setPushPreviewQuantities({});
     setPushPreviewNotes('');
     setPushPreviewLineWh({});
-    setPushPreviewWarehouseOptions([]);
+    setPushPreviewLineLoc({});
+    setPushPreviewLineLocCode({});
+    setPushPreviewBatchNumbers({});
     setPushInvoiceMode('remaining');
     setPushInvoiceAmount(0);
     setPushInvoiceNumber('');
-  }, []);
+    prepaymentPushForm.resetFields();
+    setPrepaymentBankAccounts([]);
+  }, [prepaymentPushForm]);
 
   const openPushReturnWarehouseModal = useCallback(
     async (record: PurchaseOrder, quantities: Record<number, number>) => {
@@ -1757,7 +1928,9 @@ const PurchaseOrdersPage: React.FC = () => {
       setPushPreviewQuantities({});
       setPushPreviewNotes('');
       setPushPreviewLineWh({});
-      setPushPreviewWarehouseOptions([]);
+      setPushPreviewLineLoc({});
+      setPushPreviewLineLocCode({});
+      setPushPreviewBatchNumbers({});
       setPushInvoiceMode(invoiceMode ?? 'remaining');
       setPushInvoiceAmount(0);
       setPushInvoiceNumber('');
@@ -1767,12 +1940,15 @@ const PurchaseOrdersPage: React.FC = () => {
         let preview: DocumentPushPreview;
         if (kind === 'receipt_notice') {
           preview = await previewPushToReceiptNotice(record.id);
-        } else if (kind === 'receipt') {
-          preview = await previewPushToReceipt(record.id);
         } else if (kind === 'invoice') {
           preview = await previewPushToInvoice(record.id);
         } else if (kind === 'prepayment') {
-          preview = await previewPushToPrepayment(record.id);
+          const [prepaymentPreview, bankRes] = await Promise.all([
+            previewPushToPrepayment(record.id),
+            bankAccountService.list({ limit: 200, is_active: true }),
+          ]);
+          preview = prepaymentPreview;
+          setPrepaymentBankAccounts(bankRes.data ?? []);
         } else if (kind === 'payment_application') {
           preview = await previewPushToPaymentApplication(record.id);
         } else if (kind === 'incoming_inspection') {
@@ -1792,7 +1968,19 @@ const PurchaseOrdersPage: React.FC = () => {
           setPushInvoiceMode(nextMode);
           setPushInvoiceAmount(Number(modeRow?.amount ?? preview.remaining_total ?? 0));
         } else if (kind === 'prepayment') {
-          setPushInvoiceAmount(Number(preview.prepayment_amount ?? 0));
+          prepaymentPushForm.setFieldsValue({
+            source_code: preview.order_code,
+            supplier_id: preview.supplier_id ?? undefined,
+            supplier_name: preview.supplier_name ?? undefined,
+            payment_date: dayjs(),
+            payment_method: BANK_TRANSFER_PAYMENT_METHOD,
+            settlement_type: 'prepayment',
+            bank_account_id: preview.prepayment_bank_account_id ?? undefined,
+            notes: t('app.kuaicaiwu.common.createdFromSourceNote', {
+              source: pushToPrepaymentAction.sourceLabel,
+              code: preview.order_code ?? '',
+            }),
+          });
         } else if (kind === 'payment_application') {
           setPushInvoiceAmount(Number(preview.max_push_quantity ?? 0));
         }
@@ -1816,16 +2004,6 @@ const PurchaseOrdersPage: React.FC = () => {
         setPushPreviewSelectedItemIds(ids);
         setPushPreviewQuantities(qtyMap);
         setPushPreviewLineWh(lineWh);
-        if (kind === 'receipt_notice' || kind === 'receipt') {
-          const whRes = await masterWarehouseApi.list({ is_active: true, limit: 500 });
-          const whList = Array.isArray(whRes) ? whRes : (whRes as { items?: unknown[] })?.items ?? [];
-          const warehouseOptions = (Array.isArray(whList) ? whList : []).map((w) => {
-            const row = w as { id: number; code?: string; name?: string };
-            const label = `${row.code || ''} ${row.name || ''}`.trim() || String(row.id);
-            return { label, value: row.id };
-          });
-          setPushPreviewWarehouseOptions(warehouseOptions);
-        }
       } catch (error: unknown) {
         messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.purchaseOrder.push.previewFailed')));
         resetPushPreviewModal();
@@ -1833,7 +2011,66 @@ const PurchaseOrdersPage: React.FC = () => {
         setPushPreviewLoading(false);
       }
     },
-    [messageApi, resetPushPreviewModal, t],
+    [messageApi, prepaymentPushForm, pushToPrepaymentAction.sourceLabel, resetPushPreviewModal, t],
+  );
+
+  const handlePrepaymentPushSubmit = useCallback(
+    async (values: Record<string, unknown>) => {
+      if (!pushPreviewTarget?.id || !pushPreviewData || pushPreviewData.has_blocking_issues) return false;
+      try {
+        assertBankAccountForPaymentMethod(
+          String(values.payment_method ?? ''),
+          values.bank_account_id as number | undefined,
+          t,
+        );
+      } catch (e: unknown) {
+        messageApi.warning((e as Error).message);
+        return false;
+      }
+      const totalAmount = Number(values.total_amount) || 0;
+      if (totalAmount <= 0) {
+        messageApi.warning(t('app.kuaizhizao.purchaseOrder.pushPrepaymentAmountInvalid'));
+        return false;
+      }
+      setPushPreviewConfirming(true);
+      try {
+        const result = await pushPurchaseOrderToPrepayment(pushPreviewTarget.id, {
+          amount: totalAmount,
+          bank_account_id: values.bank_account_id != null ? Number(values.bank_account_id) : undefined,
+          notes: String(values.notes ?? '').trim() || undefined,
+        });
+        messageApi.success(
+          t('app.kuaizhizao.purchaseOrder.pushPrepaymentSuccess', {
+            code: result.payment_code || t('app.kuaizhizao.purchaseOrder.createdFallback'),
+          }),
+        );
+        resetPushPreviewModal();
+        invalidateStatistics();
+        invalidateMenuBadgeCounts();
+        actionRef.current?.reload();
+        if (detailDrawerVisible && orderDetail?.id === pushPreviewTarget.id) {
+          getPurchaseOrder(pushPreviewTarget.id).then(setOrderDetail);
+        }
+      } catch (error: unknown) {
+        messageApi.error(
+          getApiErrorMessage(error, t('app.kuaizhizao.purchaseOrder.pushPrepaymentFailed')),
+        );
+        return false;
+      } finally {
+        setPushPreviewConfirming(false);
+      }
+      return true;
+    },
+    [
+      detailDrawerVisible,
+      invalidateMenuBadgeCounts,
+      messageApi,
+      orderDetail?.id,
+      pushPreviewData,
+      pushPreviewTarget,
+      resetPushPreviewModal,
+      t,
+    ],
   );
 
   const handlePushPreviewConfirm = useCallback(async () => {
@@ -1863,6 +2100,9 @@ const PurchaseOrdersPage: React.FC = () => {
 
     const quantities: Record<number, number> = {};
     const lineWarehouses: Record<number, number> = {};
+    const lineLocationIds: Record<number, number> = {};
+    const lineLocationCodes: Record<number, string> = {};
+    const batchNumbers: Record<number, string> = {};
     if (
       pushPreviewKind !== 'invoice' &&
       pushPreviewKind !== 'prepayment' &&
@@ -1896,6 +2136,28 @@ const PurchaseOrdersPage: React.FC = () => {
           }
           lineWarehouses[id] = lineWh;
         }
+        if (pushPreviewKind === 'receipt') {
+          const locId = pushPreviewLineLoc[id];
+          const locCode = pushPreviewLineLocCode[id];
+          const lineWhId = lineWarehouses[id] ?? Number(pushPreviewLineWh[id] ?? 0);
+          // 仓下无库位时 UI 显示「整仓（自动）」，提交不必选手选库位（后端 ensure 整仓）
+          const needLoc =
+            lineWhId > 0
+              ? await lineLocationSelectionRequired(lineWhId, locId, locCode)
+              : true;
+          if (needLoc) {
+            messageApi.warning(
+              t('app.kuaizhizao.warehouseInbound.msg.selectLocationForMaterial', {
+                material: row?.material_code || row?.material_name || id,
+              }),
+            );
+            return;
+          }
+          if (locId != null && locId > 0) lineLocationIds[id] = locId;
+          if (locCode) lineLocationCodes[id] = locCode;
+          const batchStr = (pushPreviewBatchNumbers[id] ?? '').trim();
+          if (batchStr) batchNumbers[id] = batchStr;
+        }
         quantities[id] = qty;
       }
     }
@@ -1925,45 +2187,6 @@ const PurchaseOrdersPage: React.FC = () => {
         }
       } catch (error: unknown) {
         messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.purchaseOrder.pushNoticeFailed')));
-      } finally {
-        setPushPreviewConfirming(false);
-      }
-      return;
-    }
-
-    if (kind === 'receipt') {
-      setPushPreviewConfirming(true);
-      try {
-        let headerWarehouseId: number | undefined;
-        for (const id of selectedIds) {
-          const wh = lineWarehouses[id];
-          if (wh != null && wh > 0 && headerWarehouseId == null) {
-            headerWarehouseId = wh;
-          }
-        }
-        const result = await pushPurchaseOrderToReceipt(target.id!, quantities, undefined, {
-          warehouseId: headerWarehouseId,
-          lineWarehouses,
-        });
-        const receiptId = Number(result?.id);
-        if (!Number.isFinite(receiptId) || receiptId <= 0) {
-          messageApi.error(t('app.kuaizhizao.purchaseOrder.pushReceiptFailed'));
-          return;
-        }
-        messageApi.success(
-          t('app.kuaizhizao.purchaseOrder.pushReceiptSuccess', {
-            code: result.receipt_code || t('app.kuaizhizao.purchaseOrder.createdFallback'),
-          }),
-        );
-        resetPushPreviewModal();
-        invalidateStatistics();
-        invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-        if (detailDrawerVisible && orderDetail?.id === target.id) {
-          getPurchaseOrder(target.id!).then(setOrderDetail);
-        }
-      } catch (error: unknown) {
-        messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.purchaseOrder.pushReceiptFailed')));
       } finally {
         setPushPreviewConfirming(false);
       }
@@ -2015,35 +2238,7 @@ const PurchaseOrdersPage: React.FC = () => {
     }
 
     if (kind === 'prepayment') {
-      if (!(pushInvoiceAmount > 0)) {
-        messageApi.warning(t('app.kuaizhizao.purchaseOrder.pushPrepaymentAmountInvalid'));
-        return;
-      }
-      setPushPreviewConfirming(true);
-      try {
-        const result = await pushPurchaseOrderToPrepayment(target.id!, {
-          amount: pushInvoiceAmount,
-          notes: pushPreviewNotes.trim() || undefined,
-        });
-        messageApi.success(
-          t('app.kuaizhizao.purchaseOrder.pushPrepaymentSuccess', {
-            code: result.payment_code || t('app.kuaizhizao.purchaseOrder.createdFallback'),
-          }),
-        );
-        resetPushPreviewModal();
-        invalidateStatistics();
-        invalidateMenuBadgeCounts();
-        actionRef.current?.reload();
-        if (detailDrawerVisible && orderDetail?.id === target.id) {
-          getPurchaseOrder(target.id!).then(setOrderDetail);
-        }
-      } catch (error: unknown) {
-        messageApi.error(
-          getApiErrorMessage(error, t('app.kuaizhizao.purchaseOrder.pushPrepaymentFailed')),
-        );
-      } finally {
-        setPushPreviewConfirming(false);
-      }
+      void prepaymentPushForm.submit();
       return;
     }
 
@@ -2114,6 +2309,9 @@ const PurchaseOrdersPage: React.FC = () => {
     pushPreviewData,
     pushPreviewKind,
     pushPreviewLineWh,
+    pushPreviewLineLoc,
+    pushPreviewLineLocCode,
+    pushPreviewBatchNumbers,
     pushPreviewNotes,
     pushPreviewQuantities,
     pushPreviewSelectedItemIds,
@@ -2497,6 +2695,9 @@ const PurchaseOrdersPage: React.FC = () => {
       orderType: headerIndexMap['orderType'] ?? -1,
       buyer: headerIndexMap['buyer'] ?? -1,
       currency: headerIndexMap['currency'] ?? -1,
+      paymentMethod: headerIndexMap['paymentMethod'] ?? -1,
+      settlementTerms: headerIndexMap['settlementTerms'] ?? -1,
+      paymentCycleDays: headerIndexMap['paymentCycleDays'] ?? -1,
       priceType: headerIndexMap['priceType'] ?? -1,
       notes: headerIndexMap['notes'] ?? -1,
     };
@@ -2565,6 +2766,21 @@ const PurchaseOrdersPage: React.FC = () => {
           orderType: idx.orderType >= 0 ? purchaseOrderImportDict.parseDict('ORDER_TYPE', String(row[idx.orderType] ?? '').trim()) || undefined : undefined,
           buyer: idx.buyer >= 0 ? String(row[idx.buyer] ?? '').trim() || undefined : undefined,
           currency: idx.currency >= 0 ? purchaseOrderImportDict.parseDict('CURRENCY', String(row[idx.currency] ?? '').trim()) || undefined : undefined,
+          paymentMethod:
+            idx.paymentMethod >= 0
+              ? parsePartnerDefaultPaymentMethodImport(String(row[idx.paymentMethod] ?? '').trim(), t) || undefined
+              : undefined,
+          settlementTerms:
+            idx.settlementTerms >= 0
+              ? parsePartnerSettlementTermsImport(String(row[idx.settlementTerms] ?? '').trim(), t) || undefined
+              : undefined,
+          paymentCycleDays:
+            idx.paymentCycleDays >= 0
+              ? (() => {
+                  const digits = String(row[idx.paymentCycleDays] ?? '').replace(/\D/g, '');
+                  return digits ? parseInt(digits, 10) : undefined;
+                })()
+              : undefined,
           priceType: idx.priceType >= 0 ? parseImportPriceType(String(row[idx.priceType] ?? '').trim(), t) : undefined,
           items: [],
         });
@@ -2600,7 +2816,7 @@ const PurchaseOrdersPage: React.FC = () => {
     }
 
     const toImport: Partial<PurchaseOrder>[] = [];
-    groupMap.forEach((g) => {
+    groupMap.forEach((g: any) => {
       const supp = supplierList.find((s: any) => ((s.name || s.code || '').trim() === g.supplier.trim()) || ((s.supplier_name || '').trim() === g.supplier.trim()));
       toImport.push({
         order_code: g.code,
@@ -2612,6 +2828,9 @@ const PurchaseOrdersPage: React.FC = () => {
         order_type: g.orderType,
         buyer_name: g.buyer,
         currency: g.currency,
+        payment_method_code: g.paymentMethod,
+        settlement_terms_code: g.settlementTerms,
+        payment_terms_days: g.paymentCycleDays,
         price_type: g.priceType,
         status: '草稿',
         items: g.items,
@@ -2677,7 +2896,7 @@ const PurchaseOrdersPage: React.FC = () => {
           : headerTaxRatePercent > 0
             ? 'tax_inclusive'
             : 'tax_exclusive';
-      const items = (detail.items || []).map((it: any) => {
+      const itemsRaw = (detail.items || []).map((it: any) => {
         const lineTaxPercent =
           it.tax_rate != null && Number(it.tax_rate) > 0
             ? purchaseOrderTaxRateToPercent(it.tax_rate)
@@ -2687,7 +2906,10 @@ const PurchaseOrdersPage: React.FC = () => {
         material_id: it.material_id ?? it.materialId,
         material_code: it.material_code || it.materialCode || '',
         material_name: it.material_name || it.materialName || '',
-        material_spec: it.material_spec || '',
+        material_spec: it.material_spec ?? it.materialSpec ?? '',
+        material_model: it.material_model ?? it.materialModel ?? '',
+        partner_material_code: it.partner_material_code ?? it.partnerMaterialCode ?? '',
+        partner_material_name: it.partner_material_name ?? it.partnerMaterialName ?? '',
         unit: it.unit || '件',
         ordered_quantity: Number(it.ordered_quantity ?? it.orderedQuantity) || 0,
         aux_quantity:
@@ -2723,6 +2945,10 @@ const PurchaseOrdersPage: React.FC = () => {
         attachments: mapAttachmentsToUploadList(it.attachments),
       };
       });
+      const items = await enrichFormLinesMaterialSpecModel(
+        KUAIZHIZAO_DOC_HOST.purchaseOrder,
+        itemsRaw,
+      );
       window.setTimeout(() => {
         const deliveryDate = detail.delivery_date ? dayjs(detail.delivery_date) : undefined;
         formRef.current?.setFieldsValue({
@@ -2764,10 +2990,8 @@ const PurchaseOrdersPage: React.FC = () => {
           price_type: priceType,
           buyer_id: detail.buyer_id,
           buyer_name: detail.buyer_name,
-          department_id:
-            (detail as { department_id?: number | null }).department_id ?? undefined,
-          department_name:
-            (detail as { department_name?: string | null }).department_name ?? undefined,
+          department_id: (detail as { department_id?: number | null }).department_id ?? undefined,
+          department_name: (detail as { department_name?: string | null }).department_name ?? undefined,
           notes: detail.notes,
           attachments: (detail as any).attachments || [],
           fee_details: (detail as any).fee_details || [],
@@ -2814,6 +3038,7 @@ const PurchaseOrdersPage: React.FC = () => {
         documentFlowDemandComputationIds: _documentFlowDemandComputationIds,
         documentFlowReplenishmentSuggestionIds: _documentFlowReplenishmentSuggestionIds,
         documentFlowSalesOrderId: _documentFlowSalesOrderId,
+        documentFlowSalesOrderIds: _documentFlowSalesOrderIds,
         documentFlowItemQuantities: _documentFlowItemQuantities,
         documentFlowItemUnitPrices: _documentFlowItemUnitPrices,
         documentFlowItemSuppliers: _documentFlowItemSuppliers,
@@ -2821,6 +3046,9 @@ const PurchaseOrdersPage: React.FC = () => {
         ...rawValues
       } = flowBody;
       const hydrated = hydrateDocumentFlowCreateFormValues(rawValues);
+      const flowPriceType = purchaseFormPriceType(
+        (hydrated.price_type as string | undefined) ?? (hydrated.priceType as string | undefined),
+      );
       const items = normalizeFormListItems<any>(hydrated.items).map((item) => {
         const midRaw = item.material_id ?? item.materialId;
         const mid = midRaw != null ? Number(midRaw) : NaN;
@@ -2837,11 +3065,34 @@ const PurchaseOrdersPage: React.FC = () => {
             item.partner_material_name ?? item.partnerMaterialName ?? '',
           unit: item.unit || '件',
           ordered_quantity: Number(item.ordered_quantity ?? item.orderedQuantity) || 0,
-          unit_price: Number(item.unit_price ?? item.unitPrice) || 0,
-          tax_rate:
-            item.tax_rate != null
-              ? Number(item.tax_rate)
-              : DEFAULT_PURCHASE_TAX_RATE_PERCENT,
+          aux_quantity:
+            item.aux_quantity != null
+              ? Number(item.aux_quantity)
+              : item.auxQuantity != null
+                ? Number(item.auxQuantity)
+                : undefined,
+          aux_unit: item.aux_unit ?? item.auxUnit ?? undefined,
+          unit_conversion_rate:
+            item.unit_conversion_rate != null
+              ? Number(item.unit_conversion_rate)
+              : item.unitConversionRate != null
+                ? Number(item.unitConversionRate)
+                : undefined,
+          unit_price: (() => {
+            const entered = readPurchaseOrderEnteredUnitPrice(
+              {
+                display_unit_price: item.display_unit_price ?? item.displayUnitPrice,
+                unit_price: item.unit_price ?? item.unitPrice,
+              },
+              flowPriceType,
+            );
+            if (entered != null) return entered;
+            return Number(item.unit_price ?? item.unitPrice) || 0;
+          })(),
+          tax_rate: (() => {
+            const raw = Number(item.tax_rate ?? item.taxRate);
+            return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_PURCHASE_TAX_RATE_PERCENT;
+          })(),
           required_date:
             item.required_date != null
               ? coerceFormDate(item.required_date) ?? undefined
@@ -2861,6 +3112,12 @@ const PurchaseOrdersPage: React.FC = () => {
         supplierIdRaw != null && Number.isFinite(Number(supplierIdRaw))
           ? Number(supplierIdRaw)
           : undefined;
+      const currencyRaw = hydrated.currency ?? hydrated.currency_code ?? hydrated.currencyCode;
+      const currency =
+        typeof currencyRaw === 'string' && currencyRaw.trim()
+          ? currencyRaw.trim().toUpperCase()
+          : defaultPurchaseOrderCurrency;
+      const exchangeRateRaw = Number(hydrated.exchange_rate ?? hydrated.exchangeRate);
       return {
         ...hydrated,
         price_type:
@@ -2869,6 +3126,9 @@ const PurchaseOrdersPage: React.FC = () => {
           (hydrated.payable_recognition as string | undefined) ??
           (hydrated.payableRecognition as string | undefined) ??
           orgPayableRecognitionDefault,
+        currency,
+        exchange_rate:
+          Number.isFinite(exchangeRateRaw) && exchangeRateRaw > 0 ? exchangeRateRaw : 1,
         items:
           items.length > 0
             ? items
@@ -2876,6 +3136,15 @@ const PurchaseOrdersPage: React.FC = () => {
         supplier_id: supplierIdNum != null && supplierIdNum > 0 ? supplierIdNum : undefined,
         order_date: coerceFormDate(hydrated.order_date) ?? dayjs(),
         delivery_date: coerceFormDate(hydrated.delivery_date) ?? undefined,
+        ...Object.fromEntries(
+          Object.entries(hydrated).flatMap(([key, value]) => {
+            if (!key.startsWith('custom_') || typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(value)) {
+              return [];
+            }
+            const coerced = coerceFormDate(value);
+            return coerced ? [[key, coerced]] : [];
+          }),
+        ),
         ...((hydrated.buyer_id == null || hydrated.buyer_id === '') &&
         (hydrated.buyerId == null || hydrated.buyerId === '')
           ? resolveDefaultPurchaseOrderBuyer()
@@ -2887,10 +3156,13 @@ const PurchaseOrdersPage: React.FC = () => {
       items: [{ ...defaultOrderItem, tax_rate: DEFAULT_PURCHASE_TAX_RATE_PERCENT }],
       price_type: DEFAULT_PURCHASE_PRICE_TYPE,
       payable_recognition: orgPayableRecognitionDefault,
+      currency: defaultPurchaseOrderCurrency,
+      exchange_rate: 1,
       order_date: dayjs(),
       ...resolveDefaultPurchaseOrderBuyer(),
     };
   }, [
+    defaultPurchaseOrderCurrency,
     isCreatePage,
     location.pathname,
     location.search,
@@ -2951,6 +3223,8 @@ const PurchaseOrdersPage: React.FC = () => {
 
   const handleEdit = (record: PurchaseOrder) => {
     if (!record.id) return;
+    setDetailDrawerVisible(false);
+    setOrderDetail(null);
     navigate(purchaseOrderEditPath(record.id));
   };
 
@@ -2965,10 +3239,21 @@ const PurchaseOrdersPage: React.FC = () => {
 
   useEffect(() => {
     if (!isCreatePage || !requirePurchaseRequisition) return;
+    const sp = new URLSearchParams(location.search || '');
+    const flow = sp.get('flow');
+    if (
+      flow === 'purchase_requisition' ||
+      flow === 'purchase_inquiry' ||
+      flow === 'demand_computation' ||
+      flow === 'replenishment_suggestion' ||
+      flow === 'sales_order'
+    ) {
+      return;
+    }
     messageApi.warning('当前组织要求先采购申请后下单，请从采购申请加载');
     navigate(PURCHASE_ORDER_LIST_PATH, { replace: true });
     pullFromRequisitionQuery.openModal();
-  }, [isCreatePage, requirePurchaseRequisition]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isCreatePage, requirePurchaseRequisition, location.search]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!isFormPage) {
@@ -3049,6 +3334,7 @@ const PurchaseOrdersPage: React.FC = () => {
       documentFlowDemandComputationIds: flowBody.documentFlowDemandComputationIds,
       documentFlowReplenishmentSuggestionIds: flowBody.documentFlowReplenishmentSuggestionIds,
       documentFlowSalesOrderId: flowBody.documentFlowSalesOrderId,
+      documentFlowSalesOrderIds: flowBody.documentFlowSalesOrderIds,
       documentFlowItemQuantities: flowBody.documentFlowItemQuantities,
       documentFlowItemUnitPrices: flowBody.documentFlowItemUnitPrices,
       documentFlowItemSuppliers: flowBody.documentFlowItemSuppliers,
@@ -3069,28 +3355,23 @@ const PurchaseOrdersPage: React.FC = () => {
     if (editRouteId) {
       void initPurchaseOrderEditForm(editRouteId);
     }
-  }, [isFormPage, isCreatePage, editRouteId]);
+  }, [isFormPage, isCreatePage, editRouteId, location.pathname, location.search]);
+
+  const pullRequisitionQtyColumns = useMemo(
+    () =>
+      buildPullOpenLineQtyColumns(t, {
+        suggested: 'app.kuaizhizao.purchaseOrder.pull.col.requestQty',
+        pushed: 'app.kuaizhizao.purchaseOrder.pull.col.convertedQty',
+        remaining: 'components.uniPullQuery.openLineQty.remaining',
+      }, {
+        includeRemaining: true,
+        widths: { suggested: 100, pushed: 112, remaining: 100 },
+      }),
+    [t],
+  );
 
   const pullRequisitionColumns = useMemo(
     () => [
-      {
-        title: t('app.kuaizhizao.purchaseOrder.col.requisitionCode'),
-        dataIndex: 'requisition_code',
-        width: 168,
-        ellipsis: true,
-      },
-      {
-        title: t('app.kuaizhizao.salesOrder.materialName'),
-        dataIndex: 'material_name',
-        ellipsis: true,
-        render: (_: unknown, record: PullPurchaseRequisitionCandidate) => (
-          <MaterialStackedCell
-            material_name={record.material_name}
-            material_code={record.material_code}
-            material_spec={record.material_spec}
-          />
-        ),
-      },
       {
         title: t('components.uniPullQuery.documentDateColumn'),
         dataIndex: 'document_date',
@@ -3106,11 +3387,10 @@ const PurchaseOrdersPage: React.FC = () => {
         },
       },
       {
-        title: t('app.kuaizhizao.purchaseOrder.col.applicant'),
-        dataIndex: 'applicant_name',
-        width: 100,
+        title: t('app.kuaizhizao.purchaseOrder.pull.col.requisitionCode'),
+        dataIndex: 'requisition_code',
+        width: 160,
         ellipsis: true,
-        render: (v: string | null | undefined) => (v && String(v).trim() ? String(v) : '-'),
       },
       {
         title: t('app.kuaizhizao.purchaseOrder.col.orderType'),
@@ -3131,53 +3411,42 @@ const PurchaseOrdersPage: React.FC = () => {
       buildDocumentAttachmentsListColumn<PullPurchaseRequisitionCandidate>(t),
       ...pullRequisitionQtyColumns.slice(0, 2),
       {
+        title: t('app.kuaizhizao.purchaseOrder.pull.col.currentStock'),
+        dataIndex: 'current_stock',
+        width: 112,
+        align: 'right' as const,
+        render: (v: number | undefined) => formatQuantity(Number(v ?? 0)),
+      },
+      ...pullRequisitionQtyColumns.slice(2),
+      {
+        title: t('app.kuaizhizao.purchaseOrder.pull.col.lineDueDate'),
+        dataIndex: 'required_date',
+        width: 112,
+        render: (v: string) => (v ? formatBusinessDateOnly(v) : '-'),
+      },
+      {
+        title: t('app.kuaizhizao.purchaseOrder.pull.col.lineNotes'),
+        dataIndex: 'line_notes',
+        width: 160,
+        ellipsis: true,
+        render: (v: string | null | undefined) => (v && String(v).trim() ? String(v) : '-'),
+      },
+      {
+        title: t('app.kuaizhizao.purchaseOrder.col.applicant'),
+        dataIndex: 'applicant_name',
+        width: 100,
+        ellipsis: true,
+        render: (v: string | null | undefined) => (v && String(v).trim() ? String(v) : '-'),
+      },
+      {
         title: t('app.kuaizhizao.purchaseRequisition.col.department'),
         dataIndex: 'department_name',
         width: 120,
         ellipsis: true,
         render: (v: string | null | undefined) => (v && String(v).trim() ? String(v) : '-'),
       },
-      {
-        title: t('common.quantity'),
-        dataIndex: 'suggested_quantity',
-        width: 100,
-        align: 'right' as const,
-        render: (v: number) => formatQuantity(v),
-      },
-      {
-        title: t('app.kuaizhizao.salesOrder.colShippedQty'),
-        dataIndex: 'pushed_quantity',
-        width: 100,
-        align: 'right' as const,
-        render: (v: number) => formatQuantity(v),
-      },
-      {
-        title: t('app.kuaizhizao.salesOrder.colShippableQty'),
-        dataIndex: 'remaining_quantity',
-        width: 100,
-        align: 'right' as const,
-        render: (v: number) => formatQuantity(v),
-      },
-      {
-        title: t('app.kuaizhizao.purchaseOrder.col.demandDate'),
-        dataIndex: 'required_date',
-        width: 112,
-        render: (v: string) => (v ? formatBusinessDateOnly(v) : '-'),
-      },
-      {
-        title: t('app.kuaizhizao.purchaseRequisition.pull.convertStatus'),
-        key: 'convert_status',
-        width: 100,
-        align: 'center' as const,
-        render: (_: unknown, record: PullPurchaseRequisitionCandidate) =>
-          renderPullCapabilityTag(
-            isPullOpenLineSelectable(record),
-            t('app.kuaizhizao.purchaseRequisition.pull.canCreate'),
-            t('app.kuaizhizao.purchaseRequisition.pull.cannotCreate'),
-          ),
-      },
     ],
-    [t],
+    [pullRequisitionQtyColumns, t],
   );
 
   const pullInquiryColumns = useMemo(
@@ -3266,16 +3535,25 @@ const PurchaseOrdersPage: React.FC = () => {
         ellipsis: true,
       },
       {
-        title: t('app.kuaizhizao.salesOrder.customerName'),
-        dataIndex: 'customer_name',
+        title: t('app.kuaizhizao.salesOrder.materialName'),
+        dataIndex: 'material_name',
         ellipsis: true,
-        render: (v: string | null | undefined) => (v && String(v).trim() ? String(v) : '-'),
+        render: (_: unknown, record: PurchaseOrderSalesOrderPullLine) => (
+          <MaterialStackedCell
+            material_name={record.material_name}
+            material_code={record.material_code}
+            material_spec={record.material_spec}
+          />
+        ),
       },
       {
         title: t('components.uniPullQuery.documentDateColumn'),
-        dataIndex: 'order_date',
+        dataIndex: 'document_date',
         width: 112,
-        render: (v: string | null | undefined) => (v ? formatBusinessDateOnly(String(v)) : '-'),
+        render: (_: unknown, record: PurchaseOrderSalesOrderPullLine) => {
+          const raw = record.document_date || record.order_date;
+          return raw ? formatBusinessDateOnly(String(raw)) : '-';
+        },
       },
       {
         title: t('common.quantity'),
@@ -3355,10 +3633,10 @@ const PurchaseOrdersPage: React.FC = () => {
         return { data: [], total: 0 };
       }
     },
-    isRowDisabled: (record) => !isPullOpenLineSelectable(record),
+    isRowDisabled: (record) => !isPullRequisitionOpenLineSelectable(record),
     onConfirm: async (_keys, rows) => {
       const selectedIds = rows
-        .filter((row) => isPullOpenLineSelectable(row))
+        .filter((row) => isPullRequisitionOpenLineSelectable(row))
         .map((row) => Number(row.id))
         .filter((id) => id > 0);
       if (!selectedIds.length) {
@@ -3366,22 +3644,13 @@ const PurchaseOrdersPage: React.FC = () => {
         return;
       }
       try {
-        const res = await pullPurchaseOrdersFromRequisitionItems(selectedIds);
-        const createdCodes = (res.purchase_orders ?? [])
-          .map((po) => po.purchase_order_code)
-          .filter(Boolean);
+        await handoffRequisitionToPurchaseOrderCreate(navigate, { selected_item_ids: selectedIds });
         messageApi.success(
-          createdCodes.length
-            ? t('app.kuaizhizao.purchaseOrder.createdFromRequisition', {
-                target: pullFromRequisitionAction.targetLabel,
-                codes: createdCodes.join('、'),
-              })
-            : res.message || t('app.kuaizhizao.purchaseOrder.pull.ok'),
+          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+            target: pullFromRequisitionAction.targetLabel,
+          }),
         );
         pullFromRequisitionQuery.closeModal();
-        invalidateMenuBadgeCounts();
-        invalidateStatistics();
-    actionRef.current?.reload();
       } catch (error: unknown) {
         messageApi.error(
           getApiErrorMessage(
@@ -3443,22 +3712,13 @@ const PurchaseOrdersPage: React.FC = () => {
         return;
       }
       try {
-        const res = await pullPurchaseOrdersFromInquiryItems(selectedIds);
-        const createdCodes = (res.purchase_orders ?? [])
-          .map((po) => po.purchase_order_code)
-          .filter(Boolean);
+        await handoffInquiryToPurchaseOrderCreate(navigate, { selected_item_ids: selectedIds });
         messageApi.success(
-          createdCodes.length
-            ? t('app.kuaizhizao.purchaseOrder.createdFromRequisition', {
-                target: pullFromInquiryAction.targetLabel,
-                codes: createdCodes.join('、'),
-              })
-            : res.message || t('app.kuaizhizao.purchaseOrder.pull.ok'),
+          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+            target: pullFromInquiryAction.targetLabel,
+          }),
         );
         pullFromInquiryQuery.closeModal();
-        invalidateMenuBadgeCounts();
-        invalidateStatistics();
-    actionRef.current?.reload();
       } catch (error: unknown) {
         messageApi.error(
           getApiErrorMessage(
@@ -3473,17 +3733,34 @@ const PurchaseOrdersPage: React.FC = () => {
     },
   });
 
-  const pullFromSalesOrderQuery = useUniPullQuery<PurchaseOrderSalesOrderPullCandidate>({
+  const pullFromSalesOrderQuery = useUniPullQuery<PurchaseOrderSalesOrderPullLine>({
     rowKey: 'id',
-    selectionType: 'radio',
+    selectionType: 'checkbox',
     scopeOptions: pullDocumentScopeOptions,
     defaultScope: 'pullable',
+    onOpen: () => {
+      pullSourceSalesOrderIdRef.current = undefined;
+      setPullSourceSalesOrderId(undefined);
+      void listPurchaseOrderSalesOrderPullOrders({ skip: 0, limit: 100, pullable_only: true })
+        .then((res) => {
+          setPullSourceSalesOrderOptions(
+            (res?.data ?? [])
+              .filter((row) => row.id != null && row.order_code)
+              .map((row) => ({ value: row.id, label: String(row.order_code) })),
+          );
+        })
+        .catch((error: unknown) => {
+          messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.purchaseOrder.pull.loadSourceFailed')));
+          setPullSourceSalesOrderOptions([]);
+        });
+    },
     loadData: async ({ keyword, page, pageSize, scope }) => {
       try {
-        const listRes = await listPurchaseOrderSalesOrderPullOrders({
+        const listRes = await listPurchaseOrderSalesOrderPullLines({
           skip: (page - 1) * pageSize,
           limit: pageSize,
           keyword: keyword.trim() || undefined,
+          sales_order_id: pullSourceSalesOrderIdRef.current,
           pullable_only: isPullableScope(scope),
         });
         return { data: listRes?.data ?? [], total: listRes?.total ?? 0 };
@@ -3492,14 +3769,31 @@ const PurchaseOrdersPage: React.FC = () => {
         return { data: [], total: 0 };
       }
     },
+    isRowDisabled: (record) => !isPullOpenLineSelectable(record),
     onConfirm: async (_keys, rows) => {
-      const orderId = Number(rows[0]?.id);
-      if (!orderId) {
+      const selectable = rows.filter((row) => isPullOpenLineSelectable(row));
+      const byOrder = new Map<number, number[]>();
+      for (const row of selectable) {
+        const oid = Number(row.sales_order_id);
+        const itemId = Number(row.id);
+        if (oid > 0 && itemId > 0) {
+          const bucket = byOrder.get(oid) ?? [];
+          bucket.push(itemId);
+          byOrder.set(oid, bucket);
+        }
+      }
+      if (!byOrder.size) {
         messageApi.warning(t('app.kuaizhizao.purchaseOrder.pull.selectLinesFirst'));
         return;
       }
       try {
-        await handoffSalesOrderToPurchaseOrderCreate(navigate, orderId, {});
+        await handoffSalesOrdersToPurchaseOrderCreate(
+          navigate,
+          [...byOrder.entries()].map(([orderId, itemIds]) => ({
+            salesOrderId: orderId,
+            payload: { selected_item_ids: itemIds },
+          })),
+        );
         messageApi.success(
           t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
             target: pullFromSalesOrderAction.targetLabel,
@@ -3660,94 +3954,7 @@ const PurchaseOrdersPage: React.FC = () => {
     t,
   ]);
 
-
   // 处理表单提交（创建/更新）
-  const purchaseOrderStatusAlreadySubmitted = (status: string | undefined) =>
-    isPendingReviewStatus(status) || isAuditedStatus(status) || isConfirmedStatus(status);
-
-  const runPurchaseOrderSubmitAfterSave = async (orderId: number, isEditMode: boolean) => {
-    const fresh = await getPurchaseOrder(orderId);
-    const canSubmitNow =
-      isDraftStatus(fresh.status) || isRejectedStatus(fresh.status);
-    if (!canSubmitNow) {
-      if (purchaseOrderStatusAlreadySubmitted(fresh.status)) {
-        const st = fresh.status;
-        if (isAuditedStatus(st) || isConfirmedStatus(st)) {
-          messageApi.success(
-            isEditMode
-              ? t('app.kuaizhizao.purchaseOrder.saveSubmitAutoApproved')
-              : t('app.kuaizhizao.purchaseOrder.createSubmitAutoApproved'),
-          );
-        } else {
-          messageApi.success(
-            isEditMode
-              ? t('app.kuaizhizao.purchaseOrder.saveSubmitPending')
-              : t('app.kuaizhizao.purchaseOrder.createSubmitPending'),
-          );
-        }
-        setCurrentOrder(fresh);
-        return;
-      }
-      messageApi.warning(
-        t('app.kuaizhizao.purchaseOrder.saveSubmitFailed', {
-          message: t('app.kuaizhizao.purchaseOrder.submitNotDraft'),
-        }),
-      );
-      setCurrentOrder(fresh);
-      return;
-    }
-    try {
-      const afterSubmit = await submitPurchaseOrder(orderId);
-      const st = (afterSubmit as PurchaseOrder | undefined)?.status;
-      setCurrentOrder(afterSubmit as PurchaseOrder);
-      if (isAuditedStatus(st)) {
-        messageApi.success(
-          isEditMode
-            ? t('app.kuaizhizao.purchaseOrder.saveSubmitAutoApproved')
-            : t('app.kuaizhizao.purchaseOrder.createSubmitAutoApproved'),
-        );
-      } else {
-        messageApi.success(
-          isEditMode
-            ? t('app.kuaizhizao.purchaseOrder.saveSubmitPending')
-            : t('app.kuaizhizao.purchaseOrder.createSubmitPending'),
-        );
-      }
-    } catch (submitErr: unknown) {
-      const submitMessage =
-        submitErr instanceof Error
-          ? submitErr.message
-          : String((submitErr as { message?: string })?.message || '');
-      const retryFresh = await getPurchaseOrder(orderId);
-      setCurrentOrder(retryFresh);
-      if (
-        submitMessage.includes(t('app.kuaizhizao.purchaseOrder.submitNotDraft'))
-        && purchaseOrderStatusAlreadySubmitted(retryFresh.status)
-      ) {
-        const st = retryFresh.status;
-        if (isAuditedStatus(st) || isConfirmedStatus(st)) {
-          messageApi.success(
-            isEditMode
-              ? t('app.kuaizhizao.purchaseOrder.saveSubmitAutoApproved')
-              : t('app.kuaizhizao.purchaseOrder.createSubmitAutoApproved'),
-          );
-        } else {
-          messageApi.success(
-            isEditMode
-              ? t('app.kuaizhizao.purchaseOrder.saveSubmitPending')
-              : t('app.kuaizhizao.purchaseOrder.createSubmitPending'),
-          );
-        }
-        return;
-      }
-      messageApi.warning(
-        t('app.kuaizhizao.purchaseOrder.saveSubmitFailed', {
-          message: submitMessage || t('common.operationFailed'),
-        }),
-      );
-    }
-  };
-
   const handleFormSubmit = async (values: any): Promise<void> => {
     if (purchaseOrderFormSubmitLockRef.current) {
       return;
@@ -3808,6 +4015,8 @@ const PurchaseOrdersPage: React.FC = () => {
       }
 
       const data = { ...values };
+      data.status = DocumentStatus.DRAFT;
+      data.skipPostCreateLifecycle = true;
       const buyerIdRaw = data.buyer_id;
       if (buyerIdRaw != null && buyerIdRaw !== '' && Number.isFinite(Number(buyerIdRaw))) {
         const buyerId = Number(buyerIdRaw);
@@ -3827,21 +4036,20 @@ const PurchaseOrdersPage: React.FC = () => {
           data.buyer_name = undefined;
         }
       }
-      Object.assign(
-        data,
-        resolvePurchaseDepartmentPayload(
-          data.department_id,
-          resolveDepartmentName,
-          data.department_name ?? formRef.current?.getFieldValue('department_name'),
-        ),
+      const departmentPayload = resolvePurchaseDepartmentPayload(
+        data.department_id,
+        resolveDepartmentName,
+        data.department_name,
       );
-      if (!data.department_id || !String(data.department_name ?? '').trim()) {
-        submitAfterSaveRef.current = false;
-        messageApi.error(
-          t('app.kuaizhizao.purchaseOrder.form.departmentRequired', '请选择部门'),
-        );
-        return;
+      if (
+        departmentPayload.department_id == null ||
+        !String(departmentPayload.department_name ?? '').trim()
+      ) {
+        const msg = t('app.kuaizhizao.purchaseOrder.form.departmentRequired');
+        messageApi.error(msg);
+        throw new Error(msg);
       }
+      Object.assign(data, departmentPayload);
       // 处理附件
       const formAttachments = data.attachments || [];
       data.attachments = formAttachments.map((f: any) => {
@@ -3856,8 +4064,13 @@ const PurchaseOrdersPage: React.FC = () => {
         return { uid: f.uid, name: f.name, status: 'done', url: f.url };
       });
 
-      const priceType = data.price_type ?? 'tax_exclusive';
+      const priceType = purchaseFormPriceType(data.price_type);
       data.currency = data.currency || 'CNY';
+      if (String(data.currency).trim().toUpperCase() === 'CNY') {
+        data.exchange_rate = 1;
+      } else if (data.exchange_rate == null || Number(data.exchange_rate) <= 0) {
+        data.exchange_rate = 1;
+      }
 
       const resolveLineDateStr = (raw: unknown): string | undefined => {
         const coerced = coerceFormDate(raw);
@@ -3952,7 +4165,9 @@ const PurchaseOrdersPage: React.FC = () => {
       data.total_fee_amount = totalFeeAmount;
       data.fee_details = feeDetails;
 
-      const milestoneRows = normalizeFormListItems<any>(values.payment_milestones).filter(
+      const milestoneRows = normalizeFormListItems<any>(
+        resolveFormListFieldForSubmit(formRef, values, 'payment_milestones'),
+      ).filter(
         (ms: any) =>
           ms?.milestone_name?.trim() ||
           ms?.planned_date ||
@@ -3965,9 +4180,13 @@ const PurchaseOrdersPage: React.FC = () => {
         messageApi.error(t('app.kuaizhizao.purchaseOrder.prepaymentOnlyOne'));
         throw new Error('purchase_order_prepayment_only_one');
       }
-      data.payment_milestones = milestoneRows
-        .filter((ms: any) => ms?.milestone_name?.trim() && toApiDateString(ms.planned_date))
-        .map((ms: any) => ({
+      for (const ms of milestoneRows) {
+        if (!String(ms?.milestone_name || '').trim() || !toApiDateString(ms.planned_date)) {
+          messageApi.error(t('app.kuaizhizao.purchaseOrder.paymentPlanRowIncomplete'));
+          throw new Error('purchase_order_payment_plan_incomplete');
+        }
+      }
+      data.payment_milestones = milestoneRows.map((ms: any) => ({
           milestone_name: String(ms.milestone_name).trim(),
           planned_date: toApiDateString(ms.planned_date)!,
           planned_amount: ms.planned_amount != null ? Number(ms.planned_amount) : 0,
@@ -4092,10 +4311,13 @@ const PurchaseOrdersPage: React.FC = () => {
       if (submitAfterSaveRef.current && orderId) {
         submitAfterSaveRef.current = false;
         try {
-          await runPurchaseOrderSubmitAfterSave(orderId, isEdit);
-          createdOrderIdRef.current = null;
+          const { completed } = await runPurchaseOrderSaveAndAudit(orderId);
+          if (!completed) {
+            // 待选审批人：勿切路由（会卸掉 initiator Modal）；身份已钉住，再点会走 update
+            return;
+          }
         } catch {
-          // 钉住后切编辑路由，避免仍停 /new 再 create → 编码已存在
+          // hook 已提示失败；钉住后切编辑路由，避免仍停 /new 再 create → 编码已存在
           if (isCreatePage && orderId) {
             navigate(purchaseOrderEditPath(orderId), { replace: true });
           }
@@ -4103,6 +4325,7 @@ const PurchaseOrdersPage: React.FC = () => {
         }
       }
 
+      createdOrderIdRef.current = null;
       if (isFormPage) {
         leavePurchaseOrderFormPage();
       } else {
@@ -4239,22 +4462,23 @@ const PurchaseOrdersPage: React.FC = () => {
         },
       ];
 
-  const triggerPurchaseOrderPrimarySubmit = useCallback(async () => {
+  const purchaseOrderCanCommit =
+    isCreatePage || (isEditPage && (isDraftStatus(currentOrder?.status) || isRejectedStatus(currentOrder?.status)));
+
+  const triggerPurchaseOrderCommit = useCallback(async () => {
     if (purchaseOrderFormSubmitLockRef.current) {
       return;
     }
     try {
       await formRef.current?.validateFields();
-      submitAfterSaveRef.current = !!(
-        isCreatePage || (isEditPage && isDraftStatus(currentOrder?.status))
-      );
+      submitAfterSaveRef.current = true;
       formRef.current?.submit();
     } catch (err: any) {
       if (err?.errorFields?.length) {
         messageApi.warning(t('app.kuaizhizao.purchaseOrder.fillRequiredBeforeSubmit'));
       }
     }
-  }, [currentOrder?.status, isCreatePage, isEditPage, messageApi, t]);
+  }, [messageApi, t]);
 
   const handleSaveDraft = useCallback(async () => {
     if (purchaseOrderFormSubmitLockRef.current) {
@@ -4271,14 +4495,14 @@ const PurchaseOrdersPage: React.FC = () => {
     }
   }, [messageApi, t]);
 
-  useSubmitShortcut(() => void triggerPurchaseOrderPrimarySubmit(), isFormPage);
+  useSubmitShortcut(() => void handleSaveDraft(), isFormPage);
 
   const purchaseOrderFormItemContent = (
     <>
       <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
         <div className="document-form-untitled-groups">
           <div className="document-form-untitled-group">
-      {/* 一行 5 格：对齐销售订单；币种/汇率合占 1 格 */}
+      {/* 基本信息每行 5 格：单据归属 / 供应商交期 / 结算付款 */}
       <Row gutter={16} wrap={false}>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
           <CodeField
@@ -4293,52 +4517,13 @@ const PurchaseOrdersPage: React.FC = () => {
           />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <ProForm.Item
-            name="supplier_id"
-            label={t('app.kuaizhizao.purchaseOrder.form.supplier')}
-            rules={[{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.supplierRequired') }]}
-          >
-            <SupplierSelectDropdown
-              hostResource={KUAIZHIZAO_DOC_HOST.purchaseOrder}
-              placeholder={t('app.kuaizhizao.purchaseOrder.form.supplierRequired')}
-              style={{ width: '100%' }}
-              onSuppliersChange={setSupplierList}
-              onSupplierPick={(s) => {
-                applySupplierFormFields(formRef, s as Record<string, unknown> | null, {
-                  users,
-                  supplierList: supplierList as unknown as Array<Record<string, unknown>>,
-                  orgPayableDefault: resolveOrgPayableDefaultFromBusinessConfig(businessConfig),
-                });
-                const taxRate = resolveSupplierDefaultTaxRatePercent(
-                  s as Record<string, unknown> | null,
-                );
-                const items = normalizeFormListItems<any>(formRef.current?.getFieldValue('items'));
-                const nextItems = items.map((it) => {
-                  const current = Number(it?.tax_rate);
-                  // 未填或仍为 0 时跟供应商默认；已手改的特殊税率保留
-                  if (Number.isFinite(current) && current > 0) return it;
-                  return { ...it, tax_rate: taxRate };
-                });
-                formRef.current?.setFieldsValue({
-                  price_type: DEFAULT_PURCHASE_PRICE_TYPE,
-                  items: nextItems.length > 0 ? nextItems : [{ ...defaultOrderItem, tax_rate: taxRate }],
-                });
-                const sid = Number((s as { id?: number })?.id);
-                const lineItems = normalizeFormListItems<any>(formRef.current?.getFieldValue('items'));
-                lineItems.forEach((_, idx) => {
-                  void repriceUnlockedPurchaseDocumentLineIfNeeded(formRef.current, idx, {
-                    asOfField: 'order_date',
-                    trigger: 'partner',
-                    supplierId: Number.isFinite(sid) && sid > 0 ? sid : undefined,
-                    fallbackTaxRate: taxRate,
-                  });
-                });
-              }}
+          <ProForm.Item name="order_type" label={t('app.kuaizhizao.purchaseOrder.form.orderType')} initialValue="标准采购">
+            <UniDropdown
+              placeholder={t('app.kuaizhizao.purchaseOrder.form.orderTypePlaceholder')}
+              options={orderTypeOptions}
+              loading={orderTypeLoading}
             />
           </ProForm.Item>
-        </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <PurchaseOrderBuyerField userList={users} loading={usersLoading} />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
           <ProFormDatePicker
@@ -4366,40 +4551,136 @@ const PurchaseOrdersPage: React.FC = () => {
           />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <ProFormDatePicker
-            name="delivery_date"
-            label={t('app.kuaizhizao.purchaseOrder.form.requiredDate')}
-            placeholder={t('app.kuaizhizao.purchaseOrder.form.requiredDateRequired')}
-            rules={[{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.requiredDateRequired') }]}
-            fieldProps={buildFutureDateShortcutFieldProps({
-              getForm: () => formRef.current,
-              fieldName: 'delivery_date',
-              baseFieldName: 'order_date',
-              t,
-              onApply: (date) => {
-                formRef.current?.setFieldValue?.('delivery_date', date);
-                applyHeaderDeliveryToItemLines(date);
-              },
-              fieldProps: {
-                onChange: (value: unknown) => {
-                  applyHeaderDeliveryToItemLines(value);
-                },
-              },
-            })}
+          <PurchaseOrderBuyerField userList={users} loading={usersLoading} />
+        </Col>
+        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <PurchaseDepartmentFormField
+            options={departmentOptions}
+            loading={departmentOptionsLoading}
+            required
+            requiredMessage={t('app.kuaizhizao.purchaseOrder.form.departmentRequired')}
           />
         </Col>
       </Row>
+      <PurchaseSupplierPartnerDetailBridge
+        supplierList={supplierList as unknown as Array<Record<string, unknown>>}
+        hostResource={KUAIZHIZAO_DOC_HOST.purchaseOrder}
+      >
+        <Row gutter={16} wrap={false} style={{ marginTop: 0 }}>
+          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            <ProForm.Item
+              name="supplier_id"
+              label={t('app.kuaizhizao.purchaseOrder.form.supplier')}
+              rules={[{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.supplierRequired') }]}
+            >
+              <SupplierSelectDropdown
+                hostResource={KUAIZHIZAO_DOC_HOST.purchaseOrder}
+                placeholder={t('app.kuaizhizao.purchaseOrder.form.supplierRequired')}
+                style={{ width: '100%' }}
+                onSuppliersChange={setSupplierList}
+                onSupplierPick={(s) => {
+                  if (!s) {
+                    markSupplierHydrated(null);
+                    void applySupplierFormFieldsWhenSelected(formRef, null, {
+                      users,
+                      supplierList: supplierList as unknown as Array<Record<string, unknown>>,
+                      orgPayableDefault: resolveOrgPayableDefaultFromBusinessConfig(businessConfig),
+                      defaultCurrency: defaultPurchaseOrderCurrency,
+                      hostResource: KUAIZHIZAO_DOC_HOST.purchaseOrder,
+                    });
+                    return;
+                  }
+                  const sid = Number((s as { id?: number }).id);
+                  void applySupplierFormFieldsWhenSelected(
+                    formRef,
+                    s as Record<string, unknown>,
+                    {
+                      users,
+                      supplierList: supplierList as unknown as Array<Record<string, unknown>>,
+                      orgPayableDefault: resolveOrgPayableDefaultFromBusinessConfig(businessConfig),
+                      defaultCurrency: defaultPurchaseOrderCurrency,
+                      hostResource: KUAIZHIZAO_DOC_HOST.purchaseOrder,
+                    },
+                  ).then(() => {
+                    if (Number.isFinite(sid) && sid > 0) {
+                      markSupplierHydrated(sid);
+                    }
+                  });
+                  const taxRate = resolveSupplierDefaultTaxRatePercent(
+                    s as Record<string, unknown> | null,
+                  );
+                  const items = normalizeFormListItems<any>(formRef.current?.getFieldValue('items'));
+                  const nextItems = items.map((it) => {
+                    const current = Number(it?.tax_rate);
+                    if (Number.isFinite(current) && current > 0) return it;
+                    return { ...it, tax_rate: taxRate };
+                  });
+                  formRef.current?.setFieldsValue({
+                    price_type: DEFAULT_PURCHASE_PRICE_TYPE,
+                    items: nextItems.length > 0 ? nextItems : [{ ...defaultOrderItem, tax_rate: taxRate }],
+                  });
+                  const lineItems = normalizeFormListItems<any>(formRef.current?.getFieldValue('items'));
+                  lineItems.forEach((_, idx) => {
+                    void repriceUnlockedPurchaseDocumentLineIfNeeded(formRef.current, idx, {
+                      asOfField: 'order_date',
+                      trigger: 'partner',
+                      supplierId: Number.isFinite(sid) && sid > 0 ? sid : undefined,
+                      fallbackTaxRate: taxRate,
+                    });
+                  });
+                }}
+              />
+            </ProForm.Item>
+          </Col>
+          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            <PurchaseSupplierContactFormField
+              formRef={formRef}
+              label={t('app.kuaizhizao.purchaseOrder.form.contact')}
+              placeholder={t('app.kuaizhizao.purchaseOrder.form.contactPlaceholder')}
+            />
+          </Col>
+          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            <PurchaseSupplierPhoneFormField
+              label={t('app.kuaizhizao.purchaseOrder.form.phone')}
+              placeholder={t('app.kuaizhizao.purchaseOrder.form.phonePlaceholder')}
+            />
+          </Col>
+          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            <ProFormDatePicker
+              name="delivery_date"
+              label={t('app.kuaizhizao.purchaseOrder.form.requiredDate')}
+              placeholder={t('app.kuaizhizao.purchaseOrder.form.requiredDateRequired')}
+              rules={[{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.requiredDateRequired') }]}
+              fieldProps={buildFutureDateShortcutFieldProps({
+                getForm: () => formRef.current,
+                fieldName: 'delivery_date',
+                baseFieldName: 'order_date',
+                t,
+                onApply: (date) => {
+                  formRef.current?.setFieldValue?.('delivery_date', date);
+                  applyHeaderDeliveryToItemLines(date);
+                },
+                fieldProps: {
+                  onChange: (value: unknown) => {
+                    applyHeaderDeliveryToItemLines(value);
+                  },
+                },
+              })}
+            />
+          </Col>
+          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            <ProForm.Item
+              name="payable_recognition"
+              label={t('field.document.ledgerRecognition')}
+              initialValue={orgPayableRecognitionDefault}
+              rules={[{ required: true, message: t('field.document.ledgerRecognitionRequired') }]}
+            >
+              <UniDropdown options={payableLedgerRecognitionOptions} style={{ width: '100%' }} />
+            </ProForm.Item>
+          </Col>
+        </Row>
+      </PurchaseSupplierPartnerDetailBridge>
       <Row gutter={16} wrap={false} style={{ marginTop: 0 }}>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <ProForm.Item
-            name="payable_recognition"
-            label={t('field.document.ledgerRecognition')}
-            initialValue={orgPayableRecognitionDefault}
-            rules={[{ required: true, message: t('field.document.ledgerRecognitionRequired') }]}
-          >
-            <UniDropdown options={payableLedgerRecognitionOptions} style={{ width: '100%' }} />
-          </ProForm.Item>
-        </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
           <ProForm.Item
             name="settlement_terms_code"
@@ -4434,173 +4715,49 @@ const PurchaseOrdersPage: React.FC = () => {
           />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <Row gutter={8} wrap={false}>
-            <Col flex="1 1 0" style={{ minWidth: 0 }}>
-              <ProForm.Item name="currency" label={t('app.kuaizhizao.purchaseOrder.form.currency')} initialValue="CNY">
-                <UniDropdown
-                  placeholder={t('app.kuaizhizao.purchaseOrder.form.currencyPlaceholder')}
-                  options={currencyOptions}
-                  loading={currencyLoading}
-                  onChange={(value) => {
-                    const code = String(value ?? 'CNY').trim().toUpperCase();
-                    if (code === 'CNY') {
-                      formRef.current?.setFieldValue('exchange_rate', 1);
-                    }
-                  }}
+          <ProForm.Item
+            name="currency"
+            label={t('app.kuaizhizao.purchaseOrder.form.currency')}
+            initialValue={defaultPurchaseOrderCurrency}
+          >
+            <UniDropdown
+              placeholder={t('app.kuaizhizao.purchaseOrder.form.currencyPlaceholder')}
+              options={currencyOptions}
+              loading={currencyLoading}
+              onChange={(value) => {
+                const code = String(value ?? defaultPurchaseOrderCurrency).trim().toUpperCase();
+                if (code === 'CNY') {
+                  formRef.current?.setFieldValue('exchange_rate', 1);
+                }
+              }}
+            />
+          </ProForm.Item>
+        </Col>
+        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <ProFormDependency name={['currency']}>
+            {({ currency }) => {
+              const code = String(currency ?? defaultPurchaseOrderCurrency).trim().toUpperCase();
+              const isBaseCurrency = code === 'CNY';
+              return (
+                <ProFormDigit
+                  name="exchange_rate"
+                  label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}
+                  tooltip={t('app.kuaizhizao.purchaseOrder.form.exchangeRateHint')}
+                  initialValue={1}
+                  min={0.0001}
+                  max={9999.9999}
+                  fieldProps={{ precision: 4, disabled: isBaseCurrency, style: { width: '100%' } }}
+                  rules={
+                    isBaseCurrency
+                      ? []
+                      : [{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.exchangeRateRequired') }]
+                  }
                 />
-              </ProForm.Item>
-            </Col>
-              <Col span={6}>
-                <ProForm.Item
-                  name="supplier_id"
-                  label={t('app.kuaizhizao.purchaseOrder.form.supplier')}
-                  rules={[{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.supplierRequired') }]}
-                >
-                  <SupplierSelectDropdown
-                    hostResource={KUAIZHIZAO_DOC_HOST.purchaseOrder}
-                    placeholder={t('app.kuaizhizao.purchaseOrder.form.supplierRequired')}
-                    style={{ width: '100%' }}
-                    onSuppliersChange={setSupplierList}
-                    onSupplierPick={(s) => {
-                      if (s) {
-                        const bIdRaw = (s as any).buyerId ?? (s as any).buyer_id;
-                        const bId =
-                          bIdRaw != null && bIdRaw !== '' && Number.isFinite(Number(bIdRaw))
-                            ? Number(bIdRaw)
-                            : undefined;
-                        const buyer = bId != null ? users.find((u) => Number(u.id) === bId) : undefined;
-                        const bName =
-                          (s as any).buyerName ??
-                          (s as any).buyer_name ??
-                          (buyer ? normalizeUserDisplayName(buyer.full_name || buyer.username) : '');
-                        // 供应商无归属采购员时保留表单已选（含新建默认的当前用户）
-                        const buyerPatch =
-                          bId != null
-                            ? {
-                                buyer_id: bId,
-                                buyer_name: normalizeUserDisplayName(bName),
-                              }
-                            : {};
-                        formRef.current?.setFieldsValue({
-                          supplier_name: s.name ?? (s as any).supplier_name,
-                          supplier_contact:
-                            (s as any).contact_person ??
-                            s.contactPerson ??
-                            (s as any).supplier_contact ??
-                            (Array.isArray((s as any).contacts) && (s as any).contacts[0]
-                              ? (s as any).contacts[0].contactPerson ??
-                                (s as any).contacts[0].contact_person
-                              : undefined),
-                          supplier_phone:
-                            s.phone ??
-                            (s as any).supplier_phone ??
-                            (Array.isArray((s as any).contacts) && (s as any).contacts[0]
-                              ? (s as any).contacts[0].phone
-                              : undefined),
-                          ...buyerPatch,
-                        });
-                      } else {
-                        formRef.current?.setFieldsValue({
-                          supplier_name: undefined,
-                          supplier_contact: undefined,
-                          supplier_phone: undefined,
-                        });
-                      }
-                    }}
-                  />
-                </ProForm.Item>
-              </Col>
-              <Col span={6}>
-                <PurchaseOrderBuyerField userList={users} loading={usersLoading} />
-              </Col>
-              <Col span={6}>
-                <ProFormDatePicker
-                  name="order_date"
-                  label={t('app.kuaizhizao.purchaseOrder.form.orderDate')}
-                  placeholder={t('app.kuaizhizao.purchaseOrder.form.orderDateRequired')}
-                  rules={[{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.orderDateRequired') }]}
-                  fieldProps={{ style: { width: '100%' } }}
-                />
-              </Col>
-            </Row>
+              );
+            }}
+          </ProFormDependency>
         </Col>
       </Row>
-          </div>
-          <div className="document-form-untitled-group">
-            <PurchaseSupplierPartnerDetailBridge
-              supplierList={supplierList as unknown as Array<Record<string, unknown>>}
-              hostResource={KUAIZHIZAO_DOC_HOST.purchaseOrder}
-            >
-            <Row gutter={16}>
-              <Col span={6}>
-                <ProFormDatePicker
-                  name="delivery_date"
-                  label={t('app.kuaizhizao.purchaseOrder.form.requiredDate')}
-                  placeholder={t('app.kuaizhizao.purchaseOrder.form.requiredDateRequired')}
-                  rules={[{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.requiredDateRequired') }]}
-                  fieldProps={buildFutureDateShortcutFieldProps({
-                    getForm: () => formRef.current,
-                    fieldName: 'delivery_date',
-                    baseFieldName: 'order_date',
-                    t,
-                    onApply: (date) => {
-                      formRef.current?.setFieldValue?.('delivery_date', date);
-                      applyHeaderDeliveryToItemLines(date);
-                    },
-                    fieldProps: {
-                      onChange: (value: unknown) => {
-                        applyHeaderDeliveryToItemLines(value);
-                      },
-                    },
-                  })}
-                />
-              </Col>
-              <Col span={6}>
-                <ProForm.Item name="order_type" label={t('app.kuaizhizao.purchaseOrder.form.orderType')} initialValue="标准采购">
-                  <UniDropdown
-                    placeholder={t('app.kuaizhizao.purchaseOrder.form.orderTypePlaceholder')}
-                    options={orderTypeOptions}
-                    loading={orderTypeLoading}
-                  />
-                </ProForm.Item>
-              </Col>
-              <Col span={6}>
-                <ProForm.Item name="currency" label={t('app.kuaizhizao.purchaseOrder.form.currency')} initialValue="CNY">
-                  <UniDropdown
-                    placeholder={t('app.kuaizhizao.purchaseOrder.form.currencyPlaceholder')}
-                    options={currencyOptions}
-                    loading={currencyLoading}
-                  />
-                </ProForm.Item>
-              </Col>
-              <Col span={6}>
-                <PurchaseSupplierContactFormField
-                  formRef={formRef}
-                  label={t('app.kuaizhizao.purchaseOrder.form.contact')}
-                  placeholder={t('app.kuaizhizao.purchaseOrder.form.contactPlaceholder')}
-                />
-              </Col>
-            </Row>
-            <Row gutter={16}>
-              <Col span={6}>
-                <PurchaseSupplierPhoneFormField
-                  label={t('app.kuaizhizao.purchaseOrder.form.phone')}
-                  placeholder={t('app.kuaizhizao.purchaseOrder.form.phonePlaceholder')}
-                />
-              </Col>
-              <Col span={6}>
-                <PurchaseDepartmentFormField
-                  options={departmentOptions}
-                  loading={departmentOptionsLoading}
-                  required
-                  requiredMessage={t(
-                    'app.kuaizhizao.purchaseOrder.form.departmentRequired',
-                    '请选择部门',
-                  )}
-                />
-              </Col>
-            </Row>
-            </PurchaseSupplierPartnerDetailBridge>
           </div>
           <CustomFieldsFormSection
             customFields={purchaseOrderFormCustomFields}
@@ -4609,16 +4766,19 @@ const PurchaseOrdersPage: React.FC = () => {
           />
         </div>
         <ProFormText name="supplier_name" hidden />
-        <ProFormText name="department_name" hidden />
         <ProFormText name="price_type" hidden />
       </DetailDrawerSection>
 
       <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionLines')}>
         <AntForm.Item noStyle shouldUpdate={(prev: any, curr: any) => prev?.price_type !== curr?.price_type}>
           {({ getFieldValue: getFormValue }: any) => {
-            const rawPriceType = getFormValue('price_type');
-            const priceType = rawPriceType === 'tax_inclusive' ? 'tax_inclusive' : 'tax_exclusive';
+            const priceType = purchaseFormPriceType(getFormValue('price_type'));
             const showTaxColumns = priceType === 'tax_inclusive';
+            const supplierDefaultTax = resolveSupplierDefaultTaxRatePercent(
+              (supplierList.find(
+                (x) => Number(x.id) === Number(getFormValue('supplier_id')),
+              ) as Record<string, unknown> | undefined) ?? null,
+            );
             return (
               <>
               <DocumentDetailTableStyles />
@@ -4633,7 +4793,21 @@ const PurchaseOrdersPage: React.FC = () => {
                     checkedChildren={t('app.kuaizhizao.purchaseOrder.form.taxIncl')}
                     unCheckedChildren={t('app.kuaizhizao.purchaseOrder.form.taxExcl')}
                     onChange={(nextChecked) => {
-                      setFormPriceType(formRef.current, nextChecked ? 'tax_inclusive' : 'tax_exclusive');
+                      setFormPriceType(
+                        formRef.current,
+                        nextChecked ? 'tax_inclusive' : 'tax_exclusive',
+                      );
+                      if (nextChecked) {
+                        const items = normalizeFormListItems<any>(
+                          formRef.current?.getFieldValue('items'),
+                        );
+                        const next = items.map((it) => {
+                          const current = Number(it?.tax_rate);
+                          if (Number.isFinite(current) && current > 0) return it;
+                          return { ...it, tax_rate: supplierDefaultTax };
+                        });
+                        formRef.current?.setFieldsValue({ items: next });
+                      }
                     }}
                   />
                 )}
@@ -4660,7 +4834,7 @@ const PurchaseOrdersPage: React.FC = () => {
                         const items = [...normalizeFormListItems<any>(formRef.current?.getFieldValue('items'))];
                         items.push({
                           ...defaultOrderItem,
-                          tax_rate: 0,
+                          tax_rate: supplierDefaultTax,
                           required_date: defaultDate,
                         });
                         formRef.current?.setFieldsValue({ items });
@@ -4671,7 +4845,11 @@ const PurchaseOrdersPage: React.FC = () => {
                     <Button
                       type="default"
                       icon={<AppstoreAddOutlined />}
-                      onClick={() => setMaterialPickerOpen(true)}
+                      onClick={() => {
+                        const orderType = String(formRef.current?.getFieldValue('order_type') ?? '').trim();
+                        setMaterialPickSourceType(orderType === '服务采购' ? 'Service' : undefined);
+                        setMaterialPickerOpen(true);
+                      }}
                     >
                       {t('app.kuaizhizao.common.materialBatchSelect')}
                     </Button>
@@ -4684,119 +4862,109 @@ const PurchaseOrdersPage: React.FC = () => {
                   width: DOCUMENT_DETAIL_COL_WIDTH.material,
                   ...DOCUMENT_DETAIL_TEXT_COL,
                     render: (_: any, __: any, index: number) => (
-                      <AntForm.Item noStyle shouldUpdate={(prev: any, curr: any) => prev?.items?.[index] !== curr?.items?.[index]}>
+                      <AntForm.Item
+                        noStyle
+                        shouldUpdate={(prev: any, curr: any) =>
+                          prev?.order_type !== curr?.order_type || prev?.items?.[index] !== curr?.items?.[index]
+                        }
+                      >
                         {({ getFieldValue }: any) => {
+                          const materialSourceType =
+                            String(getFieldValue('order_type') ?? '').trim() === '服务采购'
+                              ? 'Service'
+                              : undefined;
                           const row = normalizeFormListItems<any>(getFieldValue('items'))[index];
                           const mid = row?.material_id ? Number(row.material_id) : null;
                           const fallback = mid && (row?.material_code || row?.material_name)
                             ? { value: mid, label: `${row.material_code || ''} - ${row.material_name || ''}`.trim() || String(mid) }
                             : undefined;
                           return (
-                            <UniMaterialSelect
-                              name={[index, 'material_id']}
-                              label=""
-                              placeholder={t('app.kuaizhizao.salesOrder.selectMaterial')}
-                              required
-                              size={DOCUMENT_DETAIL_CONTROL_SIZE}
-                              listFieldKey={index}
-                              listFieldName="items"
-                              fillMapping={withMaterialLineFillMapping()}
-                              onChange={(_val, material) => {
-                                if (!material) return;
-                                formRef.current?.setFieldValue(
-                                  ['items', index, 'unit'],
-                                  resolveMaterialScenarioUnit(material, 'purchase'),
-                                );
-                                void applyPurchaseDocumentLineMaterialPricing(
-                                  formRef.current,
-                                  index,
-                                  material,
-                                  { asOfField: 'order_date', unitPriceField: 'unit_price' },
-                                );
-                              }}
-                              fallbackOption={fallback}
-                              formItemProps={{ style: { margin: 0 } }}
-                              showQuickCreate
-                              showAdvancedSearch
-                            skipFuzzyPinyinClientFilter
-                            />
+                            <>
+                              <UniMaterialSelect
+                                name={[index, 'material_id']}
+                                label=""
+                                placeholder={t('app.kuaizhizao.salesOrder.selectMaterial')}
+                                required
+                                size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                                listFieldKey={index}
+                                listFieldName="items"
+                                fillMapping={withMaterialLineFillMapping()}
+                                onChange={(_val, material) => {
+                                  if (!material) return;
+                                  formRef.current?.setFieldValue(
+                                    ['items', index, 'unit'],
+                                    resolveMaterialScenarioUnit(material, 'purchase'),
+                                  );
+                                  void applyPurchaseDocumentLineMaterialPricing(
+                                    formRef.current,
+                                    index,
+                                    material,
+                                    {
+                                      asOfField: 'order_date',
+                                      unitPriceField: 'unit_price',
+                                      fallbackTaxRate: resolveSupplierDefaultTaxRatePercent(
+                                        (supplierList.find(
+                                          (x) =>
+                                            Number(x.id) ===
+                                            Number(formRef.current?.getFieldValue('supplier_id')),
+                                        ) as Record<string, unknown> | undefined) ?? null,
+                                      ),
+                                    },
+                                  );
+                                }}
+                                fallbackOption={fallback}
+                                formItemProps={{ style: { margin: 0 } }}
+                                showQuickCreate
+                                showAdvancedSearch
+                                sourceType={materialSourceType}
+                              skipFuzzyPinyinClientFilter
+                              />
+                              {/* 取单/下推行来源须注册，否则 onFinish 丢 source_id，申请行不会占用 */}
+                              <AntForm.Item name={[index, 'source_type']} hidden preserve>
+                                <Input type="hidden" />
+                              </AntForm.Item>
+                              <AntForm.Item name={[index, 'source_id']} hidden preserve>
+                                <Input type="hidden" />
+                              </AntForm.Item>
+                              <AntForm.Item name={[index, 'demand_computation_item_id']} hidden preserve>
+                                <Input type="hidden" />
+                              </AntForm.Item>
+                              <AntForm.Item name={[index, 'work_order_id']} hidden preserve>
+                                <Input type="hidden" />
+                              </AntForm.Item>
+                              <AntForm.Item name={[index, 'work_order_code']} hidden preserve>
+                                <Input type="hidden" />
+                              </AntForm.Item>
+                            </>
                           );
                         }}
                       </AntForm.Item>
                     ),
                   },
                   ...buildDocumentDetailSpecModelFormColumns(t),
-                  ...buildDocumentDetailPartnerMaterialFormColumns(t, 'supplier'),
-                  {
-                    title: t('common.unit'),
-                    dataIndex: 'unit',
-                    width: DOCUMENT_DETAIL_COL_WIDTH.unit,
-                    ...DOCUMENT_DETAIL_TEXT_COL,
-                    render: (_: any, __: any, index: number) => (
-                      <AntForm.Item noStyle shouldUpdate={(prev, curr) => prev?.items?.[index]?.material_id !== curr?.items?.[index]?.material_id}>
-                        {({ getFieldValue }) => {
-                          const materialId = getFieldValue(['items', index, 'material_id']);
-                          if (!formRef.current) return null;
-                          return (
-                            <AntForm.Item name={[index, 'unit']} style={{ margin: 0 }}>
-                              <DocumentLineUnitSelect
-                                form={formRef.current}
-                                listName="items"
-                                rowIndex={index}
-                                fields={{ quantity: 'ordered_quantity', unit: 'unit' }}
-                                materialId={materialId}
-                                size={DOCUMENT_DETAIL_CONTROL_SIZE}
-                                noStyle
-                              />
-                            </AntForm.Item>
-                          );
-                        }}
-                      </AntForm.Item>
-                    ),
-                  },
-                  {
-                    title: t('common.quantity'),
-                    dataIndex: 'ordered_quantity',
-                    width: DOCUMENT_DETAIL_COL_WIDTH.quantity,
-                    ...DOCUMENT_DETAIL_NUM_COL,
-                    render: (_: any, __: any, index: number) => (
-                      <AntForm.Item
-                        noStyle
-                        shouldUpdate={(prev, curr) =>
-                          prev?.items?.[index]?.material_id !== curr?.items?.[index]?.material_id
-                        }
-                      >
-                        {({ getFieldValue }) => {
-                          const materialId = getFieldValue(['items', index, 'material_id']);
-                          if (!formRef.current) return null;
-                          return (
-                            <DocumentLineDualQuantityFormCell
-                              form={formRef.current}
-                              listName="items"
-                              rowIndex={index}
-                              quantityField="ordered_quantity"
-                              unitField="unit"
-                              scenario="purchase"
-                              quantityPrecision={quantityDecimals}
-                              materialId={materialId}
-                              onAfterQuantityChange={() => {
-                                void repriceUnlockedPurchaseDocumentLineIfNeeded(formRef.current, index, {
-                                  asOfField: 'order_date',
-                                  fallbackTaxRate: resolveSupplierDefaultTaxRatePercent(
-                                    (supplierList.find(
-                                      (x) =>
-                                        Number(x.id) ===
-                                        Number(formRef.current?.getFieldValue('supplier_id')),
-                                    ) as Record<string, unknown> | undefined) ?? null,
-                                  ),
-                                });
-                              }}
-                            />
-                          );
-                        }}
-                      </AntForm.Item>
-                    ),
-                  },
+                  ...buildDocumentLineDualQuantityPairColumns({
+                    t,
+                    getForm: () => formRef.current,
+                    quantityField: 'ordered_quantity',
+                    unitField: 'unit',
+                    scenario: 'purchase',
+                    quantityPrecision: quantityDecimals,
+                    width: 168,
+                    columnSpread: DOCUMENT_DETAIL_NUM_COL,
+                    onAfterQuantityChange: (index) => {
+                      void repriceUnlockedPurchaseDocumentLineIfNeeded(formRef.current, index, {
+                        asOfField: 'order_date',
+                        trigger: 'quantity',
+                        fallbackTaxRate: resolveSupplierDefaultTaxRatePercent(
+                          (supplierList.find(
+                            (x) =>
+                              Number(x.id) ===
+                              Number(formRef.current?.getFieldValue('supplier_id')),
+                          ) as Record<string, unknown> | undefined) ?? null,
+                        ),
+                      });
+                    },
+                  }),
                   {
                     title: showTaxColumns ? t('app.kuaizhizao.purchaseOrder.col.taxUnitPrice') : t('app.kuaizhizao.purchaseOrder.col.unitPrice'),
                     dataIndex: 'unit_price',
@@ -4895,6 +5063,23 @@ const PurchaseOrdersPage: React.FC = () => {
                   ...(showTaxColumns
                     ? [
                         {
+                          title: (
+                            <TaxRateBatchColumnTitle
+                              onBatch={(num) => {
+                                const items = normalizeFormListItems<any>(formRef.current?.getFieldValue('items'));
+                                if (items.length === 0) return;
+                                const next = items.map((it: any) => ({ ...it, tax_rate: num }));
+                                formRef.current?.setFieldsValue({ items: next });
+                              }}
+                            />
+                          ),
+                          dataIndex: 'tax_rate',
+                          width: DOCUMENT_DETAIL_COL_WIDTH.taxRate,
+                          ...DOCUMENT_DETAIL_NUM_COL,
+                          onCell: () => ({ className: 'quotation-tax-rate-col' }),
+                          render: (_: any, __: any, index: number) => <TaxRateDetailCell index={index} />,
+                        },
+                        {
                           title: t('app.kuaizhizao.purchaseOrder.col.exclAmount'),
                           width: DOCUMENT_DETAIL_COL_WIDTH.exclAmount,
                           ...DOCUMENT_DETAIL_NUM_COL,
@@ -4963,26 +5148,6 @@ const PurchaseOrdersPage: React.FC = () => {
                               }}
                             </AntForm.Item>
                           ),
-                        },
-                        {
-                          title: (
-                            <TaxRateBatchColumnTitle
-                              onBatch={(num) => {
-                                const items = normalizeFormListItems<Record<string, unknown>>(
-                                  formRef.current?.getFieldValue('items'),
-                                );
-                                if (items.length === 0) return;
-                                formRef.current?.setFieldsValue({
-                                  items: items.map((it) => ({ ...it, tax_rate: num })),
-                                });
-                              }}
-                            />
-                          ),
-                          dataIndex: 'tax_rate',
-                          width: DOCUMENT_DETAIL_COL_WIDTH.taxRate,
-                          ...DOCUMENT_DETAIL_NUM_COL,
-                          onCell: () => ({ className: 'quotation-tax-rate-col' }),
-                          render: (_: any, __: any, index: number) => <TaxRateDetailCell index={index} />,
                         },
                         {
                           title: t('app.kuaizhizao.purchaseOrder.col.taxAmount'),
@@ -5117,7 +5282,11 @@ const PurchaseOrdersPage: React.FC = () => {
                 ]}
                 disabledAdd
                 minRows={1}
-                initialValue={{ ...defaultOrderItem, tax_rate: 0, required_date: dayjs() }}
+                initialValue={{
+                  ...defaultOrderItem,
+                  tax_rate: DEFAULT_PURCHASE_TAX_RATE_PERCENT,
+                  required_date: dayjs(),
+                }}
                 tableProps={DOCUMENT_DETAIL_TABLE_PROPS}
               />
               </>
@@ -5136,8 +5305,32 @@ const PurchaseOrdersPage: React.FC = () => {
           }
         >
           {({ getFieldValue }: { getFieldValue: (n: string) => any }) => (
-            <DocumentAmountSummary variant="purchase" getFieldValue={getFieldValue} quantityField="ordered_quantity" />
+            <DocumentAmountSummary
+              variant="purchase"
+              getFieldValue={getFieldValue}
+              quantityField="ordered_quantity"
+              prepaymentUnsettledBalance={
+                isEdit && currentOrder?.prepayment_unsettled_balance != null
+                  ? Number(currentOrder.prepayment_unsettled_balance)
+                  : undefined
+              }
+            />
           )}
+        </AntForm.Item>
+
+        {/* 与费用明细同为明细区内子表：Form.Item 标签 + 虚线添加，不再单独 Card 板块（对齐销售订单） */}
+        <AntForm.Item
+          label={t('app.kuaizhizao.purchaseOrder.paymentPlan')}
+          colon={false}
+          style={{ marginBottom: 24 }}
+        >
+          <OrderPaymentMilestonesFields
+            variant="purchase"
+            formRef={formRef}
+            t={t}
+            amountDecimals={amountDecimals}
+            bankAccountOptions={bankAccountOptions}
+          />
         </AntForm.Item>
 
         <ProFormTextArea
@@ -5145,16 +5338,6 @@ const PurchaseOrdersPage: React.FC = () => {
           label={t('common.remark')}
           placeholder={t('app.kuaizhizao.purchaseOrder.form.notesPlaceholder')}
           fieldProps={{ rows: 3 }}
-        />
-      </DetailDrawerSection>
-
-      <DetailDrawerSection titleAccent title={t('app.kuaizhizao.purchaseOrder.paymentPlan')}>
-        <OrderPaymentMilestonesFields
-          variant="purchase"
-          formRef={formRef}
-          t={t}
-          amountDecimals={amountDecimals}
-          bankAccountOptions={bankAccountOptions}
         />
       </DetailDrawerSection>
 
@@ -5171,6 +5354,7 @@ const PurchaseOrdersPage: React.FC = () => {
     <>
         <UniMaterialBatchPicker
           open={materialPickerOpen}
+          sourceType={materialPickSourceType}
           onCancel={() => setMaterialPickerOpen(false)}
           onConfirm={appendPurchaseItemsFromMaterials}
         />
@@ -5189,8 +5373,7 @@ const PurchaseOrdersPage: React.FC = () => {
   );
 
   if (isFormPage) {
-    const canSubmitAfterSave =
-      isCreatePage || (isEditPage && isDraftStatus(currentOrder?.status));
+    const canSubmitAfterSave = purchaseOrderCanCommit;
     return (
       <>
         <DocumentFormPageLayout
@@ -5210,19 +5393,22 @@ const PurchaseOrdersPage: React.FC = () => {
               </Typography.Title>
             </Space>
             <Space wrap align="center">
-              <DocumentFormPageHeaderActions
-                onCancel={leavePurchaseOrderFormPage}
-                onSaveDraft={() => void handleSaveDraft()}
-                onPrimarySubmit={() => void triggerPurchaseOrderPrimarySubmit()}
-                isCreatePage={isCreatePage}
-                canSubmitAfterSave={canSubmitAfterSave}
-                showSaveDraft={canSubmitAfterSave}
-                primaryLoading={purchaseOrderFormSubmitting}
-                saveDraftLoading={purchaseOrderFormSubmitting}
-              />
               {isCreatePage && kuaiaiAvailable ? (
                 <PurchaseOrderAiCreateTrigger formRef={formRef} />
               ) : null}
+              <DocumentFormPageHeaderActions
+                onCancel={leavePurchaseOrderFormPage}
+                onSaveDraft={() => void handleSaveDraft()}
+                onPrimarySubmit={() => void handleSaveDraft()}
+                isCreatePage={isCreatePage}
+                canSubmitAfterSave={canSubmitAfterSave}
+                showSaveDraft={canSubmitAfterSave}
+                showCommitSubmit={canSubmitAfterSave}
+                onCommitSubmit={() => void triggerPurchaseOrderCommit()}
+                primaryLoading={purchaseOrderFormSubmitting}
+                saveDraftLoading={purchaseOrderFormSubmitting}
+                commitSubmitLoading={purchaseOrderFormSubmitting}
+              />
             </Space>
             </>
           }
@@ -5259,12 +5445,14 @@ const PurchaseOrdersPage: React.FC = () => {
             </div>
         </DocumentFormPageLayout>
         {purchaseOrderFormAuxModals}
+        {purchaseOrderInitiatorModal}
       </>
     );
   }
 
   return (
     <>
+      {purchaseOrderAuditModal}
       <style>{`
         .purchase-order-row-overdue td.ant-table-cell {
           background: var(--ant-color-warning-bg) !important;
@@ -5287,6 +5475,17 @@ const PurchaseOrdersPage: React.FC = () => {
           }}
           detailTableColumns={detailTableColumns}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.purchaseOrder)}
+          options={{
+            setting: {
+              extra: (
+                <UniTableToolbarSwitch
+                  checked={highlightDeliveryOverdue}
+                  onChange={setHighlightDeliveryOverdue}
+                  label={t('app.kuaizhizao.purchaseOrder.highlightOverdue')}
+                />
+              ),
+            },
+          }}
           rowKey={dataViewMode === 'detail' ? '_rowKey' : 'id'}
           rowClassName={(record) => {
             if (!highlightDeliveryOverdue) return '';
@@ -5365,47 +5564,62 @@ const PurchaseOrdersPage: React.FC = () => {
                 },
               ]}
             />,
-            <UniPushToolbarButton
-              key={`purchase-order-push-${selectedOrderForToolbar?.id ?? 'none'}`}
-              menuItems={toolbarPushMenuItems}
-              disabled={selectedRowKeys.length !== 1 || !selectedOrderForToolbar}
-              disabledReason={purchaseOrderToolbarPushDisabledReason}
-              sourceDocument={
-                selectedOrderForToolbar?.id
-                  ? { type: 'purchase_order', id: Number(selectedOrderForToolbar.id) }
-                  : null
-              }
-              pushTargets={{
-                'receipt-notice': 'receipt_notice',
-                receipt: 'purchase_receipt',
-                invoice: 'purchase_invoice',
-                prepayment: 'payment',
-                'incoming-inspection': 'incoming_inspection',
-                'purchase-return': 'purchase_return',
-                'purchase-order-change': 'purchase_order_change',
-              }}
-            />,
+            ...(viewTypeState === 'detailTable' ? [] : [
+              <UniPushToolbarButton
+                key={`purchase-order-push-${selectedOrderForToolbar?.id ?? 'none'}`}
+                menuItems={toolbarPushMenuItems}
+                disabled={selectedRowKeys.length !== 1 || !selectedOrderForToolbar}
+                disabledReason={purchaseOrderToolbarPushDisabledReason}
+                sourceDocument={
+                  selectedOrderForToolbar?.id
+                    ? { type: 'purchase_order', id: Number(selectedOrderForToolbar.id) }
+                    : null
+                }
+                pushTargets={{
+                  'receipt-notice': 'receipt_notice',
+                  receipt: 'purchase_receipt',
+                  invoice: 'purchase_invoice',
+                  prepayment: 'payment',
+                  'incoming-inspection': 'incoming_inspection',
+                  'purchase-return': 'purchase_return',
+                  'purchase-order-change': 'purchase_order_change',
+                }}
+              />,
+              <UniBatchMenuButton
+                key="purchase-order-submit"
+                selectedRowKeys={selectedRowKeys}
+                menuItems={purchaseOrderToolbarAuditMenus.submit}
+                buttonText={t('common.submit')}
+              />,
+              <UniBatchMenuButton
+                key="purchase-order-audit"
+                selectedRowKeys={selectedRowKeys}
+                menuItems={purchaseOrderToolbarAuditMenus.audit}
+                buttonText={t('components.uniAction.audit')}
+              />,
+            ]),
           ]}
           enableRowSelection={viewTypeState !== 'detailTable'}
           selectedRowKeys={selectedRowKeys}
           onRowSelectionChange={setSelectedRowKeys}
           onTableDataChange={setTableOrders}
           showDeleteButton={viewTypeState !== 'detailTable'}
+          deleteButtonText={t('common.delete')}
           onDelete={handleBatchDelete}
           deleteConfirmTitle={(count) => t('app.kuaizhizao.purchaseOrder.confirmBatchDelete', { count })}
-          toolBarActionsAfterDelete={[
-            <UniAuditBatchMenuButton
-              key="purchase-order-batch-menu"
-              selectedRowKeys={selectedRowKeys}
-              selectedRecords={selectedOrdersForBatch}
-              auditEnabled={purchaseOrderAuditEnabled}
-              permGates={purchaseOrderPerms}
-              handlers={purchaseOrderAuditBatchHandlers}
-              extraMenuItems={purchaseOrderBatchExtraMenuItems}
-              onSuccess={handlePurchaseOrderAuditBatchSuccess}
-              toolBarButtonSize="medium"
-            />,
-          ]}
+          toolBarActionsAfterBatch={
+            viewTypeState !== 'detailTable'
+              ? [
+                  <UniBatchMenuButton
+                    key="purchase-order-batch-actions"
+                    selectedRowKeys={selectedRowKeys}
+                    menuItems={purchaseOrderToolbarBatchMenuItems}
+                    buttonText={t('components.uniBatch.batchActions')}
+                    appendAuditDetail={false}
+                  />,
+                ]
+              : []
+          }
           rightToolBarActionsBeforeExport={[
             <UniCapabilityBatchButton
               key="purchase-order-print"
@@ -5561,7 +5775,6 @@ const PurchaseOrdersPage: React.FC = () => {
                 )
               : undefined
           }
-          toolBarActionsEnd={[purchaseOrderHighlightOverdueToolbar]}
           request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
             try {
               const apiParams = resolvePurchaseOrderListApiParams(params, sort, searchFormValues);
@@ -5763,8 +5976,9 @@ const PurchaseOrdersPage: React.FC = () => {
               const next = Number.isFinite(nextId) && nextId > 0 ? nextId : undefined;
               pullSourceInquiryIdRef.current = next;
               setPullSourceInquiryId(next);
-              pullFromInquiryQuery.handleSelectedRowKeysChange([], []);
-              pullFromInquiryQuery.handleSearchApply(pullFromInquiryQuery.appliedKeyword);
+              pullFromInquiryQuery.handleSearchApply(
+                pullFromInquiryQuery.appliedKeyword,
+              );
             }}
           />
         )}
@@ -5781,7 +5995,7 @@ const PurchaseOrdersPage: React.FC = () => {
         okText={t('app.kuaizhizao.purchaseOrder.pull.ok')}
       />
 
-      <UniPullQueryModal<PurchaseOrderSalesOrderPullCandidate>
+      <UniPullQueryModal<PurchaseOrderSalesOrderPullLine>
         open={pullFromSalesOrderQuery.open}
         title={pullFromSalesOrderAction.label}
         onCancel={pullFromSalesOrderQuery.closeModal}
@@ -5795,13 +6009,32 @@ const PurchaseOrdersPage: React.FC = () => {
         selectedRowKeys={pullFromSalesOrderQuery.selectedRowKeys}
         selectedRows={pullFromSalesOrderQuery.selectedRows}
         onSelectedRowKeysChange={pullFromSalesOrderQuery.handleSelectedRowKeysChange}
+        isRowDisabled={pullFromSalesOrderQuery.isRowDisabled}
         searchDraft={pullFromSalesOrderQuery.searchDraft}
         onSearchDraftChange={pullFromSalesOrderQuery.setSearchDraft}
         onSearchApply={pullFromSalesOrderQuery.handleSearchApply}
         onSearchClear={pullFromSalesOrderQuery.handleSearchClear}
         appliedKeyword={pullFromSalesOrderQuery.appliedKeyword}
         searchPlaceholder={t('app.kuaizhizao.purchaseOrder.pull.searchPlaceholder')}
-        getRowLabel={(row) => String(row.order_code || row.id)}
+        getRowLabel={(row) => [row.order_code, row.material_code].filter(Boolean).join(' ')}
+        filterExtra={(
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder={t('app.kuaizhizao.shipmentNotice.pull.sourceDocPlaceholder')}
+            style={{ width: 220, flexShrink: 0 }}
+            value={pullSourceSalesOrderId}
+            options={pullSourceSalesOrderOptions}
+            onChange={(value) => {
+              const nextId = Number(value);
+              const next = Number.isFinite(nextId) && nextId > 0 ? nextId : undefined;
+              pullSourceSalesOrderIdRef.current = next;
+              setPullSourceSalesOrderId(next);
+              pullFromSalesOrderQuery.handleSearchApply(pullFromSalesOrderQuery.appliedKeyword);
+            }}
+          />
+        )}
         page={pullFromSalesOrderQuery.page}
         pageSize={pullFromSalesOrderQuery.pageSize}
         total={pullFromSalesOrderQuery.total}
@@ -5816,23 +6049,29 @@ const PurchaseOrdersPage: React.FC = () => {
         title={pushPreviewModalTitle}
         open={pushPreviewOpen}
         destroyOnHidden
-        width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
+        width={pushPreviewModalWidth}
         styles={{ body: { maxHeight: MODAL_CONFIG.BODY_MAX_HEIGHT, overflow: 'auto' } }}
         onCancel={resetPushPreviewModal}
         okText={pushPreviewConfirmLabel}
         cancelText={t('common.cancel')}
         confirmLoading={pushPreviewConfirming}
-        onOk={() => void handlePushPreviewConfirm()}
+        onOk={() => {
+          if (pushPreviewKind === 'prepayment') {
+            void prepaymentPushForm.submit();
+            return;
+          }
+          void handlePushPreviewConfirm();
+        }}
         okButtonProps={{
           disabled:
             pushPreviewLoading ||
             !pushPreviewData ||
             !!pushPreviewData?.has_blocking_issues ||
-            (pushPreviewKind === 'invoice' ||
-            pushPreviewKind === 'prepayment' ||
-            pushPreviewKind === 'payment_application'
+            (pushPreviewKind === 'invoice' || pushPreviewKind === 'payment_application'
               ? !(pushInvoiceAmount > 0)
-              : pushPreviewSelectedItemIds.length === 0),
+              : pushPreviewKind === 'prepayment'
+                ? !(Number(prepaymentPushAmount) > 0)
+                : pushPreviewSelectedItemIds.length === 0),
         }}
       >
         {pushPreviewLoading ? (
@@ -5842,7 +6081,7 @@ const PurchaseOrdersPage: React.FC = () => {
           </div>
         ) : pushPreviewData ? (
           <div>
-            {pushPreviewKind !== 'invoice' ? (
+            {pushPreviewKind !== 'invoice' && pushPreviewKind !== 'prepayment' ? (
               <p style={{ marginBottom: 12, fontWeight: 500 }}>{pushPreviewData.summary}</p>
             ) : null}
             {pushPreviewData.has_blocking_issues && pushPreviewData.blocking_reason ? (
@@ -5853,14 +6092,9 @@ const PurchaseOrdersPage: React.FC = () => {
                 title={purchaseOrderCapabilityReasonMessage(pushPreviewData.blocking_reason, t) || t('app.kuaizhizao.purchaseOrder.push.previewFailed')}
               />
             ) : null}
-            {(pushPreviewKind === 'prepayment' || pushPreviewKind === 'payment_application') &&
-            !pushPreviewData.has_blocking_issues ? (
+            {pushPreviewKind === 'payment_application' && !pushPreviewData.has_blocking_issues ? (
               <div style={{ marginBottom: 12 }}>
-                <div style={{ marginBottom: 8 }}>
-                  {pushPreviewKind === 'payment_application'
-                    ? t('app.kuaizhizao.paymentApplication.requestAmount')
-                    : t('app.kuaizhizao.purchaseOrder.pushPrepaymentAmount')}
-                </div>
+                <div style={{ marginBottom: 8 }}>{t('app.kuaizhizao.paymentApplication.requestAmount')}</div>
                 <InputNumber
                   style={{ width: 280 }}
                   min={0.01}
@@ -5869,6 +6103,42 @@ const PurchaseOrdersPage: React.FC = () => {
                   onChange={(v) => setPushInvoiceAmount(Number(v) || 0)}
                 />
               </div>
+            ) : null}
+            {pushPreviewKind === 'prepayment' && !pushPreviewData.has_blocking_issues ? (
+              <>
+                <p style={{ marginBottom: 8, fontWeight: 500 }}>{pushPreviewData.summary}</p>
+                {pushPreviewData.order_total != null && Number.isFinite(Number(pushPreviewData.order_total)) ? (
+                  <Typography.Paragraph style={{ marginTop: 0, marginBottom: 8 }}>
+                    {t('app.kuaizhizao.purchaseOrder.pushInvoiceOrderTotal')}
+                    {' '}
+                    <Typography.Text strong>{formatCurrencyAmount(pushPreviewData.order_total)}</Typography.Text>
+                  </Typography.Paragraph>
+                ) : null}
+                {pushPreviewData.tip ? (
+                  <Typography.Paragraph type="secondary" style={{ marginTop: 0, marginBottom: 16 }}>
+                    {pushPreviewData.tip}
+                  </Typography.Paragraph>
+                ) : null}
+                <ProForm
+                  key={`po-prepayment-${pushPreviewTarget?.id ?? 'new'}`}
+                  form={prepaymentPushForm}
+                  submitter={false}
+                  onFinish={(values) => void handlePrepaymentPushSubmit(values)}
+                  layout="vertical"
+                >
+                  <PaymentVoucherFormBody
+                    mode="pull"
+                    bankAccounts={prepaymentBankAccounts}
+                    supplierOptions={[]}
+                    paymentMethodOptions={paymentMethodOptions}
+                    settlementTypeOptions={paymentSettlementTypeOptions}
+                    pullSourceCodeLabel={pushToPrepaymentAction.sourceLabel}
+                    fixedSettlementType="prepayment"
+                    hideCounterpartySection
+                    showAttachments={false}
+                  />
+                </ProForm>
+              </>
             ) : null}
             {pushPreviewKind !== 'invoice' &&
             pushPreviewKind !== 'prepayment' &&
@@ -5910,7 +6180,7 @@ const PurchaseOrdersPage: React.FC = () => {
                   { title: pushPreviewQtyColumnTitles.quantity, dataIndex: 'quantity', width: 90, align: 'right', render: formatQuantity },
                   { title: pushPreviewQtyColumnTitles.pushed, dataIndex: 'pushed_quantity', width: 90, align: 'right', render: formatQuantity },
                   { title: pushPreviewQtyColumnTitles.pushable, dataIndex: 'max_push_quantity', width: 90, align: 'right', render: formatQuantity },
-                  ...(pushPreviewKind === 'receipt_notice' || pushPreviewKind === 'receipt'
+                  ...(pushPreviewKind === 'receipt_notice'
                     ? [
                         {
                           title: (
@@ -5925,17 +6195,16 @@ const PurchaseOrdersPage: React.FC = () => {
                             const itemId = Number(row?.item_id);
                             if (!Number.isFinite(itemId) || itemId <= 0) return null;
                             const selected = pushPreviewSelectedItemIds.includes(itemId);
+                            const materialId = Number(row?.material_id ?? 0);
                             return (
-                              <Select
-                                style={{ width: '100%', minWidth: 140 }}
-                                placeholder={t('app.kuaizhizao.purchaseOrder.pushReceiptSelectWarehouse')}
-                                showSearch
-                                optionFilterProp="label"
+                              <PurchaseInboundLineWarehouseCell
+                                materialId={materialId > 0 ? materialId : undefined}
+                                warehouseId={pushPreviewLineWh[itemId]}
                                 disabled={!selected}
-                                value={pushPreviewLineWh[itemId]}
-                                options={pushPreviewWarehouseOptions}
+                                placeholder={t('app.kuaizhizao.purchaseOrder.pushReceiptSelectWarehouse')}
                                 onChange={(nv) => {
-                                  setPushPreviewLineWh((prev) => ({ ...prev, [itemId]: Number(nv) }));
+                                  if (nv == null) return;
+                                  setPushPreviewLineWh((prev) => ({ ...prev, [itemId]: nv }));
                                 }}
                               />
                             );
@@ -5944,13 +6213,14 @@ const PurchaseOrdersPage: React.FC = () => {
                         {
                           title: t('app.kuaizhizao.salesOrder.colPushQty'),
                           key: 'push_qty',
-                          width: 120,
+                          width: 168,
                           align: 'right' as const,
                           render: (_: unknown, row: DocumentPushPreview['items'][number]) => {
                             const itemId = Number(row?.item_id);
                             if (!Number.isFinite(itemId) || itemId <= 0) return null;
                             const maxQty = Number(row?.max_push_quantity ?? 0);
                             const selected = pushPreviewSelectedItemIds.includes(itemId);
+                            const unitLabel = String(row?.unit ?? '').trim();
                             return (
                               <InputNumber
                                 min={0}
@@ -5963,12 +6233,152 @@ const PurchaseOrdersPage: React.FC = () => {
                                     [itemId]: Number(v) || 0,
                                   }));
                                 }}
-                                style={{ width: 100 }}
+                                addonAfter={unitLabel || undefined}
+                                style={{ width: '100%' }}
                               />
                             );
                           },
                         },
                       ]
+                    : pushPreviewKind === 'receipt'
+                      ? filterWarehouseTrackingColumns(
+                          [
+                            {
+                              title: (
+                                <>
+                                  {t('app.kuaizhizao.purchaseOrder.pushReceiptWarehouse')}
+                                  <Typography.Text type="danger"> *</Typography.Text>
+                                </>
+                              ),
+                              key: 'warehouse_id',
+                              width: 180,
+                              render: (_: unknown, row: DocumentPushPreview['items'][number]) => {
+                                const itemId = Number(row?.item_id);
+                                if (!Number.isFinite(itemId) || itemId <= 0) return null;
+                                const selected = pushPreviewSelectedItemIds.includes(itemId);
+                                const materialId = Number(row?.material_id ?? 0);
+                                return (
+                                  <PurchaseInboundLineWarehouseCell
+                                    materialId={materialId > 0 ? materialId : undefined}
+                                    warehouseId={pushPreviewLineWh[itemId]}
+                                    disabled={!selected}
+                                    placeholder={t('app.kuaizhizao.purchaseOrder.pushReceiptSelectWarehouse')}
+                                    onChange={(nv) => {
+                                      if (nv == null) return;
+                                      setPushPreviewLineWh((prev) => ({ ...prev, [itemId]: nv }));
+                                      setPushPreviewLineLoc((prev) => {
+                                        const next = { ...prev };
+                                        delete next[itemId];
+                                        return next;
+                                      });
+                                      setPushPreviewLineLocCode((prev) => {
+                                        const next = { ...prev };
+                                        delete next[itemId];
+                                        return next;
+                                      });
+                                    }}
+                                  />
+                                );
+                              },
+                            },
+                            {
+                              title: (
+                                <>
+                                  {t('app.kuaizhizao.purchaseOrder.pushReceiptSelectLocation')}
+                                  <Typography.Text type="danger"> *</Typography.Text>
+                                </>
+                              ),
+                              key: 'location_id',
+                              width: 160,
+                              render: (_: unknown, row: DocumentPushPreview['items'][number]) => {
+                                const itemId = Number(row?.item_id);
+                                if (!Number.isFinite(itemId) || itemId <= 0) return null;
+                                const selected = pushPreviewSelectedItemIds.includes(itemId);
+                                const materialId = Number(row?.material_id ?? 0);
+                                const wh = pushPreviewLineWh[itemId];
+                                return (
+                                  <PurchaseInboundLineLocationCell
+                                    materialId={materialId > 0 ? materialId : undefined}
+                                    warehouseId={wh}
+                                    locationId={pushPreviewLineLoc[itemId]}
+                                    disabled={!selected}
+                                    selectWarehouseFirstPlaceholder={t(
+                                      'app.kuaizhizao.warehouseInbound.field.selectWarehouseFirst',
+                                    )}
+                                    selectLocationPlaceholder={t('app.kuaizhizao.purchaseOrder.pushReceiptSelectLocation')}
+                                    onChange={(v, loc) => {
+                                      setPushPreviewLineLoc((prev) => ({ ...prev, [itemId]: v ?? undefined }));
+                                      setPushPreviewLineLocCode((prev) => {
+                                        const next = { ...prev };
+                                        if (v == null) delete next[itemId];
+                                        else next[itemId] = loc?.code ?? '';
+                                        return next;
+                                      });
+                                    }}
+                                  />
+                                );
+                              },
+                            },
+                            {
+                              title: t('app.kuaizhizao.warehouseInbound.col.batchNo'),
+                              key: 'batch_number',
+                              width: 130,
+                              render: (_: unknown, row: DocumentPushPreview['items'][number]) => {
+                                const itemId = Number(row?.item_id);
+                                if (!Number.isFinite(itemId) || itemId <= 0) return null;
+                                const selected = pushPreviewSelectedItemIds.includes(itemId);
+                                return (
+                                  <Input
+                                    placeholder={t('app.kuaizhizao.warehouseInbound.field.optional')}
+                                    disabled={!selected}
+                                    value={pushPreviewBatchNumbers[itemId] ?? ''}
+                                    onChange={(e) =>
+                                      setPushPreviewBatchNumbers((prev) => ({
+                                        ...prev,
+                                        [itemId]: e.target.value,
+                                      }))
+                                    }
+                                    size="small"
+                                  />
+                                );
+                              },
+                            },
+                            {
+                              title: t('app.kuaizhizao.warehouseCommon.colSerialNo'),
+                              key: 'serial_numbers',
+                              width: 88,
+                              render: () => <Typography.Text type="secondary">—</Typography.Text>,
+                            },
+                            {
+                              title: t('app.kuaizhizao.salesOrder.colPushQty'),
+                              key: 'push_qty',
+                              width: 120,
+                              align: 'right' as const,
+                              render: (_: unknown, row: DocumentPushPreview['items'][number]) => {
+                                const itemId = Number(row?.item_id);
+                                if (!Number.isFinite(itemId) || itemId <= 0) return null;
+                                const maxQty = Number(row?.max_push_quantity ?? 0);
+                                const selected = pushPreviewSelectedItemIds.includes(itemId);
+                                return (
+                                  <InputNumber
+                                    min={0}
+                                    max={maxQty > 0 ? maxQty : undefined}
+                                    disabled={!selected || maxQty <= 0}
+                                    value={pushPreviewQuantities[itemId] ?? 0}
+                                    onChange={(v) => {
+                                      setPushPreviewQuantities((prev) => ({
+                                        ...prev,
+                                        [itemId]: Number(v) || 0,
+                                      }));
+                                    }}
+                                    style={{ width: 100 }}
+                                  />
+                                );
+                              },
+                            },
+                          ],
+                          warehouseTrackingFlags,
+                        )
                     : pushPreviewKind === 'purchase_return' || pushPreviewKind === 'incoming_inspection'
                       ? [
                           {
@@ -6002,7 +6412,7 @@ const PurchaseOrdersPage: React.FC = () => {
                       : []),
                 ]}
               />
-            ) : pushPreviewKind === 'invoice' ? (
+            ) : pushPreviewKind === 'prepayment' || pushPreviewKind === 'payment_application' ? null : pushPreviewKind === 'invoice' ? (
               <div>
                 <Alert
                   type="info"
@@ -6117,7 +6527,7 @@ const PurchaseOrdersPage: React.FC = () => {
                 />
               </div>
             ) : null}
-            {pushPreviewData.tip ? (
+            {pushPreviewData.tip && pushPreviewKind !== 'prepayment' ? (
               <Typography.Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
                 {pushPreviewData.tip}
               </Typography.Paragraph>
@@ -6215,7 +6625,7 @@ const PurchaseOrdersPage: React.FC = () => {
                       record={orderDetail}
                       entityName={t('app.kuaizhizao.purchaseOrder.entityName')}
                       {...PURCHASE_ORDER_WORKFLOW_PROPS}
-                      submitActionLabel={t('app.kuaizhizao.purchaseOrder.submitForReview')}
+                      submitActionLabel={t('common.submit')}
                       theme="default"
                       onSuccess={() => {
                         invalidateStatistics();
@@ -6375,4 +6785,3 @@ const PurchaseOrdersPage: React.FC = () => {
 };
 
 export default PurchaseOrdersPage;
-

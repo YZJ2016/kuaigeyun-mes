@@ -4,13 +4,17 @@
  * 记录向供应商支付的款项，可用于核销应付单。
  */
 import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
-import { rowActionKind, rowActionSettleVoucher, rowActionCreateRefund, rowActionLabelKeep } from '../../../../../components/uni-action';
+import {
+  rowActionKind,
+  rowActionSettleVoucher,
+  rowActionCreateRefund,
+  rowActionLabelKeep,
+} from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { ActionType, ProColumns } from '@ant-design/pro-components';
-import { App, Button, Modal, Form, theme, Typography } from 'antd';
-import { ModalForm, ProForm, ProFormDatePicker, ProFormDigit, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
-import type { ProFormInstance } from '@ant-design/pro-components';
-import { CheckCircleOutlined, PlusOutlined, PrinterOutlined, RollbackOutlined } from '@ant-design/icons';
+import { App, Button, Form, Modal, Space, Spin, theme, Typography } from 'antd';
+import { ProForm, ProFormInstance } from '@ant-design/pro-components';
+import { ArrowLeftOutlined, CheckCircleOutlined, PlusOutlined, PrinterOutlined, RollbackOutlined } from '@ant-design/icons';
 import { apiRequest } from '../../../../../services/api';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -24,18 +28,27 @@ import {
   type UniBatchMenuItem,
 } from '../../../../../components/uni-batch';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
-import { DetailDrawerActions, ListPageTemplate, MODAL_CONFIG, MODAL_NESTED_ABOVE_PARENT_OFFSET } from '../../../../../components/layout-templates';
+import { isPendingReviewStatus } from '../../../../kuaizhizao/constants/documentStatus';
+import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DetailDrawerActions,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
+  ListPageTemplate,
+  MODAL_CONFIG,
+  MODAL_NESTED_ABOVE_PARENT_OFFSET,
+} from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import {
+  PAYMENT_LIST_PATH,
+  paymentCreatePath,
+  paymentEditPath,
+  type PaymentCopySeedState,
+} from './paymentPaths';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { FinanceVoucherDetailDrawer } from '../shared/FinanceVoucherDetailDrawer';
-import {
-  mapFormPullLinesToApi,
-  mapFormOffsetPrepaymentLinesToApi,
-  usePaymentVoucherFormLinePull,
-  requirePaymentPullLinesForNormalSettlement,
-  handlePaymentVoucherFormValuesChange,
-  applyPaymentHeaderAmountToPullLines,
-} from '../shared/usePaymentVoucherFormLinePull';
-import { usePaymentVoucherFormPrepaymentOffsetLines } from '../shared/usePaymentVoucherFormPrepaymentOffsetLines';
+import { resolveAdvancePayeeName } from '../shared/PaymentAdvancePayeeField';
 import { PaymentVoucherFormBody } from '../shared/PaymentVoucherFormBody';
 import {
   toPaymentRemediationSnapshot,
@@ -44,29 +57,33 @@ import {
 } from '../shared/VoucherRemediationSettleModal';
 import { shouldOpenManualRemediationAfterRepairFailure } from '../shared/financeRemediationSettle';
 import { buildPaymentPayablePullQueryColumns } from '../shared/paymentPayablePullQueryColumns';
-import { resolveFormListFieldForSubmit } from '../../../../../utils/formListItems';
 import {
-  PaymentAdvancePayeeField,
-  resolveAdvancePayeeName,
-} from '../shared/PaymentAdvancePayeeField';
-import { PaymentCounterpartyFormSection } from '../shared/PaymentCounterpartyFormSection';
-import { useQuery } from '@tanstack/react-query';
+  mapFormPullLinesToApi,
+  mapFormOffsetPrepaymentLinesToApi,
+  usePaymentVoucherFormLinePull,
+  requirePaymentPullLinesForNormalSettlement,
+  validatePaymentPullLinesBeforeSubmit,
+  handlePaymentVoucherFormValuesChange,
+  applyPaymentHeaderAmountToPullLines,
+} from '../shared/usePaymentVoucherFormLinePull';
+import { usePaymentVoucherFormPrepaymentOffsetLines } from '../shared/usePaymentVoucherFormPrepaymentOffsetLines';
 import { loadUserFormReferenceOptions } from '../../../../../utils/documentFormReferenceLoad';
+import { useQuery } from '@tanstack/react-query';
+import {
+  EMPLOYEE_ADVANCE_PAYMENT_METHOD,
+  isEmployeeAdvancePaymentMethod,
+  hidesSupplierPayeeAccount,
+} from '../../../utils/financeSharedOptions';
 import { useKuaizhizaoPrintModal } from '../../../../kuaizhizao/hooks/useKuaizhizaoPrintModal';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
-import {
-  financeAmountDigitFieldProps,
-  financeColFull,
-  financeColHalf,
-  financeFormGridProps,
-} from '../../../utils/financeFormLayout';
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
-import { loadFinancePullCandidatePage } from '../shared/loadFinancePullCandidatePage';
 import {
   UniPullQueryModal,
+  renderPullQueryReviewStatus,
   useUniPullQuery,
 } from '../../../../../components/uni-pull-query';
+import { loadFinancePullCandidatePage } from '../shared/loadFinancePullCandidatePage';
 import dayjs from 'dayjs';
 import { getFinanceVoucherLifecycle } from '../../../utils/financeLifecycle';
 import {
@@ -88,29 +105,30 @@ import {
   BANK_TRANSFER_PAYMENT_METHOD,
   isNotePaymentMethod,
   isPrepaymentOffsetPaymentMethod,
-  isEmployeeAdvancePaymentMethod,
+  resolvePaymentListDisplayAmounts,
+  sumPaymentListDisplayAmountFields,
 } from '../../../utils/financeSharedOptions';
-import {
-  LedgerAccountFormFields,
-  resolveFinanceVoucherReferenceNote,
-} from '../../../components/LedgerAccountFormFields';
+import { resolveFinanceVoucherReferenceNote } from '../../../components/LedgerAccountFormFields';
 import { linkAcceptanceNoteAfterVoucherCreate } from '../../../components/AcceptanceBillLinkFields';
 import { financeNoteService, type FinanceNote } from '../../../services/finance/note';
-import DocumentAttachmentsField from '../../../../kuaizhizao/components/DocumentAttachmentsField';
 import {
   mapAttachmentsToUploadList,
   normalizeDocumentAttachments,
 } from '../../../../kuaizhizao/utils/documentAttachments';
 import { bankAccountService, type BankAccount } from '../../../services/finance/bank-account';
+import { getStatusDisplay } from '../../../../kuaizhizao/constants/documentStatus';
 import { paymentCapabilityReasonMessage } from '../../../utils/paymentCapabilityMessages';
 import { formatDateTime, formatCurrencyAmount, todaySiteDateString } from '../../../../../utils/format';
 import {
   FINANCE_DOC_PINNED_STATUS_FIELD,
   financeDocCodePartnerSearchColumns,
   financeDocCreatedUpdatedColumns,
+  PAYMENT_LIST_AMOUNT_SUMMARY_FIELDS,
   resolvePaymentListParams,
 } from '../../../utils/financeListCore';
+import { buildUniReportSummaryFooter } from '../../../../../components/uni-report/UniReportSummaryFooter';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
+import { resolveFormListFieldForSubmit } from '../../../../../utils/formListItems';
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { MarkerTag } from '../../../../../constants/statusBadges';
@@ -118,12 +136,8 @@ import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uni
 import { renderRefundExecutionMarker } from '../../../utils/financeUiLabels';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
-import { isPendingReviewStatus } from '../../../../kuaizhizao/constants/documentStatus';
-import { createListAuditPhaseColumn } from '../../../../kuaizhizao/pages/sales-management/shared/listAuditPhaseColumn';
-import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
 import { postSubmitReview } from '../../../../../services/uniAudit';
-import { SUBMIT_SHORTCUT_HINT } from '../../../../../utils/globalSubmitShortcut';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import {
   buildFinanceVoucherLinkHandlers,
@@ -132,11 +146,12 @@ import {
 } from '../../../components/FinanceVoucherDetailProvider';
 import { canCorrectFinanceVoucher, canCreateRefundFromVoucher, isFinanceVoucherCorrectionBlockedByRefund } from '../../../utils/financeVoucherDocType';
 import { PAYMENT_REFUND_RESOURCE } from '../../../services/finance/payment-refund';
+import { createListAuditPhaseColumn } from '../../../../kuaizhizao/pages/sales-management/shared/listAuditPhaseColumn';
 type PullPayableCandidate = PaymentPullCandidate;
 
 const P = 'app.kuaicaiwu.payment';
-const PAYMENT_ENTITY = 'payment';
 const PAYMENT_RESOURCE = 'kuaicaiwu:payment';
+const PAYMENT_ENTITY = 'payment';
 
 function paymentReviewRaw(record: PaymentVoucher): string {
   return String(record.review_status || '').trim();
@@ -180,11 +195,35 @@ function withPaymentExecutionCapabilities(row: PaymentVoucher): PaymentVoucher {
 }
 
 const PaymentsPage: React.FC = () => {
+  const { message: messageApi } = App.useApp();
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const location = useLocation();
   const actionRef = useRef<ActionType>();
+  const editRouteMatch = location.pathname.match(/\/payments\/(\d+)\/edit$/);
+  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
+  const isEditPage =
+    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
+  const isCreatePage = location.pathname.endsWith('/payments/new');
+  const isFormPage = isCreatePage || isEditPage;
+  const leavePaymentFormPage = useLeaveFormTab(PAYMENT_LIST_PATH);
+  const formPageInitRef = useRef<string | null>(null);
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [saveAndAuditLoading, setSaveAndAuditLoading] = useState(false);
+  const [editingForForm, setEditingForForm] = useState<PaymentVoucher | null>(null);
+  const paymentFormRef = useRef<ProFormInstance>();
+  const paymentFormLinePull = usePaymentVoucherFormLinePull({ formRef: paymentFormRef });
+  const paymentFormOffsetLines = usePaymentVoucherFormPrepaymentOffsetLines({
+    formRef: paymentFormRef,
+  });
+  const commitAfterSaveRef = useRef(false);
+
+  useSubmitShortcut(() => {
+    commitAfterSaveRef.current = false;
+    paymentFormRef.current?.submit();
+  }, isFormPage);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [createSeed, setCreateSeed] = useState<Record<string, unknown> | undefined>(undefined);
-  const [editingRecord, setEditingRecord] = useState<PaymentVoucher | null>(null);
   const [pullPreviewOpen, setPullPreviewOpen] = useState(false);
   const [pullPreviewLoading, setPullPreviewLoading] = useState(false);
   const [pullPreviewData, setPullPreviewData] = useState<PaymentPullPreview | null>(null);
@@ -202,28 +241,17 @@ const PaymentsPage: React.FC = () => {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [remediationVoucher, setRemediationVoucher] = useState<RemediationVoucherSnapshot | null>(null);
   const [detailRecord, setDetailRecord] = useState<PaymentVoucher | null>(null);
+  const [remediationVoucher, setRemediationVoucher] = useState<RemediationVoucherSnapshot | null>(null);
   const [linkedNote, setLinkedNote] = useState<FinanceNote | null>(null);
   const detailRetryIdRef = useRef<number | null>(null);
-  const { message: messageApi } = App.useApp();
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  const location = useLocation();
   const pullFromPayableAction = getKuaicaiwuDocumentAction('payment.pull_from_payable');
   const pullFromPaymentApplicationAction = getKuaicaiwuDocumentAction(
     'payment.pull_from_payment_application',
   );
   const [pullSourceKind, setPullSourceKind] = useState<'payable' | 'payment_application'>('payable');
-  const createPaymentFormRef = useRef<ProFormInstance>();
-  const editPaymentFormRef = useRef<ProFormInstance>();
-  const createLinePull = usePaymentVoucherFormLinePull({ formRef: createPaymentFormRef });
-  const editLinePull = usePaymentVoucherFormLinePull({ formRef: editPaymentFormRef });
-  const createOffsetLines = usePaymentVoucherFormPrepaymentOffsetLines({
-    formRef: createPaymentFormRef,
-  });
-  const editOffsetLines = usePaymentVoucherFormPrepaymentOffsetLines({ formRef: editPaymentFormRef });
   const paymentPerms = useResourcePermissions(PAYMENT_RESOURCE);
+  const paymentRefundPerms = useResourcePermissions(PAYMENT_REFUND_RESOURCE);
   const paymentAuditEnabled = useAuditRequired(PAYMENT_ENTITY, false);
   const paymentAuditColumn = useMemo(
     () =>
@@ -233,9 +261,6 @@ const PaymentsPage: React.FC = () => {
       }),
     [t, paymentAuditEnabled],
   );
-  const commitAfterSaveRef = useRef(false);
-  const [createCommitLoading, setCreateCommitLoading] = useState(false);
-  const [editCommitLoading, setEditCommitLoading] = useState(false);
   const handlePaymentAuditBatchSuccess = useCallback(() => {
     setSelectedRowKeys([]);
     actionRef.current?.reload();
@@ -268,7 +293,6 @@ const PaymentsPage: React.FC = () => {
       actionRef.current?.reload();
     },
   });
-  const paymentRefundPerms = useResourcePermissions(PAYMENT_REFUND_RESOURCE);
   const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const { openFinanceVoucherDetail } = useFinanceVoucherDetail();
   const voucherLinkHandlers = useMemo(
@@ -281,12 +305,12 @@ const PaymentsPage: React.FC = () => {
   );
 
   const paymentMethodOptions = useMemo(() => getPaymentMethodOptions(t), [t]);
+  const paymentSettlementTypeOptions = useMemo(() => getPaymentSettlementTypeOptions(t), [t]);
   const { data: advancePayeeUserOptions = [] } = useQuery({
     queryKey: ['payment-advance-payee-users'],
     queryFn: () => loadUserFormReferenceOptions(),
     staleTime: 60_000,
   });
-  const paymentSettlementTypeOptions = useMemo(() => getPaymentSettlementTypeOptions(t), [t]);
 
   useEffect(() => {
     const load = async () => {
@@ -351,6 +375,77 @@ const PaymentsPage: React.FC = () => {
     if (detailOpen && id != null) void loadDetail(id);
   };
 
+  const counterpartyFieldsFromForm = (values: Record<string, unknown>) => {
+    if (hidesSupplierPayeeAccount(String(values.payment_method ?? ''))) {
+      return {
+        counterparty_account_name: undefined,
+        counterparty_bank_name: undefined,
+        counterparty_bank_account: undefined,
+      };
+    }
+    const trimOptional = (key: string) => {
+      const text = String(values[key] ?? '').trim();
+      return text || undefined;
+    };
+    return {
+      counterparty_account_name: trimOptional('counterparty_account_name'),
+      counterparty_bank_name: trimOptional('counterparty_bank_name'),
+      counterparty_bank_account: trimOptional('counterparty_bank_account'),
+    };
+  };
+
+  const advancePayeeFieldsFromForm = (values: Record<string, unknown>) => {
+    if (!isEmployeeAdvancePaymentMethod(String(values.payment_method ?? ''))) {
+      return { advance_payee_id: undefined, advance_payee_name: undefined };
+    }
+    const payeeId = Number(values.advance_payee_id);
+    return {
+      advance_payee_id: Number.isFinite(payeeId) && payeeId > 0 ? payeeId : undefined,
+      advance_payee_name: resolveAdvancePayeeName(values.advance_payee_id, advancePayeeUserOptions),
+    };
+  };
+
+  const buildPullLinesFromToolbarPreview = (
+    preview: PaymentPullPreview,
+    sourceIds: number[],
+    kind: 'payable' | 'payment_application',
+    totalAmount: number,
+  ) => {
+    if (kind === 'payment_application') {
+      return [
+        {
+          source_type: 'payment_application' as const,
+          source_id: sourceIds[0],
+          source_code: String(preview.source_code ?? sourceIds[0]),
+          amount: totalAmount,
+        },
+      ];
+    }
+    let left = totalAmount;
+    const lines: Array<{
+      source_type: 'payable';
+      source_id: number;
+      source_code?: string;
+      amount: number;
+    }> = [];
+    for (const item of preview.items ?? []) {
+      if (left <= 0) break;
+      const sourceId = Number(item.item_id ?? 0);
+      if (!sourceId) continue;
+      const maxPush = Number(item.max_push_quantity ?? 0);
+      if (!(maxPush > 0)) continue;
+      const amount = Math.min(maxPush, left);
+      left -= amount;
+      lines.push({
+        source_type: 'payable',
+        source_id: sourceId,
+        source_code: String(item.source_code ?? sourceId),
+        amount,
+      });
+    }
+    return lines;
+  };
+
   const syncPaymentFormPullLinesFromHeader = (values: Record<string, unknown>) => {
     const total = Number(values.total_amount);
     const rows = values.pull_lines;
@@ -370,7 +465,7 @@ const PaymentsPage: React.FC = () => {
     values = {
       ...(values as Record<string, unknown>),
       pull_lines: resolveFormListFieldForSubmit(
-        createPaymentFormRef,
+        paymentFormRef,
         values as Record<string, unknown>,
         'pull_lines',
       ),
@@ -419,17 +514,10 @@ const PaymentsPage: React.FC = () => {
             values.bank_account,
           ),
       settlement_type: prepayOffset ? 'normal' : values.settlement_type || 'normal',
-      counterparty_account_name: values.counterparty_account_name,
-      counterparty_bank_name: values.counterparty_bank_name,
-      counterparty_bank_account: values.counterparty_bank_account,
-      advance_payee_id: isEmployeeAdvancePaymentMethod(values.payment_method)
-        ? values.advance_payee_id
-        : null,
-      advance_payee_name: isEmployeeAdvancePaymentMethod(values.payment_method)
-        ? resolveAdvancePayeeName(values.advance_payee_id, advancePayeeUserOptions)
-        : null,
       notes: values.notes,
       attachments: normalizeDocumentAttachments(values.attachments),
+      ...counterpartyFieldsFromForm(values),
+      ...advancePayeeFieldsFromForm(values),
     };
     try {
       const created = await paymentService.create(data);
@@ -444,7 +532,7 @@ const PaymentsPage: React.FC = () => {
         messageApi.warning(getApiErrorMessage(linkError, t('app.kuaicaiwu.notes.linkFailed')));
       }
       if (commitAfterSaveRef.current) {
-        setCreateModalVisible(false);
+        leavePaymentFormPage();
         actionRef.current?.reload();
         try {
           await runPaymentSaveAndAudit(created.id);
@@ -453,7 +541,7 @@ const PaymentsPage: React.FC = () => {
         }
       } else {
         messageApi.success(t(`${P}.createSuccess`));
-        setCreateModalVisible(false);
+        leavePaymentFormPage();
         actionRef.current?.reload();
       }
     } catch (error) {
@@ -465,10 +553,13 @@ const PaymentsPage: React.FC = () => {
     return true;
   };
 
-  const submitCreateAndAudit = async () => {
-    const inst = createPaymentFormRef.current;
+
+
+  const submitPaymentSaveAndAudit = async () => {
+    const inst = paymentFormRef.current;
     if (!inst) return;
-    setCreateCommitLoading(true);
+    if (isEditPage && !editingForForm) return;
+    setSaveAndAuditLoading(true);
     try {
       commitAfterSaveRef.current = true;
       const values = await inst.validateFields();
@@ -476,55 +567,17 @@ const PaymentsPage: React.FC = () => {
         ...(inst.getFieldsValue(true) as Record<string, unknown>),
         ...values,
       };
-      await handleCreate(merged);
+      if (isCreatePage) {
+        await handleCreate(merged);
+      } else {
+        await handleUpdate(merged);
+      }
     } catch {
       commitAfterSaveRef.current = false;
     } finally {
-      setCreateCommitLoading(false);
+      setSaveAndAuditLoading(false);
     }
   };
-
-  const buildPullLinesFromToolbarPreview = (
-    preview: PaymentPullPreview,
-    sourceIds: number[],
-    kind: 'payable' | 'payment_application',
-    totalAmount: number,
-  ) => {
-    if (kind === 'payment_application') {
-      return [
-        {
-          source_type: 'payment_application' as const,
-          source_id: sourceIds[0],
-          source_code: String(preview.source_code ?? sourceIds[0]),
-          amount: totalAmount,
-        },
-      ];
-    }
-    let left = totalAmount;
-    const lines: Array<{
-      source_type: 'payable';
-      source_id: number;
-      source_code?: string;
-      amount: number;
-    }> = [];
-    for (const item of preview.items ?? []) {
-      if (left <= 0) break;
-      const sourceId = Number(item.item_id ?? 0);
-      if (!sourceId) continue;
-      const maxPush = Number(item.max_push_quantity ?? 0);
-      if (!(maxPush > 0)) continue;
-      const amount = Math.min(maxPush, left);
-      left -= amount;
-      lines.push({
-        source_type: 'payable',
-        source_id: sourceId,
-        source_code: String((item as { source_code?: unknown }).source_code ?? sourceId),
-        amount,
-      });
-    }
-    return lines;
-  };
-
   const resetPullPreview = () => {
     setPullPreviewOpen(false);
     setPullPreviewSourceIds([]);
@@ -587,16 +640,17 @@ const PaymentsPage: React.FC = () => {
         supplier_name: data.supplier_name,
         total_amount: maxPush > 0 ? maxPush : undefined,
         payment_date: dayjs(),
-        payment_method: data.payment_method || BANK_TRANSFER_PAYMENT_METHOD,
         settlement_type: 'normal',
-        counterparty_account_name: data.counterparty_account_name,
-        counterparty_bank_name: data.counterparty_bank_name,
-        counterparty_bank_account: data.counterparty_bank_account,
-        advance_payee_id: data.advance_payee_id,
         notes: t('app.kuaicaiwu.common.createdFromSourceNote', {
           source: sourceAction.sourceLabel,
           code: data.source_code,
         }),
+        counterparty_account_name: data.counterparty_account_name ?? undefined,
+        counterparty_bank_name: data.counterparty_bank_name ?? undefined,
+        counterparty_bank_account: data.counterparty_bank_account ?? undefined,
+        payment_method: data.payment_method ?? BANK_TRANSFER_PAYMENT_METHOD,
+        advance_payee_id: data.advance_payee_id ?? undefined,
+        advance_payee_name: data.advance_payee_name ?? undefined,
       });
       setPullPreviewOpen(true);
     } catch (e: any) {
@@ -788,16 +842,9 @@ const PaymentsPage: React.FC = () => {
             code: pullPreviewData.source_code,
           }),
         require_payment_voucher: Boolean(pullPreviewData.require_payment_voucher),
-        counterparty_account_name: values.counterparty_account_name,
-        counterparty_bank_name: values.counterparty_bank_name,
-        counterparty_bank_account: values.counterparty_bank_account,
-        advance_payee_id: isEmployeeAdvancePaymentMethod(values.payment_method)
-          ? values.advance_payee_id
-          : null,
-        advance_payee_name: isEmployeeAdvancePaymentMethod(values.payment_method)
-          ? resolveAdvancePayeeName(values.advance_payee_id, advancePayeeUserOptions)
-          : null,
         attachments: normalizeDocumentAttachments(values.attachments),
+        ...counterpartyFieldsFromForm(values),
+        ...advancePayeeFieldsFromForm(values),
       });
       if (pullSourceKind === 'payable') {
         try {
@@ -954,11 +1001,11 @@ const PaymentsPage: React.FC = () => {
   };
 
   const handleUpdate = async (values: any) => {
-    if (!editingRecord) return false;
+    if (!editingForForm) return false;
     values = {
       ...(values as Record<string, unknown>),
       pull_lines: resolveFormListFieldForSubmit(
-        editPaymentFormRef,
+        paymentFormRef,
         values as Record<string, unknown>,
         'pull_lines',
       ),
@@ -973,7 +1020,7 @@ const PaymentsPage: React.FC = () => {
         return false;
       }
     }
-    if (editingRecord.status === 'Draft') {
+    if (editingForForm.status === 'Draft') {
       const pullLineError = requirePaymentPullLinesForNormalSettlement(
         values.settlement_type,
         values.pull_lines,
@@ -986,12 +1033,29 @@ const PaymentsPage: React.FC = () => {
         messageApi.warning(pullLineError);
         return false;
       }
+    } else {
+      const pullLineError = validatePaymentPullLinesBeforeSubmit(values.pull_lines, values.total_amount, t);
+      if (pullLineError) {
+        messageApi.warning(pullLineError);
+        return false;
+      }
     }
     try {
-      await paymentService.updatePayment(editingRecord.id, {
+      await paymentService.updatePayment(editingForForm.id, {
         supplier_id: values.supplier_id,
         supplier_name: supplierOptions.find((o) => o.value === values.supplier_id)?.label || '',
         total_amount: values.total_amount,
+        ...(editingForForm.status === 'Draft'
+          ? {
+              pull_lines: mapFormPullLinesToApi(values.pull_lines) ?? [],
+              ...(prepayOffset
+                ? {
+                    offset_prepayment_lines:
+                      mapFormOffsetPrepaymentLinesToApi(values.offset_prepayment_lines) ?? [],
+                  }
+                : {}),
+            }
+          : {}),
         payment_date: formatDateTime(values.payment_date || dayjs(), 'YYYY-MM-DD'),
         payment_method: values.payment_method,
         bank_account_id: prepayOffset ? undefined : values.bank_account_id,
@@ -1004,35 +1068,17 @@ const PaymentsPage: React.FC = () => {
               values.bank_account,
             ),
         settlement_type: prepayOffset ? 'normal' : values.settlement_type || 'normal',
-        counterparty_account_name: values.counterparty_account_name,
-        counterparty_bank_name: values.counterparty_bank_name,
-        counterparty_bank_account: values.counterparty_bank_account,
-        advance_payee_id: isEmployeeAdvancePaymentMethod(values.payment_method)
-          ? values.advance_payee_id
-          : null,
-        advance_payee_name: isEmployeeAdvancePaymentMethod(values.payment_method)
-          ? resolveAdvancePayeeName(values.advance_payee_id, advancePayeeUserOptions)
-          : null,
-        ...(editingRecord.status === 'Draft'
-          ? {
-              pull_lines: mapFormPullLinesToApi(values.pull_lines) ?? [],
-              ...(prepayOffset
-                ? {
-                    offset_prepayment_lines:
-                      mapFormOffsetPrepaymentLinesToApi(values.offset_prepayment_lines) ?? [],
-                  }
-                : {}),
-            }
-          : {}),
         notes: values.notes,
         attachments: normalizeDocumentAttachments(values.attachments),
+        ...counterpartyFieldsFromForm(values),
+        ...advancePayeeFieldsFromForm(values),
       });
       if (commitAfterSaveRef.current) {
         setEditingRecord(null);
         actionRef.current?.reload();
         refreshOpenDetail();
         try {
-          await runPaymentSaveAndAudit(editingRecord.id);
+          await runPaymentSaveAndAudit(editingForForm.id);
         } catch {
           return false;
         }
@@ -1051,24 +1097,7 @@ const PaymentsPage: React.FC = () => {
     }
   };
 
-  const submitEditAndAudit = async () => {
-    const inst = editPaymentFormRef.current;
-    if (!inst || !editingRecord) return;
-    setEditCommitLoading(true);
-    try {
-      commitAfterSaveRef.current = true;
-      const values = await inst.validateFields();
-      const merged = {
-        ...(inst.getFieldsValue(true) as Record<string, unknown>),
-        ...values,
-      };
-      await handleUpdate(merged);
-    } catch {
-      commitAfterSaveRef.current = false;
-    } finally {
-      setEditCommitLoading(false);
-    }
-  };
+
 
   const handleBatchDelete = async (keys: React.Key[]) => {
     try {
@@ -1097,7 +1126,7 @@ const PaymentsPage: React.FC = () => {
   };
 
   const pullTableColumns = useMemo(() => buildPaymentPayablePullQueryColumns(t), [t]);
-  const pullPaymentApplicationColumns = useMemo(
+  const paymentApplicationPullTableColumns = useMemo(
     () => buildPaymentPayablePullQueryColumns(t, { includeExpectedPaymentDate: true }),
     [t],
   );
@@ -1114,10 +1143,11 @@ const PaymentsPage: React.FC = () => {
     formatCurrencyAmount(v || 0);
 
   const tableRowsRef = useRef<PaymentVoucher[]>([]);
-  const reloadPaymentListAfterCapability = useCallback(() => {
-    setSelectedRowKeys([]);
-    actionRef.current?.reload();
-  }, []);
+  const [paymentTableRows, setPaymentTableRows] = useState<PaymentVoucher[]>([]);
+  const [paymentFilterAmountTotals, setPaymentFilterAmountTotals] = useState<
+    Record<string, number> | undefined
+  >(undefined);
+  const paymentAmountTotalsRequestRef = useRef(0);
   const selectedPaymentsForBatch = useMemo(
     () =>
       selectedRowKeys
@@ -1158,7 +1188,7 @@ const PaymentsPage: React.FC = () => {
   };
 
   const paymentToolbarAuditMenus = useMemo(() => {
-    const selected = selectedPaymentsForBatch;
+    const selected = tableRowsRef.current.filter((row) => selectedRowKeys.includes(row.id));
     const reviewOf = (row: PaymentVoucher) => paymentReviewRaw(row);
     const allowed = (row: PaymentVoucher, key: string) => pickCapability(row, key)?.allowed === true;
     const run = (
@@ -1278,13 +1308,7 @@ const PaymentsPage: React.FC = () => {
       },
     ];
     return { submitItems, auditItems, documentCommitAndSubmitReview };
-  }, [selectedPaymentsForBatch, t, messageApi, paymentPerms, paymentAuditEnabled, runPaymentAuditBatch]);
-
-  useSubmitShortcut(() => {
-    commitAfterSaveRef.current = false;
-    if (createModalVisible) createPaymentFormRef.current?.submit?.();
-    else if (editingRecord) editPaymentFormRef.current?.submit?.();
-  }, createModalVisible || Boolean(editingRecord));
+  }, [selectedRowKeys, t, messageApi, paymentPerms, paymentAuditEnabled, runPaymentAuditBatch]);
 
   const batchMenuItems = useMemo(() => [
     {
@@ -1300,7 +1324,23 @@ const PaymentsPage: React.FC = () => {
       confirmDescription: t(`${P}.batchVoidDesc`),
       onClick: handleBatchCancel,
     },
-  ], [t, paymentRefundPerms.canCreate]);
+  ], [t, paymentRefundPerms.canCreate, paymentPerms.canAction]);
+
+  const paymentToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(
+    () => [
+      ...paymentToolbarAuditMenus.submitItems,
+      { key: 'payment-batch-div-audit', label: '—', disabled: true, onClick: () => {} },
+      ...paymentToolbarAuditMenus.auditItems,
+      { key: 'payment-batch-div-ops', label: '—', disabled: true, onClick: () => {} },
+      ...batchMenuItems,
+    ],
+    [batchMenuItems, paymentToolbarAuditMenus.auditItems, paymentToolbarAuditMenus.submitItems],
+  );
+
+  const reloadPaymentListAfterCapability = useCallback(() => {
+    setSelectedRowKeys([]);
+    actionRef.current?.reload();
+  }, []);
 
   const columns: ProColumns<PaymentVoucher>[] = useMemo(() => [
     ...financeDocCodePartnerSearchColumns({
@@ -1404,8 +1444,8 @@ const PaymentsPage: React.FC = () => {
     },
     {
       title: t(`${P}.col.totalAmount`),
+      key: 'total_amount',
       dataIndex: 'total_amount',
-      valueType: 'money',
       align: 'right',
       width: 130,
       minWidth: 130,
@@ -1413,11 +1453,15 @@ const PaymentsPage: React.FC = () => {
       resizable: false,
       hideInSearch: true,
       sorter: true,
+      render: (_, record) => {
+        const amount = resolvePaymentListDisplayAmounts(record).total_amount;
+        return amount == null ? '—' : formatCurrencyAmount(amount);
+      },
     },
     {
       title: t(`${P}.col.settledAmount`),
+      key: 'settled_amount',
       dataIndex: 'settled_amount',
-      valueType: 'money',
       align: 'right',
       width: 120,
       minWidth: 120,
@@ -1425,9 +1469,29 @@ const PaymentsPage: React.FC = () => {
       resizable: false,
       hideInSearch: true,
       sorter: true,
+      render: (_, record) => {
+        const amount = resolvePaymentListDisplayAmounts(record).settled_amount;
+        return amount == null ? '—' : formatCurrencyAmount(amount);
+      },
+    },
+    {
+      title: t(`${P}.col.prepaymentDeductionAmount`),
+      key: 'prepayment_deduction_amount',
+      dataIndex: 'prepayment_deduction_amount',
+      align: 'right',
+      width: 130,
+      minWidth: 130,
+      uniTableKeepWidth: true,
+      resizable: false,
+      hideInSearch: true,
+      render: (_, record) => {
+        const amount = resolvePaymentListDisplayAmounts(record).prepayment_deduction_amount;
+        return amount == null ? '—' : formatCurrencyAmount(amount);
+      },
     },
     {
       title: t(`${P}.col.unsettledAmount`),
+      key: 'unsettled_amount',
       dataIndex: 'unsettled_amount',
       align: 'right',
       width: 120,
@@ -1436,11 +1500,15 @@ const PaymentsPage: React.FC = () => {
       resizable: false,
       hideInSearch: true,
       sorter: true,
-      render: (_, record) => (
-        <span style={{ color: record.unsettled_amount > 0 ? '#1677ff' : 'inherit', fontWeight: 'bold' }}>
-          {formatCurrencyAmount(record.unsettled_amount)}
-        </span>
-      ),
+      render: (_, record) => {
+        const amount = resolvePaymentListDisplayAmounts(record).unsettled_amount;
+        const value = amount == null ? 0 : amount;
+        return (
+          <span style={{ color: value > 0 ? '#1677ff' : 'inherit', fontWeight: 'bold' }}>
+            {formatCurrencyAmount(value)}
+          </span>
+        );
+      },
     },
     {
       title: t('app.kuaicaiwu.financeUi.refundExecution.label'),
@@ -1546,6 +1614,11 @@ const PaymentsPage: React.FC = () => {
         const acts: React.ReactNode[] = [
           <Button key="det" {...rowActionKind('read')} onClick={() => openDetail(record)} />,
         ];
+        if (record.status === 'Draft' && paymentReviewEditable(record) && paymentPerms.canUpdate) {
+          acts.push(
+            <Button key="ed" {...rowActionKind('update')} onClick={() => openEdit(record)} />,
+          );
+        }
         if (record.status === 'Confirmed' && Number(record.unsettled_amount ?? 0) > 0) {
           acts.push(
             <ActionConfirmPopconfirm
@@ -1600,19 +1673,265 @@ const PaymentsPage: React.FC = () => {
             </Button>,
           );
         }
-        if (record.status === 'Draft' && paymentPerms.canUpdate) {
-          acts.push(
-            <Button key="ed" {...rowActionKind('update')} onClick={() => openEdit(record)} />,
-          );
-        }
         return acts;
       },
     },
-  ], [t, supplierOptions, paymentPerms, paymentRefundPerms, navigate, openDetail, executeConfirm, executeRepairSettle, executeCancelVoucher, paymentSettlementTypeOptions, paymentAuditColumn]);
+  ], [
+    t,
+    supplierOptions,
+    paymentPerms,
+    paymentRefundPerms,
+    paymentAuditColumn,
+    navigate,
+    openDetail,
+    executeRepairSettle,
+    paymentSettlementTypeOptions,
+  ]);
 
+  const alignedPaymentColumns = useMemo(
+    () => alignProColumns(columns, SALES_DOC_LIST_FIELD_RANK),
+    [columns],
+  );
+
+  const refreshPaymentFilterAmountTotals = useCallback(
+    async (listParams: Record<string, string | number | boolean | undefined>, total: number) => {
+      const requestId = ++paymentAmountTotalsRequestRef.current;
+      if (total <= 0) {
+        setPaymentFilterAmountTotals(sumPaymentListDisplayAmountFields([]));
+        return;
+      }
+      try {
+        const items = await fetchAllListItems((p) =>
+          paymentService.listPayments({
+            ...listParams,
+            skip: p.skip,
+            limit: p.limit,
+          }),
+        );
+        if (requestId !== paymentAmountTotalsRequestRef.current) return;
+        setPaymentFilterAmountTotals(sumPaymentListDisplayAmountFields(items));
+      } catch {
+        if (requestId !== paymentAmountTotalsRequestRef.current) return;
+        setPaymentFilterAmountTotals(undefined);
+      }
+    },
+    [],
+  );
+
+  const paymentTableSummary = useMemo(() => {
+    const pageData = paymentTableRows.map((row) => {
+      const display = resolvePaymentListDisplayAmounts(row);
+      return {
+        ...row,
+        total_amount: display.total_amount ?? 0,
+        settled_amount: display.settled_amount ?? 0,
+        prepayment_deduction_amount: display.prepayment_deduction_amount ?? 0,
+        unsettled_amount: display.unsettled_amount ?? 0,
+      };
+    });
+    return buildUniReportSummaryFooter({
+      columns: alignedPaymentColumns,
+      summaryFields: [...PAYMENT_LIST_AMOUNT_SUMMARY_FIELDS],
+      pageData: pageData as Record<string, unknown>[],
+      globalSummary: paymentFilterAmountTotals,
+    });
+  }, [alignedPaymentColumns, paymentTableRows, paymentFilterAmountTotals]);
+
+  const buildPaymentFormInitialValues = (detail: PaymentVoucher) => ({
+    supplier_id: detail.supplier_id,
+    total_amount: detail.total_amount,
+    payment_date: detail.payment_date ? dayjs(detail.payment_date) : dayjs(),
+    payment_method: detail.payment_method,
+    settlement_type: detail.settlement_type || 'normal',
+    bank_account_id: detail.bank_account_id,
+    bank_account: detail.bank_account,
+    counterparty_account_name: detail.counterparty_account_name,
+    counterparty_bank_name: detail.counterparty_bank_name,
+    counterparty_bank_account: detail.counterparty_bank_account,
+    advance_payee_id: detail.advance_payee_id,
+    notes: detail.notes,
+    attachments: mapAttachmentsToUploadList(
+      detail.attachments as Parameters<typeof mapAttachmentsToUploadList>[0],
+    ),
+    pull_lines: (detail.pull_lines ?? []).map((line) => ({
+      sourceType: line.source_type,
+      sourceId: line.source_id,
+      sourceCode: line.source_code,
+      paymentAmount: line.amount,
+      maxAmount: line.max_amount,
+    })),
+    offset_prepayment_lines: (detail.offset_prepayment_lines ?? []).map((line) => ({
+      prepaymentPaymentId: line.prepayment_payment_id,
+      sourceCode: line.source_code,
+      purchaseOrderCode: line.purchase_order_code,
+      maxUnsettled: line.unsettled_amount ?? line.amount,
+      offsetAmount: line.amount,
+    })),
+  });
+
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      setEditingForForm(null);
+      return;
+    }
+    if (isCreatePage) {
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setEditingForForm(null);
+      const copyState = location.state as PaymentCopySeedState | null;
+      const seed = copyState?.paymentCopySeed;
+      const base = {
+        payment_date: dayjs(),
+        payment_method: BANK_TRANSFER_PAYMENT_METHOD,
+        settlement_type: 'normal',
+      };
+      paymentFormRef.current?.resetFields();
+      paymentFormRef.current?.setFieldsValue(seed ? { ...base, ...seed } : base);
+      return;
+    }
+    if (!isEditPage || editRouteId == null) return;
+    const initKey = `edit-${editRouteId}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void paymentService
+      .getPayment(editRouteId)
+      .then((detail) => {
+        if (detail.status !== 'Draft' || !paymentReviewEditable(detail)) {
+          messageApi.error(t(`${P}.editDraftOnly`));
+          leavePaymentFormPage();
+          return;
+        }
+        setEditingForForm(detail);
+        paymentFormRef.current?.resetFields();
+        paymentFormRef.current?.setFieldsValue(buildPaymentFormInitialValues(detail));
+      })
+      .catch((e) => {
+        messageApi.error(getApiErrorMessage(e, t('common.operationFailed')));
+        leavePaymentFormPage();
+      })
+      .finally(() => setFormPageLoading(false));
+  }, [
+    editRouteId,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    leavePaymentFormPage,
+    location.key,
+    location.state,
+    messageApi,
+    t,
+  ]);
+
+  const paymentFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leavePaymentFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {isCreatePage
+            ? t('app.kuaizhizao.menu.finance-management.payments.new')
+            : t('app.kuaizhizao.menu.finance-management.payments.edit')}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leavePaymentFormPage}
+        onSaveDraft={() => {
+          commitAfterSaveRef.current = false;
+          void paymentFormRef.current?.submit?.();
+        }}
+        onPrimarySubmit={() => {
+          commitAfterSaveRef.current = false;
+          void paymentFormRef.current?.submit?.();
+        }}
+        onSaveAndAudit={() => void submitPaymentSaveAndAudit()}
+        isCreatePage={isCreatePage}
+        showCommitSubmit
+        showSaveDraft
+        saveDraftLoading={formSubmitting}
+        saveAndAuditLoading={saveAndAuditLoading}
+      />
+    </>
+  );
+
+  const handlePaymentFormFinish = async (values: Record<string, unknown>) => {
+    setFormSubmitting(true);
+    try {
+      if (isCreatePage) {
+        await handleCreate(values);
+      } else {
+        await handleUpdate(values);
+      }
+    } finally {
+      setFormSubmitting(false);
+    }
+  };
+
+  if (isFormPage) {
+    const showPullLines = isCreatePage || editingForForm?.status === 'Draft';
+    return (
+      <>
+        <DocumentFormPageLayout header={paymentFormPageHeader}>
+          <Spin spinning={formPageLoading || formSubmitting}>
+            <div className="form-modal-content-inner">
+              <ProForm
+                formRef={paymentFormRef}
+                grid={false}
+                layout="vertical"
+                submitter={false}
+                onFinish={handlePaymentFormFinish}
+                onValuesChange={(changedValues, allValues) => {
+                  handlePaymentVoucherFormValuesChange(
+                    paymentFormRef,
+                    changedValues as Record<string, unknown>,
+                    allValues as Record<string, unknown>,
+                  );
+                }}
+                onFinishFailed={({ errorFields }) => {
+                  const first = errorFields?.[0];
+                  const errText = first?.errors?.filter(Boolean)[0];
+                  messageApi.error(
+                    errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                  );
+                }}
+                scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+              >
+                <PaymentVoucherFormBody
+                  mode={isCreatePage ? 'create' : 'edit'}
+                  bankAccounts={bankAccounts}
+                  supplierOptions={supplierOptions}
+                  paymentMethodOptions={paymentMethodOptions}
+                  settlementTypeOptions={paymentSettlementTypeOptions}
+                  attachmentsRequired={Boolean(
+                    isCreatePage ? false : editingForForm?.require_payment_voucher,
+                  )}
+                  attachmentsRequiredMessage={t(`${P}.requirePaymentVoucherMissing`)}
+                  showPullLines={showPullLines}
+                  pullLineColumns={paymentFormLinePull.pullLineColumns}
+                  pullLineHeaderExtra={paymentFormLinePull.renderPullLineHeaderActions()}
+                  offsetPrepaymentLineColumns={paymentFormOffsetLines.offsetPrepaymentLineColumns}
+                  offsetPrepaymentHeaderExtra={paymentFormOffsetLines.renderOffsetPrepaymentHeaderActions()}
+                />
+              </ProForm>
+            </div>
+          </Spin>
+        </DocumentFormPageLayout>
+        {showPullLines ? paymentFormLinePull.renderPullModals() : null}
+        {showPullLines ? paymentFormOffsetLines.renderOffsetPullModals() : null}
+        {paymentSaveAndAuditInitiatorModal}
+      </>
+    );
+  }
 
 
   return (
+    <>
     <ListPageTemplate>
       <UniTable<PaymentVoucher>
         headerTitle={t(`${P}.pageTitle`)}
@@ -1624,18 +1943,17 @@ const PaymentsPage: React.FC = () => {
         onRowSelectionChange={setSelectedRowKeys}
         onTableDataChange={(rows) => {
           tableRowsRef.current = rows;
+          setPaymentTableRows(rows);
         }}
         rowKey="id"
-        columnPersistenceId="apps.kuaicaiwu.pages.finance-management.payments.list-v9"
+        columnPersistenceId="apps.kuaicaiwu.pages.finance-management.payments.list-v12"
         showAdvancedSearch
         showCreateButton={false}
         createButtonText={t(`${P}.createTitle`)}
-        onCreate={() => setCreateModalVisible(true)}
+        onCreate={() => navigate(paymentCreatePath())}
         showDeleteButton
-        deleteButtonText={t('common.batchDelete')}
+        deleteButtonText={t('common.delete')}
         onDelete={handleBatchDelete}
-        deleteConfirmTitle={t('app.kuaicaiwu.common.confirmBatchDelete')}
-        deleteConfirmDescription={(count) => t(`${P}.deleteConfirm`, { count })}
         toolBarActions={[
           <UniBatchMenuButton
             key="payment-submit"
@@ -1651,6 +1969,8 @@ const PaymentsPage: React.FC = () => {
             menuItems={paymentToolbarAuditMenus.auditItems}
           />,
         ]}
+        deleteConfirmTitle={t('app.kuaicaiwu.common.confirmBatchDelete')}
+        deleteConfirmDescription={(count) => t(`${P}.deleteConfirm`, { count })}
         toolBarActionsAfterBatch={[
           <UniCapabilityBatchButton
             key="payment-confirm"
@@ -1658,11 +1978,14 @@ const PaymentsPage: React.FC = () => {
             selectedRecords={selectedPaymentsForBatch}
             capabilityKey="confirm"
             permAllowed={paymentPerms.canAction?.('audit') ?? false}
-            notAllowedMessage={t(`${P}.batchConfirmNoneEligible`)}
+            notAllowedMessage={t(`${P}.confirmRequiresApproved`)}
             onRun={async (id) => {
               const row = selectedPaymentsForBatch.find((r) => Number(r.id) === id);
-              if (!row || row.status !== 'Draft') {
-                throw new Error(t(`${P}.batchConfirmNoneEligible`));
+              if (!row) {
+                throw new Error(t(`${P}.confirmRequiresApproved`));
+              }
+              if (!paymentReviewApproved(row)) {
+                throw new Error(t(`${P}.confirmRequiresApproved`));
               }
               await paymentService.confirmPayment(id);
             }}
@@ -1716,7 +2039,8 @@ const PaymentsPage: React.FC = () => {
             key="payment-batch-actions"
             selectedRowKeys={selectedRowKeys}
             buttonText={t('components.uniBatch.batchActions')}
-            menuItems={batchMenuItems}
+            menuItems={paymentToolbarBatchMenuItems}
+            appendAuditDetail={false}
           />,
         ]}
         rightToolBarActionsBeforeExport={[
@@ -1729,9 +2053,12 @@ const PaymentsPage: React.FC = () => {
             batchAllowed={(records, perm) =>
               Boolean(perm) && records.some((record) => record.capabilities?.print?.allowed === true)
             }
-            singleOnly
-            onRun={async (id) => {
-              openPrint({ documentType: 'finance_payment', documentId: id });
+            onRunSelected={(ids) => {
+              openPrint({
+                documentType: 'finance_payment',
+                documentId: ids[0],
+                documentIds: ids,
+              });
             }}
             labels={{
               single: t('components.uniAction.print'),
@@ -1766,7 +2093,7 @@ const PaymentsPage: React.FC = () => {
               return;
             }
             await downloadRecordsAsXlsx(
-              items as unknown as Array<Record<string, unknown>>,
+              items as Array<Record<string, unknown>>,
               `payments-${todaySiteDateString()}.xlsx`,
             );
             messageApi.success(t('common.exportSuccess', { count: items.length }));
@@ -1779,10 +2106,7 @@ const PaymentsPage: React.FC = () => {
             compactKey="create-payment-with-pull"
             createIcon={<PlusOutlined />}
             createLabel={t(`${P}.createTitle`)}
-            onCreate={() => {
-              setCreateSeed(undefined);
-              setCreateModalVisible(true);
-            }}
+            onCreate={() => navigate(paymentCreatePath())}
             menuItems={[
               ...buildKuaicaiwuPullCreateMenuItems([
                 {
@@ -1804,17 +2128,20 @@ const PaymentsPage: React.FC = () => {
                 onClick: () => {
                   const row = selectedPaymentsForBatch[0];
                   if (!row) return;
-                  setCreateSeed({
-                    supplier_id: row.supplier_id,
-                    total_amount: row.total_amount,
-                    payment_date: dayjs(),
-                    payment_method: row.payment_method || BANK_TRANSFER_PAYMENT_METHOD,
-                    settlement_type: row.settlement_type || 'normal',
-                    bank_account_id: row.bank_account_id,
-                    bank_account: row.bank_account,
-                    notes: row.notes,
+                  navigate(paymentCreatePath(), {
+                    state: {
+                      paymentCopySeed: {
+                        supplier_id: row.supplier_id,
+                        total_amount: row.total_amount,
+                        payment_date: dayjs(),
+                        payment_method: row.payment_method || BANK_TRANSFER_PAYMENT_METHOD,
+                        settlement_type: row.settlement_type || 'normal',
+                        bank_account_id: row.bank_account_id,
+                        bank_account: row.bank_account,
+                        notes: row.notes,
+                      },
+                    } satisfies PaymentCopySeedState,
                   });
-                  setCreateModalVisible(true);
                 },
               },
             ]}
@@ -1829,6 +2156,7 @@ const PaymentsPage: React.FC = () => {
             ...listParams,
           };
           const res = await paymentService.listPayments(apiParams);
+          void refreshPaymentFilterAmountTotals(listParams, res?.total ?? 0);
           const items = (res?.items || []).map(withPaymentExecutionCapabilities);
           return {
             data: items,
@@ -1838,7 +2166,8 @@ const PaymentsPage: React.FC = () => {
         }}
         skipFuzzyPinyinClientFilter
         pinnedTabsField={FINANCE_DOC_PINNED_STATUS_FIELD}
-        columns={alignProColumns(columns, SALES_DOC_LIST_FIELD_RANK)}
+        columns={alignedPaymentColumns}
+        summary={paymentTableSummary}
       />
 
       <UniPullQueryModal<PullPayableCandidate>
@@ -1871,6 +2200,7 @@ const PaymentsPage: React.FC = () => {
         scopeOptions={pullFromPayableQuery.scopeOptions}
         scope={pullFromPayableQuery.scope}
         onScopeChange={pullFromPayableQuery.handleScopeChange}
+        pullQuery={pullFromPayableQuery.pullQuery}
         okText={pullFromPayableAction.targetLabel}
       />
 
@@ -1882,7 +2212,7 @@ const PaymentsPage: React.FC = () => {
           void pullFromPaymentApplicationQuery.handleConfirm();
         }}
         rowKey="id"
-        columns={pullPaymentApplicationColumns}
+        columns={paymentApplicationPullTableColumns}
         dataSource={pullFromPaymentApplicationQuery.dataSource}
         loading={pullFromPaymentApplicationQuery.loading}
         confirmLoading={pullFromPaymentApplicationQuery.confirmLoading}
@@ -1904,6 +2234,7 @@ const PaymentsPage: React.FC = () => {
         scopeOptions={pullFromPaymentApplicationQuery.scopeOptions}
         scope={pullFromPaymentApplicationQuery.scope}
         onScopeChange={pullFromPaymentApplicationQuery.handleScopeChange}
+        pullQuery={pullFromPaymentApplicationQuery.pullQuery}
         okText={pullFromPaymentApplicationAction.targetLabel}
       />
 
@@ -1933,217 +2264,19 @@ const PaymentsPage: React.FC = () => {
                 submitter={false}
                 onFinish={handlePullCreateSubmit}
                 layout="vertical"
-                {...financeFormGridProps}
               >
-                <ProFormText name="source_code" label={t(`${P}.sourcePayable`)} readonly colProps={financeColHalf} />
-                <ProFormText name="supplier_id" hidden />
-                <ProFormText name="supplier_name" label={t('app.kuaicaiwu.common.supplier')} readonly colProps={financeColHalf} />
-                <ProFormDigit
-                  name="total_amount"
-                  label={t(`${P}.col.amount`)}
-                  min={0.01}
-                  rules={[{ required: true }]}
-                  fieldProps={financeAmountDigitFieldProps}
-                  colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                  name="payment_date"
-                  label={t(`${P}.col.paymentDate`)}
-                  rules={[{ required: true }]}
-                  fieldProps={{ style: { width: '100%' } }}
-                  colProps={financeColHalf}
-                />
-                <ProFormSelect
-                  name="payment_method"
-                  label={t(`${P}.col.paymentMethod`)}
-                  options={paymentMethodOptions}
-                  rules={[{ required: true, message: t(`${P}.selectPaymentMethod`) }]}
-                  colProps={financeColHalf}
-                />
-                <PaymentAdvancePayeeField colProps={financeColHalf} />
-                <ProFormSelect
-                  name="settlement_type"
-                  label={t(`${P}.settlementType.label`)}
-                  options={paymentSettlementTypeOptions}
-                  initialValue="normal"
-                  colProps={financeColHalf}
-                />
-                <LedgerAccountFormFields
-                  accounts={bankAccounts}
-                  accountLabel={t(`${P}.outBankAccount`)}
-                  noteLabel={t(`${P}.outAccountNote`)}
-                  acceptanceNoteDirection="payable"
-                  partnerFieldName="supplier_id"
-                />
-                <PaymentCounterpartyFormSection />
-                <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 3 }} colProps={financeColFull} />
-                <DocumentAttachmentsField
-                  category="payment_attachments"
-                  required={Boolean(pullPreviewData?.require_payment_voucher)}
-                  requiredMessage={t(`${P}.requirePaymentVoucherMissing`)}
+                <PaymentVoucherFormBody
+                  mode="pull"
+                  bankAccounts={bankAccounts}
+                  supplierOptions={supplierOptions}
+                  paymentMethodOptions={paymentMethodOptions}
+                  settlementTypeOptions={paymentSettlementTypeOptions}
+                  attachmentsRequired={Boolean(pullPreviewData?.require_payment_voucher)}
+                  attachmentsRequiredMessage={t(`${P}.requirePaymentVoucherMissing`)}
                 />
               </ProForm>
         ) : null}
       </Modal>
-
-      <ModalForm
-        key={createSeed ? 'create-payment-copy' : 'create-payment'}
-        title={t(`${P}.createTitle`)}
-        open={createModalVisible}
-        onOpenChange={(open) => {
-          setCreateModalVisible(open);
-          if (!open) setCreateSeed(undefined);
-        }}
-        onFinish={handleCreate}
-        width={MODAL_CONFIG.LARGE_WIDTH}
-        grid={false}
-        formRef={createPaymentFormRef}
-        initialValues={{
-          payment_date: dayjs(),
-          payment_method: BANK_TRANSFER_PAYMENT_METHOD,
-          settlement_type: 'normal',
-          ...(createSeed || {}),
-        }}
-        onValuesChange={(changedValues, allValues) => {
-          handlePaymentVoucherFormValuesChange(
-            createPaymentFormRef,
-            changedValues as Record<string, unknown>,
-            allValues as Record<string, unknown>,
-          );
-        }}
-        submitter={{
-          render: (_props, doms) => [
-            ...(Array.isArray(doms) ? [doms[0]] : []),
-            <Button
-              key="save-draft"
-              onClick={() => createPaymentFormRef.current?.submit()}
-            >
-              {t('components.layoutTemplates.documentFormPage.saveDraft')}
-              {SUBMIT_SHORTCUT_HINT}
-            </Button>,
-            <Button
-              key="save-audit"
-              type="primary"
-              loading={createCommitLoading}
-              onClick={() => void submitCreateAndAudit()}
-            >
-              {t('components.layoutTemplates.documentFormPage.saveAndAudit')}
-            </Button>,
-          ],
-        }}
-      >
-        <PaymentVoucherFormBody
-          mode="create"
-          bankAccounts={bankAccounts}
-          supplierOptions={supplierOptions}
-          paymentMethodOptions={paymentMethodOptions}
-          settlementTypeOptions={paymentSettlementTypeOptions}
-          showPullLines
-          pullLineColumns={createLinePull.pullLineColumns}
-          pullLineHeaderExtra={createLinePull.renderPullLineHeaderActions()}
-          offsetPrepaymentLineColumns={createOffsetLines.offsetPrepaymentLineColumns}
-          offsetPrepaymentHeaderExtra={createOffsetLines.renderOffsetPrepaymentHeaderActions()}
-        />
-        {createLinePull.renderPullModals()}
-        {createOffsetLines.renderOffsetPullModals()}
-      </ModalForm>
-
-      <ModalForm
-        key={editingRecord ? `edit-payment-${editingRecord.id}` : 'edit-payment'}
-        title={t(`${P}.editTitle`)}
-        open={Boolean(editingRecord)}
-        onOpenChange={(open) => {
-          if (!open) setEditingRecord(null);
-        }}
-        initialValues={
-          editingRecord
-            ? {
-                supplier_id: editingRecord.supplier_id,
-                total_amount: editingRecord.total_amount,
-                payment_date: editingRecord.payment_date ? dayjs(editingRecord.payment_date) : dayjs(),
-                payment_method: editingRecord.payment_method,
-                settlement_type: editingRecord.settlement_type || 'normal',
-                bank_account_id: editingRecord.bank_account_id,
-                bank_account: editingRecord.bank_account,
-                counterparty_account_name: editingRecord.counterparty_account_name,
-                counterparty_bank_name: editingRecord.counterparty_bank_name,
-                counterparty_bank_account: editingRecord.counterparty_bank_account,
-                advance_payee_id: editingRecord.advance_payee_id,
-                notes: editingRecord.notes,
-                pull_lines: (editingRecord.pull_lines ?? []).map((line) => ({
-                  sourceType: line.source_type,
-                  sourceId: line.source_id,
-                  sourceCode: line.source_code,
-                  paymentAmount: line.amount,
-                  maxAmount: line.max_amount,
-                })),
-                offset_prepayment_lines: (editingRecord.offset_prepayment_lines ?? []).map(
-                  (line) => ({
-                    prepaymentPaymentId: line.prepayment_payment_id,
-                    sourceCode: line.source_code,
-                    purchaseOrderCode: line.purchase_order_code,
-                    maxUnsettled: line.unsettled_amount ?? line.amount,
-                    offsetAmount: line.amount,
-                  }),
-                ),
-                attachments: mapAttachmentsToUploadList(
-                  editingRecord.attachments as Parameters<typeof mapAttachmentsToUploadList>[0],
-                ),
-              }
-            : undefined
-        }
-        onFinish={handleUpdate}
-        width={MODAL_CONFIG.LARGE_WIDTH}
-        grid={false}
-        formRef={editPaymentFormRef}
-        onValuesChange={(changedValues, allValues) => {
-          handlePaymentVoucherFormValuesChange(
-            editPaymentFormRef,
-            changedValues as Record<string, unknown>,
-            allValues as Record<string, unknown>,
-          );
-        }}
-        submitter={{
-          render: (_props, doms) =>
-            editingRecord?.status === 'Draft' && paymentReviewEditable(editingRecord)
-              ? [
-                  ...(Array.isArray(doms) ? [doms[0]] : []),
-                  <Button
-                    key="save-draft"
-                    onClick={() => editPaymentFormRef.current?.submit()}
-                  >
-                    {t('components.layoutTemplates.documentFormPage.saveDraft')}
-                    {SUBMIT_SHORTCUT_HINT}
-                  </Button>,
-                  <Button
-                    key="save-audit"
-                    type="primary"
-                    loading={editCommitLoading}
-                    onClick={() => void submitEditAndAudit()}
-                  >
-                    {t('components.layoutTemplates.documentFormPage.saveAndAudit')}
-                  </Button>,
-                ]
-              : doms,
-        }}
-      >
-        <PaymentVoucherFormBody
-          mode="edit"
-          bankAccounts={bankAccounts}
-          supplierOptions={supplierOptions}
-          paymentMethodOptions={paymentMethodOptions}
-          settlementTypeOptions={paymentSettlementTypeOptions}
-          attachmentsRequired={Boolean(editingRecord?.require_payment_voucher)}
-          attachmentsRequiredMessage={t(`${P}.requirePaymentVoucherMissing`)}
-          showPullLines={editingRecord?.status === 'Draft'}
-          pullLineColumns={editLinePull.pullLineColumns}
-          pullLineHeaderExtra={editLinePull.renderPullLineHeaderActions()}
-          offsetPrepaymentLineColumns={editOffsetLines.offsetPrepaymentLineColumns}
-          offsetPrepaymentHeaderExtra={editOffsetLines.renderOffsetPrepaymentHeaderActions()}
-        />
-        {editingRecord?.status === 'Draft' ? editLinePull.renderPullModals() : null}
-        {editingRecord?.status === 'Draft' ? editOffsetLines.renderOffsetPullModals() : null}
-      </ModalForm>
 
       <FinanceVoucherDetailDrawer
         kind="payment"
@@ -2225,24 +2358,27 @@ const PaymentsPage: React.FC = () => {
                 {
                   key: 'confirm',
                   visible:
-                    detailRecord.status === 'Draft' &&
-                    paymentReviewApproved(detailRecord) &&
-                    Boolean(paymentPerms.canAction?.('audit')),
+                    detailRecord.status === 'Draft'
+                    && paymentReviewApproved(detailRecord)
+                    && Boolean(paymentPerms.canAction?.('audit')),
                   render: (
                     <ActionConfirmPopconfirm
                       title={t(`${P}.confirmTitle`)}
                       description={t(`${P}.confirmContent`, { code: detailRecord.payment_code })}
                       onConfirm={() => executeConfirm(detailRecord)}
                     >
-                      <Button {...rowActionKind('audit')} onClick={(e) => e.stopPropagation()}>
-                        {t('common.confirm')}
+                      <Button {...rowActionKind('audit')} {...rowActionLabelKeep()} onClick={(e) => e.stopPropagation()}>
+                        {t(`${P}.confirmAction`)}
                       </Button>
                     </ActionConfirmPopconfirm>
                   ),
                 },
                 {
                   key: 'edit',
-                  visible: detailRecord.status === 'Draft' && Boolean(paymentPerms.canUpdate),
+                  visible:
+                    detailRecord.status === 'Draft'
+                    && paymentReviewEditable(detailRecord)
+                    && Boolean(paymentPerms.canUpdate),
                   render: (
                     <Button {...rowActionKind('update')} onClick={() => openEdit(detailRecord)}>
                       {t('common.edit')}
@@ -2283,6 +2419,7 @@ const PaymentsPage: React.FC = () => {
                   key: 'void',
                   visible:
                     detailRecord.status === 'Draft'
+                    && paymentReviewEditable(detailRecord)
                     && canCorrectFinanceVoucher(detailRecord)
                     && Boolean(paymentPerms.canAction?.('revoke')),
                   render: (
@@ -2302,7 +2439,7 @@ const PaymentsPage: React.FC = () => {
                   visible:
                     canCorrectFinanceVoucher(detailRecord)
                     && Boolean(paymentPerms.canDelete)
-                    && (detailRecord.status === 'Draft'
+                    && ((detailRecord.status === 'Draft' && paymentReviewEditable(detailRecord))
                       || detailRecord.status === 'Cancelled'
                       || detailRecord.status === 'Confirmed'),
                   render: (
@@ -2324,8 +2461,6 @@ const PaymentsPage: React.FC = () => {
         }
       />
       {PrintModal}
-      {paymentAuditModal}
-      {paymentSaveAndAuditInitiatorModal}
       <VoucherRemediationSettleModal
         open={remediationVoucher != null}
         side="payment"
@@ -2337,6 +2472,9 @@ const PaymentsPage: React.FC = () => {
         }}
       />
     </ListPageTemplate>
+    {paymentAuditModal}
+    {paymentSaveAndAuditInitiatorModal}
+    </>
   );
 };
 

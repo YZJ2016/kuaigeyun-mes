@@ -4,7 +4,6 @@
 
 import React, { useRef, useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
 import { rowActionKind } from '../../../../../components/uni-action';
-import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
@@ -31,7 +30,6 @@ import { UniTable, readPersistedUniTableViewType } from '../../../../../componen
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import {
   UniTableStackedPrimaryCell,
-  UNI_TABLE_STACKED_PRIMARY_COLUMN_DEFAULTS,
   MaterialStackedCell,
 } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import {
@@ -39,7 +37,7 @@ import {
   renderDocumentLineMaterialsPreview,
 } from '../../sales-management/shared/documentLineMaterialsPreview';
 import {
-  UniAuditBatchMenuButton,
+  UniBatchMenuButton,
   UniCapabilityBatchButton,
   defaultAuditBatchAllowed,
   pickCapability,
@@ -52,6 +50,7 @@ import {
 import { buildUniPushMenuItems, buildUniPushToolbarDisabledReason, UniPushToolbarButton } from '../../../../../components/uni-push';
 import {
   UniPullQueryModal,
+  buildDefaultPullOpenLineQtyColumns,
   isPullableScope,
   renderPullCapabilityTag,
   useUniPullQuery,
@@ -63,34 +62,37 @@ import { SourceDocumentCode } from '../../../../../components/linked-document-co
 import { ListPageTemplate, DetailDrawerSection, DetailDrawerActions, MODAL_CONFIG, DocumentFormPageLayout, DocumentFormPageHeaderActions, DOCUMENT_DETAIL_PAGE_TITLE_STYLE } from '../../../../../components/layout-templates';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
 import { buildFutureDateShortcutFieldProps, FutureDatePicker } from '../../../../../utils/futureDatePickerShortcuts';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
+import {
+  DOCUMENT_DETAIL_COL_WIDTH,
+  DOCUMENT_DETAIL_CONTROL_SIZE,
+  DOCUMENT_DETAIL_DATE_PICKER_STYLE,
+  DOCUMENT_DETAIL_TABLE_PROPS,
+  DocumentDetailTableStyles,
+} from '../../../components/document-detail-table/documentDetailTable';
+import { SALES_FORM_ROW_GUTTER, salesFormEqualColSpans } from '../../sales-management/shared/salesFormLayout';
+
+const PURCHASE_REQUISITION_FORM_FIFTH_SPANS = salesFormEqualColSpans(5);
+const purchaseRequisitionFifthCol = (slotIndex: number) => ({
+  span: PURCHASE_REQUISITION_FORM_FIFTH_SPANS[slotIndex],
+});
 import {
   buildDocumentDetailPartnerMaterialFormColumns,
   buildDocumentDetailSpecModelFormColumns,
   withMaterialLineFillMapping,
 } from '../../sales-management/shared/materialLineFormDetail';
-import { MaterialUnitSelect, prefetchMaterialsForUnitSelect } from '../../../../../components/material-unit-select';
-import {
-  DocumentLineDualQuantityFormCell, DocumentLineUnitSelect } from '../../../../../components/quantity-with-unit';
-import {
-  coerceDocumentLineQuantity,
-  pickDocumentLineDualQuantityFields,
-} from '../../../../../utils/materialDualQuantity';
+import { prefetchMaterialsForUnitSelect } from '../../../../../components/material-unit-select';
+import { buildDocumentLineDualQuantityPairColumns } from '../../../../../components/quantity-with-unit';
+import { coerceDocumentLineQuantity, pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
 import { resolveMaterialScenarioUnit } from '../../../../../utils/materialScenarioUnit';
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
 import {
   EquipmentPersonSelect,
   resolveUserUuidById,
 } from '../../../components/EquipmentPersonSelect';
-import {
-  PurchaseDepartmentFormField,
-  resolvePurchaseDepartmentFromApplicant,
-  resolvePurchaseDepartmentPayload,
-  usePurchaseDepartmentOptions,
-} from '../shared/PurchaseDepartmentFormField';
-import type { User } from '../../../../../services/user';
 import type { Material } from '../../../../master-data/types/material';
 import { resolveDefaultSupplierIdFromMaterial } from '../../../../master-data/utils/materialDefaultSupplier';
 import {
@@ -127,20 +129,12 @@ import {
   type DocumentPushPreview,
 } from '../../../services/purchase-requisition';
 import {
-  handoffDemandComputationToPurchaseRequisitionCreate,
-  handoffRequisitionToPurchaseInquiryCreate,
-  handoffRequisitionToPurchaseOrderCreate,
-  handoffSalesOrdersToPurchaseRequisitionCreate,
-  hydrateDocumentFlowCreateFormValues,
-} from '../../../utils/documentFlowHandoff';
-import {
   listDemandComputationPurchasePullLines,
   listDemandComputations,
   type DemandComputationPurchasePullLine,
 } from '../../../services/demand-computation';
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
 import { useListSubmitReviewWithInitiator } from '../../../../../hooks/useListSubmitReviewWithInitiator';
-import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
 import {
   buildPurchaseRequisitionLifecycleValueEnum,
   getPurchaseRequisitionLifecycle,
@@ -152,21 +146,21 @@ import { renderDemandBusinessModeMarkerTag } from '../../../utils/businessMode';
 import { getDocumentLifecycleStageTagProps } from '../../../../../utils/documentLifecycleStatusTag';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
+import {
+  alignProColumns,
+  GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK,
+  SALES_DOC_LIST_FIELD_RANK,
+} from '../../sales-management/shared/documentFieldAlignment';
 import { getDataDictionaryByCode, getDictionaryItemList, type DictionaryItem } from '../../../../../services/dataDictionary';
 import { mapSystemDictionaryItemOptions } from '../../../../../utils/systemDictionaryI18n';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
-import { alignProColumns, GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
-import { DocumentPushProgressBar, DOCUMENT_PROGRESS_COLUMN_DEFAULTS, DETAIL_TABLE_PROGRESS_COLUMN_DEFAULTS, ratioToPushProgressPercent } from '../../sales-management/shared/DocumentPushProgressBar';
+import { DocumentPushProgressBar, DOCUMENT_PROGRESS_COLUMN_DEFAULTS, ratioToPushProgressPercent } from '../../sales-management/shared/DocumentPushProgressBar';
 import { flattenDocumentDetailRows, resolveDetailTableViewMode } from '../../shared/detailTableFlatRows';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import {
   PurchaseRequisitionDetailDrawer,
   PURCHASE_REQUISITION_WORKFLOW_PROPS,
 } from './components/PurchaseRequisitionDetailDrawer';
-import {
-  PurchaseRequisitionLineStockCell,
-  PurchaseRequisitionLineStockProvider,
-} from './components/PurchaseRequisitionLineStock';
 import { PurchaseRequisitionFormFieldSettings } from './components/PurchaseRequisitionFormFieldSettings';
 import { resolvePurchaseRequisitionFormFieldVisibility } from './purchaseRequisitionFormFieldPrefs';
 import {
@@ -182,6 +176,7 @@ import {
 } from '../../../../master-data/utils/materialImportResolve';
 import { SupplierSelectDropdown } from '../../../../master-data/components/SupplierSelectDropdown';
 import type { Supplier } from '../../../../master-data/types/supply-chain';
+import { ROUTES } from '../../../constants/routes';
 import { useTranslation } from 'react-i18next';
 import { useGlobalStore, useUserPreferenceStore } from '../../../../../stores';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
@@ -189,6 +184,13 @@ import { useNumericPrecision } from '../../../../../hooks/useNumericPrecision';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
 import { buildKuaizhizaoPullCreateMenuItems, resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
+import {
+  handoffDemandComputationToPurchaseRequisitionCreate,
+  handoffRequisitionToPurchaseInquiryCreate,
+  handoffRequisitionToPurchaseOrderCreate,
+  handoffSalesOrdersToPurchaseRequisitionCreate,
+  hydrateDocumentFlowCreateFormValues,
+} from '../../../utils/documentFlowHandoff';
 import {
   listPurchaseRequisitionSalesOrderPullLines,
   listPurchaseRequisitionSalesOrderPullOrders,
@@ -220,6 +222,13 @@ import {
   getDocumentFormDraft,
   setDocumentFormDraft,
 } from '../../../../../utils/documentFormDraftCache';
+import {
+  PurchaseDepartmentFormField,
+  resolvePurchaseDepartmentFromApplicant,
+  resolvePurchaseDepartmentPayload,
+  usePurchaseDepartmentOptions,
+} from '../shared/PurchaseDepartmentFormField';
+import type { User } from '../../../../../services/user';
 
 const INITIAL_PR_FORM_ITEM_ROW = {
   material_id: undefined,
@@ -231,6 +240,9 @@ const INITIAL_PR_FORM_ITEM_ROW = {
   partner_material_name: '',
   unit: '件',
   quantity: 1,
+  aux_quantity: undefined as number | undefined,
+  aux_unit: undefined as string | undefined,
+  unit_conversion_rate: undefined as number | undefined,
   suggested_unit_price: 0,
   required_date: undefined,
   demand_computation_item_id: undefined,
@@ -373,9 +385,41 @@ type PurchaseRequisitionItemRow = PurchaseRequisitionItem & {
   audit?: PurchaseRequisition['audit'];
   created_at?: string;
   updated_at?: string;
-  created_by_name?: string;
-  updated_by_name?: string;
+  created_by_name?: string | null;
+  updated_by_name?: string | null;
 };
+
+function rebuildPurchaseRequisitionHeadersFromDetailRows(
+  flatRows: PurchaseRequisitionItemRow[],
+): PurchaseRequisition[] {
+  const byId = new Map<number, PurchaseRequisition>();
+  for (const row of flatRows) {
+    const id = Number(row.requisition_id ?? row._headerId);
+    if (!Number.isFinite(id) || id <= 0 || byId.has(id)) continue;
+    byId.set(id, {
+      id,
+      requisition_code: row.requisition_code,
+      requisition_name: row.requisition_name,
+      source_type: row.source_type,
+      source_code: row.source_code,
+      applicant_id: row.applicant_id ?? undefined,
+      applicant_name: row.applicant_name ?? undefined,
+      department_id: row.department_id ?? undefined,
+      department_name: row.department_name ?? undefined,
+      status: row.status,
+      review_status: row.review_status,
+      downstream_push_progress: row.downstream_push_progress,
+      lifecycle: row.lifecycle,
+      capabilities: row.capabilities,
+      audit: row.audit,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      created_by_name: row.created_by_name ?? undefined,
+      updated_by_name: row.updated_by_name ?? undefined,
+    } as PurchaseRequisition);
+  }
+  return [...byId.values()];
+}
 
 const PURCHASE_REQUISITION_LIST_PERSISTENCE_ID =
   'apps.kuaizhizao.pages.purchase-management.purchase-requisitions-rank-v11';
@@ -397,6 +441,20 @@ const PURCHASE_REQUISITION_RESOURCE = 'kuaizhizao:purchase-requisition';
 const PURCHASE_REQUISITION_LIST_PATH = '/apps/kuaizhizao/purchase-management/purchase-requisitions';
 const PURCHASE_REQUISITION_CREATE_PATH = `${PURCHASE_REQUISITION_LIST_PATH}/new`;
 const purchaseRequisitionEditPath = (id: number | string) => `${PURCHASE_REQUISITION_LIST_PATH}/${id}/edit`;
+
+function purchaseRequisitionFormEditable(status: string) {
+  return [
+    '草稿',
+    'draft',
+    'DRAFT',
+    '已驳回',
+    'REJECTED',
+    'rejected',
+    '待审核',
+    'PENDING_REVIEW',
+    'pending_review',
+  ].includes(status);
+}
 
 const PurchaseRequisitionsPage: React.FC = () => {
   const { t } = useTranslation();
@@ -482,6 +540,8 @@ const PurchaseRequisitionsPage: React.FC = () => {
   }, [messageApi, t]);
   const actionRef = useRef<ActionType>(null);
   const tableRowsRef = useRef<PurchaseRequisition[]>([]);
+  const [headerRows, setHeaderRows] = useState<PurchaseRequisition[]>([]);
+  const [detailFlatRows, setDetailFlatRows] = useState<PurchaseRequisitionItemRow[]>([]);
   const [viewTypeState, setViewTypeState] = useState<'table' | 'detailTable' | 'help'>(() =>
     readPersistedUniTableViewType(PURCHASE_REQUISITION_LIST_PERSISTENCE_ID, 'table', [
       'table',
@@ -496,7 +556,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
   }, [dataViewMode]);
   const deepLinkHandledRef = useRef<string | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [detailFlatRows, setDetailFlatRows] = useState<PurchaseRequisitionItemRow[]>([]);
 
   const resolveRequisitionIdFromSelectionKey = useCallback(
     (key: React.Key): number | null => {
@@ -511,12 +570,24 @@ const PurchaseRequisitionsPage: React.FC = () => {
     [dataViewMode, detailFlatRows],
   );
 
+  const selectedHeaderIds = useMemo(() => {
+    const ids: number[] = [];
+    const seen = new Set<number>();
+    for (const key of selectedRowKeys) {
+      const id = resolveRequisitionIdFromSelectionKey(key);
+      if (id == null || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+    return ids;
+  }, [selectedRowKeys, resolveRequisitionIdFromSelectionKey]);
+
   const selectedRequisitionsForBatch = useMemo(
     () =>
-      selectedRowKeys
-        .map((key) => tableRowsRef.current.find((row) => String(row.id) === String(key)))
+      selectedHeaderIds
+        .map((id) => headerRows.find((row) => Number(row.id) === id))
         .filter((row): row is PurchaseRequisition => row != null),
-    [selectedRowKeys],
+    [selectedHeaderIds, headerRows],
   );
 
   const purchaseRequisitionAuditBatchHandlers = useMemo(
@@ -535,7 +606,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
     invalidateMenuBadgeCounts();
     actionRef.current?.reload();
   }, [invalidateMenuBadgeCounts]);
-  const leavePurchaseRequisitionFormPage = useLeaveFormTab(PURCHASE_REQUISITION_LIST_PATH);
 
   const {
     runAction: runPurchaseRequisitionAuditBatch,
@@ -654,6 +724,17 @@ const PurchaseRequisitionsPage: React.FC = () => {
     t,
   ]);
 
+  const purchaseRequisitionToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(() => {
+    if (viewTypeState === 'detailTable') return [];
+    return [
+      ...purchaseRequisitionToolbarAuditMenus.submit,
+      { key: 'purchase-requisition-batch-div', label: '—', disabled: true, onClick: () => {} },
+      ...purchaseRequisitionToolbarAuditMenus.audit,
+    ];
+  }, [purchaseRequisitionToolbarAuditMenus.audit, purchaseRequisitionToolbarAuditMenus.submit, viewTypeState]);
+
+  const leavePurchaseRequisitionFormPage = useLeaveFormTab(PURCHASE_REQUISITION_LIST_PATH);
+
   const {
     runAfterPersist: runPurchaseRequisitionSaveAndAudit,
     initiatorModal: purchaseRequisitionInitiatorModal,
@@ -667,6 +748,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
   const [currentReq, setCurrentReq] = useState<PurchaseRequisition | null>(null);
   const [supplierList, setSupplierList] = useState<Array<{ id: number; code?: string; name: string }>>([]);
   const createFormRef = useRef<any>(null);
+  const documentFlowSubmitExtrasRef = useRef<Record<string, unknown> | null>(null);
   const submitAfterSaveRef = useRef(false);
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [editingStatus, setEditingStatus] = useState<string | null>(null);
@@ -676,8 +758,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
   const prFormHydratingRef = useRef(false);
   /** 申请人部门 uuid：部门树晚于选人加载时，用于回填 department_id */
   const applicantDepartmentUuidRef = useRef<string | undefined>(undefined);
-  /** 跨单据下推/取单附加提交上下文（如 sales_order_buy_push） */
-  const documentFlowSubmitExtrasRef = useRef<Record<string, unknown> | null>(null);
 
   const applyHeaderDeliveryToItemLines = useCallback((delivery: unknown) => {
     const coerced = coerceFormDate(delivery);
@@ -895,11 +975,12 @@ const PurchaseRequisitionsPage: React.FC = () => {
         createFormRef.current?.resetFields();
         const detail = await getPurchaseRequisition(id);
         const status = (detail.status ?? '').toString().trim();
-        if (!['草稿', 'draft', 'DRAFT'].includes(status)) {
+        if (!purchaseRequisitionFormEditable(status)) {
           messageApi.error(t('app.kuaizhizao.purchaseRequisition.onlyDraftEditable'));
           leavePurchaseRequisitionFormPage();
           return;
         }
+        setEditingStatus(status);
         const applicantUuid = await resolveUserUuidById(detail.applicant_id);
         const baseValues = {
           requisition_code: detail.requisition_code ?? '',
@@ -926,6 +1007,13 @@ const PurchaseRequisitionsPage: React.FC = () => {
                   partner_material_name: it.partner_material_name ?? '',
                   unit: it.unit ?? '件',
                   quantity: Number(it.quantity ?? 1),
+                  aux_quantity:
+                    it.aux_quantity != null ? Number(it.aux_quantity) : undefined,
+                  aux_unit: it.aux_unit ?? undefined,
+                  unit_conversion_rate:
+                    it.unit_conversion_rate != null
+                      ? Number(it.unit_conversion_rate)
+                      : undefined,
                   suggested_unit_price: Number(it.suggested_unit_price ?? 0),
                   required_date: it.required_date ? dayjs(it.required_date) : undefined,
                   demand_computation_item_id: it.demand_computation_item_id,
@@ -964,7 +1052,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
   const handleEdit = useCallback(
     (record: PurchaseRequisition) => {
       const s = (record.status ?? '').toString().trim();
-      if (!['草稿', 'draft', 'DRAFT'].includes(s) || record.id == null) return;
+      if (!purchaseRequisitionFormEditable(s) || record.id == null) return;
       navigate(purchaseRequisitionEditPath(record.id));
     },
     [navigate],
@@ -1087,6 +1175,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
   }, []);
 
   const initPurchaseRequisitionCreateForm = useCallback(async () => {
+    setEditingStatus(null);
     void ensureSupplierList();
     const copy = (location.state as { purchaseRequisitionCopy?: Record<string, any> } | null)
       ?.purchaseRequisitionCopy;
@@ -1243,6 +1332,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
   ]);
 
   const handleCreate = () => {
+    documentFlowSubmitExtrasRef.current = null;
     navigate(PURCHASE_REQUISITION_CREATE_PATH);
   };
 
@@ -1339,18 +1429,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
         width: 168,
         ellipsis: true,
       },
-      {
-        title: t('app.kuaizhizao.salesOrder.materialName'),
-        dataIndex: 'material_name',
-        ellipsis: true,
-        render: (_, record) => (
-          <MaterialStackedCell
-            material_name={record.material_name}
-            material_code={record.material_code}
-            material_spec={record.material_spec}
-          />
-        ),
-      },
+      buildPullQueryMaterialIdentityColumn<PullDemandComputationCandidate>(t),
       {
         title: t('components.uniPullQuery.documentDateColumn'),
         dataIndex: 'document_date',
@@ -1368,27 +1447,10 @@ const PurchaseRequisitionsPage: React.FC = () => {
         align: 'center',
         render: (v) => renderDemandBusinessModeMarkerTag(t, v),
       },
-      {
-        title: t('common.quantity'),
-        dataIndex: 'suggested_quantity',
-        width: 100,
-        align: 'right',
-        render: (v) => formatQuantity(v),
-      },
-      {
-        title: t('app.kuaizhizao.salesOrder.colShippedQty'),
-        dataIndex: 'pushed_quantity',
-        width: 100,
-        align: 'right',
-        render: (v) => formatQuantity(v),
-      },
-      {
-        title: t('app.kuaizhizao.salesOrder.colShippableQty'),
-        dataIndex: 'remaining_quantity',
-        width: 100,
-        align: 'right',
-        render: (v) => formatQuantity(v),
-      },
+      ...buildDefaultPullOpenLineQtyColumns(t, {
+        includeRemaining: true,
+        widths: { suggested: 100, pushed: 100, remaining: 100 },
+      }),
       {
         title: t('app.kuaizhizao.purchaseRequisition.col.requiredDate'),
         dataIndex: 'required_date',
@@ -1769,24 +1831,9 @@ const PurchaseRequisitionsPage: React.FC = () => {
     leavePurchaseRequisitionFormPage,
   ]);
 
-  const runPurchaseRequisitionSubmitAfterSave = async (requisitionId: number, wasEdit: boolean) => {
-    const { completed } = await runPurchaseRequisitionSaveAndAudit(requisitionId);
-    if (!completed) {
-      if (!wasEdit) {
-        navigate(purchaseRequisitionEditPath(requisitionId), { replace: true });
-      }
-      return;
-    }
-    finalizePurchaseRequisitionForm();
-  };
-
   const handleModalSubmit = async (values: {
     requisition_code?: string;
     requisition_name?: string;
-    order_type?: string;
-    source_type?: string;
-    source_id?: number;
-    source_code?: string;
     requisition_date?: any;
     required_date?: any;
     applicant_id?: number;
@@ -1814,7 +1861,19 @@ const PurchaseRequisitionsPage: React.FC = () => {
     const requiredDate =
       coerceFormDate(values.required_date)?.format('YYYY-MM-DD') ??
       (typeof values.required_date === 'string' ? values.required_date : undefined);
-    const validItems = normalizeFormListItems<any>(values.items).filter(
+    if (!requiredDate) {
+      messageApi.error(t('app.kuaizhizao.purchaseRequisition.form.requiredDateRequired'));
+      return;
+    }
+    const formItems = normalizeFormListItems<any>(values.items);
+    const zeroQtyItems = formItems.filter(
+      (i) => i.material_id && (Number(i.quantity) || 0) <= 0,
+    );
+    if (zeroQtyItems.length > 0) {
+      messageApi.warning(t('app.kuaizhizao.purchaseRequisition.form.quantityMustBePositive'));
+      return;
+    }
+    const validItems = formItems.filter(
       (i) => i.material_id && (Number(i.quantity) || 0) > 0,
     );
     if (validItems.length === 0) {
@@ -1894,10 +1953,9 @@ const PurchaseRequisitionsPage: React.FC = () => {
         const flowSoId = Number(flowExtras?.documentFlowSalesOrderId ?? 0);
         const isSoBuyPush =
           String(flowExtras?.documentFlowSourceType ?? '').trim() === 'sales_order_buy_push';
-        const allFormValues = createFormRef.current?.getFieldsValue?.(true) ?? {};
-        let sourceType = String(values.source_type ?? allFormValues.source_type ?? '').trim();
-        let sourceId = Number(values.source_id ?? allFormValues.source_id ?? 0);
-        let sourceCode = String(values.source_code ?? allFormValues.source_code ?? '').trim();
+        let sourceType = String(values.source_type ?? '').trim();
+        let sourceId = Number(values.source_id ?? 0);
+        let sourceCode = String(values.source_code ?? '').trim();
         if (isSoBuyPush) {
           if (!sourceType) sourceType = 'sales_order';
           if (!(sourceId > 0) && flowSoId > 0) sourceId = flowSoId;
@@ -1934,7 +1992,14 @@ const PurchaseRequisitionsPage: React.FC = () => {
         submitAfterSaveRef.current = false;
         const wasEdit = editingId != null;
         try {
-          await runPurchaseRequisitionSubmitAfterSave(requisitionId, wasEdit);
+          const { completed } = await runPurchaseRequisitionSaveAndAudit(requisitionId);
+          if (!completed) {
+            if (!wasEdit) {
+              navigate(purchaseRequisitionEditPath(requisitionId), { replace: true });
+            }
+            return;
+          }
+          finalizePurchaseRequisitionForm();
         } catch (submitErr: unknown) {
           const submitMessage =
             submitErr instanceof Error ? submitErr.message : t('common.operationFailed');
@@ -2025,11 +2090,9 @@ const PurchaseRequisitionsPage: React.FC = () => {
   });
 
   const selectedRequisitionForToolbar = useMemo(() => {
-    if (selectedRowKeys.length !== 1) return null;
-    const id = Number(selectedRowKeys[0]);
-    if (!Number.isFinite(id) || id <= 0) return null;
-    return tableRowsRef.current.find((row) => row.id === id) ?? null;
-  }, [selectedRowKeys]);
+    if (selectedHeaderIds.length !== 1) return null;
+    return headerRows.find((row) => Number(row.id) === selectedHeaderIds[0]) ?? null;
+  }, [selectedHeaderIds, headerRows]);
 
   async function handleCopySelectedPurchaseRequisition() {
     const record = selectedRequisitionForToolbar;
@@ -2075,7 +2138,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
   const canPushInquiry = !!selectedRequisitionForToolbar?.capabilities?.push_inquiry?.allowed;
   const toolbarPushDisabledReason = useMemo(() => {
     const base = buildUniPushToolbarDisabledReason(t, {
-      selectedCount: selectedRowKeys.length,
+      selectedCount: selectedHeaderIds.length,
       hasSelectedRecord: !!selectedRequisitionForToolbar,
     });
     if (base) return base;
@@ -2089,7 +2152,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
       );
     }
     return undefined;
-  }, [canPushInquiry, canPushPurchaseOrder, selectedRequisitionForToolbar, selectedRowKeys.length, t]);
+  }, [canPushInquiry, canPushPurchaseOrder, selectedRequisitionForToolbar, selectedHeaderIds.length, t]);
 
   const resetPushPoPreviewModal = useCallback(() => {
     setPushPoPreviewOpen(false);
@@ -2111,14 +2174,18 @@ const PurchaseRequisitionsPage: React.FC = () => {
       allItems: PurchaseRequisitionItem[],
       unconverted: PurchaseRequisitionItem[],
       suppliers: Array<{ id: number; code?: string; name: string }>,
-      maxPushByItemId: Map<number, number>,
+      maxPushByItemId?: Map<number, number>,
     ) => {
       const defaultSupplierId = unconverted[0]?.supplier_id || suppliers[0]?.id;
       const quantities: Record<number, number> = {};
       const unitPrices: Record<number, number> = {};
       unconverted.forEach((i) => {
         if (i.id != null) {
-          quantities[i.id] = maxPushByItemId.get(i.id)!;
+          const maxPush = maxPushByItemId?.get(i.id);
+          quantities[i.id] =
+            maxPush != null && Number.isFinite(maxPush) && maxPush > 0
+              ? maxPush
+              : Number(i.quantity ?? 0);
           unitPrices[i.id] = Number(i.suggested_unit_price ?? 0);
         }
       });
@@ -2161,7 +2228,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
         );
         const allItems = detail.items || [];
         const unconverted = allItems.filter(
-          (i) => i.id != null && (maxPushByItemId.get(i.id) ?? 0) > 0,
+          (i) => i.id != null && (maxPushByItemId.get(i.id!) ?? 0) > 0,
         );
         if (unconverted.length === 0) {
           messageApi.info(t('app.kuaizhizao.purchaseRequisition.noPushLines'));
@@ -2226,7 +2293,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
         }),
       );
       resetPushPoPreviewModal();
-      setSelectedRowKeys([]);
     } catch (error: unknown) {
       messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.purchaseRequisition.pushFailed')));
     } finally {
@@ -2295,11 +2361,21 @@ const PurchaseRequisitionsPage: React.FC = () => {
 
   const handleBatchDelete = async (keys: React.Key[]) => {
     if (!keys || keys.length === 0) return;
+    const ids: number[] = [];
+    const seen = new Set<number>();
+    for (const key of keys) {
+      const id = resolveRequisitionIdFromSelectionKey(key);
+      if (id == null || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+    if (ids.length === 0) return;
     try {
-      for (const id of keys) {
-        await deletePurchaseRequisition(Number(id));
+      for (const id of ids) {
+        await deletePurchaseRequisition(id);
       }
-      messageApi.success(t('common.batchDeleteSuccess', { count: keys.length }));
+      messageApi.success(t('common.batchDeleteSuccess', { count: ids.length }));
+      setSelectedRowKeys([]);
       invalidateMenuBadgeCounts();
       actionRef.current?.reload();
     } catch (e: any) {
@@ -2603,6 +2679,36 @@ const PurchaseRequisitionsPage: React.FC = () => {
       render: (_, record) =>
         record.total_amount != null ? formatCurrencyAmount(record.total_amount) : '-',
     },
+    {
+      title: t('app.kuaizhizao.purchaseRequisition.col.applicant'),
+      dataIndex: 'applicant_name',
+      key: 'applicant_name',
+      width: 96,
+      minWidth: 96,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: false,
+      render: (_, record) => {
+        const name = String(record.applicant_name ?? '').trim();
+        return name || '-';
+      },
+    },
+    {
+      title: t('app.kuaizhizao.purchaseRequisition.col.department'),
+      dataIndex: 'department_name',
+      key: 'department_name',
+      width: 140,
+      minWidth: 140,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: false,
+      render: (_, record) => {
+        const name = String(record.department_name ?? '').trim();
+        return name || '-';
+      },
+    },
     ...buildDocumentAuditColumns<PurchaseRequisition>(t),
     {
       title: t('common.createdAt'),
@@ -2647,39 +2753,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
             <Button {...rowActionKind('update')} key="e" onClick={() => handleEdit(record)}>
               {t('common.edit')}
             </Button>
-          );
-        }
-        parts.push(
-          <span {...rowActionKind('skip')} key="wf">
-            <UniWorkflowActions {...rowActionKind('skip')}
-              record={record}
-              entityName={t('app.kuaizhizao.purchaseRequisition.entityName')}
-              {...PURCHASE_REQUISITION_WORKFLOW_PROPS}
-              theme="link"
-              size="small"
-              confirmMessages={{ revoke: t('app.kuaizhizao.purchaseRequisition.workflowRevokeConfirm') }}
-              onSuccess={() => {
-                invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-                if (detailVisible && currentReq?.id === record.id && record.id != null) {
-                  void getPurchaseRequisition(record.id)
-                    .then((res) => {
-                      setCurrentReq(res);
-                      setPrTrackingRefreshKey((k) => k + 1);
-                    })
-                    .catch(() => {});
-                }
-              }}
-            />
-          </span>
-        );
-        if (record.capabilities?.delete?.allowed === true && purchaseRequisitionPerms.canDelete) {
-          parts.push(
-            <ActionConfirmPopconfirm title={t('app.kuaizhizao.purchaseRequisition.confirmDelete')} description={t('app.kuaizhizao.purchaseRequisition.confirmDeleteContent', { code: record.requisition_code })} onConfirm={() => executeDeleteOne(record)}>
-              <Button {...rowActionKind('delete')} key="del" onClick={(e) => e.stopPropagation()}>
-              {t('common.delete')}
-            </Button>
-            </ActionConfirmPopconfirm>
           );
         }
         return parts;
@@ -2892,7 +2965,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
             render: (_, record) => {
               const headerId = Number(record.requisition_id ?? record._headerId);
               const header =
-                (tableRowsRef.current as PurchaseRequisition[]).find((row) => Number(row.id) === headerId) ??
+                headerRows.find((row) => Number(row.id) === headerId) ??
                 ({ id: headerId, ...record } as unknown as PurchaseRequisition);
               const parts: React.ReactNode[] = [
                 <Button
@@ -2926,6 +2999,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
       purchaseRequestAuditEnabled,
       purchaseRequisitionAuditColumn,
       purchaseRequisitionPerms.canUpdate,
+      headerRows,
       handleDetail,
       handleEdit,
     ],
@@ -2940,8 +3014,8 @@ const PurchaseRequisitionsPage: React.FC = () => {
       >
         <div className="document-form-untitled-groups">
           <div className="document-form-untitled-group">
-            <Row gutter={16}>
-              <Col span={12}>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col {...purchaseRequisitionFifthCol(0)}>
                 <ProFormText
                   name="requisition_code"
                   label={t('app.kuaizhizao.purchaseRequisition.form.code')}
@@ -2961,7 +3035,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
                   rules={[{ required: true, message: t('app.kuaizhizao.purchaseRequisition.form.codeManual') }]}
                 />
               </Col>
-              <Col span={12}>
+              <Col {...purchaseRequisitionFifthCol(1)}>
                 <ProForm.Item
                   name="order_type"
                   label={t('app.kuaizhizao.purchaseRequisition.form.orderType')}
@@ -2974,45 +3048,24 @@ const PurchaseRequisitionsPage: React.FC = () => {
                   />
                 </ProForm.Item>
               </Col>
-              {showRequisitionNameField ? (
-                <Col span={12}>
-                  <ProFormText
-                    name="requisition_name"
-                    label={t('app.kuaizhizao.purchaseRequisition.form.name')}
-                    placeholder={t('app.kuaizhizao.purchaseRequisition.form.namePlaceholder')}
-                  />
-                </Col>
-              ) : (
-                <Col span={12}>
-                  <EquipmentPersonSelect
-                    uuidFieldName="applicant_uuid"
-                    idFieldName="applicant_id"
-                    nameFieldName="applicant_name"
-                    label={t('app.kuaizhizao.purchaseRequisition.form.applicant')}
-                    formRef={createFormRef}
-                    required
-                    onUserChange={applyDepartmentFromApplicantUser}
-                  />
-                </Col>
-              )}
-            </Row>
-          </div>
-          <div className="document-form-untitled-group">
-            <Row gutter={16}>
-              {showRequisitionNameField ? (
-                <Col span={12}>
-                  <EquipmentPersonSelect
-                    uuidFieldName="applicant_uuid"
-                    idFieldName="applicant_id"
-                    nameFieldName="applicant_name"
-                    label={t('app.kuaizhizao.purchaseRequisition.form.applicant')}
-                    formRef={createFormRef}
-                    required
-                    onUserChange={applyDepartmentFromApplicantUser}
-                  />
-                </Col>
-              ) : null}
-              <Col span={12}>
+              <Col {...purchaseRequisitionFifthCol(2)}>
+                <EquipmentPersonSelect
+                  uuidFieldName="applicant_uuid"
+                  idFieldName="applicant_id"
+                  nameFieldName="applicant_name"
+                  label={t('app.kuaizhizao.purchaseRequisition.form.applicant')}
+                  formRef={createFormRef}
+                  required
+                  onUserChange={applyDepartmentFromApplicantUser}
+                />
+              </Col>
+              <Col {...purchaseRequisitionFifthCol(3)}>
+                <PurchaseDepartmentFormField
+                  options={departmentOptions}
+                  loading={departmentOptionsLoading}
+                />
+              </Col>
+              <Col {...purchaseRequisitionFifthCol(4)}>
                 <ProFormDatePicker
                   name="requisition_date"
                   label={t('app.kuaizhizao.purchaseRequisition.form.date')}
@@ -3033,8 +3086,8 @@ const PurchaseRequisitionsPage: React.FC = () => {
                 />
               </Col>
             </Row>
-            <Row gutter={16} wrap={false}>
-              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col {...purchaseRequisitionFifthCol(0)}>
                 <ProFormDatePicker
                   name="required_date"
                   label={t('app.kuaizhizao.purchaseRequisition.form.requiredDate')}
@@ -3062,57 +3115,26 @@ const PurchaseRequisitionsPage: React.FC = () => {
                   })}
                 />
               </Col>
-              <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
-              <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
-              <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
-              <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
             </Row>
           </div>
-          <div className="document-form-untitled-group">
-            <Row gutter={16}>
-              {showRequisitionNameField ? (
+          {showRequisitionNameField ? (
+            <div className="document-form-untitled-group">
+              <Row gutter={SALES_FORM_ROW_GUTTER}>
                 <Col span={12}>
-                  <ProFormDatePicker
-                    name="required_date"
-                    label={t('app.kuaizhizao.purchaseRequisition.form.requiredDate')}
-                    fieldProps={buildFutureDateShortcutFieldProps({
-                      getForm: () => createFormRef.current,
-                      fieldName: 'required_date',
-                      baseFieldName: 'requisition_date',
-                      t,
-                      onApply: (date) => {
-                        createFormRef.current?.setFieldValue?.('required_date', date);
-                        applyHeaderDeliveryToItemLines(date);
-                      },
-                      fieldProps: {
-                        onChange: (value: unknown) => {
-                          applyHeaderDeliveryToItemLines(value);
-                        },
-                      },
-                    })}
+                  <ProFormText
+                    name="requisition_name"
+                    label={t('app.kuaizhizao.purchaseRequisition.form.name')}
+                    placeholder={t('app.kuaizhizao.purchaseRequisition.form.namePlaceholder')}
                   />
                 </Col>
-              ) : null}
-              <Col span={12}>
-                <PurchaseDepartmentFormField
-                  options={departmentOptions}
-                  loading={departmentOptionsLoading}
-                />
-              </Col>
-            </Row>
-          </div>
+              </Row>
+            </div>
+          ) : null}
         </div>
       </DetailDrawerSection>
 
       <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionLines')}>
-        <AntForm.Item noStyle shouldUpdate={(prev, curr) => prev?.items !== curr?.items}>
-          {({ getFieldValue }) => {
-            const formItems = (getFieldValue('items') as Array<{ material_id?: number }>) ?? [];
-            const lineMaterialIds = formItems
-              .map((row) => Number(row?.material_id))
-              .filter((id) => Number.isFinite(id) && id > 0);
-            return (
-              <PurchaseRequisitionLineStockProvider materialIds={lineMaterialIds}>
+        <DocumentDetailTableStyles />
         <UniTableDetail
           name="items"
           title={t('app.kuaizhizao.purchaseRequisition.form.itemsTitle')}
@@ -3193,7 +3215,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
                                     label=""
                                     placeholder={t('app.kuaizhizao.salesOrder.selectMaterial')}
                                     required
-                                    size="small"
+                                    size={DOCUMENT_DETAIL_CONTROL_SIZE}
                                     listFieldKey={index}
                                     listFieldName="items"
                                     fillMapping={withMaterialLineFillMapping()}
@@ -3247,74 +3269,28 @@ const PurchaseRequisitionsPage: React.FC = () => {
                       </AntForm.Item>
                     ),
                   },
-                  {
-                    title: t('app.kuaizhizao.purchaseRequisition.form.totalStock'),
-                    dataIndex: '_warehouse_stock',
-                    width: 120,
-                    render: (_: any, __: any, index: number) => (
-                      <AntForm.Item
-                        noStyle
-                        shouldUpdate={(prev: any, curr: any) =>
-                          prev?.items?.[index]?.material_id !== curr?.items?.[index]?.material_id
-                        }
-                      >
-                        {({ getFieldValue }) => {
-                          const materialId = getFieldValue(['items', index, 'material_id']);
-                          return <PurchaseRequisitionLineStockCell materialId={materialId} />;
-                        }}
-                      </AntForm.Item>
-                    ),
-                  },
-                  ...buildDocumentDetailSpecModelFormColumns(t, { width: 120, inputSize: 'small' }),
-                  {
-                    title: t('common.quantity'),
-                    dataIndex: 'quantity',
-                    width: 100,
-                    align: 'right' as const,
-                    render: (_: any, __: any, index: number) => (
-                      <AntForm.Item
-                        name={[index, 'quantity']}
-                        rules={[
-                          { required: true, message: t('common.required') },
-                          { type: 'number', min: 0.01, message: t('app.kuaizhizao.purchaseRequisition.form.quantityMin') },
-                        ]}
-                        style={{ margin: 0 }}
-                      >
-                        {({ getFieldValue }) => {
-                          const materialId = getFieldValue(['items', index, 'material_id']);
-                          if (!createFormRef.current) return null;
-                          return (
-                            <>
-                              <AntForm.Item name={[index, 'unit']} hidden preserve>
-                                <Input type="hidden" />
-                              </AntForm.Item>
-                              <DocumentLineDualQuantityFormCell
-                                form={createFormRef.current}
-                                listName="items"
-                                rowIndex={index}
-                                quantityField="quantity"
-                                unitField="unit"
-                                scenario="purchase"
-                                quantityPrecision={quantityDecimals}
-                                materialId={materialId}
-                                inlineUnitWithQuantity
-                                onAfterQuantityChange={() => {
-                                  void repriceUnlockedPurchaseDocumentLineIfNeeded(
-                                    createFormRef.current,
-                                    index,
-                                    {
-                                      asOfField: 'requisition_date',
-                                      unitPriceField: 'suggested_unit_price',
-                                    },
-                                  );
-                                }}
-                              />
-                            </>
-                          );
-                        }}
-                      </AntForm.Item>
-                    ),
-                  },
+                  ...buildDocumentDetailSpecModelFormColumns(t, { width: 120 }),
+                  ...buildDocumentLineDualQuantityPairColumns({
+                    t,
+                    getForm: () => createFormRef.current,
+                    quantityField: 'quantity',
+                    unitField: 'unit',
+                    scenario: 'purchase',
+                    quantityPrecision: quantityDecimals,
+                    width: 168,
+                    columnSpread: { align: 'right' as const },
+                    onAfterQuantityChange: (index) => {
+                      void repriceUnlockedPurchaseDocumentLineIfNeeded(
+                        createFormRef.current,
+                        index,
+                        {
+                          asOfField: 'requisition_date',
+                          unitPriceField: 'suggested_unit_price',
+                          trigger: 'quantity',
+                        },
+                      );
+                    },
+                  }),
                   {
                     title: t('app.kuaizhizao.purchaseRequisition.form.suggestedPrice'),
                     dataIndex: 'suggested_unit_price',
@@ -3337,7 +3313,13 @@ const PurchaseRequisitionsPage: React.FC = () => {
                                 raw={price}
                               />
                               <AntForm.Item name={[index, 'suggested_unit_price']} style={{ margin: 0 }}>
-                                <InputNumber placeholder="0" min={0} precision={priceDecimals} style={{ width: 80 }} size="small" />
+                                <InputNumber
+                                  placeholder="0"
+                                  min={0}
+                                  precision={priceDecimals}
+                                  style={{ width: '100%' }}
+                                  size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                                />
                               </AntForm.Item>
                             </>
                           );
@@ -3356,7 +3338,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
                           suppliers={supplierList as Supplier[]}
                           onSuppliersChange={(list) => setSupplierList(list)}
                           placeholder={t('app.kuaizhizao.purchaseRequisition.form.optional')}
-                          size="small"
+                          size={DOCUMENT_DETAIL_CONTROL_SIZE}
                           style={{ width: '100%' }}
                           onSupplierPick={(s) => {
                             if (!s) return;
@@ -3373,7 +3355,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
                   {
                     title: t('app.kuaizhizao.purchaseRequisition.form.lineDelivery'),
                     dataIndex: 'required_date',
-                    width: 118,
+                    width: DOCUMENT_DETAIL_COL_WIDTH.deliveryDate,
                     render: (_: any, __: any, index: number) => (
                       <AntForm.Item
                         name={[index, 'required_date']}
@@ -3383,11 +3365,13 @@ const PurchaseRequisitionsPage: React.FC = () => {
                         normalize={(value) => coerceFormDate(value) ?? undefined}
                       >
                         <FutureDatePicker
-                          size="small"
-                          style={{ width: '100%' }}
+                          size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                          style={DOCUMENT_DETAIL_DATE_PICKER_STYLE}
+                          format="YYYY-MM-DD"
                           placeholder={t('app.kuaizhizao.purchaseRequisition.form.lineDelivery')}
                           getForm={() => createFormRef.current}
                           baseFieldName="requisition_date"
+                          allowPastDates
                           t={t}
                           onApply={(date) =>
                             createFormRef.current?.setFieldValue?.(['items', index, 'required_date'], date)
@@ -3398,7 +3382,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
                   },
                   ...buildDocumentDetailPartnerMaterialFormColumns(t, 'supplier', {
                     width: 120,
-                    inputSize: 'small',
                   }),
                   buildDocumentLineAttachmentsFormColumn(
                     t,
@@ -3410,7 +3393,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
                     width: 120,
                     render: (_: any, __: any, index: number) => (
                       <AntForm.Item name={[index, 'notes']} style={{ margin: 0 }}>
-                        <Input placeholder={t('common.remark')} size="small" />
+                        <Input placeholder={t('common.remark')} size={DOCUMENT_DETAIL_CONTROL_SIZE} />
                       </AntForm.Item>
                     ),
                   },
@@ -3418,17 +3401,9 @@ const PurchaseRequisitionsPage: React.FC = () => {
           disabledAdd
           minRows={1}
           initialValue={{ ...INITIAL_PR_FORM_ITEM_ROW }}
-          tableProps={{
-            className: 'purchase-requisition-detail-table',
-            size: 'small',
-            style: { width: '100%', margin: 0 },
-          }}
+          tableProps={DOCUMENT_DETAIL_TABLE_PROPS}
         />
-              </PurchaseRequisitionLineStockProvider>
-            );
-          }}
-        </AntForm.Item>
-        <ProFormTextArea name="notes" label={t('common.remark')} placeholder={t('common.remark')} />
+        <ProFormTextArea name="notes" label={t('common.remark')} placeholder={t('common.remark')} fieldProps={{ rows: 3 }} />
       </DetailDrawerSection>
 
       <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionAttachments')} marginBottom={0}>
@@ -3437,7 +3412,9 @@ const PurchaseRequisitionsPage: React.FC = () => {
     </>
   );
 
-  useSubmitShortcut(() => void triggerPurchaseRequisitionPrimarySubmit(), isFormPage);
+  const canCommitSubmit = isCreatePage || ['草稿', 'draft', 'DRAFT', '已驳回', 'REJECTED', 'rejected'].includes(editingStatus ?? '');
+
+  useSubmitShortcut(() => void handlePurchaseRequisitionSaveDraft(), isFormPage);
 
   if (isFormPage) {
     return (
@@ -3461,11 +3438,14 @@ const PurchaseRequisitionsPage: React.FC = () => {
             <DocumentFormPageHeaderActions
               onCancel={leavePurchaseRequisitionFormPage}
               onSaveDraft={() => void handlePurchaseRequisitionSaveDraft()}
-              onPrimarySubmit={() => void triggerPurchaseRequisitionPrimarySubmit()}
+              onPrimarySubmit={() => void handlePurchaseRequisitionSaveDraft()}
               isCreatePage={isCreatePage}
-              showSaveDraft
-              primaryCreateLabel={t('components.layoutTemplates.documentFormPage.saveAndSubmit')}
-              primaryLoading={formSubmitting}
+              showSaveDraft={false}
+              canSubmitAfterSave={false}
+              showCommitSubmit={canCommitSubmit}
+              commitSubmitLoading={formSubmitting}
+              saveDraftLoading={formSubmitting}
+              onCommitSubmit={() => void triggerPurchaseRequisitionPrimarySubmit()}
             />
             </>
           }
@@ -3511,6 +3491,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
               </ProForm>
             </div>
         </DocumentFormPageLayout>
+        {purchaseRequisitionInitiatorModal}
         <UniMaterialBatchPicker
           open={materialPickerOpen}
           sourceType={materialPickSourceType}
@@ -3535,7 +3516,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
   return (
     <>
       {purchaseRequisitionAuditModal}
-      {purchaseRequisitionInitiatorModal}
       {purchaseRequisitionListInitiatorModal}
       <ListPageTemplate>
         <UniTable
@@ -3548,6 +3528,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
           onViewTypeChange={(v) => {
             dataViewModeRef.current = resolveDetailTableViewMode(v as 'table' | 'detailTable' | 'help');
             setViewTypeState(v as 'table' | 'detailTable' | 'help');
+            setSelectedRowKeys([]);
             setTimeout(() => actionRef.current?.reload(), 0);
           }}
           detailTableColumns={detailTableColumns}
@@ -3618,23 +3599,35 @@ const PurchaseRequisitionsPage: React.FC = () => {
                 status: h.status,
                 review_status: h.review_status,
                 lifecycle: h.lifecycle,
+                capabilities: h.capabilities,
+                audit: h.audit,
+                created_at: h.created_at,
+                updated_at: h.updated_at,
+                created_by_name: h.created_by_name,
+                updated_by_name: h.updated_by_name,
               }),
             }) as PurchaseRequisitionItemRow[];
             return { data: flatRows, success: res.success ?? true, total };
           }}
           onTableDataChange={(rows) => {
             if (dataViewModeRef.current === 'order') {
-              tableRowsRef.current = rows as PurchaseRequisition[];
+              const headers = rows as PurchaseRequisition[];
+              tableRowsRef.current = headers;
+              setHeaderRows(headers);
               setDetailFlatRows([]);
               return;
             }
-            setDetailFlatRows(rows as PurchaseRequisitionItemRow[]);
+            const flat = rows as PurchaseRequisitionItemRow[];
+            setDetailFlatRows(flat);
+            const headers = rebuildPurchaseRequisitionHeadersFromDetailRows(flat);
+            tableRowsRef.current = headers;
+            setHeaderRows(headers);
           }}
           selectedRowKeys={selectedRowKeys}
           onRowSelectionChange={setSelectedRowKeys}
           columns={columns}
           rowKey={dataViewMode === 'detail' ? '_rowKey' : 'id'}
-          enableRowSelection={viewTypeState !== 'detailTable'}
+          enableRowSelection
           showAdvancedSearch={true}
           skipFuzzyPinyinClientFilter
           pinnedTabsField={LIST_LIFECYCLE_STAGE_FIELD}
@@ -3681,7 +3674,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
             <UniPushToolbarButton
               key={`purchase-requisition-push-${selectedRequisitionForToolbar?.id ?? 'none'}`}
               menuItems={toolbarPushMenuItems}
-              disabled={selectedRowKeys.length !== 1 || !selectedRequisitionForToolbar}
+              disabled={selectedHeaderIds.length !== 1 || !selectedRequisitionForToolbar}
               disabledReason={toolbarPushDisabledReason}
               sourceDocument={
                 selectedRequisitionForToolbar?.id
@@ -3693,26 +3686,45 @@ const PurchaseRequisitionsPage: React.FC = () => {
                 'push-inquiry': 'purchase_inquiry',
               }}
             />,
-          ]}
-          showDeleteButton={true}
-          onDelete={handleBatchDelete}
-          deleteConfirmTitle={(count) => t('app.kuaizhizao.purchaseRequisition.confirmBatchDelete', { count })}
-          toolBarActionsAfterDelete={[
-            <UniAuditBatchMenuButton
-              key="purchase-requisition-batch-menu"
+            <UniBatchMenuButton
+              key="purchase-requisition-submit"
               selectedRowKeys={selectedRowKeys}
-              selectedRecords={selectedRequisitionsForBatch}
-              auditEnabled={purchaseRequestAuditEnabled}
-              permGates={purchaseRequisitionPerms}
-              handlers={purchaseRequisitionAuditBatchHandlers}
-              onSuccess={handlePurchaseRequisitionAuditBatchSuccess}
-              toolBarButtonSize="medium"
+              menuItems={purchaseRequisitionToolbarAuditMenus.submit}
+              buttonText={t('common.submit')}
+            />,
+            <UniBatchMenuButton
+              key="purchase-requisition-audit"
+              selectedRowKeys={selectedRowKeys}
+              menuItems={purchaseRequisitionToolbarAuditMenus.audit}
+              buttonText={t('components.uniAction.audit')}
             />,
           ]}
+          showDeleteButton
+          deleteButtonText={t('common.delete')}
+          onDelete={handleBatchDelete}
+          deleteConfirmTitle={(count) =>
+            t('app.kuaizhizao.purchaseRequisition.confirmBatchDelete', {
+              count: dataViewMode === 'detail' ? selectedHeaderIds.length || count : count,
+            })
+          }
+          toolBarActionsAfterDelete={[]}
+          toolBarActionsAfterBatch={
+            viewTypeState !== 'detailTable'
+              ? [
+                  <UniBatchMenuButton
+                    key="purchase-requisition-batch-actions"
+                    selectedRowKeys={selectedRowKeys}
+                    menuItems={purchaseRequisitionToolbarBatchMenuItems}
+                    buttonText={t('components.uniBatch.batchActions')}
+                    appendAuditDetail={false}
+                  />,
+                ]
+              : []
+          }
           rightToolBarActionsBeforeExport={[
             <UniCapabilityBatchButton
               key="purchase-requisition-print"
-              selectedRowKeys={selectedRowKeys}
+              selectedRowKeys={selectedHeaderIds}
               selectedRecords={selectedRequisitionsForBatch}
               capabilityKey="print"
               permAllowed={purchaseRequisitionPerms.canPrint}
@@ -3734,11 +3746,21 @@ const PurchaseRequisitionsPage: React.FC = () => {
           showExportButton
           onExport={async (type, keys, pageData) => {
             try {
-              let items = (type === 'currentPage' ? (pageData ?? []) : await fetchAllListItems((p) => listPurchaseRequisitions(p)));
-              if (type === 'currentPage' && pageData?.length) {
-                items = pageData;
+              let items: PurchaseRequisition[] = [];
+              if (type === 'currentPage') {
+                items =
+                  dataViewMode === 'detail'
+                    ? headerRows
+                    : ((pageData as PurchaseRequisition[] | undefined) ?? headerRows);
               } else if (type === 'selected' && keys?.length) {
-                items = items.filter((d: PurchaseRequisition) => d.id != null && keys.includes(d.id));
+                const idSet = new Set(
+                  keys
+                    .map((key) => resolveRequisitionIdFromSelectionKey(key))
+                    .filter((id): id is number => id != null),
+                );
+                items = headerRows.filter((d) => d.id != null && idSet.has(Number(d.id)));
+              } else {
+                items = await fetchAllListItems((p) => listPurchaseRequisitions(p));
               }
               if (items.length === 0) {
                 messageApi.warning(t('common.noDataToExport'));
@@ -3791,8 +3813,9 @@ const PurchaseRequisitionsPage: React.FC = () => {
               const next = Number.isFinite(nextId) && nextId > 0 ? nextId : undefined;
               pullSourceComputationIdRef.current = next;
               setPullSourceComputationId(next);
-              pullFromComputationQuery.handleSelectedRowKeysChange([], []);
-              pullFromComputationQuery.handleSearchApply(pullFromComputationQuery.appliedKeyword);
+              pullFromComputationQuery.handleSearchApply(
+                pullFromComputationQuery.appliedKeyword,
+              );
             }}
           />
         )}
@@ -4220,7 +4243,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
 const ConvertForm: React.FC<{
   items: PurchaseRequisitionItem[];
   unconvertedIds: number[];
-  maxPushByItemId: Record<number, number>;
+  maxPushByItemId?: Record<number, number>;
   suppliers: Array<{ id: number; code?: string; name: string }>;
   formRef: React.MutableRefObject<{
     selectedIds: number[];
@@ -4238,22 +4261,26 @@ const ConvertForm: React.FC<{
   const [selected, setSelected] = useState<number[]>(unconvertedIds);
   const isPushableItem = (item: PurchaseRequisitionItem) =>
     item.id != null && unconvertedIds.includes(item.id);
+
   const [batchSupplierId, setBatchSupplierId] = useState<number>(() => {
-    const first = items.find(isPushableItem);
+    const first = items.find((i) => isPushableItem(i));
     return first?.supplier_id || fallbackSupplierId;
   });
   const [rowSuppliers, setRowSuppliers] = useState<Record<number, number>>(() => {
     const m: Record<number, number> = {};
     items.forEach((i) => {
-      if (i.id == null || !unconvertedIds.includes(i.id)) return;
-      m[i.id] = i.supplier_id || fallbackSupplierId;
+      if (!isPushableItem(i)) return;
+      m[i.id!] = i.supplier_id || fallbackSupplierId;
     });
     return m;
   });
   const [quantities, setQuantities] = useState<Record<number, number>>(() => {
     const q: Record<number, number> = {};
     items.filter(isPushableItem).forEach((i) => {
-      if (i.id != null) q[i.id] = maxPushByItemId[i.id];
+      if (i.id == null) return;
+      const cap = maxPushByItemId?.[i.id];
+      q[i.id] =
+        cap != null && Number.isFinite(cap) && cap > 0 ? cap : Number(i.quantity ?? 0);
     });
     return q;
   });

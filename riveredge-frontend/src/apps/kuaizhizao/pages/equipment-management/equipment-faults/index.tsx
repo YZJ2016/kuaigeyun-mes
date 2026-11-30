@@ -10,32 +10,43 @@ import { rowActionKind } from '../../../../../components/uni-action';
  */
 
 import React, { useRef, useState, useMemo, useCallback, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   ActionType,
   ProColumns,
   ProDescriptionsItemProps,
+  ProForm,
   ProFormSelect,
   ProFormDatePicker,
   ProFormTextArea,
   ProFormText,
 } from '@ant-design/pro-components';
-import { App, Button, Modal, Row, Col, Descriptions, Typography, Empty, Spin, theme as AntdTheme } from 'antd';
+import { App, Button, Col, Descriptions, Empty, Modal, Row, Space, Spin, theme as AntdTheme, Typography } from 'antd';
+import { ArrowLeftOutlined, EditOutlined, EyeOutlined } from '@ant-design/icons';
 import { MarkerTag, StatusTag } from '../../../../../constants/statusBadges';
-import { EditOutlined, DeleteOutlined, EyeOutlined } from '@ant-design/icons';
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
 import LineAttachmentsUpload from '../../../components/LineAttachmentsUpload';
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { UniTable } from '../../../../../components/uni-table';
 import {
-  ListPageTemplate,
-  FormModalTemplate,
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DetailDrawerTemplate,
-  MODAL_CONFIG,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
   DRAWER_CONFIG,
+  FormModalTemplate,
+  ListPageTemplate,
+  MODAL_CONFIG,
   useDetailDrawerDescriptionItems,
 } from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import {
+  EQUIPMENT_FAULT_LIST_PATH,
+  equipmentFaultCreatePath,
+  equipmentFaultEditPath,
+} from './equipmentFaultPaths';
 import { UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
 import { useEquipmentDetailDrawer } from '../shared/equipmentMasterDataDetail';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
@@ -59,7 +70,6 @@ import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { ROUTES } from '../../../constants/routes';
-import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { UniUserSelect } from '../../../../../components/uni-user-select';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
@@ -122,7 +132,17 @@ interface EquipmentFault {
 
 const EquipmentFaultsPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
+  const editRouteMatch = location.pathname.match(/\/equipment-faults\/([^/]+)\/edit$/);
+  const editRouteUuid = editRouteMatch ? decodeURIComponent(editRouteMatch[1]) : null;
+  const isEditPage = Boolean(editRouteUuid?.trim());
+  const isCreatePage = location.pathname.endsWith('/equipment-faults/new');
+  const isFormPage = isCreatePage || isEditPage;
+  const leaveEquipmentFaultFormPage = useLeaveFormTab(EQUIPMENT_FAULT_LIST_PATH);
+  const formPageInitRef = useRef<string | null>(null);
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
   const { t } = useTranslation();
   const currentUser = useCurrentUser();
   const { message: messageApi } = App.useApp();
@@ -135,15 +155,11 @@ const EquipmentFaultsPage: React.FC = () => {
   const urlUuidRef = useRef<string | undefined>(undefined);
   const deepLinkOpenedRef = useRef(false);
 
-  // Modal 相关状态（创建/编辑故障记录）
-  const [modalVisible, setModalVisible] = useState(false);
-  const [isEdit, setIsEdit] = useState(false);
   const [currentFault, setCurrentFault] = useState<EquipmentFault | null>(null);
-  const [formInitialValues, setFormInitialValues] = useState<Record<string, unknown> | undefined>(
-    undefined,
-  );
-  const [submitting, setSubmitting] = useState(false);
   const formRef = useRef<any>(null);
+  useSubmitShortcut(() => {
+    void formRef.current?.submit?.();
+  }, isFormPage);
 
   const { open: detailVisible, loading: detailLoading, detail: faultDetail, setDetail: setFaultDetail, openDetail, closeDetail } =
     useEquipmentDetailDrawer<EquipmentFault>();
@@ -153,7 +169,6 @@ const EquipmentFaultsPage: React.FC = () => {
   type FaultLinkedRepairSummary = {
     status?: string;
     repair_no?: string;
-    repairer_name?: string;
     created_at?: string;
     arrival_at?: string;
     started_at?: string;
@@ -275,48 +290,84 @@ const EquipmentFaultsPage: React.FC = () => {
     }
   };
 
-  /**
-   * 处理新建故障记录
-   */
-  const handleCreate = () => {
-    setIsEdit(false);
-    setCurrentFault(null);
-    setFormInitialValues({ fault_date: dayjs() });
-    setModalVisible(true);
-  };
-  useNewShortcut(handleCreate);
+  const handleCreate = useCallback(() => {
+    navigate(equipmentFaultCreatePath());
+  }, [navigate]);
+
+  useNewShortcut(
+    isFormPage
+      ? undefined
+      : () => {
+          if (perms.canCreate) handleCreate();
+        },
+  );
   const createButtonLabel = useMemo(
     () => withSingleNewShortcutHint(t(`${P}.create`)),
     [t],
   );
 
-  /**
-   * 处理编辑故障记录
-   */
-  const handleEdit = async (record: EquipmentFault) => {
-    try {
+  const handleEdit = useCallback(
+    (record: EquipmentFault) => {
       if (!record.uuid) {
         messageApi.error(t(`${P}.uuidNotFound`));
         return;
       }
-      const detail = await equipmentFaultApi.get(record.uuid);
-      setIsEdit(true);
-      setCurrentFault(detail);
-      setFormInitialValues({
-        equipment_uuid: detail.equipment_uuid,
-        fault_date: detail.fault_date ? dayjs(detail.fault_date) : dayjs(),
-        fault_type: detail.fault_type,
-        fault_level: detail.fault_level,
-        fault_description: detail.fault_description,
-        status: detail.status,
-        repair_required: detail.repair_required,
-        attachments: mapAttachmentsToUploadList(detail.attachments),
-      });
-      setModalVisible(true);
-    } catch (error) {
-      messageApi.error(t(`${P}.detailFailed`));
+      navigate(equipmentFaultEditPath(record.uuid));
+    },
+    [messageApi, navigate, t],
+  );
+
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      return;
     }
-  };
+    if (isCreatePage) {
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setCurrentFault(null);
+      formRef.current?.resetFields();
+      formRef.current?.setFieldsValue({ fault_date: dayjs() });
+      return;
+    }
+    if (!isEditPage || !editRouteUuid) return;
+    const initKey = `edit-${editRouteUuid}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void (async () => {
+      try {
+        const detail = await equipmentFaultApi.get(editRouteUuid);
+        setCurrentFault(detail);
+        formRef.current?.resetFields();
+        formRef.current?.setFieldsValue({
+          equipment_uuid: detail.equipment_uuid,
+          fault_date: detail.fault_date ? dayjs(detail.fault_date) : dayjs(),
+          fault_type: detail.fault_type,
+          fault_level: detail.fault_level,
+          fault_description: detail.fault_description,
+          status: detail.status,
+          repair_required: detail.repair_required,
+          attachments: mapAttachmentsToUploadList(detail.attachments),
+        });
+      } catch {
+        messageApi.error(t(`${P}.detailFailed`));
+        leaveEquipmentFaultFormPage();
+      } finally {
+        setFormPageLoading(false);
+      }
+    })();
+  }, [
+    editRouteUuid,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    leaveEquipmentFaultFormPage,
+    location.key,
+    messageApi,
+    t,
+  ]);
 
   /**
    * 处理查看详情
@@ -397,7 +448,7 @@ const EquipmentFaultsPage: React.FC = () => {
    * 处理提交表单（创建/更新）
    */
   const handleSubmit = async (values: any): Promise<void> => {
-    setSubmitting(true);
+    setFormSubmitting(true);
     try {
       const submitData = {
         ...values,
@@ -405,17 +456,14 @@ const EquipmentFaultsPage: React.FC = () => {
         attachments: normalizeDocumentAttachments(values.attachments),
       };
 
-      const editedUuid = isEdit ? currentFault?.uuid : undefined;
-      if (isEdit && editedUuid) {
+      const editedUuid = isEditPage ? editRouteUuid ?? undefined : undefined;
+      if (isEditPage && editedUuid) {
         await equipmentFaultApi.update(editedUuid, submitData);
         messageApi.success(t(`${P}.updateSuccess`));
       } else {
         await equipmentFaultApi.create(submitData);
         messageApi.success(t(`${P}.createSuccess`));
       }
-      setModalVisible(false);
-      setCurrentFault(null);
-      setFormInitialValues(undefined);
       actionRef.current?.reload();
       if (editedUuid && faultDetail?.uuid === editedUuid) {
         try {
@@ -426,11 +474,12 @@ const EquipmentFaultsPage: React.FC = () => {
           /* ignore */
         }
       }
+      leaveEquipmentFaultFormPage();
     } catch (error: any) {
       messageApi.error(error.message || t('common.operationFailed'));
       throw error;
     } finally {
-      setSubmitting(false);
+      setFormSubmitting(false);
     }
   };
 
@@ -684,32 +733,11 @@ const EquipmentFaultsPage: React.FC = () => {
           icon={<EditOutlined />}
           onClick={(e) => {
             e.stopPropagation();
-            void handleEdit(record);
+            handleEdit(record);
           }}
         >
           {t('common.edit')}
         </Button>,
-      );
-    }
-    if (perms.canDelete) {
-      nodes.push(
-        <ActionConfirmPopconfirm
-          key="del"
-          title={t(`${P}.deleteTitle`)}
-          description={t(`${P}.deleteContent`, { code: record.fault_no })}
-          onConfirm={() => record.uuid && void handleDelete([record.uuid])}
-        >
-          <Button
-            {...rowActionKind('delete')}
-            type="link"
-            size="small"
-            danger
-            icon={<DeleteOutlined />}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {t('common.delete')}
-          </Button>
-        </ActionConfirmPopconfirm>,
       );
     }
     if (canStartRepair(record)) {
@@ -893,6 +921,170 @@ const EquipmentFaultsPage: React.FC = () => {
     'equipment_fault',
   );
 
+  const equipmentFaultFormPageTitle = isCreatePage ? t(`${P}.createModal`) : t(`${P}.editModal`);
+
+  const equipmentFaultFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveEquipmentFaultFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {equipmentFaultFormPageTitle}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveEquipmentFaultFormPage}
+        onSaveDraft={() => void formRef.current?.submit?.()}
+        onPrimarySubmit={() => void formRef.current?.submit?.()}
+        isCreatePage={isCreatePage}
+        showSaveDraft={false}
+        showCommitSubmit={false}
+        primaryLoading={formSubmitting}
+      />
+    </>
+  );
+
+  const renderEquipmentFaultFormFields = () => (
+    <>
+      <Row gutter={16}>
+        <Col span={12}>
+          <ProFormSelect
+            name="equipment_uuid"
+            label={t(`${P}.form.equipment`)}
+            placeholder={t(`${P}.form.selectEquipment`)}
+            request={async () => {
+              try {
+                const response = await equipmentApi.list({ limit: 1000 });
+                return (response.items || []).map((eq: { code: string; name: string; uuid: string }) => ({
+                  label: `${eq.code} - ${eq.name}`,
+                  value: eq.uuid,
+                }));
+              } catch {
+                return [];
+              }
+            }}
+            rules={[{ required: true, message: t(`${P}.form.selectEquipment`) }]}
+          />
+        </Col>
+        <Col span={12}>
+          <ProFormDatePicker
+            name="fault_date"
+            label={t(`${P}.col.faultDate`)}
+            placeholder={t(`${P}.form.selectFaultDate`)}
+            rules={[{ required: true, message: t(`${P}.form.selectFaultDate`) }]}
+            formItemProps={formDateFormItemProps}
+            fieldProps={{ style: { width: '100%' } }}
+          />
+        </Col>
+      </Row>
+      <Row gutter={16}>
+        <Col span={12}>
+          <ProFormSelect
+            name="fault_type"
+            label={t(`${P}.col.faultType`)}
+            placeholder={t(`${P}.form.selectFaultType`)}
+            options={[
+              { label: t(`${P}.faultType.mechanical`), value: '机械故障' },
+              { label: t(`${P}.faultType.electrical`), value: '电气故障' },
+              { label: t(`${P}.faultType.software`), value: '软件故障' },
+              { label: t(`${P}.faultType.other`), value: '其他' },
+            ]}
+            rules={[{ required: true, message: t(`${P}.form.selectFaultType`) }]}
+          />
+        </Col>
+        <Col span={12}>
+          <ProFormSelect
+            name="fault_level"
+            label={t(`${P}.col.faultLevel`)}
+            placeholder={t(`${P}.form.selectFaultLevel`)}
+            options={[
+              { label: t(`${P}.level.minor`), value: '轻微' },
+              { label: t(`${P}.level.normal`), value: '一般' },
+              { label: t(`${P}.level.severe`), value: '严重' },
+            ]}
+            rules={[{ required: true, message: t(`${P}.form.selectFaultLevel`) }]}
+          />
+        </Col>
+      </Row>
+      <Row gutter={16}>
+        <Col span={24}>
+          <ProFormTextArea
+            name="fault_description"
+            label={t(`${P}.form.faultDescription`)}
+            placeholder={t(`${P}.form.faultDescriptionPlaceholder`)}
+            rules={[{ required: true, message: t(`${P}.form.faultDescriptionPlaceholder`) }]}
+            fieldProps={{ rows: 4 }}
+          />
+        </Col>
+      </Row>
+      <Row gutter={16}>
+        <Col span={12}>
+          <ProFormSelect
+            name="status"
+            label={t('common.status')}
+            placeholder={t(`${P}.form.selectStatus`)}
+            options={[
+              { label: t(`${P}.status.pending`), value: '待处理' },
+              { label: t(`${P}.status.processing`), value: '处理中' },
+              { label: t(`${P}.status.repaired`), value: '已修复' },
+              { label: t(`${P}.status.closed`), value: '已关闭' },
+            ]}
+            rules={[{ required: true, message: t(`${P}.form.selectStatus`) }]}
+          />
+        </Col>
+        <Col span={12}>
+          <ProFormSelect
+            name="repair_required"
+            label={t(`${P}.col.repairRequired`)}
+            placeholder={t(`${P}.form.selectRepairRequired`)}
+            options={[
+              { label: t('common.yes'), value: true },
+              { label: t('common.no'), value: false },
+            ]}
+            rules={[{ required: true, message: t(`${P}.form.selectRepairRequired`) }]}
+          />
+        </Col>
+      </Row>
+      <Row gutter={16}>
+        <Col span={24}>
+          <DocumentAttachmentsField category="equipment_fault_attachments" />
+        </Col>
+      </Row>
+    </>
+  );
+
+  if (isFormPage) {
+    return (
+      <DocumentFormPageLayout header={equipmentFaultFormPageHeader}>
+        <Spin spinning={formPageLoading || formSubmitting}>
+          <div className="form-modal-content-inner">
+            <ProForm
+              formRef={formRef}
+              grid={false}
+              layout="vertical"
+              submitter={false}
+              onFinish={handleSubmit}
+              onFinishFailed={({ errorFields }) => {
+                const first = errorFields?.[0];
+                const errText = first?.errors?.filter(Boolean)[0];
+                messageApi.error(
+                  errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                );
+              }}
+              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+            >
+              {renderEquipmentFaultFormFields()}
+            </ProForm>
+          </div>
+        </Spin>
+      </DocumentFormPageLayout>
+    );
+  }
+
   return (
     <>
       <ListPageTemplate>
@@ -948,129 +1140,6 @@ const EquipmentFaultsPage: React.FC = () => {
           onCreate={handleCreate}
         />
       </ListPageTemplate>
-
-      {/* 创建/编辑故障记录 Modal */}
-      <FormModalTemplate
-        title={isEdit ? t(`${P}.editModal`) : t(`${P}.createModal`)}
-        open={modalVisible}
-        onClose={() => {
-          setModalVisible(false);
-          setCurrentFault(null);
-          setFormInitialValues(undefined);
-        }}
-        onFinish={handleSubmit}
-        isEdit={isEdit}
-        loading={submitting}
-        width={MODAL_CONFIG.LARGE_WIDTH}
-        formRef={formRef}
-        initialValues={formInitialValues}
-        grid={false}
-      >
-        <Row gutter={16}>
-          <Col span={12}>
-            <ProFormSelect
-              name="equipment_uuid"
-              label={t(`${P}.form.equipment`)}
-              placeholder={t(`${P}.form.selectEquipment`)}
-              request={async () => {
-                try {
-                  const response = await equipmentApi.list({ limit: 1000 });
-                  return (response.items || []).map((eq: any) => ({
-                    label: `${eq.code} - ${eq.name}`,
-                    value: eq.uuid,
-                  }));
-                } catch (error) {
-                  return [];
-                }
-              }}
-              rules={[{ required: true, message: t(`${P}.form.selectEquipment`) }]}
-            />
-          </Col>
-          <Col span={12}>
-            <ProFormDatePicker
-              name="fault_date"
-              label={t(`${P}.col.faultDate`)}
-              placeholder={t(`${P}.form.selectFaultDate`)}
-              rules={[{ required: true, message: t(`${P}.form.selectFaultDate`) }]}
-              formItemProps={formDateFormItemProps}
-              fieldProps={{ style: { width: '100%' } }}
-            />
-          </Col>
-        </Row>
-        <Row gutter={16}>
-          <Col span={12}>
-            <ProFormSelect
-              name="fault_type"
-              label={t(`${P}.col.faultType`)}
-              placeholder={t(`${P}.form.selectFaultType`)}
-              options={[
-                { label: t(`${P}.faultType.mechanical`), value: '机械故障' },
-                { label: t(`${P}.faultType.electrical`), value: '电气故障' },
-                { label: t(`${P}.faultType.software`), value: '软件故障' },
-                { label: t(`${P}.faultType.other`), value: '其他' },
-              ]}
-              rules={[{ required: true, message: t(`${P}.form.selectFaultType`) }]}
-            />
-          </Col>
-          <Col span={12}>
-            <ProFormSelect
-              name="fault_level"
-              label={t(`${P}.col.faultLevel`)}
-              placeholder={t(`${P}.form.selectFaultLevel`)}
-              options={[
-                { label: t(`${P}.level.minor`), value: '轻微' },
-                { label: t(`${P}.level.normal`), value: '一般' },
-                { label: t(`${P}.level.severe`), value: '严重' },
-              ]}
-              rules={[{ required: true, message: t(`${P}.form.selectFaultLevel`) }]}
-            />
-          </Col>
-        </Row>
-        <Row gutter={16}>
-          <Col span={24}>
-            <ProFormTextArea
-              name="fault_description"
-              label={t(`${P}.form.faultDescription`)}
-              placeholder={t(`${P}.form.faultDescriptionPlaceholder`)}
-              rules={[{ required: true, message: t(`${P}.form.faultDescriptionPlaceholder`) }]}
-              fieldProps={{ rows: 4 }}
-            />
-          </Col>
-        </Row>
-        <Row gutter={16}>
-          <Col span={12}>
-            <ProFormSelect
-              name="status"
-              label={t('common.status')}
-              placeholder={t(`${P}.form.selectStatus`)}
-              options={[
-                { label: t(`${P}.status.pending`), value: '待处理' },
-                { label: t(`${P}.status.processing`), value: '处理中' },
-                { label: t(`${P}.status.repaired`), value: '已修复' },
-                { label: t(`${P}.status.closed`), value: '已关闭' },
-              ]}
-              rules={[{ required: true, message: t(`${P}.form.selectStatus`) }]}
-            />
-          </Col>
-          <Col span={12}>
-            <ProFormSelect
-              name="repair_required"
-              label={t(`${P}.col.repairRequired`)}
-              placeholder={t(`${P}.form.selectRepairRequired`)}
-              options={[
-                { label: t('common.yes'), value: true },
-                { label: t('common.no'), value: false },
-              ]}
-              rules={[{ required: true, message: t(`${P}.form.selectRepairRequired`) }]}
-            />
-          </Col>
-        </Row>
-        <Row gutter={16}>
-          <Col span={24}>
-            <DocumentAttachmentsField category="equipment_fault_attachments" />
-          </Col>
-        </Row>
-      </FormModalTemplate>
 
       {/* 创建维修记录 Modal */}
       <FormModalTemplate
@@ -1276,6 +1345,65 @@ const EquipmentFaultsPage: React.FC = () => {
           ) : undefined
         }
         basicTitle={t(`${P}.section.basicInfo`)}
+        afterBasicVisible={Boolean(faultDetail?.uuid)}
+        afterBasicTitle={t(`${P}.section.repairTimes`)}
+        afterBasic={
+          faultDetail?.uuid ? (
+            linkedRepairLoading ? (
+              <Spin size="small" />
+            ) : linkedRepair ? (
+              <Descriptions
+                column={3}
+                size="small"
+                items={[
+                  {
+                    key: 'repair_no',
+                    label: t(`${P_REPAIR}.col.repairNo`),
+                    children: linkedRepair.repair_no ?? '-',
+                  },
+                  {
+                    key: 'repairer_name',
+                    label: t(`${P_REPAIR}.col.repairerName`),
+                    children:
+                      linkedRepair.repairer_name != null && linkedRepair.repairer_name !== ''
+                        ? String(linkedRepair.repairer_name)
+                        : '-',
+                  },
+                  {
+                    key: 'task_created_at',
+                    label: t(`${P_REPAIR}.col.taskCreatedAt`),
+                    children: linkedRepair.created_at
+                      ? formatDateTimeBySiteSetting(linkedRepair.created_at)
+                      : '-',
+                  },
+                  {
+                    key: 'arrival_at',
+                    label: t(`${P_REPAIR}.col.arrivalAt`),
+                    children: linkedRepair.arrival_at
+                      ? formatDateTimeBySiteSetting(linkedRepair.arrival_at)
+                      : '-',
+                  },
+                  {
+                    key: 'started_at',
+                    label: t(`${P_REPAIR}.col.startedAt`),
+                    children: linkedRepair.started_at
+                      ? formatDateTimeBySiteSetting(linkedRepair.started_at)
+                      : '-',
+                  },
+                  {
+                    key: 'completed_at',
+                    label: t(`${P_REPAIR}.col.completedAt`),
+                    children: linkedRepair.completed_at
+                      ? formatDateTimeBySiteSetting(linkedRepair.completed_at)
+                      : '-',
+                  },
+                ]}
+              />
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(`${P}.repairTimesEmpty`)} />
+            )
+          ) : undefined
+        }
         collaborationTitle={t(`${P}.section.lifecycle`)}
         collaborationLifecycle={
           faultDetail ? (
@@ -1314,77 +1442,16 @@ const EquipmentFaultsPage: React.FC = () => {
               }
             : null
         }
-        supplementaryVisible={Boolean(faultDetail?.uuid)}
         supplementary={
-          faultDetail?.uuid ? (
-            <>
-              {linkedRepairLoading ? (
-                <Spin size="small" />
-              ) : linkedRepair ? (
-                <Descriptions
-                  column={3}
-                  size="small"
-                  items={[
-                    {
-                      key: 'repair_no',
-                      label: t(`${P_REPAIR}.col.repairNo`),
-                      children: linkedRepair.repair_no ?? '-',
-                    },
-                    {
-                      key: 'repairer_name',
-                      label: t(`${P_REPAIR}.col.repairerName`),
-                      children:
-                        linkedRepair.repairer_name != null && linkedRepair.repairer_name !== ''
-                          ? String(linkedRepair.repairer_name)
-                          : '-',
-                    },
-                    {
-                      key: 'task_created_at',
-                      label: t(`${P_REPAIR}.col.taskCreatedAt`),
-                      children: linkedRepair.created_at
-                        ? formatDateTimeBySiteSetting(linkedRepair.created_at)
-                        : '-',
-                    },
-                    {
-                      key: 'arrival_at',
-                      label: t(`${P_REPAIR}.col.arrivalAt`),
-                      children: linkedRepair.arrival_at
-                        ? formatDateTimeBySiteSetting(linkedRepair.arrival_at)
-                        : '-',
-                    },
-                    {
-                      key: 'started_at',
-                      label: t(`${P_REPAIR}.col.startedAt`),
-                      children: linkedRepair.started_at
-                        ? formatDateTimeBySiteSetting(linkedRepair.started_at)
-                        : '-',
-                    },
-                    {
-                      key: 'completed_at',
-                      label: t(`${P_REPAIR}.col.completedAt`),
-                      children: linkedRepair.completed_at
-                        ? formatDateTimeBySiteSetting(linkedRepair.completed_at)
-                        : '-',
-                    },
-                  ]}
-                />
-              ) : (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={t(`${P}.repairTimesEmpty`)}
-                />
-              )}
-              {faultDetail?.attachments?.length ? (
-                <LineAttachmentsUpload
-                  category="equipment_fault_attachments"
-                  value={faultDetail.attachments}
-                  readOnly
-                />
-              ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(`${P}.empty.noDetailLines`)} />
-              )}
-            </>
-          ) : undefined
+          faultDetail?.attachments?.length ? (
+            <LineAttachmentsUpload
+              category="equipment_fault_attachments"
+              value={faultDetail.attachments}
+              readOnly
+            />
+          ) : (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(`${P}.empty.noDetailLines`)} />
+          )
         }
         supplementaryTitle={t(`${P}.section.detailInfo`)}
         timeline={

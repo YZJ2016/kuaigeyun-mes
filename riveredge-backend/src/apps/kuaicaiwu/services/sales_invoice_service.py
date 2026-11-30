@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -877,6 +878,11 @@ class SalesInvoiceService(AppBaseService[Invoice]):
         _delivery_id, detail_lines = await build_invoice_detail_lines_from_receivable(
             tenant_id, int(receivable_id)
         )
+        detail_cap = sum(
+            Decimal(str(d.get("max_push_amount") or 0)) for d in detail_lines
+        )
+        if detail_cap > Decimal("0"):
+            pushable = float(detail_cap)
         preview = {
             "target_type": "sales_invoice",
             "source_type": "receivable",
@@ -889,6 +895,7 @@ class SalesInvoiceService(AppBaseService[Invoice]):
             ),
             "items": preview_items,
             "detail_lines": detail_lines,
+            "max_push_total": pushable,
             "has_blocking_issues": not allowed,
             "blocking_reason": reason,
             "tip": (
@@ -985,6 +992,28 @@ class SalesInvoiceService(AppBaseService[Invoice]):
                 }
             )
         return {"data": rows, "total": total, "success": True}
+
+    async def list_sales_delivery_detail_invoice_pull_lines(
+        self,
+        tenant_id: int,
+        skip: int = 0,
+        limit: int = 20,
+        keyword: Optional[str] = None,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        from apps.kuaicaiwu.services.sales_delivery_finance_pull_lines import (
+            list_sales_delivery_invoice_pull_line_candidates,
+        )
+
+        return await list_sales_delivery_invoice_pull_line_candidates(
+            tenant_id,
+            skip=skip,
+            limit=limit,
+            keyword=keyword,
+            date_from=date_from,
+            date_to=date_to,
+        )
 
     async def list_sales_delivery_pull_candidates(
         self,
@@ -1175,11 +1204,11 @@ class SalesInvoiceService(AppBaseService[Invoice]):
         """客户往来对账单 → 销售发票头表取单候选。"""
         from apps.kuaicaiwu.models.partner_statement import PartnerStatement
         from apps.kuaicaiwu.services.partner_statement_invoice_pull import (
-            compute_statement_invoice_pull_metrics,
+            batch_statement_pull_list_metrics,
             resolve_statement_amount_basis,
+            resolve_statement_invoice_period_amount,
             resolve_statement_invoice_source_ids,
             snapshot_ids_for_api,
-            sum_statement_invoice_period_amount,
         )
 
         query = PartnerStatement.filter(
@@ -1199,6 +1228,13 @@ class SalesInvoiceService(AppBaseService[Invoice]):
         if not statements:
             return {"data": [], "total": total, "success": True}
 
+        pull_metrics = await batch_statement_pull_list_metrics(
+            tenant_id,
+            side="sales",
+            statements=statements,
+            include_purchase_line_stats=False,
+        )
+
         rows: List[Dict[str, Any]] = []
         for stmt in statements:
             sid = int(stmt.id)
@@ -1207,16 +1243,18 @@ class SalesInvoiceService(AppBaseService[Invoice]):
                 ledger_posting_mode=stmt.ledger_posting_mode,
                 transaction_details=stmt.transaction_details,
             )
-            period_amt = sum_statement_invoice_period_amount(
-                stmt.transaction_details, snapshot.doc_type
-            )
-            invoiced, remaining, allowed, reason = await compute_statement_invoice_pull_metrics(
-                tenant_id,
+            period_amt = resolve_statement_invoice_period_amount(
                 side="sales",
-                source_ids=snapshot.source_ids,
-                source_type=snapshot.source_type,
-                statement_period_amount=period_amt,
+                snapshot=snapshot,
+                transaction_details=stmt.transaction_details,
             )
+            metrics = pull_metrics.get(sid)
+            if metrics is None:
+                continue
+            invoiced = metrics.invoiced
+            remaining = metrics.invoiceable
+            allowed = metrics.allowed
+            reason = metrics.reason
             code = str(stmt.statement_code or sid)
             name = str(stmt.partner_name or "").strip()
             label = f"{code} - {name}" if name else code
@@ -1301,7 +1339,14 @@ class SalesInvoiceService(AppBaseService[Invoice]):
                 max_push = sum(
                     float(
                         f.get("max_push_total")
-                        or sum(float(row.get("max_push_quantity") or 0) for row in (f.get("items") or []))
+                        or sum(
+                            float(row.get("max_push_amount") or 0)
+                            for row in (f.get("detail_lines") or [])
+                        )
+                        or sum(
+                            float(row.get("max_push_quantity") or 0)
+                            for row in (f.get("items") or [])
+                        )
                     )
                     for f in fragments
                 )
@@ -1322,6 +1367,32 @@ class SalesInvoiceService(AppBaseService[Invoice]):
                 }
             else:
                 preview = await self.preview_pull_from_receivable(tenant_id, ids[0])
+            if partner_statement_ids:
+                from apps.kuaicaiwu.services.partner_statement_invoice_pull import (
+                    apply_invoice_budget_to_pull_preview,
+                    resolve_budget_for_statements,
+                )
+                from apps.kuaicaiwu.services.partner_statement_line_invoice_map import (
+                    maybe_attach_partner_statement_line_ids,
+                )
+
+                budget = await resolve_budget_for_statements(
+                    tenant_id,
+                    partner_statement_ids,
+                    side="sales",
+                    restrict_source_ids=ids,
+                )
+                apply_invoice_budget_to_pull_preview(preview, budget)
+                cap_f = float(budget.invoiceable)
+                if cap_f > 0 and not preview.get("has_blocking_issues"):
+                    preview["summary"] = (
+                        f"将从对账单关联应收单创建销售发票（可开票 ¥{cap_f:,.2f}）"
+                    )
+                elif cap_f <= 0:
+                    preview["has_blocking_issues"] = True
+                await maybe_attach_partner_statement_line_ids(
+                    tenant_id, partner_statement_ids, preview
+                )
         else:
             raise BusinessLogicError(f"不支持的加载源单类型: {st}")
         return preview

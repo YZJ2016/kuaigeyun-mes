@@ -188,7 +188,17 @@ async def create_purchase_invoice(
             )
             invoice_id = int(invoice.id)
             occupancy_amt = purchase_invoice_occupancy_amount(invoice)
-            if pull_preview and data.source_type and pull_source_ids:
+            if settlement_mode == SETTLEMENT_MODE_DETAIL:
+                from apps.kuaicaiwu.services.purchase_invoice_detail_occupancy import (
+                    rebuild_detail_purchase_invoice_occupancy,
+                )
+
+                await rebuild_detail_purchase_invoice_occupancy(
+                    tenant_id,
+                    invoice_id,
+                    created_by=current_user.id,
+                )
+            elif pull_preview and data.source_type and pull_source_ids:
                 code_by_source: dict[int, str] = {}
                 for item in pull_preview.get("items") or []:
                     iid = int(item.get("item_id") or 0)
@@ -267,6 +277,7 @@ async def create_purchase_invoice(
                         occupancy_amt,
                         pull_receipt_lines=data.pull_receipt_lines,
                         created_by=current_user.id,
+                        skip_receipt_occupancy=(settlement_mode == SETTLEMENT_MODE_DETAIL),
                     )
             if settlement_mode == SETTLEMENT_MODE_DETAIL:
                 from apps.kuaicaiwu.services.purchase_invoice_detail_occupancy import (
@@ -287,6 +298,7 @@ async def create_purchase_invoice(
                     pull_receipt_lines=data.pull_receipt_lines,
                     invoice_number=data.invoice_number,
                     created_by=current_user.id,
+                    skip_receipt_occupancy=(settlement_mode == SETTLEMENT_MODE_DETAIL),
                 )
                 if want_payment and concurrent:
                     await create_concurrent_payment_for_payable(
@@ -456,6 +468,33 @@ async def list_purchase_invoice_purchase_receipt_pull_candidates(
         skip=skip,
         limit=limit,
         keyword=keyword,
+    )
+
+
+@router.get(
+    "/pull-candidates/purchase-receipt-lines",
+    summary="List purchase receipt detail lines for detail purchase invoice pull",
+)
+async def list_purchase_invoice_purchase_receipt_detail_pull_lines(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    keyword: Optional[str] = Query(None),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
+    pullable_only: bool = Query(False, description="仅可加载行（对应取单「可加载」分段）"),
+    include_total: bool = Query(True, description="是否全量扫描以统计 total；取单弹窗建议 false"),
+    _auth: object = Depends(require_permission_codes("kuaicaiwu:purchase-invoice:read")),
+    tenant_id: int = Depends(get_current_tenant),
+) -> Dict[str, Any]:
+    return await purchase_invoice_pull_service.list_purchase_receipt_detail_invoice_pull_lines(
+        tenant_id=tenant_id,
+        skip=skip,
+        limit=limit,
+        keyword=keyword,
+        date_from=date_from,
+        date_to=date_to,
+        pullable_only=pullable_only,
+        include_total=include_total,
     )
 
 

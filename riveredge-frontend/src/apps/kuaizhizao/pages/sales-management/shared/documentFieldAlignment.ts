@@ -201,7 +201,10 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   purchase_return_warehouse: 12,
   shipment_sales_order_code: 12.5,
   receipt_purchase_order_code: 12.5,
+  production_inbound_work_order_code: 12.5,
   sales_return_related_docs: 12.5,
+  /** 生产入库通知：产品名跟在通知单号后 */
+  production_inbound_product_name: 11.2,
   purchase_return_related_docs: 12.5,
 
   // —— 15 伙伴主称谓 / 项目上下文 ——
@@ -812,11 +815,12 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   master_ref_warehouse: 15.4,
   master_ref_storage_area: 15.5,
   master_work_group_members: 34.6,
-  master_warehouse_type: 20.31,
+  /** 仓库管理列表：名称后依次为类型、库区数、库位数，再车间/工作中心 */
+  master_warehouse_type: 10.41,
+  master_warehouse_storage_area_count: 10.42,
+  master_warehouse_storage_location_count: 10.43,
   master_warehouse_workshop_name: 15.21,
   master_warehouse_work_center_name: 15.22,
-  master_warehouse_storage_area_count: 15.23,
-  master_warehouse_storage_location_count: 15.24,
   /** 轻财务收/付款：退款执行态 Marker */
   refund_execution_status: 34.35,
   /** 工单委外：已发料数量（紧接金额；下推进度 50 须排在其后） */
@@ -1066,7 +1070,8 @@ export const GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK = {
   // 单据标识
   quotation_code: 10,
   order_code: 10,
-  customer_order_no: 10.6,
+  /** 明细行客户订单号：紧挨客户料号前（非表头单号段 10.x） */
+  customer_order_no: 79.55,
   contract_code: 10,
   forecast_code: 10,
   inquiry_code: 10,
@@ -1249,6 +1254,7 @@ export const GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK = {
   purpose: 40.1,
   planned_ship_date: 12,
   planned_receipt_date: 12,
+  planned_inbound_date: 12,
   required_date: 12,
   start_date: 12,
   planned_start_date: 12,

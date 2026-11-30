@@ -345,6 +345,7 @@ const WarehousesPage: React.FC = () => {
           defect: 'defect', '不良品仓': 'defect', '不良品': 'defect',
           scrap: 'scrap', '报废品仓': 'scrap', '报废仓': 'scrap', '报废': 'scrap',
           quarantine: 'quarantine', '待检仓': 'quarantine', '待检': 'quarantine',
+          gift: 'gift', '赠品仓库': 'gift', '赠品仓': 'gift', '赠品': 'gift',
         };
         const warehouseType = typeMap[warehouseTypeVal] || 'normal';
 
@@ -538,6 +539,7 @@ const WarehousesPage: React.FC = () => {
         defect: t('warehouse.type.defect'),
         scrap: t('warehouse.type.scrap'),
         quarantine: t('warehouse.type.quarantine'),
+        gift: t('warehouse.type.gift'),
       };
       const rows = exportData.map((item) => [
         item.code || '',
@@ -619,6 +621,7 @@ const WarehousesPage: React.FC = () => {
     defect: { text: t('warehouse.type.defect') },
     scrap: { text: t('warehouse.type.scrap') },
     quarantine: { text: t('warehouse.type.quarantine') },
+    gift: { text: t('warehouse.type.gift') },
   };
 
   const warehouseActiveValueEnum = useMemo(
@@ -644,6 +647,7 @@ const WarehousesPage: React.FC = () => {
       fixed: 'left',
       ellipsis: true,
       sorter: true,
+      defaultSortOrder: 'ascend',
       hideInSearch: true,
     },
     {
@@ -681,6 +685,28 @@ const WarehousesPage: React.FC = () => {
         renderMasterTypeMarker(
           warehouseTypeEnum[record.warehouseType || 'normal']?.text || record.warehouseType || '—',
         ),
+    },
+    {
+      title: t('app.master-data.warehouses.storageAreaCount'),
+      key: 'master_warehouse_storage_area_count',
+      dataIndex: 'storageAreaCount',
+      width: 96,
+      minWidth: 96,
+      uniTableKeepWidth: true,
+      align: 'right',
+      hideInSearch: true,
+      render: (_, record) => record.storageAreaCount ?? 0,
+    },
+    {
+      title: t('app.master-data.warehouses.storageLocationCount'),
+      key: 'master_warehouse_storage_location_count',
+      dataIndex: 'storageLocationCount',
+      width: 96,
+      minWidth: 96,
+      uniTableKeepWidth: true,
+      align: 'right',
+      hideInSearch: true,
+      render: (_, record) => record.storageLocationCount ?? 0,
     },
     {
       title: t('field.warehouse.workshopName'),
@@ -721,7 +747,7 @@ const WarehousesPage: React.FC = () => {
     // 插入自定义字段列
     ...customFieldColumns,
     ...buildMasterCrudActiveStatusColumn<Warehouse>(t, { activeValueEnum: warehouseActiveValueEnum }),
-    ...masterCrudCreatedUpdatedColumns<Warehouse>(t),
+    ...masterCrudCreatedUpdatedColumns<Warehouse>(t, { stackedAudit: false }),
     {
       title: t('common.actions'),
       key: 'action',
@@ -810,13 +836,15 @@ const WarehousesPage: React.FC = () => {
     <>
       <ListPageTemplate>
         <UniTable<Warehouse>
-        columnPersistenceId="apps.master-data.pages.warehouse.warehouses.list-v3"
+        columnPersistenceId="apps.master-data.pages.warehouse.warehouses.list-v7"
         actionRef={actionRef}
         columns={alignProColumns(columns, MASTER_DATA_LIST_FIELD_RANK)}
         request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
           const pageSize = params.pageSize || 20;
           const skip = ((params.current || 1) - 1) * pageSize;
           const listParams = resolveMasterCrudListParams(searchFormValues, sort, {
+            defaultSortField: 'code',
+            defaultSortOrder: 'asc',
             extra: (search) => {
               const warehouse_type = pickOptionalString(search, 'warehouseType');
               return warehouse_type ? { warehouse_type } : {};

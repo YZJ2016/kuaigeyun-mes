@@ -2543,20 +2543,27 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 receipt_id = int(getattr(row, "purchase_receipt_id", 0) or 0) if row else 0
 
             if auto_confirm and receipt_id and receipt_id > 0:
+                from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
                 from apps.kuaizhizao.services.warehouse_service import PurchaseReceiptService
 
-                receipt_svc = PurchaseReceiptService()
-                await receipt_svc.submit_purchase_receipt(
+                pending = await PurchaseReceipt.get_or_none(
                     tenant_id=tenant_id,
-                    receipt_id=receipt_id,
-                    submitted_by=operator_id,
+                    id=receipt_id,
+                    deleted_at__isnull=True,
                 )
-                await receipt_svc.confirm_receipt(
-                    tenant_id=tenant_id,
-                    receipt_id=receipt_id,
-                    confirmed_by=operator_id,
-                    confirmation_data=None,
-                )
+                if pending and str(pending.status or "").strip() == "待入库":
+                    receipt_svc = PurchaseReceiptService()
+                    await receipt_svc.submit_purchase_receipt(
+                        tenant_id=tenant_id,
+                        receipt_id=receipt_id,
+                        submitted_by=operator_id,
+                    )
+                    await receipt_svc.confirm_receipt(
+                        tenant_id=tenant_id,
+                        receipt_id=receipt_id,
+                        confirmed_by=operator_id,
+                        confirmation_data=None,
+                    )
         except Exception as exc:
             logger.warning(
                 "收货通知自动通知仓库/入库失败 tenant={} notice={}: {}",
@@ -3831,6 +3838,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             if line_wh is not None:
                 line_wh_name = await _resolve_warehouse_name_by_id(tenant_id, line_wh)
 
+            line_display_unit = getattr(item, "display_unit_price", None)
             receipt_items.append(PurchaseReceiptItemCreate(
                 purchase_order_item_id=item.id,
                 material_id=item.material_id,
@@ -3839,6 +3847,9 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 material_unit=snapshot["material_unit"],
                 receipt_quantity=receipt_quantity,
                 unit_price=item.unit_price,
+                display_unit_price=(
+                    float(line_display_unit) if line_display_unit is not None else None
+                ),
                 tax_rate=float(getattr(item, "tax_rate", 0) or 0),
                 total_amount=line_total_qty_unit_price(receipt_quantity, item.unit_price),
                 qualified_quantity=receipt_quantity,  # 默认全部合格，后续可通过检验调整
@@ -3876,13 +3887,20 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         if not wh_name:
             raise BusinessLogicError(f"仓库名称未配置: {wh.id}")
 
+        from apps.kuaicaiwu.services.purchase_settlement import normalize_po_tax_rate_to_percent
+        from apps.kuaizhizao.constants.purchase_order_type import normalize_purchase_order_type
+
+        po_tax_percent = float(normalize_po_tax_rate_to_percent(getattr(order, "tax_rate", None)))
         receipt_data = PurchaseReceiptCreate(
             purchase_order_id=int(order.id),
             purchase_order_code=str(order.order_code or ""),
+            order_type=normalize_purchase_order_type(getattr(order, "order_type", None)),
             supplier_id=int(order.supplier_id),
             supplier_name=str(order.supplier_name or ""),
             department_id=getattr(order, "department_id", None),
             department_name=getattr(order, "department_name", None),
+            tax_rate=float(po_tax_percent),
+            currency=str(getattr(order, "currency", None) or "CNY").strip() or "CNY",
             warehouse_id=int(wh.id),
             warehouse_name=wh_name,
             status="草稿",

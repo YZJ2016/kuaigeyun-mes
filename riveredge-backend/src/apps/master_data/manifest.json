@@ -120,22 +120,10 @@
             "sort_order": 5
           },
           {
-            "title": "app.master-data.menu.materials.batches",
-            "path": "/apps/master-data/materials/batches",
-            "permission": "master-data:material-batch:read",
-            "sort_order": 6
-          },
-          {
             "title": "app.master-data.menu.materials.serial-rules",
             "path": "/apps/master-data/materials/serial-rules",
             "permission": "master-data:material-serial:read",
-            "sort_order": 7
-          },
-          {
-            "title": "app.master-data.menu.materials.serials",
-            "path": "/apps/master-data/materials/serials",
-            "permission": "master-data:material-serial:read",
-            "sort_order": 8
+            "sort_order": 6
           }
         ]
       },
@@ -173,6 +161,7 @@
           },
           {
             "title": "app.master-data.menu.process.drawings",
+            "icon": "fileImage",
             "path": "/apps/master-data/process/drawings",
             "permission": "master-data:process:drawing:read",
             "sort_order": 5

@@ -350,6 +350,7 @@ async def test_fifo_occupancy_untaxed_cap_rejects_gross_amount(monkeypatch):
     )
     svc = PurchaseReceiptLineFinanceOccupancyService()
     monkeypatch.setattr(svc, "_sum_occupied_by_item", AsyncMock(return_value={}))
+    monkeypatch.setattr(svc, "_sum_occupied_qty_by_item", AsyncMock(return_value={}))
     with pytest.raises(BusinessLogicError, match="可分摊"):
         await svc._fifo_slices(1, 2, Decimal("113"), "payable")
     slices = await svc._fifo_slices(

@@ -50,32 +50,58 @@ async def test_expand_document_header_still_loads_detail():
     header = {
         "doc_type": "采购入库",
         "doc_id": 652,
-        "statement_amount": 150,
+        "statement_amount": 60,
         "doc_amount": 150,
+        "prior_stated_amount": 90,
+        "amount_including_tax": 999,
     }
     out = await svc.expand_preview_lines_to_material_lines(1, [header], stub)
     assert len(out) == 2
-    assert {r["source_line_id"] for r in out} == {850, 851}
+    by_id = {r["source_line_id"]: r for r in out}
+    assert by_id[850]["doc_amount"] == 100
+    assert by_id[851]["doc_amount"] == 50
+    assert by_id[850]["prior_stated_amount"] == 0
+    assert "amount_including_tax" not in by_id[850]
     assert _ExpandStubStatementSvc.call_count == 1
 
 
 @pytest.mark.asyncio
-async def test_expand_allocates_debit_and_credit_proportionally():
-    _ExpandStubStatementSvc.call_count = 0
+async def test_expand_material_line_uses_statement_basis_not_header_tax():
+    """含税口径取行上已保存价税合计，不含税取未税；不得沿用单据头税额。"""
     svc = PartnerStatementLineService()
-    stub = _ExpandStubStatementSvc()
+
+    class _TaxStub:
+        async def get_statement_line_detail(self, tenant_id, doc_type, doc_id):
+            return {
+                "items": [
+                    {
+                        "id": 850,
+                        "source_line_id": 850,
+                        "material_code": "M1",
+                        "amount": 6265.13,
+                        "amount_excluding_tax": 6265.13,
+                        "tax_amount": 814.47,
+                        "amount_including_tax": 7079.60,
+                    }
+                ]
+            }
+
     header = {
-        "doc_type": "工序委外收货",
+        "doc_type": "采购入库",
         "doc_id": 652,
-        "statement_amount": 150,
-        "debit": 150,
-        "credit": 0,
-        "doc_amount": 150,
+        "doc_amount": 15929.20,
+        "amount_excluding_tax": 14096.63,
+        "tax_amount": 1832.57,
+        "amount_including_tax": 15929.20,
     }
-    out = await svc.expand_preview_lines_to_material_lines(1, [header], stub)
-    assert len(out) == 2
-    assert all(r["source_doc_type"] == "outsource_order_receipt" for r in out)
-    assert sum(float(r["debit"]) for r in out) == pytest.approx(150.0)
-    assert sum(float(r["credit"]) for r in out) == pytest.approx(0.0)
-    assert float(out[0]["debit"]) == pytest.approx(100.0)
-    assert float(out[1]["debit"]) == pytest.approx(50.0)
+    inclusive = await svc.expand_preview_lines_to_material_lines(
+        1, [header], _TaxStub(), "tax_inclusive"
+    )
+    exclusive = await svc.expand_preview_lines_to_material_lines(
+        1, [header], _TaxStub(), "tax_exclusive"
+    )
+    assert inclusive[0]["doc_amount"] == 7079.60
+    assert inclusive[0]["amount_including_tax"] == 7079.60
+    assert inclusive[0]["tax_amount"] == 814.47
+    assert exclusive[0]["doc_amount"] == 6265.13
+    assert exclusive[0]["amount_excluding_tax"] == 6265.13

@@ -4,13 +4,15 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, DatePicker, Input, InputNumber, Row, Col, Select, Table, Typography } from 'antd';
+import { App, DatePicker, Form, Input, InputNumber, Row, Col, Select, Table, Typography } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import { FormModalTemplate, MODAL_CONFIG, WAREHOUSE_FORM_DETAIL_TABLE_FRAME_STYLES } from '../../../../../components/layout-templates';
 import { getPopupContainerInModal } from '../../../../../utils/modalEventIsolation';
-import { toApiBusinessDocumentDateTime } from '../../../../../utils/formDate';
+import { coerceFormDate, toApiBusinessDocumentDateTime, toApiDateString } from '../../../../../utils/formDate';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { warehouseApi } from '../../../services/production';
+import { warehouseApi as warehouseExecutionApi } from '../../../services/warehouse-execution';
 import { warehouseApi as masterWarehouseApi } from '../../../../master-data/services/warehouse';
 import {
   mapWarehouseSelectOptions,
@@ -20,6 +22,14 @@ import {
   useOutboundOperatorSelect,
   useOutboundPickDepartmentSelect,
 } from './outboundEntryShared';
+import { fetchStorageLocationsForWarehouse } from '../inbound/inboundPoReceiptEntryUtils';
+import {
+  UniWhDropdown,
+  lineLocationSelectionRequired,
+  probeWarehouseHasLocations,
+} from '../../../../../components/uni-wh-dropdown';
+
+const OUTBOUND_HOST_RESOURCE = 'kuaizhizao:outbound';
 import OutboundSerialPickerField from './OutboundSerialPickerField';
 import {
   filterWarehouseTrackingColumns,
@@ -34,6 +44,7 @@ import {
 import {
   loadBatchOptionsByMaterialId,
   loadInStockSerialOptions,
+  intersectSerialNumbersWithInStock,
   type InventoryPickOption,
 } from './outboundConfirmInventoryOptions';
 import OutboundBatchAllocationField from './OutboundBatchAllocationField';
@@ -49,6 +60,7 @@ import {
   KUAIZHIZAO_OUTBOUND_FIELD_RESOURCE,
 } from '../shared/warehouseAmountDisplay';
 import {
+  getOutboundIssueTypeLabel,
   isOutboundEditable,
   outboundDocumentCode,
   outboundUpdateCapabilityReasonMessage,
@@ -65,8 +77,13 @@ type OutboundLineItem = {
   required_quantity?: number;
   picked_quantity?: number;
   delivery_quantity?: number;
+  outbound_quantity?: number;
+  borrow_quantity?: number;
+  unit_price?: number;
   warehouse_id?: number;
   warehouse_name?: string;
+  location_id?: number;
+  location_code?: string;
   batch_number?: string;
   serial_numbers?: unknown;
 };
@@ -95,6 +112,10 @@ export type OutboundHubEditModalProps = {
   record: { id?: number; outbound_type?: OutboundIssueType | string } | null;
   onClose: () => void;
   onSuccess?: () => void;
+  /** UniTab 编辑页：只渲染表单体，保存由页头触发 */
+  embedded?: boolean;
+  onSubmittingChange?: (loading: boolean) => void;
+  bindPrimarySubmit?: (fn: (() => void) | null) => void;
 };
 
 export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
@@ -102,13 +123,18 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
   record,
   onClose,
   onSuccess,
+  embedded = false,
+  onSubmittingChange,
+  bindPrimarySubmit,
 }) => {
   const { t } = useTranslation();
   const trackingFlags = useWarehouseTrackingFlags();
   const quantityDecimals = useNumericPrecisionPlaces('quantity');
+  const priceDecimals = useNumericPrecisionPlaces('price');
   const { message: messageApi } = App.useApp();
   const operatorHook = useOutboundOperatorSelect();
-  const pickDepartmentHook = useOutboundPickDepartmentSelect(open);
+  const modalActive = embedded ? Boolean(record?.id) : open;
+  const pickDepartmentHook = useOutboundPickDepartmentSelect(modalActive);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<OutboundEditDetail | null>(null);
@@ -124,19 +150,29 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
   const [editablePickingTime, setEditablePickingTime] = useState<Dayjs | null>(null);
 
   const [editableDeliveryQuantities, setEditableDeliveryQuantities] = useState<Record<number, number>>({});
+  const [editableDeliveryWarehouses, setEditableDeliveryWarehouses] = useState<
+    Record<number, { id: number; name: string }>
+  >({});
+  const [editableDeliveryLocations, setEditableDeliveryLocations] = useState<
+    Record<number, { id?: number; code?: string }>
+  >({});
   const [editableDeliveryBatchAllocs, setEditableDeliveryBatchAllocs] = useState<
     Record<number, OutboundBatchAllocation[]>
   >({});
   const [editableDeliverySerials, setEditableDeliverySerials] = useState<Record<number, string[]>>({});
+  /** 其他出库选填单价（不自动带价） */
+  const [editableOtherOutboundUnitPrices, setEditableOtherOutboundUnitPrices] = useState<
+    Record<number, number | undefined>
+  >({});
   const [editableDeliveryNotes, setEditableDeliveryNotes] = useState('');
   const [editableDeliveryTime, setEditableDeliveryTime] = useState<Dayjs | null>(null);
-  const [editableDeliveryWarehouse, setEditableDeliveryWarehouse] = useState<{ id: number; name: string }>({
-    id: 0,
-    name: '',
-  });
+  const [editablePickDate, setEditablePickDate] = useState<Dayjs | null>(null);
 
-  const [pickingWarehouseOptions, setPickingWarehouseOptions] = useState<WarehouseSelectOption[]>([]);
   const [deliveryWarehouseOptions, setDeliveryWarehouseOptions] = useState<WarehouseSelectOption[]>([]);
+  const [whHasLoc, setWhHasLoc] = useState<Record<number, boolean>>({});
+  const [locOptionsByWarehouse, setLocOptionsByWarehouse] = useState<
+    Record<number, { value: number; label: string; code: string }[]>
+  >({});
   const [deliveryMaterialMeta, setDeliveryMaterialMeta] = useState<Record<number, ConfirmPreviewMaterialMeta>>({});
   const [deliverySerialOptionsByLineId, setDeliverySerialOptionsByLineId] = useState<
     Record<number, { label: string; value: string }[]>
@@ -145,7 +181,7 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
     Record<number, boolean>
   >({});
   const deliverySerialOptionsLoadingRef = useRef<Record<number, boolean>>({});
-  const [deliveryBatchOptionsByMaterialId, setDeliveryBatchOptionsByMaterialId] = useState<
+  const [deliveryBatchOptionsByLineId, setDeliveryBatchOptionsByLineId] = useState<
     Record<number, InventoryPickOption[]>
   >({});
   const [pickingBatchOptionsByLineId, setPickingBatchOptionsByLineId] = useState<
@@ -156,38 +192,43 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
   const outboundType = record?.outbound_type;
   const isPicking = outboundType === 'production_picking';
   const isDelivery = outboundType === 'sales_delivery';
+  const isOtherOutbound = outboundType === 'other_outbound';
+  const isMaterialBorrow = outboundType === 'material_borrow';
+  const isDeliveryLike = isDelivery || isOtherOutbound || isMaterialBorrow;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   const loadKey =
-    open && record?.id && (isPicking || isDelivery) ? `${outboundType}:${record.id}` : null;
-
-  const resetPickDepartment = pickDepartmentHook.reset;
+    modalActive && record?.id && (isPicking || isDeliveryLike)
+      ? `${outboundType}:${record.id}`
+      : null;
 
   const resetState = useCallback(() => {
     setDetail(null);
-    resetPickDepartment();
     setEditablePickingQuantities({});
     setEditablePickingWarehouses({});
     setEditablePickingBatchAllocs({});
     setEditablePickingNotes('');
     setEditablePickingTime(null);
     setEditableDeliveryQuantities({});
+    setEditableDeliveryWarehouses({});
+    setEditableDeliveryLocations({});
     setEditableDeliveryBatchAllocs({});
     setEditableDeliverySerials({});
+    setEditableOtherOutboundUnitPrices({});
     setEditableDeliveryNotes('');
     setEditableDeliveryTime(null);
-    setEditableDeliveryWarehouse({ id: 0, name: '' });
-    setPickingWarehouseOptions([]);
+    setEditablePickDate(null);
     setDeliveryWarehouseOptions([]);
+    setLocOptionsByWarehouse({});
     setDeliveryMaterialMeta({});
     setDeliverySerialOptionsByLineId({});
     setDeliverySerialOptionsLoadingByLineId({});
     deliverySerialOptionsLoadingRef.current = {};
-    setDeliveryBatchOptionsByMaterialId({});
+    setDeliveryBatchOptionsByLineId({});
     setPickingBatchOptionsByLineId({});
     setBatchOptionsLoading(false);
-  }, [resetPickDepartment]);
+  }, []);
 
   const batchOptionLabel = useCallback(
     (batch: string, qty: number, warehouseName?: string) =>
@@ -254,35 +295,44 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
     async (
       detailData: OutboundEditDetail,
       meta: Record<number, ConfirmPreviewMaterialMeta>,
-      warehouseId: number,
+      warehouses: Record<number, { id: number; name: string }>,
     ) => {
-      const batchMids = [
-        ...new Set(
-          (detailData.items || [])
-            .map((it) => {
-              const rid = Number(it.id);
-              const mid = Number(it.material_id);
-              if (!Number.isFinite(mid) || mid <= 0) return 0;
-              if (!isMaterialBatchEntryEnabled(trackingFlags, meta[rid]?.batchManaged)) return 0;
-              return mid;
-            })
-            .filter((mid) => mid > 0),
-        ),
-      ];
-      if (!batchMids.length) {
-        setDeliveryBatchOptionsByMaterialId({});
+      const items = detailData.items || [];
+      const lineIds = items
+        .filter((it) => {
+          const rid = Number(it.id);
+          return (
+            Number.isFinite(rid) &&
+            rid > 0 &&
+            isMaterialBatchEntryEnabled(trackingFlags, meta[rid]?.batchManaged)
+          );
+        })
+        .map((it) => Number(it.id));
+      if (!lineIds.length) {
+        setDeliveryBatchOptionsByLineId({});
         setBatchOptionsLoading(false);
         return;
       }
       setBatchOptionsLoading(true);
       try {
-        const whFilter = warehouseId > 0 ? warehouseId : undefined;
-        const batchMap = await loadBatchOptionsByMaterialId(
-          batchMids,
-          whFilter,
-          batchOptionLabel,
+        const next: Record<number, InventoryPickOption[]> = {};
+        await Promise.all(
+          items.map(async (it) => {
+            const rid = Number(it.id);
+            const mid = Number(it.material_id);
+            if (!Number.isFinite(rid) || rid <= 0 || !Number.isFinite(mid) || mid <= 0) return;
+            if (!isMaterialBatchEntryEnabled(trackingFlags, meta[rid]?.batchManaged)) return;
+            const wh = warehouses[rid];
+            const whFilter = Number(wh?.id ?? it.warehouse_id ?? detailData.warehouse_id ?? 0);
+            const batchByMid = await loadBatchOptionsByMaterialId(
+              [mid],
+              whFilter > 0 ? whFilter : undefined,
+              batchOptionLabel,
+            );
+            next[rid] = batchByMid[mid] ?? [];
+          }),
         );
-        setDeliveryBatchOptionsByMaterialId(batchMap);
+        setDeliveryBatchOptionsByLineId(next);
       } finally {
         setBatchOptionsLoading(false);
       }
@@ -314,25 +364,41 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
 
   const initDeliveryEditState = useCallback((detailData: OutboundEditDetail) => {
     const quantities: Record<number, number> = {};
+    const warehouses: Record<number, { id: number; name: string }> = {};
+    const locations: Record<number, { id?: number; code?: string }> = {};
     const batchAllocs: Record<number, OutboundBatchAllocation[]> = {};
     const serials: Record<number, string[]> = {};
+    const unitPrices: Record<number, number | undefined> = {};
+    const headerWhId = Number(detailData.warehouse_id ?? 0);
+    const headerWhName = String(detailData.warehouse_name ?? '');
     (detailData.items || []).forEach((it) => {
       if (it?.id == null) return;
       const rid = Number(it.id);
-      const qty = Number(it.delivery_quantity ?? 0);
+      const qty = Number(it.delivery_quantity ?? it.outbound_quantity ?? it.borrow_quantity ?? 0);
       quantities[rid] = qty;
+      const lineWhId = Number(it.warehouse_id ?? 0);
+      warehouses[rid] = {
+        id: lineWhId > 0 ? lineWhId : headerWhId,
+        name: String(it.warehouse_name ?? '').trim() || (lineWhId > 0 ? '' : headerWhName),
+      };
+      const locId = Number(it.location_id ?? 0);
+      locations[rid] = {
+        id: locId > 0 ? locId : undefined,
+        code: String(it.location_code ?? '').trim() || undefined,
+      };
       const coerced = coerceBatchAllocationsDraft(it.batch_number, qty);
       if (coerced?.length) batchAllocs[rid] = coerced;
       serials[rid] = parseOutboundLineSerialNumbers(it.serial_numbers);
+      const rawPrice = Number(it.unit_price);
+      unitPrices[rid] = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : undefined;
     });
     setEditableDeliveryQuantities(quantities);
+    setEditableDeliveryWarehouses(warehouses);
+    setEditableDeliveryLocations(locations);
     setEditableDeliveryBatchAllocs(batchAllocs);
     setEditableDeliverySerials(serials);
+    setEditableOtherOutboundUnitPrices(unitPrices);
     setEditableDeliveryNotes(String(detailData.notes ?? ''));
-    setEditableDeliveryWarehouse({
-      id: Number(detailData.warehouse_id ?? 0),
-      name: String(detailData.warehouse_name ?? ''),
-    });
   }, []);
 
   const mapLinesForMaterialMeta = useCallback(
@@ -372,20 +438,17 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
       setDeliverySerialOptionsLoadingByLineId((prev) => ({ ...prev, [lineId]: true }));
       try {
         const opts = await loadInStockSerialOptions(meta.materialUuid);
+        setDeliverySerialOptionsByLineId((prev) => ({ ...prev, [lineId]: opts }));
         const selected = editableDeliverySerials[lineId] ?? [];
-        const merged = [...opts];
-        for (const sn of selected) {
-          if (!merged.some((o) => o.value === sn)) {
-            merged.push({ value: sn, label: sn });
-          }
+        const trimmed = intersectSerialNumbersWithInStock(selected, opts);
+        if (trimmed.length !== selected.length) {
+          setEditableDeliverySerials((prev) => ({
+            ...prev,
+            [lineId]: trimmed,
+          }));
         }
-        setDeliverySerialOptionsByLineId((prev) => ({ ...prev, [lineId]: merged }));
       } catch {
-        const selected = editableDeliverySerials[lineId] ?? [];
-        setDeliverySerialOptionsByLineId((prev) => ({
-          ...prev,
-          [lineId]: selected.map((sn) => ({ value: sn, label: sn })),
-        }));
+        setDeliverySerialOptionsByLineId((prev) => ({ ...prev, [lineId]: [] }));
       } finally {
         deliverySerialOptionsLoadingRef.current[lineId] = false;
         setDeliverySerialOptionsLoadingByLineId((prev) => ({ ...prev, [lineId]: false }));
@@ -395,11 +458,11 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
   );
 
   useEffect(() => {
-    if (!open) {
+    if (!embedded && !open) {
       resetState();
       setLoading(false);
     }
-  }, [open, resetState]);
+  }, [embedded, open, resetState]);
 
   useEffect(() => {
     if (!loadKey) return;
@@ -409,6 +472,9 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
     const recordId = loadKey.slice(sep + 1);
     const picking = type === 'production_picking';
     const delivery = type === 'sales_delivery';
+    const otherOutbound = type === 'other_outbound';
+    const materialBorrow = type === 'material_borrow';
+    const deliveryLike = delivery || otherOutbound || materialBorrow;
 
     let cancelled = false;
     setLoading(true);
@@ -421,12 +487,23 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
           detailData = (await warehouseApi.productionPicking.get(recordId)) as OutboundEditDetail;
         } else if (delivery) {
           detailData = (await warehouseApi.salesDelivery.get(recordId)) as OutboundEditDetail;
+        } else if (otherOutbound) {
+          detailData = (await warehouseExecutionApi.otherOutbound.get(recordId)) as OutboundEditDetail;
+        } else if (materialBorrow) {
+          detailData = (await warehouseExecutionApi.materialBorrow.get(recordId)) as OutboundEditDetail;
         } else {
           return;
         }
+        const normalizedItems = (detailData.items || []).map((it) => ({
+          ...it,
+          delivery_quantity: Number(
+            it.delivery_quantity ?? it.outbound_quantity ?? it.borrow_quantity ?? 0,
+          ),
+        }));
         const merged = {
           ...detailData,
           outbound_type: type,
+          items: normalizedItems,
         } as OutboundEditDetail;
         if (cancelled) return;
         if (!isOutboundEditable(merged)) {
@@ -438,8 +515,6 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
           return;
         }
         setDetail(merged);
-        const whRes = await masterWarehouseApi.list({ is_active: true, limit: 500 });
-        const whOptions = mapWarehouseSelectOptions(whRes);
         if (cancelled) return;
         if (picking) {
           initPickingEditState(merged);
@@ -456,26 +531,32 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
             name: String(merged.picker_name ?? '').trim() || undefined,
           });
           pickDepartmentHook.restoreFromDetail(merged);
-          setPickingWarehouseOptions(whOptions);
           const meta = await loadConfirmPreviewMaterialMeta(mapLinesForMaterialMeta(merged.items || []));
           if (cancelled) return;
           setDeliveryMaterialMeta(meta);
-        } else {
+        } else if (deliveryLike) {
           initDeliveryEditState(merged);
-          const rawDeliveryDate = merged.delivery_time ?? merged.delivery_date;
-          if (rawDeliveryDate != null) {
-            const parsed = dayjs(String(rawDeliveryDate));
-            setEditableDeliveryTime(parsed.isValid() ? parsed.startOf('day') : null);
-          } else {
-            setEditableDeliveryTime(null);
+          if (otherOutbound) {
+            const parsedPickDate = coerceFormDate(
+              (merged as { pick_date?: unknown }).pick_date,
+            );
+            setEditablePickDate(parsedPickDate ? parsedPickDate.startOf('day') : null);
           }
-          const rawDelivererId = merged.deliverer_id;
+          const rawDeliveryDate =
+            merged.delivery_time ?? merged.delivery_date ?? merged.borrow_time;
+          const parsedDeliveryDate = coerceFormDate(rawDeliveryDate);
+          setEditableDeliveryTime(
+            (parsedDeliveryDate ?? coerceFormDate(todaySiteDateString()))!.startOf('day'),
+          );
+          const rawDelivererId = merged.deliverer_id ?? merged.borrower_id;
           operatorHook.restoreReceiver({
             id:
               rawDelivererId != null && Number(rawDelivererId) > 0 ? Number(rawDelivererId) : undefined,
-            name: String(merged.deliverer_name ?? '').trim() || undefined,
+            name: String(merged.deliverer_name ?? merged.borrower_name ?? '').trim() || undefined,
           });
-          setDeliveryWarehouseOptions(whOptions);
+          const whRes = await masterWarehouseApi.list({ is_active: true, limit: 500 });
+          if (cancelled) return;
+          setDeliveryWarehouseOptions(mapWarehouseSelectOptions(whRes));
           await loadDeliveryEditMaterialMeta(merged);
           if (cancelled) return;
         }
@@ -492,6 +573,8 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
     return () => {
       cancelled = true;
     };
+    // 勿依赖 restoreReceiver：用户对象引用抖动会整单重灌，冲掉已改的出库人/领料人
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open-bound by loadKey
   }, [
     loadKey,
     initPickingEditState,
@@ -500,18 +583,36 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
     mapLinesForMaterialMeta,
     messageApi,
     t,
-    operatorHook.restoreReceiver,
   ]);
 
   useEffect(() => {
-    if (!open || loading || !isDelivery || !detail?.items?.length) return;
+    if (!open || loading || !isDeliveryLike || !detail?.items?.length) return;
     if (!Object.keys(deliveryMaterialMeta).length) return;
 
-    const whId = Number(editableDeliveryWarehouse.id || detail.warehouse_id || 0);
     let cancelled = false;
     void (async () => {
-      await loadDeliveryBatchOptions(detail, deliveryMaterialMeta, whId);
+      await loadDeliveryBatchOptions(detail, deliveryMaterialMeta, editableDeliveryWarehouses);
       if (cancelled) return;
+      const whIds = [
+        ...new Set(
+          Object.values(editableDeliveryWarehouses)
+            .map((w) => Number(w?.id ?? 0))
+            .filter((id) => id > 0),
+        ),
+      ];
+      await Promise.all(
+        whIds.map(async (whId) => {
+          const [opts, hasLoc] = await Promise.all([
+            fetchStorageLocationsForWarehouse(whId),
+            probeWarehouseHasLocations(whId),
+          ]);
+          if (cancelled) return;
+          setLocOptionsByWarehouse((prev) =>
+            prev[whId]?.length ? prev : { ...prev, [whId]: opts },
+          );
+          setWhHasLoc((prev) => ({ ...prev, [whId]: hasLoc }));
+        }),
+      );
     })();
     return () => {
       cancelled = true;
@@ -519,10 +620,10 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
   }, [
     open,
     loading,
-    isDelivery,
+    isDeliveryLike,
     detail,
     deliveryMaterialMeta,
-    editableDeliveryWarehouse.id,
+    editableDeliveryWarehouses,
     loadDeliveryBatchOptions,
   ]);
 
@@ -546,6 +647,40 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
     deliveryMaterialMeta,
     editablePickingWarehouses,
     loadPickingBatchOptions,
+  ]);
+
+  // 销售出库编辑：仓下仅 1 个库位时自动带入（与 UniWhLocationDropdown 契约一致）
+  useEffect(() => {
+    if (!open || !isDeliveryLike) return;
+    setEditableDeliveryLocations((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const [ridStr, wh] of Object.entries(editableDeliveryWarehouses)) {
+        const rid = Number(ridStr);
+        const whId = Number(wh?.id ?? 0);
+        if (!(rid > 0) || !(whId > 0)) continue;
+        if (whHasLoc[whId] === false) continue;
+        const opts = locOptionsByWarehouse[whId];
+        if (!opts || opts.length !== 1) continue;
+        const existing = Number(next[rid]?.id ?? 0);
+        if (existing > 0) continue;
+        const only = opts[0];
+        const locId = Number(only?.value ?? 0);
+        if (!(locId > 0)) continue;
+        next[rid] = {
+          id: locId,
+          code: String(only.code ?? '').trim() || undefined,
+        };
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [
+    open,
+    isDeliveryLike,
+    editableDeliveryWarehouses,
+    locOptionsByWarehouse,
+    whHasLoc,
   ]);
 
   const handleClose = () => {
@@ -682,9 +817,33 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
       messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.noEditableLines'));
       return;
     }
-    const warehouseId = Number(editableDeliveryWarehouse.id ?? detail.warehouse_id ?? 0);
-    if (!(warehouseId > 0)) {
-      messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.selectWarehouse'));
+    try {
+      for (const it of items) {
+        if (it.id == null) continue;
+        const rid = Number(it.id);
+        const wh = editableDeliveryWarehouses[rid];
+        const warehouseId = Number(wh?.id ?? it.warehouse_id ?? detail.warehouse_id ?? 0);
+        if (!(warehouseId > 0)) {
+          throw new Error(
+            t('app.kuaizhizao.warehouseOutbound.msg.selectLineWarehouse', {
+              material: it.material_code || it.material_name || '-',
+            }),
+          );
+        }
+        const loc = editableDeliveryLocations[rid];
+        const locId = loc?.id != null && loc.id > 0 ? loc.id : null;
+        const locCode = loc?.code?.trim() ? loc.code.trim() : null;
+        const needLoc = await lineLocationSelectionRequired(warehouseId, locId, locCode);
+        if (needLoc) {
+          throw new Error(
+            t('app.kuaizhizao.warehouseOutbound.msg.selectLocationForMaterial', {
+              material: it.material_code || it.material_name || '-',
+            }),
+          );
+        }
+      }
+    } catch (e: unknown) {
+      messageApi.error(e instanceof Error ? e.message : String(e));
       return;
     }
     const mappedItems = items
@@ -699,16 +858,36 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
             }),
           );
         }
+        const wh = editableDeliveryWarehouses[rid];
+        const warehouseId = Number(wh?.id ?? it.warehouse_id ?? detail.warehouse_id ?? 0);
+        if (!(warehouseId > 0)) {
+          throw new Error(
+            t('app.kuaizhizao.warehouseOutbound.msg.selectLineWarehouse', {
+              material: it.material_code || it.material_name || '-',
+            }),
+          );
+        }
+        const loc = editableDeliveryLocations[rid];
+        const locId = loc?.id != null && loc.id > 0 ? loc.id : null;
+        const locCode = loc?.code?.trim() ? loc.code.trim() : null;
         const allocs = editableDeliveryBatchAllocs[rid] ?? [];
         const payload: {
           id: number;
           delivery_quantity: number;
+          warehouse_id: number;
+          warehouse_name: string;
+          location_id?: number | null;
+          location_code?: string | null;
           batch_number?: string;
           batch_allocations?: { batch_number: string; quantity: number }[];
           serial_numbers: string[];
         } = {
           id: rid,
           delivery_quantity: qty,
+          warehouse_id: warehouseId,
+          warehouse_name: String(wh?.name ?? it.warehouse_name ?? detail.warehouse_name ?? ''),
+          location_id: locId,
+          location_code: locCode,
           serial_numbers: editableDeliverySerials[rid] ?? parseOutboundLineSerialNumbers(it.serial_numbers),
         };
         if (allocs.length) {
@@ -729,8 +908,7 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
       const row = items.find((line) => Number(line.id) === it.id);
       const meta = deliveryMaterialMeta[it.id];
       if (isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) {
-        const mid = Number(row?.material_id ?? 0);
-        const opts = deliveryBatchOptionsByMaterialId[mid] ?? [];
+        const opts = deliveryBatchOptionsByLineId[it.id] ?? [];
         const qty = Number(it.delivery_quantity ?? 0);
         const allocs = editableDeliveryBatchAllocs[it.id] ?? [];
         if (!isValidOutboundBatchAllocations(allocs, opts, qty)) {
@@ -740,8 +918,12 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
               t('app.kuaizhizao.warehouseOutbound.confirm.batchNotInStock', {
                 material: code,
                 warehouse:
-                  String(editableDeliveryWarehouse.name || detail.warehouse_name || '').trim() ||
-                  t('app.kuaizhizao.warehouseOutbound.field.selectWarehouse'),
+                  String(
+                    editableDeliveryWarehouses[it.id]?.name ??
+                      row?.warehouse_name ??
+                      detail.warehouse_name ??
+                      '',
+                  ).trim() || t('app.kuaizhizao.warehouseOutbound.field.selectWarehouse'),
               }),
             );
           } else {
@@ -786,13 +968,222 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
     try {
       await warehouseApi.salesDelivery.update(String(detail.id), {
         notes: editableDeliveryNotes,
-        warehouse_id: warehouseId,
-        warehouse_name: String(editableDeliveryWarehouse.name || detail.warehouse_name || ''),
         ...(editableDeliveryTime?.isValid()
           ? { delivery_time: toApiBusinessDocumentDateTime(editableDeliveryTime) }
           : {}),
         deliverer_id: operatorHook.receiverId,
         deliverer_name: operatorHook.receiverName.trim() || undefined,
+        items: mappedItems,
+      });
+      messageApi.success(t('app.kuaizhizao.warehouseOutbound.msg.pickingEditSaved'));
+      handleClose();
+      onSuccess?.();
+    } catch (error: unknown) {
+      const err = error as { message?: string; response?: { data?: { detail?: string } } };
+      messageApi.error(
+        err?.message || err?.response?.data?.detail || t('app.kuaizhizao.warehouseOutbound.msg.pickingEditFailed'),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveOtherOutbound = async () => {
+    if (!detail?.id) return;
+    const headerWhId = Number(detail.warehouse_id ?? 0);
+    if (!(headerWhId > 0)) {
+      messageApi.error(t('app.kuaizhizao.warehouseOutbound.msg.selectWarehouse'));
+      return;
+    }
+    const items = detail.items || [];
+    try {
+      for (const it of items) {
+        if (it.id == null) continue;
+        const rid = Number(it.id);
+        const loc = editableDeliveryLocations[rid];
+        const locId = loc?.id != null && loc.id > 0 ? loc.id : null;
+        const locCode = loc?.code?.trim() ? loc.code.trim() : null;
+        const needLoc = await lineLocationSelectionRequired(headerWhId, locId, locCode);
+        if (needLoc) {
+          throw new Error(
+            t('app.kuaizhizao.warehouseOutbound.msg.selectLocationForMaterial', {
+              material: it.material_code || it.material_name || '-',
+            }),
+          );
+        }
+      }
+      const mappedItems = items
+        .filter((it) => it.id != null)
+        .map((it) => {
+          const rid = Number(it.id);
+          const qty = Number(editableDeliveryQuantities[rid] ?? it.delivery_quantity ?? 0);
+          if (!(qty > 0)) {
+            throw new Error(
+              t('app.kuaizhizao.warehouseOutbound.msg.requiredQtyMustBePositive', {
+                material: it.material_code || it.material_name || '-',
+              }),
+            );
+          }
+          const loc = editableDeliveryLocations[rid];
+          const allocs = editableDeliveryBatchAllocs[rid] ?? [];
+          const rawPrice = editableOtherOutboundUnitPrices[rid];
+          const unitPrice =
+            rawPrice != null && Number.isFinite(Number(rawPrice)) && Number(rawPrice) >= 0
+              ? Number(rawPrice)
+              : 0;
+          const payload: Record<string, unknown> = {
+            id: rid,
+            outbound_quantity: qty,
+            unit_price: unitPrice,
+            location_id: loc?.id != null && loc.id > 0 ? loc.id : undefined,
+            location_code: loc?.code?.trim() || undefined,
+          };
+          if (allocs.length) {
+            payload.batch_allocations = allocs.map((a) => ({
+              batch_number: a.batchNo,
+              quantity: a.quantity,
+            }));
+            if (allocs.length === 1) payload.batch_number = allocs[0].batchNo;
+          } else {
+            payload.batch_number = String(it.batch_number ?? '').trim() || undefined;
+          }
+          return payload;
+        });
+      for (const it of mappedItems) {
+        const rid = Number(it.id);
+        const meta = deliveryMaterialMeta[rid];
+        const qty = Number(it.outbound_quantity ?? 0);
+        if (!isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) continue;
+        const opts = deliveryBatchOptionsByLineId[rid] ?? [];
+        const allocs = editableDeliveryBatchAllocs[rid] ?? [];
+        if (!isValidOutboundBatchAllocations(allocs, opts, qty)) {
+          messageApi.error(
+            t('app.kuaizhizao.warehouseOutbound.confirm.batchAllocationRequired', {
+              material: String(items.find((r) => Number(r.id) === rid)?.material_code ?? '-'),
+              qty,
+              batches: opts.map((o) => o.value).join('、') || '—',
+            }),
+          );
+          return;
+        }
+      }
+      if (!editablePickDate?.isValid()) {
+        messageApi.error(t('app.kuaizhizao.otherOutbound.field.pickDateRequired'));
+        return;
+      }
+      setSaving(true);
+      await warehouseExecutionApi.otherOutbound.update(String(detail.id), {
+        notes: editableDeliveryNotes,
+        ...(editableDeliveryTime?.isValid()
+          ? { delivery_time: toApiBusinessDocumentDateTime(editableDeliveryTime) }
+          : {}),
+        pick_date: toApiDateString(editablePickDate),
+        deliverer_id: operatorHook.receiverId,
+        deliverer_name: operatorHook.receiverName.trim() || undefined,
+        items: mappedItems,
+      });
+      messageApi.success(t('app.kuaizhizao.warehouseOutbound.msg.pickingEditSaved'));
+      handleClose();
+      onSuccess?.();
+    } catch (error: unknown) {
+      const err = error as { message?: string; response?: { data?: { detail?: string } } };
+      messageApi.error(
+        err?.message || err?.response?.data?.detail || t('app.kuaizhizao.warehouseOutbound.msg.pickingEditFailed'),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveMaterialBorrow = async () => {
+    if (!detail?.id) return;
+    const items = detail.items || [];
+    try {
+      for (const it of items) {
+        if (it.id == null) continue;
+        const rid = Number(it.id);
+        const wh = editableDeliveryWarehouses[rid];
+        const warehouseId = Number(wh?.id ?? it.warehouse_id ?? detail.warehouse_id ?? 0);
+        if (!(warehouseId > 0)) {
+          throw new Error(
+            t('app.kuaizhizao.warehouseOutbound.msg.selectLineWarehouse', {
+              material: it.material_code || it.material_name || '-',
+            }),
+          );
+        }
+        const loc = editableDeliveryLocations[rid];
+        const locId = loc?.id != null && loc.id > 0 ? loc.id : null;
+        const locCode = loc?.code?.trim() ? loc.code.trim() : null;
+        const needLoc = await lineLocationSelectionRequired(warehouseId, locId, locCode);
+        if (needLoc) {
+          throw new Error(
+            t('app.kuaizhizao.warehouseOutbound.msg.selectLocationForMaterial', {
+              material: it.material_code || it.material_name || '-',
+            }),
+          );
+        }
+      }
+      const mappedItems = items
+        .filter((it) => it.id != null)
+        .map((it) => {
+          const rid = Number(it.id);
+          const qty = Number(editableDeliveryQuantities[rid] ?? it.delivery_quantity ?? 0);
+          if (!(qty > 0)) {
+            throw new Error(
+              t('app.kuaizhizao.warehouseOutbound.msg.requiredQtyMustBePositive', {
+                material: it.material_code || it.material_name || '-',
+              }),
+            );
+          }
+          const wh = editableDeliveryWarehouses[rid];
+          const warehouseId = Number(wh?.id ?? it.warehouse_id ?? detail.warehouse_id ?? 0);
+          const loc = editableDeliveryLocations[rid];
+          const allocs = editableDeliveryBatchAllocs[rid] ?? [];
+          const payload: Record<string, unknown> = {
+            id: rid,
+            borrow_quantity: qty,
+            warehouse_id: warehouseId,
+            warehouse_name: String(wh?.name ?? it.warehouse_name ?? detail.warehouse_name ?? ''),
+            location_id: loc?.id != null && loc.id > 0 ? loc.id : undefined,
+            location_code: loc?.code?.trim() || undefined,
+          };
+          if (allocs.length) {
+            payload.batch_allocations = allocs.map((a) => ({
+              batch_number: a.batchNo,
+              quantity: a.quantity,
+            }));
+            if (allocs.length === 1) payload.batch_number = allocs[0].batchNo;
+          } else {
+            payload.batch_number = String(it.batch_number ?? '').trim() || undefined;
+          }
+          return payload;
+        });
+      for (const it of mappedItems) {
+        const rid = Number(it.id);
+        const meta = deliveryMaterialMeta[rid];
+        const qty = Number(it.borrow_quantity ?? 0);
+        if (!isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) continue;
+        const opts = deliveryBatchOptionsByLineId[rid] ?? [];
+        const allocs = editableDeliveryBatchAllocs[rid] ?? [];
+        if (!isValidOutboundBatchAllocations(allocs, opts, qty)) {
+          messageApi.error(
+            t('app.kuaizhizao.warehouseOutbound.confirm.batchAllocationRequired', {
+              material: String(items.find((r) => Number(r.id) === rid)?.material_code ?? '-'),
+              qty,
+              batches: opts.map((o) => o.value).join('、') || '—',
+            }),
+          );
+          return;
+        }
+      }
+      setSaving(true);
+      await warehouseExecutionApi.materialBorrow.update(String(detail.id), {
+        notes: editableDeliveryNotes,
+        ...(editableDeliveryTime?.isValid()
+          ? { borrow_time: toApiBusinessDocumentDateTime(editableDeliveryTime) }
+          : {}),
+        borrower_id: operatorHook.receiverId,
+        borrower_name: operatorHook.receiverName.trim() || undefined,
         items: mappedItems,
       });
       messageApi.success(t('app.kuaizhizao.warehouseOutbound.msg.pickingEditSaved'));
@@ -815,8 +1206,29 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
     }
     if (isDelivery) {
       await handleSaveDelivery();
+      return;
+    }
+    if (isOtherOutbound) {
+      await handleSaveOtherOutbound();
+      return;
+    }
+    if (isMaterialBorrow) {
+      await handleSaveMaterialBorrow();
     }
   };
+
+  const handleSubmitRef = useRef(handleSubmit);
+  handleSubmitRef.current = handleSubmit;
+
+  useEffect(() => {
+    onSubmittingChange?.(saving);
+  }, [onSubmittingChange, saving]);
+
+  useEffect(() => {
+    if (!embedded || !bindPrimarySubmit) return;
+    bindPrimarySubmit(() => void handleSubmitRef.current());
+    return () => bindPrimarySubmit(null);
+  }, [bindPrimarySubmit, embedded]);
 
   const modalTitle = useMemo(() => {
     const code = detail
@@ -826,11 +1238,11 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
         : '';
     const typeLabel = isPicking
       ? t('app.kuaizhizao.warehouseOutbound.entry.productionPicking')
-      : isDelivery
-        ? t('app.kuaizhizao.warehouseOutbound.entry.salesDelivery')
+      : outboundType
+        ? getOutboundIssueTypeLabel(t, outboundType as OutboundIssueType)
         : t('common.edit');
     return `${t('common.edit')}${typeLabel ? ` ${typeLabel}` : ''}${code ? ` - ${code}` : ''}`;
-  }, [detail, isDelivery, isPicking, record, t]);
+  }, [detail, isPicking, outboundType, record, t]);
 
   const pickingColumns = useMemo(
     () =>
@@ -876,28 +1288,30 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
           if (row.id == null) return row.warehouse_name || '-';
           const rid = Number(row.id);
           const current = editablePickingWarehouses[rid];
+          const materialId = Number(row.material_id || 0);
           return (
-            <Select
+            <UniWhDropdown
               size="small"
-              style={{ width: 140 }}
-              options={pickingWarehouseOptions}
+              style={{ width: 160 }}
+              hostResource={OUTBOUND_HOST_RESOURCE}
+              materialId={materialId > 0 ? materialId : undefined}
+              showStock={materialId > 0}
+              sortByStock={materialId > 0}
               value={current?.id > 0 ? current.id : undefined}
               placeholder={t('app.kuaizhizao.warehouseOutbound.msg.selectWarehouse')}
               getPopupContainer={getPopupContainerInModal}
-              onChange={(value, option) => {
-                const opt = option as { label?: string; name?: string } | undefined;
-                const name =
-                  (typeof opt?.label === 'string' ? opt.label : undefined) ||
-                  opt?.name ||
-                  pickingWarehouseOptions.find((o) => o.value === value)?.name ||
-                  '';
+              onChange={(value, wh) => {
+                const whId = Number(value || 0);
                 setEditablePickingWarehouses((prev) => ({
                   ...prev,
-                  [rid]: { id: Number(value), name },
+                  [rid]: { id: whId, name: wh?.name ?? '' },
                 }));
+                setEditablePickingBatchAllocs((prev) => {
+                  const next = { ...prev };
+                  delete next[rid];
+                  return next;
+                });
               }}
-              showSearch
-              optionFilterProp="label"
             />
           );
         },
@@ -938,7 +1352,6 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
       editablePickingQuantities,
       editablePickingWarehouses,
       editablePickingBatchAllocs,
-      pickingWarehouseOptions,
       deliveryMaterialMeta,
       pickingBatchOptionsByLineId,
       batchOptionsLoading,
@@ -974,7 +1387,137 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
               );
             },
           },
+          ...(isOtherOutbound
+            ? [
+                {
+                  title: t('app.kuaizhizao.warehouseOutbound.field.unitPrice'),
+                  dataIndex: 'unit_price',
+                  width: 120,
+                  align: 'right' as const,
+                  render: (_: unknown, row: OutboundLineItem) => {
+                    if (row.id == null) return formatQuantity(row.unit_price);
+                    const rid = Number(row.id);
+                    return (
+                      <InputNumber
+                        min={0}
+                        precision={priceDecimals}
+                        value={editableOtherOutboundUnitPrices[rid]}
+                        onChange={(v) =>
+                          setEditableOtherOutboundUnitPrices((prev) => ({
+                            ...prev,
+                            [rid]: v == null ? undefined : Number(v),
+                          }))
+                        }
+                        placeholder="0"
+                        style={{ width: 100 }}
+                        size="small"
+                      />
+                    );
+                  },
+                },
+              ]
+            : []),
           { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
+          {
+            title: t('app.kuaizhizao.warehouseOutbound.col.warehouseName'),
+            dataIndex: 'warehouse_name',
+            width: 160,
+            render: (_: unknown, row: OutboundLineItem) => {
+              if (row.id == null) return row.warehouse_name || '-';
+              const rid = Number(row.id);
+              const current = editableDeliveryWarehouses[rid];
+              return (
+                <Select
+                  size="small"
+                  style={{ width: 140 }}
+                  options={deliveryWarehouseOptions}
+                  value={current?.id > 0 ? current.id : undefined}
+                  placeholder={t('app.kuaizhizao.warehouseOutbound.msg.selectWarehouse')}
+                  getPopupContainer={getPopupContainerInModal}
+                  onChange={async (value, option) => {
+                    const opt = option as { label?: string; name?: string } | undefined;
+                    const name =
+                      (typeof opt?.label === 'string' ? opt.label : undefined) ||
+                      opt?.name ||
+                      deliveryWarehouseOptions.find((o) => o.value === value)?.name ||
+                      '';
+                    const whId = Number(value);
+                    setEditableDeliveryWarehouses((prev) => ({
+                      ...prev,
+                      [rid]: { id: whId, name },
+                    }));
+                    setEditableDeliveryLocations((prev) => {
+                      const next = { ...prev };
+                      delete next[rid];
+                      return next;
+                    });
+                    if (whId > 0 && locOptionsByWarehouse[whId] === undefined) {
+                      const [opts, hasLoc] = await Promise.all([
+                        fetchStorageLocationsForWarehouse(whId),
+                        probeWarehouseHasLocations(whId),
+                      ]);
+                      setLocOptionsByWarehouse((prev) => ({ ...prev, [whId]: opts }));
+                      setWhHasLoc((prev) => ({ ...prev, [whId]: hasLoc }));
+                    }
+                  }}
+                  showSearch
+                  optionFilterProp="label"
+                />
+              );
+            },
+          },
+          {
+            title: t('app.kuaizhizao.warehouseOutbound.col.location'),
+            dataIndex: 'location_code',
+            width: 160,
+            render: (_: unknown, row: OutboundLineItem) => {
+              if (row.id == null) return row.location_code || '-';
+              const rid = Number(row.id);
+              const whId = Number(editableDeliveryWarehouses[rid]?.id ?? 0);
+              const locOpts = whId > 0 ? locOptionsByWarehouse[whId] ?? [] : [];
+              const locVal = editableDeliveryLocations[rid]?.id;
+              if (whId > 0 && whHasLoc[whId] === false) {
+                return (
+                  <span className="uni-wh-whole-location-auto">
+                    {t('app.kuaizhizao.warehouseOutbound.pull.wholeLocationAuto')}
+                  </span>
+                );
+              }
+              return (
+                <Select
+                  size="small"
+                  style={{ width: 140 }}
+                  showSearch
+                  optionFilterProp="label"
+                  options={locOpts}
+                  value={locVal}
+                  placeholder={
+                    whId > 0
+                      ? t('app.kuaizhizao.warehouseOutbound.field.selectLocationPlaceholder')
+                      : t('app.kuaizhizao.warehouseOutbound.field.selectWarehouseFirst')
+                  }
+                  getPopupContainer={getPopupContainerInModal}
+                  disabled={!(whId > 0)}
+                  onOpenChange={(openSel) => {
+                    if (openSel && whId > 0 && !locOptionsByWarehouse[whId]?.length) {
+                      void fetchStorageLocationsForWarehouse(whId).then((opts) =>
+                        setLocOptionsByWarehouse((prev) => ({ ...prev, [whId]: opts })),
+                      );
+                    }
+                  }}
+                  onChange={(v) => {
+                    const o = locOpts.find((x) => x.value === v);
+                    setEditableDeliveryLocations((prev) => {
+                      const next = { ...prev };
+                      if (v == null) delete next[rid];
+                      else next[rid] = { id: Number(v), code: o?.code ?? '' };
+                      return next;
+                    });
+                  }}
+                />
+              );
+            },
+          },
           {
             title: t('app.kuaizhizao.warehouseOutbound.col.batchNo'),
             dataIndex: 'batch_number',
@@ -984,8 +1527,7 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
               const rid = Number(row.id);
               const meta = deliveryMaterialMeta[rid];
               if (!isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) return '—';
-              const mid = Number(row.material_id ?? 0);
-              const opts = deliveryBatchOptionsByMaterialId[mid] ?? [];
+              const opts = deliveryBatchOptionsByLineId[rid] ?? [];
               const qty = Number(editableDeliveryQuantities[rid] ?? row.delivery_quantity ?? 0);
               const materialLabel = [row.material_code, row.material_name].filter(Boolean).join(' - ');
               return (
@@ -1049,12 +1591,19 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
       t,
       trackingFlags,
       quantityDecimals,
+      priceDecimals,
       isDelivery,
+      isOtherOutbound,
       editableDeliveryQuantities,
+      editableDeliveryWarehouses,
+      editableDeliveryLocations,
       editableDeliveryBatchAllocs,
       editableDeliverySerials,
+      editableOtherOutboundUnitPrices,
       deliveryMaterialMeta,
-      deliveryBatchOptionsByMaterialId,
+      deliveryWarehouseOptions,
+      locOptionsByWarehouse,
+      deliveryBatchOptionsByLineId,
       batchOptionsLoading,
       deliverySerialOptionsByLineId,
       deliverySerialOptionsLoadingByLineId,
@@ -1062,34 +1611,36 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
     ],
   );
 
-  if (!isPicking && !isDelivery) {
+  const activeDeliveryColumns = useMemo(() => {
+    if (isOtherOutbound) {
+      return deliveryColumns.filter(
+        (c) => c.dataIndex !== 'warehouse_name' && c.dataIndex !== 'serial_numbers',
+      );
+    }
+    if (isMaterialBorrow) {
+      return deliveryColumns.filter((c) => c.dataIndex !== 'serial_numbers');
+    }
+    return deliveryColumns;
+  }, [deliveryColumns, isMaterialBorrow, isOtherOutbound]);
+
+  if (!isPicking && !isDeliveryLike) {
     return null;
   }
 
-  return (
-    <FormModalTemplate
-      title={modalTitle}
-      open={open}
-      onClose={handleClose}
-      onFinish={handleSubmit}
-      isEdit
-      loading={saving}
-      width={MODAL_CONFIG.LARGE_WIDTH}
-      grid={false}
-    >
+  const formBody = (
+    <>
       {isPicking ? (
-        <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Row gutter={16}>
           <Col span={8}>
-            <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
-              {t('app.kuaizhizao.warehouseOutbound.field.documentDate')}
-            </Typography.Text>
-            <DatePicker
-              style={{ width: '100%' }}
-              value={editablePickingTime}
-              onChange={(v) => setEditablePickingTime(v ? v.startOf('day') : null)}
-              getPopupContainer={getPopupContainerInModal}
-              disabled={loading || saving}
-            />
+            <Form.Item label={t('app.kuaizhizao.warehouseOutbound.field.documentDate')}>
+              <DatePicker
+                style={{ width: '100%' }}
+                value={editablePickingTime}
+                onChange={(v) => setEditablePickingTime(v ? v.startOf('day') : null)}
+                getPopupContainer={getPopupContainerInModal}
+                disabled={loading || saving}
+              />
+            </Form.Item>
           </Col>
           <Col span={8}>
             <OutboundEntryOperatorField
@@ -1102,44 +1653,43 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
           </Col>
         </Row>
       ) : null}
-      {isDelivery ? (
-        <Row gutter={16} style={{ marginBottom: 16 }}>
+      {isDeliveryLike ? (
+        <Row gutter={16}>
+          {isOtherOutbound ? (
+            <Col span={8}>
+              <Form.Item
+                label={t('app.kuaizhizao.otherOutbound.field.pickDate')}
+                required
+              >
+                <DatePicker
+                  style={{ width: '100%' }}
+                  value={editablePickDate}
+                  onChange={(v) => setEditablePickDate(v ? v.startOf('day') : null)}
+                  getPopupContainer={getPopupContainerInModal}
+                  disabled={loading || saving}
+                />
+              </Form.Item>
+            </Col>
+          ) : null}
           <Col span={8}>
-            <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
-              {t('app.kuaizhizao.warehouseOutbound.field.documentDate')}
-            </Typography.Text>
-            <DatePicker
-              style={{ width: '100%' }}
-              value={editableDeliveryTime}
-              onChange={(v) => setEditableDeliveryTime(v ? v.startOf('day') : null)}
-              getPopupContainer={getPopupContainerInModal}
-              disabled={loading || saving}
-            />
+            <Form.Item label={t('app.kuaizhizao.warehouseOutbound.field.documentDate')}>
+              <DatePicker
+                style={{ width: '100%' }}
+                value={editableDeliveryTime}
+                onChange={(v) => setEditableDeliveryTime(v ? v.startOf('day') : null)}
+                getPopupContainer={getPopupContainerInModal}
+                disabled={loading || saving}
+              />
+            </Form.Item>
           </Col>
           <Col span={8}>
-            <OutboundEntryOperatorField hook={operatorHook} />
-          </Col>
-          <Col span={8}>
-            <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
-              {t('app.kuaizhizao.warehouseOutbound.field.warehouse')}
-            </Typography.Text>
-            <Select
-              style={{ width: '100%' }}
-              options={deliveryWarehouseOptions}
-              value={editableDeliveryWarehouse.id > 0 ? editableDeliveryWarehouse.id : undefined}
-              placeholder={t('app.kuaizhizao.warehouseOutbound.msg.selectWarehouse')}
-              getPopupContainer={getPopupContainerInModal}
-              onChange={(value, option) => {
-                const opt = option as { label?: string; name?: string } | undefined;
-                const name =
-                  (typeof opt?.label === 'string' ? opt.label : undefined) ||
-                  opt?.name ||
-                  deliveryWarehouseOptions.find((o) => o.value === value)?.name ||
-                  '';
-                setEditableDeliveryWarehouse({ id: Number(value), name });
-              }}
-              showSearch
-              optionFilterProp="label"
+            <OutboundEntryOperatorField
+              hook={operatorHook}
+              label={
+                isMaterialBorrow
+                  ? t('app.kuaizhizao.materialBorrow.col.borrower')
+                  : undefined
+              }
             />
           </Col>
         </Row>
@@ -1156,7 +1706,7 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
           loading={loading}
           rowKey={(row) => String(row.id ?? row.material_code)}
           dataSource={detail?.items || []}
-          columns={isPicking ? pickingColumns : deliveryColumns}
+          columns={isPicking ? pickingColumns : activeDeliveryColumns}
           scroll={{ x: 'max-content' }}
           style={{ width: '100%', margin: 0 }}
         />
@@ -1177,6 +1727,26 @@ export const OutboundHubEditModal: React.FC<OutboundHubEditModalProps> = ({
           />
         </Col>
       </Row>
+    </>
+  );
+
+  if (embedded) {
+    if (!modalActive) return null;
+    return formBody;
+  }
+
+  return (
+    <FormModalTemplate
+      title={modalTitle}
+      open={open}
+      onClose={handleClose}
+      onFinish={handleSubmit}
+      isEdit
+      loading={saving}
+      width={MODAL_CONFIG.LARGE_WIDTH}
+      grid={false}
+    >
+      {formBody}
     </FormModalTemplate>
   );
 };

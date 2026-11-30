@@ -4,16 +4,20 @@
  * 记录从客户收取的款项，可用于核销应收单。
  */
 import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
-import { rowActionKind, rowActionSettleVoucher, rowActionCreateRefund, rowActionLabelKeep } from '../../../../../components/uni-action';
+import {
+  rowActionKind,
+  rowActionSettleVoucher,
+  rowActionCreateRefund,
+  rowActionLabelKeep,
+} from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
-import { ActionType, ProColumns, ProFormInstance } from '@ant-design/pro-components';
-import { App, Button, Modal, Form, theme } from 'antd';
-import { ProForm, ProFormDatePicker, ProFormDigit, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
-import { PlusOutlined } from '@ant-design/icons';
+import { ActionType, ProColumns } from '@ant-design/pro-components';
+import type { ProFormInstance } from '@ant-design/pro-components';
+import { App, Button, Modal, Form, Space, Spin, Typography, theme } from 'antd';
+import { ModalForm, ProForm, ProFormDatePicker, ProFormDigit, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
+import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { apiRequest } from '../../../../../services/api';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
-import { postSubmitReview } from '../../../../../services/uniAudit';
 import { useTranslation } from 'react-i18next';
 import { UniTable } from '../../../../../components/uni-table';
 import {
@@ -24,14 +28,26 @@ import {
   withDocumentSubmitCombinedItem,
   type UniBatchMenuItem,
 } from '../../../../../components/uni-batch';
+import { isPendingReviewStatus } from '../../../../kuaizhizao/constants/documentStatus';
+import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
 import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DetailDrawerActions,
-  FormModalTemplate,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
   ListPageTemplate,
   MODAL_CONFIG,
   MODAL_NESTED_ABOVE_PARENT_OFFSET,
 } from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import {
+  RECEIPT_LIST_PATH,
+  receiptCreatePath,
+  receiptEditPath,
+  type ReceiptCopySeedState,
+} from './receiptPaths';
 import { resolveFormListFieldForSubmit } from '../../../../../utils/formListItems';
 import { ReceiptVoucherFormBody } from '../shared/ReceiptVoucherFormBody';
 import {
@@ -59,10 +75,7 @@ import {
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import {
   UniPullQueryModal,
-  filterByPullScope,
-  paginatePullRows,
   renderPullQueryReviewStatus,
-  UNI_PULL_QUERY_MAX_FETCH_LIMIT,
   useUniPullQuery,
 } from '../../../../../components/uni-pull-query';
 import dayjs from 'dayjs';
@@ -91,8 +104,8 @@ import {
   LedgerAccountFormFields,
   resolveFinanceVoucherReferenceNote,
 } from '../../../components/LedgerAccountFormFields';
-import { linkAcceptanceNoteAfterVoucherCreate } from '../../../components/AcceptanceBillLinkFields';
 import { ReceiptCounterpartyPayerFormSection } from '../shared/ReceiptCounterpartyPayerFormSection';
+import { linkAcceptanceNoteAfterVoucherCreate } from '../../../components/AcceptanceBillLinkFields';
 import { financeNoteService, type FinanceNote } from '../../../services/finance/note';
 import DocumentAttachmentsField from '../../../../kuaizhizao/components/DocumentAttachmentsField';
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../../kuaizhizao/utils/documentAttachments';
@@ -107,10 +120,6 @@ import {
 } from '../../../utils/financeListCore';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
-import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
-import { isPendingReviewStatus } from '../../../../kuaizhizao/constants/documentStatus';
-import { createListAuditPhaseColumn } from '../../../../kuaizhizao/pages/sales-management/shared/listAuditPhaseColumn';
-import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { MarkerTag } from '../../../../../constants/statusBadges';
@@ -125,22 +134,54 @@ import { canCorrectFinanceVoucher, canCreateRefundFromVoucher, isFinanceVoucherC
 import { RECEIPT_REFUND_RESOURCE } from '../../../services/finance/receipt-refund';
 type PullReceivableCandidate = ReceiptPullCandidate;
 
+import { loadFinancePullCandidatePage } from '../shared/loadFinancePullCandidatePage';
+
 const R = 'app.kuaicaiwu.receipt';
 const RECEIPT_RESOURCE = 'kuaicaiwu:receipt';
+
+function receiptReviewRaw(record: ReceiptVoucher): string {
+  return String(record.review_status || '').trim();
+}
+
+function receiptReviewEditable(record: ReceiptVoucher): boolean {
+  const raw = receiptReviewRaw(record);
+  return raw === '' || raw === '草稿' || raw === 'draft' || raw === '驳回' || raw === 'rejected' || raw === '已驳回';
+}
 
 function receiptReviewApproved(record: ReceiptVoucher): boolean {
   return record.audit?.phase === 'approved';
 }
 
 const ReceiptsPage: React.FC = () => {
+  const { message: messageApi } = App.useApp();
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const location = useLocation();
   const actionRef = useRef<ActionType>();
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [editingRecord, setEditingRecord] = useState<ReceiptVoucher | null>(null);
+  const editRouteMatch = location.pathname.match(/\/receipts\/(\d+)\/edit$/);
+  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
+  const isEditPage =
+    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
+  const isCreatePage = location.pathname.endsWith('/receipts/new');
+  const isFormPage = isCreatePage || isEditPage;
+  const leaveReceiptFormPage = useLeaveFormTab(RECEIPT_LIST_PATH);
+  const formPageInitRef = useRef<string | null>(null);
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [editingForForm, setEditingForForm] = useState<ReceiptVoucher | null>(null);
+  const commitAfterSaveRef = useRef(false);
+  const receiptFormRef = useRef<ProFormInstance>();
+
+  const receiptFormLinePull = useReceiptVoucherFormLinePull({ formRef: receiptFormRef });
+  useSubmitShortcut(() => {
+    commitAfterSaveRef.current = false;
+    receiptFormRef.current?.submit();
+  }, isFormPage);
   const [pullPreviewOpen, setPullPreviewOpen] = useState(false);
   const [pullPreviewLoading, setPullPreviewLoading] = useState(false);
   const [pullPreviewData, setPullPreviewData] = useState<ReceiptPullPreview | null>(null);
-  const [pullPreviewSourceId, setPullPreviewSourceId] = useState<number | null>(null);
+  const [pullPreviewSourceIds, setPullPreviewSourceIds] = useState<number[]>([]);
   const [pullForm] = Form.useForm();
   const pullFromReceivableCloseRef = useRef<(() => void) | null>(null);
   const pullFromReceivableOpenRef = useRef<(() => void) | null>(null);
@@ -151,24 +192,15 @@ const ReceiptsPage: React.FC = () => {
   const [customerOptions, setCustomerOptions] = useState<{ label: string; value: number }[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [remediationVoucher, setRemediationVoucher] = useState<RemediationVoucherSnapshot | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailRecord, setDetailRecord] = useState<ReceiptVoucher | null>(null);
+  const [remediationVoucher, setRemediationVoucher] = useState<RemediationVoucherSnapshot | null>(null);
   const [linkedNote, setLinkedNote] = useState<FinanceNote | null>(null);
   const detailRetryIdRef = useRef<number | null>(null);
-  const { message: messageApi } = App.useApp();
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  const location = useLocation();
   const pullFromReceivableAction = getKuaicaiwuDocumentAction('receipt.pull_from_receivable');
   const receiptPerms = useResourcePermissions(RECEIPT_RESOURCE);
   const receiptAuditEnabled = useAuditRequired('receipt', false);
-  const receiptAuditColumn = useMemo(
-    () => createListAuditPhaseColumn<ReceiptVoucher>({ t, auditEnabled: receiptAuditEnabled }),
-    [t, receiptAuditEnabled],
-  );
-  const commitAfterSaveRef = useRef(false);
   const handleReceiptAuditBatchSuccess = useCallback(() => {
     setSelectedRowKeys([]);
     actionRef.current?.reload();
@@ -189,18 +221,6 @@ const ReceiptsPage: React.FC = () => {
       entityName: t(`${R}.entityName`),
     },
   });
-  const {
-    runAfterPersist: runReceiptSaveAndAudit,
-    initiatorModal: receiptSaveAndAuditInitiatorModal,
-  } = useDocumentFormCommitAndSubmitReview({
-    entityType: 'receipt',
-    entityLabel: t(`${R}.entityName`),
-    commit: (id) => receiptService.commitReceipt(id),
-    submitReview: (id, payload) => postSubmitReview('receipt', id, payload),
-    onSuccess: () => {
-      actionRef.current?.reload();
-    },
-  });
   const receiptRefundPerms = useResourcePermissions(RECEIPT_REFUND_RESOURCE);
   const { openFinanceVoucherDetail } = useFinanceVoucherDetail();
   const voucherLinkHandlers = useMemo(
@@ -214,15 +234,6 @@ const ReceiptsPage: React.FC = () => {
 
   const paymentMethodOptions = useMemo(() => getPaymentMethodOptions(t), [t]);
   const receiptSettlementTypeOptions = useMemo(() => getReceiptSettlementTypeOptions(t), [t]);
-  const createReceiptFormRef = useRef<ProFormInstance>();
-  const editReceiptFormRef = useRef<ProFormInstance>();
-  const createLinePull = useReceiptVoucherFormLinePull({ formRef: createReceiptFormRef });
-  const editLinePull = useReceiptVoucherFormLinePull({ formRef: editReceiptFormRef });
-  useSubmitShortcut(() => {
-    commitAfterSaveRef.current = false;
-    if (createModalVisible) createReceiptFormRef.current?.submit();
-    else editReceiptFormRef.current?.submit();
-  }, createModalVisible || Boolean(editingRecord));
 
   useEffect(() => {
     const load = async () => {
@@ -319,10 +330,10 @@ const ReceiptsPage: React.FC = () => {
   };
 
   const handleCreate = async (values: any) => {
-    let formValues: any = {
+    let formValues = {
       ...(values as Record<string, unknown>),
       pull_lines: resolveFormListFieldForSubmit(
-        createReceiptFormRef,
+        receiptFormRef,
         values as Record<string, unknown>,
         'pull_lines',
       ),
@@ -373,7 +384,7 @@ const ReceiptsPage: React.FC = () => {
       try {
         await linkAcceptanceNoteAfterVoucherCreate(
           'receivable',
-          formValues.note_id as number | undefined,
+          values.note_id,
           created.id,
           'receipt',
         );
@@ -383,18 +394,20 @@ const ReceiptsPage: React.FC = () => {
         );
       }
       if (commitAfterSaveRef.current) {
-        setCreateModalVisible(false);
-        actionRef.current?.reload();
         try {
-          await runReceiptSaveAndAudit(created.id);
-        } catch {
+          await receiptService.commitReceipt(created.id);
+          messageApi.success(t(`${R}.toolbar.submitted`));
+        } catch (commitError) {
+          messageApi.error(getApiErrorMessage(commitError, t('common.operationFailed')));
+          leaveReceiptFormPage();
+          actionRef.current?.reload();
           return false;
         }
       } else {
         messageApi.success(t(`${R}.createSuccess`));
-        setCreateModalVisible(false);
-        actionRef.current?.reload();
       }
+      leaveReceiptFormPage();
+      actionRef.current?.reload();
     } catch (error) {
       messageApi.error(getApiErrorMessage(error, t('common.createFailed')));
       return false;
@@ -404,25 +417,54 @@ const ReceiptsPage: React.FC = () => {
 
   const resetPullPreview = () => {
     setPullPreviewOpen(false);
-    setPullPreviewSourceId(null);
+    setPullPreviewSourceIds([]);
     setPullPreviewData(null);
     pullForm.resetFields();
   };
 
   const openPullPreview = async (
-    receivableId: number,
+    sourceIdsInput: number | number[],
     options?: { closeSourceModal?: () => void; reopenSourceModal?: () => void },
   ) => {
+    const sourceIds = (Array.isArray(sourceIdsInput) ? sourceIdsInput : [sourceIdsInput])
+      .map((id) => Number(id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+    if (!sourceIds.length) return;
+
     options?.closeSourceModal?.();
-    setPullPreviewOpen(true);
+    setPullPreviewOpen(false);
     setPullPreviewLoading(true);
     setPullPreviewData(null);
-    setPullPreviewSourceId(receivableId);
+    setPullPreviewSourceIds(sourceIds);
     const hideLoading = messageApi.loading(t(`${R}.pullPreviewLoading`), 0);
     try {
-      const data = await receiptService.previewPullFromReceivable(receivableId);
+      const data =
+        sourceIds.length === 1
+          ? await receiptService.previewPullFromReceivable(sourceIds[0])
+          : await receiptService.previewPullFromReceivables(sourceIds);
+      if (data.has_blocking_issues) {
+        messageApi.warning(
+          receiptCapabilityReasonMessage(data.blocking_reason, t) || t(`${R}.pullPreviewBlocked`),
+        );
+        resetPullPreview();
+        options?.reopenSourceModal?.();
+        return;
+      }
+      const maxPush =
+        Number(
+          data.max_push_total ??
+            (data.items || []).reduce(
+              (sum, row) => sum + Number(row.max_push_quantity ?? 0),
+              0,
+            ),
+        ) || 0;
+      if (maxPush <= 0) {
+        messageApi.warning(t(`${R}.pullNoReceivableAmount`));
+        resetPullPreview();
+        options?.reopenSourceModal?.();
+        return;
+      }
       setPullPreviewData(data);
-      const maxPush = Number(data.items?.[0]?.max_push_quantity ?? 0);
       pullForm.setFieldsValue({
         source_code: data.source_code,
         customer_id: data.customer_id,
@@ -464,20 +506,18 @@ const ReceiptsPage: React.FC = () => {
 
   const pullFromReceivableQuery = useUniPullQuery<PullReceivableCandidate>({
     rowKey: 'id',
-    selectionType: 'radio',
+    selectionType: 'checkbox',
     scopeOptions: pullQueryScopeOptions,
     defaultScope: 'pullable',
     isRowDisabled: (record) => !isPullReceiptSelectable(record),
-    loadData: async ({ keyword, page, pageSize, scope }) => {
+    loadData: async (params) => {
       try {
-        const res = await receiptService.listReceivablePullCandidates({
-          skip: 0,
-          limit: UNI_PULL_QUERY_MAX_FETCH_LIMIT,
-          keyword: keyword.trim() || undefined,
-        });
-        const rows = res.data || [];
-        const filtered = filterByPullScope(rows, scope, isPullReceiptSelectable);
-        return paginatePullRows(filtered, page, pageSize);
+        return await loadFinancePullCandidatePage(
+          params,
+          params.scope,
+          isPullReceiptSelectable,
+          (api) => receiptService.listReceivablePullCandidates(api),
+        );
       } catch (e: any) {
         messageApi.error(
           e?.response?.data?.detail?.message || e?.response?.data?.detail || e?.message || t(`${R}.loadSourceFailed`),
@@ -486,12 +526,25 @@ const ReceiptsPage: React.FC = () => {
       }
     },
     onConfirm: async (keys, rows) => {
-      const selected = rows.find((x) => String(x.id) === String(keys[0]));
-      if (!selected?.id) {
+      const selectedIds = rows
+        .filter((x) => keys.some((k) => String(k) === String(x.id)))
+        .map((x) => Number(x.id))
+        .filter((id) => Number.isFinite(id) && id > 0);
+      if (!selectedIds.length) {
         messageApi.warning(t(`${R}.selectSource`, { label: pullFromReceivableAction.sourceLabel }));
         return;
       }
-      await openPullPreview(selected.id, {
+      const customerIds = new Set(
+        rows
+          .filter((x) => selectedIds.includes(Number(x.id)))
+          .map((x) => Number(x.customer_id ?? 0))
+          .filter((id) => id > 0),
+      );
+      if (customerIds.size > 1) {
+        messageApi.warning(t(`${R}.sameCustomerRequired`));
+        return;
+      }
+      await openPullPreview(selectedIds, {
         closeSourceModal: () => pullFromReceivableCloseRef.current?.(),
         reopenSourceModal: () => pullFromReceivableOpenRef.current?.(),
       });
@@ -508,7 +561,7 @@ const ReceiptsPage: React.FC = () => {
   }, [location.state, location.pathname, navigate]);
 
   const handlePullCreateSubmit = async (values: any) => {
-    if (!pullPreviewData || !pullPreviewSourceId) return false;
+    if (!pullPreviewData || !pullPreviewSourceIds.length) return false;
     if (pullPreviewData.has_blocking_issues) return false;
     try {
       assertBankAccountForPaymentMethod(values.payment_method, values.bank_account_id, t);
@@ -516,7 +569,14 @@ const ReceiptsPage: React.FC = () => {
       messageApi.warning((e as Error).message);
       return false;
     }
-    const maxPush = Number(pullPreviewData.items?.[0]?.max_push_quantity ?? 0);
+    const maxPush =
+      Number(
+        pullPreviewData.max_push_total ??
+          (pullPreviewData.items || []).reduce(
+            (sum, row) => sum + Number(row.max_push_quantity ?? 0),
+            0,
+          ),
+      ) || 0;
     const totalAmount = Number(values.total_amount) || 0;
     if (totalAmount <= 0) {
       messageApi.warning(t(`${R}.amountRequired`));
@@ -532,7 +592,8 @@ const ReceiptsPage: React.FC = () => {
         customer_id: Number(pullPreviewData.customer_id || 0),
         customer_name: pullPreviewData.customer_name || '',
         source_type: 'receivable',
-        source_id: pullPreviewSourceId,
+        source_id: pullPreviewSourceIds[0],
+        source_ids: pullPreviewSourceIds,
         total_amount: totalAmount,
         receipt_date: formatDateTime(values.receipt_date || dayjs(), 'YYYY-MM-DD'),
         payment_method: values.payment_method,
@@ -653,21 +714,18 @@ const ReceiptsPage: React.FC = () => {
         }
   };
 
-  const openEdit = async (record: ReceiptVoucher) => {
-    try {
-      const full = await receiptService.getReceipt(record.id);
-      setEditingRecord(full);
-    } catch (e) {
-      messageApi.error(getApiErrorMessage(e, t('common.operationFailed')));
-    }
+  const openEdit = (record: ReceiptVoucher) => {
+    const id = Number(record.id);
+    if (!(id > 0)) return;
+    navigate(receiptEditPath(id));
   };
 
   const handleUpdate = async (values: any) => {
-    if (!editingRecord) return false;
-    let formValues: any = {
+    if (!editingForForm) return false;
+    let formValues = {
       ...(values as Record<string, unknown>),
       pull_lines: resolveFormListFieldForSubmit(
-        editReceiptFormRef,
+        receiptFormRef,
         values as Record<string, unknown>,
         'pull_lines',
       ),
@@ -683,7 +741,7 @@ const ReceiptsPage: React.FC = () => {
       messageApi.warning((e as Error).message);
       return false;
     }
-    if (editingRecord.status === 'Draft') {
+    if (editingForForm.status === 'Draft') {
       const pullLineError = requireReceiptPullLinesForNormalSettlement(
         formValues.settlement_type,
         formValues.pull_lines,
@@ -695,12 +753,12 @@ const ReceiptsPage: React.FC = () => {
         return false;
       }
     }
-    const pull_lines =
-      editingRecord.status === 'Draft'
+  const pull_lines =
+      editingForForm.status === 'Draft'
         ? mapFormPullLinesToApi(formValues.pull_lines)
         : undefined;
     try {
-      await receiptService.updateReceipt(editingRecord.id, {
+      await receiptService.updateReceipt(editingForForm.id, {
         customer_id: formValues.customer_id,
         customer_name: customerOptions.find((o) => o.value === formValues.customer_id)?.label || '',
         total_amount: formValues.total_amount,
@@ -720,20 +778,14 @@ const ReceiptsPage: React.FC = () => {
         attachments: normalizeDocumentAttachments(formValues.attachments),
       });
       if (commitAfterSaveRef.current) {
-        setEditingRecord(null);
-        actionRef.current?.reload();
-        refreshOpenDetail();
-        try {
-          await runReceiptSaveAndAudit(editingRecord.id);
-        } catch {
-          return false;
-        }
+        await receiptService.commitReceipt(editingForForm.id);
+        messageApi.success(t(`${R}.toolbar.submitted`));
       } else {
         messageApi.success(t('common.updateSuccess'));
-        setEditingRecord(null);
-        actionRef.current?.reload();
-        refreshOpenDetail();
       }
+      leaveReceiptFormPage();
+      actionRef.current?.reload();
+      refreshOpenDetail();
       return true;
     } catch (e: any) {
       messageApi.error(e?.message || t('common.updateFailed'));
@@ -889,7 +941,7 @@ const ReceiptsPage: React.FC = () => {
 
   const receiptToolbarAuditMenus = useMemo(() => {
     const selected = tableRowsRef.current.filter((row) => selectedRowKeys.includes(row.id));
-    const reviewOf = (row: ReceiptVoucher) => String(row.review_status || '').trim();
+    const reviewOf = (row: ReceiptVoucher) => receiptReviewRaw(row);
     const allowed = (row: ReceiptVoucher, key: string) => pickCapability(row, key)?.allowed === true;
     const run = (
       records: ReceiptVoucher[],
@@ -915,6 +967,10 @@ const ReceiptsPage: React.FC = () => {
     const submitRows = selected.filter((row) => allowed(row, 'submit'));
     const canSubmit = Boolean(receiptPerms.canAction?.('submit'));
     const submitDisabled = !selected.some((row) => allowed(row, 'submit'));
+    const onBatchSuccess = () => {
+      setSelectedRowKeys([]);
+      actionRef.current?.reload();
+    };
     const submitItems: UniBatchMenuItem[] = withDocumentSubmitCombinedItem(
       [
         {
@@ -958,10 +1014,7 @@ const ReceiptsPage: React.FC = () => {
         permAllowed: canSubmit,
         commit: (id) => receiptService.commitReceipt(id),
         submitReview: (id) => receiptService.submitReceiptForReview(id),
-        onSuccess: () => {
-          setSelectedRowKeys([]);
-          actionRef.current?.reload();
-        },
+        onSuccess: onBatchSuccess,
       },
     );
     const approveRows = selected.filter(
@@ -1038,6 +1091,17 @@ const ReceiptsPage: React.FC = () => {
     },
   ], [t, receiptRefundPerms.canCreate]);
 
+  const receiptToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(
+    () => [
+      ...receiptToolbarAuditMenus.submitItems,
+      { key: 'receipt-batch-div-audit', label: '—', disabled: true, onClick: () => {} },
+      ...receiptToolbarAuditMenus.auditItems,
+      { key: 'receipt-batch-div-ops', label: '—', disabled: true, onClick: () => {} },
+      ...batchMenuItems,
+    ],
+    [batchMenuItems, receiptToolbarAuditMenus.auditItems, receiptToolbarAuditMenus.submitItems],
+  );
+
   const columns: ProColumns<ReceiptVoucher>[] = useMemo(() => [
     ...financeDocCodePartnerSearchColumns({
       docCodeLabel: t(`${R}.col.code`),
@@ -1068,11 +1132,6 @@ const ReceiptsPage: React.FC = () => {
           onSecondaryClick={() => openDetail(r)}
         />
       ),
-    },
-    {
-      title: t('app.kuaicaiwu.common.customer'),
-      dataIndex: 'customer_name',
-      hideInTable: true,
     },
     {
       title: t(`${R}.col.totalAmount`),
@@ -1180,7 +1239,7 @@ const ReceiptsPage: React.FC = () => {
       render: (_, record) => record.notes || '—',
     },
     {
-      title: t(`${R}.settlementType`),
+      title: t(`${R}.settlementType.label`),
       dataIndex: 'settlement_type',
       hideInTable: true,
       order: 15,
@@ -1198,7 +1257,6 @@ const ReceiptsPage: React.FC = () => {
       valueEnum: buildVoucherStatusEnum(t),
     },
     ...financeDocCreatedUpdatedColumns<ReceiptVoucher>(t),
-    ...(receiptAuditColumn ? [receiptAuditColumn] : []),
     {
       title: t('app.kuaicaiwu.common.lifecycle'),
       key: 'lifecycle',
@@ -1231,7 +1289,9 @@ const ReceiptsPage: React.FC = () => {
         if (record.status === 'Draft' && receiptReviewApproved(record) && receiptPerms.canAction?.('audit')) {
           acts.push(
             <ActionConfirmPopconfirm title={t(`${R}.confirmTitle`)} description={t(`${R}.confirmContent`, { code: record.receipt_code })} onConfirm={() => executeConfirm(record)}>
-              <Button key="cf" {...rowActionKind('audit')} onClick={(e) => e.stopPropagation()} />
+              <Button key="cf" {...rowActionKind('audit')} {...rowActionLabelKeep()} onClick={(e) => e.stopPropagation()}>
+                {t(`${R}.confirmAction`)}
+              </Button>
             </ActionConfirmPopconfirm>,
           );
         }
@@ -1289,7 +1349,7 @@ const ReceiptsPage: React.FC = () => {
             </Button>,
           );
         }
-        if (record.status === 'Draft' && receiptPerms.canUpdate) {
+        if (record.status === 'Draft' && receiptReviewEditable(record) && receiptPerms.canUpdate) {
           acts.push(
             <Button key="ed" {...rowActionKind('update')} onClick={() => openEdit(record)} />,
           );
@@ -1305,7 +1365,9 @@ const ReceiptsPage: React.FC = () => {
               description={t(`${R}.unconfirmContent`, { code: record.receipt_code })}
               onConfirm={() => executeUnconfirm(record)}
             >
-              <Button key="uc" {...rowActionKind('revoke')} onClick={(e) => e.stopPropagation()} />
+              <Button key="uc" {...rowActionKind('revoke')} {...rowActionLabelKeep()} onClick={(e) => e.stopPropagation()}>
+                {t(`${R}.unconfirm`)}
+              </Button>
             </ActionConfirmPopconfirm>,
           );
         }
@@ -1317,28 +1379,198 @@ const ReceiptsPage: React.FC = () => {
         ) {
           acts.push(
             <ActionConfirmPopconfirm title={t(`${R}.voidTitle`)} description={t(`${R}.voidContent`, { code: record.receipt_code })} onConfirm={() => executeCancel(record)}>
-              <Button key="ca" {...rowActionKind('revoke')} onClick={(e) => e.stopPropagation()} />
-            </ActionConfirmPopconfirm>,
-          );
-        }
-        if (
-          canCorrectFinanceVoucher(record) &&
-          receiptPerms.canDelete &&
-          (record.status === 'Draft' || record.status === 'Cancelled' || record.status === 'Confirmed')
-        ) {
-          acts.push(
-            <ActionConfirmPopconfirm title={t(`${R}.deleteTitle`)} description={t(`${R}.deleteContent`, { code: record.receipt_code })} okType="danger" onConfirm={() => executeDelete(record)}>
-              <Button key="del" {...rowActionKind('delete')} onClick={(e) => e.stopPropagation()} />
+              <Button key="ca" {...rowActionKind('revoke')} {...rowActionLabelKeep()} onClick={(e) => e.stopPropagation()}>
+                {t(`${R}.voidAction`)}
+              </Button>
             </ActionConfirmPopconfirm>,
           );
         }
         return acts;
       },
     },
-  ], [t, customerOptions, receiptPerms, receiptRefundPerms, navigate, openDetail, handleConfirm, executeRepairSettle, handleCancel, handleDelete, receiptSettlementTypeOptions, receiptAuditColumn]);
+  ], [t, customerOptions, receiptPerms, receiptRefundPerms, navigate, openDetail, handleConfirm, handleCancel, handleDelete, receiptSettlementTypeOptions]);
 
+
+
+  const buildReceiptFormInitialValues = (detail: ReceiptVoucher) => ({
+    customer_id: detail.customer_id,
+    total_amount: detail.total_amount,
+    receipt_date: detail.receipt_date ? dayjs(detail.receipt_date) : dayjs(),
+    payment_method: detail.payment_method,
+    settlement_type: detail.settlement_type || 'normal',
+    bank_account_id: detail.bank_account_id,
+    bank_account: detail.bank_account,
+    counterparty_account_name: detail.counterparty_account_name,
+    counterparty_bank_name: detail.counterparty_bank_name,
+    counterparty_bank_account: detail.counterparty_bank_account,
+    notes: detail.notes,
+    attachments: mapAttachmentsToUploadList(
+      detail.attachments as Parameters<typeof mapAttachmentsToUploadList>[0],
+    ),
+    pull_lines: (detail.pull_lines ?? []).map((line) => ({
+      sourceType: line.source_type,
+      sourceId: line.source_id,
+      sourceCode: line.source_code,
+      receiptAmount: line.amount,
+      maxAmount: line.max_amount,
+    })),
+  });
+
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      setEditingForForm(null);
+      return;
+    }
+    if (isCreatePage) {
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setEditingForForm(null);
+      const copyState = location.state as ReceiptCopySeedState | null;
+      const seed = copyState?.receiptCopySeed;
+      const base = {
+        receipt_date: dayjs(),
+        payment_method: BANK_TRANSFER_PAYMENT_METHOD,
+        settlement_type: 'normal',
+      };
+      receiptFormRef.current?.resetFields();
+      receiptFormRef.current?.setFieldsValue(seed ? { ...base, ...seed } : base);
+      return;
+    }
+    if (!isEditPage || editRouteId == null) return;
+    const initKey = `edit-${editRouteId}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void receiptService
+      .getReceipt(editRouteId)
+      .then((detail) => {
+        if (detail.status !== 'Draft' || !receiptReviewEditable(detail)) {
+          messageApi.error(t(`${R}.editDraftOnly`));
+          leaveReceiptFormPage();
+          return;
+        }
+        setEditingForForm(detail);
+        receiptFormRef.current?.resetFields();
+        receiptFormRef.current?.setFieldsValue(buildReceiptFormInitialValues(detail));
+      })
+      .catch((e) => {
+        messageApi.error(getApiErrorMessage(e, t('common.operationFailed')));
+        leaveReceiptFormPage();
+      })
+      .finally(() => setFormPageLoading(false));
+  }, [
+    editRouteId,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    leaveReceiptFormPage,
+    location.key,
+    location.state,
+    messageApi,
+    t,
+  ]);
+
+  const receiptFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveReceiptFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {isCreatePage
+            ? t('app.kuaizhizao.menu.finance-management.receipts.new')
+            : t('app.kuaizhizao.menu.finance-management.receipts.edit')}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveReceiptFormPage}
+        onSaveDraft={() => {
+          commitAfterSaveRef.current = false;
+          void receiptFormRef.current?.submit?.();
+        }}
+        onPrimarySubmit={() => {
+          commitAfterSaveRef.current = true;
+          void receiptFormRef.current?.submit?.();
+        }}
+        isCreatePage={isCreatePage}
+        showSaveDraft
+        saveDraftLabel={t('common.save')}
+        primaryCreateLabel={t('common.submit')}
+        primarySaveLabel={t('common.submit')}
+        primaryLoading={formSubmitting}
+        saveDraftLoading={formSubmitting}
+      />
+    </>
+  );
+
+  const handleReceiptFormFinish = async (values: Record<string, unknown>) => {
+    setFormSubmitting(true);
+    try {
+      if (isCreatePage) {
+        await handleCreate(values);
+      } else {
+        await handleUpdate(values);
+      }
+    } finally {
+      setFormSubmitting(false);
+    }
+  };
+
+  if (isFormPage) {
+    const showPullLines = isCreatePage || editingForForm?.status === 'Draft';
+    return (
+      <>
+        <DocumentFormPageLayout header={receiptFormPageHeader}>
+          <Spin spinning={formPageLoading || formSubmitting}>
+            <div className="form-modal-content-inner">
+              <ProForm
+                formRef={receiptFormRef}
+                grid={false}
+                layout="vertical"
+                submitter={false}
+                onFinish={handleReceiptFormFinish}
+                onValuesChange={(changedValues, allValues) => {
+                  handleReceiptVoucherFormValuesChange(
+                    receiptFormRef,
+                    changedValues as Record<string, unknown>,
+                    allValues as Record<string, unknown>,
+                  );
+                }}
+                onFinishFailed={({ errorFields }) => {
+                  const first = errorFields?.[0];
+                  const errText = first?.errors?.filter(Boolean)[0];
+                  messageApi.error(
+                    errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                  );
+                }}
+                scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+              >
+                <ReceiptVoucherFormBody
+                  mode={isCreatePage ? 'create' : 'edit'}
+                  bankAccounts={bankAccounts}
+                  customerOptions={customerOptions}
+                  paymentMethodOptions={paymentMethodOptions}
+                  settlementTypeOptions={receiptSettlementTypeOptions}
+                  showPullLines={showPullLines}
+                  pullLineColumns={receiptFormLinePull.pullLineColumns}
+                  pullLineHeaderExtra={receiptFormLinePull.renderPullLineHeaderActions()}
+                />
+              </ProForm>
+            </div>
+          </Spin>
+        </DocumentFormPageLayout>
+        {showPullLines ? receiptFormLinePull.renderPullModals() : null}
+      </>
+    );
+  }
 
   return (
+    <>
     <ListPageTemplate>
       <UniTable<ReceiptVoucher>
         headerTitle={t(`${R}.pageTitle`)}
@@ -1356,9 +1588,9 @@ const ReceiptsPage: React.FC = () => {
         showAdvancedSearch
         showCreateButton={false}
         createButtonText={t(`${R}.createTitle`)}
-        onCreate={() => setCreateModalVisible(true)}
+        onCreate={() => navigate(receiptCreatePath())}
         showDeleteButton
-        deleteButtonText={t('common.batchDelete')}
+        deleteButtonText={t('common.delete')}
         onDelete={handleBatchDelete}
         toolBarActions={[
           <UniBatchMenuButton
@@ -1381,7 +1613,8 @@ const ReceiptsPage: React.FC = () => {
             key="receipt-batch-actions"
             selectedRowKeys={selectedRowKeys}
             buttonText={t('components.uniBatch.batchActions')}
-            menuItems={batchMenuItems}
+            menuItems={receiptToolbarBatchMenuItems}
+            appendAuditDetail={false}
           />,
         ]}
         toolBarRender={() => [
@@ -1389,14 +1622,43 @@ const ReceiptsPage: React.FC = () => {
             compactKey="create-receipt-with-pull"
             createIcon={<PlusOutlined />}
             createLabel={t(`${R}.createTitle`)}
-            onCreate={() => setCreateModalVisible(true)}
-            menuItems={buildKuaicaiwuPullCreateMenuItems([
+onCreate={() => navigate(receiptCreatePath())}
+            menuItems={[
+              ...buildKuaicaiwuPullCreateMenuItems([
+                {
+                  key: 'pull-from-receivable',
+                  actionKey: 'receipt.pull_from_receivable',
+                  onClick: pullFromReceivableQuery.openModal,
+                },
+              ]),
+              { key: 'copy-divider', type: 'divider' },
               {
-                key: 'pull-from-receivable',
-                actionKey: 'receipt.pull_from_receivable',
-                onClick: pullFromReceivableQuery.openModal,
+                key: 'copy-selected',
+                label: t(`${R}.copySelectedCreate`),
+                disabled: selectedRowKeys.length !== 1,
+                onClick: () => {
+                  const row = tableRowsRef.current.find((item) => selectedRowKeys.includes(item.id));
+                  if (!row) return;
+                  navigate(receiptCreatePath(), {
+                    state: {
+                      receiptCopySeed: {
+                        customer_id: row.customer_id,
+                        total_amount: row.total_amount,
+                        receipt_date: dayjs(),
+                        payment_method: row.payment_method,
+                        settlement_type: row.settlement_type || 'normal',
+                        bank_account_id: row.bank_account_id,
+                        bank_account: row.bank_account,
+                        counterparty_account_name: row.counterparty_account_name,
+                        counterparty_bank_name: row.counterparty_bank_name,
+                        counterparty_bank_account: row.counterparty_bank_account,
+                        notes: row.notes,
+                      },
+                    } satisfies ReceiptCopySeedState,
+                  });
+                },
               },
-            ])}
+            ]}
           />,
         ]}
         request={async (params, sort, _filter, searchFormValues) => {
@@ -1449,6 +1711,7 @@ const ReceiptsPage: React.FC = () => {
         scopeOptions={pullFromReceivableQuery.scopeOptions}
         scope={pullFromReceivableQuery.scope}
         onScopeChange={pullFromReceivableQuery.handleScopeChange}
+        pullQuery={pullFromReceivableQuery.pullQuery}
         okText={pullFromReceivableAction.targetLabel}
       />
 
@@ -1469,7 +1732,7 @@ const ReceiptsPage: React.FC = () => {
       >
         {pullPreviewData ? (
               <ProForm
-                key={`pull-receipt-${pullPreviewSourceId}`}
+                key={`pull-receipt-${pullPreviewSourceIds.join('-')}`}
                 form={pullForm}
                 submitter={false}
                 onFinish={handlePullCreateSubmit}
@@ -1521,129 +1784,6 @@ const ReceiptsPage: React.FC = () => {
               </ProForm>
         ) : null}
       </Modal>
-
-      <FormModalTemplate
-        title={t(`${R}.createTitle`)}
-        open={createModalVisible}
-        onOpenChange={setCreateModalVisible}
-        onFinish={async (values) => { await handleCreate(values); }}
-        width={MODAL_CONFIG.LARGE_WIDTH}
-        grid={false}
-        formRef={createReceiptFormRef}
-        extraFooter={
-          <Button
-            onClick={() => {
-              commitAfterSaveRef.current = true;
-              createReceiptFormRef.current?.submit();
-            }}
-          >
-            {t('components.layoutTemplates.documentFormPage.saveAndAudit')}
-          </Button>
-        }
-        afterOpenChange={(open) => {
-          if (!open) {
-            createReceiptFormRef.current?.resetFields();
-            return;
-          }
-          createReceiptFormRef.current?.setFieldsValue({
-            receipt_date: dayjs(),
-            payment_method: BANK_TRANSFER_PAYMENT_METHOD,
-            settlement_type: 'normal',
-          });
-        }}
-        onValuesChange={(changedValues, allValues) => {
-          handleReceiptVoucherFormValuesChange(
-            createReceiptFormRef,
-            changedValues as Record<string, unknown>,
-            allValues as Record<string, unknown>,
-          );
-        }}
-      >
-        <ReceiptVoucherFormBody
-          mode="create"
-          bankAccounts={bankAccounts}
-          customerOptions={customerOptions}
-          paymentMethodOptions={paymentMethodOptions}
-          settlementTypeOptions={receiptSettlementTypeOptions}
-          showPullLines
-          pullLineColumns={createLinePull.pullLineColumns}
-          pullLineHeaderExtra={createLinePull.renderPullLineHeaderActions()}
-        />
-        {createLinePull.renderPullModals()}
-      </FormModalTemplate>
-      {receiptAuditModal}
-      {receiptSaveAndAuditInitiatorModal}
-      <FormModalTemplate
-        key={editingRecord ? `edit-receipt-${editingRecord.id}` : 'edit-receipt'}
-        title={t(`${R}.editTitle`)}
-        open={Boolean(editingRecord)}
-        onOpenChange={(open) => {
-          if (!open) setEditingRecord(null);
-        }}
-        isEdit
-        initialValues={
-          editingRecord
-            ? {
-                customer_id: editingRecord.customer_id,
-                total_amount: editingRecord.total_amount,
-                receipt_date: editingRecord.receipt_date ? dayjs(editingRecord.receipt_date) : dayjs(),
-                payment_method: editingRecord.payment_method,
-                settlement_type: editingRecord.settlement_type || 'normal',
-                bank_account_id: editingRecord.bank_account_id,
-                bank_account: editingRecord.bank_account,
-                counterparty_account_name: editingRecord.counterparty_account_name,
-                counterparty_bank_name: editingRecord.counterparty_bank_name,
-                counterparty_bank_account: editingRecord.counterparty_bank_account,
-                notes: editingRecord.notes,
-                attachments: mapAttachmentsToUploadList(
-                  editingRecord.attachments as Parameters<typeof mapAttachmentsToUploadList>[0],
-                ),
-                pull_lines: (editingRecord.pull_lines ?? []).map((line) => ({
-                  sourceType: line.source_type,
-                  sourceId: line.source_id,
-                  sourceCode: line.source_code,
-                  receiptAmount: line.amount,
-                  maxAmount: line.max_amount,
-                })),
-              }
-            : undefined
-        }
-        onFinish={async (values) => { await handleUpdate(values); }}
-        width={MODAL_CONFIG.LARGE_WIDTH}
-        grid={false}
-        formRef={editReceiptFormRef}
-        extraFooter={
-          editingRecord?.status === 'Draft' ? (
-            <Button
-              onClick={() => {
-                commitAfterSaveRef.current = true;
-                editReceiptFormRef.current?.submit();
-              }}
-            >
-              {t('components.layoutTemplates.documentFormPage.saveAndAudit')}
-            </Button>
-          ) : null
-        }
-        onValuesChange={(changedValues, allValues) => {
-          handleReceiptVoucherFormValuesChange(
-            editReceiptFormRef,
-            changedValues as Record<string, unknown>,
-            allValues as Record<string, unknown>,
-          );
-        }}
-      >
-        <ReceiptVoucherFormBody
-          mode="edit"
-          bankAccounts={bankAccounts}
-          customerOptions={customerOptions}
-          paymentMethodOptions={paymentMethodOptions}
-          settlementTypeOptions={receiptSettlementTypeOptions}
-          showPullLines={editingRecord?.status === 'Draft'}
-          pullLineColumns={editLinePull.pullLineColumns}
-          pullLineHeaderExtra={editLinePull.renderPullLineHeaderActions()}
-        />
-        {editingRecord?.status === 'Draft' ? editLinePull.renderPullModals() : null}
-      </FormModalTemplate>
 
       <FinanceVoucherDetailDrawer
         kind="receipt"
@@ -1711,14 +1851,17 @@ const ReceiptsPage: React.FC = () => {
                     && receiptReviewApproved(detailRecord)
                     && Boolean(receiptPerms.canAction?.('audit')),
                   render: (
-                    <Button {...rowActionKind('audit')} onClick={() => void handleConfirm(detailRecord)}>
-                      {t('common.confirm')}
+                    <Button {...rowActionKind('audit')} {...rowActionLabelKeep()} onClick={() => void handleConfirm(detailRecord)}>
+                      {t(`${R}.confirmAction`)}
                     </Button>
                   ),
                 },
                 {
                   key: 'edit',
-                  visible: detailRecord.status === 'Draft' && Boolean(receiptPerms.canUpdate),
+                  visible:
+                    detailRecord.status === 'Draft'
+                    && receiptReviewEditable(detailRecord)
+                    && Boolean(receiptPerms.canUpdate),
                   render: (
                     <Button {...rowActionKind('update')} onClick={() => openEdit(detailRecord)}>
                       {t('common.edit')}
@@ -1734,10 +1877,7 @@ const ReceiptsPage: React.FC = () => {
                       description={t(`${R}.repairSettleContent`, { code: detailRecord.receipt_code })}
                       onConfirm={() => executeRepairSettle(detailRecord)}
                     >
-                      <Button
-                        {...rowActionSettleVoucher('submit')}
-                        title={t(`${R}.repairSettleHint`)}
-                      >
+                      <Button {...rowActionSettleVoucher('submit')} title={t(`${R}.repairSettleHint`)}>
                         {t('app.kuaicaiwu.common.settle')}
                       </Button>
                     </ActionConfirmPopconfirm>
@@ -1750,7 +1890,7 @@ const ReceiptsPage: React.FC = () => {
                     && canCorrectFinanceVoucher(detailRecord)
                     && Boolean(receiptPerms.canAction?.('revoke')),
                   render: (
-                    <Button {...rowActionKind('revoke')} onClick={() => void executeUnconfirm(detailRecord)}>
+                    <Button {...rowActionKind('revoke')} {...rowActionLabelKeep()} onClick={() => void executeUnconfirm(detailRecord)}>
                       {t(`${R}.unconfirm`)}
                     </Button>
                   ),
@@ -1762,8 +1902,8 @@ const ReceiptsPage: React.FC = () => {
                     && canCorrectFinanceVoucher(detailRecord)
                     && Boolean(receiptPerms.canAction?.('revoke')),
                   render: (
-                    <Button {...rowActionKind('revoke')} onClick={() => void handleCancel(detailRecord)}>
-                      {t('app.kuaicaiwu.common.void')}
+                    <Button {...rowActionKind('revoke')} {...rowActionLabelKeep()} onClick={() => void handleCancel(detailRecord)}>
+                      {t(`${R}.voidAction`)}
                     </Button>
                   ),
                 },
@@ -1772,7 +1912,7 @@ const ReceiptsPage: React.FC = () => {
                   visible:
                     canCorrectFinanceVoucher(detailRecord)
                     && Boolean(receiptPerms.canDelete)
-                    && (detailRecord.status === 'Draft'
+                    && ((detailRecord.status === 'Draft' && receiptReviewEditable(detailRecord))
                       || detailRecord.status === 'Cancelled'
                       || detailRecord.status === 'Confirmed'),
                   render: (
@@ -1797,6 +1937,8 @@ const ReceiptsPage: React.FC = () => {
         }}
       />
     </ListPageTemplate>
+    {receiptAuditModal}
+    </>
   );
 };
 

@@ -1,19 +1,40 @@
 /**
- * 生产领料空白建单 / 编辑（与新建同一 FormModal，确认领料前可改）。
+ * 生产领料空白建单 / 编辑（UniTab DocumentFormPageLayout，确认领料前可改）。
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Col, Form as AntForm, Input, Row, Space, Typography } from 'antd';
 import {
+  App,
+  Button,
+  Col,
+  Form as AntForm,
+  Input,
+  Row,
+  Select,
+  Space,
+  Spin,
+  Typography,
+} from 'antd';
+import {
+  ProForm,
   ProFormDatePicker,
   ProFormItem,
   ProFormTextArea,
   type ProFormInstance,
 } from '@ant-design/pro-components';
-import { PlusOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { useLocation, useParams } from 'react-router-dom';
 import dayjs from 'dayjs';
-import { FormModalTemplate, MODAL_CONFIG } from '../../../../../components/layout-templates';
+import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
+} from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import { resolveOutboundListPath } from './outboundPaths';
 import CodeField from '../../../../../components/code-field';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
 import {
@@ -33,6 +54,21 @@ import {
 } from '../../../../../components/uni-wh-dropdown';
 import { getPopupContainerInModal } from '../../../../../utils/modalEventIsolation';
 import { warehouseApi } from '../../../services/production';
+import type { WorkOrderPickingPullLine } from '../../../services/warehouse-execution';
+import { getApiErrorMessage } from '../../../../../utils/errorHandler';
+import {
+  UniPullQueryModal,
+  PULL_SOURCE_REFERENCE,
+  isPullOpenLineSelectable,
+  isPullableScope,
+  loadPullSourceReferenceOptions,
+  renderPullCapabilityTag,
+  toUniPullQueryHttpParams,
+  useUniPullQuery,
+  buildPullQueryMaterialIdentityColumn,
+  buildDefaultPullOpenLineQtyColumns,
+} from '../../../../../components/uni-pull-query';
+import { formatQuantityWithUnit } from '../../../../../utils/materialUnitDisplay';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
 import { toApiBusinessDocumentDateTime } from '../../../../../utils/formDate';
 import {
@@ -111,6 +147,8 @@ import { resolvePrimaryDefaultWarehouse } from './outboundEntryShared';
 
 const OUTBOUND_HOST_RESOURCE = 'kuaizhizao:outbound';
 
+type PullWorkOrderCandidate = WorkOrderPickingPullLine;
+
 /** 明细物料+仓库指纹：触发按行仓库存重拉 */
 function productionPickingLineStockFingerprint(items: unknown): string {
   if (!Array.isArray(items)) return '';
@@ -133,6 +171,10 @@ function productionPickingLineStockFingerprint(items: unknown): string {
 
 const defaultLineItem = {
   id: undefined as number | undefined,
+  work_order_id: undefined as number | undefined,
+  work_order_code: undefined as string | undefined,
+  wo_bom_required: undefined as number | undefined,
+  wo_bom_picked: undefined as number | undefined,
   required_quantity: 1,
   warehouse_id: undefined as number | undefined,
   warehouse_name: undefined as string | undefined,
@@ -179,12 +221,9 @@ function productionPickingCreateBatchLineEnabled(
   return isOutboundConfirmBatchLineEnabled('production_picking', trackingFlags, batchManaged);
 }
 
-export type ProductionPickingCreateModalProps = {
-  open: boolean;
-  onClose: () => void;
-  onSuccess?: () => void;
-  /** 有值则为编辑，表单布局与新建一致 */
-  editingId?: number | null;
+const createFormSeed = {
+  picking_time: dayjs(),
+  items: [{ ...defaultLineItem }],
 };
 
 function UserPickField({
@@ -423,19 +462,30 @@ function ProductionPickingCreateLocationCell({
   );
 }
 
-export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModalProps> = ({
-  open,
-  onClose,
-  onSuccess,
-  editingId = null,
-}) => {
+export const ProductionPickingCreateModal: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
+  const location = useLocation();
+  const params = useParams<{ id?: string }>();
+  const listPath = resolveOutboundListPath(location.pathname);
+  const leaveFormPage = useLeaveFormTab(listPath);
+  const isCreatePage = /\/production-picking\/new$/.test(location.pathname);
+  const editRouteId = (() => {
+    const fromParams = Number(params.id);
+    if (Number.isFinite(fromParams) && fromParams > 0) return fromParams;
+    const m = location.pathname.match(/\/production-picking\/(\d+)\/edit$/);
+    return m ? Number(m[1]) : null;
+  })();
+  const editingId =
+    !isCreatePage && editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0
+      ? editRouteId
+      : null;
   const formRef = useRef<ProFormInstance>();
   const currentUser = useCurrentUser();
   const quantityDecimals = useNumericPrecisionPlaces('quantity');
   const trackingFlags = useWarehouseTrackingFlags();
   const isEdit = editingId != null && Number(editingId) > 0;
+  const formMountKey = isCreatePage ? 'create' : `edit-${editingId ?? 'none'}`;
   const [formLoading, setFormLoading] = useState(false);
   const [editDocumentCode, setEditDocumentCode] = useState('');
   const [users, setUsers] = useState<User[]>([]);
@@ -449,6 +499,11 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
   const [stockByKey, setStockByKey] = useState<Record<string, number>>({});
   const [stockLoading, setStockLoading] = useState(false);
   const [lineStockKey, setLineStockKey] = useState('');
+  const pullSourceWorkOrderIdRef = useRef<number | undefined>(undefined);
+  const [pullSourceWorkOrderId, setPullSourceWorkOrderId] = useState<number | undefined>();
+  const [pullSourceWorkOrderOptions, setPullSourceWorkOrderOptions] = useState<
+    Array<{ value: number; label: string }>
+  >([]);
 
   const syncLineStockKeyFromForm = useCallback(() => {
     setLineStockKey(productionPickingLineStockFingerprint(formRef.current?.getFieldValue('items')));
@@ -602,12 +657,6 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
   );
 
   useEffect(() => {
-    if (!open) {
-      setStockByKey({});
-      setStockLoading(false);
-      setLineStockKey('');
-      return;
-    }
     const pairs = lineStockKey
       .split(',')
       .map((s) => s.trim())
@@ -660,10 +709,9 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
     return () => {
       cancelled = true;
     };
-  }, [open, lineStockKey]);
+  }, [lineStockKey]);
 
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     setBatchOptionsByKey({});
     setBatchOptionsLoadingKey(null);
@@ -700,10 +748,9 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, []);
 
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
 
     const hydrateEdit = async () => {
@@ -721,7 +768,7 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
         const hubRow = { ...detail, outbound_type: 'production_picking' as const };
         if (!isOutboundEditable(hubRow as OutboundHubOrder)) {
           messageApi.warning(t('app.kuaizhizao.warehouseOutbound.msg.pickingEditFailed'));
-          onClose();
+          leaveFormPage();
           return;
         }
         setEditDocumentCode(outboundDocumentCode(hubRow as OutboundHubOrder));
@@ -814,7 +861,7 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
         messageApi.error(
           err?.message || t('app.kuaizhizao.warehouseOutbound.msg.loadDetailFailed'),
         );
-        onClose();
+        leaveFormPage();
       } finally {
         if (!cancelled) setFormLoading(false);
       }
@@ -825,14 +872,13 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
       cancelled = true;
     };
   }, [
-    open,
     isEdit,
     editingId,
     defaultPerson,
     ensureBatchOptions,
     trackingFlags,
+    leaveFormPage,
     messageApi,
-    onClose,
     t,
   ]);
 
@@ -904,6 +950,65 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
         ),
       },
       ...buildDocumentDetailSpecModelFormColumns(t),
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.col.workOrderCode'),
+        dataIndex: 'work_order_code',
+        width: 120,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <>
+            <AntForm.Item name={[index, 'work_order_id']} hidden>
+              <Input />
+            </AntForm.Item>
+            <AntForm.Item name={[index, 'wo_bom_required']} hidden>
+              <Input />
+            </AntForm.Item>
+            <AntForm.Item name={[index, 'wo_bom_picked']} hidden>
+              <Input />
+            </AntForm.Item>
+            <AntForm.Item noStyle shouldUpdate>
+              {({ getFieldValue }) => {
+                const code = String(getFieldValue(['items', index, 'work_order_code']) ?? '').trim();
+                return <Typography.Text type="secondary">{code || '—'}</Typography.Text>;
+              }}
+            </AntForm.Item>
+          </>
+        ),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.entry.requiredQty'),
+        key: 'wo_bom_required',
+        width: 100,
+        align: 'right' as const,
+        ...DOCUMENT_DETAIL_NUM_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item noStyle shouldUpdate>
+            {({ getFieldValue }) => {
+              const req = Number(getFieldValue(['items', index, 'wo_bom_required']));
+              const unit = String(getFieldValue(['items', index, 'material_unit']) ?? '');
+              return req > 0 ? formatQuantityWithUnit(req, unit) : '—';
+            }}
+          </AntForm.Item>
+        ),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.pull.colPickedQty'),
+        key: 'wo_bom_picked',
+        width: 100,
+        align: 'right' as const,
+        ...DOCUMENT_DETAIL_NUM_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item noStyle shouldUpdate>
+            {({ getFieldValue }) => {
+              const picked = Number(getFieldValue(['items', index, 'wo_bom_picked']));
+              const unit = String(getFieldValue(['items', index, 'material_unit']) ?? '');
+              return picked > 0 || getFieldValue(['items', index, 'wo_bom_picked']) != null
+                ? formatQuantityWithUnit(picked, unit)
+                : '—';
+            }}
+          </AntForm.Item>
+        ),
+      },
       ...buildDocumentLineDualQuantityPairColumns({
         t,
         getForm: () => formRef.current,
@@ -1242,6 +1347,17 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
         messageApi.error(dualErr);
         throw new Error(dualErr);
       }
+      const stockKey = lineWhId > 0 ? `${materialId}:${lineWhId}` : `${materialId}:`;
+      const onHand = stockByKey[stockKey];
+      if (qty > 0 && onHand != null && onHand < qty) {
+        const msg = t('app.kuaizhizao.warehouseOutbound.msg.saveStockInsufficient', {
+          material: materialLabel,
+          stock: formatQuantity(onHand),
+          qty: formatQuantity(qty),
+        });
+        messageApi.error(msg);
+        throw new Error(msg);
+      }
     }
 
     const pickingTime =
@@ -1296,6 +1412,11 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
         await warehouseApi.productionPicking.create({
           status: '待领料',
           picking_code: String(values.picking_code ?? '').trim() || undefined,
+          work_order_id:
+            values.work_order_id != null && Number(values.work_order_id) > 0
+              ? Number(values.work_order_id)
+              : undefined,
+          work_order_code: String(values.work_order_code ?? '').trim() || undefined,
           picker_id: values.picker_id != null ? Number(values.picker_id) : undefined,
           picker_name: String(values.picker_name ?? '').trim() || undefined,
           picking_time: pickingTime,
@@ -1308,6 +1429,14 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
             const qty = Number(it.required_quantity) || 0;
             const allocs = lineBatchAllocations(it, qty);
             const base = {
+              work_order_id:
+                it.work_order_id != null && Number(it.work_order_id) > 0
+                  ? Number(it.work_order_id)
+                  : values.work_order_id != null && Number(values.work_order_id) > 0
+                    ? Number(values.work_order_id)
+                    : undefined,
+              work_order_code:
+                String(it.work_order_code ?? values.work_order_code ?? '').trim() || undefined,
               material_id: Number(it.material_id),
               material_code: String(it.material_code ?? ''),
               material_name: String(it.material_name ?? ''),
@@ -1345,8 +1474,7 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
         });
         messageApi.success(t('app.kuaizhizao.warehouseOutbound.msg.productionPickingBlankCreated'));
       }
-      onSuccess?.();
-      onClose();
+      leaveFormPage();
     } catch (error: unknown) {
       const err = error as { message?: string };
       messageApi.error(
@@ -1580,31 +1708,99 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
     pullFromWorkOrderQuery.openModal();
   }, [isEdit, pullFromWorkOrderQuery]);
 
-  const modalTitle = useMemo(() => {
-    if (!isEdit) return t('app.kuaizhizao.warehouseOutbound.createProductionPickingModal');
+  const pageTitle = useMemo(() => {
+    if (!isEdit) {
+      return t('app.kuaizhizao.menu.production-execution.outbound.production-picking.new');
+    }
     const typeLabel = t('app.kuaizhizao.warehouseOutbound.entry.productionPicking');
     return `${t('common.edit')} ${typeLabel}${editDocumentCode ? ` - ${editDocumentCode}` : ''}`;
   }, [editDocumentCode, isEdit, t]);
 
+  useEffect(() => {
+    const sp = new URLSearchParams(location.search || '');
+    sp.delete('_refresh');
+    const cleanSearch = sp.toString();
+    const tabKey = location.pathname + (cleanSearch ? `?${cleanSearch}` : '');
+    setCustomPageTitle(location.pathname, pageTitle);
+    setCustomPageTitle(tabKey, pageTitle);
+    window.dispatchEvent(
+      new CustomEvent('riveredge:update-tab-title', {
+        detail: { key: tabKey, path: location.pathname, title: pageTitle },
+      }),
+    );
+    return () => {
+      removeCustomPageTitle(location.pathname);
+      removeCustomPageTitle(tabKey);
+    };
+  }, [location.pathname, location.search, pageTitle]);
+
+  const triggerSave = useCallback(() => {
+    void formRef.current?.submit?.();
+  }, []);
+
+  useSubmitShortcut(() => {
+    triggerSave();
+  }, true);
+
+  const createInitialValues = useMemo(
+    () => ({
+      ...createFormSeed,
+      picker_id: defaultPerson.id,
+      picker_name: defaultPerson.name,
+    }),
+    [defaultPerson.id, defaultPerson.name],
+  );
+
   return (
-    <FormModalTemplate
-      open={open}
-      title={modalTitle}
-      width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
-      grid={false}
-      formRef={formRef}
-      onClose={onClose}
-      onFinish={handleFinish}
-      isEdit={isEdit}
-      loading={formLoading}
-      initialValues={{
-        picking_time: dayjs(),
-        picker_id: defaultPerson.id,
-        picker_name: defaultPerson.name,
-        items: [{ ...defaultLineItem }],
-      }}
+    <>
+    <DocumentFormPageLayout
+      header={
+        <>
+          <Space align="center" size={8}>
+            <Button
+              type="text"
+              icon={<ArrowLeftOutlined />}
+              aria-label={t('common.back')}
+              onClick={() => leaveFormPage()}
+            />
+            <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+              {pageTitle}
+            </Typography.Title>
+          </Space>
+          <DocumentFormPageHeaderActions
+            onCancel={() => leaveFormPage()}
+            onSaveDraft={triggerSave}
+            onPrimarySubmit={triggerSave}
+            isCreatePage={isCreatePage}
+            showSaveDraft={false}
+            showCommitSubmit={false}
+            primaryLoading={formLoading}
+          />
+        </>
+      }
     >
+      <Spin spinning={formLoading}>
+        <ProForm
+          key={formMountKey}
+          formRef={formRef}
+          layout="vertical"
+          submitter={false}
+          scrollToFirstError
+          onFinish={handleFinish}
+          onFinishFailed={({ errorFields }) => {
+            const first = errorFields?.[0];
+            const errText = first?.errors?.filter(Boolean)[0];
+            messageApi.error(errText || t('components.layoutTemplates.formModal.checkFormHint'));
+          }}
+          initialValues={isEdit ? undefined : createInitialValues}
+        >
       <DocumentDetailTableStyles />
+      <AntForm.Item name="work_order_id" hidden>
+        <Input />
+      </AntForm.Item>
+      <AntForm.Item name="work_order_code" hidden>
+        <Input />
+      </AntForm.Item>
       <Row gutter={16}>
         <Col span={12}>
           <CodeField
@@ -1691,6 +1887,9 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
         headerExtra={
           isEdit ? undefined : (
             <Space size={8}>
+              <Button type="default" onClick={handleOpenLoadWorkOrder}>
+                {t('app.kuaizhizao.warehouseOutbound.action.loadLinesFromWorkOrder')}
+              </Button>
               <Button
                 type="default"
                 icon={<PlusOutlined />}
@@ -1720,7 +1919,60 @@ export const ProductionPickingCreateModal: React.FC<ProductionPickingCreateModal
           <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 3 }} />
         </Col>
       </Row>
-    </FormModalTemplate>
+        </ProForm>
+      </Spin>
+    </DocumentFormPageLayout>
+      <UniPullQueryModal<PullWorkOrderCandidate>
+        title={t('app.kuaizhizao.warehouseOutbound.action.loadLinesFromWorkOrder')}
+        pullQuery={pullFromWorkOrderQuery.pullQuery}
+        open={pullFromWorkOrderQuery.open}
+        onCancel={pullFromWorkOrderQuery.closeModal}
+        onOk={pullFromWorkOrderQuery.handleConfirm}
+        rowKey="id"
+        columns={workOrderPullColumns}
+        dataSource={pullFromWorkOrderQuery.dataSource}
+        loading={pullFromWorkOrderQuery.loading}
+        confirmLoading={pullFromWorkOrderQuery.confirmLoading}
+        selectionType={pullFromWorkOrderQuery.selectionType}
+        selectedRowKeys={pullFromWorkOrderQuery.selectedRowKeys}
+        selectedRows={pullFromWorkOrderQuery.selectedRows}
+        onSelectedRowKeysChange={pullFromWorkOrderQuery.handleSelectedRowKeysChange}
+        isRowDisabled={pullFromWorkOrderQuery.isRowDisabled}
+        searchDraft={pullFromWorkOrderQuery.searchDraft}
+        onSearchDraftChange={pullFromWorkOrderQuery.setSearchDraft}
+        onSearchApply={pullFromWorkOrderQuery.handleSearchApply}
+        onSearchClear={pullFromWorkOrderQuery.handleSearchClear}
+        appliedKeyword={pullFromWorkOrderQuery.appliedKeyword}
+        searchPlaceholder={t('app.kuaizhizao.warehouseOutbound.pull.wo.searchPlaceholder')}
+        filterExtra={
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder={t('app.kuaizhizao.warehouseOutbound.pull.wo.sourceDocPlaceholder')}
+            style={{ width: 220, flexShrink: 0 }}
+            value={pullSourceWorkOrderId}
+            options={pullSourceWorkOrderOptions}
+            onChange={(value) => {
+              const nextId = Number(value);
+              const next = Number.isFinite(nextId) && nextId > 0 ? nextId : undefined;
+              pullSourceWorkOrderIdRef.current = next;
+              setPullSourceWorkOrderId(next);
+              pullFromWorkOrderQuery.handleSearchApply(pullFromWorkOrderQuery.appliedKeyword);
+            }}
+          />
+        }
+        getRowLabel={(row) => [row.work_order_code, row.material_code].filter(Boolean).join(' ')}
+        page={pullFromWorkOrderQuery.page}
+        pageSize={pullFromWorkOrderQuery.pageSize}
+        total={pullFromWorkOrderQuery.total}
+        onPageChange={pullFromWorkOrderQuery.handlePageChange}
+        scopeOptions={pullFromWorkOrderQuery.scopeOptions}
+        scope={pullFromWorkOrderQuery.scope}
+        onScopeChange={pullFromWorkOrderQuery.handleScopeChange}
+        okText={t('app.kuaizhizao.warehouseOutbound.pull.wo.loadLinesOk')}
+      />
+    </>
   );
 };
 

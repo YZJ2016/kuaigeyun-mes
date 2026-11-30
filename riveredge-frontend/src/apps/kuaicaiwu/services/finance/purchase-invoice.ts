@@ -59,6 +59,27 @@ export type PurchaseInvoicePullPreview = DocumentPushPreview & {
   ledger_posting_mode?: 'immediate' | 'by_invoice' | string;
 };
 
+/** 明细采购收票：入库开口行取单 */
+export type PurchaseInvoiceReceiptDetailPullLine = {
+  id: number;
+  purchase_receipt_item_id: number;
+  purchase_receipt_id: number;
+  receipt_code?: string;
+  supplier_id?: number | null;
+  supplier_name?: string;
+  source_date?: string;
+  material_code?: string;
+  material_name?: string;
+  material_spec?: string | null;
+  quantity?: number;
+  max_push_quantity?: number;
+  invoiceable_amount?: number;
+  invoiced_amount?: number;
+  occupied_amount?: number;
+  max_push_amount?: number;
+  capabilities?: PurchaseInvoicePullCandidate['capabilities'];
+};
+
 export type PurchaseInvoicePullCandidate = {
   id: number;
   code: string;
@@ -149,15 +170,26 @@ export const purchaseInvoiceService = {
     });
   },
 
-  listPurchaseOrderPullCandidates: async (params?: { skip?: number; limit?: number; keyword?: string }) =>
+  listPurchaseOrderPullCandidates: async (params?: FinancePullCandidateListParams) =>
     apiRequest<{ data: PurchaseInvoicePullCandidate[]; total: number; success: boolean }>(
       `${PURCHASE_INVOICE_API}/pull-candidates/purchase-orders`,
       { method: 'GET', params },
     ),
 
-  listPurchaseReceiptPullCandidates: async (params?: { skip?: number; limit?: number; keyword?: string }) =>
+  listPurchaseReceiptPullCandidates: async (params?: FinancePullCandidateListParams) =>
     apiRequest<{ data: PurchaseInvoicePullCandidate[]; total: number; success: boolean }>(
       `${PURCHASE_INVOICE_API}/pull-candidates/purchase-receipts`,
+      {
+        method: 'GET',
+        params,
+        timeoutMs: 90_000,
+        notifyOnGatewayError: true,
+      },
+    ),
+
+  listPurchaseReceiptDetailInvoicePullLines: async (params?: FinancePullCandidateListParams) =>
+    apiRequest<{ data: PurchaseInvoiceReceiptDetailPullLine[]; total: number; success: boolean }>(
+      `${PURCHASE_INVOICE_API}/pull-candidates/purchase-receipt-lines`,
       {
         method: 'GET',
         params,

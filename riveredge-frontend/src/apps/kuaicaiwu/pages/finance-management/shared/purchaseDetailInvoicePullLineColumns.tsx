@@ -1,11 +1,12 @@
 import type { Dispatch, SetStateAction } from 'react';
+import { useState } from 'react';
 import type { TableColumnsType } from 'antd';
-import { Input, InputNumber } from 'antd';
+import { Button, Input, InputNumber, Popover, Space } from 'antd';
 import type { TFunction } from 'i18next';
 import type { PullReceiptFinanceDetailLine } from '../../../../kuaizhizao/utils/pullReceiptFinanceLines';
 import {
-  deriveInvoiceQtyFromLineAmount,
-  deriveLineInclFromInvoiceQty,
+  quantizePullLineQuantity,
+  resolveSourceUnitPriceIncl,
   sumPullReceiptLineAmounts,
 } from '../../../../kuaizhizao/utils/pullReceiptFinanceLines';
 
@@ -21,6 +22,7 @@ export type BuildPurchaseDetailPullLineColumnsArgs = {
   setPullReceiptLineQuantities: Dispatch<SetStateAction<Record<number, number>>>;
   pullReceiptLineInvoiceNumbers: Record<number, string>;
   setPullReceiptLineInvoiceNumbers: Dispatch<SetStateAction<Record<number, string>>>;
+  invoiceNumberLineIds: number[];
   headerInvoiceNumber: string;
   syncPullReceiptSumToInvoiceForm: (sumIncl: number) => void;
   formatMoney: (value: number) => string;
@@ -28,17 +30,56 @@ export type BuildPurchaseDetailPullLineColumnsArgs = {
   formatQty: (qty?: number) => string;
 };
 
-function resolveRowInvoiceQty(
-  row: PullReceiptFinanceDetailLine,
-  id: number,
-  incl: number,
-  pullReceiptLineQuantities: Record<number, number>,
-): number {
-  const explicit = pullReceiptLineQuantities[id];
-  if (explicit != null && Number(explicit) >= 0) {
-    return Number(explicit);
-  }
-  return deriveInvoiceQtyFromLineAmount(row, incl);
+function InvoiceNumberBatchTitle({
+  t,
+  lineIds,
+  onFill,
+}: {
+  t: TFunction;
+  lineIds: number[];
+  onFill: (lineIds: number[], value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const apply = () => {
+    const value = draft.trim();
+    if (!value || lineIds.length === 0) return;
+    onFill(lineIds, value);
+    setOpen(false);
+  };
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <span>{t(`${PAGE}.pull.col.lineInvoiceNumber`)}</span>
+      <Popover
+        trigger="click"
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (next) setDraft('');
+        }}
+        content={(
+          <Space.Compact>
+            <Input
+              size="small"
+              value={draft}
+              maxLength={100}
+              placeholder={t(`${PAGE}.pull.batchInvoiceNumberPlaceholder`)}
+              onChange={(e) => setDraft(e.target.value)}
+              onPressEnter={apply}
+              style={{ width: 160 }}
+            />
+            <Button type="primary" size="small" onClick={apply}>
+              {t(`${PAGE}.pull.batchInvoiceNumberApply`)}
+            </Button>
+          </Space.Compact>
+        )}
+      >
+        <Button type="link" size="small" style={{ padding: 0, height: 'auto' }}>
+          {t(`${PAGE}.pull.batchInvoiceNumber`)}
+        </Button>
+      </Popover>
+    </span>
+  );
 }
 
 export function buildPurchaseDetailInvoicePullLineColumns(
@@ -53,6 +94,7 @@ export function buildPurchaseDetailInvoicePullLineColumns(
     setPullReceiptLineQuantities,
     pullReceiptLineInvoiceNumbers,
     setPullReceiptLineInvoiceNumbers,
+    invoiceNumberLineIds,
     headerInvoiceNumber,
     syncPullReceiptSumToInvoiceForm,
     formatMoney,
@@ -69,9 +111,53 @@ export function buildPurchaseDetailInvoicePullLineColumns(
       fixed: 'left',
     },
     {
-      title: t(`${PAGE}.pull.col.lineInvoiceNumber`),
-      width: 120,
+      title: t(`${PAGE}.pull.col.materialCode`),
+      dataIndex: 'material_code',
+      width: 112,
       ellipsis: true,
+    },
+    {
+      title: t(`${PAGE}.pull.col.materialName`),
+      dataIndex: 'material_name',
+      width: 140,
+      ellipsis: true,
+    },
+    {
+      title: t(`${PAGE}.pull.col.sourceQuantity`),
+      dataIndex: 'quantity',
+      width: 88,
+      align: 'right',
+      render: (v: number) => formatQty(v),
+    },
+    {
+      title: t(`${PAGE}.pull.col.invoicedQuantity`),
+      dataIndex: 'invoiced_quantity',
+      width: 88,
+      align: 'right',
+      render: (v: number | undefined) => formatQty(v),
+    },
+    {
+      title: t(`${PAGE}.pull.col.receivableQuantity`),
+      dataIndex: 'max_push_quantity',
+      width: 88,
+      align: 'right',
+      render: (v: number) => formatQty(v),
+    },
+    {
+      title: (
+        <InvoiceNumberBatchTitle
+          t={t}
+          lineIds={invoiceNumberLineIds}
+          onFill={(ids, value) => {
+            setPullReceiptLineInvoiceNumbers((prev) => {
+              const next = { ...prev };
+              for (const id of ids) next[id] = value;
+              return next;
+            });
+          }}
+        />
+      ),
+      width: 168,
       render: (_: unknown, row: PullReceiptFinanceDetailLine) => {
         const id = row.purchase_receipt_item_id;
         if (!pullReceiptSelectedIds.includes(id)) {
@@ -91,39 +177,6 @@ export function buildPurchaseDetailInvoicePullLineColumns(
       },
     },
     {
-      title: t(`${P}.pull.col.materialCode`),
-      dataIndex: 'material_code',
-      width: 112,
-      ellipsis: true,
-    },
-    {
-      title: t(`${P}.pull.col.materialName`),
-      dataIndex: 'material_name',
-      width: 128,
-      ellipsis: true,
-    },
-    {
-      title: t(`${P}.pull.col.materialSpec`),
-      dataIndex: 'material_spec',
-      width: 96,
-      ellipsis: true,
-      render: (v: string | null | undefined) => (v ? String(v) : '—'),
-    },
-    {
-      title: t(`${PAGE}.pull.col.sourceQuantity`),
-      dataIndex: 'quantity',
-      width: 88,
-      align: 'right',
-      render: (v: number) => formatQty(v),
-    },
-    {
-      title: t(`${PAGE}.pull.col.receivableQuantity`),
-      dataIndex: 'max_push_quantity',
-      width: 88,
-      align: 'right',
-      render: (v: number) => formatQty(v),
-    },
-    {
       title: t(`${PAGE}.pull.col.invoiceQuantity`),
       width: 104,
       align: 'right',
@@ -132,27 +185,19 @@ export function buildPurchaseDetailInvoicePullLineColumns(
         const selected = pullReceiptSelectedIds.includes(id);
         const cap = Number(row.max_push_amount ?? 0);
         const maxQty = Number(row.max_push_quantity ?? row.quantity ?? 0);
-        const incl = Number(pullReceiptLineAmounts[id] ?? 0);
-        const qty = resolveRowInvoiceQty(row, id, incl, pullReceiptLineQuantities);
+        const qty = pullReceiptLineQuantities[id];
         return (
           <InputNumber
             size="small"
             min={0}
             max={maxQty > 0 ? maxQty : undefined}
-            precision={4}
             disabled={!selected || cap <= 0}
-            value={selected && incl > 0 ? qty : undefined}
+            value={selected ? qty : undefined}
             onChange={(val) => {
-              const nextQty = Number(val ?? 0);
-              const nextIncl = deriveLineInclFromInvoiceQty(row, nextQty);
+              const nextQty = quantizePullLineQuantity(Number(val ?? 0));
               setPullReceiptLineQuantities((prev) => ({ ...prev, [id]: nextQty }));
-              setPullReceiptLineAmounts((prev) => {
-                const merged = { ...prev, [id]: nextIncl };
-                const sum = sumPullReceiptLineAmounts(pullReceiptSelectedIds, merged);
-                syncPullReceiptSumToInvoiceForm(sum);
-                return merged;
-              });
             }}
+            precision={getCachedNumericPrecisionPlaces('quantity')}
             style={{ width: '100%' }}
           />
         );
@@ -160,10 +205,9 @@ export function buildPurchaseDetailInvoicePullLineColumns(
     },
     {
       title: t(`${PAGE}.pull.col.sourceUnitPrice`),
-      dataIndex: 'unit_price',
       width: 96,
       align: 'right',
-      render: (v: number) => formatMoney(v),
+      render: (_, row) => formatMoney(resolveSourceUnitPriceIncl(row)),
     },
     {
       title: t(`${PAGE}.pull.col.invoiceUnitPrice`),
@@ -172,7 +216,7 @@ export function buildPurchaseDetailInvoicePullLineColumns(
       render: (_, row) => {
         const id = row.purchase_receipt_item_id;
         const incl = Number(pullReceiptLineAmounts[id] ?? 0);
-        const qty = resolveRowInvoiceQty(row, id, incl, pullReceiptLineQuantities);
+        const qty = Number(pullReceiptLineQuantities[id] ?? 0);
         if (!(qty > 0) || !(incl > 0)) return '—';
         return formatMoney(incl / qty);
       },
@@ -195,14 +239,12 @@ export function buildPurchaseDetailInvoicePullLineColumns(
             value={pullReceiptLineAmounts[id]}
             onChange={(val) => {
               const next = Number(val ?? 0);
-              const nextQty = deriveInvoiceQtyFromLineAmount(row, next);
               setPullReceiptLineAmounts((prev) => {
                 const merged = { ...prev, [id]: next };
                 const sum = sumPullReceiptLineAmounts(pullReceiptSelectedIds, merged);
                 syncPullReceiptSumToInvoiceForm(sum);
                 return merged;
               });
-              setPullReceiptLineQuantities((prev) => ({ ...prev, [id]: nextQty }));
             }}
             style={{ width: '100%' }}
           />
@@ -224,7 +266,7 @@ export function buildPurchaseDetailInvoicePullLineColumns(
       render: (v: number) => formatMoney(v),
     },
     {
-      title: t(`${P}.pull.col.occupiedAmount`),
+      title: t(`${PAGE}.pull.col.occupiedAmount`),
       dataIndex: 'occupied_amount',
       width: 96,
       align: 'right',
@@ -254,6 +296,14 @@ export function buildPurchaseDetailInvoicePullLineColumns(
       dataIndex: 'batch_number',
       width: 96,
       ellipsis: true,
+    },
+    {
+      title: t(`${PAGE}.pull.col.secondarySourceQuantity`),
+      dataIndex: 'secondary_source_quantity',
+      width: 96,
+      align: 'right',
+      render: (v: number | null | undefined) =>
+        v != null && Number(v) > 0 ? formatQty(Number(v)) : '—',
     },
   ];
 }

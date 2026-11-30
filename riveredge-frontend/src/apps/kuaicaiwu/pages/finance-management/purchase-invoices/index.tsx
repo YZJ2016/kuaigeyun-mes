@@ -210,18 +210,27 @@ const PurchaseInvoiceList: React.FC = () => {
     loading: departmentOptionsLoading,
     resolveName: resolveDepartmentName,
   } = usePurchaseDepartmentOptions();
+  const ledgerPostingModeFromOrder = pullPreviewKind === 'purchase_order';
   const ledgerPostingModeOptions = useMemo(
     () => [
       {
-        label: t('app.kuaicaiwu.partnerStatement.ledgerPostingMode.immediate'),
+        label: t(
+          ledgerPostingModeFromOrder
+            ? `${P}.form.ledgerPostingMode.posted`
+            : 'app.kuaicaiwu.partnerStatement.ledgerPostingMode.immediate',
+        ),
         value: 'immediate',
       },
       {
-        label: t('app.kuaicaiwu.partnerStatement.ledgerPostingMode.byInvoice'),
+        label: t(
+          ledgerPostingModeFromOrder
+            ? `${P}.form.ledgerPostingMode.pending`
+            : 'app.kuaicaiwu.partnerStatement.ledgerPostingMode.byInvoice',
+        ),
         value: 'by_invoice',
       },
     ],
-    [t],
+    [ledgerPostingModeFromOrder, t],
   );
   const pullFromPurchaseOrderAction = getKuaicaiwuDocumentAction('purchase_invoice.pull_from_purchase_order');
   const pullFromPurchaseReceiptAction = getKuaicaiwuDocumentAction('purchase_invoice.pull_from_purchase_receipt');
@@ -249,6 +258,15 @@ const PurchaseInvoiceList: React.FC = () => {
     setSelectedRowKeys([]);
     actionRef.current?.reload();
   };
+
+  const purchaseInvoiceToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(
+    () => [
+      ...purchaseInvoiceToolbarAuditMenus.submitItems,
+      { key: 'purchase-invoice-batch-div', label: '—', disabled: true, onClick: () => {} },
+      ...purchaseInvoiceToolbarAuditMenus.auditItems,
+    ],
+    [purchaseInvoiceToolbarAuditMenus.auditItems, purchaseInvoiceToolbarAuditMenus.submitItems],
+  );
 
   const executeDelete = async (record: PurchaseInvoice) => {
     try {
@@ -1240,7 +1258,9 @@ const PurchaseInvoiceList: React.FC = () => {
         width: 120,
         align: 'right' as const,
         render: (_: unknown, row: PurchaseInvoicePullCandidate) =>
-          formatCurrencyAmount(row.invoiceable_amount ?? row.amount ?? 0),
+          row.invoiceable_amount != null
+            ? formatCurrencyAmount(row.invoiceable_amount)
+            : '—',
       },
       {
         title: t(`${P}.pull.col.invoicedAmount`),
@@ -1281,7 +1301,9 @@ const PurchaseInvoiceList: React.FC = () => {
         width: 120,
         align: 'right' as const,
         render: (_: unknown, row: PurchaseInvoicePullCandidate) =>
-          formatCurrencyAmount(row.invoiceable_amount ?? row.amount ?? 0),
+          row.invoiceable_amount != null
+            ? formatCurrencyAmount(row.invoiceable_amount)
+            : '—',
       },
       {
         title: t(`${P}.pull.col.invoicedAmount`),
@@ -1317,8 +1339,16 @@ const PurchaseInvoiceList: React.FC = () => {
         ellipsis: true,
       },
       {
-        title: t('app.kuaicaiwu.partnerStatement.col.closingBalance'),
-        dataIndex: 'closing_balance',
+        title: t('app.kuaicaiwu.partnerStatement.col.statementAmount'),
+        dataIndex: 'period_amount',
+        width: 128,
+        align: 'right' as const,
+        render: (_: unknown, row: PurchaseInvoicePullCandidate) =>
+          row.period_amount != null ? formatCurrencyAmount(row.period_amount) : '—',
+      },
+      {
+        title: t(`${P}.pull.col.invoiceableAmount`),
+        dataIndex: 'invoiceable_amount',
         width: 120,
         align: 'right' as const,
         render: (_: unknown, row: PurchaseInvoicePullCandidate) =>
@@ -1456,7 +1486,27 @@ const PurchaseInvoiceList: React.FC = () => {
     const state = (location.state ?? null) as {
       pullPayableId?: number;
       openPurchaseInvoicePullFromPartnerStatement?: boolean;
+      pushPartnerStatementId?: number;
     } | null;
+    if (state?.pushPartnerStatementId) {
+      const statementId = Number(state.pushPartnerStatementId);
+      navigate(location.pathname, { replace: true, state: null });
+      if (!Number.isFinite(statementId) || statementId <= 0) return;
+      void (async () => {
+        try {
+          const { partnerStatementService } = await import('../../../services/finance/partnerStatement');
+          const stmt = await partnerStatementService.get(statementId);
+          const code = String(stmt.statement_code || '').trim();
+          pullFromPartnerStatementQuery.openModal();
+          if (code) {
+            pullFromPartnerStatementQuery.handleSearchApply(code);
+          }
+        } catch (e: unknown) {
+          messageApi.error(resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
+        }
+      })();
+      return;
+    }
     if (state?.openPurchaseInvoicePullFromPartnerStatement) {
       pullFromPartnerStatementQuery.openModal();
       navigate(location.pathname, { replace: true, state: null });
@@ -1466,7 +1516,7 @@ const PurchaseInvoiceList: React.FC = () => {
     if (!pullPayableId) return;
     void openPullPreview('payable', pullPayableId);
     navigate(location.pathname, { replace: true, state: null });
-  }, [location.state, location.pathname, navigate, pullFromPartnerStatementQuery]);
+  }, [location.state, location.pathname, messageApi, navigate, pullFromPartnerStatementQuery, t]);
 
   useEffect(() => {
     if (!pullPreviewOpen || pullPreviewLoading || !pullFormInitialValues) return;
@@ -1627,6 +1677,15 @@ const PurchaseInvoiceList: React.FC = () => {
             handlers={purchaseInvoiceAuditBatchHandlers}
             onSuccess={handlePurchaseInvoiceAuditBatchSuccess}
             toolBarButtonSize="medium"
+          />,
+        ]}
+        toolBarActionsAfterBatch={[
+          <UniBatchMenuButton
+            key="purchase-invoice-batch-actions"
+            selectedRowKeys={selectedRowKeys}
+            menuItems={purchaseInvoiceToolbarBatchMenuItems}
+            buttonText={t('components.uniBatch.batchActions')}
+            appendAuditDetail={false}
           />,
         ]}
         toolBarRender={() => [
@@ -1870,7 +1929,11 @@ const PurchaseInvoiceList: React.FC = () => {
                 <ProFormSelect
                   name="ledger_posting_mode"
                   label={t('app.kuaicaiwu.partnerStatement.ledgerPostingMode')}
-                  tooltip={t(`${P}.form.ledgerPostingModePullHint`)}
+                  tooltip={t(
+                    ledgerPostingModeFromOrder
+                      ? `${P}.form.ledgerPostingModeFromOrderHint`
+                      : `${P}.form.ledgerPostingModePullHint`,
+                  )}
                   options={ledgerPostingModeOptions}
                   disabled
                   rules={[{ required: true }]}

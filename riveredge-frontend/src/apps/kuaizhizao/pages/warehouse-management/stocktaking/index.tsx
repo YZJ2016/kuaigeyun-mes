@@ -13,17 +13,29 @@ import {
   useWarehouseTrackingFlags,
 } from '../shared/warehouseTrackingFlags';
 import { useNumericPrecisionPlaces, buildNumericInputNumberProps } from '../../../../../hooks/useNumericPrecision';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
-import { ActionType, ProColumns, ProDescriptionsItemProps, ProFormSelect, ProFormText, ProFormDatePicker, ProFormTextArea, ProFormDigit, ProFormSwitch } from '@ant-design/pro-components';
-import { App, Button, Tag, Space, Modal, Table, Row, Col, InputNumber, Descriptions, Typography, Form } from 'antd';
-import { PlusOutlined, EyeOutlined, PlayCircleOutlined, CheckCircleOutlined, DatabaseOutlined, RollbackOutlined, SaveOutlined } from '@ant-design/icons';
+import {
+  ActionType,
+  ProColumns,
+  ProDescriptionsItemProps,
+  ProForm,
+  ProFormSelect,
+  ProFormText,
+  ProFormDatePicker,
+  ProFormTextArea,
+  ProFormDigit,
+  ProFormSwitch,
+  type ProFormInstance,
+} from '@ant-design/pro-components';
+import { App, Button, Tag, Space, Modal, Spin, Table, Row, Col, InputNumber, Descriptions, Typography, Form } from 'antd';
+import { ArrowLeftOutlined, PlusOutlined, EyeOutlined, PlayCircleOutlined, CheckCircleOutlined, DatabaseOutlined, RollbackOutlined, SaveOutlined } from '@ant-design/icons';
 import { rowActionKind, rowActionLabelKeep } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
-import { UniTable } from '../../../../../components/uni-table';
+import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
 import {
   UniTableStackedPrimaryCell,
 } from '../../../../../components/uni-table/stackedPrimaryColumn';
@@ -34,7 +46,22 @@ import {
 } from '../../sales-management/shared/documentLineMaterialsPreview';
 import { UniWarehouseSelect } from '../../../../../components/uni-warehouse-select';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
-import { ListPageTemplate, FormModalTemplate, DetailDrawerTemplate,   useDetailDrawerDescriptionItems, detailDrawerBasicColumn, MODAL_CONFIG, DRAWER_CONFIG, WAREHOUSE_DETAIL_TABLE_STYLES } from '../../../../../components/layout-templates';
+import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
+  ListPageTemplate,
+  FormModalTemplate,
+  DetailDrawerTemplate,
+  useDetailDrawerDescriptionItems,
+  detailDrawerBasicColumn,
+  MODAL_CONFIG,
+  DRAWER_CONFIG,
+  WAREHOUSE_DETAIL_TABLE_STYLES,
+} from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import { STOCKTAKING_LIST_PATH, stocktakingCreatePath } from './stocktakingPaths';
 import { stocktakingApi, inventoryReportApi } from '../../../services/stocktaking';
 import { getStocktakingLifecycle } from '../../../utils/stocktakingLifecycle';
 import { UniLifecycle, UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
@@ -60,6 +87,15 @@ import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../
 import { useToolbarSyncPushFlags } from '../../../../../hooks/useToolbarSyncPushFlags';
 import { SyncPushHubButton } from '../../../../../components/sync-push-hub';
 import StocktakingSurplusDocumentPushPanel from './StocktakingSurplusDocumentPushPanel';
+import { useCustomFields } from '../../../../../hooks/useCustomFields';
+import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
+import {
+  CustomFieldsFormSection,
+  CustomFieldsDetailSection,
+  hasCustomFieldsDetailContent,
+} from '../../../../../components/custom-fields';
+
+const STOCKTAKING_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_stocktakings';
 
 interface Stocktaking {
   id?: number;
@@ -117,6 +153,13 @@ const StocktakingPage: React.FC = () => {
   const { t } = useTranslation();
   const trackingFlags = useWarehouseTrackingFlags();
   const quantityDecimals = useNumericPrecisionPlaces('quantity');
+  const navigate = useNavigate();
+  const location = useLocation();
+  const isCreatePage = location.pathname.endsWith('/stocktaking/new');
+  const isFormPage = isCreatePage;
+  const leaveStocktakingFormPage = useLeaveFormTab(STOCKTAKING_LIST_PATH);
+  const formPageInitRef = useRef<string | null>(null);
+  const [formSubmitting, setFormSubmitting] = useState(false);
   const [searchParams] = useSearchParams();
   const { message: messageApi } = App.useApp();
   const actionRef = useRef<ActionType>(null);
@@ -139,12 +182,33 @@ const StocktakingPage: React.FC = () => {
   );
 
   const invalidateMenuBadgeCounts = useInvalidateMenuBadgeCounts();
-  // Modal 相关状态
-  const [createModalVisible, setCreateModalVisible] = useState(false);
   const [itemModalVisible, setItemModalVisible] = useState(false);
   const [inventoryPickerVisible, setInventoryPickerVisible] = useState(false);
-  const formRef = useRef<any>(null);
+  const formRef = useRef<ProFormInstance | undefined>(undefined);
   const itemFormRef = useRef<any>(null);
+
+  const {
+    customFields: stocktakingFormCustomFields,
+    customFieldValues: stocktakingFormCustomFieldValues,
+    extractFormValues: extractStocktakingFormValues,
+    saveCustomFieldValues: saveStocktakingCustomFieldValues,
+    resetFieldValues: resetStocktakingFormFieldValues,
+  } = useCustomFields({
+    tableName: STOCKTAKING_CUSTOM_FIELD_TABLE,
+    loadWhenOpen: true,
+    open: isFormPage,
+  });
+
+  const {
+    customFields: stocktakingListCustomFields,
+    generateCustomFieldColumns: generateStocktakingCustomFieldColumns,
+    enrichRecordsWithCustomFields: enrichStocktakingRecordsWithCustomFields,
+    customFieldValues: stocktakingDetailCustomFieldValues,
+    loadFieldValuesForDetail: loadStocktakingFieldValuesForDetail,
+    resetDetailFieldValues: resetStocktakingDetailFieldValues,
+  } = useCustomFieldsForList<Stocktaking>({ tableName: STOCKTAKING_CUSTOM_FIELD_TABLE });
+
+  const stocktakingCustomFieldColumns = generateStocktakingCustomFieldColumns();
 
   // Drawer 相关状态
   const [detailDrawerVisible, setDetailDrawerVisible] = useState(false);
@@ -162,17 +226,26 @@ const StocktakingPage: React.FC = () => {
   /**
    * 处理创建盘点单
    */
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      return;
+    }
+    const initKey = 'create';
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    resetStocktakingFormFieldValues();
+    formRef.current?.resetFields();
+    formRef.current?.setFieldsValue({
+      stocktaking_date: dayjs(),
+      stocktaking_type: 'full',
+      line_granularity: 'batch',
+      include_zero_stock: false,
+    });
+  }, [isFormPage, resetStocktakingFormFieldValues]);
+
   const handleCreate = () => {
-    setCreateModalVisible(true);
-    setTimeout(() => {
-      formRef.current?.resetFields();
-      formRef.current?.setFieldsValue({
-        stocktaking_date: dayjs(),
-        stocktaking_type: 'full',
-        line_granularity: 'batch',
-        include_zero_stock: false,
-      });
-    }, 0);
+    navigate(stocktakingCreatePath());
   };
   useNewShortcut(handleCreate);
   const createButtonLabel = useMemo(
@@ -185,23 +258,28 @@ const StocktakingPage: React.FC = () => {
    */
   const handleCreateSubmit = async (values: any) => {
     try {
-      await stocktakingApi.create({
-        warehouse_id: values.warehouse_id,
+      const { standardValues, customData } = extractStocktakingFormValues(values);
+      const created = await stocktakingApi.create({
+        warehouse_id: standardValues.warehouse_id,
         // 名称以后端按 warehouse_id 解析为准；有值时一并提交作首选
-        ...(values._warehouse_name ? { warehouse_name: values._warehouse_name } : {}),
-        stocktaking_date: toApiDateTimeString(values.stocktaking_date) ?? nowSiteDateTimeString(),
-        stocktaking_type: values.stocktaking_type || 'full',
-        line_granularity: values.line_granularity || 'batch',
-        include_zero_stock: Boolean(values.include_zero_stock),
-        remarks: values.remarks,
-        attachments: normalizeDocumentAttachments(values.attachments),
+        ...(standardValues._warehouse_name ? { warehouse_name: standardValues._warehouse_name } : {}),
+        stocktaking_date: toApiDateTimeString(standardValues.stocktaking_date) ?? nowSiteDateTimeString(),
+        stocktaking_type: standardValues.stocktaking_type || 'full',
+        line_granularity: standardValues.line_granularity || 'batch',
+        include_zero_stock: Boolean(standardValues.include_zero_stock),
+        remarks: standardValues.remarks,
+        attachments: normalizeDocumentAttachments(standardValues.attachments),
       });
+      const recordId = Number((created as { id?: number })?.id ?? 0);
+      if (recordId > 0) {
+        await saveStocktakingCustomFieldValues(recordId, customData);
+      }
       messageApi.success(t('app.kuaizhizao.stocktaking.msgCreateSuccess'));
-      setCreateModalVisible(false);
+      resetStocktakingFormFieldValues();
       formRef.current?.resetFields();
       invalidateMenuBadgeCounts();
-
       actionRef.current?.reload();
+      leaveStocktakingFormPage();
     } catch (error: any) {
       messageApi.error(error.message || t('app.kuaizhizao.stocktaking.msgCreateFailed'));
       throw error;
@@ -238,15 +316,17 @@ const StocktakingPage: React.FC = () => {
     setDetailLoading(true);
     setCurrentStocktaking(null);
     setEditingActualQty({});
+    resetStocktakingDetailFieldValues();
     try {
       await refreshCurrentDetail(record.id);
+      await loadStocktakingFieldValuesForDetail(record.id);
     } catch (error: any) {
       messageApi.error(error.message || t('app.kuaizhizao.stocktaking.msgGetDetailFailed'));
       setDetailDrawerVisible(false);
     } finally {
       setDetailLoading(false);
     }
-  }, [messageApi, refreshCurrentDetail, t]);
+  }, [loadStocktakingFieldValuesForDetail, messageApi, refreshCurrentDetail, resetStocktakingDetailFieldValues, t]);
 
   useEffect(() => {
     const idRaw = searchParams.get('id')?.trim();
@@ -681,6 +761,7 @@ const StocktakingPage: React.FC = () => {
       },
     },
     ...buildDocumentAuditColumns<Record<string, unknown>>(t),
+    ...stocktakingCustomFieldColumns,
     {
       title: t('app.kuaizhizao.warehouseCommon.colLifecycle'),
       dataIndex: 'lifecycle_stage',
@@ -748,7 +829,7 @@ const StocktakingPage: React.FC = () => {
         </Space>
       ),
     },
-  ], WAREHOUSE_DOC_LIST_FIELD_RANK), [t, canUpdate, canCreate, canStartStocktaking, canRevoke, workflowStatusValueEnum, stocktakingTypeValueEnum]);
+  ], WAREHOUSE_DOC_LIST_FIELD_RANK), [t, canUpdate, canCreate, canStartStocktaking, canRevoke, workflowStatusValueEnum, stocktakingTypeValueEnum, stocktakingCustomFieldColumns]);
 
   const detailColumns = useMemo(() => alignDescriptionColumns([
     {
@@ -826,6 +907,15 @@ const StocktakingPage: React.FC = () => {
     { title: t('app.kuaizhizao.warehouseReports.colMaterialName'), dataIndex: 'material_name', width: 160 },
     { title: t('app.kuaizhizao.warehouseReports.colBatchNo'), dataIndex: 'batch_no', width: 120, render: (v: string) => v || '-' },
     {
+      title: t('app.kuaizhizao.warehouseCommon.colSerialNo'),
+      dataIndex: 'serial_numbers',
+      width: 100,
+      render: (v: unknown) => {
+        const list = Array.isArray(v) ? v : [];
+        return list.length ? String(list.length) : '—';
+      },
+    },
+    {
       title: t('app.kuaizhizao.warehouseReports.colBookQty'),
       dataIndex: 'quantity',
       width: 100,
@@ -855,6 +945,15 @@ const StocktakingPage: React.FC = () => {
       dataIndex: 'batch_no',
       width: 100,
       render: (v: string) => v || '-',
+    },
+    {
+      title: t('app.kuaizhizao.warehouseCommon.colSerialNo'),
+      dataIndex: 'serial_numbers',
+      width: 100,
+      render: (v: unknown) => {
+        const list = Array.isArray(v) ? v : [];
+        return list.length ? String(list.length) : '—';
+      },
     },
     {
       title: t('app.kuaizhizao.warehouseReports.colBookQty'),
@@ -966,6 +1065,137 @@ const StocktakingPage: React.FC = () => {
     'stocktaking',
   );
 
+  const stocktakingFormPageHeader = (
+    <>
+      <Space align="center">
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveStocktakingFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {t('app.kuaizhizao.menu.warehouse-management.stocktaking.new')}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveStocktakingFormPage}
+        onSaveDraft={() => void formRef.current?.submit?.()}
+        onPrimarySubmit={() => void formRef.current?.submit?.()}
+        isCreatePage
+        showSaveDraft={false}
+        showCommitSubmit={false}
+        primaryLoading={formSubmitting}
+        primaryCreateLabel={t('app.kuaizhizao.stocktaking.createButton')}
+      />
+    </>
+  );
+
+  useSubmitShortcut(() => void formRef.current?.submit?.(), isFormPage);
+
+  if (isFormPage) {
+    return (
+      <DocumentFormPageLayout header={stocktakingFormPageHeader}>
+        <Spin spinning={formSubmitting}>
+          <div className="form-modal-content-inner">
+            <ProForm
+              formRef={formRef}
+              layout="vertical"
+              grid={false}
+              submitter={false}
+              onFinish={async (values) => {
+                setFormSubmitting(true);
+                try {
+                  await handleCreateSubmit(values);
+                } finally {
+                  setFormSubmitting(false);
+                }
+              }}
+              onFinishFailed={({ errorFields }) => {
+                const first = errorFields?.[0];
+                const errText = first?.errors?.filter(Boolean)[0];
+                messageApi.error(
+                  errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                );
+              }}
+              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+            >
+              <Row gutter={16}>
+                <Col span={12}>
+                  <UniWarehouseSelect
+                    name="warehouse_id"
+                    label={t('app.kuaizhizao.warehouseReports.colWarehouse')}
+                    placeholder={t('app.kuaizhizao.stocktaking.formWarehousePlaceholder')}
+                    required
+                    onChange={(_value, warehouse) => {
+                      const name =
+                        (warehouse as { name?: string; warehouse_name?: string } | undefined)?.name
+                        || (warehouse as { name?: string; warehouse_name?: string } | undefined)?.warehouse_name
+                        || '';
+                      formRef.current?.setFieldsValue({ _warehouse_name: name });
+                    }}
+                  />
+                  <ProFormText name="_warehouse_name" hidden />
+                </Col>
+                <Col span={12}>
+                  <ProFormDatePicker
+                    name="stocktaking_date"
+                    label={t('app.kuaizhizao.stocktaking.colStocktakingDate')}
+                    rules={[{ required: true, message: t('app.kuaizhizao.stocktaking.formStocktakingDateRequired') }]}
+                    fieldProps={{ style: { width: '100%' } }}
+                  />
+                </Col>
+              </Row>
+              <Row gutter={16}>
+                <Col span={12}>
+                  <ProFormSelect
+                    name="stocktaking_type"
+                    label={t('app.kuaizhizao.stocktaking.formStocktakingType')}
+                    rules={[{ required: true, message: t('app.kuaizhizao.stocktaking.formStocktakingTypeRequired') }]}
+                    options={[
+                      { label: t('app.kuaizhizao.stocktaking.typeFull'), value: 'full' },
+                      { label: t('app.kuaizhizao.stocktaking.typePartial'), value: 'partial' },
+                      { label: t('app.kuaizhizao.stocktaking.typeCycle'), value: 'cycle' },
+                    ]}
+                  />
+                </Col>
+                <Col span={12}>
+                  <ProFormSelect
+                    name="line_granularity"
+                    label={t('app.kuaizhizao.stocktaking.formLineGranularity')}
+                    rules={[{ required: true, message: t('app.kuaizhizao.stocktaking.formLineGranularityRequired') }]}
+                    options={[
+                      { label: t('app.kuaizhizao.stocktaking.granularityBatch'), value: 'batch' },
+                      { label: t('app.kuaizhizao.stocktaking.granularityMaterial'), value: 'material' },
+                    ]}
+                  />
+                </Col>
+              </Row>
+              <Row gutter={16}>
+                <Col span={12}>
+                  <ProFormSwitch name="include_zero_stock" label={t('app.kuaizhizao.stocktaking.formIncludeZeroStock')} />
+                </Col>
+                <Col span={12} />
+              </Row>
+              <CustomFieldsFormSection
+                customFields={stocktakingFormCustomFields}
+                customFieldValues={stocktakingFormCustomFieldValues}
+                gridColumns={2}
+              />
+              <DocumentAttachmentsField category="stocktaking_attachments" />
+              <ProFormTextArea
+                name="remarks"
+                label={t('common.remark')}
+                placeholder={t('app.kuaizhizao.warehouseCommon.placeholderRemarks')}
+                fieldProps={{ rows: 3 }}
+              />
+            </ProForm>
+          </div>
+        </Spin>
+      </DocumentFormPageLayout>
+    );
+  }
+
   return (
     <ListPageTemplate>
       <UniTable
@@ -982,7 +1212,7 @@ const StocktakingPage: React.FC = () => {
         showCreateButton={canCreate}
         createButtonText={createButtonLabel}
         onCreate={canCreate ? handleCreate : undefined}
-        request={async (params, sort, _filter, searchFormValues) => {
+        request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
           try {
             const listParams = resolveStocktakingListParams(searchFormValues, sort);
             const result = await stocktakingApi.list({
@@ -990,7 +1220,10 @@ const StocktakingPage: React.FC = () => {
               limit: params.pageSize,
               ...listParams,
             });
-            const { data, total } = normalizeWarehouseListResponse(result);
+            const { data: raw, total } = normalizeWarehouseListResponse(result);
+            const data = meta?.purpose === 'prefetch'
+              ? raw
+              : await enrichStocktakingRecordsWithCustomFields(raw);
             return {
               data,
               success: true,
@@ -1021,7 +1254,7 @@ const StocktakingPage: React.FC = () => {
                   pushEnabled={toolbarSyncPush.pushEnabled}
                   historySourceType="stocktaking"
                   historyTargetProfiles={['kingdee_im_surplusbill', 'kingdee_im_deficitbill']}
-                  size="medium"
+                  size="middle"
                   renderPushPanel={({ active, close }) => (
                     <StocktakingSurplusDocumentPushPanel
                       embedded
@@ -1039,6 +1272,7 @@ const StocktakingPage: React.FC = () => {
             : undefined
         }
         showDeleteButton={canDelete}
+        deleteButtonText={t('common.delete')}
         onDelete={async (keys) => {
           try {
             for (const id of keys) {
@@ -1053,85 +1287,6 @@ const StocktakingPage: React.FC = () => {
         }}
         deleteConfirmTitle={(count) => t('app.kuaizhizao.stocktaking.deleteConfirm', { count })}
       />
-
-      {/* 创建盘点单Modal */}
-      <FormModalTemplate
-        title={t('app.kuaizhizao.stocktaking.modalCreate')}
-        open={createModalVisible}
-        onClose={() => {
-          setCreateModalVisible(false);
-          formRef.current?.resetFields();
-        }}
-        onFinish={handleCreateSubmit}
-        formRef={formRef}
-        grid={false}
-        {...MODAL_CONFIG}
-      >
-        <Row gutter={16}>
-          <Col span={12}>
-            <UniWarehouseSelect
-              name="warehouse_id"
-              label={t('app.kuaizhizao.warehouseReports.colWarehouse')}
-              placeholder={t('app.kuaizhizao.stocktaking.formWarehousePlaceholder')}
-              required
-              onChange={(_value, warehouse) => {
-                const name =
-                  (warehouse as { name?: string; warehouse_name?: string } | undefined)?.name
-                  || (warehouse as { name?: string; warehouse_name?: string } | undefined)?.warehouse_name
-                  || '';
-                formRef.current?.setFieldsValue({ _warehouse_name: name });
-              }}
-            />
-            <ProFormText name="_warehouse_name" hidden />
-          </Col>
-          <Col span={12}>
-            <ProFormDatePicker
-              name="stocktaking_date"
-              label={t('app.kuaizhizao.stocktaking.colStocktakingDate')}
-              rules={[{ required: true, message: t('app.kuaizhizao.stocktaking.formStocktakingDateRequired') }]}
-              fieldProps={{ style: { width: '100%' } }}
-            />
-          </Col>
-        </Row>
-        <Row gutter={16}>
-          <Col span={12}>
-            <ProFormSelect
-              name="stocktaking_type"
-              label={t('app.kuaizhizao.stocktaking.formStocktakingType')}
-              rules={[{ required: true, message: t('app.kuaizhizao.stocktaking.formStocktakingTypeRequired') }]}
-              options={[
-                { label: t('app.kuaizhizao.stocktaking.typeFull'), value: 'full' },
-                { label: t('app.kuaizhizao.stocktaking.typePartial'), value: 'partial' },
-                { label: t('app.kuaizhizao.stocktaking.typeCycle'), value: 'cycle' },
-              ]}
-            />
-          </Col>
-          <Col span={12}>
-            <ProFormSelect
-              name="line_granularity"
-              label={t('app.kuaizhizao.stocktaking.formLineGranularity')}
-              rules={[{ required: true, message: t('app.kuaizhizao.stocktaking.formLineGranularityRequired') }]}
-              options={[
-                { label: t('app.kuaizhizao.stocktaking.granularityBatch'), value: 'batch' },
-                { label: t('app.kuaizhizao.stocktaking.granularityMaterial'), value: 'material' },
-              ]}
-            />
-          </Col>
-        </Row>
-        <Row gutter={16}>
-          <Col span={12}>
-            <ProFormSwitch name="include_zero_stock" label={t('app.kuaizhizao.stocktaking.formIncludeZeroStock')} />
-          </Col>
-          <Col span={12} />
-        </Row>
-        <DocumentAttachmentsField category="stocktaking_attachments" />
-        <ProFormTextArea
-          name="remarks"
-          label={t('common.remark')}
-          placeholder={t('app.kuaizhizao.warehouseCommon.placeholderRemarks')}
-          fieldProps={{ rows: 3 }}
-        />
-      </FormModalTemplate>
 
       {/* 添加盘点明细Modal */}
       <FormModalTemplate
@@ -1223,6 +1378,7 @@ const StocktakingPage: React.FC = () => {
           setCurrentStocktaking(null);
           setEditingActualQty({});
           setBulkSaving(false);
+          resetStocktakingDetailFieldValues();
         }}
         size={DRAWER_CONFIG.HALF_WIDTH}
         extra={
@@ -1284,6 +1440,15 @@ const StocktakingPage: React.FC = () => {
           ) : undefined
         }
         collaboration={detailCollaboration}
+        supplementary={
+          currentStocktaking &&
+          hasCustomFieldsDetailContent(stocktakingListCustomFields, stocktakingDetailCustomFieldValues) ? (
+            <CustomFieldsDetailSection
+              customFields={stocktakingListCustomFields}
+              customFieldValues={stocktakingDetailCustomFieldValues}
+            />
+          ) : undefined
+        }
         traceDocument={
           currentStocktaking?.id
             ? {

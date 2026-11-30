@@ -461,6 +461,13 @@ export async function submitPurchaseOrder(id: number): Promise<PurchaseOrder> {
   });
 }
 
+/** 已提交 → 待审核或免审确认 */
+export async function submitPurchaseOrderForReview(id: number): Promise<PurchaseOrder> {
+  return apiRequest<PurchaseOrder>(`/core/uni-audit/purchase_order/${id}/submit_review`, {
+    method: 'POST',
+  });
+}
+
 /** 撤回提交（待审核 -> 草稿），走统一审核入口 */
 export async function withdrawPurchaseOrder(id: number): Promise<PurchaseOrder> {
   return apiRequest<PurchaseOrder>(`/core/uni-audit/purchase_order/${id}/withdraw`, {

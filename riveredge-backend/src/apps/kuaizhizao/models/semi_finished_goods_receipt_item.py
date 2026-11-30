@@ -32,6 +32,10 @@ class SemiFinishedGoodsReceiptItem(DocumentLineDualQuantityMixin, BaseModel):
         description="序列号列表（JSON格式，存储多个序列号）",
     )
 
+    production_inbound_notice_item_id = fields.IntField(
+        null=True, description="生产入库通知明细ID"
+    )
+
     quality_status = fields.CharField(max_length=20, default="合格", description="质量状态")
     quality_inspection_id = fields.IntField(null=True, description="质量检验单ID")
 

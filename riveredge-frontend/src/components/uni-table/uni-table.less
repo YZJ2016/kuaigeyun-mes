@@ -109,11 +109,62 @@
   .uni-table-pro-table .ant-spin-container > .ant-table-pagination {
     flex-shrink: 0;
   }
+
+  /* 卡片/帮助等 alt 视图：与表体 scroll.y 同理，内容在托盘内纵滚 */
+  .uni-table-alt-view-shell {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .uni-table-alt-view-shell > .ant-pro-card {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .uni-table-alt-view-shell > .ant-pro-card > .ant-pro-card-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .uni-table-alt-view-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+}
+
+/* 卡片视图（非 fillViewport）：内容多高就多高，禁止撑满视口留白 */
+.uni-table-container .uni-table-card-view-body {
+  width: 100%;
+  min-height: 0;
+}
+
+/* 两栏右侧：fill-viewport + 卡片视图占满列高 */
+.two-column-layout-content > .uni-table-container.uni-table-fill-viewport {
+  flex: 1 !important;
+  min-height: 0 !important;
+  height: 100% !important;
 }
 
 /* 分页区：ProCard body 底内边距 + 分页 margin-bottom 叠加会致下留白偏大 */
 .uni-table-container:not(.uni-table-embedded) .uni-table-pro-table .ant-pro-card-body {
   padding-block-end: 0;
+}
+
+/* 有分页时分页 margin-block 已留白；空表/加载中无分页时恢复卡片底内边距，避免表格外框贴托盘底边 */
+.uni-table-container:not(.uni-table-embedded).uni-table-empty .uni-table-pro-table .ant-pro-card-body,
+.uni-table-container:not(.uni-table-embedded).uni-table-request-in-flight .uni-table-pro-table .ant-pro-card-body {
+  padding-block-end: 16px;
 }
 
 /* 卡片/甘特等 alt 视图壳：托盘内须保留 16px 底留白（勿被上条清零） */
@@ -435,8 +486,52 @@
   white-space: nowrap;
 }
 
+.uni-table-container .ant-pro-table-list-toolbar-right {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 2;
+  background-color: var(--ant-color-bg-container);
+}
+
+.uni-table-container .ant-pro-table-list-toolbar-left {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.uni-table-list-toolbar-left-host {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.uni-table-list-toolbar-measure {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  max-width: none;
+}
+
+.uni-table-list-toolbar-actions.ant-space {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .uni-table-container .ant-pro-table-list-toolbar-right .ant-space {
   flex-wrap: nowrap !important;
+}
+
+.uni-table-container .ant-pro-table-list-toolbar-right .uni-search-toolbar-right-host {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  max-width: min(360px, 42vw);
 }
 
 .uni-table-container .uni-table-data-actions.ant-space {
@@ -547,6 +642,35 @@
 .uni-table-container.uni-table-scroll-y-mode .ant-table-wrapper .ant-table-body::-webkit-scrollbar,
 .uni-table-container.uni-table-scroll-y-mode .ant-table-wrapper .ant-table-content::-webkit-scrollbar {
   display: block;
+}
+
+/* scroll-y：spin 容器纵向 flex，分页始终在表体滚动区外且不被挤压裁切 */
+.uni-table-container.uni-table-scroll-y-mode .ant-spin-nested-loading,
+.uni-table-container.uni-table-scroll-y-mode .ant-spin-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.uni-table-container.uni-table-scroll-y-mode .ant-spin-container > .ant-table {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.uni-table-container.uni-table-scroll-y-mode .ant-spin-container > .ant-table-pagination {
+  flex-shrink: 0;
+}
+
+/* 空表/请求中禁止 flex 把 .ant-table 撑满 spin 区（否则大空槽 + 外框贴底，分页也常挤出视口） */
+.uni-table-container.uni-table-scroll-y-mode.uni-table-empty .ant-spin-container > .ant-table,
+.uni-table-container.uni-table-scroll-y-mode.uni-table-request-in-flight .ant-spin-container > .ant-table {
+  flex: 0 1 auto !important;
+  min-height: auto !important;
+}
+
+.uni-table-container.uni-table-scroll-y-mode.uni-table-empty .ant-spin-container,
+.uni-table-container.uni-table-scroll-y-mode.uni-table-request-in-flight .ant-spin-container {
+  flex: 0 1 auto !important;
+  min-height: auto !important;
 }
 
 .uni-table-container .uni-table-pro-table .ant-table-header table,
@@ -736,7 +860,8 @@
   }
 
   .ant-pro-table-list-toolbar,
-  .ant-table-header {
+  .ant-table-header,
+  .ant-table-pagination {
     flex-shrink: 0 !important;
   }
 
@@ -800,4 +925,22 @@
   border: none !important;
   height: 0 !important;
   line-height: 0 !important;
+}
+
+/* use-antd-resizable-header：表头拖宽线配色 */
+.uni-table-container {
+  --resizable-line-background: var(--ant-color-primary, #1677ff);
+}
+
+.uni-table-column-width-resize-help.ant-btn {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--ant-color-text-tertiary);
+
+  &:hover {
+    color: var(--ant-color-text-secondary);
+    background: transparent !important;
+  }
 }

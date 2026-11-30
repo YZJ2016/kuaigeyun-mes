@@ -14,16 +14,22 @@ import { App, Button, Space, Table, Input, InputNumber, Row, Col, Form as AntFor
 import { PlusOutlined, DeleteOutlined, EditOutlined, AppstoreAddOutlined, ImportOutlined, ArrowLeftOutlined, PrinterOutlined, ArrowDownOutlined } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab'
+import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview'
 import { useTranslation } from 'react-i18next'
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision'
+import { useCustomFields } from '../../../../../hooks/useCustomFields'
+import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList'
+import {
+  CustomFieldsFormSection,
+  CustomFieldsDetailSection,
+  hasCustomFieldsDetailContent,
+} from '../../../../../components/custom-fields'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts'
 import { useDeferAfterPaint } from '../../../../../hooks/useDeferAfterPaint'
 import { theme as AntdTheme } from 'antd'
 import { StatCardTrendArea } from '../../../../../components/common/StatCardTrendArea'
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired'
-import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview'
-import { isPendingReviewStatus } from '../../../constants/documentStatus'
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions'
 import {
   salesForecastCapabilityReasonMessage,
@@ -41,7 +47,7 @@ import {
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle'
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut'
 import { buildFutureDateShortcutFieldProps, FutureDatePicker } from '../../../../../utils/futureDatePickerShortcuts'
-import { UniTable, readPersistedUniTableViewType } from '../../../../../components/uni-table'
+import { UniTable, readPersistedUniTableViewType, type UniTableRequestMeta } from '../../../../../components/uni-table'
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki'
 import { buildFactoryImportTemplate } from '../../../../../utils/spreadsheetImportTemplate'
 import { useImportMaterialUnitOptions } from '../../../../master-data/hooks/useImportMaterialUnitOptions'
@@ -60,6 +66,7 @@ import {
   buildDocumentDetailSpecModelFormColumns,
   withMaterialLineFillMapping,
 } from '../shared/materialLineFormDetail';
+import { SALES_FORM_ROW_GUTTER } from '../shared/salesFormLayout';
 import {
   buildMaterialModelSpecColumns,
   buildPartnerMaterialLineColumns,
@@ -76,7 +83,9 @@ import {
   type AuditBatchAction,
   type UniBatchMenuItem,
 } from '../../../../../components/uni-batch';
+import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import { buildUniPushMenuItems, buildUniPushToolbarDisabledReason, UniPushToolbarButton } from '../../../../../components/uni-push';
+import { isPendingReviewStatus } from '../../../constants/documentStatus';
 import {
   UniTableStackedPrimaryCell,
   UNI_TABLE_STACKED_BADGE_DATE_COLUMN_DEFAULTS,
@@ -87,7 +96,9 @@ import { MarkerTag } from '../../../../../constants/statusBadges'
 import { UniMaterialSelect } from '../../../../../components/uni-material-select'
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker'
 import { ThemedSegmented } from '../../../../../components/themed-segmented'
-import { MaterialUnitSelect } from '../../../../../components/material-unit-select'
+import { ProductScopeColumnTitle } from '../shared/ProductScopeColumnTitle'
+import { buildDocumentLineDualQuantityPairColumns } from '../../../../../components/quantity-with-unit'
+import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity'
 import { UniTableDetail } from '../../../../../components/uni-table-detail'
 import {
   DOCUMENT_DETAIL_CONTROL_SIZE,
@@ -114,10 +125,15 @@ const LazyUniImport = lazy(() =>
 )
 
 const SALES_FORECAST_RESOURCE = 'kuaizhizao:sales-forecast'
+const SALES_FORECAST_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_sales_forecasts'
 const SALES_FORECAST_LIST_PATH = '/apps/kuaizhizao/sales-management/sales-forecasts'
 const SALES_FORECAST_LIST_PERSISTENCE_ID =
   'apps.kuaizhizao.pages.sales-management.sales-forecasts-width-v2'
 const SALES_FORECAST_CREATE_PATH = `${SALES_FORECAST_LIST_PATH}/new`
+
+function pickSalesForecastCustomFieldProps(record: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => key.startsWith('custom_')))
+}
 const salesForecastEditPath = (id: number) => `${SALES_FORECAST_LIST_PATH}/${id}/edit`
 import type { Material } from '../../../../master-data/types/material'
 import {
@@ -178,6 +194,31 @@ export default function SalesForecastsPage() {
   const isEditPage = editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
   const isFormPage = isCreatePage || isEditPage;
   const formPageInitializedRef = useRef(false);
+  const {
+    customFields: salesForecastFormCustomFields,
+    customFieldValues: salesForecastFormCustomFieldValues,
+    loadFieldValues: loadSalesForecastFormFieldValues,
+    extractFormValues: extractSalesForecastFormValues,
+    saveCustomFieldValues: saveSalesForecastCustomFieldValues,
+    resetFieldValues: resetSalesForecastFormFieldValues,
+  } = useCustomFields({
+    tableName: SALES_FORECAST_CUSTOM_FIELD_TABLE,
+    hostResource: SALES_FORECAST_RESOURCE,
+    loadWhenOpen: true,
+    open: isFormPage,
+  });
+  const {
+    customFields: salesForecastListCustomFields,
+    generateCustomFieldColumns: generateSalesForecastCustomFieldColumns,
+    enrichRecordsWithCustomFields: enrichSalesForecastRecordsWithCustomFields,
+    customFieldValues: salesForecastDetailCustomFieldValues,
+    loadFieldValuesForDetail: loadSalesForecastFieldValuesForDetail,
+    resetDetailFieldValues: resetSalesForecastDetailFieldValues,
+  } = useCustomFieldsForList<SalesForecast>({
+    tableName: SALES_FORECAST_CUSTOM_FIELD_TABLE,
+    hostResource: SALES_FORECAST_RESOURCE,
+  });
+  const salesForecastCustomFieldColumns = generateSalesForecastCustomFieldColumns();
   const formRef = useRef<ProFormInstance>();
   /** 表格搜索表单 ref，用于 statCard 点击时设置筛选并刷新 */
   const tableSearchFormRef = useRef<any>(null);
@@ -364,18 +405,11 @@ export default function SalesForecastsPage() {
   )
   const materialSourceType = productScope === 'make' ? 'Make' : undefined
   const productColumnTitle = (
-    <Space size={8} align="center">
-      <span>{t('app.kuaizhizao.salesForecast.material')}</span>
-      <ThemedSegmented
-        size="small"
-        value={productScope}
-        options={[
-          { label: t('app.kuaizhizao.sales.common.productScopeMake'), value: 'make' },
-          { label: t('app.kuaizhizao.sales.common.productScopeAll'), value: 'all' },
-        ]}
-        onChange={(val) => setProductScope((val as 'make' | 'all') ?? 'make')}
-      />
-    </Space>
+    <ProductScopeColumnTitle
+      productScope={productScope}
+      onProductScopeChange={setProductScope}
+      titleKey="app.kuaizhizao.salesForecast.material"
+    />
   )
 
   const [matrixModalVisible, setMatrixModalVisible] = useState(false)
@@ -526,15 +560,37 @@ export default function SalesForecastsPage() {
     async function initSalesForecastCreateForm() {
     setIsEdit(false);
     setCurrentId(null);
+    setEditingStatus(null);
+    commitAfterSaveRef.current = false;
     setPreviewCode(null);
     setEffectiveRuleCode(null);
     setEffectiveAutoGen(null);
     formRef.current?.resetFields();
+    const copy = (location.state as { salesForecastCopy?: Record<string, any> } | null)?.salesForecastCopy;
     setTimeout(() => {
-      formRef.current?.setFieldsValue({
-        items: [defaultForecastItem],
-        forecast_type: 'MTS',
-      });
+      const copiedItems = Array.isArray(copy?.items) ? copy.items : [];
+      if (copy) {
+        formRef.current?.setFieldsValue({
+          forecast_name: copy.forecast_name,
+          forecast_type: copy.forecast_type || 'MTS',
+          forecast_period: copy.forecast_period,
+          start_date: copy.start_date ? dayjs(copy.start_date) : undefined,
+          end_date: copy.end_date ? dayjs(copy.end_date) : undefined,
+          notes: copy.notes,
+          attachments: mapAttachmentsToUploadList(copy.attachments),
+          items: copiedItems.length
+            ? copiedItems.map((it: Record<string, any>) => ({
+                ...it,
+                forecast_date: it.forecast_date ? dayjs(it.forecast_date) : undefined,
+              }))
+            : [defaultForecastItem],
+        });
+      } else {
+        formRef.current?.setFieldsValue({
+          items: [defaultForecastItem],
+          forecast_type: 'MTS',
+        });
+      }
     }, 100);
 
     let ruleCode = getPageRuleCode('kuaizhizao-sales-forecast');
@@ -718,6 +774,9 @@ export default function SalesForecastsPage() {
           end_date: data.end_date ? dayjs(data.end_date) : undefined,
           items: itemsForm.length > 0 ? itemsForm : [defaultForecastItem],
         });
+        void loadSalesForecastFormFieldValues(forecastId).then((fieldFormValues) => {
+          formRef.current?.setFieldsValue(fieldFormValues);
+        });
       }, 100);
     } catch (e: any) {
       messageApi.error(t('common.loadFailed') + ': ' + (e.message || ''));
@@ -743,6 +802,7 @@ export default function SalesForecastsPage() {
       }
       setCurrentForecast({ ...res, items: Array.isArray(items) ? items : [] })
       setDrawerVisible(true)
+      await loadSalesForecastFieldValuesForDetail(id)
     } catch (e: any) {
       messageApi.error(t('common.fetchDetailFailed'))
     }
@@ -901,6 +961,7 @@ export default function SalesForecastsPage() {
       material_name: it.material_name ?? '',
       material_spec: it.material_spec ?? undefined,
       material_unit: it.material_unit ?? '',
+      ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
       forecast_quantity: Number(it.forecast_quantity) || 0,
       forecast_date: forecastDateStr,
       historical_sales: it.historical_sales != null ? Number(it.historical_sales) : undefined,
@@ -932,7 +993,8 @@ export default function SalesForecastsPage() {
         messageApi.warning(t('app.kuaizhizao.salesForecast.nodeDisabledSave'))
         return
       }
-      const rawItems = values.items ?? []
+      const { customData, standardValues } = extractSalesForecastFormValues(values, formRef.current)
+      const rawItems = standardValues.items ?? values.items ?? []
       if (!rawItems.length) {
         messageApi.warning(t('app.kuaizhizao.salesForecast.itemsRequired'))
         return
@@ -944,8 +1006,7 @@ export default function SalesForecastsPage() {
         messageApi.warning(t('app.kuaizhizao.salesForecast.incompleteItems'))
         return
       }
-      // 自动编号逻辑：与销售订单看齐
-      let forecastCode = values.forecast_code;
+      let forecastCode = standardValues.forecast_code ?? values.forecast_code;
       if (!isEdit) {
         const ruleCodeToUse = effectiveRuleCode || getPageRuleCode('kuaizhizao-sales-forecast');
         const autoGen = effectiveAutoGen ?? isAutoGenerateEnabled('kuaizhizao-sales-forecast');
@@ -959,9 +1020,9 @@ export default function SalesForecastsPage() {
         }
       }
       const basePayload = {
-        forecast_name: values.forecast_name,
-        forecast_type: values.forecast_type ?? 'MTS',
-        forecast_period: values.forecast_period,
+        forecast_name: standardValues.forecast_name ?? values.forecast_name,
+        forecast_type: standardValues.forecast_type ?? values.forecast_type ?? 'MTS',
+        forecast_period: standardValues.forecast_period ?? values.forecast_period,
         start_date:
           typeof values.start_date?.format === 'function'
             ? values.start_date.format('YYYY-MM-DD')
@@ -970,17 +1031,13 @@ export default function SalesForecastsPage() {
           typeof values.end_date?.format === 'function'
             ? values.end_date.format('YYYY-MM-DD')
             : values.end_date,
-        notes: values.notes,
-        attachments: normalizeDocumentAttachments(values.attachments),
+        notes: standardValues.notes ?? values.notes,
+        attachments: normalizeDocumentAttachments(standardValues.attachments ?? values.attachments),
         status: '草稿',
       }
       let recordId: number | undefined
       if (isEdit && currentId) {
-        const res = await updateSalesForecast(currentId, { ...basePayload, items: items as any[] })
-        const syncTip = t('app.kuaizhizao.salesForecast.syncTip')
-        if (!commit) {
-          messageApi.success(res?.demand_synced ? `${t('common.updateSuccess')}。${syncTip}` : t('common.updateSuccess'))
-        }
+        await updateSalesForecast(currentId, { ...basePayload, items: items as any[] })
         recordId = currentId
       } else {
         const created = await createSalesForecast({
@@ -994,24 +1051,32 @@ export default function SalesForecastsPage() {
           setCurrentId(recordId)
         }
       }
-      if (recordId != null && commit) {
+      if (recordId != null) {
         try {
-          const { completed } = await runSalesForecastSaveAndAudit(recordId)
-          if (!completed) {
+          await saveSalesForecastCustomFieldValues(recordId, customData)
+        } catch {
+          messageApi.error(t('app.kuaizhizao.quality.common.messages.inspectCustomFieldsSaveFailed'))
+        }
+        if (commit) {
+          try {
+            const { completed } = await runSalesForecastSaveAndAudit(recordId)
+            if (!completed) {
+              return
+            }
+          } catch {
+            if (isCreatePage) {
+              navigate(salesForecastEditPath(recordId), { replace: true })
+            }
             return
           }
-        } catch {
-          if (isCreatePage) {
-            navigate(salesForecastEditPath(recordId), { replace: true })
-          }
-          return
+        } else {
+          messageApi.success(t('app.kuaizhizao.salesForecast.draftSaved'))
         }
-      } else if (recordId != null && !isEdit) {
-        messageApi.success(t('app.kuaizhizao.salesForecast.draftSaved'))
       }
       setPreviewCode(null)
       setEffectiveRuleCode(null)
       setEffectiveAutoGen(null)
+      resetSalesForecastFormFieldValues()
       invalidateStatistics();
       invalidateMenuBadge();
       setTrackingRefreshKey((k) => k + 1);
@@ -1301,6 +1366,7 @@ export default function SalesForecastsPage() {
     },
     ...buildDocumentAuditColumns<SalesForecast>(t),
     ...(salesForecastAuditColumn ? [salesForecastAuditColumn] : []),
+    ...salesForecastCustomFieldColumns,
     {
       title: t('app.kuaizhizao.salesForecast.lifecycleColumn'),
       dataIndex: LIST_LIFECYCLE_STAGE_FIELD,
@@ -1344,17 +1410,6 @@ export default function SalesForecastsPage() {
               onClick={() => record.id != null && handleEdit(record.id)}
             >
               {t('common.edit')}
-            </Button>,
-          );
-        }
-        if (canDelete) {
-          parts.push(
-            <Button
-              {...rowActionKind('delete')}
-              key="del"
-              onClick={() => record.id != null && handleDelete([record.id])}
-            >
-              {t('common.delete')}
             </Button>,
           );
         }
@@ -1726,6 +1781,51 @@ export default function SalesForecastsPage() {
     t,
   ]);
 
+  const salesForecastToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(() => {
+    if (viewTypeState === 'detailTable') return [];
+    return [
+      ...salesForecastToolbarAuditMenus.submit,
+      { key: 'sales-forecast-batch-div', label: '—', disabled: true, onClick: () => {} },
+      ...salesForecastToolbarAuditMenus.audit,
+    ];
+  }, [salesForecastToolbarAuditMenus.audit, salesForecastToolbarAuditMenus.submit, viewTypeState]);
+
+  async function handleCopySelectedSalesForecast() {
+    const record = selectedForecastForToolbar;
+    if (!record?.id) {
+      messageApi.warning(t('app.kuaizhizao.salesForecast.selectOneToCopy'));
+      return;
+    }
+    try {
+      const data = await getSalesForecast(record.id);
+      const itemsRes = await getSalesForecastItems(record.id);
+      const items = (Array.isArray(itemsRes) ? itemsRes : data.items ?? []).map((it) => {
+        const { id: _id, ...rest } = it as SalesForecastItem & { id?: number };
+        return rest;
+      });
+      navigate(SALES_FORECAST_CREATE_PATH, {
+        state: {
+          salesForecastCopy: {
+            forecast_name: data.forecast_name,
+            forecast_type: data.forecast_type,
+            forecast_period: data.forecast_period,
+            start_date: data.start_date,
+            end_date: data.end_date,
+            notes: data.notes,
+            attachments: data.attachments,
+            items,
+          },
+        },
+      });
+    } catch (error: unknown) {
+      messageApi.error(
+        error instanceof Error
+          ? error.message
+          : t('app.kuaizhizao.salesForecast.loadForecastFailed'),
+      );
+    }
+  }
+
   const toolbarPushDisabledReason = useMemo(
     () =>
       buildUniPushToolbarDisabledReason(t, {
@@ -1814,69 +1914,65 @@ export default function SalesForecastsPage() {
       <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
         <div className="document-form-untitled-groups">
           <div className="document-form-untitled-group">
-        <Row gutter={16}>
-          <Col span={12}>
-            <ProFormText
-              name="forecast_code"
-              label={t('app.kuaizhizao.salesForecast.forecastCode')}
-              placeholder={
-                isAutoGenerateEnabled('kuaizhizao-sales-forecast')
-                  ? t('common.autoCodePlaceholder')
-                  : t('app.kuaizhizao.salesForecast.enterForecastCode')
-              }
-              rules={[{ required: true, message: t('app.kuaizhizao.salesForecast.enterForecastCode') }]}
-              fieldProps={{ disabled: isEdit }}
-            />
-          </Col>
-          <Col span={12}>
-            <ProFormText
-              name="forecast_name"
-              label={t('app.kuaizhizao.salesForecast.forecastName')}
-              placeholder={t('app.kuaizhizao.salesForecast.enterForecastName')}
-              required
-              rules={[{ required: true, message: t('app.kuaizhizao.salesForecast.enterForecastName') }]}
-            />
-          </Col>
-        </Row>
-          </div>
-          <div className="document-form-untitled-group">
-        <Row gutter={16}>
-          <Col span={8}>
-            <ProFormSelect
-              name="forecast_period"
-              label={t('app.kuaizhizao.salesForecast.forecastPeriod')}
-              placeholder={t('app.kuaizhizao.salesForecast.forecastPeriodPlaceholder')}
-              required
-              options={[
-                { label: t('app.kuaizhizao.salesForecast.period.weekly'), value: 'WEEKLY' },
-                { label: t('app.kuaizhizao.salesForecast.period.monthly'), value: 'MONTHLY' },
-                { label: t('app.kuaizhizao.salesForecast.period.quarterly'), value: 'QUARTERLY' },
-              ]}
-              rules={[{ required: true, message: t('app.kuaizhizao.salesForecast.forecastPeriodPlaceholder') }]}
-            />
-          </Col>
-          <Col span={8}>
-            <ProFormDatePicker
-              name="start_date"
-              label={t('app.kuaizhizao.salesForecast.startDate')}
-              required
-              fieldProps={{ style: { width: '100%' } }}
-            />
-          </Col>
-          <Col span={8}>
-            <ProFormDatePicker
-              name="end_date"
-              label={t('app.kuaizhizao.salesForecast.endDate')}
-              required
-              fieldProps={buildFutureDateShortcutFieldProps({
-                getForm: () => formRef.current,
-                fieldName: 'end_date',
-                baseFieldName: 'start_date',
-                t,
-              })}
-            />
-          </Col>
-        </Row>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormText
+                  name="forecast_code"
+                  label={t('app.kuaizhizao.salesForecast.forecastCode')}
+                  placeholder={
+                    isAutoGenerateEnabled('kuaizhizao-sales-forecast')
+                      ? t('common.autoCodePlaceholder')
+                      : t('app.kuaizhizao.salesForecast.enterForecastCode')
+                  }
+                  rules={[{ required: true, message: t('app.kuaizhizao.salesForecast.enterForecastCode') }]}
+                  fieldProps={{ disabled: isEdit }}
+                />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormText
+                  name="forecast_name"
+                  label={t('app.kuaizhizao.salesForecast.forecastName')}
+                  placeholder={t('app.kuaizhizao.salesForecast.enterForecastName')}
+                  required
+                  rules={[{ required: true, message: t('app.kuaizhizao.salesForecast.enterForecastName') }]}
+                />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormSelect
+                  name="forecast_period"
+                  label={t('app.kuaizhizao.salesForecast.forecastPeriod')}
+                  placeholder={t('app.kuaizhizao.salesForecast.forecastPeriodPlaceholder')}
+                  required
+                  options={[
+                    { label: t('app.kuaizhizao.salesForecast.period.weekly'), value: 'WEEKLY' },
+                    { label: t('app.kuaizhizao.salesForecast.period.monthly'), value: 'MONTHLY' },
+                    { label: t('app.kuaizhizao.salesForecast.period.quarterly'), value: 'QUARTERLY' },
+                  ]}
+                  rules={[{ required: true, message: t('app.kuaizhizao.salesForecast.forecastPeriodPlaceholder') }]}
+                />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormDatePicker
+                  name="start_date"
+                  label={t('app.kuaizhizao.salesForecast.startDate')}
+                  required
+                  fieldProps={{ style: { width: '100%' } }}
+                />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormDatePicker
+                  name="end_date"
+                  label={t('app.kuaizhizao.salesForecast.endDate')}
+                  required
+                  fieldProps={buildFutureDateShortcutFieldProps({
+                    getForm: () => formRef.current,
+                    fieldName: 'end_date',
+                    baseFieldName: 'start_date',
+                    t,
+                  })}
+                />
+              </Col>
+            </Row>
           </div>
         </div>
       </DetailDrawerSection>
@@ -1924,6 +2020,7 @@ export default function SalesForecastsPage() {
             </Space>
           )}
           columns={[
+                  /* 物料组 */
                   {
                     title: productColumnTitle,
                     dataIndex: 'material_id',
@@ -1960,46 +2057,18 @@ export default function SalesForecastsPage() {
                     ),
                   },
                   ...buildDocumentDetailSpecModelFormColumns(t, { width: 120 }),
-                  ...buildDocumentDetailPartnerMaterialFormColumns(t, 'customer', {
-                    width: 120,
+                  /* 数量组 */
+                  ...buildDocumentLineDualQuantityPairColumns({
+                    t,
+                    getForm: () => formRef.current,
+                    quantityField: 'forecast_quantity',
+                    unitField: 'material_unit',
+                    scenario: 'sale',
+                    quantityPrecision: quantityDecimals,
+                    width: 168,
+                    columnSpread: { align: 'right' as const },
                   }),
-                  {
-                    title: t('common.unit'),
-                    dataIndex: 'material_unit',
-                    width: 100,
-                    render: (_: any, __: any, index: number) => (
-                      <AntForm.Item
-                        noStyle
-                        shouldUpdate={(prev: any, curr: any) =>
-                          prev?.items?.[index]?.material_id !== curr?.items?.[index]?.material_id
-                        }
-                      >
-                        {({ getFieldValue }) => {
-                          const materialId = getFieldValue(['items', index, 'material_id']);
-                          return (
-                            <AntForm.Item name={[index, 'material_unit']} style={{ margin: 0 }}>
-                              <MaterialUnitSelect materialId={materialId} size={DOCUMENT_DETAIL_CONTROL_SIZE} noStyle />
-                            </AntForm.Item>
-                          );
-                        }}
-                      </AntForm.Item>
-                    ),
-                  },
-                  {
-                    title: t('app.kuaizhizao.salesForecast.forecastQuantity'),
-                    dataIndex: 'forecast_quantity',
-                    width: 100,
-                    align: 'right' as const,
-                    render: (_: any, __: any, index: number) => (
-                      <AntForm.Item
-                        name={[index, 'forecast_quantity']}
-                        rules={[{ required: true, message: t('common.required') }]}
-                        style={{ margin: 0 }}
-                      >
-                        <InputNumber min={0.01} precision={quantityDecimals} style={{ width: '100%' }} size={DOCUMENT_DETAIL_CONTROL_SIZE} />
-                      </AntForm.Item>
-                    ),
-                  },
+                  /* 其他组 */
                   {
                     title: t('app.kuaizhizao.salesForecast.forecastDate'),
                     dataIndex: 'forecast_date',
@@ -2024,6 +2093,9 @@ export default function SalesForecastsPage() {
                       </AntForm.Item>
                     ),
                   },
+                  ...buildDocumentDetailPartnerMaterialFormColumns(t, 'customer', {
+                    width: 120,
+                  }),
                   {
                     title: t('common.remark'),
                     dataIndex: 'notes',
@@ -2039,7 +2111,17 @@ export default function SalesForecastsPage() {
           tableProps={DOCUMENT_DETAIL_TABLE_PROPS}
         />
         <SalesForecastFormSummary />
-        <ProFormTextArea name="notes" label={t('common.remark')} placeholder={t('app.kuaizhizao.salesForecast.notesPlaceholder')} />
+        <ProFormTextArea
+          name="notes"
+          label={t('common.remark')}
+          placeholder={t('app.kuaizhizao.salesForecast.notesPlaceholder')}
+          fieldProps={{ rows: 3 }}
+        />
+        <CustomFieldsFormSection
+          customFields={salesForecastFormCustomFields}
+          customFieldValues={salesForecastFormCustomFieldValues}
+          gridColumns={2}
+        />
       </DetailDrawerSection>
 
       <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionAttachments')} marginBottom={0}>
@@ -2306,7 +2388,8 @@ export default function SalesForecastsPage() {
 
             try {
               const res = await listSalesForecasts(apiParams);
-              const forecasts: SalesForecast[] = Array.isArray(res.data) ? res.data : [];
+              const rawForecasts: SalesForecast[] = Array.isArray(res.data) ? res.data : [];
+              const forecasts = await enrichSalesForecastRecordsWithCustomFields(rawForecasts);
               const total: number = res.total ?? forecasts.length;
               return formatListResponse(forecasts, total);
             } catch (e: any) {
@@ -2317,53 +2400,83 @@ export default function SalesForecastsPage() {
           showAdvancedSearch={true}
           skipFuzzyPinyinClientFilter
           enableRowSelection={viewTypeState !== 'detailTable'}
-          toolBarButtonSize="medium"
+          toolBarButtonSize="middle"
           selectedRowKeys={selectedRowKeys}
           onRowSelectionChange={(keys) => setSelectedRowKeys(keys)}
-          showCreateButton={salesNodesEnabled.sales_forecast}
-          createButtonText={t('app.kuaizhizao.salesForecast.create')}
-          onCreate={handleCreate}
-          toolBarActionsAfterCreate={[
-            <UniPushToolbarButton
-              key={`sales-forecast-push-toolbar-${selectedRowKeys.join('-') || 'none'}`}
-              disabled={selectedRowKeys.length !== 1 || !selectedForecastForToolbar}
-              disabledReason={toolbarPushDisabledReason}
-              sourceDocument={
-                selectedForecastForToolbar?.id
-                  ? { type: 'sales_forecast', id: Number(selectedForecastForToolbar.id) }
-                  : null
-              }
-              pushTargets={{ 'push-to-computation': 'demand_computation' }}
-              menuItems={buildUniPushMenuItems([
-                {
-                  key: 'push-to-computation',
-                  label: pushToComputationAction.label,
-                  disabled: !!toolbarPushItemDisabledReason,
-                  title: toolbarPushItemDisabledReason,
-                  onClick: () => {
-                    if (!selectedForecastForToolbar?.id || toolbarPushItemDisabledReason) return;
-                    void handlePushToComputation(selectedForecastForToolbar.id);
-                  },
-                },
-              ])}
-            />,
-          ]}
+          showCreateButton={false}
           showDeleteButton={viewTypeState !== 'detailTable'}
+          deleteButtonText={t('common.delete')}
           onDelete={executeDeleteByKeys}
           deleteConfirmTitle={(count) => t('common.confirmBatchDeleteContent', { count })}
-          toolBarActionsAfterDelete={[
-            <UniBatchMenuButton
-              key="sales-forecast-submit"
-              selectedRowKeys={selectedRowKeys}
-              menuItems={salesForecastToolbarAuditMenus.submit}
-              buttonText={t('common.submit')}
+          toolBarActionsAfterDelete={[]}
+          toolBarActionsAfterBatch={
+            viewTypeState !== 'detailTable'
+              ? [
+                  <UniBatchMenuButton
+                    key="sales-forecast-batch-actions"
+                    selectedRowKeys={selectedRowKeys}
+                    menuItems={salesForecastToolbarBatchMenuItems}
+                    buttonText={t('components.uniBatch.batchActions')}
+                    appendAuditDetail={false}
+                  />,
+                ]
+              : []
+          }
+          toolBarRender={() => [
+            <UniPullCreateToolbar
+              key="create-sales-forecast"
+              compactKey="create-sales-forecast"
+              createIcon={<PlusOutlined />}
+              createLabel={t('app.kuaizhizao.salesForecast.create')}
+              onCreate={handleCreate}
+              disabled={!salesNodesEnabled.sales_forecast}
+              menuItems={[
+                { type: 'divider', key: 'copy-selected-divider' },
+                {
+                  key: 'copy-selected',
+                  label: t('app.kuaizhizao.salesForecast.copySelectedCreate'),
+                  disabled: selectedRowKeys.length !== 1 || !selectedForecastForToolbar,
+                  onClick: () => void handleCopySelectedSalesForecast(),
+                },
+              ]}
             />,
-            <UniBatchMenuButton
-              key="sales-forecast-audit"
-              selectedRowKeys={selectedRowKeys}
-              menuItems={salesForecastToolbarAuditMenus.audit}
-              buttonText={t('components.uniAction.audit')}
-            />,
+            ...(viewTypeState === 'detailTable' ? [] : [
+              <UniPushToolbarButton
+                key={`sales-forecast-push-toolbar-${selectedRowKeys.join('-') || 'none'}`}
+                disabled={selectedRowKeys.length !== 1 || !selectedForecastForToolbar}
+                disabledReason={toolbarPushDisabledReason}
+                sourceDocument={
+                  selectedForecastForToolbar?.id
+                    ? { type: 'sales_forecast', id: Number(selectedForecastForToolbar.id) }
+                    : null
+                }
+                pushTargets={{ 'push-to-computation': 'demand_computation' }}
+                menuItems={buildUniPushMenuItems([
+                  {
+                    key: 'push-to-computation',
+                    label: pushToComputationAction.label,
+                    disabled: !!toolbarPushItemDisabledReason,
+                    title: toolbarPushItemDisabledReason,
+                    onClick: () => {
+                      if (!selectedForecastForToolbar?.id || toolbarPushItemDisabledReason) return;
+                      void handlePushToComputation(selectedForecastForToolbar.id);
+                    },
+                  },
+                ])}
+              />,
+              <UniBatchMenuButton
+                key="sales-forecast-submit"
+                selectedRowKeys={selectedRowKeys}
+                menuItems={salesForecastToolbarAuditMenus.submit}
+                buttonText={t('common.submit')}
+              />,
+              <UniBatchMenuButton
+                key="sales-forecast-audit"
+                selectedRowKeys={selectedRowKeys}
+                menuItems={salesForecastToolbarAuditMenus.audit}
+                buttonText={t('components.uniAction.audit')}
+              />,
+            ]),
           ]}
           rightToolBarActionsBeforeExport={[
             <UniCapabilityBatchButton
@@ -2414,10 +2527,13 @@ export default function SalesForecastsPage() {
         zIndex={forecastDetailDrawerZIndex}
         onClose={() => {
           setDrawerVisible(false)
+          resetSalesForecastDetailFieldValues()
         }}
         forecast={currentForecast}
         auditRequired={auditEnabled}
         trackingRefreshKey={trackingRefreshKey}
+        customFields={salesForecastListCustomFields}
+        customFieldValues={salesForecastDetailCustomFieldValues}
         extra={
           currentForecast && (
             <Space size="small">
@@ -2587,12 +2703,28 @@ export default function SalesForecastsPage() {
  */
 const SalesForecastFormSummary: React.FC = () => {
   const { t } = useTranslation();
+  const { token } = AntdTheme.useToken();
   const items = AntForm.useWatch('items');
   const totalQuantity = items?.reduce((sum: number, it: any) => sum + (Number(it?.forecast_quantity) || 0), 0) || 0;
 
   return (
-    <div style={{ marginTop: 12, padding: '12px', background: '#fafafa', borderRadius: '4px', display: 'flex', justifyContent: 'flex-end' }}>
-      <span>{t('app.kuaizhizao.salesForecast.totalForecastQuantity')}: <Typography.Text strong>{formatQuantity(totalQuantity)}</Typography.Text></span>
+    <div
+      className="document-amount-summary"
+      style={{
+        marginTop: 12,
+        marginBottom: 24,
+        padding: '12px 16px',
+        background: token.colorFillAlter,
+        borderRadius: token.borderRadiusLG,
+        border: `1px solid ${token.colorBorderSecondary}`,
+      }}
+    >
+      <div style={{ maxWidth: 320, marginLeft: 'auto', textAlign: 'right' }}>
+        <span>
+          {t('app.kuaizhizao.salesForecast.totalForecastQuantity')}:{' '}
+          <Typography.Text strong>{formatQuantity(totalQuantity)}</Typography.Text>
+        </span>
+      </div>
     </div>
   );
 };

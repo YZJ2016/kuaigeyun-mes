@@ -4,26 +4,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  App,
   Button,
   Descriptions,
-  Dropdown,
   Input,
   Space,
   Spin,
   Table,
   Typography,
-  message,
 } from 'antd';
-import { DownOutlined } from '@ant-design/icons';
-import MergeFinanceDocsModal, {
-  type MergeFinanceSourceRow,
-} from '../../../components/MergeFinanceDocsModal';
-import { useNavigate, useParams } from 'react-router-dom';
+import { ProForm } from '@ant-design/pro-components';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   DOCUMENT_DETAIL_PAGE_HEADER_STYLE,
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
-  uniTabsChildPageVerticalInsetStyle,
+  DetailDrawerSection,
+  DocumentFormPageLayout,
+  PAGE_SPACING,
 } from '../../../../../components/layout-templates';
 import {
   partnerStatementService,
@@ -47,53 +45,39 @@ import { formatDateTime, formatCurrencyAmount } from '../../../../../utils/forma
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import {
   buildLineAmountPayload,
+  patchLineReconciliationComplete,
   patchLineStatementAmount,
   previewLineKey,
   recalcPartnerStatementLines,
+  partnerStatementLinesNeedRealign,
   resolvePartnerStatementTableLines,
+  isPartnerStatementMaterialTableLine,
+  sumPartnerStatementPeriodAmount,
 } from '../../../utils/partnerStatementAmountUtils';
-import { usePartnerStatementLineColumns } from '../../../utils/partnerStatementLineColumns';
+import {
+  usePartnerStatementLineColumns,
+  type PartnerStatementPartnerKind,
+} from '../../../utils/partnerStatementLineColumns';
 import { useFinanceVoucherDetail } from '../../../components/FinanceVoucherDetailProvider';
 import { resolvePartnerStatementVoucherTarget } from '../../../utils/financeVoucherDocType';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { pullPaymentApplicationFromReconciliation } from '../../../../kuaizhizao/services/payment-application';
-import { purchaseInvoiceService } from '../../../services/finance/purchase-invoice';
-import {
-  collectStatementInvoiceLines,
-  invoiceSourceDocTypeForMode,
-} from '../../../utils/partnerStatementInvoicePull';
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { PartnerStatementSettingsBar } from './PartnerStatementSettingsBar';
+import DocumentAttachmentsField from '../../../../kuaizhizao/components/DocumentAttachmentsField';
+import {
+  DocumentAttachmentsReadonly,
+  documentAttachmentsFromRecord,
+  hasDocumentAttachments,
+} from '../../../../kuaizhizao/components/DocumentAttachmentsReadonly';
+import {
+  mapAttachmentsToUploadList,
+  normalizeDocumentAttachments,
+} from '../../../../kuaizhizao/utils/documentAttachments';
 
 const PS = 'app.kuaicaiwu.partnerStatement';
 const PARTNER_STATEMENT_RESOURCE = 'kuaicaiwu:partner-statement';
 const PARTNER_STATEMENT_ENTITY = 'partner_statement';
-
-function linePushAmount(ln: PartnerStatementLine): number {
-  return Number(ln.statement_amount ?? ln.doc_amount ?? 0);
-}
-
-function collectPayableStatementLines(lines: PartnerStatementLine[]): PartnerStatementLine[] {
-  return lines.filter((ln) => {
-    if (String(ln.doc_type || '').trim() !== '应付单') return false;
-    if (ln.doc_id == null) return false;
-    if (Number(ln.tree_level ?? 0) > 0) return false;
-    return linePushAmount(ln) > 0;
-  });
-}
-
-function statementInvoiceEmptyMessageKey(
-  partnerType: string,
-  ledgerPostingMode?: string | null,
-): string {
-  if (partnerType === 'Supplier') {
-    return ledgerPostingMode === 'by_invoice'
-      ? `${PS}.detail.pushSelectPurchaseReceipt`
-      : `${PS}.detail.pushSelectPayable`;
-  }
-  return `${PS}.detail.pushSelectReceivable`;
-}
 
 const money = (v: number | string | undefined) =>
   formatCurrencyAmount(v ?? 0);
@@ -142,11 +126,11 @@ function PartnerStatementHeaderControls({
 
 const PartnerStatementDetailPage: React.FC = () => {
   const { t } = useTranslation();
+  const { message } = App.useApp();
   const statementPerms = useResourcePermissions(PARTNER_STATEMENT_RESOURCE);
-  const paymentApplicationPerms = useResourcePermissions('kuaizhizao:payment-application');
-  const purchaseInvoicePerms = useResourcePermissions('kuaicaiwu:purchase-invoice');
   const partnerStatementAuditEnabled = useAuditRequired(PARTNER_STATEMENT_ENTITY, false);
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const printRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
@@ -163,14 +147,25 @@ const PartnerStatementDetailPage: React.FC = () => {
   linesDirtyRef.current = linesDirty;
   const [savingLines, setSavingLines] = useState(false);
   const [exporting, setExporting] = useState<'xlsx' | 'pdf' | null>(null);
-  const [pushingPaymentApp, setPushingPaymentApp] = useState(false);
-  const [pushingInvoice, setPushingInvoice] = useState(false);
-  const [mergeInvoiceOpen, setMergeInvoiceOpen] = useState(false);
-  const [mergeInvoiceSources, setMergeInvoiceSources] = useState<MergeFinanceSourceRow[]>([]);
   const [headerBusy, setHeaderBusy] = useState(false);
+  const [realigningLines, setRealigningLines] = useState(false);
+  const [attachmentForm] = ProForm.useForm();
+  const [attachmentsSaving, setAttachmentsSaving] = useState(false);
   const { cache: lineDetailCache, loadLineDetail, clearCache: clearLineDetailCache } = usePartnerStatementInboundDetail();
 
   const statusEnum = useMemo(() => buildPartnerStatementStatusEnum(t), [t]);
+
+  const tabTitle = data?.statement_code?.trim() || t(`${PS}.pageTitle`);
+
+  useEffect(() => {
+    if (!data?.statement_code) return;
+    const tabKey = location.pathname + location.search;
+    window.dispatchEvent(
+      new CustomEvent('riveredge:update-tab-title', {
+        detail: { key: tabKey, title: tabTitle },
+      }),
+    );
+  }, [data?.statement_code, location.pathname, location.search, tabTitle]);
 
   const hydrateWorkingLinesFromStatement = useCallback((statement: PartnerStatement) => {
     const opening = Number(
@@ -237,16 +232,60 @@ const PartnerStatementDetailPage: React.FC = () => {
     };
   }, [clearLineDetailCache, hydrateWorkingLinesFromStatement, id, message, t]);
 
+  const storedAttachments = useMemo(
+    () => documentAttachmentsFromRecord(data ?? undefined),
+    [data],
+  );
+
+  useEffect(() => {
+    attachmentForm.setFieldsValue({
+      attachments: mapAttachmentsToUploadList(storedAttachments),
+    });
+  }, [attachmentForm, data?.id, storedAttachments]);
+
+  const handleSaveAttachments = async () => {
+    if (!data) return;
+    try {
+      const values = await attachmentForm.validateFields();
+      setAttachmentsSaving(true);
+      const updated = await partnerStatementService.updateAttachments(
+        data.id,
+        normalizeDocumentAttachments(values.attachments),
+      );
+      setData(updated);
+      message.success(t('app.uniDetail.attachmentCenter.attachmentsSaved'));
+    } catch (e: unknown) {
+      if ((e as { errorFields?: unknown })?.errorFields) return;
+      const err = e as { message?: string };
+      message.error(err?.message || t('common.saveFailed'));
+    } finally {
+      setAttachmentsSaving(false);
+    }
+  };
+
   const reviewEditable =
     !data?.review_status ||
     ['草稿', 'draft', '驳回', '已驳回', 'rejected'].includes(String(data.review_status).trim());
   const linesEditable =
     !!data &&
-    (data.status === 'Draft' ||
-      data.status === 'Disputed' ||
-      (data.status === 'Confirmed' && reviewEditable)) &&
+    (data.status === 'Draft' || data.status === 'Disputed') &&
     reviewEditable &&
     statementPerms.canUpdate;
+
+  /** 未业务确认前：可改明细金额；已确认只展示撤销确认，不并列「确认金额」。 */
+  const businessAmountEditable =
+    !!data &&
+    (data.status === 'Draft' || data.status === 'Disputed') &&
+    reviewEditable &&
+    statementPerms.canUpdate;
+
+  useEffect(() => {
+    if (!data || businessAmountEditable) return;
+    if (linesDirtyRef.current) {
+      hydrateWorkingLinesFromStatement(data);
+      setLinesDirty(false);
+    }
+  }, [businessAmountEditable, data, hydrateWorkingLinesFromStatement]);
 
   const handleStatementAmountChange = useCallback(
     (lineKey: string, amount: number) => {
@@ -282,6 +321,19 @@ const PartnerStatementDetailPage: React.FC = () => {
     ],
   );
 
+  const handleReconciliationCompleteChange = useCallback(
+    (lineKey: string, complete: boolean) => {
+      setLinesDirty(true);
+      setLocalLines((prev) =>
+        prev.map((ln, idx) => {
+          if (previewLineKey(ln, idx) !== lineKey) return ln;
+          return patchLineReconciliationComplete(ln, complete);
+        }),
+      );
+    },
+    [],
+  );
+
   const lineKeyFn = useCallback(
     (ln: PartnerStatementLine, idx?: number) => previewLineKey(ln, idx),
     [],
@@ -294,14 +346,10 @@ const PartnerStatementDetailPage: React.FC = () => {
     credit_total: data?.credit_total,
     closing_balance: data?.closing_balance,
   };
-  const balanceLabel = useMemo(() => {
-    if (data?.transaction_details?.balance_label) {
-      return data.transaction_details.balance_label;
-    }
-    return data?.partner_type === 'Customer'
-      ? t(`${PS}.detail.receivableBalance`)
-      : t(`${PS}.detail.payableBalance`);
-  }, [data, t]);
+  const periodStatementTotal = useMemo(
+    () => sumPartnerStatementPeriodAmount(lines),
+    [lines],
+  );
   const snap = data?.transaction_details?.partner_snapshot || {};
 
   const { openFinanceVoucherDetail } = useFinanceVoucherDetail();
@@ -314,11 +362,30 @@ const PartnerStatementDetailPage: React.FC = () => {
     [openFinanceVoucherDetail],
   );
 
+  const materialDetailMode = useMemo(
+    () => lines.some(isPartnerStatementMaterialTableLine),
+    [lines],
+  );
+
+  const linesNeedRealign = useMemo(
+    () => partnerStatementLinesNeedRealign(lines),
+    [lines],
+  );
+
+  const partnerKind = useMemo((): PartnerStatementPartnerKind => {
+    const pt = String(data?.partner_type || '').trim();
+    if (pt === 'Customer') return 'Customer';
+    if (pt === 'Outsource') return 'Outsource';
+    return 'Supplier';
+  }, [data?.partner_type]);
+
   const lineColumns = usePartnerStatementLineColumns({
     t,
-    balanceLabel,
-    editable: linesEditable,
+    editable: businessAmountEditable,
+    partnerKind,
+    materialDetailMode,
     onStatementAmountChange: handleStatementAmountChange,
+    onReconciliationCompleteChange: handleReconciliationCompleteChange,
     lineKey: lineKeyFn,
     onDocCodeClick: handleDocCodeClick,
   });
@@ -376,6 +443,30 @@ const PartnerStatementDetailPage: React.FC = () => {
     },
     [data, hydrateWorkingLinesFromStatement, t],
   );
+
+  const handleRealignLines = useCallback(() => {
+    if (!data) return;
+    getAntdModal().confirm({
+      title: t(`${PS}.detail.realignLinesTitle`),
+      content: t(`${PS}.detail.realignLinesContent`),
+      onOk: async () => {
+        setRealigningLines(true);
+        try {
+          const res = await partnerStatementService.realignLines(data.id);
+          message.success(t(`${PS}.detail.realignLinesSuccess`));
+          setData(res);
+          hydrateWorkingLinesFromStatement(res);
+          setLinesDirty(false);
+        } catch (e: unknown) {
+          const err = e as { message?: string };
+          message.error(err?.message || t('common.operationFailed'));
+          throw e;
+        } finally {
+          setRealigningLines(false);
+        }
+      },
+    });
+  }, [data, hydrateWorkingLinesFromStatement, message, t]);
 
   const handleSaveLines = async () => {
     if (!data) return;
@@ -435,134 +526,6 @@ const PartnerStatementDetailPage: React.FC = () => {
     window.print();
   };
 
-  const canPushDownstream =
-    !!data &&
-    data.partner_type === 'Supplier' &&
-    (data.status === 'Confirmed' || data.status === 'Sent');
-
-  const handlePushPaymentApplication = useCallback(async () => {
-    if (!data) return;
-    if (data.partner_type !== 'Supplier') {
-      message.warning(t(`${PS}.detail.pushSupplierOnly`));
-      return;
-    }
-    if (data.status !== 'Confirmed' && data.status !== 'Sent') {
-      message.warning(t(`${PS}.detail.pushNeedConfirmed`));
-      return;
-    }
-    const payableLines = collectPayableStatementLines(localLines);
-    if (!payableLines.length) {
-      message.warning(t(`${PS}.detail.pushSelectPayable`));
-      return;
-    }
-    setPushingPaymentApp(true);
-    try {
-      const app = await pullPaymentApplicationFromReconciliation({
-        supplierId: data.partner_id,
-        items: payableLines.map((ln) => ({
-          doc_type: 'payable',
-          doc_id: Number(ln.doc_id),
-          amount: linePushAmount(ln),
-        })),
-      });
-      message.success(
-        t(`${PS}.detail.paymentApplicationCreated`, { code: app.applicationCode || '' }),
-      );
-      navigate('/apps/kuaizhizao/purchase-management/payment-applications');
-    } catch (e: unknown) {
-      const err = e as { message?: string };
-      message.error(err.message || t(`${PS}.detail.paymentApplicationFailed`));
-    } finally {
-      setPushingPaymentApp(false);
-    }
-  }, [data, localLines, navigate, t]);
-
-  const handlePushPurchaseInvoice = useCallback(async () => {
-    if (!data) return;
-    if (data.partner_type !== 'Supplier') {
-      message.warning(t(`${PS}.detail.pushSupplierOnly`));
-      return;
-    }
-    if (data.status !== 'Confirmed' && data.status !== 'Sent') {
-      message.warning(t(`${PS}.detail.pushNeedConfirmed`));
-      return;
-    }
-    const invoiceLines = collectStatementInvoiceLines(
-      localLines,
-      data.partner_type,
-      data.ledger_posting_mode,
-    );
-    if (!invoiceLines.length) {
-      message.warning(t(statementInvoiceEmptyMessageKey(data.partner_type, data.ledger_posting_mode)));
-      return;
-    }
-    const byInvoice = data.ledger_posting_mode === 'by_invoice';
-    setPushingInvoice(true);
-    try {
-      const sources: MergeFinanceSourceRow[] = [];
-      for (const ln of invoiceLines) {
-        const sourceId = Number(ln.doc_id);
-        const preview = byInvoice
-          ? await purchaseInvoiceService.previewPullFromPurchaseReceipt(sourceId)
-          : await purchaseInvoiceService.previewPullFromPayable(sourceId);
-        if (preview.has_blocking_issues) {
-          continue;
-        }
-        const pushable = Number(preview.items?.[0]?.max_push_quantity ?? 0);
-        const stmtAmt = linePushAmount(ln);
-        const amount = Math.min(stmtAmt, pushable > 0 ? pushable : stmtAmt);
-        if (!(amount > 0)) continue;
-        sources.push({
-          id: sourceId,
-          code: String(ln.doc_code || sourceId),
-          partnerId: Number(data.partner_id),
-          partnerName: String(data.partner_name || ''),
-          availableAmount: amount,
-        });
-      }
-      if (!sources.length) {
-        message.warning(t(`${PS}.detail.purchaseInvoiceNoEligible`));
-        return;
-      }
-      setMergeInvoiceSources(sources);
-      setMergeInvoiceOpen(true);
-    } catch (e: unknown) {
-      const err = e as { message?: string };
-      message.error(err.message || t(`${PS}.detail.purchaseInvoiceFailed`));
-    } finally {
-      setPushingInvoice(false);
-    }
-  }, [data, localLines, t]);
-
-  const pushMenuItems = useMemo(() => {
-    const items: Array<{ key: string; label: string; disabled?: boolean; onClick: () => void }> = [];
-    if (paymentApplicationPerms.canCreate) {
-      items.push({
-        key: 'payment-application',
-        label: t(`${PS}.detail.pushPaymentApplication`),
-        disabled: pushingPaymentApp,
-        onClick: () => void handlePushPaymentApplication(),
-      });
-    }
-    if (purchaseInvoicePerms.canCreate) {
-      items.push({
-        key: 'purchase-invoice',
-        label: t(`${PS}.detail.pushPurchaseInvoice`),
-        disabled: pushingInvoice,
-        onClick: () => void handlePushPurchaseInvoice(),
-      });
-    }
-    return items;
-  }, [
-    handlePushPaymentApplication,
-    handlePushPurchaseInvoice,
-    paymentApplicationPerms.canCreate,
-    purchaseInvoicePerms.canCreate,
-    pushingInvoice,
-    pushingPaymentApp,
-    t,
-  ]);
-
   if (!id) return null;
 
   const statusMeta = data ? statusEnum[data.status as keyof typeof statusEnum] : null;
@@ -571,6 +534,7 @@ const PartnerStatementDetailPage: React.FC = () => {
     Confirmed: 'processing',
     Sent: 'success',
     Disputed: 'warning',
+    LedgerPosted: 'success',
   };
   const ledgerModeLabel =
     data?.ledger_posting_mode === 'by_invoice'
@@ -592,14 +556,18 @@ const PartnerStatementDetailPage: React.FC = () => {
 
   const pageActions = data ? (
     <>
-      {headerStatusBadge}
       <Button onClick={() => navigate('/apps/kuaicaiwu/finance-management/partner-statements')}>{t('common.back')}</Button>
-      {linesEditable ? (
+      {businessAmountEditable ? (
         <Button loading={savingLines} disabled={!linesDirty} onClick={() => void handleSaveLines()}>
           {t(`${PS}.detail.saveLines`)}
         </Button>
       ) : null}
-      {linesEditable && linesDirty ? (
+      {businessAmountEditable ? (
+        <Button loading={realigningLines} onClick={handleRealignLines}>
+          {t(`${PS}.detail.realignLines`)}
+        </Button>
+      ) : null}
+      {businessAmountEditable && linesDirty ? (
         <Typography.Text type="warning">{t(`${PS}.detail.unsavedLinesHint`)}</Typography.Text>
       ) : null}
       <UniWorkflowActions
@@ -616,7 +584,7 @@ const PartnerStatementDetailPage: React.FC = () => {
         approvedStatuses={['已审核']}
         rejectedStatuses={['已驳回', '驳回']}
         theme="default"
-        size="medium"
+        size="middle"
         beforeAction={async (action) => {
           if (
             (action === 'submit' || action === 'submit_review') &&
@@ -628,13 +596,6 @@ const PartnerStatementDetailPage: React.FC = () => {
         }}
         onSuccess={() => void load()}
       />
-      {canPushDownstream && pushMenuItems.length > 0 ? (
-        <Dropdown menu={{ items: pushMenuItems }} trigger={['click']}>
-          <Button loading={pushingPaymentApp || pushingInvoice}>
-            {t('components.uniPush.push')} <DownOutlined />
-          </Button>
-        </Dropdown>
-      ) : null}
       {(data.status === 'Sent' || data.status === 'Confirmed') && statementPerms.canUpdate ? (
         <Button danger onClick={handleDispute}>{t(`${PS}.detail.recordDispute`)}</Button>
       ) : null}
@@ -656,8 +617,39 @@ const PartnerStatementDetailPage: React.FC = () => {
     </>
   ) : null;
 
-  return (
-    <div style={uniTabsChildPageVerticalInsetStyle()} className="partner-statement-detail">
+  const pageHeader = (
+    <div
+      style={{ ...DOCUMENT_DETAIL_PAGE_HEADER_STYLE, marginBottom: 0 }}
+      className="no-print"
+    >
+      <Space size={12} align="center" wrap>
+        <Typography.Title level={4} style={{ ...DOCUMENT_DETAIL_PAGE_TITLE_STYLE, margin: 0 }}>
+          {t(`${PS}.pageTitle`)}
+        </Typography.Title>
+        {data?.statement_code ? (
+          <Typography.Text
+            style={{
+              fontSize: 20,
+              fontWeight: 600,
+              lineHeight: 1.4,
+              color: 'var(--ant-color-text)',
+            }}
+          >
+            {data.statement_code}
+          </Typography.Text>
+        ) : null}
+        {headerStatusBadge}
+      </Space>
+      {pageActions ? (
+        <Space wrap size={8} align="center">
+          {pageActions}
+        </Space>
+      ) : null}
+    </div>
+  );
+
+  const renderPage = (body: React.ReactNode) => (
+    <div className="partner-statement-detail">
       <style>{`
         @media print {
           body * { visibility: hidden; }
@@ -666,108 +658,169 @@ const PartnerStatementDetailPage: React.FC = () => {
           .no-print { display: none !important; }
         }
       `}</style>
-      <div style={DOCUMENT_DETAIL_PAGE_HEADER_STYLE} className="no-print">
-        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {t(`${PS}.pageTitle`)} {data?.statement_code || ''}
-        </Typography.Title>
-        {pageActions ? (
-          <Space wrap size={8} align="center">
-            {pageActions}
-          </Space>
-        ) : null}
-      </div>
-
-      {loading && !data ? (
-        <div style={{ padding: 48, textAlign: 'center' }}><Spin size="large" /></div>
-      ) : !data ? (
-        <Typography.Text type="secondary">{t(`${PS}.detailNotFound`)}</Typography.Text>
-      ) : (
-        <div ref={printRef}>
-          <Typography.Title level={4} style={{ textAlign: 'center', display: 'none' }} className="print-only">
-            {t(`${PS}.detail.printTitle`, { company: data.company_name || t(`${PS}.detail.ourCompany`) })}
-          </Typography.Title>
-          {data && linesEditable ? (
-            <PartnerStatementHeaderControls
-              data={data}
-              editable={linesEditable}
-              linesDirty={linesDirty}
-              headerBusy={headerBusy}
-              onLedgerChange={handleLedgerPostingModeChange}
-              onAmountBasisChange={handleAmountBasisChange}
-            />
-          ) : null}
-
-          <Descriptions bordered size="small" column={2} style={{ marginBottom: 16 }}>
-            <Descriptions.Item label={t(`${PS}.col.code`)}>{data.statement_code}</Descriptions.Item>
-            <Descriptions.Item label={t(`${PS}.col.partner`)}>{data.partner_name}</Descriptions.Item>
-            <Descriptions.Item label={t(`${PS}.col.period`)}>
-              {data.start_date} ~ {data.end_date}（{data.statement_period}）
-            </Descriptions.Item>
-            <Descriptions.Item label={t(`${PS}.detail.partnerType`)}>
-              {data.partner_type === 'Customer'
-                ? t(`${PS}.partnerType.customer`)
-                : t(`${PS}.partnerType.supplier`)}
-            </Descriptions.Item>
-            {showHeaderSettingReadonly ? (
-              <Descriptions.Item label={t(`${PS}.ledgerPostingMode`)}>{ledgerModeLabel}</Descriptions.Item>
-            ) : null}
-            {showHeaderSettingReadonly ? (
-              <Descriptions.Item label={t(`${PS}.amountBasis`)}>{amountBasisLabel}</Descriptions.Item>
-            ) : null}
-            {data.ledger_posted_at ? (
-              <Descriptions.Item label={t(`${PS}.detail.ledgerPostedAt`)}>
-                {formatDateTime(data.ledger_posted_at, 'YYYY-MM-DD HH:mm')}
-              </Descriptions.Item>
-            ) : null}
-            {(snap as any).finance_contact_name ? (
-              <Descriptions.Item label={t(`${PS}.detail.financeContact`)} span={2}>
-                {(snap as any).finance_contact_name} {(snap as any).finance_contact_phone || ''}
-              </Descriptions.Item>
-            ) : null}
-            <Descriptions.Item label={t(`${PS}.col.openingBalance`)}>{money(summary?.opening_balance)}</Descriptions.Item>
-            <Descriptions.Item label={t(`${PS}.col.closingBalance`)}>{money(summary?.closing_balance)}</Descriptions.Item>
-            <Descriptions.Item label={t(`${PS}.col.debitTotal`)}>{money(summary?.debit_total)}</Descriptions.Item>
-            <Descriptions.Item label={t(`${PS}.col.creditTotal`)}>{money(summary?.credit_total)}</Descriptions.Item>
-            {data.dispute_reason ? (
-              <Descriptions.Item label={t(`${PS}.detail.disputeReason`)} span={2}>{data.dispute_reason}</Descriptions.Item>
-            ) : null}
-            {data.notes ? (
-              <Descriptions.Item label={t('common.remark')} span={2}>{data.notes}</Descriptions.Item>
-            ) : null}
-          </Descriptions>
-
-          <Alert type="info" showIcon title={t(`${PS}.dataSourceNote`)} style={{ marginBottom: 12 }} />
-          {linesEditable && linesDirty ? (
-            <Alert
-              type="warning"
-              showIcon
-              title={t(`${PS}.detail.unsavedLinesHint`)}
-              style={{ marginBottom: 12 }}
-            />
-          ) : null}
-
-          <Table
-            size="small"
-            rowKey={previewLineKey}
-            pagination={false}
-            dataSource={lines}
-            scroll={{ x: 1400 }}
-            columns={lineColumns}
-            expandable={partnerStatementExpandableProps(lineDetailCache, loadLineDetail)}
-          />
-
-          <Typography.Paragraph type="secondary" style={{ marginTop: 16, fontSize: 12 }}>
-            {t(`${PS}.detail.footer`)}
-          </Typography.Paragraph>
-        </div>
-      )}
-      <MergeFinanceDocsModal
-        open={mergeInvoiceOpen}
-        mode="merge_purchase_invoice"
-        sources={mergeInvoiceSources}
-        onOpenChange={setMergeInvoiceOpen}
-      />
+      <DocumentFormPageLayout header={pageHeader}>{body}</DocumentFormPageLayout>
     </div>
+  );
+
+  if (loading && !data) {
+    return renderPage(
+      <div style={{ padding: 48, textAlign: 'center' }}>
+        <Spin size="large" />
+      </div>,
+    );
+  }
+
+  if (!data) {
+    return renderPage(
+      <Typography.Text type="secondary">{t(`${PS}.detailNotFound`)}</Typography.Text>,
+    );
+  }
+
+  return renderPage(
+    <div ref={printRef}>
+      <Typography.Title level={4} style={{ textAlign: 'center', display: 'none' }} className="print-only">
+        {t(`${PS}.detail.printTitle`, { company: data.company_name || t(`${PS}.detail.ourCompany`) })}
+      </Typography.Title>
+      {linesEditable ? (
+        <div style={{ marginBottom: PAGE_SPACING.BLOCK_GAP }}>
+          <PartnerStatementHeaderControls
+            data={data}
+            editable={linesEditable}
+            linesDirty={linesDirty}
+            headerBusy={headerBusy}
+            onLedgerChange={handleLedgerPostingModeChange}
+            onAmountBasisChange={handleAmountBasisChange}
+          />
+        </div>
+      ) : null}
+
+      <DetailDrawerSection title={t('app.uniDetail.sectionBasic')}>
+        <Descriptions bordered size="small" column={2}>
+          <Descriptions.Item label={t(`${PS}.col.code`)}>{data.statement_code}</Descriptions.Item>
+          <Descriptions.Item label={t(`${PS}.col.partner`)}>{data.partner_name}</Descriptions.Item>
+          <Descriptions.Item label={t(`${PS}.col.period`)}>
+            {data.start_date} ~ {data.end_date}（{data.statement_period}）
+          </Descriptions.Item>
+          <Descriptions.Item label={t(`${PS}.detail.partnerType`)}>
+            {data.partner_type === 'Customer'
+              ? t(`${PS}.partnerType.customer`)
+              : t(`${PS}.partnerType.supplier`)}
+          </Descriptions.Item>
+          {showHeaderSettingReadonly ? (
+            <Descriptions.Item label={t(`${PS}.ledgerPostingMode`)}>{ledgerModeLabel}</Descriptions.Item>
+          ) : null}
+          {showHeaderSettingReadonly ? (
+            <Descriptions.Item label={t(`${PS}.amountBasis`)}>{amountBasisLabel}</Descriptions.Item>
+          ) : null}
+          {data.ledger_posted_at ? (
+            <Descriptions.Item label={t(`${PS}.detail.ledgerPostedAt`)}>
+              {formatDateTime(data.ledger_posted_at, 'YYYY-MM-DD HH:mm')}
+            </Descriptions.Item>
+          ) : null}
+          {(snap as any).finance_contact_name ? (
+            <Descriptions.Item label={t(`${PS}.detail.financeContact`)} span={2}>
+              {(snap as any).finance_contact_name} {(snap as any).finance_contact_phone || ''}
+            </Descriptions.Item>
+          ) : null}
+          {data.dispute_reason ? (
+            <Descriptions.Item label={t(`${PS}.detail.disputeReason`)} span={2}>
+              {data.dispute_reason}
+            </Descriptions.Item>
+          ) : null}
+          {data.notes ? (
+            <Descriptions.Item label={t('common.remark')} span={2}>
+              {data.notes}
+            </Descriptions.Item>
+          ) : null}
+        </Descriptions>
+      </DetailDrawerSection>
+
+      <DetailDrawerSection title={t(`${PS}.detail.sectionLines`)}>
+        <Alert type="info" showIcon title={t(`${PS}.dataSourceNote`)} style={{ marginBottom: 12 }} />
+        {data.status === 'Confirmed' && !businessAmountEditable ? (
+          <Alert
+            type="info"
+            showIcon
+            title={t(`${PS}.detail.amountLockedUntilWithdraw`)}
+            style={{ marginBottom: 12 }}
+          />
+        ) : null}
+        {businessAmountEditable && linesNeedRealign ? (
+          <Alert
+            type="warning"
+            showIcon
+            title={t(`${PS}.detail.realignLinesWarn`)}
+            action={
+              <Button size="small" loading={realigningLines} onClick={handleRealignLines}>
+                {t(`${PS}.detail.realignLines`)}
+              </Button>
+            }
+            style={{ marginBottom: 12 }}
+          />
+        ) : null}
+        {businessAmountEditable && linesDirty ? (
+          <Alert
+            type="warning"
+            showIcon
+            title={t(`${PS}.detail.unsavedLinesHint`)}
+            style={{ marginBottom: 12 }}
+          />
+        ) : null}
+
+        <Descriptions
+          bordered
+          size="small"
+          column={3}
+          style={{ marginBottom: 12 }}
+        >
+          <Descriptions.Item label={t(`${PS}.col.openingBalance`)}>
+            {money(summary?.opening_balance)}
+          </Descriptions.Item>
+          <Descriptions.Item label={t(`${PS}.col.periodStatementTotal`)}>
+            {money(periodStatementTotal)}
+          </Descriptions.Item>
+          <Descriptions.Item label={t(`${PS}.col.closingBalance`)}>
+            {money(summary?.closing_balance)}
+          </Descriptions.Item>
+        </Descriptions>
+
+        <Table
+          size="small"
+          rowKey={previewLineKey}
+          pagination={false}
+          dataSource={lines}
+          scroll={{ x: materialDetailMode ? 2000 : 1400 }}
+          columns={lineColumns}
+          expandable={partnerStatementExpandableProps(lineDetailCache, loadLineDetail)}
+        />
+
+        <Typography.Paragraph type="secondary" style={{ marginTop: 16, marginBottom: 0, fontSize: 12 }}>
+          {t(`${PS}.detail.footer`)}
+        </Typography.Paragraph>
+      </DetailDrawerSection>
+
+      <DetailDrawerSection title={t('app.uniDetail.sectionAttachments')}>
+        {businessAmountEditable ? (
+          <ProForm form={attachmentForm} submitter={false} layout="vertical">
+            <DocumentAttachmentsField
+              category="partner_statement_attachments"
+              label={false}
+            />
+            <Button
+              type="primary"
+              loading={attachmentsSaving}
+              onClick={() => void handleSaveAttachments()}
+            >
+              {t('app.uniDetail.attachmentCenter.saveAttachments')}
+            </Button>
+          </ProForm>
+        ) : hasDocumentAttachments(storedAttachments) ? (
+          <DocumentAttachmentsReadonly attachments={storedAttachments} />
+        ) : (
+          <Typography.Text type="secondary">—</Typography.Text>
+        )}
+      </DetailDrawerSection>
+    </div>,
   );
 };
 

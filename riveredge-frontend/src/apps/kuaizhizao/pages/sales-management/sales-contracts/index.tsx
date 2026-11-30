@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
+import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { normalizeFormListItems } from '../../../../../utils/formListItems';
 import { buildFutureDateShortcutFieldProps } from '../../../../../utils/futureDatePickerShortcuts';
@@ -118,7 +118,10 @@ import {
 
 import dayjs from 'dayjs';
 import { formatDateTime, formatQuantity, formatCurrencyAmount, formatCurrencyPrice, todaySiteDateString } from '../../../../../utils/format';
-import { QuantityWithUnitDisplay } from '../../../../../components/quantity-with-unit';
+import {
+  buildDocumentLineAuxQuantityDetailColumn,
+  QuantityWithUnitDisplay,
+} from '../../../../../components/quantity-with-unit';
 import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
 
 import {
@@ -158,7 +161,9 @@ import {
   type AuditBatchAction,
   type UniBatchMenuItem,
 } from '../../../../../components/uni-batch';
+import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import { buildUniPushMenuItems, UniPushToolbarButton } from '../../../../../components/uni-push';
+import { isPendingReviewStatus } from '../../../constants/documentStatus';
 
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
 
@@ -181,8 +186,6 @@ import { KUAIZHIZAO_SALES_CONTRACT_FIELD_RESOURCE as SC } from '../../../constan
 import { resolveDocumentCurrencyInputPrefix } from '../../../utils/documentCurrencyDisplay';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
-import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
-import { isPendingReviewStatus } from '../../../constants/documentStatus';
 import { useImportDictionaryOptions } from '../../../../../hooks/useImportDictionaryOptions';
 import { pickImportExampleValue } from '../../../../../utils/loadImportDictionaryValues';
 import { useImportMaterialUnitOptions } from '../../../../master-data/hooks/useImportMaterialUnitOptions';
@@ -275,6 +278,7 @@ import {
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
+import { handoffSalesContractToSalesOrderCreate } from '../../../utils/documentFlowHandoff';
 
 const LazyUniImport = lazy(() =>
   import('../../../../../components/uni-import').then((m) => ({ default: m.UniImport })),
@@ -356,6 +360,7 @@ const SalesContractsPage: React.FC = () => {
   const statusLabels = useMemo(
     () => ({
       草稿: t('app.kuaizhizao.salesContract.statusDraft'),
+      SUBMITTED: t('app.kuaizhizao.salesContract.statusSubmitted'),
       待审核: t('app.kuaizhizao.salesContract.statusPending'),
       已生效: t('app.kuaizhizao.salesContract.statusActive'),
       执行中: t('app.kuaizhizao.salesContract.statusExecuting'),
@@ -676,31 +681,19 @@ const SalesContractsPage: React.FC = () => {
         : undefined;
 
       const { unitPrice, taxRate, inflateTaxRate, fromPartnerPriceBook } = await resolveOrderLineSalePrice(
-
         customerId ? Number(customerId) : undefined,
-
         materialId ? Number(materialId) : undefined,
-
         attrs,
-
         full,
-
         asOf,
-
       );
 
       const up = formUnitPriceFromExclusiveBook(
-
         unitPrice,
-
         pt,
-
         inflateTaxRate,
-
         taxRate,
-
         fromPartnerPriceBook,
-
       );
 
       const items = [...normalizeFormListItems<any>(formRef.current?.getFieldValue('items'))];
@@ -1119,15 +1112,32 @@ const SalesContractsPage: React.FC = () => {
     setEffectiveRuleCode(null);
     setEffectiveAutoGen(null);
     formRef.current?.resetFields();
+    const copy = (location.state as { salesContractCopy?: Record<string, any> } | null)?.salesContractCopy;
     setTimeout(() => {
+      const copiedItems = Array.isArray(copy?.items) ? copy.items : [];
       formRef.current?.setFieldsValue({
         contract_date: dayjs(),
-        valid_from: dayjs(),
-        price_type: DEFAULT_SALES_PRICE_TYPE,
-        currency_code: 'CNY',
-        discount_amount: 0,
-        enter_line_items: true,
-        items: [{ ...defaultContractItem }],
+        valid_from: copy?.valid_from ? dayjs(copy.valid_from) : dayjs(),
+        valid_to: copy?.valid_to ? dayjs(copy.valid_to) : undefined,
+        price_type: normalizeSalesPriceType(copy?.price_type) || DEFAULT_SALES_PRICE_TYPE,
+        currency_code: copy?.currency_code || 'CNY',
+        discount_amount: Number(copy?.discount_amount ?? 0) || 0,
+        enter_line_items: copy ? copy.enter_line_items !== false : true,
+        customer_id: copy?.customer_id,
+        customer_name: copy?.customer_name,
+        salesman_id: copy?.salesman_id,
+        salesman_name: copy?.salesman_name,
+        notes: copy?.notes,
+        attachments: copy ? mapAttachmentsToUploadList(copy.attachments) : undefined,
+        items:
+          copy && copy.enter_line_items === false
+            ? []
+            : copiedItems.length
+              ? copiedItems.map((it: Record<string, any>) => ({
+                  ...it,
+                  delivery_date: it.delivery_date ? dayjs(it.delivery_date) : undefined,
+                }))
+              : [{ ...defaultContractItem }],
       });
     }, 100);
     const applyPreviewCode = async (ruleCode: string, contractDate?: dayjs.Dayjs) => {
@@ -1360,9 +1370,8 @@ const SalesContractsPage: React.FC = () => {
       }
     }
   };
+
   useSubmitShortcut(() => void handleSaveDraft(), isFormPage);
-
-
 
   const executeDeleteDraft = async (record: SalesContract) => {
     try {
@@ -1904,16 +1913,15 @@ const SalesContractsPage: React.FC = () => {
 
     setPushPreviewConfirming(true);
     try {
-      const res = await salesContractApi.convertToOrder(pushPreviewRecord.id, { release_lines: lines });
-      const orderId = (res.sales_order as { id?: number })?.id;
-      const orderCode = (res.sales_order as { order_code?: string })?.order_code || '';
-      messageApi.success(t('app.kuaizhizao.salesContract.orderGenerated', { code: orderCode }));
-      navigate('/apps/kuaizhizao/sales-management/sales-orders', {
-        state: orderId ? { openSalesOrderId: orderId } : undefined,
+      await handoffSalesContractToSalesOrderCreate(navigate, pushPreviewRecord.id, {
+        convertPayload: { release_lines: lines },
       });
+      messageApi.success(
+        t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+          target: pushToSalesOrderAction.targetLabel,
+        }),
+      );
       resetPushPreviewModal();
-      if (detail?.id === pushPreviewRecord.id) await refreshDetail(pushPreviewRecord.id);
-      else reload();
     } catch (e: any) {
       messageApi.error(e?.message || t('app.kuaizhizao.salesContract.pushOrderFailed'));
     } finally {
@@ -2061,11 +2069,70 @@ const SalesContractsPage: React.FC = () => {
     t,
   ]);
 
+  const salesContractToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(() => {
+    if (viewTypeState === 'detailTable') return [];
+    return [
+      ...salesContractToolbarAuditMenus.submit,
+      { key: 'sales-contract-batch-div', label: '—', disabled: true, onClick: () => {} },
+      ...salesContractToolbarAuditMenus.audit,
+    ];
+  }, [salesContractToolbarAuditMenus.audit, salesContractToolbarAuditMenus.submit, viewTypeState]);
+
+  async function handleCopySelectedSalesContract() {
+    const record = selectedContractForPush;
+    if (!record?.id) {
+      messageApi.warning(t('app.kuaizhizao.salesContract.selectContract'));
+      return;
+    }
+    try {
+      const data = await salesContractApi.get(record.id);
+      const items = (data.items ?? []).map((it) => {
+        const { id: _id, released_quantity: _released, ...rest } = it;
+        return rest;
+      });
+      navigate(SALES_CONTRACT_CREATE_PATH, {
+        state: {
+          salesContractCopy: {
+            customer_id: data.customer_id,
+            customer_name: data.customer_name,
+            valid_from: data.valid_from,
+            valid_to: data.valid_to,
+            price_type: data.price_type,
+            currency_code: data.currency_code,
+            discount_amount: data.discount_amount,
+            enter_line_items: data.enter_line_items,
+            salesman_id: data.salesman_id,
+            salesman_name: data.salesman_name,
+            notes: data.notes,
+            attachments: data.attachments,
+            items,
+          },
+        },
+      });
+    } catch (error: unknown) {
+      messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.salesContract.loadContractFailed')));
+    }
+  }
+
   const salesContractToolbarRenderItems = useMemo(
     () => [
-      <Button key="create-sales-contract" type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
-        {withSingleNewShortcutHint(t('app.kuaizhizao.salesContract.create'))}
-      </Button>,
+      <UniPullCreateToolbar
+        key="create-sales-contract"
+        compactKey="create-sales-contract"
+        createIcon={<PlusOutlined />}
+        createLabel={t('app.kuaizhizao.salesContract.create')}
+        onCreate={handleCreate}
+        menuItems={[
+          { type: 'divider', key: 'copy-selected-divider' },
+          {
+            key: 'copy-selected',
+            label: t('app.kuaizhizao.salesContract.copySelectedCreate'),
+            disabled: !selectedContractForPush,
+            onClick: () => void handleCopySelectedSalesContract(),
+          },
+        ]}
+      />,
+      ...(viewTypeState === 'detailTable' ? [] : [
       <UniPushToolbarButton
         key={`sales-contract-push-toolbar-${selectedRowKeys.join('-') || 'none'}`}
         disabled={selectedRowKeys.length !== 1 || !selectedContractForPush}
@@ -2098,6 +2165,7 @@ const SalesContractsPage: React.FC = () => {
         menuItems={salesContractToolbarAuditMenus.audit}
         buttonText={t('components.uniAction.audit')}
       />,
+      ]),
     ],
     [
       contractToolbarPushDisabledReason,
@@ -2109,6 +2177,7 @@ const SalesContractsPage: React.FC = () => {
       selectedContractForPush,
       selectedRowKeys,
       t,
+      viewTypeState,
     ],
   );
 
@@ -2400,7 +2469,7 @@ const SalesContractsPage: React.FC = () => {
               </Button>,
             );
           }
-          if (canDelete) {
+          if (viewTypeState === 'detailTable' && canDelete) {
             parts.push(
               <ActionConfirmPopconfirm title={t('app.kuaizhizao.salesContract.deleteTitle')} description={t('app.kuaizhizao.salesContract.deleteDraftConfirm', {
         code: record.contract_code || record.id,
@@ -2411,7 +2480,7 @@ const SalesContractsPage: React.FC = () => {
             </ActionConfirmPopconfirm>,
             );
           }
-          parts.push(
+          if (viewTypeState === 'detailTable') parts.push(
             <UniWorkflowActions
               key="contract-workflow"
               {...rowActionKind('skip')}
@@ -2446,6 +2515,7 @@ const SalesContractsPage: React.FC = () => {
       contractPerms.canPrint,
       contractPerms.canUpdate,
       handleContractWorkflowSuccess,
+      viewTypeState,
     ],
 
   );
@@ -2860,10 +2930,24 @@ const SalesContractsPage: React.FC = () => {
         onCreate={handleCreate}
         toolBarRender={() => salesContractToolbarRenderItems}
 
-        showDeleteButton={contractPerms.canDelete}
+        showDeleteButton={viewTypeState !== 'detailTable' && contractPerms.canDelete}
+        deleteButtonText={t('common.delete')}
         onDelete={handleBatchDeleteDrafts}
         deleteConfirmTitle={(count) => t('app.kuaizhizao.salesContract.batchDeleteConfirm', { count })}
         toolBarActionsAfterDelete={[]}
+        toolBarActionsAfterBatch={
+          viewTypeState !== 'detailTable'
+            ? [
+                <UniBatchMenuButton
+                  key="sales-contract-batch-actions"
+                  selectedRowKeys={selectedRowKeys}
+                  menuItems={salesContractToolbarBatchMenuItems}
+                  buttonText={t('components.uniBatch.batchActions')}
+                  appendAuditDetail={false}
+                />,
+              ]
+            : []
+        }
         rightToolBarActionsBeforeExport={
           contractPerms.canPrint
             ? [
@@ -3130,6 +3214,8 @@ const SalesContractsPage: React.FC = () => {
                     })),
 
                     { title: t('app.kuaizhizao.salesContract.contractQuantity'), dataIndex: 'contract_quantity', width: 100, align: 'right' as const, render: formatQuantity },
+
+                    buildDocumentLineAuxQuantityDetailColumn({ t, width: 120 }),
 
                     { title: t('app.kuaizhizao.salesContract.released'), dataIndex: 'released_quantity', width: 100, align: 'right' as const, render: formatQuantity },
 

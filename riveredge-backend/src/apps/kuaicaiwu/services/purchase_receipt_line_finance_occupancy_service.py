@@ -1,5 +1,6 @@
 """
-采购入库行财务占用：写入时 FIFO 分摊（按明细 id 升序），报表只读汇总。
+采购入库行财务占用：有行选择或应付占用时记到对应明细；无应付占用时 FIFO。
+报表只读汇总。
 """
 
 from __future__ import annotations
@@ -48,6 +49,22 @@ class PurchaseReceiptLineFinanceOccupancyService(AppBaseService):
         )
         return {int(r["purchase_receipt_item_id"]): _q_money(r["total"]) for r in rows}
 
+    async def _sum_occupied_qty_by_item(
+        self,
+        tenant_id: int,
+        receipt_id: int,
+        occupancy_kind: str,
+    ) -> Dict[int, Decimal]:
+        rows = await PurchaseReceiptLineFinanceOccupancy.filter(
+            tenant_id=tenant_id,
+            purchase_receipt_id=receipt_id,
+            occupancy_kind=occupancy_kind,
+            deleted_at__isnull=True,
+        ).annotate(total=Sum("quantity")).group_by("purchase_receipt_item_id").values(
+            "purchase_receipt_item_id", "total"
+        )
+        return {int(r["purchase_receipt_item_id"]): _q_qty(r["total"]) for r in rows}
+
     async def _fifo_slices(
         self,
         tenant_id: int,
@@ -71,6 +88,9 @@ class PurchaseReceiptLineFinanceOccupancyService(AppBaseService):
             raise ValidationError("采购入库单无明细，无法分摊财务占用")
 
         occupied = await self._sum_occupied_by_item(tenant_id, receipt_id, occupancy_kind)
+        occupied_qty = await self._sum_occupied_qty_by_item(
+            tenant_id, receipt_id, occupancy_kind
+        )
         remaining = amt
         slices: List[Tuple[int, Decimal, Decimal]] = []
 
@@ -88,20 +108,19 @@ class PurchaseReceiptLineFinanceOccupancyService(AppBaseService):
             if cap <= 0:
                 continue
             take = min(cap, remaining)
-            line_qty = Decimal(str(item.receipt_quantity or 0))
-            if line_amount_caps is not None and line_cap > 0:
-                take_qty = _q_qty((take / line_cap) * line_qty)
+            line_qty = _q_qty(item.receipt_quantity or 0)
+            item_id = int(item.id)
+            inv_qty = _q_qty(occupied_qty.get(item_id, Decimal("0")))
+            qty_remain = _q_qty(max(line_qty - inv_qty, Decimal("0")))
+            if cap > 0 and take >= cap - _MONEY:
+                take_qty = qty_remain if qty_remain > 0 else line_qty
+            elif take > _MONEY:
+                raise ValidationError(
+                    "按金额 FIFO 分摊仅支持整行余量；部分金额须通过明细行选择并提交各行数量"
+                )
             else:
-                unit_price = Decimal(str(item.unit_price or 0))
-                if unit_price > 0:
-                    take_qty = (take / unit_price).quantize(_QTY)
-                    if take_qty > line_qty:
-                        take_qty = _q_qty(line_qty)
-                elif take == cap:
-                    take_qty = _q_qty(line_qty)
-                else:
-                    take_qty = Decimal("0")
-            slices.append((int(item.id), take_qty, take))
+                take_qty = Decimal("0")
+            slices.append((item_id, take_qty, take))
             remaining -= take
 
         if remaining > _MONEY:
@@ -170,18 +189,18 @@ class PurchaseReceiptLineFinanceOccupancyService(AppBaseService):
         created_by: Optional[int] = None,
         allow_append: bool = False,
     ) -> None:
-        """按用户勾选的入库行写入占用（须先通过 pull_lines 校验）。"""
+        """按用户勾选的入库行写入占用（须先通过 pull_lines 校验）；去重按入库单+目标单据。"""
         async with in_transaction():
-            filter_kwargs: Dict[str, Any] = {
-                "tenant_id": tenant_id,
-                "occupancy_kind": occupancy_kind,
-                "target_doc_type": target_doc_type,
-                "target_doc_id": int(target_doc_id),
-                "deleted_at__isnull": True,
-            }
-            if allow_append:
-                filter_kwargs["purchase_receipt_id"] = int(receipt_id)
-            existing = await PurchaseReceiptLineFinanceOccupancy.filter(**filter_kwargs).count()
+            existing = 0
+            if not allow_append:
+                existing = await PurchaseReceiptLineFinanceOccupancy.filter(
+                    tenant_id=tenant_id,
+                    purchase_receipt_id=int(receipt_id),
+                    occupancy_kind=occupancy_kind,
+                    target_doc_type=target_doc_type,
+                    target_doc_id=int(target_doc_id),
+                    deleted_at__isnull=True,
+                ).count()
             if existing > 0:
                 return
             if not slices:
@@ -237,7 +256,7 @@ class PurchaseReceiptLineFinanceOccupancyService(AppBaseService):
         created_by: Optional[int] = None,
         allow_append: bool = False,
     ) -> None:
-        """从应付开进项：按应付行占用比例分摊收票占用；无应付行占用则对该入库单 FIFO。"""
+        """从应付开进项：收票占用记到对应应付占用明细；金额须逐行一致，禁止按比例分摊。"""
         from apps.kuaicaiwu.models.payable import Payable
         from apps.kuaicaiwu.services.purchase_receipt_finance_pull_lines import (
             resolve_purchase_receipt_id_from_payable,
@@ -322,17 +341,14 @@ class PurchaseReceiptLineFinanceOccupancyService(AppBaseService):
         total_base = sum(_q_money(r.amount) for r in base_rows)
         if total_base <= 0:
             return
+        if abs(amt - total_base) > _MONEY:
+            raise BusinessLogicError(
+                "未指定收票明细行时，开票金额须与应付占用各行金额一致，禁止按比例分摊到入库明细"
+            )
 
-        allocated = Decimal("0")
-        ordered = sorted(base_rows, key=lambda r: int(r.purchase_receipt_item_id))
         slices: List[Tuple[int, Decimal, Decimal]] = []
-
-        for idx, row in enumerate(ordered):
-            if idx == len(ordered) - 1:
-                share = amt - allocated
-            else:
-                share = _q_money(amt * _q_money(row.amount) / total_base)
-                allocated += share
+        for row in sorted(base_rows, key=lambda r: int(r.purchase_receipt_item_id)):
+            share = _q_money(row.amount)
             if share <= 0:
                 continue
             item_id = int(row.purchase_receipt_item_id)
@@ -341,21 +357,14 @@ class PurchaseReceiptLineFinanceOccupancyService(AppBaseService):
             remain = _q_money(line_cap - used)
             if remain <= 0:
                 raise BusinessLogicError(
-                    f"入库明细 {item_id} 可收票金额不足，无法从应付单分摊"
+                    f"入库明细 {item_id} 可收票金额不足"
                 )
             if share > remain + _MONEY:
                 raise BusinessLogicError(
-                    f"入库明细 {item_id} 收票分摊 {share} 超过行可收票余量 {remain}"
+                    f"入库明细 {item_id} 收票 {share} 超过行可收票余量 {remain}"
                 )
             invoice_occupied[item_id] = _q_money(used + share)
-
-            base_qty = _q_qty(row.quantity)
-            inv_qty = (
-                _q_qty(base_qty * share / _q_money(row.amount))
-                if _q_money(row.amount) > 0
-                else Decimal("0")
-            )
-            slices.append((item_id, inv_qty, share))
+            slices.append((item_id, _q_qty(row.quantity), share))
 
         if not slices:
             return

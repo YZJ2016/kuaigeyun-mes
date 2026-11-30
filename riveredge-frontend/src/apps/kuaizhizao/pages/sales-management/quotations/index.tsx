@@ -40,6 +40,7 @@ import {
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { renderDocumentLineMaterialsPreview } from '../shared/documentLineMaterialsPreview';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
+import { ProductScopeColumnTitle } from '../shared/ProductScopeColumnTitle';
 import {
   UniBatchButton,
   UniBatchMenuButton,
@@ -51,13 +52,23 @@ import {
   type AuditBatchAction,
   type UniBatchMenuItem,
 } from '../../../../../components/uni-batch';
+import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import { buildUniPushMenuItems, UniPushToolbarButton } from '../../../../../components/uni-push';
+import { isPendingReviewStatus } from '../../../constants/documentStatus';
+import {
+  handoffQuotationToSalesOrderCreate,
+  handoffQuotationToSalesReviewCreate,
+} from '../../../utils/documentFlowHandoff';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
 import {
-  MaterialUnitSelect,
   prefetchMaterialsForUnitSelect,
   registerMaterialsForUnitSelect,
 } from '../../../../../components/material-unit-select';
+import {
+  buildDocumentLineAuxQuantityDetailColumn,
+  buildDocumentLineDualQuantityPairColumns,
+} from '../../../../../components/quantity-with-unit';
+import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
 import { DictionarySelect } from '../../../../../components/dictionary-select';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
 import PriceTypeSwitch, { type PriceTypeValue } from '../../../../../components/price-type-switch/PriceTypeSwitch';
@@ -85,6 +96,7 @@ import type { Material } from '../../../../master-data/types/material';
 import { CustomerSelectDropdown } from '../../../../master-data/components/CustomerSelectDropdown';
 import {
   applySalesDocumentLineMaterialPricing,
+  convertUnitPriceByPriceType,
   getMaterialDefaultTaxRate,
   repriceUnlockedSalesDocumentLineIfNeeded,
   resolveMaterialForPricing,
@@ -114,17 +126,15 @@ import {
   createQuotation,
   updateQuotation,
   deleteQuotation,
-  convertQuotationToOrder,
-  convertQuotationToSalesReview,
   previewPushQuotationToSalesOrder,
   previewPushQuotationToSalesReview,
   type QuotationPushPreviewResponse,
   submitQuotation,
+  submitQuotationForReview,
   withdrawQuotation,
   approveQuotation,
   rejectQuotation,
   revokeReviewQuotation,
-  submitQuotationForReview,
   confirmCustomerQuotation,
   cancelCustomerConfirmQuotation,
   reopenQuotation,
@@ -142,8 +152,7 @@ import { getDataDictionaryByCode, getDictionaryItemList } from '../../../../../s
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
 import dayjs from 'dayjs';
 import { formatDateTime, formatQuantity, todaySiteDateString } from '../../../../../utils/format';
-import { QuantityWithUnitDisplay, DocumentLineDualQuantityFormCell } from '../../../../../components/quantity-with-unit';
-import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
+import { QuantityWithUnitDisplay } from '../../../../../components/quantity-with-unit';
 import { generateCode, testGenerateCode, getCodeRulePageConfig } from '../../../../../services/codeRule';
 import { isAutoGenerateEnabled, getPageRuleCode } from '../../../../../utils/codeRulePage';
 import { importInChunksViaPerItemCreate } from '../../../../../utils/chunkedBulkImport';
@@ -230,6 +239,7 @@ import {
   resolveDocumentCurrencyInputPrefix,
 } from '../../../utils/documentCurrencyDisplay';
 import {
+  DOCUMENT_DETAIL_COL_WIDTH,
   DOCUMENT_DETAIL_CONTROL_SIZE,
   DOCUMENT_DETAIL_TABLE_PROPS,
   TaxRateBatchColumnTitle,
@@ -237,7 +247,6 @@ import {
 } from '../../../components/document-detail-table/documentDetailTable';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
-import { isPendingReviewStatus } from '../../../constants/documentStatus';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import {
   alignDescriptionColumns,
@@ -252,6 +261,12 @@ import {
   quotationDownstreamPushPercent,
 } from '../shared/pushProgress';
 import { applyCustomerFormFields } from '../shared/applyCustomerFormFields';
+import {
+  SalesCustomerContactFormField,
+  SalesCustomerPartnerDetailBridge,
+  SalesCustomerPhoneFormField,
+  SalesCustomerShippingAddressFormField,
+} from '../shared/SalesCustomerContactAddressFormFields';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import { flattenDocumentDetailRows, resolveDetailTableViewMode } from '../../shared/detailTableFlatRows';
 import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
@@ -320,7 +335,7 @@ function toApiDateString(v: unknown): string | undefined {
 }
 
 /** 报价明细表最小横向滚动宽度（避免列换行，以横向滚动为主） */
-const QUOTATION_DETAIL_ITEMS_SCROLL_X = 1060;
+const QUOTATION_DETAIL_ITEMS_SCROLL_X = 1180;
 
 /** 报价单详情内打开下游销售订单时：二层抽屉宽度（zIndex 见组件内 token.zIndexPopupBase + 50） */
 /** 列表树形行（antd Table children） */
@@ -421,14 +436,6 @@ function renderQuotationRowActions(nodes: React.ReactNode[], keyPrefix: string):
   return nodes;
 }
 
-const toSafeNumber = (value: unknown): number => {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : 0;
-};
-
-const toCents = (value: unknown): number => Math.round(toSafeNumber(value) * 100);
-const fromCents = (cents: number): number => cents / 100;
-
 /** 与销售订单明细价税列一致；数量字段为 quote_quantity。有 item_amount 时以其为金额真源。 */
 const calcQuotationLineAmounts = (
   qtyInput: unknown,
@@ -448,28 +455,6 @@ const calcQuotationLineAmounts = (
     },
     salesFormPriceType(priceTypeInput),
   );
-
-const convertUnitPriceByPriceType = (
-  unitPriceInput: unknown,
-  taxRateInput: unknown,
-  fromPriceType: string,
-  toPriceType: string,
-): number => {
-  const unitPriceCents = toCents(unitPriceInput);
-  if (fromPriceType === toPriceType) return fromCents(unitPriceCents);
-
-  const taxRate = toSafeNumber(taxRateInput);
-  const factor = 1 + taxRate / 100;
-  if (factor <= 0) return fromCents(unitPriceCents);
-
-  if (fromPriceType === 'tax_exclusive' && toPriceType === 'tax_inclusive') {
-    return fromCents(Math.round(unitPriceCents * factor));
-  }
-  if (fromPriceType === 'tax_inclusive' && toPriceType === 'tax_exclusive') {
-    return fromCents(Math.round(unitPriceCents / factor));
-  }
-  return fromCents(unitPriceCents);
-};
 
 /** 报价明细表：表头左对齐，表身文字左 / 数字右 */
 const QUOTATION_DETAIL_TEXT_COL = { align: 'left' as const };
@@ -929,8 +914,9 @@ const QuotationsPage: React.FC = () => {
   const [importModalVisible, setImportModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingStatus, setEditingStatus] = useState<string | null>(null);
-  const commitAfterSaveRef = useRef(false);
+  /** 新建已 create 但未离页时钉住 id，避免保存并审核中途失败后再点又走 create */
   const createdQuotationIdRef = useRef<number | null>(null);
+  const commitAfterSaveRef = useRef(false);
   const [previewCode, setPreviewCode] = useState<string | null>(null);
   const [pendingCreateCustomerId, setPendingCreateCustomerId] = useState<number | null>(null);
   const [effectiveRuleCode, setEffectiveRuleCode] = useState<string | null>(null);
@@ -1036,18 +1022,7 @@ const QuotationsPage: React.FC = () => {
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false);
   const materialSourceType = productScope === 'make' ? 'Make' : undefined;
   const productColumnTitle = (
-    <Space size={8} align="center">
-      <span>{t('app.kuaizhizao.salesOrder.material')}</span>
-      <ThemedSegmented
-        size="small"
-        value={productScope}
-        options={[
-          { label: t('app.kuaizhizao.sales.common.productScopeMake'), value: 'make' },
-          { label: t('app.kuaizhizao.sales.common.productScopeAll'), value: 'all' },
-        ]}
-        onChange={(val) => setProductScope((val as 'make' | 'all') ?? 'make')}
-      />
-    </Space>
+    <ProductScopeColumnTitle productScope={productScope} onProductScopeChange={setProductScope} />
   );
 
   /** 发货方式字典选项（数据字典 SHIPPING_METHOD） */
@@ -1452,15 +1427,6 @@ const QuotationsPage: React.FC = () => {
             <Button {...rowActionKind('update')} key="e" onClick={() => handleEdit(record)}>
               {t('common.edit')}
             </Button>,
-          );
-        }
-        if (deletable) {
-          parts.push(
-            <ActionConfirmPopconfirm title={t('app.kuaizhizao.quotation.deleteModalTitle')} description={t('app.kuaizhizao.quotation.confirmDelete', { code: record.quotation_code })} onConfirm={() => executeDelete(record)}>
-              <Button {...rowActionKind('delete')} key="del" onClick={(e) => e.stopPropagation()}>
-              {t('common.delete')}
-            </Button>
-            </ActionConfirmPopconfirm>,
           );
         }
         parts.push(
@@ -1903,6 +1869,7 @@ const QuotationsPage: React.FC = () => {
       entityName: t('app.kuaizhizao.quotation.entityName'),
     },
   });
+
   const handleBatchConfirmCustomer = (keys: React.Key[]) => {
     const confirmableKeys = keys.filter((key) => {
       const q = resolveQuotationByRowKey(key);
@@ -2257,52 +2224,29 @@ const QuotationsPage: React.FC = () => {
     setPushPreviewConfirming(true);
     try {
       if (pushPreviewTarget === 'sales_order') {
-        const res = await convertQuotationToOrder(pushPreviewRecord.id, { selected_item_ids: selectedIds });
-        const salesOrderId = res.sales_order?.id;
-        const orderCode = res.sales_order?.order_code || '';
-        messageApi.success({
-          content: (
-            <span>
-              {t('app.kuaizhizao.quotation.convertedToSalesOrder')}
-              {salesOrderId ? (
-                <Button
-                  type="link"
-                  size="small"
-                  style={{ padding: 0, height: 'auto' }}
-                  onClick={() => {
-                    linkedDetail?.openLinkedDocumentDetail('sales_order', salesOrderId);
-                  }}
-                >
-                  {orderCode}
-                </Button>
-              ) : (
-                orderCode
-              )}
-            </span>
-          ),
-          duration: 6,
+        await handoffQuotationToSalesOrderCreate(navigate, pushPreviewRecord.id, {
+          selectedItemIds: selectedIds,
         });
-        invalidateMenuBadgeCounts();
-        invalidateSalesOrderList();
-    actionRef.current?.reload();
+        messageApi.success(
+          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+            target: pushToSalesOrderAction.targetLabel,
+          }),
+        );
+        resetPushPreviewModal();
         closeQuotationDetailDrawer();
+        return;
       } else {
-        const res = await convertQuotationToSalesReview(pushPreviewRecord.id, { selected_item_ids: selectedIds });
-        const reviewCode = res.sales_review?.review_code || '';
-        messageApi.success({
-          content: (
-            <span>
-              {t('app.kuaizhizao.quotation.pushedToSalesReview', { defaultValue: '已下推订单评审：' })}
-              {reviewCode}
-            </span>
-          ),
-          duration: 6,
+        await handoffQuotationToSalesReviewCreate(navigate, pushPreviewRecord.id, {
+          selectedItemIds: selectedIds,
         });
-        invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-        if (quotationDetail?.id === pushPreviewRecord.id) {
-          void loadQuotationDetail(pushPreviewRecord.id);
-        }
+        messageApi.success(
+          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+            target: pushToSalesReviewAction.targetLabel,
+          }),
+        );
+        resetPushPreviewModal();
+        closeQuotationDetailDrawer();
+        return;
       }
       resetPushPreviewModal();
     } catch (error: any) {
@@ -2320,7 +2264,38 @@ const QuotationsPage: React.FC = () => {
   };
 
   const handleConvert = (record: Quotation) => {
-    showQuotationPushPreview(record, 'sales_order');
+    void (async () => {
+      if (!record.id) return;
+      try {
+        const preview = await previewPushQuotationToSalesOrder(record.id);
+        if (preview.has_blocking_issues) {
+          messageApi.warning(
+            quotationCapabilityReasonMessage(preview.blocking_reason as any, t) ||
+              t('app.kuaizhizao.quotation.pushPreviewNoLines'),
+          );
+          return;
+        }
+        const pushableIds = (preview.items || [])
+          .filter((row) => Number(row.max_push_quantity) > 0)
+          .map((row) => Number(row.item_id));
+        if (!pushableIds.length) {
+          messageApi.warning(t('app.kuaizhizao.quotation.pushPreviewNoLines'));
+          return;
+        }
+        await handoffQuotationToSalesOrderCreate(navigate, record.id, {
+          selectedItemIds: pushableIds,
+        });
+        messageApi.success(
+          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+            target: pushToSalesOrderAction.targetLabel,
+          }),
+        );
+      } catch (error: any) {
+        messageApi.error(
+          error?.message || error?.detail || t('app.kuaizhizao.quotation.pushPreviewFailed'),
+        );
+      }
+    })();
   };
 
   const handleConvertToSalesReview = (record: Quotation) => {
@@ -2639,6 +2614,15 @@ const QuotationsPage: React.FC = () => {
     t,
   ]);
 
+  const quotationToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(() => {
+    if (viewTypeState === 'detailTable') return [];
+    return [
+      ...quotationToolbarAuditMenus.submit,
+      { key: 'quotation-batch-div', label: '—', disabled: true, onClick: () => {} },
+      ...quotationToolbarAuditMenus.audit,
+    ];
+  }, [quotationToolbarAuditMenus.audit, quotationToolbarAuditMenus.submit, viewTypeState]);
+
   const canToolbarBatchDelete = useMemo(
     () => quotationBatchDeleteAllowed(selectedQuotationsForToolbar, quotationPerms.canDelete),
     [selectedQuotationsForToolbar, quotationPerms.canDelete],
@@ -2821,6 +2805,7 @@ const QuotationsPage: React.FC = () => {
     setEffectiveRuleCode(null);
     setEffectiveAutoGen(null);
     lastPriceTypeRef.current = DEFAULT_SALES_PRICE_TYPE;
+    const copy = (location.state as { quotationCopy?: Record<string, any> } | null)?.quotationCopy;
     formRef.current?.setFieldsValue({
       items: [defaultQuoteItem],
       currency_code: defaultQuotationCurrency,
@@ -2828,18 +2813,49 @@ const QuotationsPage: React.FC = () => {
       quotation_date: dayjs(),
     });
     setTimeout(() => {
-      formRef.current?.setFieldsValue({
-        items: [defaultQuoteItem],
-        currency_code: defaultQuotationCurrency,
-        price_type: DEFAULT_SALES_PRICE_TYPE,
-        quotation_date: dayjs(),
-      });
-      if (prefillCustomerId != null) {
-        const applied = applyCustomerById(prefillCustomerId);
-        if (!applied) {
-          messageApi.info(t('app.kuaizhizao.quotation.customerLoading'));
-        } else {
-          setPendingCreateCustomerId(null);
+      const copiedItems = Array.isArray(copy?.items) ? copy.items : [];
+      if (copy) {
+        lastPriceTypeRef.current = normalizeSalesPriceType(copy.price_type) || DEFAULT_SALES_PRICE_TYPE;
+        formRef.current?.setFieldsValue({
+          quotation_date: copy.quotation_date ? dayjs(copy.quotation_date) : dayjs(),
+          valid_until: copy.valid_until ? dayjs(copy.valid_until) : undefined,
+          delivery_date: copy.delivery_date ? dayjs(copy.delivery_date) : undefined,
+          customer_id: copy.customer_id,
+          customer_name: copy.customer_name,
+          customer_contact: copy.customer_contact,
+          customer_phone: copy.customer_phone,
+          salesman_id: copy.salesman_id,
+          salesman_name: copy.salesman_name,
+          shipping_address: copy.shipping_address,
+          shipping_method: copy.shipping_method,
+          payment_terms: copy.payment_terms,
+          currency_code: copy.currency_code ?? defaultQuotationCurrency,
+          price_type: normalizeSalesPriceType(copy.price_type) || DEFAULT_SALES_PRICE_TYPE,
+          discount_amount: Number(copy.discount_amount ?? 0) || 0,
+          notes: copy.notes,
+          attachments: mapAttachmentsToUploadList(copy.attachments),
+          items: copiedItems.length
+            ? copiedItems.map((it: Record<string, any>) => ({
+                ...it,
+                delivery_date: it.delivery_date ? dayjs(it.delivery_date) : undefined,
+              }))
+            : [defaultQuoteItem],
+        });
+        setPendingCreateCustomerId(null);
+      } else {
+        formRef.current?.setFieldsValue({
+          items: [defaultQuoteItem],
+          currency_code: defaultQuotationCurrency,
+          price_type: DEFAULT_SALES_PRICE_TYPE,
+          quotation_date: dayjs(),
+        });
+        if (prefillCustomerId != null) {
+          const applied = applyCustomerById(prefillCustomerId);
+          if (!applied) {
+            messageApi.info(t('app.kuaizhizao.quotation.customerLoading'));
+          } else {
+            setPendingCreateCustomerId(null);
+          }
         }
       }
     }, 100);
@@ -2885,7 +2901,13 @@ const QuotationsPage: React.FC = () => {
   async function initQuotationEditForm(quotationId: number) {
     try {
       const detail = await getQuotation(quotationId, true);
-      void prefetchMaterialsForUnitSelect((detail.items ?? []).map((it) => it.material_id));
+      const lineMaterialIds = (detail.items ?? [])
+        .map((it) => (it.material_id != null ? Number(it.material_id) : NaN))
+        .filter((id) => Number.isFinite(id) && id > 0);
+      const loadedMaterials = await prefetchMaterialsForUnitSelect(lineMaterialIds);
+      if (loadedMaterials.size) {
+        mergeMaterialsCache([...loadedMaterials.values()]);
+      }
       setEditingId(quotationId);
       setEditingStatus(detail.status ?? null);
       commitAfterSaveRef.current = false;
@@ -2960,6 +2982,47 @@ const QuotationsPage: React.FC = () => {
         ? `?customerId=${options.customerId}`
         : '';
     navigate(`${QUOTATION_CREATE_PATH}${qs}`);
+  }
+
+  async function handleCopySelectedQuotation() {
+    const record = toolbarSingleSelectionQuotation;
+    if (!record?.id) {
+      messageApi.warning(t('app.kuaizhizao.quotation.selectOneToCopy'));
+      return;
+    }
+    try {
+      const data = await getQuotation(record.id, true);
+      const items = (data.items ?? []).map((it) => {
+        const { id: _id, ...rest } = it as QuotationItem & { id?: number };
+        return rest;
+      });
+      navigate(QUOTATION_CREATE_PATH, {
+        state: {
+          quotationCopy: {
+            customer_id: data.customer_id,
+            customer_name: data.customer_name,
+            customer_contact: data.customer_contact,
+            customer_phone: data.customer_phone,
+            quotation_date: data.quotation_date,
+            valid_until: data.valid_until,
+            delivery_date: data.delivery_date,
+            price_type: data.price_type,
+            currency_code: data.currency_code,
+            discount_amount: data.discount_amount,
+            salesman_id: data.salesman_id,
+            salesman_name: data.salesman_name,
+            shipping_address: data.shipping_address,
+            shipping_method: data.shipping_method,
+            payment_terms: data.payment_terms,
+            notes: data.notes,
+            attachments: data.attachments,
+            items,
+          },
+        },
+      });
+    } catch (error: unknown) {
+      messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.quotation.loadQuotationFailed')));
+    }
   }
 
   const canCommitSubmit =
@@ -3061,57 +3124,10 @@ const QuotationsPage: React.FC = () => {
     reloadQuotationList();
   };
 
-  const handleSaveDraft = async () => {
-    try {
-      await formRef.current?.validateFields();
-      const values = formRef.current?.getFieldsValue(true);
-      if (values) await handleFormSubmit(values);
-    } catch (err: any) {
-      if (err?.errorFields?.length) {
-        messageApi.warning(err?.message ?? t('app.kuaizhizao.quotation.completeRequired'));
-      } else if (err?.message !== t('app.kuaizhizao.quotation.validLineHint')) {
-        messageApi.error(getApiErrorMessage(err, t('app.kuaizhizao.quotation.completeRequired')));
-      }
-    }
-  };
-
-  const handleFormSubmit = async (values: any, options?: { commit?: boolean }) => {
-    const commit = options?.commit === true;
-    const pinnedId =
-      editingId ??
-      createdQuotationIdRef.current ??
-      (isEditPage && editRouteId != null && editRouteId > 0 ? editRouteId : null);
-    try {
-      if (isCreatePage && pinnedId == null) {
-        await submitCreate(values, { commit });
-      } else {
-        await submitEdit(values, { commit });
-      }
-    } catch (err: any) {
-      if (err?.errorFields?.length) {
-        messageApi.warning(err?.message ?? t('app.kuaizhizao.quotation.completeRequired'));
-        return;
-      }
-      if (err?.message === t('app.kuaizhizao.quotation.validLineHint')) {
-        return;
-      }
-      messageApi.error(
-        getApiErrorMessage(
-          err,
-          commit
-            ? t('app.kuaizhizao.quotation.commitFailed')
-            : isCreatePage && pinnedId == null
-              ? t('app.kuaizhizao.quotation.createFailed')
-              : t('app.kuaizhizao.quotation.updateFailed'),
-        ),
-      );
-    }
-  };
-
   const submitEdit = async (values: any, options?: { commit?: boolean }) => {
     const commit = options?.commit === true;
     // 编辑页标签 keep-alive：保存成功后若清空 editingId，回到未关的编辑标签再保存会静默失败。
-    // 与销售订单一致，以路由 id 为真源。
+    // 与销售订单一致，以路由 id 为真源；新建钉住 id 亦走 update。
     const quotationId =
       editingId ??
       createdQuotationIdRef.current ??
@@ -3182,6 +3198,53 @@ const QuotationsPage: React.FC = () => {
       return;
     }
     reloadQuotationList();
+  };
+
+  const handleFormSubmit = async (values: any, options?: { commit?: boolean }) => {
+    const commit = options?.commit === true;
+    const pinnedId =
+      editingId ??
+      createdQuotationIdRef.current ??
+      (isEditPage && editRouteId != null && editRouteId > 0 ? editRouteId : null);
+    try {
+      if (isCreatePage && pinnedId == null) {
+        await submitCreate(values, { commit });
+      } else {
+        await submitEdit(values, { commit });
+      }
+    } catch (err: any) {
+      if (err?.errorFields?.length) {
+        messageApi.warning(err?.message ?? t('app.kuaizhizao.quotation.completeRequired'));
+        return;
+      }
+      if (err?.message === t('app.kuaizhizao.quotation.validLineHint')) {
+        return;
+      }
+      messageApi.error(
+        getApiErrorMessage(
+          err,
+          commit
+            ? t('app.kuaizhizao.quotation.commitFailed')
+            : isCreatePage && pinnedId == null
+              ? t('app.kuaizhizao.quotation.createFailed')
+              : t('app.kuaizhizao.quotation.updateFailed'),
+        ),
+      );
+    }
+  };
+
+  const handleSaveDraft = async () => {
+    try {
+      await formRef.current?.validateFields();
+      const values = formRef.current?.getFieldsValue(true);
+      if (values) await handleFormSubmit(values);
+    } catch (err: any) {
+      if (err?.errorFields?.length) {
+        messageApi.warning(err?.message ?? t('app.kuaizhizao.quotation.completeRequired'));
+      } else if (err?.message !== t('app.kuaizhizao.quotation.validLineHint')) {
+        messageApi.error(getApiErrorMessage(err, t('app.kuaizhizao.quotation.completeRequired')));
+      }
+    }
   };
   const detailBasicColumns: ProDescriptionsItemProps<Quotation>[] = [
     // —— 单据标识与状态 ——
@@ -3373,7 +3436,10 @@ const QuotationsPage: React.FC = () => {
         material_id: m.id,
         material_code: String(getMaterialField(m as Record<string, unknown>, 'mainCode') ?? getMaterialField(m as Record<string, unknown>, 'code') ?? ''),
         material_name: String(getMaterialField(m as Record<string, unknown>, 'name') ?? ''),
-        material_spec: String(getMaterialField(m as Record<string, unknown>, 'specification') ?? ''),
+        material_spec: pricing.material_spec ?? String(getMaterialField(m as Record<string, unknown>, 'specification') ?? ''),
+        material_model: pricing.material_model ?? '',
+        partner_material_code: pricing.partner_material_code ?? '',
+        partner_material_name: pricing.partner_material_name ?? '',
         material_unit: String(getMaterialField(m as Record<string, unknown>, 'baseUnit') ?? ''),
         quote_quantity: 1,
         unit_price: pricing.unitPrice,
@@ -3490,17 +3556,6 @@ const QuotationsPage: React.FC = () => {
     },
     [customerList, userList, paymentTermsOptions, priceDecimals],
   );
-
-  const triggerQuotationFormSubmit = useCallback(() => {
-    requestAnimationFrame(() => {
-      const inst = formRef.current;
-      if (!inst || typeof inst.submit !== 'function') {
-        messageApi.warning(t('components.layoutTemplates.formModal.formNotReady'));
-        return;
-      }
-      inst.submit();
-    });
-  }, [formRef, messageApi, t]);
 
   useSubmitShortcut(() => void handleSaveDraft(), isFormPage);
 
@@ -3701,6 +3756,7 @@ const QuotationsPage: React.FC = () => {
           const currencyVars = documentCurrencyTitleVars(getFieldValue('currency_code'), t);
           const moneyPrefix = resolveDocumentCurrencyInputPrefix(getFieldValue('currency_code'));
           const quotationDetailColumns = [
+                      /* 物料组 */
                       {
                         title: productColumnTitle,
                         dataIndex: 'material_id',
@@ -3736,110 +3792,24 @@ const QuotationsPage: React.FC = () => {
                         width: 140,
                         textCol: QUOTATION_DETAIL_TEXT_COL,
                       }),
-                      {
-                        title: t('common.unit'),
-                        dataIndex: 'material_unit',
-                        width: 108,
-                        ...QUOTATION_DETAIL_TEXT_COL,
-                        render: (_: unknown, __: unknown, index: number) => (
-                          <Form.Item
-                            noStyle
-                            shouldUpdate={(prev: any, curr: any) =>
-                              prev?.items?.[index]?.material_id !== curr?.items?.[index]?.material_id
-                            }
-                          >
-                            {({ getFieldValue: gf }) => {
-                              const materialId = gf(['items', index, 'material_id']);
-                              return (
-                                <Form.Item name={[index, 'material_unit']} style={{ margin: 0 }}>
-                                  <MaterialUnitSelect materialId={materialId} size={DOCUMENT_DETAIL_CONTROL_SIZE} noStyle />
-                                </Form.Item>
-                              );
-                            }}
-                          </Form.Item>
-                        ),
-                      },
-                      {
-                        title: t('common.quantity'),
-                        dataIndex: 'quote_quantity',
-                        width: 112,
-                        ...QUOTATION_DETAIL_NUM_COL,
-                        render: (_: unknown, __: unknown, index: number) => (
-                          <Form.Item
-                            name={[index, 'quote_quantity']}
-                            rules={[{ required: true, message: t('common.required') }]}
-                            style={{ margin: 0 }}
-                          >
-                            {({ getFieldValue: gf }) => {
-                              const materialId = gf(['items', index, 'material_id']);
-                              if (!formRef.current) return null;
-                              return (
-                                <DocumentLineDualQuantityFormCell
-                                  form={formRef.current}
-                                  listName="items"
-                                  rowIndex={index}
-                                  quantityField="quote_quantity"
-                                  unitField="material_unit"
-                                  scenario="sale"
-                                  quantityPrecision={quantityDecimals}
-                                  materialId={materialId}
-                                  onAfterQuantityChange={() => {
-                                    void repriceUnlockedSalesDocumentLineIfNeeded(formRef.current, index, {
-                                      asOfField: 'quotation_date',
-                                    });
-                                  }}
-                                />
-                              );
-                            }}
-                          </Form.Item>
-                        ),
-                      },
-                      {
-                        title: t('app.kuaizhizao.sales.isGift'),
-                        dataIndex: 'is_gift',
-                        width: 72,
-                        align: 'center' as const,
-                        render: (_: unknown, __: unknown, index: number) => (
-                          <Form.Item noStyle shouldUpdate={(prev: any, curr: any) => prev?.items !== curr?.items}>
-                            {({ getFieldValue: gfGift }) => {
-                              const itemsVal = normalizeFormListItems<any>(gfGift('items'));
-                              const row = itemsVal[index] ?? {};
-                              const material = materialList.find(
-                                (m: any) => m.id === Number(row.material_id),
-                              );
-                              const giftable = resolveMaterialGiftable(material);
-                              return (
-                                <Form.Item name={[index, 'is_gift']} valuePropName="checked" style={{ margin: 0 }}>
-                                  <Switch
-                                    size="small"
-                                    disabled={!row.material_id || !giftable}
-                                    title={
-                                      row.material_id && !giftable
-                                        ? t('app.kuaizhizao.sales.materialNotGiftable')
-                                        : undefined
-                                    }
-                                    onChange={(checked) => {
-                                      const nextItems = [...itemsVal];
-                                      const toggled = applyGiftToggleToLine(row, checked, material);
-                                      const item_amount = recalcDocumentStoredLineAmount(
-                                        {
-                                          qty: toggled.quote_quantity,
-                                          unit_price: toggled.unit_price,
-                                          tax_rate: toggled.tax_rate,
-                                          is_gift: toggled.is_gift,
-                                        },
-                                        priceType,
-                                      );
-                                      nextItems[index] = { ...toggled, item_amount };
-                                      formRef.current?.setFieldsValue({ items: nextItems });
-                                    }}
-                                  />
-                                </Form.Item>
-                              );
-                            }}
-                          </Form.Item>
-                        ),
-                      },
+                      /* 数量组 */
+                      ...buildDocumentLineDualQuantityPairColumns({
+                        t,
+                        getForm: () => formRef.current,
+                        quantityField: 'quote_quantity',
+                        unitField: 'material_unit',
+                        scenario: 'sale',
+                        quantityPrecision: quantityDecimals,
+                        width: 168,
+                        columnSpread: QUOTATION_DETAIL_NUM_COL,
+                        onAfterQuantityChange: (index) => {
+                          void repriceUnlockedSalesDocumentLineIfNeeded(formRef.current, index, {
+                            trigger: 'quantity',
+                            asOfField: 'quotation_date',
+                          });
+                        },
+                      }),
+                      /* 价格组 */
                       {
                         title:
                           priceType === 'tax_inclusive'
@@ -3903,6 +3873,34 @@ const QuotationsPage: React.FC = () => {
                           </Form.Item>
                         ),
                       },
+                      {
+                        title: (
+                          <TaxRateBatchColumnTitle
+                            onBatch={(num) => {
+                              const itemsVal = normalizeFormListItems<any>(formRef.current?.getFieldValue('items'));
+                              if (itemsVal.length === 0) return;
+                              const pt = salesFormPriceType(formRef.current?.getFieldValue('price_type'));
+                              const next = itemsVal.map((it: any) =>
+                                applyDocumentLineTaxRateChange({
+                                  row: it,
+                                  qty: it.quote_quantity,
+                                  newTaxRate: num,
+                                  priceType: pt,
+                                  priceDecimals,
+                                }),
+                              );
+                              formRef.current?.setFieldsValue({ items: next });
+                            }}
+                          />
+                        ),
+                        dataIndex: 'tax_rate',
+                        width: DOCUMENT_DETAIL_COL_WIDTH.taxRate,
+                        ...QUOTATION_DETAIL_NUM_COL,
+                        onCell: () => ({ className: 'quotation-tax-rate-col' }),
+                        render: (_: unknown, __: unknown, index: number) => (
+                          <TaxRateDetailCell index={index} />
+                        ),
+                      },
                       ...(showTaxBreakdownColumns
                         ? [
                             {
@@ -3935,38 +3933,6 @@ const QuotationsPage: React.FC = () => {
                                 </Form.Item>
                               ),
                             },
-                          ]
-                        : []),
-                      {
-                        title: (
-                          <TaxRateBatchColumnTitle
-                            onBatch={(num) => {
-                              const itemsVal = normalizeFormListItems<any>(formRef.current?.getFieldValue('items'));
-                              if (itemsVal.length === 0) return;
-                              const pt = salesFormPriceType(formRef.current?.getFieldValue('price_type'));
-                              const next = itemsVal.map((it: any) =>
-                                applyDocumentLineTaxRateChange({
-                                  row: it,
-                                  qty: it.quote_quantity,
-                                  newTaxRate: num,
-                                  priceType: pt,
-                                  priceDecimals,
-                                }),
-                              );
-                              formRef.current?.setFieldsValue({ items: next });
-                            }}
-                          />
-                        ),
-                        dataIndex: 'tax_rate',
-                        width: 108,
-                        ...QUOTATION_DETAIL_NUM_COL,
-                        onCell: () => ({ className: 'quotation-tax-rate-col' }),
-                        render: (_: unknown, __: unknown, index: number) => (
-                          <TaxRateDetailCell index={index} />
-                        ),
-                      },
-                      ...(showTaxBreakdownColumns
-                        ? [
                             {
                               title: t('app.kuaizhizao.salesOrder.taxAmount', currencyVars),
                               width: 112,
@@ -4091,6 +4057,7 @@ const QuotationsPage: React.FC = () => {
                             <QuotationAmountCell index={index} />
                           ),
                       },
+                      /* 其他组 */
                       {
                         title: t('app.kuaizhizao.salesOrder.deliveryDate'),
                         dataIndex: 'delivery_date',
@@ -4120,6 +4087,52 @@ const QuotationsPage: React.FC = () => {
                         ),
                       },
                       ...buildDocumentDetailPartnerMaterialFormColumns(t, 'customer'),
+                      {
+                        title: t('app.kuaizhizao.sales.isGift'),
+                        dataIndex: 'is_gift',
+                        width: 72,
+                        align: 'center' as const,
+                        render: (_: unknown, __: unknown, index: number) => (
+                          <Form.Item noStyle shouldUpdate={(prev: any, curr: any) => prev?.items !== curr?.items}>
+                            {({ getFieldValue: gfGift }) => {
+                              const itemsVal = normalizeFormListItems<any>(gfGift('items'));
+                              const row = itemsVal[index] ?? {};
+                              const material = materialList.find(
+                                (m: any) => m.id === Number(row.material_id),
+                              );
+                              const giftable = resolveMaterialGiftable(material);
+                              return (
+                                <Form.Item name={[index, 'is_gift']} valuePropName="checked" style={{ margin: 0 }}>
+                                  <Switch
+                                    size="small"
+                                    disabled={!row.material_id || !giftable}
+                                    title={
+                                      row.material_id && !giftable
+                                        ? t('app.kuaizhizao.sales.materialNotGiftable')
+                                        : undefined
+                                    }
+                                    onChange={(checked) => {
+                                      const nextItems = [...itemsVal];
+                                      const toggled = applyGiftToggleToLine(row, checked, material);
+                                      const item_amount = recalcDocumentStoredLineAmount(
+                                        {
+                                          qty: toggled.quote_quantity,
+                                          unit_price: toggled.unit_price,
+                                          tax_rate: toggled.tax_rate,
+                                          is_gift: toggled.is_gift,
+                                        },
+                                        priceType,
+                                      );
+                                      nextItems[index] = { ...toggled, item_amount };
+                                      formRef.current?.setFieldsValue({ items: nextItems });
+                                    }}
+                                  />
+                                </Form.Item>
+                              );
+                            }}
+                          </Form.Item>
+                        ),
+                      },
                       buildDocumentLineAttachmentsFormColumn(
                         t,
                         DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.quotation,
@@ -4306,7 +4319,7 @@ const QuotationsPage: React.FC = () => {
               showCommitSubmit={canCommitSubmit}
               onCommitSubmit={() => {
                 commitAfterSaveRef.current = true;
-                triggerQuotationFormSubmit();
+                formRef.current?.submit?.();
               }}
             />
             </>
@@ -4407,52 +4420,79 @@ const QuotationsPage: React.FC = () => {
               />
             </Space>
           }
-          toolBarButtonSize="medium"
-          showCreateButton
-          createButtonText={t('app.kuaizhizao.quotation.createButton')}
-          onCreate={handleCreate}
-          toolBarActionsAfterCreate={[
-            <UniPushToolbarButton
-              key={`quotation-push-${quotationForToolbarPush?.id ?? 'none'}`}
-              menuItems={toolbarPushMenuItems}
-              disabled={
-                selectedRowKeys.length !== 1 ||
-                toolbarDetailQuotationLoading ||
-                !quotationForToolbarPush
-              }
-              disabledReason={quotationPushDisabledReason}
-              sourceDocument={
-                quotationForToolbarPush?.id
-                  ? { type: 'quotation', id: Number(quotationForToolbarPush.id) }
-                  : null
-              }
-              pushTargets={{
-                'sales-order': 'sales_order',
-                'sales-review': 'sales_contract',
-              }}
-            />,
-          ]}
+          toolBarButtonSize="middle"
+          showCreateButton={false}
           enableRowSelection={viewTypeState !== 'detailTable'}
           rowSelectionGetCheckboxProps={quotationRowSelectionGetCheckboxProps}
-          showDeleteButton
+          showDeleteButton={viewTypeState !== 'detailTable'}
+          deleteButtonText={t('common.delete')}
           onDelete={handleBatchDelete}
           deleteButtonDisabled={!canToolbarBatchDelete}
           deleteConfirmTitle={(count) => t('app.kuaizhizao.quotation.confirmBatchDelete', { count })}
-          toolBarActionsAfterDelete={[
-            <UniBatchMenuButton
-              key="quotation-submit"
-              selectedRowKeys={selectedRowKeys}
-              menuItems={quotationToolbarAuditMenus.submit}
-              buttonText={t('common.submit')}
+          toolBarActionsAfterDelete={[]}
+          toolBarRender={() => [
+            <UniPullCreateToolbar
+              key="create-quotation"
+              compactKey="create-quotation"
+              createIcon={<PlusOutlined />}
+              createLabel={t('app.kuaizhizao.quotation.createButton')}
+              onCreate={handleCreate}
+              menuItems={[
+                { type: 'divider', key: 'copy-selected-divider' },
+                {
+                  key: 'copy-selected',
+                  label: t('app.kuaizhizao.quotation.copySelectedCreate'),
+                  disabled: selectedRowKeys.length !== 1 || !toolbarSingleSelectionQuotation,
+                  onClick: () => void handleCopySelectedQuotation(),
+                },
+              ]}
             />,
-            <UniBatchMenuButton
-              key="quotation-audit"
-              selectedRowKeys={selectedRowKeys}
-              menuItems={quotationToolbarAuditMenus.audit}
-              buttonText={t('components.uniAction.audit')}
-            />,
+            ...(viewTypeState === 'detailTable' ? [] : [
+              <UniPushToolbarButton
+                key={`quotation-push-${quotationForToolbarPush?.id ?? 'none'}`}
+                menuItems={toolbarPushMenuItems}
+                disabled={
+                  selectedRowKeys.length !== 1 ||
+                  toolbarDetailQuotationLoading ||
+                  !quotationForToolbarPush
+                }
+                disabledReason={quotationPushDisabledReason}
+                sourceDocument={
+                  quotationForToolbarPush?.id
+                    ? { type: 'quotation', id: Number(quotationForToolbarPush.id) }
+                    : null
+                }
+                pushTargets={{
+                  'sales-order': 'sales_order',
+                  'sales-review': 'sales_contract',
+                }}
+              />,
+              <UniBatchMenuButton
+                key="quotation-submit"
+                selectedRowKeys={selectedRowKeys}
+                menuItems={quotationToolbarAuditMenus.submit}
+                buttonText={t('common.submit')}
+              />,
+              <UniBatchMenuButton
+                key="quotation-audit"
+                selectedRowKeys={selectedRowKeys}
+                menuItems={quotationToolbarAuditMenus.audit}
+                buttonText={t('components.uniAction.audit')}
+              />,
+            ]),
           ]}
           toolBarActionsAfterBatch={[
+            ...(viewTypeState !== 'detailTable'
+              ? [
+                  <UniBatchMenuButton
+                    key="quotation-batch-actions"
+                    selectedRowKeys={selectedRowKeys}
+                    menuItems={quotationToolbarBatchMenuItems}
+                    buttonText={t('components.uniBatch.batchActions')}
+                    appendAuditDetail={false}
+                  />,
+                ]
+              : []),
             <UniBatchButton
               key="quotation-confirm-customer"
               selectedRowKeys={selectedRowKeys}
@@ -4900,6 +4940,7 @@ const QuotationsPage: React.FC = () => {
                           render: (v: string) => <MaterialUnitLabel value={v} />,
                         },
                         { title: t('app.kuaizhizao.quotation.form.quoteQuantity'), dataIndex: 'quote_quantity', width: 100, ...QUOTATION_DETAIL_NUM_COL },
+                        buildDocumentLineAuxQuantityDetailColumn({ t, width: 120 }),
                         {
                           title: t('app.kuaizhizao.salesOrder.unitPrice', currencyVars),
                           dataIndex: 'unit_price',
@@ -4917,6 +4958,12 @@ const QuotationsPage: React.FC = () => {
                         },
                         ...(showTax
                           ? [
+                              {
+                                title: t('app.kuaizhizao.salesOrder.taxRate'),
+                                dataIndex: 'tax_rate',
+                                width: 108,
+                                ...QUOTATION_DETAIL_NUM_COL,
+                              },
                               {
                                 title: t('app.kuaizhizao.salesOrder.exclAmount', currencyVars),
                                 key: 'line_excl',
@@ -4941,12 +4988,6 @@ const QuotationsPage: React.FC = () => {
                                     />
                                   );
                                 },
-                              },
-                              {
-                                title: t('app.kuaizhizao.salesOrder.taxRate'),
-                                dataIndex: 'tax_rate',
-                                width: 108,
-                                ...QUOTATION_DETAIL_NUM_COL,
                               },
                               {
                                 title: t('app.kuaizhizao.salesOrder.taxAmount', currencyVars),

@@ -13,7 +13,7 @@
 
 import React, { Component, useEffect, useState, useMemo, useRef, Suspense, type ErrorInfo, type ReactNode } from 'react';
 import { Routes, Route, useLocation, useNavigate, Navigate } from 'react-router-dom';
-import { Alert, Button } from 'antd';
+import { Alert, Button, theme } from 'antd';
 import { AlertTriangle, CircleX, Lightbulb, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
@@ -46,21 +46,38 @@ const DelayedFallback: React.FC<{ delayMs?: number }> = ({ delayMs = 0 }) => {
   return show ? <PageSkeleton variant="content" /> : null;
 };
 
-const appErrorPanelStyle: React.CSSProperties = {
-  // 左右留白由 UniTabs `.uni-tabs-content-page-outer` 承担；此处只保留面板内边距，勿再叠 margin 16
-  margin: 0,
-  padding: PAGE_SPACING.PADDING,
-  background: '#fff2f0',
-  border: '1px solid #ffccc7',
-  boxSizing: 'border-box',
-};
+type AppNoticePanelVariant = 'error' | 'warning';
+
+function useAppNoticePanelStyle(variant: AppNoticePanelVariant): {
+  panel: React.CSSProperties;
+  headingColor: string;
+} {
+  const { token } = theme.useToken();
+  const palette =
+    variant === 'error'
+      ? { bg: token.colorErrorBg, border: token.colorErrorBorder, heading: token.colorError }
+      : { bg: token.colorWarningBg, border: token.colorWarningBorder, heading: token.colorWarningText };
+  return {
+    panel: {
+      // 左右留白由 UniTabs `.uni-tabs-content-page-outer` 承担；此处只保留面板内边距，勿再叠 margin 16
+      margin: 0,
+      padding: PAGE_SPACING.PADDING,
+      background: palette.bg,
+      border: `1px solid ${palette.border}`,
+      boxSizing: 'border-box',
+      color: token.colorText,
+    },
+    headingColor: palette.heading,
+  };
+}
 
 /** 插件路由组件缺失时的可见占位（禁止 silent `() => null` 造成内容区纯白） */
 const MissingAppRoute: React.FC<{ appCode: string; appName: string }> = ({ appCode, appName }) => {
   const { t } = useTranslation();
+  const { panel, headingColor } = useAppNoticePanelStyle('error');
   return (
-    <div style={appErrorPanelStyle}>
-      <h3 style={{ color: '#cf1322', display: 'flex', alignItems: 'center', gap: 8 }}>
+    <div style={panel}>
+      <h3 style={{ color: headingColor, display: 'flex', alignItems: 'center', gap: 8 }}>
         <CircleX size={20} strokeWidth={1.75} aria-hidden />
         {t('appRoutes.missingComponent')}
       </h3>
@@ -102,20 +119,40 @@ const AppErrorFallback: React.FC<{
   onReload: () => void;
 }> = ({ appName, error, onReload }) => {
   const { t } = useTranslation();
+  const { token } = theme.useToken();
+  const { panel, headingColor } = useAppNoticePanelStyle('error');
   return (
-    <div style={appErrorPanelStyle}>
-      <h3 style={{ color: '#cf1322', display: 'flex', alignItems: 'center', gap: 8 }}>
+    <div style={panel}>
+      <h3 style={{ color: headingColor, display: 'flex', alignItems: 'center', gap: 8 }}>
         <CircleX size={20} strokeWidth={1.75} aria-hidden />
         {t('appRoutes.loadError')}
       </h3>
       <p><strong>{t('appRoutes.app')}:</strong> {appName}</p>
       <p><strong>{t('appRoutes.error')}:</strong> {error?.message || t('common.unknownError')}</p>
       <details>
-        <summary style={{ cursor: 'pointer', color: '#1890ff', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <summary
+          style={{
+            cursor: 'pointer',
+            color: token.colorLink,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
           <Search size={14} strokeWidth={1.75} aria-hidden />
           {t('appRoutes.viewDetails')}
         </summary>
-        <pre style={{ marginTop: '10px', whiteSpace: 'pre-wrap', fontSize: '12px' }}>
+        <pre
+          style={{
+            marginTop: '10px',
+            whiteSpace: 'pre-wrap',
+            fontSize: '12px',
+            color: token.colorText,
+            background: token.colorFillQuaternary,
+            padding: 8,
+            borderRadius: token.borderRadius,
+          }}
+        >
           {error?.stack || 'No stack trace'}
         </pre>
       </details>
@@ -161,6 +198,7 @@ const UnmatchedAppPathFallback: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [homePath, setHomePath] = useState('/');
+  const { panel } = useAppNoticePanelStyle('warning');
 
   useEffect(() => {
     let cancelled = false;
@@ -187,7 +225,7 @@ const UnmatchedAppPathFallback: React.FC = () => {
   }, [location.pathname, navigate]);
 
   return (
-    <div style={{ ...appErrorPanelStyle, background: '#fffbe6', border: '1px solid #ffe58f' }}>
+    <div style={panel}>
       <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <AlertTriangle size={20} strokeWidth={1.75} aria-hidden />
         {t('appRoutes.unmatchedAppPath')}
@@ -210,6 +248,7 @@ const UnmatchedAppPathFallback: React.FC = () => {
 // 应用加载错误组件
 const AppLoadError: React.FC<{ error: Error; onRetry: () => void }> = ({ error, onRetry }) => {
   const { t } = useTranslation();
+  const { token } = theme.useToken();
   return (
     <div
       style={{
@@ -223,9 +262,9 @@ const AppLoadError: React.FC<{ error: Error; onRetry: () => void }> = ({ error, 
       <Alert
         title={t('appRoutes.loadFailed')}
         description={
-          <div>
-            <p>{t('appRoutes.loadFailedDesc')}</p>
-            <p style={{ marginTop: 8, color: '#666' }}>
+          <div style={{ color: token.colorTextSecondary }}>
+            <p style={{ color: token.colorText }}>{t('appRoutes.loadFailedDesc')}</p>
+            <p style={{ marginTop: 8, color: token.colorTextSecondary }}>
               {t('appRoutes.errorDetail')}: {error.message}
             </p>
           </div>

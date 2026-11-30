@@ -1,13 +1,24 @@
 /**
- * 单据明细表 UI 规范（标杆：报价单明细表 quotation-detail-table）
+ * 单据物料明细表 UI 契约（标杆：销售订单 orderDetailColumns）
  *
- * 销售/采购等同构明细表复用本模块，与报价单外观与行为对齐。
- * 勿修改报价单页面本身；本文件为唯一共享真源。
+ * 列组与列序细则：`.cursor/skills/document-line-detail-table/SKILL.md`
+ *
+ * 含价税的物料行表（表单 + 详情只读）对齐本模块常量与下列骨架；禁止另起一套列宽/税率控件。
+ * 不是无脑全字段克隆：单据特有列（赠品、BOM、已交/未交、检验、客户物料等）按业务保留，
+ * 插在「其他组」；无价税的申请/仓储领料等不要硬塞税率三列。
+ *
+ * 价格组列序：单价 → 税率 → 未税金额 → 税额 → 价税合计
+ * 物料组列序：物料 → 属性 → 规格 → 型号 → 总库存（buildDocumentDetailSpecModelFormColumns）
+ * 数量组：主+副数量贴单位（buildDocumentLineDualQuantityPairColumns），勿再独立单位列
+ * 外观：DOCUMENT_DETAIL_COL_WIDTH / TEXT|NUM_COL / TaxRate* / DocumentDetailTableStyles
+ *
+ * className 仍用 quotation-detail-table（历史样式钩），语义以 Skill 为准。
  */
 
 import React, { useState } from 'react';
 import { Button, Form, Input, InputNumber, Popconfirm, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { EMPTY_VALUE_PLACEHOLDER } from '../../../../utils/format';
 
 /** 与报价单明细表一致的 table className */
 export const DOCUMENT_DETAIL_TABLE_CLASS = 'quotation-detail-table';
@@ -20,6 +31,7 @@ export const DOCUMENT_DETAIL_COL_WIDTH = {
   quantity: 112,
   unitPrice: 132,
   exclAmount: 120,
+  /** 表头「税率%」+「批量」需约 108；输入框另限宽，勿用 width:100% 撑满 */
   taxRate: 108,
   taxAmount: 112,
   lineAmount: 132,
@@ -27,11 +39,15 @@ export const DOCUMENT_DETAIL_COL_WIDTH = {
   notes: 140,
 } as const;
 
-export const DOCUMENT_DETAIL_TEXT_COL = { align: 'left' as const };
+export const DOCUMENT_DETAIL_TEXT_COL = {
+  align: 'left' as const,
+  uniTableKeepWidth: true as const,
+};
 
 export const DOCUMENT_DETAIL_NUM_COL = {
   align: 'right' as const,
   onHeaderCell: () => ({ style: { textAlign: 'left' as const } }),
+  uniTableKeepWidth: true as const,
 };
 
 export const DOCUMENT_DETAIL_AMOUNT_STYLE: React.CSSProperties = {
@@ -46,15 +62,15 @@ export const DOCUMENT_DETAIL_DATE_PICKER_STYLE: React.CSSProperties = {
 
 export const DOCUMENT_DETAIL_TABLE_PROPS = {
   className: DOCUMENT_DETAIL_TABLE_CLASS,
-  size: 'medium' as const,
+  size: 'middle' as const,
   style: { width: '100%', margin: 0 },
 };
 
-/** 明细表行内 Input / Select / DatePicker 等与 Table medium 对齐 */
-export const DOCUMENT_DETAIL_CONTROL_SIZE = 'medium' as const;
+/** 明细表行内 Input / Select / DatePicker 等与 Table middle 对齐 */
+export const DOCUMENT_DETAIL_CONTROL_SIZE = 'middle' as const;
 
-/** 明细表行内文本框空值占位（规格/型号/伙伴料号等统一，禁止混用列标题文案） */
-export const DOCUMENT_DETAIL_LINE_EMPTY_PLACEHOLDER = '—';
+/** 明细空值占位，与 EMPTY_VALUE_PLACEHOLDER 同一长横线 */
+export const DOCUMENT_DETAIL_LINE_EMPTY_PLACEHOLDER = EMPTY_VALUE_PLACEHOLDER;
 
 export type DocumentDetailLineTextInputProps = React.ComponentProps<typeof Input>;
 
@@ -106,23 +122,33 @@ const DOCUMENT_DETAIL_TABLE_STYLE_BLOCK = `
   }
   .quotation-detail-table .quotation-tax-rate-cell,
   .quotation-detail-table .quotation-tax-rate-cell .ant-form-item,
-  .quotation-detail-table .quotation-tax-rate-cell .ant-form-item-control-input {
+  .quotation-detail-table .quotation-tax-rate-cell .ant-form-item-control-input,
+  .quotation-detail-table .quotation-tax-rate-cell .ant-form-item-control-input-content {
     max-width: 100%;
     min-width: 0;
   }
-  .quotation-detail-table .quotation-tax-rate-cell .ant-input-number-group-wrapper {
+  .quotation-detail-table .quotation-tax-rate-cell .ant-form-item-control-input-content {
     display: flex;
-    width: 100%;
+    justify-content: flex-end;
+  }
+  .quotation-detail-table .quotation-tax-rate-cell .ant-space-compact {
+    display: inline-flex;
+    width: auto;
     max-width: 100%;
+    min-width: 0;
   }
   .quotation-detail-table .quotation-tax-rate-cell .ant-input-number {
-    flex: 1 1 auto;
-    min-width: 0;
-    width: auto !important;
+    flex: 0 0 auto;
+    min-width: 0 !important;
+    width: 64px !important;
+  }
+  .quotation-detail-table .quotation-tax-rate-cell .ant-input-number-input {
+    padding-inline: 6px;
+    text-align: right;
   }
   .quotation-detail-table .quotation-tax-rate-cell .ant-input-number-group-addon {
     flex: 0 0 auto;
-    padding-inline: 6px;
+    padding-inline: 4px;
   }
 `;
 
@@ -153,17 +179,15 @@ export function TaxRateBatchColumnTitle({ onBatch }: { onBatch: (rate: number) =
             <Typography.Text type="secondary" style={{ fontSize: 12, lineHeight: 1.5 }}>
               {t('app.kuaizhizao.salesOrder.taxRateBatchHint')}
             </Typography.Text>
-            <Space.Compact style={{ width: '100%' }}>
-              <InputNumber
-                min={0}
-                max={100}
-                precision={0}
-                value={rate}
-                onChange={(value) => setRate(typeof value === 'number' ? value : 13)}
-                style={{ width: '100%' }}
-              />
-              <span style={TAX_RATE_PERCENT_SUFFIX_STYLE}>%</span>
-            </Space.Compact>
+            <InputNumber
+              min={0}
+              max={100}
+              precision={0}
+              value={rate}
+              onChange={(value) => setRate(typeof value === 'number' ? value : 13)}
+              style={{ width: '100%' }}
+              addonAfter="%"
+            />
           </div>
         }
         onConfirm={() => {

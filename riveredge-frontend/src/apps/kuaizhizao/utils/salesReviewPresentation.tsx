@@ -8,6 +8,34 @@ import type { TFunction } from 'i18next';
 import { MarkerTag } from '../../../constants/statusBadges';
 import { renderDocumentStatusTag } from '../../../utils/documentLifecycleStatusTag';
 import { translateLifecycleStageByKey } from '../../../utils/globalLifecycleI18n';
+import { partnerSettlementTermsLabel } from '../../master-data/utils/partner-static-labels';
+
+/** 表单分段：紧急度与风险均为 低/中/高 三档（紧急度存库仍为 low | normal | high） */
+export function buildSalesReviewUrgencySegmentedOptions(t: TFunction) {
+  return [
+    { label: t('app.kuaizhizao.salesReview.risk.low'), value: 'low' },
+    { label: t('app.kuaizhizao.salesReview.risk.medium'), value: 'normal' },
+    { label: t('app.kuaizhizao.salesReview.risk.high'), value: 'high' },
+  ];
+}
+
+export function buildSalesReviewRiskSegmentedOptions(t: TFunction) {
+  return [
+    { label: t('app.kuaizhizao.salesReview.risk.low'), value: 'low' },
+    { label: t('app.kuaizhizao.salesReview.risk.medium'), value: 'medium' },
+    { label: t('app.kuaizhizao.salesReview.risk.high'), value: 'high' },
+  ];
+}
+
+/** 历史 urgent 在表单中归入「高」档展示与编辑 */
+export function coerceSalesReviewUrgencyForForm(
+  value?: string | null,
+): 'low' | 'normal' | 'high' {
+  const v = String(value || 'normal').toLowerCase();
+  if (v === 'low') return 'low';
+  if (v === 'high' || v === 'urgent') return 'high';
+  return 'normal';
+}
 
 /** 紧急度：低灰 → 正常蓝 → 高橙 → 加急红（非流程状态，仍用 MarkerTag） */
 export function salesReviewUrgencyMarkerColor(value?: string | null): string {
@@ -87,6 +115,24 @@ export function renderSalesReviewRiskMarkerTag(
       {translateSalesReviewRisk(t, value)}
     </MarkerTag>
   );
+}
+
+/** 评审单头 settlement_method 存客商结算方式码，与销售订单 settlement_terms_code 一致 */
+export function formatSalesReviewSettlementDisplay(t: TFunction, code?: string | null): string {
+  return partnerSettlementTermsLabel(t, code);
+}
+
+/** 评审单头 payment_cycle：新数据为天数字符串；历史可能为 PAYMENT_TERMS 字典值 */
+export function formatSalesReviewPaymentCycleDisplay(
+  t: TFunction,
+  raw?: string | null,
+): string {
+  const text = String(raw ?? '').trim();
+  if (!text) return '—';
+  if (/^\d+$/.test(text)) {
+    return t('app.kuaizhizao.salesOrder.paymentCycleDaysValue', { days: Number(text) });
+  }
+  return text;
 }
 
 export function renderSalesReviewDeptOpinionResultTag(

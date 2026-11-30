@@ -265,14 +265,90 @@ function invokeRowActionClick(
   } as React.MouseEvent)
 }
 
+function getComponentDisplayName(node: React.ReactElement): string {
+  const t = node.type
+  if (typeof t === 'function') {
+    return (t as { displayName?: string; name?: string }).displayName || (t as { name?: string }).name || ''
+  }
+  return typeof t === 'string' ? t : ''
+}
+
+function readReactNodeLabel(value: React.ReactNode): string {
+  return normalizeActionLabelText(readNodeText(value))
+}
+
+/** 工具栏复合按钮未挂载子树时，从 props 读取溢出菜单文案 */
+function readToolbarComponentLabel(node: React.ReactElement): string {
+  const props = node.props as Record<string, unknown>
+  const buttonText = props.buttonText
+  if (typeof buttonText === 'string' && buttonText.trim()) {
+    return normalizeActionLabelText(buttonText)
+  }
+  const labelProp = props.label
+  const fromLabel = readReactNodeLabel(labelProp)
+  if (fromLabel) return fromLabel
+  const labels = props.labels as { single?: React.ReactNode; batch?: React.ReactNode } | undefined
+  if (labels) {
+    for (const key of ['single', 'batch'] as const) {
+      const text = readReactNodeLabel(labels[key])
+      if (text) return text
+    }
+  }
+  const aria = props['aria-label']
+  if (typeof aria === 'string' && aria.trim()) {
+    return normalizeActionLabelText(aria)
+  }
+  const name = getComponentDisplayName(node)
+  if (name === 'UniPushToolbarButton') {
+    return normalizeActionLabelText(i18next.t('components.uniPush.push', { defaultValue: '下推' }))
+  }
+  if (name === 'WarehouseShowAmountSwitch') {
+    return normalizeActionLabelText(
+      i18next.t('app.kuaizhizao.warehouseCommon.showAmount', { defaultValue: '显示金额' }),
+    )
+  }
+  if (name === 'UniTableToolbarSwitch') {
+    return readReactNodeLabel(props.label as React.ReactNode)
+  }
+  return ''
+}
+
+function readAccessibleActionLabel(node: React.ReactNode): string {
+  if (!React.isValidElement(node)) return ''
+  const props = node.props as {
+    'aria-label'?: string
+    title?: React.ReactNode
+    children?: React.ReactNode
+  }
+  const aria = props['aria-label']
+  if (typeof aria === 'string' && aria.trim()) {
+    return normalizeActionLabelText(aria)
+  }
+  if (node.type === Tooltip && typeof props.title === 'string' && props.title.trim()) {
+    return normalizeActionLabelText(props.title)
+  }
+  const children = props.children
+  if (children != null) {
+    for (const child of React.Children.toArray(children)) {
+      const nested = readAccessibleActionLabel(child)
+      if (nested) return nested
+    }
+  }
+  return ''
+}
+
 function resolveOverflowMenuLabel(node: React.ReactNode, interactive: React.ReactElement | null): string {
+  if (React.isValidElement(node)) {
+    const fromToolbar = readToolbarComponentLabel(node)
+    if (fromToolbar) return fromToolbar
+  }
+  const fromAccessible = readAccessibleActionLabel(node) || readAccessibleActionLabel(interactive)
+  if (fromAccessible) return fromAccessible
   const fromText = normalizeActionLabelText(readNodeText(node))
   if (fromText) return fromText
-  const kind =
-    readExplicitActionKind(node) ??
-    (interactive ? readExplicitActionKind(interactive) : null) ??
-    resolveActionKind(interactive ?? node)
-  if (kind) return rowActionLabel(kind as RowActionPermissionKind)
+  const explicit =
+    readExplicitActionKind(node) ?? (interactive ? readExplicitActionKind(interactive) : null)
+  if (explicit) return rowActionLabel(explicit)
   return i18next.t('common.action', { defaultValue: '操作' })
 }
 
@@ -549,4 +625,13 @@ export function renderRowActionsOverflow(
       </Dropdown>
     </Space>
   )
+}
+
+/** 列表工具栏溢出菜单与行操作复用同一套 label / onClick / Popconfirm 转 Menu 逻辑 */
+export {
+  toMenuItem,
+  isSelfManagedMenuDropdown,
+  mergeOverflowIntoSelfManagedDropdown,
+  findInteractiveElement,
+  getMoreButtonLabel,
 }

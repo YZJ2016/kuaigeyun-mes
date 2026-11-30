@@ -123,8 +123,11 @@ import { getBusinessConfig } from '../../../../../services/businessConfig';
 import {
   applySupplierLedgerRecognition,
   resolveOrgPayableDefaultFromBusinessConfig,
+  mapSupplierPaymentToReceiptForm,
   resolveSupplierFormFieldValues,
 } from '../../purchase-management/shared/applySupplierFormFields';
+import { LineUnitPriceWithTrendTrigger } from '../../../components/partner-material-price-trend';
+import { markDocumentLineUnitPriceLocked } from '../../../utils/documentLinePriceLock';
 import {
   partnerPaymentMethodSelectOptions,
 } from '../../../../master-data/utils/partner-static-labels';
@@ -1540,14 +1543,42 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
         width: DOCUMENT_DETAIL_COL_WIDTH.unitPrice + 28,
         ...DOCUMENT_DETAIL_NUM_COL,
         render: (_: unknown, __: unknown, index: number) => (
-          <AntForm.Item name={[index, 'unit_price']} noStyle>
-            <InputNumber
-              size={DOCUMENT_DETAIL_CONTROL_SIZE}
-              style={{ width: '100%' }}
-              min={0}
-              precision={priceDecimals}
-              prefix="¥"
-            />
+          <AntForm.Item
+            noStyle
+            shouldUpdate={(prev, curr) =>
+              prev?.supplier_id !== curr?.supplier_id ||
+              prev?.items?.[index]?.material_id !== curr?.items?.[index]?.material_id
+            }
+          >
+            {({ getFieldValue }) => {
+              const row = getFieldValue(['items', index]) ?? {};
+              return (
+                <AntForm.Item name={[index, 'unit_price']} noStyle>
+                  <LineUnitPriceWithTrendTrigger
+                    side="purchase"
+                    materialId={row.material_id}
+                    partnerId={getFieldValue('supplier_id')}
+                    size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                    style={{ width: '100%' }}
+                    min={0}
+                    precision={priceDecimals}
+                    prefix="¥"
+                    onChange={(val) => {
+                      const items = normalizeFormListItems<Record<string, unknown>>(
+                        formRef.current?.getFieldValue('items'),
+                      );
+                      const cur = items[index] ?? row;
+                      const next = [...items];
+                      next[index] = markDocumentLineUnitPriceLocked({
+                        ...cur,
+                        unit_price: val ?? 0,
+                      });
+                      formRef.current?.setFieldsValue({ items: next });
+                    }}
+                  />
+                </AntForm.Item>
+              );
+            }}
           </AntForm.Item>
         ),
       },
@@ -2125,6 +2156,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
       }
     >
       <Spin spinning={formLoading}>
+        <div className="form-modal-content-inner">
         <ProForm
           key={
             isCreatePage
@@ -2199,6 +2231,8 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
                     supplier_id: undefined,
                     supplier_name: '',
                     pay_mode: undefined,
+                    payment_wire_percent: undefined,
+                    payment_acceptance_percent: undefined,
                   });
                   applySupplierLedgerRecognition(formRef, null, orgPayableDefault);
                   setIncludeLegacyCreditOption(false);
@@ -2225,12 +2259,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
                 formRef.current?.setFieldsValue({
                   supplier_id: supplier.id,
                   supplier_name: supplier.name ?? '',
-                  ...(inheritPayFromPo
-                    ? {}
-                    : {
-                        pay_mode: resolved.payment_method_code,
-                        ...(resolved.currency != null ? { currency: resolved.currency } : {}),
-                      }),
+                  ...(inheritPayFromPo ? {} : mapSupplierPaymentToReceiptForm(resolved)),
                 });
                 const sid = Number(supplier.id);
                 const lineItems = normalizeFormListItems<Record<string, unknown>>(
@@ -2240,6 +2269,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
                   void repriceUnlockedPurchaseDocumentLineIfNeeded(formRef.current, idx, {
                     asOfField: 'receipt_time',
                     supplierId: Number.isFinite(sid) && sid > 0 ? sid : undefined,
+                    trigger: 'partner',
                   });
                 });
               }}
@@ -2443,6 +2473,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
         />
       </DetailDrawerSection>
         </ProForm>
+        </div>
       </Spin>
     </DocumentFormPageLayout>
     {purchaseReceiptInitiatorModal}

@@ -72,6 +72,10 @@ export type OtherInboundEditModalProps = {
   record: { id?: number; receipt_type?: string } | null;
   onClose: () => void;
   onSuccess?: () => void;
+  /** UniTab 编辑页：只渲染表单体，保存由页头触发 */
+  embedded?: boolean;
+  onSubmittingChange?: (loading: boolean) => void;
+  bindPrimarySubmit?: (fn: (() => void) | null) => void;
 };
 
 export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
@@ -79,6 +83,9 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
   record,
   onClose,
   onSuccess,
+  embedded = false,
+  onSubmittingChange,
+  bindPrimarySubmit,
 }) => {
   const { t } = useTranslation();
   const quantityDecimals = useNumericPrecisionPlaces('quantity');
@@ -106,8 +113,11 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  const modalActive = embedded ? Boolean(record?.id) : open;
   const loadKey =
-    open && record?.id && record.receipt_type === 'other_inbound' ? String(record.id) : null;
+    modalActive && record?.id && record.receipt_type === 'other_inbound'
+      ? String(record.id)
+      : null;
 
   const resetState = useCallback(() => {
     setDetail(null);
@@ -123,11 +133,11 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
   }, [resetSelectedWarehouseId]);
 
   useEffect(() => {
-    if (!open) {
+    if (!embedded && !open) {
       resetState();
       setLoading(false);
     }
-  }, [open, resetState]);
+  }, [embedded, open, resetState]);
 
   useEffect(() => {
     if (!loadKey) return;
@@ -297,6 +307,19 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
       setSaving(false);
     }
   };
+
+  const handleSubmitRef = useRef(handleSubmit);
+  handleSubmitRef.current = handleSubmit;
+
+  useEffect(() => {
+    onSubmittingChange?.(saving);
+  }, [onSubmittingChange, saving]);
+
+  useEffect(() => {
+    if (!embedded || !bindPrimarySubmit) return;
+    bindPrimarySubmit(() => void handleSubmitRef.current());
+    return () => bindPrimarySubmit(null);
+  }, [bindPrimarySubmit, embedded]);
 
   const modalTitle = useMemo(() => {
     const code = String(detail?.inbound_code ?? detail?.receipt_code ?? '').trim();
@@ -503,17 +526,8 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
     ],
   );
 
-  return (
-    <FormModalTemplate
-      title={modalTitle}
-      open={open}
-      onClose={handleClose}
-      onFinish={handleSubmit}
-      isEdit
-      loading={saving}
-      width={MODAL_CONFIG.LARGE_WIDTH}
-      grid={false}
-    >
+  const formBody = (
+    <>
       <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
         {t('app.kuaizhizao.warehouseOtherInbound.col.reasonType')}：{detail?.reason_type ?? '-'}
         {' '}
@@ -558,6 +572,26 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
           style={{ width: '100%', margin: 0 }}
         />
       </div>
+    </>
+  );
+
+  if (embedded) {
+    if (!modalActive) return null;
+    return formBody;
+  }
+
+  return (
+    <FormModalTemplate
+      title={modalTitle}
+      open={open}
+      onClose={handleClose}
+      onFinish={handleSubmit}
+      isEdit
+      loading={saving}
+      width={MODAL_CONFIG.LARGE_WIDTH}
+      grid={false}
+    >
+      {formBody}
     </FormModalTemplate>
   );
 };

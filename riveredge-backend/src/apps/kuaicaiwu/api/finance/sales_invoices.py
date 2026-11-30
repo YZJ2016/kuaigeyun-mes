@@ -32,6 +32,7 @@ from apps.kuaicaiwu.services.invoice_service import InvoiceService
 from apps.kuaicaiwu.services.invoice_concurrent_settlement import (
     create_concurrent_receipt_for_receivable,
 )
+from apps.kuaizhizao.api.pull_query_params import PullQueryDateFrom, PullQueryDateTo
 from apps.kuaicaiwu.services.sales_invoice_service import SalesInvoiceService
 from infra.exceptions.exceptions import BusinessLogicError
 from core.api.deps.access import AuthContext, ensure_permission_codes, require_permission_codes
@@ -347,9 +348,26 @@ async def create_sales_invoice(
         async with in_transaction():
             invoice = await Invoice.create(**create_payload)
             if settlement_mode == SETTLEMENT_MODE_DETAIL:
-                for row in detail_items:
-                    await InvoiceItem.create(tenant_id=tenant_id, invoice_id=invoice.id, **row.model_dump())
-            if pull_preview and data.source_type and data.source_id:
+                from apps.kuaicaiwu.services.partner_statement_line_invoice_map import (
+                    attach_partner_statement_line_ids_to_detail_lines,
+                )
+
+                item_payloads = [row.model_dump() for row in detail_items]
+                stmt_ids = getattr(data, "partner_statement_ids", None) or []
+                if stmt_ids:
+                    await attach_partner_statement_line_ids_to_detail_lines(
+                        tenant_id, stmt_ids, item_payloads
+                    )
+                for item_payload in item_payloads:
+                    await InvoiceItem.create(
+                        tenant_id=tenant_id, invoice_id=invoice.id, **item_payload
+                    )
+            if (
+                settlement_mode != SETTLEMENT_MODE_DETAIL
+                and pull_preview
+                and data.source_type
+                and data.source_id
+            ):
                 await sales_invoice_service.create_pull_relation(
                     tenant_id=tenant_id,
                     source_type=str(data.source_type).strip(),
@@ -543,6 +561,29 @@ async def list_sales_invoice_sales_delivery_pull_candidates(
         skip=skip,
         limit=limit,
         keyword=keyword,
+    )
+
+
+@router.get(
+    "/pull-candidates/sales-delivery-lines",
+    summary="List sales delivery detail lines for detail sales invoice pull",
+)
+async def list_sales_invoice_sales_delivery_detail_pull_lines(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    keyword: Optional[str] = Query(None),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
+    _auth: object = Depends(require_permission_codes("kuaicaiwu:sales-invoice:read")),
+    tenant_id: int = Depends(get_current_tenant),
+) -> Dict[str, Any]:
+    return await sales_invoice_service.list_sales_delivery_detail_invoice_pull_lines(
+        tenant_id=tenant_id,
+        skip=skip,
+        limit=limit,
+        keyword=keyword,
+        date_from=date_from,
+        date_to=date_to,
     )
 
 

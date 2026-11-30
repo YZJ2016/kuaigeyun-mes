@@ -11,23 +11,34 @@ import { CopyOutlined, PrinterOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { NavigateFunction } from 'react-router-dom';
-import { calcDocumentLineAmounts, resolveSalesOrderDisplayTotalAmount } from '../../../../utils/documentLineAmounts';
-import { convertUnitPriceByPriceType } from '../../../../../master-data/utils/resolve-partner-material-price';
-import { normalizeSalesPriceType } from '../../shared/salesPriceType';
+import { resolveSalesOrderDisplayTotalAmount } from '../../../../utils/documentLineAmounts';
 import {
   documentCurrencyTitleVars,
   resolveDocumentCurrencyInputPrefix,
 } from '../../../../utils/documentCurrencyDisplay';
+import { revenueLedgerRecognitionLabel } from '../../../../../../utils/documentLedgerRecognition';
 import { AmountDisplay } from '../../../../../../components/permission';
 import { KUAIZHIZAO_SALES_ORDER_FIELD_RESOURCE as SO } from '../../../../constants/fieldPermissionResources';
-import { MaterialUnitLabel } from '../../../../../../components/material-unit-label';
 import { MaterialBomIndicator } from '../../../../components/MaterialBomIndicator';
 import { MaterialInventoryIndicator } from '../../../../components/MaterialInventoryIndicator';
+import {
+  buildDocumentLineAuxQuantityDetailColumn,
+  QuantityWithUnitDisplay,
+} from '../../../../../../components/quantity-with-unit';
+import { DOCUMENT_DETAIL_COL_WIDTH } from '../../../../components/document-detail-table/documentDetailTable';
+import { calcDocumentLineAmounts } from '../../../../utils/documentLineAmounts';
+import { convertUnitPriceByPriceType } from '../../../../../master-data/utils/resolve-partner-material-price';
+import { normalizeSalesPriceType } from '../../shared/salesPriceType';
 import { LifecycleStageBadge, UniLifecycleStepper } from '../../../../../../components/uni-lifecycle';
 import { DetailAuditPhaseTitleExtra } from '../../../../../../components/uni-audit/DetailAuditPhaseRow';
 import type { LifecycleResult } from '../../../../../../components/uni-lifecycle/types';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../../components/document-tracking-panel';
-import { DetailDrawerSection, useDetailDrawerDescriptionItems, type TraceBriefDocument } from '../../../../../../components/layout-templates';
+import {
+  DetailDrawerLinesScroll,
+  DetailDrawerSection,
+  useDetailDrawerDescriptionItems,
+  type TraceBriefDocument,
+} from '../../../../../../components/layout-templates';
 import { MarkerTag } from '../../../../../../constants/statusBadges';
 import {
   buildDocumentLineAttachmentsDrawerColumn,
@@ -39,6 +50,10 @@ import {
   buildPartnerMaterialLineColumns,
 } from '../../shared/materialLineColumns';
 import { alignDescriptionColumns } from '../../shared/documentFieldAlignment';
+import {
+  partnerDefaultPaymentMethodLabel,
+  partnerSettlementTermsLabel,
+} from '../../../../../master-data/utils/partner-static-labels';
 import { OrderPaymentMilestonesReadOnly } from '../../shared/orderPaymentMilestonesFields';
 import { useResourcePermissions } from '../../../../../../hooks/useResourcePermissions';
 import {
@@ -61,7 +76,6 @@ export interface SalesOrderDetailBodyProps {
   order: SalesOrder;
   trackingRefreshKey?: number;
   shippingMethodOptions?: Array<{ label: string; value: string }>;
-  paymentTermsOptions?: Array<{ label: string; value: string }>;
   feeTypeOptions?: any[];
   customFields?: CustomField[];
   customFieldValues?: Record<string, any>;
@@ -73,7 +87,6 @@ interface SalesOrderDetailContextValue {
   tracking: ReturnType<typeof useDocumentTracking>;
   feeTypeOptions: any[];
   shippingMethodOptions: Array<{ label: string; value: string }>;
-  paymentTermsOptions: Array<{ label: string; value: string }>;
   handlePrintSalesOrder: () => Promise<void>;
   customFields: CustomField[];
   customFieldValues: Record<string, any>;
@@ -94,7 +107,6 @@ export const SalesOrderDetailProvider: React.FC<
   auditRequired,
   trackingRefreshKey = 0,
   shippingMethodOptions: shippingProp,
-  paymentTermsOptions: paymentProp,
   feeTypeOptions: feeProp,
   customFields: customFieldsProp = [],
   customFieldValues: customFieldValuesProp = {},
@@ -106,12 +118,10 @@ export const SalesOrderDetailProvider: React.FC<
 
   const [internalFee, setInternalFee] = useState<any[]>([]);
   const [internalShipping, setInternalShipping] = useState<Array<{ label: string; value: string }>>([]);
-  const [internalPayment, setInternalPayment] = useState<Array<{ label: string; value: string }>>([]);
   const tracking = useDocumentTracking(order?.id ? 'sales_order' : undefined, order?.id, trackingRefreshKey);
 
   const feeTypeOptions = feeProp ?? internalFee;
   const shippingMethodOptions = shippingProp ?? internalShipping;
-  const paymentTermsOptions = paymentProp ?? internalPayment;
 
   useEffect(() => {
     let cancelled = false;
@@ -146,30 +156,13 @@ export const SalesOrderDetailProvider: React.FC<
           })(),
         );
       }
-      if (paymentProp === undefined) {
-        tasks.push(
-          (async () => {
-            try {
-              const dict = await getDataDictionaryByCode('PAYMENT_TERMS');
-              const items = await getDictionaryItemList(dict.uuid, true);
-              if (!cancelled) {
-                setInternalPayment(
-                  items.sort((a, b) => a.sort_order - b.sort_order).map((it) => ({ label: it.label, value: it.value })),
-                );
-              }
-            } catch {
-              if (!cancelled) setInternalPayment([]);
-            }
-          })(),
-        );
-      }
       await Promise.all(tasks);
     };
     load();
     return () => {
       cancelled = true;
     };
-  }, [feeProp, shippingProp, paymentProp]);
+  }, [feeProp, shippingProp]);
 
   const handlePrintSalesOrder = useCallback(() => {
     if (order.id == null) return;
@@ -188,7 +181,6 @@ export const SalesOrderDetailProvider: React.FC<
       tracking,
       feeTypeOptions,
       shippingMethodOptions,
-      paymentTermsOptions,
       handlePrintSalesOrder,
       customFields: customFieldsProp,
       customFieldValues: customFieldValuesProp,
@@ -199,7 +191,6 @@ export const SalesOrderDetailProvider: React.FC<
       tracking,
       feeTypeOptions,
       shippingMethodOptions,
-      paymentTermsOptions,
       handlePrintSalesOrder,
       customFieldsProp,
       customFieldValuesProp,
@@ -283,7 +274,6 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
   const {
     order,
     shippingMethodOptions,
-    paymentTermsOptions,
     handlePrintSalesOrder,
     customFields,
     customFieldValues,
@@ -350,12 +340,44 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
             '-',
         },
         {
-          title: t('app.kuaizhizao.salesOrder.paymentTerms'),
-          dataIndex: 'payment_terms',
+          title: t('app.kuaizhizao.salesOrder.paymentMethod'),
+          dataIndex: 'payment_method_code',
           render: (_, record) =>
-            paymentTermsOptions.find((o) => o.value === record.payment_terms)?.label ??
-            record.payment_terms ??
-            '-',
+            partnerDefaultPaymentMethodLabel(
+              t,
+              (record as { payment_method_code?: string }).payment_method_code,
+            ),
+        },
+        {
+          title: t('app.kuaizhizao.salesOrder.settlementTerms'),
+          dataIndex: 'settlement_terms_code',
+          render: (_, record) =>
+            partnerSettlementTermsLabel(
+              t,
+              (record as { settlement_terms_code?: string }).settlement_terms_code,
+            ),
+        },
+        {
+          title: t('app.kuaizhizao.salesOrder.paymentCycle'),
+          dataIndex: 'payment_terms_days',
+          render: (_, record) => {
+            const days = (record as { payment_terms_days?: number | null }).payment_terms_days;
+            if (days != null && Number.isFinite(Number(days))) {
+              return t('app.kuaizhizao.salesOrder.paymentCycleDaysValue', { days: Number(days) });
+            }
+            return record.payment_terms ?? '-';
+          },
+        },
+        {
+          title: t('field.document.ledgerRecognition'),
+          dataIndex: 'revenue_recognition',
+          key: 'revenue_recognition',
+          render: (_, record) =>
+            revenueLedgerRecognitionLabel(
+              t,
+              (record as { revenue_recognition?: string; revenueRecognition?: string }).revenue_recognition ??
+                (record as { revenueRecognition?: string }).revenueRecognition,
+            ),
         },
         {
           title: t('app.kuaizhizao.quotation.form.currency'),
@@ -420,7 +442,7 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
           ),
         },
       ] as ProDescriptionsItemProps<SalesOrder>[]),
-    [t, shippingMethodOptions, paymentTermsOptions, handlePrintSalesOrder, messageApi, orderMoneyPrefix],
+    [t, shippingMethodOptions, handlePrintSalesOrder, messageApi, orderMoneyPrefix],
   );
 
   const noteColumns = useMemo(
@@ -589,28 +611,6 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
   const { t } = useTranslation();
   const { order, feeTypeOptions } = useSalesOrderDetailContext();
   const orderMoneyPrefix = resolveDocumentCurrencyInputPrefix(order.currency_code);
-  const pt = normalizeSalesPriceType(order.price_type);
-  const currencyVars = documentCurrencyTitleVars(order.currency_code, t);
-  const lineAmounts = (it: SalesOrderItem) =>
-    calcDocumentLineAmounts(it.required_quantity, it.unit_price, it.tax_rate, pt);
-  const lineUnitPrices = (it: SalesOrderItem) => {
-    const stored = it.unit_price;
-    if (pt === 'tax_inclusive') {
-      return {
-        incl: stored,
-        excl: convertUnitPriceByPriceType(stored, it.tax_rate, 'tax_inclusive', 'tax_exclusive'),
-      };
-    }
-    return {
-      excl: stored,
-      incl: convertUnitPriceByPriceType(stored, it.tax_rate, 'tax_exclusive', 'tax_inclusive'),
-    };
-  };
-  const provisionalTag = (record: SalesOrderItem) =>
-    (record as SalesOrderItem & { price_settlement_status?: string }).price_settlement_status ===
-    'PROVISIONAL' ? (
-      <MarkerTag color="warning">{t('app.kuaizhizao.salesOrder.priceProvisional')}</MarkerTag>
-    ) : null;
 
   return (
     <>
@@ -659,9 +659,37 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
           <Table<SalesOrderItem>
             size="small"
             tableLayout="fixed"
-            style={{ minWidth: 1808 }}
-            columns={[
-              {
+            style={{ minWidth: 1968 }}
+            columns={(() => {
+              const pt = normalizeSalesPriceType(order.price_type);
+              const currencyVars = documentCurrencyTitleVars(order.currency_code, t);
+              type LineIt = SalesOrderItem;
+              const lineAmounts = (it: LineIt) =>
+                calcDocumentLineAmounts(
+                  it.required_quantity,
+                  it.unit_price,
+                  it.tax_rate,
+                  pt,
+                );
+              const lineUnitPrices = (it: LineIt) => {
+                const stored = it.unit_price;
+                if (pt === 'tax_inclusive') {
+                  return {
+                    incl: stored,
+                    excl: convertUnitPriceByPriceType(stored, it.tax_rate, 'tax_inclusive', 'tax_exclusive'),
+                  };
+                }
+                return {
+                  excl: stored,
+                  incl: convertUnitPriceByPriceType(stored, it.tax_rate, 'tax_exclusive', 'tax_inclusive'),
+                };
+              };
+              const provisionalTag = (record: SalesOrderItem) =>
+                (record as SalesOrderItem & { price_settlement_status?: string }).price_settlement_status ===
+                'PROVISIONAL' ? (
+                  <MarkerTag color="warning">{t('app.kuaizhizao.salesOrder.priceProvisional')}</MarkerTag>
+                ) : null;
+              const salesOrderItemCustomerOrderNoColumn = {
                 title: t('app.kuaizhizao.salesOrder.customerOrderNo'),
                 dataIndex: 'customer_order_no',
                 width: 128,
@@ -672,160 +700,166 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
                   const text = lineNo || headerNo;
                   return text || '—';
                 },
-              },
-              { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120 },
-              { title: t('app.kuaizhizao.salesOrder.materialName'), dataIndex: 'material_name', width: 200,
-                render: (val: string, record: SalesOrderItem) => (
-                  <span>
-                    {val}
-                    {(record as any).is_gift ? (
-                      <Tag color="orange" style={{ marginLeft: 8 }}>
-                        {t('app.kuaizhizao.sales.isGift')}
-                      </Tag>
-                    ) : null}
-                  </span>
-                ),
-              },
-              ...buildDocumentMaterialLineExtensionColumns(t, 'customer').map((col) => ({
-                title: col.title,
-                dataIndex: col.dataIndex as string,
-                width: col.width,
-                ellipsis: true,
-              })),
-              {
-                title: t('common.unit'),
-                dataIndex: 'material_unit',
-                width: 80,
-                render: (v: string) => <MaterialUnitLabel value={v} />,
-              },
-              {
-                title: t('app.kuaizhizao.salesOrder.bomCheck'),
-                key: 'bom_check',
-                width: 80,
-                render: (_: unknown, record: SalesOrderItem) => <MaterialBomIndicator materialId={record.material_id} />,
-              },
-              {
-                title: t('common.quantity'),
-                dataIndex: 'required_quantity',
-                width: 100,
-                align: 'right' as const,
-                render: (val: number, record: SalesOrderItem) => (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
-                    <MaterialInventoryIndicator materialId={record.material_id} requiredQuantity={record.required_quantity} />
-                    {formatQuantity(val)}
-                  </span>
-                ),
-              },
-              {
-                title: t('app.kuaizhizao.salesOrder.detailInclUnitPrice', currencyVars),
-                key: 'incl_unit_price',
-                width: 110,
-                align: 'right' as const,
-                render: (_: unknown, record: SalesOrderItem) => (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+              };
+              return [
+                { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120 },
+                {
+                  title: t('app.kuaizhizao.salesOrder.materialName'),
+                  dataIndex: 'material_name',
+                  width: 200,
+                  render: (val: string, record: SalesOrderItem) => (
+                    <span>
+                      {val}
+                      {(record as { is_gift?: boolean }).is_gift ? (
+                        <Tag color="orange" style={{ marginLeft: 8 }}>
+                          {t('app.kuaizhizao.sales.isGift')}
+                        </Tag>
+                      ) : null}
+                    </span>
+                  ),
+                },
+                ...buildDocumentMaterialLineExtensionColumns(t, 'customer').map((col) => ({
+                  title: col.title,
+                  dataIndex: col.dataIndex as string,
+                  width: col.width,
+                  ellipsis: true,
+                })),
+                {
+                  title: t('app.kuaizhizao.salesOrder.bomCheck'),
+                  key: 'bom_check',
+                  width: 80,
+                  render: (_: unknown, record: SalesOrderItem) => (
+                    <MaterialBomIndicator materialId={record.material_id} />
+                  ),
+                },
+                {
+                  title: t('common.quantity'),
+                  dataIndex: 'required_quantity',
+                  width: 120,
+                  align: 'right' as const,
+                  render: (val: number, record: SalesOrderItem) => (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+                      <MaterialInventoryIndicator
+                        materialId={record.material_id}
+                        requiredQuantity={record.required_quantity}
+                      />
+                      <QuantityWithUnitDisplay quantity={val} unit={record.material_unit} />
+                    </span>
+                  ),
+                },
+                buildDocumentLineAuxQuantityDetailColumn({ t, width: 120 }),
+                {
+                  title: t('app.kuaizhizao.salesOrder.detailInclUnitPrice', currencyVars),
+                  key: 'incl_unit_price',
+                  width: DOCUMENT_DETAIL_COL_WIDTH.unitPrice,
+                  align: 'right' as const,
+                  render: (_: unknown, record: SalesOrderItem) => (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+                      <AmountDisplay
+                        resource={SO}
+                        fieldName="unit_price"
+                        value={lineUnitPrices(record).incl}
+                        prefix={orderMoneyPrefix}
+                      />
+                      {pt === 'tax_inclusive' ? provisionalTag(record) : null}
+                    </span>
+                  ),
+                },
+                {
+                  title: t('app.kuaizhizao.salesOrder.detailExclUnitPrice', currencyVars),
+                  key: 'excl_unit_price',
+                  width: DOCUMENT_DETAIL_COL_WIDTH.unitPrice,
+                  align: 'right' as const,
+                  render: (_: unknown, record: SalesOrderItem) => (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+                      <AmountDisplay
+                        resource={SO}
+                        fieldName="unit_price"
+                        value={lineUnitPrices(record).excl}
+                        prefix={orderMoneyPrefix}
+                      />
+                      {pt === 'tax_exclusive' ? provisionalTag(record) : null}
+                    </span>
+                  ),
+                },
+                {
+                  title: t('app.kuaizhizao.salesOrder.taxRate'),
+                  dataIndex: 'tax_rate',
+                  width: DOCUMENT_DETAIL_COL_WIDTH.taxRate,
+                  align: 'right' as const,
+                  render: (val: number) => val ?? 0,
+                },
+                {
+                  title: t('app.kuaizhizao.salesOrder.detailExclAmount', currencyVars),
+                  key: 'line_excl',
+                  width: DOCUMENT_DETAIL_COL_WIDTH.exclAmount,
+                  align: 'right' as const,
+                  render: (_: unknown, it: LineIt) => (
                     <AmountDisplay
                       resource={SO}
-                      fieldName="unit_price"
-                      value={lineUnitPrices(record).incl}
+                      fieldName="amount_without_tax"
+                      value={lineAmounts(it).excl}
                       prefix={orderMoneyPrefix}
                     />
-                    {pt === 'tax_inclusive' ? provisionalTag(record) : null}
-                  </span>
-                ),
-              },
-              {
-                title: t('app.kuaizhizao.salesOrder.detailExclUnitPrice', currencyVars),
-                key: 'excl_unit_price',
-                width: 110,
-                align: 'right' as const,
-                render: (_: unknown, record: SalesOrderItem) => (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+                  ),
+                },
+                {
+                  title: t('app.kuaizhizao.salesOrder.taxAmount', currencyVars),
+                  key: 'line_tax',
+                  width: DOCUMENT_DETAIL_COL_WIDTH.taxAmount,
+                  align: 'right' as const,
+                  render: (_: unknown, it: LineIt) => (
                     <AmountDisplay
                       resource={SO}
-                      fieldName="unit_price"
-                      value={lineUnitPrices(record).excl}
+                      fieldName="tax_amount"
+                      value={lineAmounts(it).tax}
                       prefix={orderMoneyPrefix}
                     />
-                    {pt === 'tax_exclusive' ? provisionalTag(record) : null}
-                  </span>
+                  ),
+                },
+                {
+                  title: t('app.kuaizhizao.salesOrder.detailInclAmount', currencyVars),
+                  key: 'line_incl',
+                  width: DOCUMENT_DETAIL_COL_WIDTH.lineAmount,
+                  align: 'right' as const,
+                  render: (_: unknown, it: LineIt) => (
+                    <AmountDisplay
+                      resource={SO}
+                      fieldName="amount_with_tax"
+                      value={lineAmounts(it).incl}
+                      prefix={orderMoneyPrefix}
+                    />
+                  ),
+                },
+                { title: t('app.kuaizhizao.salesOrder.deliveryDate'), dataIndex: 'delivery_date', width: 120 },
+                {
+                  title: t('app.kuaizhizao.salesOrder.deliveredQty'),
+                  dataIndex: 'delivered_quantity',
+                  width: 100,
+                  align: 'right' as const,
+                  render: (text: number) => formatQuantity(text ?? 0),
+                },
+                {
+                  title: t('app.kuaizhizao.salesOrder.remainingQty'),
+                  dataIndex: 'remaining_quantity',
+                  width: 100,
+                  align: 'right' as const,
+                  render: (text: number) => formatQuantity(text ?? 0),
+                },
+                salesOrderItemCustomerOrderNoColumn,
+                ...buildPartnerMaterialLineColumns(t, 'customer').map((col) => ({
+                  title: col.title,
+                  dataIndex: col.dataIndex as string,
+                  width: col.width,
+                  ellipsis: true,
+                })),
+                { title: t('common.remark'), dataIndex: 'notes', width: 120, ellipsis: true },
+                buildDocumentLineAttachmentsDrawerColumn(
+                  t,
+                  DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.salesOrder,
                 ),
-              },
-              {
-                title: t('app.kuaizhizao.salesOrder.taxRate'),
-                dataIndex: 'tax_rate',
-                width: 80,
-                align: 'right' as const,
-                render: (val: number) => val ?? 0,
-              },
-              {
-                title: t('app.kuaizhizao.salesOrder.detailExclAmount', currencyVars),
-                key: 'line_excl',
-                width: 120,
-                align: 'right' as const,
-                render: (_: unknown, it: SalesOrderItem) => (
-                  <AmountDisplay
-                    resource={SO}
-                    fieldName="amount_without_tax"
-                    value={lineAmounts(it).excl}
-                    prefix={orderMoneyPrefix}
-                  />
-                ),
-              },
-              {
-                title: t('app.kuaizhizao.salesOrder.taxAmount', currencyVars),
-                key: 'line_tax',
-                width: 100,
-                align: 'right' as const,
-                render: (_: unknown, it: SalesOrderItem) => (
-                  <AmountDisplay
-                    resource={SO}
-                    fieldName="tax_amount"
-                    value={lineAmounts(it).tax}
-                    prefix={orderMoneyPrefix}
-                  />
-                ),
-              },
-              {
-                title: t('app.kuaizhizao.salesOrder.detailInclAmount', currencyVars),
-                key: 'line_incl',
-                width: 120,
-                align: 'right' as const,
-                render: (_: unknown, it: SalesOrderItem) => (
-                  <AmountDisplay
-                    resource={SO}
-                    fieldName="amount_with_tax"
-                    value={lineAmounts(it).incl}
-                    prefix={orderMoneyPrefix}
-                  />
-                ),
-              },
-              { title: t('app.kuaizhizao.salesOrder.deliveryDate'), dataIndex: 'delivery_date', width: 120 },
-              {
-                title: t('app.kuaizhizao.salesOrder.deliveredQty'),
-                dataIndex: 'delivered_quantity',
-                width: 100,
-                align: 'right' as const,
-                render: (text: number) => formatQuantity(text ?? 0),
-              },
-              {
-                title: t('app.kuaizhizao.salesOrder.remainingQty'),
-                dataIndex: 'remaining_quantity',
-                width: 100,
-                align: 'right' as const,
-                render: (text: number) => formatQuantity(text ?? 0),
-              },
-              ...buildPartnerMaterialLineColumns(t, 'customer').map((col) => ({
-                title: col.title,
-                dataIndex: col.dataIndex as string,
-                width: col.width,
-                ellipsis: true,
-              })),
-              { title: t('common.remark'), dataIndex: 'notes', width: 120, ellipsis: true },
-              buildDocumentLineAttachmentsDrawerColumn(
-                t,
-                DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.salesOrder,
-              ),
-            ]}
+              ];
+            })()}
             dataSource={order.items}
             rowKey="id"
             pagination={false}
@@ -895,14 +929,17 @@ export const SalesOrderDetailBody: React.FC<SalesOrderDetailBodyProps & { auditR
       <DetailDrawerSection title={t('app.uniDetail.sectionBasic')}>
         <SalesOrderDetailBasicPane />
       </DetailDrawerSection>
+      <DetailDrawerSection titleAccent embedTable title={t('app.uniDetail.sectionLines')}>
+        <DetailDrawerLinesScroll>
+          <SalesOrderDetailLinesPane />
+        </DetailDrawerLinesScroll>
+      </DetailDrawerSection>
       <DetailDrawerSection
+        titleAccent
         title={<SalesOrderDetailCollaborationDrawerTitle />}
         titleExtra={<SalesOrderDetailCollaborationTitleExtra />}
       >
         <SalesOrderDetailCollaborationPane />
-      </DetailDrawerSection>
-      <DetailDrawerSection title={t('app.uniDetail.sectionLines')}>
-        <SalesOrderDetailLinesPane />
       </DetailDrawerSection>
       <DetailDrawerSection title={t('app.uniDetail.sectionTimeline')}>
         <SalesOrderDetailTimelinePane />

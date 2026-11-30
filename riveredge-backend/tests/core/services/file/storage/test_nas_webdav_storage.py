@@ -5,9 +5,20 @@ import pytest
 from core.services.file.storage.nas_webdav_storage import (
     NasWebDavStorage,
     _NAS_WEBDAV_WRITE_PROBE_KEY,
+    _looks_like_non_file_bytes,
     _parse_content_range_total,
     _parse_dav_getcontentlength,
     build_nas_webdav_relative_key,
+    build_nas_webdav_auto_trial_payload,
+    build_nas_webdav_trial_upload_key,
+    build_storage_migrate_preflight_key,
+    _parse_propfind_collection_names,
+    _root_path_listed_at_webdav_root,
+    _suggest_root_path_case_fix,
+    nas_webdav_base_url_port_hint,
+    resolve_nas_webdav_base_url,
+    validate_nas_webdav_base_url_for_upload,
+    validate_nas_webdav_config_for_upload,
 )
 from infra.exceptions.exceptions import ValidationError
 
@@ -16,6 +27,51 @@ def test_nas_webdav_write_probe_matches_upload_depth():
     parts = _NAS_WEBDAV_WRITE_PROBE_KEY.split("/")
     assert len(parts) >= 4
     assert parts[0] == "_riveredge_probe"
+
+
+def test_nas_webdav_auto_trial_payload_non_empty():
+    name, body = build_nas_webdav_auto_trial_payload(2)
+    assert name.startswith("riveredge-auto-trial-")
+    assert name.endswith(".txt")
+    assert len(body) > 32
+    assert b"tenant_id=2" in body
+
+
+def test_nas_webdav_trial_upload_key_layout():
+    key = build_nas_webdav_trial_upload_key(2, "demo.txt")
+    assert key.startswith("_riveredge_trial/2/")
+    assert key.endswith("_demo.txt")
+    assert len(key.split("/")) >= 5
+
+
+def test_storage_migrate_preflight_probe_matches_upload_depth():
+    key = build_storage_migrate_preflight_key(2)
+    parts = key.split("/")
+    assert len(parts) >= 4
+    assert parts[0] == "_riveredge_migrate_probe"
+    assert parts[2] == "2026"
+    assert parts[3] == "11"
+
+
+def test_root_path_listed_at_webdav_root_matches_name():
+    names = ["OAfiles", "public", "oAmanager"]
+    assert _root_path_listed_at_webdav_root("/OAfiles", names) is True
+    assert _root_path_listed_at_webdav_root("/missing", names) is False
+
+
+def test_parse_propfind_collection_names_and_case_hint():
+    xml = (
+        '<?xml version="1.0"?>'
+        '<d:multistatus xmlns:d="DAV:">'
+        '<d:response>'
+        "<d:href>/OAFiles/</d:href>"
+        "<d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>"
+        "</d:response>"
+        "</d:multistatus>"
+    )
+    names = _parse_propfind_collection_names(xml)
+    assert names == ["OAFiles"]
+    assert _suggest_root_path_case_fix("/OAfiles", names) == "OAFiles"
 
 
 def test_build_nas_webdav_relative_key_root_and_key():
@@ -66,6 +122,34 @@ def test_nas_webdav_requires_credentials():
                 "root_path": "/",
             }
         )
+
+
+def test_resolve_nas_webdav_base_url_merges_port():
+    assert resolve_nas_webdav_base_url("http://192.168.1.3", 9653) == "http://192.168.1.3:9653"
+    assert (
+        resolve_nas_webdav_base_url("http://192.168.1.3:5005/", 9653) == "http://192.168.1.3:5005"
+    )
+
+
+def test_nas_webdav_config_validate_accepts_port_field():
+    validate_nas_webdav_config_for_upload(
+        {"base_url": "http://192.168.1.3", "webdav_port": 9653}
+    )
+
+
+def test_nas_webdav_private_http_without_port_hint():
+    hint = nas_webdav_base_url_port_hint("http://192.168.1.3")
+    assert hint is not None
+    assert "WebDAV 端口" in hint
+    assert nas_webdav_base_url_port_hint("http://192.168.1.3:5005/") is None
+    assert nas_webdav_base_url_port_hint("https://192.168.1.3:5006/") is None
+    with pytest.raises(ValidationError):
+        validate_nas_webdav_base_url_for_upload("http://192.168.1.3")
+
+
+def test_looks_like_non_file_bytes_html():
+    assert _looks_like_non_file_bytes(b"<!DOCTYPE html><html></html>")
+    assert not _looks_like_non_file_bytes(b"riveredge-nas-webdav-probe")
 
 
 def test_nas_webdav_defaults_verify_ssl_off():

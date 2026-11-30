@@ -32,7 +32,6 @@ import {
   App,
   Alert,
   Button,
-  Spin,
   Table,
   Typography,
   Descriptions,
@@ -46,6 +45,7 @@ import {
   Input,
   Select,
   List,
+  Spin,
   theme,
 } from 'antd';
 import { ArrowLeftOutlined, EyeOutlined, CheckCircleOutlined, EditOutlined, PlusOutlined, AppstoreAddOutlined, ImportOutlined } from '@ant-design/icons';
@@ -71,9 +71,10 @@ import {
   isPullOpenLineSelectable,
   isPullableScope,
   renderPullCapabilityTag,
-  renderPullQueryDocStatus,
   toUniPullQueryHttpParams,
   useUniPullQuery,
+  buildPullQueryMaterialIdentityColumn,
+  buildPullQueryPartnerDocumentColumn,
 } from '../../../../../components/uni-pull-query';
 import {
   UniTableStackedPrimaryCell,
@@ -84,6 +85,7 @@ import {
   DOCUMENT_LINE_MATERIALS_COLUMN_WIDTH_FLAGS,
   renderDocumentLineMaterialsPreview,
 } from '../../sales-management/shared/documentLineMaterialsPreview';
+import { SALES_FORM_ROW_GUTTER, salesFormEqualColSpans } from '../../sales-management/shared/salesFormLayout';
 import {
   ListPageTemplate,
   DetailDrawerTemplate,
@@ -99,11 +101,15 @@ import {
 } from '../../../../../components/layout-templates';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
 const LazyUniImport = lazy(() =>
   import('../../../../../components/uni-import').then((m) => ({ default: m.UniImport })),
 );
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
-import { buildDocumentLineDualQuantityFormColumns } from '../../../../../components/quantity-with-unit';
+import {
+  buildDocumentLineAuxQuantityDetailColumn,
+  buildDocumentLineDualQuantityPairColumns,
+} from '../../../../../components/quantity-with-unit';
 import {
   pickDocumentLineDualQuantityFields,
   resolveDocumentLineQuantityField,
@@ -145,7 +151,7 @@ import type { InventoryPickOption } from '../../warehouse-management/outbound/ou
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { buildKuaizhizaoPullCreateMenuItems, resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
-import { qualityApi, warehouseApi } from '../../../services/production';
+import { warehouseApi } from '../../../services/production';
 import { listPurchaseOrders } from '../../../services/purchase';
 import type {
   PurchaseReceiptReturnPullLine,
@@ -174,9 +180,16 @@ import { useWarehouseLocationOptions } from '../../../hooks/useWarehouseLocation
 import { lineLocationSelectionRequired } from '../../../../../components/uni-wh-dropdown';
 import {
   isMaterialBatchEntryEnabled,
+  isMaterialSerialEntryEnabled,
   useWarehouseTrackingFlags,
 } from '../../warehouse-management/shared/warehouseTrackingFlags';
-import { loadConfirmPreviewMaterialMeta } from '../../warehouse-management/inbound/inboundItemTracking';
+import {
+  applyMaterialTrackingToFormRow,
+  enrichInboundFormItemsTracking,
+  loadConfirmPreviewMaterialMeta,
+  readMaterialTrackingFromPicker,
+} from '../../warehouse-management/inbound/inboundItemTracking';
+import { buildDocumentDetailSerialNumberColumn } from '../../../components/documentDetailSerialNumberColumn';
 import {
   runOutboundHubConfirmFromRecord,
   formatOutboundConfirmError,
@@ -193,9 +206,14 @@ import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifec
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
 import {
   buildDocumentDetailPartnerMaterialFormColumns,
+  buildDocumentDetailLineNotesFormColumn,
   buildDocumentDetailSpecModelFormColumns,
   withMaterialLineFillMapping,
 } from '../../sales-management/shared/materialLineFormDetail';
+import {
+  buildMaterialModelSpecColumns,
+  buildPartnerMaterialLineColumns,
+} from '../../sales-management/shared/materialLineColumns';
 import { alignProColumns, alignDescriptionColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
 import { LinkedDocumentCode } from '../../../../../components/linked-document-code';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
@@ -239,6 +257,55 @@ const PURCHASE_RETURN_LIST_PERSISTENCE_ID =
   'apps.kuaizhizao.pages.purchase-management.purchase-returns-width-v2';
 const PURCHASE_RETURN_LIST_PATH = '/apps/kuaizhizao/purchase-management/purchase-returns';
 const purchaseReturnEditPath = (id: number) => `${PURCHASE_RETURN_LIST_PATH}/${id}/edit`;
+
+const PURCHASE_RETURN_FORM_FIFTH_SPANS = salesFormEqualColSpans(5);
+const purchaseReturnFifthCol = (slotIndex: number) => ({
+  span: PURCHASE_RETURN_FORM_FIFTH_SPANS[slotIndex],
+});
+
+const INITIAL_PURCHASE_RETURN_FORM_ITEM = {
+  return_quantity: 1,
+  unit_price: 0,
+} as const;
+
+function mapPurchaseReturnLineToFormValues(
+  it: PurchaseReturnItem | Record<string, unknown>,
+  materialUnitFallback: string,
+) {
+  return {
+    material_id: (it as { material_id?: number }).material_id,
+    material_code: (it as { material_code?: string }).material_code,
+    material_name: (it as { material_name?: string }).material_name,
+    return_quantity: (it as { return_quantity?: number }).return_quantity,
+    unit_price: (it as { unit_price?: number }).unit_price,
+    batch_number: (it as { batch_number?: string }).batch_number,
+    serial_numbers: Array.isArray((it as { serial_numbers?: unknown }).serial_numbers)
+      ? (it as { serial_numbers: unknown[] }).serial_numbers
+          .map((s) => String(s ?? '').trim())
+          .filter(Boolean)
+      : undefined,
+    location_code: (it as { location_code?: string }).location_code,
+    notes: (it as { notes?: string }).notes,
+    purchase_receipt_item_id: (it as { purchase_receipt_item_id?: number }).purchase_receipt_item_id,
+    material_spec: (it as { material_spec?: string }).material_spec,
+    material_model: (it as { material_model?: string }).material_model,
+    material_unit: (it as { material_unit?: string }).material_unit ?? materialUnitFallback,
+    aux_quantity: (it as { aux_quantity?: number }).aux_quantity,
+    aux_unit: (it as { aux_unit?: string }).aux_unit,
+    unit_conversion_rate: (it as { unit_conversion_rate?: number }).unit_conversion_rate,
+    partner_material_code: (it as { partner_material_code?: string }).partner_material_code,
+    partner_material_name: (it as { partner_material_name?: string }).partner_material_name,
+  };
+}
+
+function mapPurchaseReturnItemsForForm(
+  items: Array<PurchaseReturnItem | Record<string, unknown>> | undefined,
+  materialUnitFallback: string,
+) {
+  const rows = (items ?? []).map((it) => mapPurchaseReturnLineToFormValues(it, materialUnitFallback));
+  return rows.length > 0 ? rows : [{ ...INITIAL_PURCHASE_RETURN_FORM_ITEM }];
+}
+
 const PURCHASE_RETURN_REFUNDED_STATUSES = new Set(['已退货', 'completed', '已完成', 'RETURNED']);
 
 const isPurchaseReturnRefundEligible = (record: { status?: string; id?: number }) =>
@@ -283,7 +350,7 @@ type PurchaseReturnItemRow = PurchaseReturnItem & {
 
 const PURCHASE_RETURN_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_purchase_returns';
 
-const PR_DETAIL_ITEMS_MIN_WIDTH = 1000;
+const PR_DETAIL_ITEMS_MIN_WIDTH = 1120;
 
 const RETURN_REASON_VALUES = [
   'QUALITY_ISSUE',
@@ -370,21 +437,6 @@ function getImportRowValue(row: Record<string, unknown>, keys: string[]) {
   return undefined;
 }
 
-type PullIncomingInspectionCandidate = {
-  id: number;
-  inspection_code?: string;
-  purchase_receipt_code?: string;
-  supplier_name?: string;
-  material_name?: string;
-  status?: string;
-  quality_status?: string;
-  unqualified_quantity?: number;
-  updated_at?: string;
-  capabilities?: {
-    push_purchase_return?: { allowed?: boolean; reason?: string | null };
-  };
-};
-
 const PurchaseReturnsPage: React.FC = () => {
   const { t, i18n } = useTranslation();
   const {
@@ -397,10 +449,6 @@ const PurchaseReturnsPage: React.FC = () => {
     'purchase_return.pull_from_purchase_receipt',
   );
   const pullFromPurchaseOrderAction = resolveKuaizhizaoDocumentAction(t, 'purchase_return.pull_from_purchase_order');
-  const pullFromIncomingInspectionAction = resolveKuaizhizaoDocumentAction(
-    t,
-    'purchase_return.pull_from_incoming_inspection',
-  );
   const { message: messageApi, modal: modalApi } = App.useApp();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -411,6 +459,13 @@ const PurchaseReturnsPage: React.FC = () => {
   const isEditPage = editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
   const isFormPage = isCreatePage || isEditPage;
   const leavePurchaseReturnFormPage = useLeaveFormTab(PURCHASE_RETURN_LIST_PATH);
+
+  const { runAfterPersist: runPurchaseReturnSaveAndAudit, initiatorModal: purchaseReturnInitiatorModal } =
+    useDocumentFormCommitAndSubmitReview({
+      entityType: 'purchase_return',
+      entityLabel: t('app.kuaizhizao.purchaseReturn.entityName'),
+      commit: commitPurchaseReturn,
+    });
   const formPageInitKeyRef = useRef<string | null>(null);
   const [formPageLoading, setFormPageLoading] = useState(false);
   const pendingCreateFormValuesRef = useRef<Record<string, unknown> | null>(null);
@@ -536,7 +591,7 @@ const PurchaseReturnsPage: React.FC = () => {
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false);
   const formRef = useRef<ProFormInstance>(null);
   const commitAfterSaveRef = useRef(false);
-  const { quantity: quantityDecimals } = useNumericPrecision();
+  const { quantity: quantityDecimals, price: priceDecimals } = useNumericPrecision();
 
   const {
     customFields: purchaseReturnFormCustomFields,
@@ -562,6 +617,7 @@ const PurchaseReturnsPage: React.FC = () => {
     resetSelectedWarehouseId,
   } = useWarehouseLocationOptions();
   const trackingFlags = useWarehouseTrackingFlags();
+  const [generatingSerialIdx, setGeneratingSerialIdx] = useState<number | null>(null);
 
   const confirmPurchaseReturnWithValidation = useCallback(
     async (id: number): Promise<PurchaseReturnDetail> => {
@@ -753,6 +809,15 @@ const PurchaseReturnsPage: React.FC = () => {
     selectedReturnsForBatch,
     t,
   ]);
+
+  const purchaseReturnToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(() => {
+    if (viewTypeState === 'detailTable') return [];
+    return [
+      ...purchaseReturnToolbarAuditMenus.submitItems,
+      { key: 'purchase-return-batch-div', label: '—', disabled: true, onClick: () => {} },
+      ...purchaseReturnToolbarAuditMenus.auditItems,
+    ];
+  }, [purchaseReturnToolbarAuditMenus.auditItems, purchaseReturnToolbarAuditMenus.submitItems, viewTypeState]);
 
   const { data: prStats } = useQuery({
     queryKey: ['purchaseReturnStatistics'],
@@ -1301,77 +1366,6 @@ const PurchaseReturnsPage: React.FC = () => {
     },
   });
 
-  const isPullPurchaseReturnSourceSelectable = useCallback(
-    (record: { capabilities?: { push_purchase_return?: { allowed?: boolean } } }) =>
-      record.capabilities?.push_purchase_return?.allowed === true,
-    [],
-  );
-
-  const pullFromIncomingInspectionQuery = useUniPullQuery<PullIncomingInspectionCandidate>({
-    rowKey: 'id',
-    selectionType: 'checkbox',
-    scopeOptions: pullDocumentScopeOptions,
-    defaultScope: 'pullable',
-    loadData: async ({ keyword, page, pageSize, scope }) => {
-      try {
-        const response = await qualityApi.incomingInspection.list({
-          skip: (page - 1) * pageSize,
-          limit: pageSize,
-          keyword: keyword.trim() || undefined,
-        });
-        const list = Array.isArray(response)
-          ? response
-          : (response as { data?: unknown[]; items?: unknown[] })?.data
-            ?? (response as { items?: unknown[] })?.items
-            ?? [];
-        const rows = (Array.isArray(list) ? list : []) as PullIncomingInspectionCandidate[];
-        const filtered = isPullableScope(scope)
-          ? rows.filter((row) => isPullPurchaseReturnSourceSelectable(row))
-          : rows;
-        return { data: filtered, total: Number((response as { total?: number })?.total ?? filtered.length) };
-      } catch (e: any) {
-        messageApi.error(e?.message || t('app.kuaizhizao.quality.common.messages.loadListFailed'));
-        return { data: [], total: 0 };
-      }
-    },
-    isRowDisabled: (record) => !isPullPurchaseReturnSourceSelectable(record),
-    onConfirm: async (_keys, rows) => {
-      const selectedIds = rows
-        .filter((row) => isPullPurchaseReturnSourceSelectable(row))
-        .map((row) => Number(row.id))
-        .filter((id) => id > 0);
-      if (!selectedIds.length) {
-        messageApi.warning(t('app.kuaizhizao.purchaseReturn.pull.selectLinesFirst'));
-        return;
-      }
-      try {
-        for (const inspectionId of selectedIds) {
-          await qualityApi.incomingInspection.pushToPurchaseReturn(String(inspectionId));
-        }
-        messageApi.success(
-          t('app.kuaizhizao.shipmentNotice.createFromSourceSuccess', {
-            source: pullFromIncomingInspectionAction.sourceLabel,
-            target: pullFromIncomingInspectionAction.targetLabel,
-          }),
-        );
-        pullFromIncomingInspectionQuery.closeModal();
-        invalidatePurchaseReturnStatistics();
-        invalidateMenuBadgeCounts();
-        actionRef.current?.reload();
-      } catch (error: unknown) {
-        messageApi.error(
-          getApiErrorMessage(
-            error,
-            t('app.kuaizhizao.shipmentNotice.createFromSourceFailed', {
-              source: pullFromIncomingInspectionAction.sourceLabel,
-              target: pullFromIncomingInspectionAction.targetLabel,
-            }),
-          ),
-        );
-      }
-    },
-  });
-
   useEffect(() => {
     const raw = searchParams.get('pullPurchaseReceiptId');
     const id = raw ? Number(raw) : NaN;
@@ -1549,23 +1543,13 @@ const PurchaseReturnsPage: React.FC = () => {
           shipping_method: detail.shipping_method,
           notes: detail.notes,
           attachments: mapAttachmentsToUploadList(detail.attachments),
-          items: (detail.items || []).map((it) => ({
-            material_id: (it as { material_id?: number }).material_id,
-            material_code: it.material_code,
-            material_name: it.material_name,
-            return_quantity: it.return_quantity,
-            unit_price: it.unit_price,
-            batch_number: it.batch_number,
-            location_code: it.location_code,
-            notes: it.notes,
-            purchase_receipt_item_id: (it as { purchase_receipt_item_id?: number }).purchase_receipt_item_id,
-            material_spec: (it as { material_spec?: string }).material_spec,
-            material_unit: (it as { material_unit?: string }).material_unit ?? t('app.kuaizhizao.purchaseReturn.defaultUnit'),
-            aux_quantity: (it as { aux_quantity?: number }).aux_quantity,
-            aux_unit: (it as { aux_unit?: string }).aux_unit,
-            unit_conversion_rate: (it as { unit_conversion_rate?: number }).unit_conversion_rate,
-          })),
+          items: mapPurchaseReturnItemsForForm(detail.items, defaultUnit),
         });
+        const rawItems = formRef.current?.getFieldValue('items');
+        if (Array.isArray(rawItems) && rawItems.length) {
+          const enriched = await enrichInboundFormItemsTracking(rawItems as Record<string, unknown>[]);
+          formRef.current?.setFieldValue('items', enriched);
+        }
         const fieldFormValues = await loadPurchaseReturnFormFieldValues(id);
         formRef.current?.setFieldsValue(fieldFormValues);
       } catch {
@@ -1576,6 +1560,7 @@ const PurchaseReturnsPage: React.FC = () => {
       }
     },
     [
+      defaultUnit,
       leavePurchaseReturnFormPage,
       loadPurchaseReturnFormFieldValues,
       messageApi,
@@ -1593,7 +1578,13 @@ const PurchaseReturnsPage: React.FC = () => {
     const pending = pendingCreateFormValuesRef.current;
     if (pending) {
       pendingCreateFormValuesRef.current = null;
-      formRef.current?.setFieldsValue(pending);
+      formRef.current?.setFieldsValue({
+        ...pending,
+        items: mapPurchaseReturnItemsForForm(
+          pending.items as Array<PurchaseReturnItem | Record<string, unknown>> | undefined,
+          defaultUnit,
+        ),
+      });
       const warehouseId = pending.warehouse_id;
       if (warehouseId != null && warehouseId !== '') {
         updateSelectedWarehouseId(Number(warehouseId));
@@ -1602,9 +1593,10 @@ const PurchaseReturnsPage: React.FC = () => {
     }
     formRef.current?.setFieldsValue({
       return_time: dayjs(),
-      items: [],
+      items: mapPurchaseReturnItemsForForm([], defaultUnit),
     });
   }, [
+    defaultUnit,
     resetPurchaseReturnFormFieldValues,
     resetSelectedWarehouseId,
     updateSelectedWarehouseId,
@@ -1657,21 +1649,7 @@ const PurchaseReturnsPage: React.FC = () => {
         replenish: detail.replenish === true,
         shipping_method: detail.shipping_method,
         notes: detail.notes,
-        items: (detail.items || []).map((it) => ({
-          material_id: (it as { material_id?: number }).material_id,
-          material_code: it.material_code,
-          material_name: it.material_name,
-          return_quantity: it.return_quantity,
-          unit_price: it.unit_price,
-          batch_number: it.batch_number,
-          location_code: it.location_code,
-          notes: it.notes,
-          material_spec: (it as { material_spec?: string }).material_spec,
-          material_unit: (it as { material_unit?: string }).material_unit ?? defaultUnit,
-          aux_quantity: (it as { aux_quantity?: number }).aux_quantity,
-          aux_unit: (it as { aux_unit?: string }).aux_unit,
-          unit_conversion_rate: (it as { unit_conversion_rate?: number }).unit_conversion_rate,
-        })),
+        items: mapPurchaseReturnItemsForForm(detail.items, defaultUnit),
       };
       formPageInitKeyRef.current = null;
       navigate(`${PURCHASE_RETURN_LIST_PATH}/new`);
@@ -1710,13 +1688,19 @@ const PurchaseReturnsPage: React.FC = () => {
         material_code: it.material_code || '',
         material_name: it.material_name || '',
         material_spec: it.material_spec ?? undefined,
+        material_model: it.material_model ?? undefined,
         material_unit: it.material_unit || defaultUnit,
         ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
         return_quantity: qty,
         unit_price: price,
         total_amount: total,
         batch_number: it.batch_number ?? undefined,
+        serial_numbers: Array.isArray(it.serial_numbers)
+          ? it.serial_numbers.map((s: unknown) => String(s ?? '').trim()).filter(Boolean)
+          : undefined,
         location_code: it.location_code ?? undefined,
+        partner_material_code: it.partner_material_code ?? undefined,
+        partner_material_name: it.partner_material_name ?? undefined,
         notes: it.notes ?? undefined,
       };
     });
@@ -1729,7 +1713,11 @@ const PurchaseReturnsPage: React.FC = () => {
       const formItems = formRef.current?.getFieldValue('items');
       const itemsPayload = buildPurchaseReturnItemsPayload(
         Array.isArray(formItems) ? formItems : standardValues.items,
-      );
+      ).filter((line) => line.material_id != null && Number(line.material_id) > 0);
+      if (!itemsPayload.length) {
+        messageApi.warning(t('app.kuaizhizao.purchaseReturn.itemsRequired'));
+        return;
+      }
       if (itemsPayload.some((line) => !(line.return_quantity > 0))) {
         messageApi.warning(t('app.kuaizhizao.purchaseReturn.returnQuantityRequired'));
         return;
@@ -1765,6 +1753,22 @@ const PurchaseReturnsPage: React.FC = () => {
               t('app.kuaizhizao.warehouseOutbound.confirm.batchRequired', {
                 material,
                 batches: '—',
+              }),
+            );
+            return;
+          }
+        }
+        if (isMaterialSerialEntryEnabled(trackingFlags, meta?.serialManaged)) {
+          const serials = Array.isArray(line.serial_numbers)
+            ? line.serial_numbers.map((s: unknown) => String(s ?? '').trim()).filter(Boolean)
+            : [];
+          const expected = Math.floor(Number(line.return_quantity) || 0);
+          if (expected > 0 && serials.length !== expected) {
+            messageApi.error(
+              t('app.kuaizhizao.warehouseOutbound.entry.serialCountMismatch', {
+                material,
+                required: expected,
+                actual: serials.length,
               }),
             );
             return;
@@ -1840,7 +1844,13 @@ const PurchaseReturnsPage: React.FC = () => {
           return;
         }
         try {
-          await commitPurchaseReturn(recordId);
+          const { completed } = await runPurchaseReturnSaveAndAudit(recordId);
+          if (!completed) {
+            setEditingId(recordId);
+            formPageInitKeyRef.current = null;
+            navigate(purchaseReturnEditPath(recordId));
+            return;
+          }
         } catch (error: unknown) {
           setEditingId(recordId);
           formPageInitKeyRef.current = null;
@@ -1849,7 +1859,6 @@ const PurchaseReturnsPage: React.FC = () => {
           actionRef.current?.reload();
           return;
         }
-        messageApi.success(t('app.kuaizhizao.purchaseReturn.committed'));
       }
       resetPurchaseReturnFormFieldValues();
       setEditingId(null);
@@ -2496,43 +2505,60 @@ const PurchaseReturnsPage: React.FC = () => {
         width: DOCUMENT_DETAIL_COL_WIDTH.material,
         ...DOCUMENT_DETAIL_TEXT_COL,
         render: (_: unknown, __: unknown, index: number) => (
-          <UniMaterialSelect
-            name={[index, 'material_id']}
-            label=""
-            placeholder={t('common.selectMaterial')}
-            required
-            size={DOCUMENT_DETAIL_CONTROL_SIZE}
-            listFieldKey={index}
-            listFieldName="items"
-            fillMapping={withMaterialLineFillMapping({ material_unit: 'baseUnit' })}
-            showAdvancedSearch
-            skipFuzzyPinyinClientFilter
-            onChange={(_v, material) => {
-              if (!material || !formRef.current) return;
-              const supplierId = Number(formRef.current.getFieldValue('supplier_id'));
-              void applyPurchaseDocumentLineMaterialPricing(formRef.current, index, material, {
-                asOfField: 'return_time',
-                unitPriceField: 'unit_price',
-                supplierId: Number.isFinite(supplierId) && supplierId > 0 ? supplierId : undefined,
-              });
-            }}
-          />
+          <div
+            className="uni-detail-material-cell quotation-material-cell"
+            style={{ display: 'flex', alignItems: 'center', width: '100%', minWidth: 0 }}
+          >
+            <div style={{ flex: 1, minWidth: 0, width: '100%' }}>
+              <UniMaterialSelect
+                name={[index, 'material_id']}
+                label=""
+                placeholder={t('common.selectMaterial')}
+                required
+                size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                listFieldKey={index}
+                listFieldName="items"
+                fillMapping={withMaterialLineFillMapping({ material_unit: 'baseUnit' })}
+                formItemProps={{ style: { margin: 0 } }}
+                fieldProps={{ style: { width: '100%' } }}
+                showAdvancedSearch
+                skipFuzzyPinyinClientFilter
+                onChange={(_v, material) => {
+                  if (!material || !formRef.current) return;
+                  const supplierId = Number(formRef.current.getFieldValue('supplier_id'));
+                  void applyPurchaseDocumentLineMaterialPricing(formRef.current, index, material, {
+                    asOfField: 'return_time',
+                    unitPriceField: 'unit_price',
+                    supplierId: Number.isFinite(supplierId) && supplierId > 0 ? supplierId : undefined,
+                  });
+                  const meta = readMaterialTrackingFromPicker(material as unknown as Record<string, unknown>);
+                  if (meta) {
+                    applyMaterialTrackingToFormRow(
+                      (name, value) => formRef.current!.setFieldValue(name, value),
+                      'items',
+                      index,
+                      meta,
+                    );
+                    formRef.current.setFieldValue(
+                      ['items', index, 'serial_managed'],
+                      isMaterialSerialEntryEnabled(trackingFlags, meta.serialManaged),
+                    );
+                  }
+                }}
+              />
+            </div>
+          </div>
         ),
       },
       ...buildDocumentDetailSpecModelFormColumns(t),
-      ...buildDocumentDetailPartnerMaterialFormColumns(t, 'supplier'),
-      ...buildDocumentLineDualQuantityFormColumns({
+      ...buildDocumentLineDualQuantityPairColumns({
         t,
         getForm: () => formRef.current,
         quantityField: 'return_quantity',
         unitField: 'material_unit',
         scenario: 'purchase',
-        quantityDecimals,
-        unitWidth: DOCUMENT_DETAIL_COL_WIDTH.unit,
-        quantityWidth: DOCUMENT_DETAIL_COL_WIDTH.quantity + 80,
-        controlSize: DOCUMENT_DETAIL_CONTROL_SIZE,
-        unitColumnSpread: DOCUMENT_DETAIL_TEXT_COL,
-        quantityColumnSpread: DOCUMENT_DETAIL_NUM_COL,
+        quantityPrecision: quantityDecimals,
+        columnSpread: DOCUMENT_DETAIL_NUM_COL,
         onAfterQuantityChange: (rowIndex) => {
           const supplierId = Number(formRef.current?.getFieldValue('supplier_id'));
           void repriceUnlockedPurchaseDocumentLineIfNeeded(formRef.current, rowIndex, {
@@ -2543,17 +2569,6 @@ const PurchaseReturnsPage: React.FC = () => {
           });
         },
       }),
-      {
-        title: t('app.kuaizhizao.purchaseReturn.batchNumber'),
-        dataIndex: 'batch_number',
-        width: 150,
-        ...DOCUMENT_DETAIL_TEXT_COL,
-        render: (_: unknown, __: unknown, index: number) => (
-          <AntForm.Item name={[index, 'batch_number']} noStyle>
-            <Input size={DOCUMENT_DETAIL_CONTROL_SIZE} placeholder={t('app.kuaizhizao.purchaseReturn.batchNumberPlaceholder')} />
-          </AntForm.Item>
-        ),
-      },
       {
         title: t('app.kuaizhizao.purchaseReturn.location'),
         dataIndex: 'location_code',
@@ -2575,72 +2590,147 @@ const PurchaseReturnsPage: React.FC = () => {
         ),
       },
       {
+        title: t('app.kuaizhizao.purchaseReturn.batchNumber'),
+        dataIndex: 'batch_number',
+        width: 188,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item name={[index, 'batch_number']} noStyle>
+            <Input
+              size={DOCUMENT_DETAIL_CONTROL_SIZE}
+              placeholder={t('app.kuaizhizao.purchaseReturn.batchNumberPlaceholder')}
+              allowClear
+            />
+          </AntForm.Item>
+        ),
+      },
+      buildDocumentDetailSerialNumberColumn({
+        t,
+        trackingFlags,
+        formRef,
+        messageApi,
+        quantityField: 'return_quantity',
+        generatingSerialIdx,
+        setGeneratingSerialIdx,
+      }),
+      {
         title: t('app.kuaizhizao.purchaseReturn.unitPrice'),
         dataIndex: 'unit_price',
         width: DOCUMENT_DETAIL_COL_WIDTH.unitPrice,
         ...DOCUMENT_DETAIL_NUM_COL,
         render: (_: unknown, __: unknown, index: number) => (
-          <AntForm.Item name={[index, 'unit_price']} noStyle>
-            <InputNumber size={DOCUMENT_DETAIL_CONTROL_SIZE} style={{ width: '100%' }} min={0} prefix="¥" />
+          <AntForm.Item name={[index, 'unit_price']} style={{ margin: 0 }}>
+            <InputNumber
+              size={DOCUMENT_DETAIL_CONTROL_SIZE}
+              style={{ width: '100%' }}
+              min={0}
+              precision={priceDecimals}
+              prefix="¥"
+            />
           </AntForm.Item>
         ),
       },
+      ...buildDocumentDetailPartnerMaterialFormColumns(t, 'supplier'),
+      buildDocumentDetailLineNotesFormColumn(t),
     ],
-    [locationOptions, selectedWarehouseId, quantityDecimals, t, i18n.language],
+    [
+      generatingSerialIdx,
+      locationOptions,
+      messageApi,
+      priceDecimals,
+      selectedWarehouseId,
+      quantityDecimals,
+      t,
+      trackingFlags,
+      i18n.language,
+    ],
   );
 
   const detailItemColumns = useMemo(
     () => [
-      { title: t('app.kuaizhizao.purchaseReturn.import.materialCode'), dataIndex: 'material_code', width: 120, ellipsis: true },
-      { title: t('app.kuaizhizao.shipmentNotice.import.materialName'), dataIndex: 'material_name', width: 150, ellipsis: true },
-      { title: t('app.kuaizhizao.purchaseReturn.returnQuantity'), dataIndex: 'return_quantity', width: 100, align: 'right' as const , render: formatQuantity },
+      {
+        title: t('app.kuaizhizao.purchaseReturn.import.materialCode'),
+        dataIndex: 'material_code',
+        width: DOCUMENT_DETAIL_COL_WIDTH.spec,
+        ellipsis: true,
+      },
+      {
+        title: t('app.kuaizhizao.shipmentNotice.import.materialName'),
+        dataIndex: 'material_name',
+        width: DOCUMENT_DETAIL_COL_WIDTH.material,
+        ellipsis: true,
+      },
+      ...buildMaterialModelSpecColumns(t, {
+        readOnly: true,
+        specWidth: DOCUMENT_DETAIL_COL_WIDTH.spec,
+        modelWidth: DOCUMENT_DETAIL_COL_WIDTH.spec,
+      }),
+      {
+        title: t('app.kuaizhizao.purchaseReturn.returnQuantity'),
+        dataIndex: 'return_quantity',
+        width: DOCUMENT_DETAIL_COL_WIDTH.quantity,
+        align: 'right' as const,
+        render: formatQuantity,
+      },
+      buildDocumentLineAuxQuantityDetailColumn({ t, width: DOCUMENT_DETAIL_COL_WIDTH.quantity }),
       {
         title: t('app.kuaizhizao.purchaseReturn.unitPrice'),
         dataIndex: 'unit_price',
-        width: 100,
+        width: DOCUMENT_DETAIL_COL_WIDTH.unitPrice,
         align: 'right' as const,
         render: (text: number) => formatCurrencyPrice(text),
       },
       {
         title: t('app.kuaizhizao.purchaseReturn.amount'),
         dataIndex: 'total_amount',
-        width: 100,
+        width: DOCUMENT_DETAIL_COL_WIDTH.lineAmount,
         align: 'right' as const,
         render: (text: number) => formatCurrencyAmount(text),
       },
-      { title: t('app.kuaizhizao.purchaseReturn.import.batchNumber'), dataIndex: 'batch_number', width: 120 },
-      { title: t('app.kuaizhizao.purchaseReturn.location'), dataIndex: 'location_code', width: 100 },
+      {
+        title: t('app.kuaizhizao.purchaseReturn.location'),
+        dataIndex: 'location_code',
+        width: 180,
+        ellipsis: true,
+      },
+      {
+        title: t('app.kuaizhizao.purchaseReturn.import.batchNumber'),
+        dataIndex: 'batch_number',
+        width: 188,
+        ellipsis: true,
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colSerialNo'),
+        dataIndex: 'serial_numbers',
+        width: 160,
+        render: (val: unknown) => {
+          const list = Array.isArray(val) ? val : [];
+          return list.length
+            ? t('app.kuaizhizao.warehouseInbound.detail.serialCount', { count: list.length })
+            : '—';
+        },
+      },
+      ...buildPartnerMaterialLineColumns(t, 'supplier', {
+        width: DOCUMENT_DETAIL_COL_WIDTH.spec,
+      }),
+      {
+        title: t('common.remark'),
+        dataIndex: 'notes',
+        width: DOCUMENT_DETAIL_COL_WIDTH.notes,
+        ellipsis: true,
+      },
     ],
     [t, i18n.language],
   );
 
   const pullPurchaseOrderColumns = useMemo<ProColumns<PurchaseReturnPullLine>[]>(
     () => [
-      {
-        title: t('app.kuaizhizao.purchaseOrder.col.orderCode'),
-        dataIndex: 'order_code',
-        width: 136,
-        ellipsis: true,
-      },
-      {
-        title: t('app.kuaizhizao.salesOrder.materialCode'),
-        dataIndex: 'material_code',
-        width: 120,
-        ellipsis: true,
-      },
-      {
-        title: t('app.kuaizhizao.salesOrder.materialName'),
-        dataIndex: 'material_name',
-        width: 200,
-        ellipsis: true,
-        render: (_: unknown, record: PurchaseReturnPullLine) => (
-          <MaterialStackedCell
-            material_name={record.material_name}
-            material_code={record.material_code}
-            material_spec={record.material_spec}
-          />
-        ),
-      },
+      buildPullQueryPartnerDocumentColumn<PurchaseReturnPullLine>(t, {
+        titleKey: 'app.kuaizhizao.purchaseOrder.col.orderCode',
+        codeDataIndex: 'order_code',
+        partnerField: 'supplier_name',
+      }),
+      buildPullQueryMaterialIdentityColumn<PurchaseReturnPullLine>(t),
       {
         title: t('components.uniPullQuery.documentDateColumn'),
         dataIndex: 'document_date',
@@ -2789,12 +2879,6 @@ const PurchaseReturnsPage: React.FC = () => {
           const loc = String(batchRow?.location_code ?? '').trim();
           return loc || '—';
         },
-      },
-      {
-        title: t('app.kuaizhizao.receiptNotice.supplier'),
-        dataIndex: 'supplier_name',
-        width: 120,
-        ellipsis: true,
       },
       {
         title: t('app.kuaizhizao.purchaseOrder.col.deliveryDate'),
@@ -2994,32 +3078,6 @@ const PurchaseReturnsPage: React.FC = () => {
     [t, i18n.language, prPullLineBatch, prPullLineQty, prPullLineWh, poPullWarehouseOptions],
   );
 
-  const pullIncomingInspectionColumns = useMemo<ProColumns<PullIncomingInspectionCandidate>[]>(
-    () => [
-      { title: t('app.kuaizhizao.quality.common.columns.inspectionCode'), dataIndex: 'inspection_code', width: 180, ellipsis: true },
-      { title: t('app.kuaizhizao.purchaseReturn.colPurchaseReceiptCode'), dataIndex: 'purchase_receipt_code', width: 180, ellipsis: true },
-      { title: t('app.kuaizhizao.receiptNotice.supplier'), dataIndex: 'supplier_name', width: 180, ellipsis: true },
-      { title: t('app.kuaizhizao.purchaseOrder.col.materialName'), dataIndex: 'material_name', ellipsis: true },
-      { title: t('app.kuaizhizao.quality.common.columns.unqualifiedQty'), dataIndex: 'unqualified_quantity', width: 120, align: 'right', render: (v) => formatQuantity(v) },
-      {
-        title: t('app.kuaizhizao.quality.common.columns.qualityStatus'),
-        dataIndex: 'quality_status',
-        width: 100,
-        align: 'center' as const,
-        render: (v) => renderPullQueryDocStatus(t, v),
-      },
-      {
-        title: t('app.kuaizhizao.quality.common.columns.inspectionStatus'),
-        dataIndex: 'status',
-        width: 100,
-        align: 'center' as const,
-        render: (v) => renderPullQueryDocStatus(t, v),
-      },
-      { title: t('common.updatedAt'), dataIndex: 'updated_at', width: 180, render: (v) => (v ? formatDateTime(v, 'YYYY-MM-DD HH:mm:ss') : '-') },
-    ],
-    [t, i18n.language],
-  );
-
   const detailTableColumns: ProColumns<PurchaseReturnItemRow>[] = useMemo(
     () => [
       {
@@ -3187,10 +3245,11 @@ const PurchaseReturnsPage: React.FC = () => {
 
   const renderPurchaseReturnFormFields = () => (
     <>
+      <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
         <div className="document-form-untitled-groups">
           <div className="document-form-untitled-group">
-        <Row gutter={16} wrap={false}>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+          <Col {...purchaseReturnFifthCol(0)}>
             <ProFormSelect
               name="supplier_id"
               label={t('app.kuaizhizao.purchaseReturn.supplier')}
@@ -3225,7 +3284,7 @@ const PurchaseReturnsPage: React.FC = () => {
             />
             <ProFormText name="supplier_name" hidden />
           </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <Col {...purchaseReturnFifthCol(1)}>
             <UniWarehouseSelect
               name="warehouse_id"
               label={t('app.kuaizhizao.purchaseReturn.returnWarehouse')}
@@ -3239,7 +3298,7 @@ const PurchaseReturnsPage: React.FC = () => {
             />
             <ProFormText name="warehouse_name" hidden />
           </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <Col {...purchaseReturnFifthCol(2)}>
             <ProFormDatePicker
               name="return_time"
               label={t('app.kuaizhizao.purchaseReturn.returnDate')}
@@ -3263,7 +3322,7 @@ const PurchaseReturnsPage: React.FC = () => {
               initialValue={dayjs()}
             />
           </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <Col {...purchaseReturnFifthCol(3)}>
             <ProFormSelect
               name="return_reason"
               label={t('app.kuaizhizao.purchaseReturn.returnReason')}
@@ -3272,7 +3331,7 @@ const PurchaseReturnsPage: React.FC = () => {
               fieldProps={{ showSearch: true, allowClear: true, loading: dictOptionsLoading }}
             />
           </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <Col {...purchaseReturnFifthCol(4)}>
             <ProFormSelect
               name="return_type"
               label={t('app.kuaizhizao.purchaseReturn.returnType')}
@@ -3282,14 +3341,14 @@ const PurchaseReturnsPage: React.FC = () => {
             />
           </Col>
         </Row>
-        <Row gutter={16} wrap={false}>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+          <Col {...purchaseReturnFifthCol(0)}>
             <PurchaseDepartmentFormField
               options={departmentOptions}
               loading={departmentOptionsLoading}
             />
           </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <Col {...purchaseReturnFifthCol(1)}>
             <ProFormSelect
               name="shipping_method"
               label={t('app.kuaizhizao.purchaseReturn.shippingMethod')}
@@ -3298,7 +3357,7 @@ const PurchaseReturnsPage: React.FC = () => {
               fieldProps={{ showSearch: true, allowClear: true, loading: dictOptionsLoading }}
             />
           </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <Col {...purchaseReturnFifthCol(2)}>
             <ProFormSelect
               name="replenish"
               label={t('app.kuaizhizao.purchaseReturn.replenish')}
@@ -3311,8 +3370,6 @@ const PurchaseReturnsPage: React.FC = () => {
               rules={[{ required: true, message: t('app.kuaizhizao.purchaseReturn.replenishRequired') }]}
             />
           </Col>
-          <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
-          <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
         </Row>
           </div>
         <CustomFieldsFormSection
@@ -3321,7 +3378,9 @@ const PurchaseReturnsPage: React.FC = () => {
           gridColumns={4}
         />
         </div>
+      </DetailDrawerSection>
 
+      <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionLines')}>
         <DocumentDetailTableStyles />
         <UniTableDetail
           name="items"
@@ -3342,7 +3401,7 @@ const PurchaseReturnsPage: React.FC = () => {
                 icon={<PlusOutlined />}
                 onClick={() => {
                   const items = [...(formRef.current?.getFieldValue('items') ?? [])];
-                  items.push({ return_quantity: 1, unit_price: 0 });
+                  items.push({ ...INITIAL_PURCHASE_RETURN_FORM_ITEM });
                   formRef.current?.setFieldsValue({ items });
                 }}
               >
@@ -3359,12 +3418,16 @@ const PurchaseReturnsPage: React.FC = () => {
           )}
           columns={formItemColumns}
           disabledAdd
-          initialValue={{ return_quantity: 1, unit_price: 0 }}
+          initialValue={INITIAL_PURCHASE_RETURN_FORM_ITEM}
           tableProps={DOCUMENT_DETAIL_TABLE_PROPS}
         />
 
         <ProFormTextArea name="notes" label={t('common.remark')} placeholder={t('app.kuaizhizao.purchaseReturn.notesPlaceholder')} fieldProps={{ rows: 3 }} />
-        <DocumentAttachmentsField category="purchase_return_attachments" />
+      </DetailDrawerSection>
+
+      <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionAttachments')} marginBottom={0}>
+        <DocumentAttachmentsField category="purchase_return_attachments" label={false} />
+      </DetailDrawerSection>
     </>
   );
 
@@ -3401,11 +3464,20 @@ const PurchaseReturnsPage: React.FC = () => {
           }
         >
           <Spin spinning={formPageLoading}>
-            <ProForm formRef={formRef} layout="vertical" submitter={false} onFinish={onFinish}>
-              {renderPurchaseReturnFormFields()}
-            </ProForm>
+            <div className="form-modal-content-inner">
+              <ProForm
+                formRef={formRef}
+                layout="vertical"
+                submitter={false}
+                scrollToFirstError
+                onFinish={onFinish}
+              >
+                {renderPurchaseReturnFormFields()}
+              </ProForm>
+            </div>
           </Spin>
         </DocumentFormPageLayout>
+        {purchaseReturnInitiatorModal}
         <UniMaterialBatchPicker
           open={materialPickerOpen}
           onCancel={() => setMaterialPickerOpen(false)}
@@ -3495,11 +3567,6 @@ const PurchaseReturnsPage: React.FC = () => {
                     key: 'pull-from-purchase-order',
                     actionKey: 'purchase_return.pull_from_purchase_order',
                     onClick: pullFromPurchaseOrderQuery.openModal,
-                  },
-                  {
-                    key: 'pull-from-incoming-inspection',
-                    actionKey: 'purchase_return.pull_from_incoming_inspection',
-                    onClick: pullFromIncomingInspectionQuery.openModal,
                   },
                 ]),
                 { type: 'divider', key: 'copy-selected-divider' },
@@ -3622,6 +3689,17 @@ const PurchaseReturnsPage: React.FC = () => {
           deleteConfirmTitle={(count) => t('app.kuaizhizao.purchaseReturn.confirmBatchDelete', { count })}
           toolBarActionsAfterDelete={[]}
           toolBarActionsAfterBatch={[
+            ...(viewTypeState !== 'detailTable'
+              ? [
+                  <UniBatchMenuButton
+                    key="purchase-return-batch-actions"
+                    selectedRowKeys={selectedRowKeys}
+                    menuItems={purchaseReturnToolbarBatchMenuItems}
+                    buttonText={t('components.uniBatch.batchActions')}
+                    appendAuditDetail={false}
+                  />,
+                ]
+              : []),
             <UniCapabilityBatchButton
               key="purchase-return-confirm"
               selectedRowKeys={selectedRowKeys}
@@ -3716,8 +3794,9 @@ const PurchaseReturnsPage: React.FC = () => {
                 const next = Number.isFinite(nextId) && nextId > 0 ? nextId : undefined;
                 pullSourceOrderIdRef.current = next;
                 setPullSourceOrderId(next);
-                pullFromPurchaseOrderQuery.handleSelectedRowKeysChange([], []);
-                pullFromPurchaseOrderQuery.handleSearchApply(pullFromPurchaseOrderQuery.appliedKeyword);
+                pullFromPurchaseOrderQuery.handleSearchApply(
+                  pullFromPurchaseOrderQuery.appliedKeyword,
+                );
               }}
             />
             <Select
@@ -3793,8 +3872,9 @@ const PurchaseReturnsPage: React.FC = () => {
                 const next = Number.isFinite(nextId) && nextId > 0 ? nextId : undefined;
                 pullSourceReceiptIdRef.current = next;
                 setPullSourceReceiptId(next);
-                pullFromPurchaseReceiptQuery.handleSelectedRowKeysChange([], []);
-                pullFromPurchaseReceiptQuery.handleSearchApply(pullFromPurchaseReceiptQuery.appliedKeyword);
+                pullFromPurchaseReceiptQuery.handleSearchApply(
+                  pullFromPurchaseReceiptQuery.appliedKeyword,
+                );
               }}
             />
             <Select
@@ -3831,38 +3911,6 @@ const PurchaseReturnsPage: React.FC = () => {
         okText={t('app.kuaizhizao.purchaseReturn.pull.ok')}
         footerHint={t('app.kuaizhizao.purchaseReturn.pull.warehouseHint')}
         tableScroll={{ x: 1304, y: 360 }}
-      />
-
-      <UniPullQueryModal<PullIncomingInspectionCandidate>
-        open={pullFromIncomingInspectionQuery.open}
-        title={pullFromIncomingInspectionAction.label}
-        onCancel={pullFromIncomingInspectionQuery.closeModal}
-        onOk={pullFromIncomingInspectionQuery.handleConfirm}
-        rowKey="id"
-        columns={pullIncomingInspectionColumns}
-        dataSource={pullFromIncomingInspectionQuery.dataSource}
-        loading={pullFromIncomingInspectionQuery.loading}
-        confirmLoading={pullFromIncomingInspectionQuery.confirmLoading}
-        selectionType={pullFromIncomingInspectionQuery.selectionType}
-        selectedRowKeys={pullFromIncomingInspectionQuery.selectedRowKeys}
-        selectedRows={pullFromIncomingInspectionQuery.selectedRows}
-        onSelectedRowKeysChange={pullFromIncomingInspectionQuery.handleSelectedRowKeysChange}
-        isRowDisabled={pullFromIncomingInspectionQuery.isRowDisabled}
-        searchDraft={pullFromIncomingInspectionQuery.searchDraft}
-        onSearchDraftChange={pullFromIncomingInspectionQuery.setSearchDraft}
-        onSearchApply={pullFromIncomingInspectionQuery.handleSearchApply}
-        onSearchClear={pullFromIncomingInspectionQuery.handleSearchClear}
-        appliedKeyword={pullFromIncomingInspectionQuery.appliedKeyword}
-        searchPlaceholder={t('app.kuaizhizao.purchaseReturn.pull.searchPlaceholder')}
-        getRowLabel={(row) => [row.inspection_code, row.material_name].filter(Boolean).join(' ')}
-        page={pullFromIncomingInspectionQuery.page}
-        pageSize={pullFromIncomingInspectionQuery.pageSize}
-        total={pullFromIncomingInspectionQuery.total}
-        onPageChange={pullFromIncomingInspectionQuery.handlePageChange}
-        scopeOptions={pullFromIncomingInspectionQuery.scopeOptions}
-        scope={pullFromIncomingInspectionQuery.scope}
-        onScopeChange={pullFromIncomingInspectionQuery.handleScopeChange}
-        okText={t('app.kuaizhizao.purchaseReturn.pull.ok')}
       />
 
       <UniMaterialBatchPicker

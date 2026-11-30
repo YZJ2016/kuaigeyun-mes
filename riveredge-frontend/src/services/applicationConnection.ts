@@ -177,22 +177,89 @@ function normalizeTestConnectionResponse(raw: any): TestConnectionResponse {
   };
 }
 
+/** 与 NAS WebDAV 探针 httpx 180s 及后端长请求时限对齐 */
+const APPLICATION_CONNECTION_TEST_TIMEOUT_MS = 180_000;
+
 export async function testApplicationConnection(uuid: string): Promise<TestConnectionResponse> {
   const raw = await apiRequest<any>(`/core/application-connections/${uuid}/test`, {
     method: 'POST',
+    timeoutMs: APPLICATION_CONNECTION_TEST_TIMEOUT_MS,
+    notifyOnGatewayError: true,
   });
   return normalizeTestConnectionResponse(raw);
 }
 
 export async function testApplicationConnectionConfig(
   type: string,
-  config: Record<string, any>
+  config: Record<string, any>,
+  options?: { connectionUuid?: string },
 ): Promise<TestConnectionResponse> {
   const raw = await apiRequest<any>('/core/application-connections/test-config', {
     method: 'POST',
-    data: { type, config },
+    data: {
+      type,
+      config,
+      connection_uuid: options?.connectionUuid || undefined,
+    },
+    timeoutMs: APPLICATION_CONNECTION_TEST_TIMEOUT_MS,
+    notifyOnGatewayError: true,
   });
   return normalizeTestConnectionResponse(raw);
+}
+
+export interface NasWebdavTrialUploadResponse {
+  message: string;
+  object_key: string;
+  remote_url: string;
+  bytes: number;
+  remote_bytes: number;
+}
+
+const NAS_WEBDAV_TRIAL_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
+
+/** NAS WebDAV 一键试传（服务端自动生成测试文件） */
+export async function autoTrialUploadNasWebdavConnection(
+  config: Record<string, unknown>,
+  options?: { connectionUuid?: string },
+): Promise<NasWebdavTrialUploadResponse> {
+  return apiRequest<NasWebdavTrialUploadResponse>(
+    '/core/application-connections/nas-webdav/trial-upload-auto',
+    {
+      method: 'POST',
+      data: {
+        config,
+        connection_uuid: options?.connectionUuid || undefined,
+      },
+      timeoutMs: APPLICATION_CONNECTION_TEST_TIMEOUT_MS,
+      notifyOnGatewayError: true,
+    },
+  );
+}
+
+/** NAS WebDAV 连接器试传（自选文件，写入 _riveredge_trial 目录，不落业务库） */
+export async function trialUploadNasWebdavConnection(
+  config: Record<string, unknown>,
+  file: File,
+  options?: { connectionUuid?: string },
+): Promise<NasWebdavTrialUploadResponse> {
+  if (file.size > NAS_WEBDAV_TRIAL_UPLOAD_MAX_BYTES) {
+    throw new Error(`Trial file exceeds ${NAS_WEBDAV_TRIAL_UPLOAD_MAX_BYTES} bytes`);
+  }
+  const formData = new FormData();
+  formData.append('config', JSON.stringify(config));
+  formData.append('file', file, file.name);
+  if (options?.connectionUuid) {
+    formData.append('connection_uuid', options.connectionUuid);
+  }
+  return apiRequest<NasWebdavTrialUploadResponse>(
+    '/core/application-connections/nas-webdav/trial-upload',
+    {
+      method: 'POST',
+      body: formData,
+      timeoutMs: APPLICATION_CONNECTION_TEST_TIMEOUT_MS,
+      notifyOnGatewayError: true,
+    },
+  );
 }
 
 export interface SyncContactsResponse {
@@ -254,24 +321,4 @@ export async function getConnectorDefinitions(
   return apiRequest<ConnectorDefinitionsResponse>('/core/connector-definitions', {
     params: category && category !== 'all' ? { category } : undefined,
   });
-}
-
-export type LlmRoleSelection = {
-  chat: string;
-  embed: string;
-  vision: string;
-  rerank: string;
-};
-
-export async function getLlmRoleSelection(): Promise<LlmRoleSelection> {
-  return apiRequest<LlmRoleSelection>('/core/application-connections/llm-roles');
-}
-
-export async function selectApplicationConnectionRole(
-  uuid: string,
-): Promise<{ role: string; uuid: string }> {
-  return apiRequest<{ role: string; uuid: string }>(
-    `/core/application-connections/${uuid}/select-role`,
-    { method: 'POST' },
-  );
 }

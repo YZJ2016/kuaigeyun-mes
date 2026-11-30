@@ -77,7 +77,12 @@ import { UniSyncButton } from '../uni-sync'
 // 深路径导入工具栏按钮，避免经 uni-import/uni-export barrel 静态拉起 Univer
 import { UniImportToolbarButton } from '../uni-import/UniImportToolbarButton'
 import { UniExportMenuButton } from '../uni-export/UniExportMenuButton'
-import { UniTableDataActionIconOnlyContext } from './dataActionIconOnlyContext'
+import {
+  flattenToolbarActionItems,
+  UniTableListToolbarLeftActions,
+  UniTableListToolbarRightActions,
+} from './toolbarOverflow'
+import { UniTableColumnWidthResizeHelp } from './UniTableColumnWidthResizeHelp'
 
 // 懒加载：UniImport 内含 UniverJS（约 2MB+），仅在用户点击导入时加载
 const LazyUniImport = lazy(() => import('../uni-import'))
@@ -150,6 +155,13 @@ import {
 import { UNI_TABLE_STACKED_IDENTITY_CLASS } from './stackedPrimaryColumn'
 import { LIST_PAGE_TABLE_SCROLL, getViewportHeightExpr } from '../layout-templates/constants'
 import { shouldEnableUniTableBodyScrollY } from './uniTableScrollPolicy'
+import {
+  buildCardViewGridStyle,
+  clampCardViewColumnCountToHost,
+  resolveCardViewColumnCount,
+  resolveCardViewColumnCountFromScreens,
+  resolveCardViewGridHostWidth,
+} from './cardViewGrid'
 import { useUniTableLayoutEffects } from './useUniTableLayoutEffects'
 import { syncFixedColumnStickyOffsets } from './uniTableDomMeasure'
 import {
@@ -159,6 +171,7 @@ import {
   getUniTablePaymentSettlementCellClassName,
   isUniTableAuditPhaseColumn,
   isUniTableAuditStackedColumn,
+  isUniTableFlatAuditTimeColumn,
   isUniTableDetailProgressColumn,
   isUniTableFillerColumn,
   isUniTableLifecycleColumn,
@@ -180,6 +193,7 @@ import {
   UNI_TABLE_OPERATION_MIN_WIDTH,
   UNI_TABLE_SELECTION_COL_WIDTH,
   UNI_TABLE_EXPAND_COL_WIDTH,
+  UNI_TABLE_SITE_DATETIME_COLUMN_WIDTH,
 } from '../../utils/uniTableLayoutColumns'
 import {
   resolveLayoutPlan,
@@ -194,6 +208,7 @@ import {
   writePersistedColumnsState,
   clearPersistedColumnsState,
   getProColumnStateKey,
+  applyUserColumnWidthOverrides,
 } from './uniTableLayoutEngine'
 import {
   readPersistedUniTableViewType,
@@ -206,6 +221,13 @@ import {
   readAccountColumnsState,
   uniTableColumnsPreferenceField,
 } from './uniTableColumnPreference'
+import {
+  columnWidthPreferenceSignature,
+  normalizeColumnWidthMap,
+  readAccountColumnWidths,
+  uniTableColumnWidthPreferenceField,
+} from './uniTableColumnWidthPreference'
+import { useUniTableAntdResizableHeader } from './useUniTableAntdResizableHeader'
 import {
   ensureUniTablePreferenceMigrated,
   readAccountViewTypeWithMigration,
@@ -245,7 +267,7 @@ function applyStatusBadgeColumnPolicy<T extends Record<string, any>>(columns: T[
 }
 
 /** 表头语义 class（nowrap 由 uni-table.less 唯一控制，禁止再注 inline style）。 */
-function mergeUniTableHeaderCell(col: any, cellClassName?: string): any {
+function mergeUniTableHeaderCell(col: any, cellClassName?: string, columnStateKey?: string): any {
   const userOnHeaderCell = col.onHeaderCell
   return {
     ...col,
@@ -258,6 +280,7 @@ function mergeUniTableHeaderCell(col: any, cellClassName?: string): any {
       return {
         ...base,
         ...(mergedClass ? { className: mergedClass } : {}),
+        ...(columnStateKey ? { 'data-uni-col-key': columnStateKey } : {}),
       }
     },
   }
@@ -265,27 +288,28 @@ function mergeUniTableHeaderCell(col: any, cellClassName?: string): any {
 
 /** 为所有可见表格列注入表头 onHeaderCell，与表身 nowrap / 生命周期 / 操作列 class 一致。 */
 function applyUniTableHeaderCellPolicy(columns: any[]): any[] {
-  return columns.map((col) => {
+  return columns.map((col, index) => {
     if (col.hideInTable) return col
+    const stateKey = getProColumnStateKey(col, index)
     if (isUniTableOperationColumn(col)) {
-      return mergeUniTableHeaderCell(col, 'uni-table-operation-cell')
+      return mergeUniTableHeaderCell(col, 'uni-table-operation-cell', stateKey)
     }
     if (isUniTableFillerColumn(col)) {
-      return mergeUniTableHeaderCell(col, 'uni-table-filler-cell')
+      return mergeUniTableHeaderCell(col, 'uni-table-filler-cell', stateKey)
     }
     if (isUniTableAuditPhaseColumn(col)) {
-      return mergeUniTableHeaderCell(col, getUniTableAuditPhaseCellClassName())
+      return mergeUniTableHeaderCell(col, getUniTableAuditPhaseCellClassName(), stateKey)
     }
     if (isUniTablePaymentSettlementColumn(col)) {
-      return mergeUniTableHeaderCell(col, getUniTablePaymentSettlementCellClassName())
+      return mergeUniTableHeaderCell(col, getUniTablePaymentSettlementCellClassName(), stateKey)
     }
     if (isUniTableLifecycleColumn(col)) {
-      return mergeUniTableHeaderCell(col, getUniTableLifecycleCellClassName(col))
+      return mergeUniTableHeaderCell(col, getUniTableLifecycleCellClassName(col), stateKey)
     }
     if (isUniTableMarkerBadgeColumn(col)) {
-      return mergeUniTableHeaderCell(col, 'uni-table-marker-badge-cell')
+      return mergeUniTableHeaderCell(col, 'uni-table-marker-badge-cell', stateKey)
     }
-    return mergeUniTableHeaderCell(col)
+    return mergeUniTableHeaderCell(col, undefined, stateKey)
   })
 }
 
@@ -591,9 +615,9 @@ export interface UniTableProps<T extends Record<string, any> = Record<string, an
    */
   showAdvancedSearch?: boolean
   /**
-   * uni-search 位置：`searchRow` 为表格上方独立搜索行（默认）；`toolbarLeft` 为表格工具栏左侧（模糊/高级/重置不拆分）
+   * uni-search 位置：`searchRow` 为表格上方独立搜索行（默认）；`toolbarLeft` 为表格工具栏左侧；`toolbarRight` 为工具栏右侧（刷新/列设置左侧）
    */
-  searchPlacement?: 'searchRow' | 'toolbarLeft'
+  searchPlacement?: 'searchRow' | 'toolbarLeft' | 'toolbarRight'
   /**
    * 高级搜索按钮前的自定义按钮
    */
@@ -1387,6 +1411,8 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   // 表格数据状态（用于其他视图）
   const [tableData, setTableData] = useState<T[]>([])
   const [requestInFlight, setRequestInFlight] = useState(true)
+  /** ProTable 当前 tbody 实测数据行数；加载中表体已空但 tableData 未提交时用于 scroll 策略 */
+  const [displayedBodyRowCount, setDisplayedBodyRowCount] = useState(0)
   const [containerLayoutWidth, setContainerLayoutWidth] = useState(0)
   const [fillViewportMeasuredScrollY, setFillViewportMeasuredScrollY] = useState<number | undefined>()
   const [listFixedSummaryChromePx, setListFixedSummaryChromePx] = useState(0)
@@ -1428,8 +1454,12 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   const [dataActionIconOnly, setDataActionIconOnly] = useState(false)
   const dataActionIconOnlyRef = useRef(false)
   dataActionIconOnlyRef.current = dataActionIconOnly
+  const [dataActionMenuOnly, setDataActionMenuOnly] = useState(false)
+  const [toolbarRightReservePx, setToolbarRightReservePx] = useState(120)
   /** 带文案时数据能力簇（打印/导入/导出/同步）固有宽；icon-only 时仍用此值判断，避免振荡 */
   const labeledDataActionsWidthRef = useRef(0)
+  /** icon-only 时数据能力簇实测宽；用于极端窄屏收入一个「更多」下拉 */
+  const iconOnlyDataActionsWidthRef = useRef(0)
   /** 操作列 key → 实测内容宽度；见 utils/uniTableLayoutColumns.ts 的两段式推导 */
   const [measuredOperationWidths, setMeasuredOperationWidths] = useState<Record<string, number>>({})
   /** 堆叠主列 key → 不可截断内容（标识行 + 树形缩进）的实测宽度下界 */
@@ -1838,6 +1868,18 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
           uniTableKeepWidth: true,
         }
       }
+      /** 纯墙钟「更新时间」单列：200px，完整展示站点 YYYY-MM-DD HH:MM:SS */
+      if (isUniTableFlatAuditTimeColumn(col) && col.uniTableKeepWidth !== true && col.width == null) {
+        return {
+          ...col,
+          width: UNI_TABLE_SITE_DATETIME_COLUMN_WIDTH,
+          minWidth: UNI_TABLE_SITE_DATETIME_COLUMN_WIDTH,
+          uniTableKeepWidth: true,
+          uniTableAuditStackedColumn: false,
+          resizable: false,
+          ellipsis: col.ellipsis === true,
+        }
+      }
       /** 非流程 MarkerTag 窄列（启用/类型等）：与 lifecycle 同宽 80px */
       if (isUniTableMarkerBadgeColumn(col)) {
         const { width: _w, minWidth: _mw, ...markerRest } = col
@@ -1967,8 +2009,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     tableData.length,
   ])
 
-  // 全项目统一策略：结构化列保留页面 width；主文本列由布局引擎分配 primary flex；
-  // 不启用拖拽改宽与本地列宽持久化，避免「代码 width」与 localStorage 双控制源竞争。
+  // 列宽：引擎三桶为默认；ContentKeepWidth 列支持表头拖宽，个人宽度进云端 preferences.columnsWidth*。
   // 仅字符串可作为偏好 key；ReactNode headerTitle 不得回落为 tableId（否则 .match 崩溃）
   const tableId =
     typeof columnPersistenceId === 'string' && columnPersistenceId.trim()
@@ -2112,6 +2153,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     return isDetailTableColumns ? `${base}::detailTable` : base
   }, [userColumnsState, tableId, isDetailTableColumns])
   const columnsPreferenceField = uniTableColumnsPreferenceField(isDetailTableColumns)
+  const columnsWidthPreferenceField = uniTableColumnWidthPreferenceField(isDetailTableColumns)
 
   /** 账号偏好中的列快照（登录后拉取 / 他端同步后写入）；与视图偏好同一真源 */
   const serverColumnsPreference = useUserPreferenceStore((s) => {
@@ -2121,6 +2163,25 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     const cols = tablePref[columnsPreferenceField]
     return cols && typeof cols === 'object' ? cols : undefined
   })
+
+  const serverColumnsWidth = useUserPreferenceStore((s) => {
+    if (!tableId) return undefined
+    const tablePref = s.preferences?.ui?.tables?.[tableId]
+    if (!tablePref || typeof tablePref !== 'object') return undefined
+    const widths = (tablePref as Record<string, unknown>)[columnsWidthPreferenceField]
+    if (widths && typeof widths === 'object' && !Array.isArray(widths)) {
+      return widths as Record<string, number>
+    }
+    return undefined
+  })
+
+  const [userColumnWidths, setUserColumnWidths] = React.useState<Record<string, number>>({})
+  const columnWidthSyncDebounceRef = useRef<NodeJS.Timeout | null>(null)
+  const pendingColumnWidthSyncRef = useRef<{
+    tableId: string
+    field: ReturnType<typeof uniTableColumnWidthPreferenceField>
+    widths: Record<string, number>
+  } | null>(null)
 
   /** 列结构签名：内容不变时避免因 columns 引用抖动重复合并 */
   const columnStructureSig = React.useMemo(
@@ -2177,6 +2238,75 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     tableId,
     isDetailTableColumns,
   ])
+
+  React.useLayoutEffect(() => {
+    if (!tableId) {
+      setUserColumnWidths({})
+      return
+    }
+    setUserColumnWidths(
+      normalizeColumnWidthMap(
+        readAccountColumnWidths(tableId, isDetailTableColumns),
+        effectiveTableColumns as Record<string, unknown>[],
+      ),
+    )
+    // 仅列结构 / 视图 / tableId 变化时灌入本地与账号偏好，禁止 effectiveTableColumns 引用抖动打断拖宽
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- effectiveTableColumns 与 columnStructureSig 同步
+  }, [tableId, isDetailTableColumns, columnStructureSig])
+
+  React.useEffect(() => {
+    if (!tableId || serverColumnsWidth === undefined) return
+    const stripped = normalizeColumnWidthMap(
+      serverColumnsWidth,
+      effectiveTableColumns as Record<string, unknown>[],
+    )
+    setUserColumnWidths((prev) => {
+      const nextSig = columnWidthPreferenceSignature(stripped)
+      const prevSig = columnWidthPreferenceSignature(prev)
+      if (nextSig === prevSig) return prev
+      return stripped
+    })
+  }, [tableId, serverColumnsWidth, effectiveTableColumns, columnsWidthPreferenceField])
+
+  const scheduleColumnWidthSync = React.useCallback(
+    (widths: Record<string, number>) => {
+      if (!tableId) return
+      pendingColumnWidthSyncRef.current = {
+        tableId,
+        field: columnsWidthPreferenceField,
+        widths,
+      }
+      if (columnWidthSyncDebounceRef.current) clearTimeout(columnWidthSyncDebounceRef.current)
+      columnWidthSyncDebounceRef.current = setTimeout(() => {
+        columnWidthSyncDebounceRef.current = null
+        const pending = pendingColumnWidthSyncRef.current
+        pendingColumnWidthSyncRef.current = null
+        if (!pending) return
+        syncTablePreference(pending.tableId, {
+          [pending.field]: pending.widths,
+        }).catch((err) => {
+          console.error('[UniTable] sync column width preference failed', err)
+        })
+      }, 800)
+    },
+    [tableId, columnsWidthPreferenceField, syncTablePreference],
+  )
+
+  const resetResizableHeaderRef = useRef<((resetStorage?: boolean) => void) | null>(null)
+
+  const handleColumnWidthResizeEnd = React.useCallback(
+    (columnKey: string, width: number) => {
+      setUserColumnWidths((prev) => {
+        const next = normalizeColumnWidthMap(
+          { ...prev, [columnKey]: width },
+          effectiveTableColumns as Record<string, unknown>[],
+        )
+        scheduleColumnWidthSync(next)
+        return next
+      })
+    },
+    [effectiveTableColumns, scheduleColumnWidthSync],
+  )
 
   /** 服务端列偏好到达或变更后灌入表格（勿依赖本地 columnsState，避免编辑中被旧云端快照打回） */
   React.useEffect(() => {
@@ -2278,6 +2408,13 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     const defaults = buildDefaultColumnsStateMap(effectiveTableColumns)
     setColumnsStateValue(defaults)
     clearPersistedColumnsState(columnsPersistenceFullKey)
+    setUserColumnWidths({})
+    if (columnWidthSyncDebounceRef.current) {
+      clearTimeout(columnWidthSyncDebounceRef.current)
+      columnWidthSyncDebounceRef.current = null
+    }
+    pendingColumnWidthSyncRef.current = null
+    resetResizableHeaderRef.current?.(false)
     if (tableId) {
       try {
         localStorage.removeItem(`ui.tables.${tableId}.columnsWidth`)
@@ -2285,6 +2422,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       syncTablePreference(tableId, {
         [columnsPreferenceField]: {},
         columnsWidth: {},
+        columnsWidthDetailTable: {},
       }).catch((err) => {
         console.error('[UniTable] reset column preference failed', err)
       })
@@ -2399,6 +2537,20 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       if (columnsSyncDebounceRef.current) {
         clearTimeout(columnsSyncDebounceRef.current)
         columnsSyncDebounceRef.current = null
+      }
+      if (columnWidthSyncDebounceRef.current) {
+        clearTimeout(columnWidthSyncDebounceRef.current)
+        columnWidthSyncDebounceRef.current = null
+      }
+      const pendingColumnWidths = pendingColumnWidthSyncRef.current
+      pendingColumnWidthSyncRef.current = null
+      if (pendingColumnWidths) {
+        useUserPreferenceStore
+          .getState()
+          .syncTablePreference(pendingColumnWidths.tableId, {
+            [pendingColumnWidths.field]: pendingColumnWidths.widths,
+          })
+          .catch(() => {})
       }
       const pendingColumns = pendingColumnsSyncRef.current
       pendingColumnsSyncRef.current = null
@@ -2756,7 +2908,13 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
 
     // 如果提供了自定义 headerActions，直接使用
     if (headerActions) {
-      return headerActions
+      return (
+        <UniTableListToolbarLeftActions
+          items={flattenToolbarActionItems(headerActions)}
+          isMobile={isMobile}
+          rightReservePx={toolbarRightReservePx}
+        />
+      )
     }
 
     if (toolBarActionsBeforeCreate.length > 0) {
@@ -2864,11 +3022,18 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       actions.push(...withToolbarItemKeys(toolBarActionsEnd, 'uni-tb-end'))
     }
 
-    return actions.length > 0 ? <Space>{actions}</Space> : undefined
+    return actions.length > 0 ? (
+      <UniTableListToolbarLeftActions
+        items={actions}
+        isMobile={isMobile}
+        rightReservePx={toolbarRightReservePx}
+      />
+    ) : undefined
   }
 
   /** 3.2 右侧：打印 → uni-import → uni-export → uni-sync → 指标卡 → 数据集（可选）；表格设定见 `memoizedOptions` */
-  const buildRightActions = (iconOnly = false) => {
+  const buildRightActions = (iconOnly = false, menuOnly = false) => {
+    const showIconOnly = menuOnly ? false : iconOnly
     const rightButtons: ReactNode[] = []
 
     if (showPrintButton && onPrint) {
@@ -2881,11 +3046,11 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
           onClick={() => onPrint(selectedRowKeys, tableData)}
           aria-label={printLabel}
         >
-          {iconOnly ? null : printLabel}
+          {showIconOnly ? null : printLabel}
         </Button>
       )
       rightButtons.push(
-        iconOnly ? (
+        showIconOnly ? (
           <Tooltip key="print" title={printLabel}>
             {printBtn}
           </Tooltip>
@@ -2908,7 +3073,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
         <UniImportToolbarButton
           key="import"
           size={toolBarButtonSize}
-          iconOnly={iconOnly}
+          iconOnly={showIconOnly}
           onOpen={() => setImportModalVisible(true)}
         />
       )
@@ -2919,7 +3084,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
         <UniExportMenuButton<T>
           key="export"
           size={toolBarButtonSize}
-          iconOnly={iconOnly}
+          iconOnly={showIconOnly}
           buttonText={exportButtonText}
           datasets={exportDatasets}
           onExport={onExport}
@@ -2934,7 +3099,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
         <UniSyncButton
           key="sync"
           size={toolBarButtonSize}
-          iconOnly={iconOnly}
+          iconOnly={showIconOnly}
           onSync={onSync}
           buttonText={syncButtonText}
         />
@@ -2969,11 +3134,11 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
           aria-label={statCardsHint}
           aria-pressed={statCardsCtx.visible}
         >
-          {iconOnly ? null : statCardsLabel}
+          {showIconOnly ? null : statCardsLabel}
         </Button>
       )
       rightButtons.push(
-        iconOnly ? (
+        showIconOnly ? (
           <Tooltip key="stat-cards" title={statCardsHint}>
             {statCardsBtn}
           </Tooltip>
@@ -2994,11 +3159,11 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
           onClick={() => onDatasetConfig()}
           aria-label={datasetLabel}
         >
-          {iconOnly ? null : datasetLabel}
+          {showIconOnly ? null : datasetLabel}
         </Button>
       )
       rightButtons.push(
-        iconOnly ? (
+        showIconOnly ? (
           <Tooltip key="dataset-config" title={datasetLabel}>
             {datasetBtn}
           </Tooltip>
@@ -3011,11 +3176,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     if (rightButtons.length === 0) return undefined
 
     return (
-      <UniTableDataActionIconOnlyContext.Provider value={iconOnly}>
-        <Space className="uni-table-data-actions" size="small" wrap={false}>
-          {rightButtons}
-        </Space>
-      </UniTableDataActionIconOnlyContext.Provider>
+      <UniTableListToolbarRightActions menuOnly={menuOnly}>{rightButtons}</UniTableListToolbarRightActions>
     )
   }
 
@@ -3041,6 +3202,8 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       gatedShowEditButton,
       permissionGates.canRead,
       restProps.toolBarRender,
+      isMobile,
+      toolbarRightReservePx,
     ],
   )
 
@@ -3069,25 +3232,44 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     notifyDataRefreshed()
   }, [mergedToolbarOptions.reload, reloadWithTanstackCacheBust])
 
-  const memoizedOptions = React.useMemo(() => ({
-    setting: {
-      listsHeight: 360,
-      checkedReset: false,
-      extra: (
-        <>
-          <TableZebraStripeSwitch checked={zebraStripeEnabled} onChange={handleZebraStripeChange} />
-          <TableColumnResetButton onResetResizable={handleColumnReset} />
-        </>
-      ),
-    },
-    fullScreen: false,
-    ...mergedToolbarOptions,
-    /** 密度固定为紧凑（small），不展示工具栏密度切换；置后以免被传入 options 覆盖 */
-    density: false,
-    reload: handleToolbarReload,
-  }), [mergedToolbarOptions, handleColumnReset, handleToolbarReload, zebraStripeEnabled, handleZebraStripeChange])
+  const memoizedOptions = React.useMemo(() => {
+    const { setting: pageSettingProp, ...restToolbarOptions } = mergedToolbarOptions
+    const pageSetting =
+      pageSettingProp && typeof pageSettingProp === 'object' ? (pageSettingProp as Record<string, unknown>) : {}
+    const { extra: pageSettingExtra, ...pageSettingRest } = pageSetting
+    return {
+      setting: {
+        listsHeight: 360,
+        checkedReset: false,
+        ...pageSettingRest,
+        extra: (
+          <>
+            {tableId ? <UniTableColumnWidthResizeHelp /> : null}
+            <TableZebraStripeSwitch checked={zebraStripeEnabled} onChange={handleZebraStripeChange} />
+            <TableColumnResetButton onResetResizable={handleColumnReset} />
+            {pageSettingExtra as React.ReactNode}
+          </>
+        ),
+      },
+      fullScreen: false,
+      ...restToolbarOptions,
+      /** 密度固定为紧凑（small），不展示工具栏密度切换；置后以免被传入 options 覆盖 */
+      density: false,
+      reload: handleToolbarReload,
+    }
+  }, [
+    mergedToolbarOptions,
+    handleColumnReset,
+    handleToolbarReload,
+    zebraStripeEnabled,
+    handleZebraStripeChange,
+    tableId,
+    t,
+  ])
 
-  const memoizedRightActions = !isMobile ? buildRightActions(dataActionIconOnly) : undefined
+  const memoizedRightActions = !isMobile
+    ? buildRightActions(dataActionIconOnly, dataActionMenuOnly)
+    : undefined
 
   const memoizedToolbar = React.useMemo(() => ({
     actions: [
@@ -3237,6 +3419,11 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   const restTableVirtual = (restProps as any).virtual === true
   const restTableScrollY = (restProps as any).scroll?.y
 
+  const scrollPolicyTableDataLength = React.useMemo(() => {
+    if (!requestInFlight) return tableData.length
+    return Math.min(tableData.length, displayedBodyRowCount)
+  }, [requestInFlight, tableData.length, displayedBodyRowCount])
+
   const scrollPolicyInput = React.useMemo(
     () => ({
       allowCustomScrollY,
@@ -3245,7 +3432,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       reportLayout,
       virtualized,
       restTableVirtual,
-      tableDataLength: tableData.length,
+      tableDataLength: scrollPolicyTableDataLength,
       currentPageSize,
       requestInFlight,
     }),
@@ -3256,7 +3443,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       reportLayout,
       virtualized,
       restTableVirtual,
-      tableData.length,
+      scrollPolicyTableDataLength,
       currentPageSize,
       requestInFlight,
     ],
@@ -3271,14 +3458,17 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   const [viewportScrollForced, setViewportScrollForced] = useState(false)
   const proTableBodyScrollYEnabled = reportLayout
     ? reportMeasuredScrollY != null
-    : policyScrollYEnabled || viewportScrollForced
+  : (policyScrollYEnabled || viewportScrollForced) &&
+    !(requestInFlight && scrollPolicyTableDataLength === 0)
   /** 仅数据/分页/视图变化时允许关回 natural；列宽与 loading 重跑不得当关限高的理由 */
-  const viewportRemeasureKey = `${currentViewType}|${currentPageSize}|${tableData.length}`
+  const viewportRemeasureKey = `${currentViewType}|${currentPageSize}|${scrollPolicyTableDataLength}|${displayedBodyRowCount}`
   const viewportRemeasureKeyRef = React.useRef(viewportRemeasureKey)
 
   const isEmptyTable = tableData.length === 0
+  /** 与 tbody 实测对齐：加载中 ProTable 已空而 tableData 未提交时仍按空表布局 */
+  const isVisuallyEmptyTable = isEmptyTable || displayedBodyRowCount === 0
   const emptyTableHasFixedColumns =
-    isEmptyTable && hasUniTableFixedColumns(effectiveTableColumns)
+    isVisuallyEmptyTable && hasUniTableFixedColumns(effectiveTableColumns)
   const tableHasRowSelection = enableRowSelection || !!normalizedUserRowSelection
   const tableHasExpandable = Boolean(
     (restProps as { expandable?: { expandedRowRender?: unknown; rowExpandable?: unknown } })
@@ -3292,12 +3482,17 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       columnsStateValue,
       effectiveTableColumns,
     )
-    return effectiveTableColumns.filter((col: any, index: number) => {
+    const visible = effectiveTableColumns.filter((col: any, index: number) => {
       if (col.hideInTable) return false
       const stateKey = getProColumnStateKey(col, index)
       return visibleState[stateKey]?.show !== false
     })
-  }, [effectiveTableColumns, columnsStateValue])
+    if (!tableId || !Object.keys(userColumnWidths).length) return visible
+    return applyUserColumnWidthOverrides(
+      visible as Record<string, unknown>[],
+      userColumnWidths,
+    )
+  }, [effectiveTableColumns, columnsStateValue, tableId, userColumnWidths])
 
   const layoutPlan = React.useMemo(
     () =>
@@ -3333,7 +3528,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       return { ...col, width: patch.width, minWidth: patch.minWidth }
     })
     // 空表 + 固定列：取消 fixed，避免 sticky 分表导致中间表头被吞（半宽双栏空态尤甚）
-    if (!isEmptyTable || !hasUniTableFixedColumns(withWidths)) return withWidths
+    if (!isVisuallyEmptyTable || !hasUniTableFixedColumns(withWidths)) return withWidths
     return withWidths.map((col: any) => {
       if (!col || typeof col !== 'object') return col
       const fixed = col.fixed
@@ -3341,7 +3536,32 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       const { fixed: _omitFixed, ...rest } = col
       return rest
     })
-  }, [effectiveTableColumns, layoutPlan.columns, isEmptyTable])
+  }, [effectiveTableColumns, layoutPlan.columns, isVisuallyEmptyTable])
+
+  const {
+    columns: proTableColumns,
+    components: resizableHeaderComponents,
+    resetColumns: resetResizableHeaderColumns,
+  } = useUniTableAntdResizableHeader({
+    enabled: Boolean(tableId),
+    sourceColumns: tableColumnsForRender as Record<string, unknown>[],
+    onResizeEndCommit: handleColumnWidthResizeEnd,
+  })
+
+  resetResizableHeaderRef.current = tableId ? resetResizableHeaderColumns : null
+
+  const restUserTableComponents = (restProps as { components?: Record<string, unknown> }).components
+  const mergedTableComponents = React.useMemo(() => {
+    if (!tableId || !resizableHeaderComponents) return restUserTableComponents
+    return {
+      ...(restUserTableComponents ?? {}),
+      header: {
+        ...((restUserTableComponents as { header?: Record<string, unknown> })?.header ?? {}),
+        ...resizableHeaderComponents.header,
+      },
+    }
+  }, [tableId, restUserTableComponents, resizableHeaderComponents])
+
   const computedTableScrollX = layoutPlan.scrollX
   /**
    * 空表已取消钉列：仍用布局引擎 scroll.x。
@@ -3473,10 +3693,15 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     showDelayedLoading,
     tableSummaryProp,
     tableDataLength: tableData.length,
+    scrollPolicyTableDataLength,
+    setDisplayedBodyRowCount,
     setContainerLayoutWidth,
     setDataActionIconOnly,
     dataActionIconOnlyRef,
     labeledDataActionsWidthRef,
+    setDataActionMenuOnly,
+    iconOnlyDataActionsWidthRef,
+    setToolbarRightReservePx,
     enableRowSelection,
     selectedRowKeysLength: selectedRowKeys.length,
     isMobile,
@@ -3605,6 +3830,40 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   /** 卡片/帮助等非表格视图：ProTable 隐藏，需单独 bordered 容器包裹工具栏与内容 */
   const showAltViewBorderedShell = !embedded && !isMobile && !isTableLikeView
 
+  const cardViewGridLayout = React.useMemo(() => {
+    if (!cardViewConfig) return null
+    const layout = cardViewConfig.layout ?? 'grid'
+    const minCardWidth = Math.max(200, Number(cardViewConfig.minCardWidth) || 300)
+    const hostWidth = resolveCardViewGridHostWidth(
+      containerLayoutWidth,
+      containerRef.current?.clientWidth ?? 0,
+    )
+    const desiredColumnCount =
+      resolveCardViewColumnCountFromScreens(screens, cardViewConfig.columns) ??
+      resolveCardViewColumnCount(hostWidth, cardViewConfig.columns)
+    const widthForClamp = Math.max(
+      hostWidth,
+      typeof window !== 'undefined' ? Math.max(576, window.innerWidth - 280) : 0,
+    )
+    const columnCount =
+      desiredColumnCount != null
+        ? clampCardViewColumnCountToHost(widthForClamp, minCardWidth, desiredColumnCount)
+        : undefined
+    const gridStyle = buildCardViewGridStyle({ layout, minCardWidth, columnCount })
+    const gridItemStyle: React.CSSProperties =
+      layout === 'waterfall'
+        ? { breakInside: 'avoid' as const, marginBottom: 16 }
+        : {
+            alignSelf: 'start',
+            minHeight: 0,
+            width: '100%',
+            minWidth: minCardWidth,
+            maxWidth: '100%',
+            boxSizing: 'border-box',
+          }
+    return { layout, gridStyle, gridItemStyle, groupByField: cardViewConfig.groupByField }
+  }, [cardViewConfig, containerLayoutWidth, currentViewType, screens])
+
   const effectiveToolbarButtonSize =
     toolBarButtonSize ?? (searchPlacement === 'toolbarLeft' ? 'small' : 'medium')
 
@@ -3701,7 +3960,21 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       )
     }
     return leftActions || undefined
-  }, [headerTitle, memoizedHeaderActions, memoizedUniSearch, searchPlacement])
+  },     [headerTitle, memoizedHeaderActions, memoizedUniSearch, searchPlacement])
+
+  const memoizedToolbarResolved = React.useMemo(() => {
+    if (searchPlacement !== 'toolbarRight') {
+      return memoizedToolbar
+    }
+    return {
+      actions: [
+        <div key="uni-search-toolbar-right" className="uni-search-toolbar-right-host">
+          {memoizedUniSearch}
+        </div>,
+        ...(memoizedToolbar.actions ?? []),
+      ],
+    }
+  }, [memoizedToolbar, memoizedUniSearch, searchPlacement])
 
   const hasListToolbarActions = Boolean(memoizedHeaderActions || memoizedRightActions)
 
@@ -3729,11 +4002,38 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
 
   const wrapAltViewBody = (body: React.ReactNode) =>
     showAltViewBorderedShell ? (
-      <div className="uni-table-pro-table uni-table-alt-view-shell">
-        <ProCard bordered styles={{ body: { padding: 16 } }}>
+      <div
+        className="uni-table-pro-table uni-table-alt-view-shell"
+        style={
+          fillViewportBody
+            ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }
+            : undefined
+        }
+      >
+        <ProCard
+          bordered
+          style={fillViewportBody ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } : undefined}
+          styles={{
+            body: fillViewportBody
+              ? {
+                  padding: 16,
+                  flex: 1,
+                  minHeight: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  overflow: 'hidden',
+                }
+              : { padding: 16 },
+          }}
+        >
           {altViewToolbarNode}
           {body}
         </ProCard>
+      </div>
+    ) : fillViewportBody ? (
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {altViewToolbarNode}
+        {body}
       </div>
     ) : (
       <>
@@ -3749,8 +4049,9 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
         className={[
           'uni-table-container',
           embedded ? 'uni-table-embedded' : '',
+          requestInFlight ? 'uni-table-request-in-flight' : '',
           layoutPlan.mode === 'scrollY' ? 'uni-table-scroll-y-mode' : 'uni-table-natural-height',
-          isEmptyTable ? 'uni-table-empty' : '',
+          isVisuallyEmptyTable ? 'uni-table-empty' : '',
           emptyTableHasFixedColumns ? 'uni-table-empty-has-fixed' : '',
           hasListToolbarActions ? 'uni-table-has-list-toolbar' : '',
           fillViewportBody ? 'uni-table-fill-viewport' : '',
@@ -3810,7 +4111,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
               headerTitle={memoizedHeaderTitle}
               actionRef={actionRefForProTable}
               formRef={formRef}
-              columns={tableColumnsForRender}
+              columns={proTableColumns}
               request={handleRequest}
               debounceTime={tableRequestDebounce}
               rowKey={rowKey}
@@ -3827,7 +4128,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
               cardBordered={!embedded}
               {...(!showLoading ? { loading: false } : loadingDelay > 0 ? { loading: showDelayedLoading } : {})}
               columnsState={mergedColumnsStateProp}
-              toolbar={memoizedToolbar}
+              toolbar={memoizedToolbarResolved}
               rowSelection={memoizedRowSelection}
               editable={memoizedEditable}
               pagination={memoizedPagination}
@@ -3933,7 +4234,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
                   ...(userSticky !== undefined ? { sticky: userSticky } : {}),
                   ...(mergedOnRow ? { onRow: mergedOnRow } : {}),
                   ...(useVirtual ? { virtual: true } : userVirtual !== undefined ? { virtual: userVirtual } : {}),
-                  ...(userComponents ? { components: userComponents } : {}),
+                  ...(mergedTableComponents ? { components: mergedTableComponents } : {}),
                   ...(mergedExpandable != null ? { expandable: mergedExpandable } : {}),
                   ...(mergedScroll != null ? { scroll: mergedScroll } : {}),
                 }
@@ -4011,21 +4312,27 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
 
           {/* 卡片视图 */}
           {currentViewType === 'card' && viewTypes.includes('card') && (
-            <div style={{ padding: 0, minHeight: '400px' }}>
+            <div
+              className={fillViewportBody ? 'uni-table-alt-view-scroll' : 'uni-table-card-view-body'}
+              style={{ padding: 0 }}
+            >
               {cardViewConfig?.renderCard ? (
                 tableData.length > 0 ? (
                   (() => {
-                    const layout = cardViewConfig.layout ?? 'grid'
-                    const groupByField = cardViewConfig.groupByField
-                    const minCardWidth = Math.max(200, Number(cardViewConfig.minCardWidth) || 300)
-                    const gridStyle: React.CSSProperties =
-                      layout === 'waterfall'
-                        ? { columns: `${minCardWidth}px auto`, columnGap: 16 }
-                        : {
-                            display: 'grid',
-                            gridTemplateColumns: `repeat(auto-fill, minmax(${minCardWidth}px, 1fr))`,
-                            gap: 16,
-                          }
+                    const layout = cardViewGridLayout?.layout ?? cardViewConfig.layout ?? 'grid'
+                    const groupByField =
+                      cardViewGridLayout?.groupByField ?? cardViewConfig.groupByField
+                    const gridStyle = cardViewGridLayout?.gridStyle ?? {
+                      display: 'grid',
+                      gridTemplateColumns: `repeat(auto-fill, minmax(${Math.max(200, Number(cardViewConfig.minCardWidth) || 300)}px, 1fr))`,
+                      gap: 16,
+                      width: '100%',
+                    }
+                    const gridItemStyle = cardViewGridLayout?.gridItemStyle ?? {
+                      alignSelf: 'start' as const,
+                      minHeight: 0,
+                      width: '100%',
+                    }
                     if (groupByField) {
                       const groups = new Map<string, T[]>()
                       tableData.forEach(item => {
@@ -4042,11 +4349,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
                                 {items.map((item, index) => (
                                   <div
                                     key={index}
-                                    style={
-                                      layout === 'waterfall'
-                                        ? { breakInside: 'avoid' as const, marginBottom: 16 }
-                                        : { height: '100%', minHeight: 0 }
-                                    }
+                                    style={gridItemStyle}
                                   >
                                     {cardViewConfig!.renderCard!(item, index)}
                                   </div>
@@ -4096,11 +4399,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
                           return cardSlots.map((slot) => (
                             <div
                               key={slot.key}
-                              style={
-                                layout === 'waterfall'
-                                  ? { breakInside: 'avoid' as const, marginBottom: 16 }
-                                  : { height: '100%', minHeight: 0 }
-                              }
+                              style={gridItemStyle}
                             >
                               {slot.kind === 'stack'
                                 ? stackGroups[slot.groupIndex].renderStack(

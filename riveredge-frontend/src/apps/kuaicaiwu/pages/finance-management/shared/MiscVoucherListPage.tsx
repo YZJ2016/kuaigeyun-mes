@@ -8,21 +8,28 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { PlusOutlined, PrinterOutlined } from '@ant-design/icons';
-import { App, Button, Col, Descriptions, Form, Input, InputNumber, Row, Select, Space, Table, theme } from 'antd';
-import type { TableColumnsType } from 'antd';
-import { useNavigate } from 'react-router-dom';
+import { ArrowLeftOutlined, PlusOutlined, PrinterOutlined } from '@ant-design/icons';
+import { App, Button, Col, Descriptions, Form, Input, InputNumber, Row, Select, Space, Spin, Table, Typography, theme } from 'antd';
 import { useLinkedDocumentDetail } from '../../../../../components/linked-document-detail';
-import { useOptionalFinanceVoucherDetail } from '../../../components/FinanceVoucherDetailProvider';
 import type { FormListFieldData } from 'antd/es/form/FormList';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { rowActionKind, rowActionLabelKeep } from '../../../../../components/uni-action';
 import {
-  FormModalTemplate,
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
   ListPageTemplate,
-  MODAL_CONFIG,
 } from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import {
+  miscVoucherCreatePath,
+  miscVoucherEditPath,
+  miscVoucherRouteFromListPath,
+  type MiscVoucherFormSeedState,
+} from './miscVoucherPaths';
 import { MiscVoucherDetailDrawer } from './MiscVoucherDetailDrawer';
 import { MODAL_NESTED_ABOVE_PARENT_OFFSET } from '../../../../../components/layout-templates/constants';
 import { UniDropdown, QuickCreateModal } from '../../../../../components/uni-dropdown';
@@ -65,7 +72,6 @@ import {
   mapAttachmentsToUploadList,
   normalizeDocumentAttachments,
   openDocumentAttachment,
-  type DocumentAttachmentFile,
 } from '../../../../kuaizhizao/utils/documentAttachments';
 import { resolveAdvancePayeeName } from './PaymentAdvancePayeeField';
 import { formatPayeeAccountFields } from '../../../utils/partnerPayeeAccounts';
@@ -90,7 +96,7 @@ import {
   type RelatedPurchaseReceiptRef,
 } from '../../../services/finance/other-expense';
 import { otherExpenseApplicationService } from '../../../services/finance/other-expense-application';
-import { UniPullCreateToolbar, type UniPullMenuItem } from '../../../../../components/uni-pull';
+import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import {
   buildUniPushMenuItem,
   buildUniPushMenuItems,
@@ -159,7 +165,7 @@ type VoucherRow = {
   counterparty_name?: string;
   payment_method?: string;
   notes?: string;
-  capabilities?: Record<string, { allowed: boolean; reason?: string | null } | undefined>;
+  capabilities?: Record<string, { allowed?: boolean; reason?: string }>;
   audit?: { phase?: string; allowed_actions?: string[]; [key: string]: unknown };
   receivable_id?: number | null;
   receivable_code?: string | null;
@@ -200,6 +206,9 @@ function mapOtherExpenseLinePreviewItems(
 }
 
 type MiscVoucherListPageProps = {
+  listPath: string;
+  formMenuNewTitleKey: string;
+  formMenuEditTitleKey: string;
   kind: VoucherKind;
   documentVariant?: DocumentVariant;
   auditEntityType: AuditEntityType;
@@ -358,6 +367,9 @@ const MiscCategoryQuickSelect: React.FC<MiscCategoryQuickSelectProps> = ({
 };
 
 export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
+  listPath,
+  formMenuNewTitleKey,
+  formMenuEditTitleKey,
   kind,
   documentVariant = 'default',
   auditEntityType,
@@ -373,10 +385,25 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
 }) => {
   const { t } = useTranslation();
   const { message: messageApi, modal } = App.useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const voucherRouteSlug = miscVoucherRouteFromListPath(listPath);
+  const voucherRouteSlugEsc = voucherRouteSlug.replace(/-/g, '\\-');
+  const editRouteMatch = location.pathname.match(
+    new RegExp(`/${voucherRouteSlugEsc}/(\\d+)/edit$`),
+  );
+  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
+  const isEditPage =
+    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
+  const isCreatePage = location.pathname.endsWith(`/${voucherRouteSlug}/new`);
+  const isFormPage = isCreatePage || isEditPage;
+  const leaveMiscVoucherFormPage = useLeaveFormTab(listPath);
+  const formPageInitRef = useRef<string | null>(null);
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [editingForForm, setEditingForForm] = useState<VoucherRow | null>(null);
   const { token } = theme.useToken();
   const linkedDetail = useLinkedDocumentDetail();
-  const navigate = useNavigate();
-  const financeVoucherDetail = useOptionalFinanceVoucherDetail();
   const actionRef = useRef<ActionType>();
   const tableRowsRef = useRef<VoucherRow[]>([]);
   const perms = useResourcePermissions(resource);
@@ -388,8 +415,6 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     [t, auditEnabled],
   );
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<VoucherRow | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -401,6 +426,9 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
   const [employeeOptions, setEmployeeOptions] = useState<DocumentFormSelectOption[]>([]);
   const [departmentOptions, setDepartmentOptions] = useState<Array<{ label: string; value: number }>>([]);
   const formRef = useRef<ProFormInstance>();
+  useSubmitShortcut(() => {
+    void formRef.current?.submit?.();
+  }, isFormPage);
   const pendingFormValuesRef = useRef<Record<string, unknown> | null>(null);
   const pullReceiptSupplierIdRef = useRef<number | null>(null);
   const purchaseReceiptLinkCloseRef = useRef<(() => void) | null>(null);
@@ -620,6 +648,15 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     runMiscAuditBatch,
     auditEnabled,
   ]);
+
+  const incomeToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(
+    () => [
+      ...incomeToolbarAuditMenus.submitItems,
+      { key: 'misc-voucher-batch-div', label: '—', disabled: true, onClick: () => {} },
+      ...incomeToolbarAuditMenus.auditItems,
+    ],
+    [incomeToolbarAuditMenus.auditItems, incomeToolbarAuditMenus.submitItems],
+  );
 
   const incomeReviewStatusEnum = useMemo(
     () => ({
@@ -934,8 +971,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
         if (selectedRows.length > 1) {
           messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
         }
-        setEditing(null);
-        setModalOpen(true);
+        navigate(miscVoucherCreatePath(listPath));
       } catch (e) {
         messageApi.error(getApiErrorMessage(e, t(`${i18nPrefix}.loadPullFailed`)));
       }
@@ -974,7 +1010,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     purchaseReceiptLinkQuery.openModal();
   }, [i18nPrefix, kind, messageApi, purchaseReceiptLinkQuery, t]);
 
-  const purchaseReceiptLinkColumns: TableColumnsType<OtherExpensePurchaseReceiptLinkCandidate> = useMemo(
+  const purchaseReceiptLinkColumns: ProColumns<OtherExpensePurchaseReceiptLinkCandidate>[] = useMemo(
     () => [
       {
         title: t(`${i18nPrefix}.pull.col.receiptCode`),
@@ -1040,9 +1076,8 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
   );
 
   const openCreate = useCallback(() => {
-    setEditing(null);
-    setModalOpen(true);
-  }, []);
+    navigate(miscVoucherCreatePath(listPath));
+  }, [listPath, navigate]);
 
   const fillPendingFormFromVoucher = useCallback(
     (full: Awaited<ReturnType<typeof service.get>>, options?: { forCopy?: boolean }) => {
@@ -1126,21 +1161,14 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
   );
 
   const openEdit = useCallback(
-    async (row: VoucherRow) => {
+    (row: VoucherRow) => {
       if (!capAllowed(row, 'update')) {
         messageApi.warning(t('common.updateFailed'));
         return;
       }
-      try {
-        const full = await service.get(row.id);
-        setEditing(row);
-        fillPendingFormFromVoucher(full);
-        setModalOpen(true);
-      } catch (e) {
-        messageApi.error(getApiErrorMessage(e, t(`${i18nPrefix}.loadFailed`)));
-      }
+      navigate(miscVoucherEditPath(listPath, row.id));
     },
-    [fillPendingFormFromVoucher, i18nPrefix, messageApi, service, t],
+    [listPath, messageApi, navigate, t],
   );
 
   const canCopySelectedVoucher = isExpenseApplication || isOtherExpenseDoc;
@@ -1162,9 +1190,12 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     }
     try {
       const full = await service.get(row.id);
-      setEditing(null);
       fillPendingFormFromVoucher(full, { forCopy: true });
-      setModalOpen(true);
+      const seed = pendingFormValuesRef.current;
+      pendingFormValuesRef.current = null;
+      navigate(miscVoucherCreatePath(listPath), {
+        state: { miscVoucherFormSeed: seed } satisfies MiscVoucherFormSeedState,
+      });
     } catch (e) {
       messageApi.error(getApiErrorMessage(e, t(`${i18nPrefix}.loadFailed`)));
     }
@@ -1173,7 +1204,9 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     fillPendingFormFromVoucher,
     i18nPrefix,
     isExpenseApplication,
+    listPath,
     messageApi,
+    navigate,
     selectedRowsForBatch,
     service,
     t,
@@ -1208,7 +1241,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     const bankId = (detailRow as { bank_account_id?: number } | null)?.bank_account_id;
     if (!bankId) return '';
     const acc = bankAccounts.find((a) => a.id === bankId);
-    return acc ? formatBankAccountOptionLabel(acc) : '';
+    return acc ? formatBankAccountOptionLabel(acc, t) : '';
   }, [bankAccounts, detailRow, t]);
 
   const handleSave = async (values: Record<string, unknown>) => {
@@ -1320,9 +1353,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
         isExpenseKind ? undefined : (values.bank_account_id as number | undefined),
       department_id: departmentIdRaw,
       department_name: departmentName,
-      attachments: normalizeDocumentAttachments(
-        values.attachments as DocumentAttachmentFile[] | null | undefined,
-      ),
+      attachments: normalizeDocumentAttachments(values.attachments),
       notes: values.notes,
       lines,
       ...(kind === 'expense' ? { related_purchase_receipts } : {}),
@@ -1344,14 +1375,14 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
           }
         : {}),
     };
-    if (editing) {
-      await service.update(editing.id, payload);
+    if (editingForForm && isEditPage) {
+      await service.update(editingForForm.id, payload);
       messageApi.success(t('common.updateSuccess'));
     } else {
       await service.create(payload);
       messageApi.success(t('common.createSuccess'));
     }
-    setModalOpen(false);
+    leaveMiscVoucherFormPage();
     actionRef.current?.reload();
   };
 
@@ -1469,13 +1500,13 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     };
   }, [isExpenseApplication, kind, selectedVoucherForToolbar]);
 
-  const toolbarPushTargets = useMemo<Record<string, string | string[]> | undefined>(() => {
+  const toolbarPushTargets = useMemo(() => {
     if (isExpenseApplication) {
-      return { 'push-other-expense': 'other_expense' } as Record<string, string | string[]>;
+      return { 'push-other-expense': 'other_expense' };
     }
-    return {
-      'push-finance': kind === 'income' ? 'receipt' : 'payment',
-    } as Record<string, string | string[]>;
+    return kind === 'income'
+      ? { 'push-finance': 'receipt' }
+      : { 'push-finance': 'payment' };
   }, [isExpenseApplication, kind]);
 
   const handleBatchDelete = useCallback(
@@ -1594,6 +1625,8 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
             ? [
                 {
                   title: t('app.kuaizhizao.common.colLineMaterials'),
+                  key: DOCUMENT_LINE_MATERIALS_KEY,
+                  dataIndex: 'lines',
                   ...DOCUMENT_LINE_MATERIALS_COLUMN_WIDTH_FLAGS,
                   hideInSearch: true,
                   render: (_: unknown, r: VoucherRow) =>
@@ -1741,246 +1774,114 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     ],
   );
 
-  const createButtonText = t(createButtonI18nKey ?? `${i18nPrefix}.createButton`);
-  const usePullCreateToolbar = Boolean(
-    perms.canCreate && (pullFromApplicationAction || isExpenseApplication || isOtherExpenseDoc),
-  );
 
-  const pullCreateToolbarMenuItems = useMemo(() => {
-    const items: UniPullMenuItem[] = [];
-    if (pullFromApplicationAction) {
-      items.push(
-        ...buildKuaicaiwuPullCreateMenuItems([
-          {
-            key: 'pull-from-application',
-            actionKey: 'other_expense.pull_from_application',
-            onClick: pullFromApplicationQuery.openModal,
-          },
-        ]),
-      );
+  const applyMiscVoucherCreateDefaults = () => {
+    formRef.current?.setFieldsValue({
+      business_date: dayjs(),
+      counterparty_kind: isOtherExpenseDoc ? 'supplier' : isExpenseKind ? 'other' : 'none',
+      ...(isOtherExpenseDoc ? { payable_recognition: orgLedgerRecognitionDefault } : {}),
+      ...(isExpenseKind
+        ? {
+            payment_method: BANK_TRANSFER_PAYMENT_METHOD,
+            employee_advance_enabled: false,
+          }
+        : { payment_method: BANK_TRANSFER_PAYMENT_METHOD }),
+      related_purchase_receipts: [],
+      lines: [{}],
+    });
+  };
+
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      setEditingForForm(null);
+      return;
     }
-    if (canCopySelectedVoucher) {
-      if (items.length > 0) {
-        items.push({ type: 'divider', key: 'copy-selected-divider' });
+    if (isCreatePage) {
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setEditingForForm(null);
+      const pending = pendingFormValuesRef.current;
+      const copyState = location.state as MiscVoucherFormSeedState | null;
+      const seed = pending ?? copyState?.miscVoucherFormSeed;
+      pendingFormValuesRef.current = null;
+      formRef.current?.resetFields();
+      if (seed) {
+        formRef.current?.setFieldsValue(seed);
+      } else {
+        applyMiscVoucherCreateDefaults();
       }
-      items.push({
-        key: 'copy-selected',
-        label: t(
-          isExpenseApplication
-            ? 'app.kuaicaiwu.otherExpenseApplication.copySelectedCreate'
-            : `${i18nPrefix}.copySelectedCreate`,
-        ),
-        disabled: selectedRowsForBatch.length !== 1,
-        onClick: () => void openCopySelectedVoucher(),
-      });
+      return;
     }
-    return items;
+    if (!isEditPage || editRouteId == null) return;
+    const initKey = `edit-${editRouteId}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void service
+      .get(editRouteId)
+      .then((full) => {
+        if (!capAllowed(full, 'update')) {
+          messageApi.error(t('common.updateFailed'));
+          leaveMiscVoucherFormPage();
+          return;
+        }
+        setEditingForForm(full);
+        fillPendingFormFromVoucher(full);
+        const pending = pendingFormValuesRef.current;
+        pendingFormValuesRef.current = null;
+        if (pending) {
+          formRef.current?.setFieldsValue(pending);
+        }
+      })
+      .catch((e) => {
+        messageApi.error(getApiErrorMessage(e, t(`${i18nPrefix}.loadFailed`)));
+        leaveMiscVoucherFormPage();
+      })
+      .finally(() => setFormPageLoading(false));
   }, [
-    canCopySelectedVoucher,
+    editRouteId,
+    fillPendingFormFromVoucher,
     i18nPrefix,
-    isExpenseApplication,
-    openCopySelectedVoucher,
-    pullFromApplicationAction,
-    pullFromApplicationQuery.openModal,
-    selectedRowsForBatch.length,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    leaveMiscVoucherFormPage,
+    location.key,
+    location.state,
+    messageApi,
+    service,
     t,
   ]);
 
-  const rowSelectionEnabled =
-    perms.canDelete ||
-    Boolean(perms.canAction?.('submit')) ||
-    Boolean(perms.canAction?.('approve')) ||
-    Boolean(perms.canAction?.('audit')) ||
-    Boolean(perms.canAction?.('push')) ||
-    (Boolean(perms.canCreate) && canCopySelectedVoucher);
-
-  return (
+  const miscVoucherFormPageHeader = (
     <>
-      <ListPageTemplate>
-        <UniTable<VoucherRow>
-          actionRef={actionRef}
-          permissionResource={resource}
-          columnPersistenceId={columnPersistenceId}
-          headerTitle={t(menuTitleKey)}
-          rowKey="id"
-          columns={columns}
-          pinnedTabsField={
-            incomeSaveSubmitSplit ? FINANCE_INVOICE_PINNED_REVIEW_FIELD : FINANCE_DOC_PINNED_STATUS_FIELD
-          }
-          showAdvancedSearch
-          skipFuzzyPinyinClientFilter={isOtherExpenseDoc}
-          showCreateButton={Boolean(perms.canCreate) && !usePullCreateToolbar}
-          createButtonText={createButtonText}
-          onCreate={openCreate}
-          enableRowSelection={rowSelectionEnabled}
-          selectedRowKeys={selectedRowKeys}
-          onRowSelectionChange={setSelectedRowKeys}
-          showDeleteButton={Boolean(perms.canDelete)}
-          deleteButtonText={t('common.delete')}
-          onDelete={handleBatchDelete}
-          deleteConfirmTitle={(count) => t(`${i18nPrefix}.confirmBatchDelete`, { count })}
-          toolBarActionsAfterCreate={[
-            <UniPushToolbarButton
-              key={`misc-voucher-push-${selectedVoucherForToolbar?.id ?? 'none'}`}
-              menuItems={toolbarPushMenuItems}
-              disabled={selectedRowKeys.length !== 1 || !selectedVoucherForToolbar}
-              disabledReason={toolbarPushDisabledReason}
-              sourceDocument={toolbarPushSourceDocument}
-              pushTargets={toolbarPushTargets}
-            />,
-          ]}
-          toolBarActions={
-            incomeSaveSubmitSplit
-              ? [
-                  <UniBatchMenuButton
-                    key="other-income-submit"
-                    selectedRowKeys={selectedRowKeys}
-                    buttonText={t('common.submit')}
-                    menuItems={incomeToolbarAuditMenus.submitItems}
-                  />,
-                  <UniBatchMenuButton
-                    key="other-income-audit"
-                    selectedRowKeys={selectedRowKeys}
-                    buttonText={t('components.uniAction.audit')}
-                    menuItems={incomeToolbarAuditMenus.auditItems}
-                  />,
-                ]
-              : undefined
-          }
-          toolBarActionsBeforeCreate={
-            usePullCreateToolbar
-              ? [
-                  <UniPullCreateToolbar
-                    key="pull-create-other-expense"
-                    compactKey="pull-create-other-expense"
-                    createIcon={<PlusOutlined />}
-                    createLabel={createButtonText}
-                    onCreate={openCreate}
-                    menuItems={pullCreateToolbarMenuItems}
-                  />,
-                ]
-              : undefined
-          }
-          toolBarActionsAfterDelete={
-            incomeSaveSubmitSplit
-              ? undefined
-              : [
-                  <UniAuditBatchMenuButton
-                    key="misc-voucher-batch-audit"
-                    selectedRowKeys={selectedRowKeys}
-                    selectedRecords={selectedRowsForBatch}
-                    auditEnabled={auditEnabled}
-                    permGates={perms}
-                    handlers={auditBatchHandlers}
-                    auditEntity={{
-                      entityType: auditEntityType,
-                      entityName: miscAuditEntityName,
-                    }}
-                    onSuccess={handleAuditBatchSuccess}
-                    toolBarButtonSize="middle"
-                  />,
-                ]
-          }
-          rightToolBarActionsBeforeExport={
-            isOtherExpenseDoc
-              ? [
-                  <UniCapabilityBatchButton
-                    key="other-expense-print"
-                    selectedRowKeys={selectedRowKeys}
-                    selectedRecords={selectedRowsForBatch}
-                    capabilityKey="print"
-                    permAllowed={Boolean(perms.canPrint)}
-                    batchAllowed={(records, perm) =>
-                      Boolean(perm) &&
-                      records.some((record) => record.capabilities?.print?.allowed === true)
-                    }
-                    singleOnly
-                    onRun={async (id) => {
-                      openPrint({ documentType: 'other_expense', documentId: id });
-                    }}
-                    labels={{
-                      single: t('components.uniAction.print'),
-                      batch: t('components.uniAction.print'),
-                    }}
-                    icon={<PrinterOutlined />}
-                    size="medium"
-                  />,
-                ]
-              : undefined
-          }
-          onTableDataChange={(rows) => {
-            tableRowsRef.current = rows;
-          }}
-          request={async (params, _sort, _filter, searchFormValues) => {
-            const reviewFilter = pickSearchString(searchFormValues, 'review_status') ?? params.review_status;
-            const statusFilter = pickSearchString(searchFormValues, 'status') ?? params.status;
-            const keywordParams = resolveMiscVoucherListKeywordParams(searchFormValues, {
-              codeField,
-              partnerNameField: 'counterparty_name',
-              lineSearchField: 'lineKeyword',
-            });
-            const res = await service.list({
-              skip: ((params.current ?? 1) - 1) * (params.pageSize ?? 20),
-              limit: params.pageSize ?? 20,
-              ...keywordParams,
-              ...(incomeSaveSubmitSplit
-                ? { review_status: reviewFilter }
-                : { status: statusFilter }),
-            });
-            return { data: res.items, success: true, total: res.total };
-          }}
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveMiscVoucherFormPage}
         />
-      </ListPageTemplate>
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {isCreatePage ? t(formMenuNewTitleKey) : t(formMenuEditTitleKey)}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveMiscVoucherFormPage}
+        onSaveDraft={() => void formRef.current?.submit?.()}
+        onPrimarySubmit={() => void formRef.current?.submit?.()}
+        isCreatePage={isCreatePage}
+        showSaveDraft={false}
+        showCommitSubmit={false}
+        primaryLoading={formSubmitting}
+      />
+    </>
+  );
 
-      <FormModalTemplate
-        open={modalOpen}
-        formRef={formRef}
-        isEdit={editing != null}
-        title={
-          editing
-            ? t(editTitleI18nKey ?? `${i18nPrefix}.editTitle`)
-            : t(createTitleI18nKey ?? `${i18nPrefix}.createTitle`)
-        }
-        onClose={() => setModalOpen(false)}
-        afterOpenChange={(open) => {
-          if (!open) {
-            formRef.current?.resetFields();
-            setEditing(null);
-            pendingFormValuesRef.current = null;
-            return;
-          }
-          const pending = pendingFormValuesRef.current;
-          if (pending) {
-            formRef.current?.setFieldsValue(pending);
-            pendingFormValuesRef.current = null;
-            return;
-          }
-          if (editing == null) {
-            formRef.current?.setFieldsValue({
-              business_date: dayjs(),
-              counterparty_kind: isOtherExpenseDoc ? 'supplier' : isExpenseKind ? 'other' : 'none',
-              ...(isOtherExpenseDoc ? { payable_recognition: orgLedgerRecognitionDefault } : {}),
-              ...(isExpenseKind
-                ? {
-                    payment_method: BANK_TRANSFER_PAYMENT_METHOD,
-                    employee_advance_enabled: false,
-                  }
-                : { payment_method: BANK_TRANSFER_PAYMENT_METHOD }),
-              related_purchase_receipts: [],
-              lines: [{}],
-            });
-          }
-        }}
-        onFinish={async (values) => {
-          try {
-            await handleSave(values as Record<string, unknown>);
-          } catch (e) {
-            messageApi.error(getApiErrorMessage(e, t('common.saveFailed')));
-          }
-        }}
-        width={MODAL_CONFIG.LARGE_WIDTH}
-        grid={false}
-      >
+  const renderMiscVoucherFormFields = () => (
+    <>
         <Row gutter={16}>
           <Col span={12}>
             <ProFormDatePicker
@@ -2384,94 +2285,22 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
         <Form.Item name="source_code" hidden>
           <FormValueSink />
         </Form.Item>
-      </FormModalTemplate>
+    </>
+  );
 
-      <MiscVoucherDetailDrawer
-        open={detailOpen}
-        onClose={() => {
-          setDetailOpen(false);
-          setDetailError(null);
-        }}
-        loading={detailLoading}
-        error={detailError}
-        onRetry={
-          detailRow?.id
-            ? () => {
-                const id = detailRow.id;
-                setDetailLoading(true);
-                setDetailError(null);
-                void service
-                  .get(id)
-                  .then((full) => setDetailRow(full))
-                  .catch((e) => {
-                    const msg = getApiErrorMessage(e, t(`${i18nPrefix}.loadFailed`));
-                    setDetailError(msg);
-                  })
-                  .finally(() => setDetailLoading(false));
-              }
-            : undefined
-        }
-        record={detailRow}
-        codeField={codeField}
-        i18nPrefix={i18nPrefix}
-        kind={kind}
-        isExpenseApplication={isExpenseApplication}
-        isOtherExpenseDoc={isOtherExpenseDoc}
-        bankAccountLabel={detailBankAccountLabel}
-        documentType={auditEntityType}
-        renderDocumentStatus={renderMiscDocumentStatus}
-        onOpenLinkedDocument={(type, id) => {
-          if (type === 'receivable' || type === 'payable') {
-            navigate(`/apps/kuaicaiwu/finance-management/${type}s/${id}`);
-            return;
-          }
-          if ((type === 'receipt' || type === 'payment') && financeVoucherDetail) {
-            financeVoucherDetail.openFinanceVoucherDetail({ kind: type, id: Number(id) });
-            return;
-          }
-          linkedDetail?.openLinkedDocumentDetail(type, id);
-        }}
-        extra={
-          detailRow ? (
-            <Space>
-              <UniWorkflowActions
-                record={detailRow}
-                entityType={auditEntityType}
-                auditNodeKey={auditEntityType}
-                resourcePrefix={resource}
-                workflowAuditEnabled={auditEnabled}
-                entityName={t(menuTitleKey)}
-                statusField="status"
-                reviewStatusField="review_status"
-                {...miscWorkflowStatuses}
-                theme="default"
-                size="medium"
-                onSuccess={() => reloadAfterWorkflow(detailRow.id)}
-              />
-              {isOtherExpenseDoc &&
-              perms.canPrint &&
-              detailRow.capabilities?.print?.allowed !== false ? (
-                <Button
-                  icon={<PrinterOutlined />}
-                  onClick={() =>
-                    openPrint({ documentType: 'other_expense', documentId: detailRow.id })
-                  }
-                >
-                  {t('components.uniAction.print')}
-                </Button>
-              ) : null}
-              {isExpenseApplication &&
-              detailRow.capabilities?.push_other_expense?.allowed &&
-              perms.canAction?.('push') ? (
-                <Button type="primary" onClick={() => void handlePushOtherExpense(detailRow)}>
-                  {t('app.kuaicaiwu.otherExpenseApplication.pushOtherExpense')}
-                </Button>
-              ) : null}
-            </Space>
-          ) : null
-        }
-      />
+  const handleMiscVoucherFormFinish = async (values: Record<string, unknown>) => {
+    setFormSubmitting(true);
+    try {
+      await handleSave(values);
+    } catch (e) {
+      messageApi.error(getApiErrorMessage(e, t('common.saveFailed')));
+    } finally {
+      setFormSubmitting(false);
+    }
+  };
 
+  const miscVoucherPullModals = (
+    <>
       {pullFromApplicationAction ? (
         <UniPullQueryModal<OtherExpenseApplicationPullCandidate>
           open={pullFromApplicationQuery.open}
@@ -2524,7 +2353,6 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
           okText={t('common.next')}
         />
       ) : null}
-
       {kind === 'expense' ? (
         <UniPullQueryModal<OtherExpensePurchaseReceiptLinkCandidate>
           open={purchaseReceiptLinkQuery.open}
@@ -2557,6 +2385,325 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
           okText={t('common.confirm')}
         />
       ) : null}
+    </>
+  );
+
+  if (isFormPage) {
+    return (
+      <>
+        <DocumentFormPageLayout header={miscVoucherFormPageHeader}>
+          <Spin spinning={formPageLoading || formSubmitting}>
+            <div className="form-modal-content-inner">
+              <ProForm
+                formRef={formRef}
+                grid={false}
+                layout="vertical"
+                submitter={false}
+                onFinish={handleMiscVoucherFormFinish}
+                onFinishFailed={({ errorFields }) => {
+                  const first = errorFields?.[0];
+                  const errText = first?.errors?.filter(Boolean)[0];
+                  messageApi.error(
+                    errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                  );
+                }}
+                scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+              >
+                {renderMiscVoucherFormFields()}
+              </ProForm>
+            </div>
+          </Spin>
+        </DocumentFormPageLayout>
+        {miscVoucherPullModals}
+        {incomeSaveSubmitSplit ? miscIncomeAuditModal : null}
+      </>
+    );
+  }
+
+
+  const createButtonText = t(createButtonI18nKey ?? `${i18nPrefix}.createButton`);
+  const usePullCreateToolbar = Boolean(
+    perms.canCreate && (pullFromApplicationAction || isExpenseApplication || isOtherExpenseDoc),
+  );
+
+  const pullCreateToolbarMenuItems = useMemo(() => {
+    const items: UniBatchMenuItem[] = [];
+    if (pullFromApplicationAction) {
+      items.push(
+        ...buildKuaicaiwuPullCreateMenuItems([
+          {
+            key: 'pull-from-application',
+            actionKey: 'other_expense.pull_from_application',
+            onClick: pullFromApplicationQuery.openModal,
+          },
+        ]),
+      );
+    }
+    if (canCopySelectedVoucher) {
+      if (items.length > 0) {
+        items.push({ type: 'divider', key: 'copy-selected-divider' });
+      }
+      items.push({
+        key: 'copy-selected',
+        label: t(
+          isExpenseApplication
+            ? 'app.kuaicaiwu.otherExpenseApplication.copySelectedCreate'
+            : `${i18nPrefix}.copySelectedCreate`,
+        ),
+        disabled: selectedRowsForBatch.length !== 1,
+        onClick: () => void openCopySelectedVoucher(),
+      });
+    }
+    return items;
+  }, [
+    canCopySelectedVoucher,
+    i18nPrefix,
+    isExpenseApplication,
+    openCopySelectedVoucher,
+    pullFromApplicationAction,
+    pullFromApplicationQuery.openModal,
+    selectedRowsForBatch.length,
+    t,
+  ]);
+
+  const rowSelectionEnabled =
+    perms.canDelete ||
+    Boolean(perms.canAction?.('submit')) ||
+    Boolean(perms.canAction?.('approve')) ||
+    Boolean(perms.canAction?.('audit')) ||
+    Boolean(perms.canAction?.('push')) ||
+    (Boolean(perms.canCreate) && canCopySelectedVoucher);
+
+  return (
+    <>
+      <ListPageTemplate>
+        <UniTable<VoucherRow>
+          actionRef={actionRef}
+          permissionResource={resource}
+          columnPersistenceId={columnPersistenceId}
+          headerTitle={t(menuTitleKey)}
+          rowKey="id"
+          columns={columns}
+          pinnedTabsField={
+            incomeSaveSubmitSplit ? FINANCE_INVOICE_PINNED_REVIEW_FIELD : FINANCE_DOC_PINNED_STATUS_FIELD
+          }
+          showAdvancedSearch
+          skipFuzzyPinyinClientFilter={isOtherExpenseDoc}
+          showCreateButton={Boolean(perms.canCreate) && !usePullCreateToolbar}
+          createButtonText={createButtonText}
+          onCreate={openCreate}
+          enableRowSelection={rowSelectionEnabled}
+          selectedRowKeys={selectedRowKeys}
+          onRowSelectionChange={setSelectedRowKeys}
+          showDeleteButton={Boolean(perms.canDelete)}
+          deleteButtonText={t('common.delete')}
+          onDelete={handleBatchDelete}
+          deleteConfirmTitle={(count) => t(`${i18nPrefix}.confirmBatchDelete`, { count })}
+          toolBarActionsAfterCreate={[
+            <UniPushToolbarButton
+              key={`misc-voucher-push-${selectedVoucherForToolbar?.id ?? 'none'}`}
+              menuItems={toolbarPushMenuItems}
+              disabled={selectedRowKeys.length !== 1 || !selectedVoucherForToolbar}
+              disabledReason={toolbarPushDisabledReason}
+              sourceDocument={toolbarPushSourceDocument}
+              pushTargets={toolbarPushTargets}
+            />,
+          ]}
+          toolBarActions={
+            incomeSaveSubmitSplit
+              ? [
+                  <UniBatchMenuButton
+                    key="other-income-submit"
+                    selectedRowKeys={selectedRowKeys}
+                    buttonText={t('common.submit')}
+                    menuItems={incomeToolbarAuditMenus.submitItems}
+                  />,
+                  <UniBatchMenuButton
+                    key="other-income-audit"
+                    selectedRowKeys={selectedRowKeys}
+                    buttonText={t('components.uniAction.audit')}
+                    menuItems={incomeToolbarAuditMenus.auditItems}
+                  />,
+                ]
+              : undefined
+          }
+          toolBarActionsBeforeCreate={
+            usePullCreateToolbar
+              ? [
+                  <UniPullCreateToolbar
+                    key="pull-create-other-expense"
+                    compactKey="pull-create-other-expense"
+                    createIcon={<PlusOutlined />}
+                    createLabel={createButtonText}
+                    onCreate={openCreate}
+                    menuItems={pullCreateToolbarMenuItems}
+                  />,
+                ]
+              : undefined
+          }
+          toolBarActionsAfterBatch={
+            incomeSaveSubmitSplit
+              ? [
+                  <UniBatchMenuButton
+                    key="misc-voucher-batch-actions"
+                    selectedRowKeys={selectedRowKeys}
+                    menuItems={incomeToolbarBatchMenuItems}
+                    buttonText={t('components.uniBatch.batchActions')}
+                    appendAuditDetail={false}
+                  />,
+                ]
+              : undefined
+          }
+          toolBarActionsAfterDelete={
+            incomeSaveSubmitSplit
+              ? undefined
+              : [
+                  <UniAuditBatchMenuButton
+                    key="misc-voucher-batch-audit"
+                    selectedRowKeys={selectedRowKeys}
+                    selectedRecords={selectedRowsForBatch}
+                    auditEnabled={auditEnabled}
+                    permGates={perms}
+                    handlers={auditBatchHandlers}
+                    auditEntity={{
+                      entityType: auditEntityType,
+                      entityName: miscAuditEntityName,
+                    }}
+                    onSuccess={handleAuditBatchSuccess}
+                    toolBarButtonSize="middle"
+                  />,
+                ]
+          }
+          rightToolBarActionsBeforeExport={
+            isOtherExpenseDoc
+              ? [
+                  <UniCapabilityBatchButton
+                    key="other-expense-print"
+                    selectedRowKeys={selectedRowKeys}
+                    selectedRecords={selectedRowsForBatch}
+                    capabilityKey="print"
+                    permAllowed={Boolean(perms.canPrint)}
+                    batchAllowed={(records, perm) =>
+                      Boolean(perm) &&
+                      records.some((record) => record.capabilities?.print?.allowed === true)
+                    }
+                    singleOnly
+                    onRun={async (id) => {
+                      openPrint({ documentType: 'other_expense', documentId: id });
+                    }}
+                    labels={{
+                      single: t('components.uniAction.print'),
+                      batch: t('components.uniAction.print'),
+                    }}
+                    icon={<PrinterOutlined />}
+                    size="medium"
+                  />,
+                ]
+              : undefined
+          }
+          onTableDataChange={(rows) => {
+            tableRowsRef.current = rows;
+          }}
+          request={async (params, _sort, _filter, searchFormValues) => {
+            const reviewFilter = pickSearchString(searchFormValues, 'review_status') ?? params.review_status;
+            const statusFilter = pickSearchString(searchFormValues, 'status') ?? params.status;
+            const keywordParams = resolveMiscVoucherListKeywordParams(searchFormValues, {
+              codeField,
+              partnerNameField: 'counterparty_name',
+              lineSearchField: 'lineKeyword',
+            });
+            const res = await service.list({
+              skip: ((params.current ?? 1) - 1) * (params.pageSize ?? 20),
+              limit: params.pageSize ?? 20,
+              ...keywordParams,
+              ...(incomeSaveSubmitSplit
+                ? { review_status: reviewFilter }
+                : { status: statusFilter }),
+            });
+            return { data: res.items, success: true, total: res.total };
+          }}
+        />
+      </ListPageTemplate>
+
+
+
+      <MiscVoucherDetailDrawer
+        open={detailOpen}
+        onClose={() => {
+          setDetailOpen(false);
+          setDetailError(null);
+        }}
+        loading={detailLoading}
+        error={detailError}
+        onRetry={
+          detailRow?.id
+            ? () => {
+                const id = detailRow.id;
+                setDetailLoading(true);
+                setDetailError(null);
+                void service
+                  .get(id)
+                  .then((full) => setDetailRow(full))
+                  .catch((e) => {
+                    const msg = getApiErrorMessage(e, t(`${i18nPrefix}.loadFailed`));
+                    setDetailError(msg);
+                  })
+                  .finally(() => setDetailLoading(false));
+              }
+            : undefined
+        }
+        record={detailRow}
+        codeField={codeField}
+        i18nPrefix={i18nPrefix}
+        kind={kind}
+        isExpenseApplication={isExpenseApplication}
+        isOtherExpenseDoc={isOtherExpenseDoc}
+        bankAccountLabel={detailBankAccountLabel}
+        documentType={auditEntityType}
+        renderDocumentStatus={renderMiscDocumentStatus}
+        onOpenLinkedDocument={(type, id) => linkedDetail?.openLinkedDocumentDetail(type, id)}
+        extra={
+          detailRow ? (
+            <Space>
+              <UniWorkflowActions
+                record={detailRow}
+                entityType={auditEntityType}
+                auditNodeKey={auditEntityType}
+                resourcePrefix={resource}
+                workflowAuditEnabled={auditEnabled}
+                entityName={t(menuTitleKey)}
+                statusField="status"
+                reviewStatusField="review_status"
+                {...miscWorkflowStatuses}
+                theme="default"
+                size="middle"
+                onSuccess={() => reloadAfterWorkflow(detailRow.id)}
+              />
+              {isOtherExpenseDoc &&
+              perms.canPrint &&
+              detailRow.capabilities?.print?.allowed !== false ? (
+                <Button
+                  icon={<PrinterOutlined />}
+                  onClick={() =>
+                    openPrint({ documentType: 'other_expense', documentId: detailRow.id })
+                  }
+                >
+                  {t('components.uniAction.print')}
+                </Button>
+              ) : null}
+              {isExpenseApplication &&
+              detailRow.capabilities?.push_other_expense?.allowed &&
+              perms.canAction?.('push') ? (
+                <Button type="primary" onClick={() => void handlePushOtherExpense(detailRow)}>
+                  {t('app.kuaicaiwu.otherExpenseApplication.pushOtherExpense')}
+                </Button>
+              ) : null}
+            </Space>
+          ) : null
+        }
+      />
+
+      {miscVoucherPullModals}
 
       {incomeSaveSubmitSplit ? miscIncomeAuditModal : null}
       {isOtherExpenseDoc ? PrintModal : null}

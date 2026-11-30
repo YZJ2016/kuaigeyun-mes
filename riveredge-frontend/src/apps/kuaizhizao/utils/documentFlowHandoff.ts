@@ -54,6 +54,7 @@ export type DocumentFlowHandoffConfig = {
 const SALES_ORDER_LIST = '/apps/kuaizhizao/sales-management/sales-orders';
 const SALES_ORDER_CREATE = `${SALES_ORDER_LIST}/new`;
 const SALES_REVIEW_LIST = '/apps/kuaizhizao/sales-management/sales-reviews';
+const SALES_REVIEW_CREATE = `${SALES_REVIEW_LIST}/new`;
 const WORK_ORDERS_LIST = '/apps/kuaizhizao/production-execution/work-orders';
 const PURCHASE_ORDER_LIST = '/apps/kuaizhizao/purchase-management/purchase-orders';
 const PURCHASE_ORDER_CREATE = `${PURCHASE_ORDER_LIST}/new`;
@@ -92,9 +93,9 @@ export const DOCUMENT_FLOW_HANDOFF_REGISTRY: Partial<
   },
   'sales_review.pull_from_quotation': {
     actionKey: 'sales_review.pull_from_quotation',
-    shell: 'formModal',
+    shell: 'uniTabEntry',
     targetListPath: SALES_REVIEW_LIST,
-    createPath: SALES_REVIEW_LIST,
+    createPath: SALES_REVIEW_CREATE,
     draftResourceKey: 'kuaizhizao:sales-review',
   },
   'sales_order.pull_from_sales_contract': {
@@ -226,6 +227,16 @@ function hydrateDocumentFlowDraftPayload(raw: Record<string, unknown>): Record<s
       return line;
     });
   }
+  const milestones = next.payment_milestones;
+  if (Array.isArray(milestones)) {
+    next.payment_milestones = milestones.map((row) => {
+      const milestone = { ...(row as Record<string, unknown>) };
+      if (milestone.planned_date != null) {
+        milestone.planned_date = coerceFormDate(milestone.planned_date) ?? undefined;
+      }
+      return milestone;
+    });
+  }
   return next;
 }
 
@@ -255,29 +266,37 @@ export async function handoffQuotationToSalesOrderCreate(
   quotationId: number,
   options?: { selectedItemIds?: number[] },
 ): Promise<void> {
+  await handoffQuotationsToSalesOrderCreate(navigate, [
+    { quotationId, selectedItemIds: options?.selectedItemIds },
+  ]);
+}
+
+/** 跨多张报价单取行：先汇总 draft 再开队列，禁止循环 navigate 冲掉前一张。 */
+export async function handoffQuotationsToSalesOrderCreate(
+  navigate: NavigateFunction,
+  selections: Array<{ quotationId: number; selectedItemIds?: number[] }>,
+): Promise<void> {
   const config = resolveDocumentFlowHandoff('sales_order.pull_from_quotation');
-  if (!config) return;
-  const draftRes: QuotationToSalesOrderDraftResponse = await draftSalesOrderFromQuotation(
-    quotationId,
-    options?.selectedItemIds,
-  );
-  const search = `?flow=quotation&sourceId=${quotationId}`;
-  const createPath = config.createPath;
-  writeDocumentFlowCreateDraft(config, createPath, search, {
-    createPayload: draftRes.create_payload,
-    documentFlow: draftRes.document_flow,
-    sourceType: draftRes.source_type,
-    sourceId: draftRes.source_id,
-    sourceCode: draftRes.source_code,
-  });
-  navigate(`${createPath}${search}`, {
-    state: {
-      documentFlowCreate: {
-        ...draftRes.create_payload,
-        ...draftRes.document_flow,
-      },
-    },
-  });
+  if (!config || !selections.length) return;
+  const drafts: Array<{
+    search: string;
+    createPayload: Record<string, unknown>;
+    documentFlow: Record<string, unknown>;
+  }> = [];
+  let sourceType = 'quotation';
+  for (const sel of selections) {
+    const draftRes: QuotationToSalesOrderDraftResponse = await draftSalesOrderFromQuotation(
+      sel.quotationId,
+      sel.selectedItemIds,
+    );
+    sourceType = draftRes.source_type || sourceType;
+    drafts.push({
+      search: `?flow=quotation&sourceId=${sel.quotationId}`,
+      createPayload: draftRes.create_payload,
+      documentFlow: draftRes.document_flow,
+    });
+  }
+  startUniTabHandoffDraftQueue(navigate, config, drafts, sourceType);
 }
 
 function stashPoHandoffDraftQueue(remaining: PoHandoffQueuedDraft[]): void {
@@ -533,12 +552,129 @@ export async function handoffSalesOrderToPurchaseOrderCreate(
   salesOrderId: number,
   payload: PushSalesOrderToPurchaseRequest,
 ): Promise<void> {
+  await handoffSalesOrdersToPurchaseOrderCreate(navigate, [{ salesOrderId, payload }]);
+}
+
+/**
+ * 跨多张销售订单取行：合并为一张采购订单草稿（明细按行保留，同物料也不合并）。
+ * 禁止再按 SO 入队导致新建页只见首张一行。
+ */
+function mergeSalesOrderPurchaseOrderDrafts(
+  drafts: Array<{ create_payload: Record<string, unknown>; document_flow: Record<string, unknown> }>,
+): Array<{ create_payload: Record<string, unknown>; document_flow: Record<string, unknown> }> {
+  if (drafts.length <= 1) return drafts;
+
+  const items: Record<string, unknown>[] = [];
+  const supplierIds = new Set<number>();
+  const salesOrderIds: number[] = [];
+  const orderCodes: string[] = [];
+  let deliveryDate: string | undefined;
+  let currency: unknown;
+  let exchangeRate: unknown;
+  let priceType: unknown;
+
+  for (const draft of drafts) {
+    const payload = draft.create_payload;
+    const rowItems = Array.isArray(payload.items)
+      ? (payload.items as Record<string, unknown>[])
+      : [];
+    items.push(...rowItems);
+
+    const supplierId = Number(payload.supplier_id ?? 0);
+    if (Number.isFinite(supplierId) && supplierId > 0) {
+      supplierIds.add(supplierId);
+    }
+
+    const soId = Number(
+      draft.document_flow.documentFlowSalesOrderId ?? payload.source_id ?? 0,
+    );
+    if (Number.isFinite(soId) && soId > 0 && !salesOrderIds.includes(soId)) {
+      salesOrderIds.push(soId);
+    }
+
+    const notes = String(payload.notes || '');
+    const codeMatch = notes.match(/销售订单\s+([^\s（(]+)/);
+    if (codeMatch?.[1] && !orderCodes.includes(codeMatch[1])) {
+      orderCodes.push(codeMatch[1]);
+    }
+
+    const nextDelivery =
+      payload.delivery_date != null ? String(payload.delivery_date) : undefined;
+    if (nextDelivery && (!deliveryDate || nextDelivery < deliveryDate)) {
+      deliveryDate = nextDelivery;
+    }
+    currency = currency ?? payload.currency;
+    exchangeRate = exchangeRate ?? payload.exchange_rate;
+    priceType = priceType ?? payload.price_type;
+  }
+
+  const singleSupplierId = supplierIds.size === 1 ? [...supplierIds][0]! : 0;
+  const supplierDraft =
+    singleSupplierId > 0
+      ? drafts.find((d) => Number(d.create_payload.supplier_id ?? 0) === singleSupplierId)
+      : undefined;
+  const supplierName =
+    singleSupplierId > 0
+      ? String(
+          supplierDraft?.create_payload.supplier_name ||
+            drafts[0]?.create_payload.supplier_name ||
+            `供应商(${singleSupplierId})`,
+        )
+      : '待定供应商';
+
+  const first = drafts[0]!;
+  const codesLabel =
+    orderCodes.length > 0 ? orderCodes.join('、') : salesOrderIds.map(String).join('、');
+
+  return [
+    {
+      create_payload: {
+        ...first.create_payload,
+        supplier_id: singleSupplierId,
+        supplier_name: supplierName,
+        delivery_date: deliveryDate ?? first.create_payload.delivery_date,
+        currency: currency ?? first.create_payload.currency,
+        exchange_rate: exchangeRate ?? first.create_payload.exchange_rate,
+        price_type: priceType ?? first.create_payload.price_type,
+        source_type: 'sales_order',
+        source_id: salesOrderIds[0] ?? first.create_payload.source_id,
+        notes: `由销售订单 ${codesLabel} 直推生成（按单外购，未做库存抵扣）`,
+        items,
+      },
+      document_flow: {
+        documentFlowSourceType: 'sales_order_buy_push',
+        documentFlowSalesOrderId: salesOrderIds[0],
+        documentFlowSalesOrderIds: salesOrderIds,
+      },
+    },
+  ];
+}
+
+/** 多张销售订单取行确认：所选行合并一张草稿再打开新建页。 */
+export async function handoffSalesOrdersToPurchaseOrderCreate(
+  navigate: NavigateFunction,
+  selections: Array<{ salesOrderId: number; payload: PushSalesOrderToPurchaseRequest }>,
+): Promise<void> {
   const config = resolveDocumentFlowHandoff('purchase_order.pull_from_sales_order');
-  if (!config) return;
-  const draftRes = await draftSalesOrderToPurchaseOrders(salesOrderId, payload);
-  const drafts = draftRes.drafts ?? [];
-  if (!drafts.length) return;
-  startPoHandoffDraftQueue(navigate, config, 'sales_order', drafts, draftRes.source_type);
+  if (!config || !selections.length) return;
+  const allDrafts: Array<{
+    create_payload: Record<string, unknown>;
+    document_flow: Record<string, unknown>;
+  }> = [];
+  let sourceType = 'sales_order';
+  for (const sel of selections) {
+    const draftRes = await draftSalesOrderToPurchaseOrders(sel.salesOrderId, sel.payload);
+    sourceType = draftRes.source_type || sourceType;
+    allDrafts.push(...(draftRes.drafts ?? []));
+  }
+  if (!allDrafts.length) return;
+  startPoHandoffDraftQueue(
+    navigate,
+    config,
+    'sales_order',
+    mergeSalesOrderPurchaseOrderDrafts(allDrafts),
+    sourceType,
+  );
 }
 
 export async function handoffReplenishmentToPurchaseRequisitionCreate(
@@ -715,19 +851,38 @@ export async function handoffSalesContractToSalesOrderCreate(
   contractId: number,
   options?: { convertPayload?: ConvertToOrderPayload | null },
 ): Promise<void> {
+  await handoffSalesContractsToSalesOrderCreate(navigate, [
+    { contractId, convertPayload: options?.convertPayload },
+  ]);
+}
+
+/** 跨多张销售合同取行：先汇总 draft 再开队列。 */
+export async function handoffSalesContractsToSalesOrderCreate(
+  navigate: NavigateFunction,
+  selections: Array<{ contractId: number; convertPayload?: ConvertToOrderPayload | null }>,
+): Promise<void> {
   const config = resolveDocumentFlowHandoff('sales_order.pull_from_sales_contract');
-  if (!config) return;
-  const draftRes: SalesContractToSalesOrderDraftResponse =
-    await salesContractApi.draftSalesOrderFromSalesContract(contractId, options?.convertPayload ?? {});
-  const search = `?flow=sales_contract&sourceId=${contractId}`;
-  writeDocumentFlowCreateDraft(config, config.createPath, search, {
-    createPayload: draftRes.create_payload,
-    documentFlow: draftRes.document_flow,
-    sourceType: draftRes.source_type,
-    sourceId: draftRes.source_id,
-    sourceCode: draftRes.source_code,
-  });
-  navigate(`${config.createPath}${search}`);
+  if (!config || !selections.length) return;
+  const drafts: Array<{
+    search: string;
+    createPayload: Record<string, unknown>;
+    documentFlow: Record<string, unknown>;
+  }> = [];
+  let sourceType = 'sales_contract';
+  for (const sel of selections) {
+    const draftRes: SalesContractToSalesOrderDraftResponse =
+      await salesContractApi.draftSalesOrderFromSalesContract(
+        sel.contractId,
+        sel.convertPayload ?? {},
+      );
+    sourceType = draftRes.source_type || sourceType;
+    drafts.push({
+      search: `?flow=sales_contract&sourceId=${sel.contractId}`,
+      createPayload: draftRes.create_payload,
+      documentFlow: draftRes.document_flow,
+    });
+  }
+  startUniTabHandoffDraftQueue(navigate, config, drafts, sourceType);
 }
 
 export async function handoffQuotationToSalesReviewCreate(

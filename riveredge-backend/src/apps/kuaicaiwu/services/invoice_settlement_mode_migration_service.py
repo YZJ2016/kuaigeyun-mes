@@ -305,7 +305,12 @@ async def _rebuild_purchase_invoice_occupancy_after_summary_to_detail(
         ).exists()
         if has_line_sources:
             await occ_svc.soft_delete_by_target(tenant_id, "PurchaseInvoice", inv_id)
-            await record_detail_purchase_invoice_occupancy(tenant_id, inv_id)
+            await record_detail_purchase_invoice_occupancy(
+                tenant_id,
+                inv_id,
+                skip_occupy_purge=True,
+                skip_pull_relation=True,
+            )
             continue
 
         total = _q_money(inv.total_amount or 0)

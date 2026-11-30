@@ -1,9 +1,10 @@
 import React, { useRef, useState, useMemo, useCallback, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   ActionType,
   ProColumns,
+  ProForm,
   ProFormDatePicker,
   ProFormSelect,
   ProFormTextArea,
@@ -16,19 +17,34 @@ import {
   resolveUserUuidsByIds,
 } from '../../../components/EquipmentPersonSelect';
 import { EQUIPMENT_DATE_FIELD_PROPS } from '../../../utils/equipmentFormFieldProps';
-import { App, Button, Grid, Modal, Row, Col, Table, Switch, Input, Typography, Select } from 'antd';
+import { App, Button, Col, Empty, Input, Modal, Row, Space, Spin, Switch, Table, Typography } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
-import { ListPageTemplate, FormModalGridBlock, FormModalTemplate, MODAL_CONFIG } from '../../../../../components/layout-templates';
+import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
+import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
+  FormModalGridBlock,
+  ListPageTemplate,
+} from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import {
+  SPOT_CHECK_LIST_PATH,
+  spotCheckCreatePath,
+  spotCheckEditPath,
+} from './spotCheckPaths';
 import { rowActionKind } from '../../../../../components/uni-action';
-import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import {
   buildDetailDrawerEditExtra,
   EquipmentMasterDetailDrawer,
+  FormModalLinesTableScroll,
   MasterDataLinesTable,
   useEquipmentDetailDrawer,
 } from '../shared/equipmentMasterDataDetail';
@@ -56,8 +72,28 @@ import {
   buildSpotCheckImportTemplate,
   runSpotCheckExcelImport,
 } from './spotCheckExcelImport';
+import { MEASURING_INSTRUMENT_NATURE } from '../measuring-instruments/measuringInstrumentConstants';
 const P = 'app.kuaizhizao.equipmentOps.spotCheck';
 const RESOURCE = 'kuaizhizao:equipment-spot-check';
+
+type SchemeBindingRow = { scheme_id: number };
+
+async function resolveEquipmentSpotCheckSchemeId(
+  equipmentId: number,
+  equipmentSchemeIds: Set<number>,
+  presetSchemeId?: number,
+): Promise<number | undefined> {
+  if (presetSchemeId) return presetSchemeId;
+  const bindings = (await schemeBindingsApi.list({
+    equipment_id: equipmentId,
+    scheme_type: 'spot_check',
+  })) as SchemeBindingRow[];
+  const equipmentBindings = bindings.filter((b) => equipmentSchemeIds.has(b.scheme_id));
+  if (equipmentBindings.length === 1) {
+    return equipmentBindings[0].scheme_id;
+  }
+  return undefined;
+}
 
 function formatSpotCheckFormDate(value: unknown): string | undefined {
   if (value == null || value === '') return undefined;
@@ -115,10 +151,20 @@ interface SpotCheck extends Record<string, unknown> {
 
 const SpotChecksPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
+  const editRouteMatch = location.pathname.match(/\/spot-checks\/(\d+)\/edit$/);
+  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
+  const isEditPage =
+    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
+  const isCreatePage = location.pathname.endsWith('/spot-checks/new');
+  const isFormPage = isCreatePage || isEditPage;
+  const leaveSpotCheckFormPage = useLeaveFormTab(SPOT_CHECK_LIST_PATH);
+  const formPageInitRef = useRef<string | null>(null);
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
-  const screens = Grid.useBreakpoint();
   const perms = useResourcePermissions(RESOURCE);
   const canApprove = perms.canAction?.('approve') ?? false;
   const canReject = perms.canAction?.('reject') ?? false;
@@ -128,14 +174,12 @@ const SpotChecksPage: React.FC = () => {
   const createDeepLinkHandledRef = useRef(false);
   const schemeDomain = (searchParams.get('domain') || '').trim().toLowerCase() || undefined;
   const urlSchemeId = Number(searchParams.get('scheme_id') || 0) || undefined;
+  const urlEquipmentId = Number(searchParams.get('equipment_id') || 0) || undefined;
   const formRef = useRef<any>(null);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [isEdit, setIsEdit] = useState(false);
+  useSubmitShortcut(() => {
+    void formRef.current?.submit?.();
+  }, isFormPage);
   const [current, setCurrent] = useState<SpotCheck | null>(null);
-  const [formInitialValues, setFormInitialValues] = useState<Record<string, unknown> | undefined>(
-    undefined,
-  );
-  const [submitting, setSubmitting] = useState(false);
   const [previewLines, setPreviewLines] = useState<SpotCheckLine[]>([]);
   const [captureMode, setCaptureMode] = useState<string>('A');
   const [headerAttachments, setHeaderAttachments] = useState<DocumentAttachmentFile[]>([]);
@@ -154,6 +198,7 @@ const SpotChecksPage: React.FC = () => {
     >
   >({});
   const [schemeOptions, setSchemeOptions] = useState<{ label: string; value: number }[]>([]);
+  const equipmentSchemeIdsRef = useRef<Set<number>>(new Set());
   const { open: detailVisible, loading: detailLoading, detail, openDetail, closeDetail } =
     useEquipmentDetailDrawer<SpotCheck>();
 
@@ -194,7 +239,7 @@ const SpotChecksPage: React.FC = () => {
     })();
   }, [searchParams, handleDetail, messageApi, t]);
 
-  const loadOptions = async () => {
+  const loadOptions = async (): Promise<Set<number>> => {
     const [eqRes, schRes] = await Promise.all([
       equipmentApi.list({ limit: 1000 }),
       inspectionSchemesApi.list({
@@ -203,12 +248,21 @@ const SpotChecksPage: React.FC = () => {
         ...(schemeDomain ? { domain: schemeDomain } : { domain: 'equipment' }),
       }),
     ]);
+    const equipmentSchemeIds = new Set(
+      (schRes.items ?? []).map((s: { id: number }) => s.id),
+    );
+    equipmentSchemeIdsRef.current = equipmentSchemeIds;
     const equipmentItems = eqRes.items ?? [];
     setEquipmentOptions(
-      equipmentItems.map((eq: { id: number; code: string; name: string }) => ({
-        label: `${eq.code} - ${eq.name}`,
-        value: eq.id,
-      })),
+      equipmentItems.map(
+        (eq: { id: number; code: string; name: string; equipment_nature?: string }) => ({
+          label:
+            eq.equipment_nature === MEASURING_INSTRUMENT_NATURE
+              ? `${eq.code} - ${eq.name}（计量器具）`
+              : `${eq.code} - ${eq.name}`,
+          value: eq.id,
+        }),
+      ),
     );
     setEquipmentUuidById(
       Object.fromEntries(
@@ -242,6 +296,7 @@ const SpotChecksPage: React.FC = () => {
         value: s.id,
       })),
     );
+    return equipmentSchemeIds;
   };
 
   const handlePreview = async (equipmentId?: number, schemeId?: number) => {
@@ -317,63 +372,151 @@ const SpotChecksPage: React.FC = () => {
     }
   };
 
-  const handleCreate = () => {
-    setIsEdit(false);
-    setCurrent(null);
-    setPreviewLines([]);
-    setCaptureMode('A');
-    setHeaderAttachments([]);
-    setFormInitialValues({
-      check_date: dayjs(),
-      ...(urlSchemeId ? { scheme_id: urlSchemeId } : {}),
-    });
-    setModalVisible(true);
-    void loadOptions();
-  };
-  useNewShortcut(handleCreate);
+  const buildSpotCheckCreateUrl = useCallback(() => {
+    const qs = searchParams.toString();
+    return qs ? `${spotCheckCreatePath()}?${qs}` : spotCheckCreatePath();
+  }, [searchParams]);
+
+  const handleCreate = useCallback(() => {
+    navigate(buildSpotCheckCreateUrl());
+  }, [buildSpotCheckCreateUrl, navigate]);
+
+  useNewShortcut(
+    isFormPage
+      ? undefined
+      : () => {
+          if (perms.canCreate) handleCreate();
+        },
+  );
 
   useEffect(() => {
+    if (isFormPage) return;
     if (searchParams.get('create') !== '1') {
       createDeepLinkHandledRef.current = false;
       return;
     }
     if (createDeepLinkHandledRef.current || !perms.canCreate) return;
     createDeepLinkHandledRef.current = true;
-    handleCreate();
-  }, [searchParams, perms.canCreate]);
+    const next = new URLSearchParams(searchParams);
+    next.delete('create');
+    const q = next.toString();
+    navigate(q ? `${spotCheckCreatePath()}?${q}` : spotCheckCreatePath(), { replace: true });
+  }, [isFormPage, navigate, perms.canCreate, searchParams]);
 
-  const handleEdit = async (record: SpotCheck) => {
-    if (!record.id) return;
-    try {
-      const detail = await spotChecksApi.get(record.id);
-      const inspectorIds =
-        Array.isArray(detail.inspector_ids) && detail.inspector_ids.length
-          ? detail.inspector_ids
-          : detail.inspector_id != null
-            ? [detail.inspector_id]
-            : [];
-      const inspectorUuids = await resolveUserUuidsByIds(inspectorIds);
-      setIsEdit(true);
-      setCurrent(detail);
-      setPreviewLines(detail.lines ?? []);
-      setCaptureMode(String(detail.capture_mode || 'A').toUpperCase());
-      setHeaderAttachments(detail.attachments ?? []);
-      setFormInitialValues({
-        equipment_id: detail.equipment_id,
-        scheme_id: detail.scheme_id,
-        check_date: detail.check_date ? dayjs(detail.check_date) : dayjs(),
-        inspector_uuid: inspectorUuids,
-        inspector_id: inspectorIds[0],
-        inspector_ids: inspectorIds,
-        inspector_name: detail.inspector_name,
-        remark: detail.remark,
-      });
-      setModalVisible(true);
-      void loadOptions();
-    } catch (error: unknown) {
-      messageApi.error(getApiErrorMessage(error, t(`${P}.listFailed`)));
+  const handleEdit = useCallback(
+    (record: SpotCheck) => {
+      if (!record.id) return;
+      navigate(spotCheckEditPath(record.id));
+    },
+    [navigate],
+  );
+
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      return;
     }
-  };
+    if (isCreatePage) {
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setCurrent(null);
+      setPreviewLines([]);
+      setCaptureMode('A');
+      setHeaderAttachments([]);
+      const initialEquipmentId = urlEquipmentId;
+      formRef.current?.resetFields();
+      formRef.current?.setFieldsValue({
+        check_date: dayjs(),
+        ...(urlSchemeId ? { scheme_id: urlSchemeId } : {}),
+        ...(initialEquipmentId ? { equipment_id: initialEquipmentId } : {}),
+      });
+      void (async () => {
+        setFormPageLoading(true);
+        try {
+          const equipmentSchemeIds = await loadOptions();
+          if (!initialEquipmentId) return;
+          let schemeId = urlSchemeId;
+          if (!schemeId) {
+            try {
+              schemeId = await resolveEquipmentSpotCheckSchemeId(
+                initialEquipmentId,
+                equipmentSchemeIds,
+              );
+              if (schemeId) {
+                formRef.current?.setFieldsValue({ scheme_id: schemeId });
+              }
+            } catch {
+              // 预填方案失败时仍保留设备，由用户手动选择
+            }
+          }
+          void handlePreview(initialEquipmentId, schemeId);
+        } finally {
+          setFormPageLoading(false);
+        }
+      })();
+      return;
+    }
+    if (!isEditPage || editRouteId == null) return;
+    const initKey = `edit-${editRouteId}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void (async () => {
+      try {
+        const detail = await spotChecksApi.get(editRouteId);
+        const inspectorIds =
+          Array.isArray(detail.inspector_ids) && detail.inspector_ids.length
+            ? detail.inspector_ids
+            : detail.inspector_id != null
+              ? [detail.inspector_id]
+              : [];
+        const inspectorUuids = await resolveUserUuidsByIds(inspectorIds);
+        setCurrent(detail);
+        const initialLines = detail.lines ?? [];
+        setPreviewLines(initialLines);
+        setCaptureMode(String(detail.capture_mode || 'A').toUpperCase());
+        setHeaderAttachments(detail.attachments ?? []);
+        await loadOptions();
+        formRef.current?.resetFields();
+        formRef.current?.setFieldsValue({
+          equipment_id: detail.equipment_id,
+          scheme_id: detail.scheme_id,
+          check_date: detail.check_date ? dayjs(detail.check_date) : dayjs(),
+          inspector_uuid: inspectorUuids,
+          inspector_id: inspectorIds[0],
+          inspector_ids: inspectorIds,
+          inspector_name: detail.inspector_name,
+          remark: detail.remark,
+        });
+        const mode = String(detail.capture_mode || 'A').toUpperCase();
+        if (
+          !initialLines.length &&
+          mode !== 'B' &&
+          detail.equipment_id &&
+          detail.scheme_id
+        ) {
+          void handlePreview(detail.equipment_id, detail.scheme_id);
+        }
+      } catch (error: unknown) {
+        messageApi.error(getApiErrorMessage(error, t(`${P}.listFailed`)));
+        leaveSpotCheckFormPage();
+      } finally {
+        setFormPageLoading(false);
+      }
+    })();
+  }, [
+    editRouteId,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    leaveSpotCheckFormPage,
+    location.key,
+    messageApi,
+    t,
+    urlEquipmentId,
+    urlSchemeId,
+  ]);
 
   const handleDelete = async (keys: React.Key[]) => {
     for (const id of keys) {
@@ -472,11 +615,11 @@ const SpotChecksPage: React.FC = () => {
               attachments: l.attachments?.length ? l.attachments : undefined,
             })),
     };
-    setSubmitting(true);
+    setFormSubmitting(true);
     try {
       let saved: SpotCheck | null = null;
-      if (isEdit && current?.id) {
-        saved = (await spotChecksApi.update(current.id, payload)) as SpotCheck;
+      if (isEditPage && editRouteId) {
+        saved = (await spotChecksApi.update(editRouteId, payload)) as SpotCheck;
         messageApi.success(t('common.updateSuccess'));
       } else {
         saved = (await spotChecksApi.create(payload)) as SpotCheck;
@@ -488,19 +631,15 @@ const SpotChecksPage: React.FC = () => {
       if (abnormal || saved?.fault_report_uuid) {
         messageApi.info(t(`${P}.faultAutoCreated`));
       }
-      setModalVisible(false);
-      setFormInitialValues(undefined);
-      setPreviewLines([]);
-      setHeaderAttachments([]);
-      setCaptureMode('A');
       actionRef.current?.reload();
-      if (detailVisible && detail?.id === current?.id && current?.id) {
-        void handleDetail({ id: current.id });
+      if (detailVisible && detail?.id === editRouteId && editRouteId) {
+        void handleDetail({ id: editRouteId });
       }
+      leaveSpotCheckFormPage();
     } catch (error: unknown) {
       messageApi.error(getApiErrorMessage(error, t(`${P}.submitFailed`)));
     } finally {
-      setSubmitting(false);
+      setFormSubmitting(false);
     }
   };
 
@@ -585,6 +724,7 @@ const SpotChecksPage: React.FC = () => {
   const detailBasicColumns = useMemo<ProDescriptionsItemProps<SpotCheck>[]>(
     () => [
       { title: t(`${P}.col.documentNo`), dataIndex: 'document_no' },
+      { title: t(`${P}.col.equipmentCode`), dataIndex: 'equipment_code' },
       { title: t(`${P}.col.equipment`), dataIndex: 'equipment_name' },
       {
         title: t(`${P}.col.captureMode`),
@@ -734,10 +874,15 @@ const SpotChecksPage: React.FC = () => {
         uniTablePrimaryFlex: true,
         uniTableRemainderFlex: true,
         resizable: false,
-        ellipsis: true,
+        ellipsis: false,
         sorter: true,
         hideInSearch: true,
-        render: (_, r) => (r.equipment_name != null && r.equipment_name !== '' ? String(r.equipment_name) : '-'),
+        render: (_, r) => (
+          <UniTableStackedPrimaryCell
+            primary={String(r.equipment_name ?? '') || '-'}
+            secondary={String(r.equipment_code ?? '') || '-'}
+          />
+        ),
       },
       {
         title: t(`${P}.col.checkDate`),
@@ -848,7 +993,7 @@ const SpotChecksPage: React.FC = () => {
                   {...rowActionKind('update')}
                   onClick={(e) => {
                     e.stopPropagation();
-                    void handleEdit(record);
+                    handleEdit(record);
                   }}
                 >
                   {t('common.edit')}
@@ -879,25 +1024,196 @@ const SpotChecksPage: React.FC = () => {
                   {t(`${P}.action.reject`)}
                 </Button>
               ) : null}
-              {perms.canDelete && editable ? (
-                <ActionConfirmPopconfirm
-                  title={t('common.deleteTitle')}
-                  onConfirm={() => {
-                    if (record.id != null) void handleDelete([record.id]);
-                  }}
-                >
-                  <Button {...rowActionKind('delete')} danger onClick={(e) => e.stopPropagation()}>
-                    {t('common.delete')}
-                  </Button>
-                </ActionConfirmPopconfirm>
-              ) : null}
             </>
           );
         },
       },
     ] as ProColumns<SpotCheck>[], SALES_DOC_LIST_FIELD_RANK),
-    [t, perms, canApprove, canReject, spotCheckStatusValueEnum, abnormalityValueEnum, navigate, handleDetail],
+    [t, perms, canApprove, canReject, spotCheckStatusValueEnum, abnormalityValueEnum, navigate, handleDetail, handleEdit],
   );
+
+  const spotCheckFormPageTitle = isCreatePage ? t(`${P}.createModal`) : t(`${P}.editModal`);
+
+  const spotCheckFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveSpotCheckFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {spotCheckFormPageTitle}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveSpotCheckFormPage}
+        onSaveDraft={() => void formRef.current?.submit?.()}
+        onPrimarySubmit={() => void formRef.current?.submit?.()}
+        isCreatePage={isCreatePage}
+        showSaveDraft={false}
+        showCommitSubmit={false}
+        primaryLoading={formSubmitting}
+      />
+    </>
+  );
+
+  const renderSpotCheckFormFields = () => (
+    <FormModalGridBlock>
+      <Row gutter={16}>
+        <Col xs={24} md={12}>
+          <ProFormSelect
+            name="equipment_id"
+            label={t(`${P}.form.equipment`)}
+            options={equipmentOptions}
+            rules={[{ required: true }]}
+            showSearch
+            fieldProps={{
+              onChange: (val: number) => {
+                void (async () => {
+                  let schemeId = formRef.current?.getFieldValue('scheme_id') as number | undefined;
+                  if (isCreatePage && val) {
+                    try {
+                      const resolved = await resolveEquipmentSpotCheckSchemeId(
+                        val,
+                        equipmentSchemeIdsRef.current,
+                      );
+                      if (resolved) {
+                        schemeId = resolved;
+                        formRef.current?.setFieldsValue({ scheme_id: schemeId });
+                      }
+                    } catch (error: unknown) {
+                      messageApi.error(getApiErrorMessage(error, t(`${P}.previewFailed`)));
+                    }
+                  }
+                  void handlePreview(val, schemeId);
+                  if (isCreatePage && val) {
+                    const equipment = equipmentById[val];
+                    if (equipment?.spot_check_person_id) {
+                      const personId = Number(equipment.spot_check_person_id);
+                      formRef.current?.setFieldsValue({
+                        inspector_id: personId,
+                        inspector_ids: [personId],
+                        inspector_name: equipment.spot_check_person_name,
+                      });
+                      void resolveUserUuidById(personId).then((uuid) => {
+                        formRef.current?.setFieldsValue({
+                          inspector_uuid: uuid ? [uuid] : [],
+                        });
+                      });
+                    }
+                  }
+                })();
+              },
+            }}
+          />
+        </Col>
+        <Col xs={24} md={12}>
+          <ProFormSelect
+            name="scheme_id"
+            label={t(`${P}.form.scheme`)}
+            options={schemeOptions}
+            rules={[{ required: true, message: t(`${P}.schemeRequired`) }]}
+            showSearch
+            allowClear
+            fieldProps={{
+              onChange: (val: number) => {
+                const equipmentId = formRef.current?.getFieldValue('equipment_id');
+                void handlePreview(equipmentId, val);
+              },
+            }}
+          />
+        </Col>
+        <Col xs={24} md={12}>
+          <ProFormDatePicker
+            name="check_date"
+            label={t(`${P}.col.checkDate`)}
+            rules={[{ required: true }]}
+            fieldProps={EQUIPMENT_DATE_FIELD_PROPS}
+          />
+        </Col>
+        <Col xs={24} md={12}>
+          <EquipmentPersonSelect
+            uuidFieldName="inspector_uuid"
+            idFieldName="inspector_id"
+            nameFieldName="inspector_name"
+            idsFieldName="inspector_ids"
+            mode="multiple"
+            label={t(`${P}.col.inspector`)}
+            formRef={formRef}
+          />
+        </Col>
+        <Col span={24}>
+          <Typography.Text type="secondary">
+            {t(`${P}.col.captureMode`)}：
+            {t(
+              `app.kuaizhizao.equipmentOps.inspectionScheme.captureMode.${String(captureMode || 'A').toUpperCase()}`,
+              String(captureMode || 'A'),
+            )}
+          </Typography.Text>
+        </Col>
+      </Row>
+      {String(captureMode).toUpperCase() === 'B' ? (
+        <div style={{ marginTop: 16 }}>
+          <Typography.Text>{t(`${P}.form.headerPhotos`)}</Typography.Text>
+          <div style={{ marginTop: 8 }}>
+            <LineAttachmentsUpload
+              category="equipment_spot_check"
+              value={headerAttachments}
+              onChange={setHeaderAttachments}
+            />
+          </div>
+        </div>
+      ) : (
+        previewLines.length > 0 && (
+          <FormModalLinesTableScroll style={{ marginTop: 16 }}>
+            <Table
+              size="small"
+              rowKey={(r) => String(r.line_no ?? r.item_id)}
+              columns={lineColumns}
+              dataSource={previewLines}
+              pagination={false}
+              scroll={{ x: 'max-content' }}
+            />
+          </FormModalLinesTableScroll>
+        )
+      )}
+      <Row gutter={16} style={{ marginTop: 16 }}>
+        <Col span={24}>
+          <ProFormTextArea name="remark" label={t('common.remark')} fieldProps={{ rows: 2 }} />
+        </Col>
+      </Row>
+    </FormModalGridBlock>
+  );
+
+  if (isFormPage) {
+    return (
+      <DocumentFormPageLayout header={spotCheckFormPageHeader}>
+        <Spin spinning={formPageLoading || formSubmitting}>
+          <div className="form-modal-content-inner">
+            <ProForm
+              formRef={formRef}
+              grid={false}
+              layout="vertical"
+              submitter={false}
+              onFinish={handleSubmit}
+              onFinishFailed={({ errorFields }) => {
+                const first = errorFields?.[0];
+                const errText = first?.errors?.filter(Boolean)[0];
+                messageApi.error(
+                  errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                );
+              }}
+              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+            >
+              {renderSpotCheckFormFields()}
+            </ProForm>
+          </div>
+        </Spin>
+      </DocumentFormPageLayout>
+    );
+  }
 
   return (
     <>
@@ -906,7 +1222,7 @@ const SpotChecksPage: React.FC = () => {
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.spotChecks)}
           headerTitle={t(`${P}.title`)}
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.spot-checks-review-r10-v1"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.spot-checks-review-r11-v1"
           permissionResource={RESOURCE}
           actionRef={actionRef}
           rowKey="id"
@@ -955,6 +1271,7 @@ const SpotChecksPage: React.FC = () => {
             }
           }}
           showDeleteButton={perms.canDelete}
+          deleteButtonText={t('common.delete')}
           deleteConfirmTitle={t('common.batchDeleteTitle')}
           deleteConfirmDescription={(count) => t('common.batchDeleteContent', { count: count })}
           
@@ -970,14 +1287,30 @@ const SpotChecksPage: React.FC = () => {
         title={`${t(`${P}.detailTitle`, { defaultValue: t('common.detail') })}${detail?.document_no ? ` - ${detail.document_no}` : ''}`}
         onClose={closeDetail}
         basicColumns={detailBasicColumns}
-        linesTitle={t(`${P}.form.lines`, { defaultValue: '点检项' })}
+        linesTitle={
+          String(detail?.capture_mode || 'A').toUpperCase() === 'B'
+            ? t(`${P}.form.headerPhotos`)
+            : t(`${P}.form.lines`, { defaultValue: '点检项' })
+        }
         lines={
-          <MasterDataLinesTable
-            rows={detail?.lines ?? []}
-            columns={detailLineColumns}
-            rowKey={(row) => String(row.line_no ?? row.item_id ?? '')}
-            emptyDescription={t('common.noData')}
-          />
+          String(detail?.capture_mode || 'A').toUpperCase() === 'B' ? (
+            detail?.attachments?.length ? (
+              <LineAttachmentsUpload
+                category="equipment_spot_check"
+                value={detail.attachments}
+                readOnly
+              />
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('common.noData')} />
+            )
+          ) : (
+            <MasterDataLinesTable
+              rows={detail?.lines ?? []}
+              columns={detailLineColumns}
+              rowKey={(row) => String(row.line_no ?? row.item_id ?? '')}
+              emptyDescription={t('common.noData')}
+            />
+          )
         }
         extra={buildDetailDrawerEditExtra(
           t,
@@ -989,154 +1322,10 @@ const SpotChecksPage: React.FC = () => {
           () => {
             if (!detail) return;
             closeDetail();
-            void handleEdit(detail);
+            handleEdit(detail);
           },
         )}
       />
-
-      <FormModalTemplate
-        title={isEdit ? t(`${P}.editModal`) : t(`${P}.createModal`)}
-        open={modalVisible}
-        onClose={() => {
-          setModalVisible(false);
-          setFormInitialValues(undefined);
-          setPreviewLines([]);
-          setHeaderAttachments([]);
-          setCaptureMode('A');
-        }}
-        onFinish={handleSubmit}
-        isEdit={isEdit}
-        loading={submitting}
-        width={screens.md ? MODAL_CONFIG.LARGE_WIDTH : Math.min(360, window.innerWidth - 24)}
-        formRef={formRef}
-        initialValues={formInitialValues}
-        grid={false}
-      >
-        <FormModalGridBlock>
-        <Row gutter={16}>
-          <Col xs={24} md={12}>
-            <ProFormSelect
-              name="equipment_id"
-              label={t(`${P}.form.equipment`)}
-              options={equipmentOptions}
-              rules={[{ required: true }]}
-              showSearch
-              fieldProps={{
-                onChange: (val: number) => {
-                  void (async () => {
-                    let schemeId = formRef.current?.getFieldValue('scheme_id') as number | undefined;
-                    if (!isEdit && val) {
-                      try {
-                        const bindings = await schemeBindingsApi.list({
-                          equipment_id: val,
-                          scheme_type: 'spot_check',
-                        });
-                        if (bindings.length === 1) {
-                          schemeId = bindings[0].scheme_id;
-                          formRef.current?.setFieldsValue({ scheme_id: schemeId });
-                        }
-                      } catch (error: unknown) {
-                        messageApi.error(getApiErrorMessage(error, t(`${P}.previewFailed`)));
-                      }
-                    }
-                    void handlePreview(val, schemeId);
-                    if (!isEdit && val) {
-                      const equipment = equipmentById[val];
-                      if (equipment?.spot_check_person_id) {
-                        const personId = Number(equipment.spot_check_person_id);
-                        formRef.current?.setFieldsValue({
-                          inspector_id: personId,
-                          inspector_ids: [personId],
-                          inspector_name: equipment.spot_check_person_name,
-                        });
-                        void resolveUserUuidById(personId).then((uuid) => {
-                          formRef.current?.setFieldsValue({
-                            inspector_uuid: uuid ? [uuid] : [],
-                          });
-                        });
-                      }
-                    }
-                  })();
-                },
-              }}
-            />
-          </Col>
-          <Col xs={24} md={12}>
-            <ProFormSelect
-              name="scheme_id"
-              label={t(`${P}.form.scheme`)}
-              options={schemeOptions}
-              rules={[{ required: true, message: t(`${P}.schemeRequired`) }]}
-              showSearch
-              allowClear
-              fieldProps={{
-                onChange: (val: number) => {
-                  const equipmentId = formRef.current?.getFieldValue('equipment_id');
-                  void handlePreview(equipmentId, val);
-                },
-              }}
-            />
-          </Col>
-          <Col xs={24} md={12}>
-            <ProFormDatePicker
-              name="check_date"
-              label={t(`${P}.col.checkDate`)}
-              rules={[{ required: true }]}
-              fieldProps={EQUIPMENT_DATE_FIELD_PROPS}
-            />
-          </Col>
-          <Col xs={24} md={12}>
-            <EquipmentPersonSelect
-              uuidFieldName="inspector_uuid"
-              idFieldName="inspector_id"
-              nameFieldName="inspector_name"
-              idsFieldName="inspector_ids"
-              mode="multiple"
-              label={t(`${P}.col.inspector`)}
-              formRef={formRef}
-            />
-          </Col>
-          <Col span={24}>
-            <Typography.Text type="secondary">
-              {t(`${P}.col.captureMode`)}：
-              {t(
-                `app.kuaizhizao.equipmentOps.inspectionScheme.captureMode.${String(captureMode || 'A').toUpperCase()}`,
-                String(captureMode || 'A'),
-              )}
-            </Typography.Text>
-          </Col>
-        </Row>
-        {String(captureMode).toUpperCase() === 'B' ? (
-          <div style={{ marginTop: 16 }}>
-            <Typography.Text>{t(`${P}.form.headerPhotos`)}</Typography.Text>
-            <div style={{ marginTop: 8 }}>
-              <LineAttachmentsUpload
-                category="equipment_spot_check"
-                value={headerAttachments}
-                onChange={setHeaderAttachments}
-              />
-            </div>
-          </div>
-        ) : (
-          previewLines.length > 0 && (
-            <Table
-              size="small"
-              rowKey={(r) => String(r.line_no ?? r.item_id)}
-              columns={lineColumns}
-              dataSource={previewLines}
-              pagination={false}
-              style={{ marginTop: 16 }}
-              scroll={{ x: 1100 }}
-            />
-          )
-        )}
-        <Row gutter={16} style={{ marginTop: 16 }}>
-          <Col span={24}>
-            <ProFormTextArea name="remark" label={t('common.remark')} fieldProps={{ rows: 2 }} />
-          </Col>
-        </Row>
-        </FormModalGridBlock>
-      </FormModalTemplate>
 
       <Modal
         title={t(`${P}.rejectModal`)}

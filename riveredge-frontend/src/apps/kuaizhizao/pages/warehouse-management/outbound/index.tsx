@@ -30,6 +30,7 @@ import {
   DOCUMENT_LINE_MATERIALS_COLUMN_WIDTH_FLAGS,
   renderDocumentLineMaterialsPreview,
 } from '../../sales-management/shared/documentLineMaterialsPreview';
+import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
@@ -48,6 +49,13 @@ const LazyOutboundDetailDrawer = lazy(() =>
   import('./components/OutboundDetailDrawer').then((m) => ({ default: m.OutboundDetailDrawer })),
 );
 import { warehouseApi, workOrderApi, outsourceMaterialIssueApi } from '../../../services/production';
+import {
+  approvePurchaseReturn,
+  commitPurchaseReturn,
+  revokePurchaseReturn,
+  submitPurchaseReturnForReview,
+  withdrawPurchaseReturn,
+} from '../../../services/purchase-return';
 import { LinkedOqcPanel } from '../../quality-management/components/LinkedInspectionPanel';
 import { getOutboundLifecycle } from '../../../utils/outboundLifecycle';
 import dayjs from 'dayjs';
@@ -62,13 +70,8 @@ import {
   prepareRowActionButton,
   rowActionKind,
   rowActionLabelKeep,
+  rowActionPackingBinding,
 } from '../../../../../components/uni-action';
-import {
-  UniBatchMenuButton,
-  pickCapability,
-  runCapabilityBatchLoop,
-  type UniBatchMenuItem,
-} from '../../../../../components/uni-batch';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import {
   buildUniPushMenuItems,
@@ -82,17 +85,24 @@ import OutboundQuickPullModals, {
   type OutboundQuickPullModalsRef,
   type OutboundQuickPullSuccessDetail,
 } from './OutboundQuickPullModals';
-import OutboundConfirmPreviewModal from './OutboundConfirmPreviewModal';
 import OutboundHubEditModal from './OutboundHubEditModal';
 import { runOutboundHubConfirmFromRecord, formatOutboundConfirmError } from './outboundHubRunConfirm';
+import { SalesDeliveryOqcReviewModal } from './SalesDeliveryOqcReviewModal';
+import {
+  fetchSalesDeliveryOqcEnsure,
+  isSalesDeliveryOqcReviewDismissed,
+  SalesDeliveryOqcReviewDismissedError,
+} from './outboundSalesDeliveryOqcGate';
+import type { EnsureOqcForSalesDeliveryResult } from '../../../services/warehouse-execution';
 import { buildOutboundHubDetailLineColumns } from '../shared/warehouseLineDetailColumns';
 import { useWarehouseTrackingFlags } from '../shared/warehouseTrackingFlags';
 import {
+  productionPickingCreatePath,
+  productionPickingEditPath,
   resolveOutboundListPath,
   salesDeliveryCreatePath,
   salesDeliveryEditPath,
 } from './outboundPaths';
-import ProductionPickingCreateModal from './ProductionPickingCreateModal';
 import { formatBusinessDateOnly, formatQuantity, todaySiteDateString } from '../../../../../utils/format';
 import {
   enrichOutboundHubOrdersForExport,
@@ -110,7 +120,6 @@ import { WAREHOUSE_DOC_LIST_FIELD_RANK } from '../shared/warehouseDocListFieldRa
 import {
   KUAIZHIZAO_OUTBOUND_FIELD_RESOURCE,
   WarehouseShowAmountSwitch,
-  appendWarehouseLineAmountColumns,
   buildWarehouseTotalAmountListColumn,
   useWarehouseShowAmount,
 } from '../shared/warehouseAmountDisplay';
@@ -140,6 +149,15 @@ import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { isAdminBypass } from '../../../../../utils/permission';
 import { useGlobalStore } from '../../../../../stores';
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
+import {
+  UniBatchMenuButton,
+  UniCapabilityBatchButton,
+  pickCapability,
+  runCapabilityBatchLoop,
+  withDocumentSubmitCombinedItem,
+  type UniBatchMenuItem,
+} from '../../../../../components/uni-batch';
+import { isPendingReviewStatus } from '../../../constants/documentStatus';
 import { isManualAuditEnabled } from '../../../../../utils/auditMode';
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
 import {
@@ -181,6 +199,7 @@ interface OutboundOrderItem {
   material_id?: number;
   material_code?: string;
   material_name?: string;
+  material_spec?: string;
   quantity?: number;
   unit?: string;
   notes?: string;
@@ -200,26 +219,14 @@ const SALES_DELIVERY_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_sales_deliveries';
 const PRODUCTION_PICKING_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_production_pickings';
 const OUTBOUND_RESOURCE = 'kuaizhizao:outbound';
 
-function parseOutboundLineSerialNumbers(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map((x) => String(x).trim()).filter(Boolean);
-  if (typeof raw === 'string' && raw.trim()) {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) {
-        return parsed.map((x) => String(x).trim()).filter(Boolean);
-      }
-    } catch {
-      /* ignore */
-    }
-  }
-  return [];
-}
-
-/** UniWorkflowActions 状态集合（与后端 review_status / status 对齐；领料/销售出库共用） */
+/** UniWorkflowActions 状态集合（与后端 review_status / status 对齐；领料/销售出库/采购退货共用） */
 const OUTBOUND_WORKFLOW_DRAFT_STATUSES = ['草稿', 'draft'];
+const SALES_DELIVERY_WORKFLOW_DRAFT_STATUSES = ['待出库', '草稿', 'draft'];
+const PURCHASE_RETURN_WORKFLOW_DRAFT_STATUSES = ['待退货', '草稿', 'draft'];
 const OUTBOUND_WORKFLOW_PENDING_STATUSES = ['待审核', 'pending_review', 'pending_approval', 'PENDING'];
 const OUTBOUND_WORKFLOW_APPROVED_STATUSES = ['已通过', '审核通过', 'approved', 'APPROVED'];
 const OUTBOUND_WORKFLOW_REJECTED_STATUSES = ['已驳回', '审核驳回', 'rejected', 'REJECTED'];
+const PURCHASE_RETURN_RESOURCE = 'kuaizhizao:purchase-return';
 
 const OutboundPage: React.FC<OutboundHubPageProps> = ({
   fixedOutboundType,
@@ -290,7 +297,11 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     customFieldValues: salesDeliveryDetailCustomFieldValues,
     loadFieldValuesForDetail: loadSalesDeliveryFieldValuesForDetail,
     resetDetailFieldValues: resetSalesDeliveryDetailFieldValues,
-  } = useCustomFieldsForList<OutboundOrder>({ tableName: SALES_DELIVERY_CUSTOM_FIELD_TABLE });
+  } = useCustomFieldsForList<OutboundOrder>({
+    tableName: SALES_DELIVERY_CUSTOM_FIELD_TABLE,
+    // sales-delivery 的 permission_prefix 为 outbound，勿传不存在的 sales-delivery 码
+    hostResource: OUTBOUND_RESOURCE,
+  });
 
   const {
     customFields: productionPickingListCustomFields,
@@ -298,7 +309,11 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     customFieldValues: productionPickingDetailCustomFieldValues,
     loadFieldValuesForDetail: loadProductionPickingFieldValuesForDetail,
     resetDetailFieldValues: resetProductionPickingDetailFieldValues,
-  } = useCustomFieldsForList<OutboundOrder>({ tableName: PRODUCTION_PICKING_CUSTOM_FIELD_TABLE });
+  } = useCustomFieldsForList<OutboundOrder>({
+    tableName: PRODUCTION_PICKING_CUSTOM_FIELD_TABLE,
+    // production-picking 的 permission_prefix 为 inbound
+    hostResource: 'kuaizhizao:inbound',
+  });
 
   const outboundHubCustomFieldColumns = useMemo(
     () =>
@@ -322,43 +337,51 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
   const [outboundTrackingRefreshKey, setOutboundTrackingRefreshKey] = useState(0);
   const detailRetryRecordRef = useRef<OutboundOrder | null>(null);
   const [editModalRecord, setEditModalRecord] = useState<OutboundOrder | null>(null);
-  const [productionPickingEditId, setProductionPickingEditId] = useState<number | null>(null);
   const outboundFormListPath = useMemo(
     () => resolveOutboundListPath(location.pathname),
     [location.pathname],
   );
-
+  const [oqcReviewOpen, setOqcReviewOpen] = useState(false);
+  const [oqcReviewLoading, setOqcReviewLoading] = useState(false);
+  const [oqcReviewEnsure, setOqcReviewEnsure] = useState<EnsureOqcForSalesDeliveryResult | null>(null);
+  const [oqcReviewSalesDeliveryId, setOqcReviewSalesDeliveryId] = useState<number | string | undefined>();
+  const oqcPendingRef = useRef<{
+    record: OutboundOrder;
+    silentSuccess?: boolean;
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  } | null>(null);
 
   const [executionConfig, setExecutionConfig] = useState<any>(null);
   const outboundPerms = useResourcePermissions(permissionResource);
   const inboundPerms = useResourcePermissions('kuaizhizao:inbound');
-  const purchaseReturnPerms = useResourcePermissions('kuaizhizao:purchase-return');
+  const workOrderPerms = useResourcePermissions('kuaizhizao:work-order');
+  const purchaseReturnPerms = useResourcePermissions(PURCHASE_RETURN_RESOURCE);
   const deliveryNoticePerms = useResourcePermissions('kuaizhizao:delivery-notice');
   const currentUser = useCurrentUser();
   const packingBindingPerms = useResourcePermissions('kuaizhizao:production-execution-packing-binding');
+  const canLoadExecutionConfig =
+    workOrderPerms.canRead || inboundPerms.canRead || outboundPerms.canRead;
   const toolbarSyncPush = useToolbarSyncPushFlags(
     permissionResource === 'kuaizhizao:outbound' ? 'kuaizhizao:outbound' : permissionResource,
   );
 
-  const [confirmPreviewOpen, setConfirmPreviewOpen] = useState(false);
-  const [confirmPreviewRecord, setConfirmPreviewRecord] = useState<OutboundOrder | null>(null);
   const handledDirectConfirmKeyRef = useRef<string | null>(null);
+  const handledOpenDetailKeyRef = useRef<string | null>(null);
   const handledOutboundHubEntryKeyRef = useRef<string | null>(null);
   const outboundDeepLinkRef = useRef<OutboundHubDeepLinkFilter | null>(null);
   const outboundDeepLinkOpenedRef = useRef(false);
   const productionPickingAuditEnabled = useAuditRequired('production_picking', false);
   const salesDeliveryAuditEnabled = useAuditRequired('sales_delivery', false);
+  const purchaseReturnAuditEnabled = useAuditRequired('purchase_return', false);
   /** 固定「生产领料」页与销出固定页一致：始终挂审核功能区；混合出库 Hub 仍按配置开关 */
   const showProductionPickingAuditActions =
     fixedOutboundType === 'production_picking' || productionPickingAuditEnabled;
-  const outboundAuditColumnEnabled = showProductionPickingAuditActions || salesDeliveryAuditEnabled;
+  const trackingFlags = useWarehouseTrackingFlags();
+
   const outboundAuditColumn = useMemo(
-    () =>
-      createListAuditPhaseColumn<OutboundOrder>({
-        t,
-        auditEnabled: outboundAuditColumnEnabled,
-      }),
-    [t, outboundAuditColumnEnabled],
+    () => createListAuditPhaseColumn<OutboundOrder>({ t }),
+    [t],
   );
 
   const canUpdateOutboundDocument = useCallback(
@@ -366,22 +389,23 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     [inboundPerms.canUpdate, outboundPerms.canUpdate],
   );
 
-  const isEditableProductionPicking = useCallback(
-    (order?: OutboundOrder | null) =>
-      !!order &&
-      order.outbound_type === 'production_picking' &&
-      isOutboundEditable(order) &&
-      canUpdateOutboundDocument(),
-    [canUpdateOutboundDocument],
-  );
-
-  const isEditableSalesDelivery = useCallback(
-    (order?: OutboundOrder | null) =>
-      !!order &&
-      order.outbound_type === 'sales_delivery' &&
-      isOutboundEditable(order) &&
-      canUpdateOutboundDocument(),
-    [canUpdateOutboundDocument],
+  const isEditableHubOutboundRecord = useCallback(
+    (order?: OutboundOrder | null) => {
+      if (!order?.outbound_type || !isOutboundEditable(order)) return false;
+      if (order.outbound_type === 'purchase_return') {
+        return purchaseReturnPerms.canUpdate === true;
+      }
+      if (
+        order.outbound_type === 'production_picking' ||
+        order.outbound_type === 'sales_delivery' ||
+        order.outbound_type === 'other_outbound' ||
+        order.outbound_type === 'material_borrow'
+      ) {
+        return canUpdateOutboundDocument();
+      }
+      return false;
+    },
+    [canUpdateOutboundDocument, purchaseReturnPerms.canUpdate],
   );
 
   const handleEdit = useCallback((record: OutboundOrder) => {
@@ -394,7 +418,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       record.id != null &&
       Number(record.id) > 0
     ) {
-      setProductionPickingEditId(Number(record.id));
+      navigate(productionPickingEditPath(Number(record.id), outboundFormListPath));
       return;
     }
     setEditModalRecord(record);
@@ -448,39 +472,162 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     }
   }, [currentOrder, invalidateMenuBadgeCounts]);
 
+  const handlePurchaseReturnAuditSuccess = useCallback(async () => {
+    invalidateMenuBadgeCounts();
+    actionRef.current?.reload();
+    if (currentOrder?.outbound_type === 'purchase_return' && currentOrder.id != null) {
+      try {
+        const updated = await warehouseApi.purchaseReturn.get(String(currentOrder.id));
+        const merged = {
+          ...(updated as OutboundOrder),
+          outbound_type: 'purchase_return' as const,
+          return_code: (updated as { return_code?: string }).return_code,
+          delivery_code: (updated as { return_code?: string }).return_code,
+        };
+        setCurrentOrder(merged);
+        setOutboundTrackingRefreshKey((k) => k + 1);
+      } catch {
+        /* 详情刷新失败不影响列表 */
+      }
+    }
+  }, [currentOrder, invalidateMenuBadgeCounts]);
+
+  const executeStoredOutboundConfirm = useCallback(
+    async (
+      record: OutboundOrder,
+      options?: { skipOqcEnsure?: boolean; silentSuccess?: boolean },
+    ) => {
+      try {
+        const confirmed = await runOutboundHubConfirmFromRecord({
+          t,
+          record,
+          trackingFlags,
+          skipOqcEnsure: options?.skipOqcEnsure,
+        });
+        if (!options?.silentSuccess) {
+          messageApi.success(t('app.kuaizhizao.warehouseOutbound.confirm.success'));
+        }
+        if (confirmed.externalPushMessage) {
+          messageApi.warning(confirmed.externalPushMessage);
+        }
+        invalidateMenuBadgeCounts();
+        await actionRef.current?.reload?.();
+        if (currentOrder?.id === record.id && currentOrder?.outbound_type === record.outbound_type) {
+          setDetailDrawerVisible(false);
+          setCurrentOrder(null);
+        }
+        setOutboundTrackingRefreshKey((k) => k + 1);
+      } catch (error: unknown) {
+        messageApi.error(formatOutboundConfirmError(error, t));
+        throw error;
+      }
+    },
+    [currentOrder?.id, currentOrder?.outbound_type, invalidateMenuBadgeCounts, messageApi, t, trackingFlags],
+  );
+
+  const openOutboundConfirmFlow = useCallback(
+    async (record: OutboundOrder, options?: { silentSuccess?: boolean }) => {
+      if (record.outbound_type === 'sales_delivery' && record.id != null) {
+        setOqcReviewLoading(true);
+        let ensure: EnsureOqcForSalesDeliveryResult;
+        try {
+          ensure = await fetchSalesDeliveryOqcEnsure(record.id);
+        } catch (error: unknown) {
+          messageApi.error(
+            formatOutboundConfirmError(error, t) ||
+              t('app.kuaizhizao.warehouseOutbound.oqcReview.ensureFailed'),
+          );
+          throw error;
+        } finally {
+          setOqcReviewLoading(false);
+        }
+        if (!ensure.requires_oqc) {
+          await executeStoredOutboundConfirm(record, {
+            skipOqcEnsure: true,
+            silentSuccess: options?.silentSuccess,
+          });
+          return;
+        }
+        await new Promise<void>((resolve, reject) => {
+          oqcPendingRef.current = {
+            record,
+            silentSuccess: options?.silentSuccess,
+            resolve,
+            reject,
+          };
+          setOqcReviewSalesDeliveryId(record.id);
+          setOqcReviewEnsure(ensure);
+          setOqcReviewOpen(true);
+        });
+        return;
+      }
+      await executeStoredOutboundConfirm(record, { silentSuccess: options?.silentSuccess });
+    },
+    [executeStoredOutboundConfirm, messageApi, t],
+  );
+
+  const handleOqcReviewContinue = useCallback(async () => {
+    const pending = oqcPendingRef.current;
+    setOqcReviewOpen(false);
+    setOqcReviewEnsure(null);
+    setOqcReviewSalesDeliveryId(undefined);
+    oqcPendingRef.current = null;
+    if (!pending?.record?.id) return;
+    try {
+      await executeStoredOutboundConfirm(pending.record, {
+        skipOqcEnsure: true,
+        silentSuccess: pending.silentSuccess,
+      });
+      pending.resolve();
+    } catch (error) {
+      pending.reject(error);
+    }
+  }, [executeStoredOutboundConfirm]);
+
+  const handleOqcReviewCancel = useCallback(() => {
+    const pending = oqcPendingRef.current;
+    setOqcReviewOpen(false);
+    setOqcReviewEnsure(null);
+    setOqcReviewSalesDeliveryId(undefined);
+    oqcPendingRef.current = null;
+    pending?.reject(new SalesDeliveryOqcReviewDismissedError());
+  }, []);
+
   const outboundDocTrackingType = currentOrder ? outboundDocumentTrackingType(currentOrder) : undefined;
 
   useEffect(() => {
-    const loadExecutionConfig = async () => {
+    if (!canLoadExecutionConfig) {
+      setExecutionConfig(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
       try {
         const cfg = await workOrderApi.getExecutionConfig();
-        setExecutionConfig(cfg);
+        if (!cancelled) setExecutionConfig(cfg);
       } catch {
-        setExecutionConfig(null);
+        if (!cancelled) setExecutionConfig(null);
       }
+    })();
+    return () => {
+      cancelled = true;
     };
-    loadExecutionConfig();
-  }, []);
-
-  const openConfirmPreview = useCallback((record: OutboundOrder) => {
-    setConfirmPreviewRecord(record);
-    setConfirmPreviewOpen(true);
-  }, []);
-
-  const closeConfirmPreview = useCallback(() => {
-    setConfirmPreviewOpen(false);
-    setConfirmPreviewRecord(null);
-  }, []);
+  }, [canLoadExecutionConfig]);
 
   useEffect(() => {
     const dc = (location.state as OutboundPullEntryNavigationState | null)?.outboundDirectConfirm;
     if (!dc?.id || !dc.outbound_type) return;
+    if (dc.outbound_type === 'production_picking') return;
     const key = `${dc.outbound_type}:${dc.id}`;
     if (handledDirectConfirmKeyRef.current === key) return;
     handledDirectConfirmKeyRef.current = key;
     navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
-    openConfirmPreview({ id: dc.id, outbound_type: dc.outbound_type });
-  }, [location.pathname, location.search, location.state, navigate, openConfirmPreview]);
+    void openOutboundConfirmFlow({ id: dc.id, outbound_type: dc.outbound_type }).catch((error) => {
+      if (!isSalesDeliveryOqcReviewDismissed(error)) {
+        /* toast already in openOutboundConfirmFlow / executeStoredOutboundConfirm */
+      }
+    });
+  }, [location.pathname, location.search, location.state, navigate, openOutboundConfirmFlow]);
 
   useEffect(() => {
     const entry = (location.state as OutboundPullEntryNavigationState | null)?.outboundHubEntry;
@@ -520,6 +667,19 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
         handleOutboundTypeFilterChange('production_picking');
       }
       actionRef.current?.reload();
+      const pickingId = detail?.pickingId;
+      if (pickingId != null && pickingId > 0) {
+        handledOpenDetailKeyRef.current = null;
+        navigate(`${location.pathname}${location.search}`, {
+          state: {
+            outboundOpenDetail: {
+              id: pickingId,
+              outbound_type: 'production_picking',
+            },
+            outboundHubEntry: { outboundTypeFilter: 'production_picking' },
+          },
+        });
+      }
     },
     [
       handleOutboundTypeFilterChange,
@@ -572,15 +732,14 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       ),
     [hubScopedOutboundTypes, requireShipmentNoticeBeforeDelivery, t],
   );
-  const [productionPickingCreateOpen, setProductionPickingCreateOpen] = useState(false);
   const enableSalesDeliveryBlankCreate =
     fixedOutboundType === 'sales_delivery' && outboundPerms.canCreate;
   const enableProductionPickingBlankCreate =
     fixedOutboundType === 'production_picking' && outboundPerms.canCreate;
-  /** 采购退货出库页：对齐销售退货入库，提供新建/取单入口（落到采购退货单页完整表单） */
-  const enablePurchaseReturnCreate =
-    fixedOutboundType === 'purchase_return' && purchaseReturnPerms.canCreate === true;
+  /** 采购退货出库：仅取单开单（单据维护在采购退货单页，与销售退货入库 Hub 分工一致） */
   const purchaseReturnsListPath = '/apps/kuaizhizao/purchase-management/purchase-returns';
+  const enablePurchaseReturnOutboundPull =
+    fixedOutboundType === 'purchase_return' && purchaseReturnPerms.canCreate === true;
 
   const handleCreate = useCallback(() => {
     if (enableSalesDeliveryBlankCreate) {
@@ -588,25 +747,19 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       return;
     }
     if (enableProductionPickingBlankCreate) {
-      setProductionPickingCreateOpen(true);
-      return;
-    }
-    if (enablePurchaseReturnCreate) {
-      navigate(`${purchaseReturnsListPath}?openCreate=1`);
+      navigate(productionPickingCreatePath(outboundFormListPath));
       return;
     }
     quickPullRef.current?.open(defaultOutboundQuickPullKey);
   }, [
     defaultOutboundQuickPullKey,
     enableProductionPickingBlankCreate,
-    enablePurchaseReturnCreate,
     enableSalesDeliveryBlankCreate,
     navigate,
     outboundFormListPath,
-    purchaseReturnsListPath,
   ]);
 
-  useNewShortcut(handleCreate);
+  useNewShortcut(fixedOutboundType === 'purchase_return' ? undefined : handleCreate);
 
   const salesDeliveryCreateButtonLabel = useMemo(
     () => withSingleNewShortcutHint(t('app.kuaizhizao.warehouseOutbound.createSalesDelivery')),
@@ -616,13 +769,9 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     () => withSingleNewShortcutHint(t('app.kuaizhizao.warehouseOutbound.createProductionPicking')),
     [t],
   );
-  const purchaseReturnCreateButtonLabel = useMemo(
-    () => withSingleNewShortcutHint(t('app.kuaizhizao.purchaseReturn.create')),
-    [t],
-  );
   const purchaseReturnPullMenuItems = useMemo(
     () =>
-      enablePurchaseReturnCreate
+      enablePurchaseReturnOutboundPull
         ? buildKuaizhizaoPullCreateMenuItems(t, [
             {
               key: 'pull-from-purchase-receipt',
@@ -636,9 +785,8 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
             },
           ])
         : [],
-    [enablePurchaseReturnCreate, navigate, purchaseReturnsListPath, t],
+    [enablePurchaseReturnOutboundPull, navigate, purchaseReturnsListPath, t],
   );
-
   const pullLoadLabel = useMemo(
     () => withSingleNewShortcutHint(t('components.uniPull.loadFromDocument')),
     [t],
@@ -702,6 +850,21 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       setDetailLoading(false);
     }
   };
+
+  useEffect(() => {
+    const st = location.state as OutboundPullEntryNavigationState | null;
+    const od = st?.outboundOpenDetail;
+    if (!od?.id || !od.outbound_type) return;
+    const key = `${od.outbound_type}:${od.id}`;
+    if (handledOpenDetailKeyRef.current === key) return;
+    handledOpenDetailKeyRef.current = key;
+    const hubEntry = st?.outboundHubEntry;
+    navigate(`${location.pathname}${location.search}`, {
+      replace: true,
+      state: hubEntry ? { outboundHubEntry: hubEntry } : null,
+    });
+    void handleDetail({ id: od.id, outbound_type: od.outbound_type } as OutboundOrder);
+  }, [location.pathname, location.search, location.state, navigate, handleDetail]);
 
   useEffect(() => {
     const filter = parseOutboundHubDeepLink(searchParams);
@@ -788,23 +951,13 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     setOutboundTrackingRefreshKey((k) => k + 1);
   };
 
-  const handleConfirmPreviewSuccess = async () => {
-    invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-    if (confirmPreviewRecord && currentOrder?.id === confirmPreviewRecord.id) {
-      await refreshOrderAfterConfirm(confirmPreviewRecord);
-    }
-    setOutboundTrackingRefreshKey((k) => k + 1);
-  };
-
   const executeWithdraw = async (record: OutboundOrder) => {
     try {
-          const withdrawMsg = await withdrawOutboundDocument(record);
-          if (withdrawMsg) {
-            messageApi.warning(withdrawMsg);
-          } else {
-            messageApi.success(t('app.kuaizhizao.warehouseOutbound.msg.withdrawSuccess'));
+          const kingdeeWarn = await withdrawOutboundDocument(record);
+          if (kingdeeWarn) {
+            messageApi.warning(kingdeeWarn);
           }
+          messageApi.success(t('app.kuaizhizao.warehouseOutbound.msg.withdrawSuccess'));
           invalidateMenuBadgeCounts();
           await refreshOrderAfterConfirm(record);
         } catch (e: unknown) {
@@ -875,7 +1028,16 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
   const getOutboundConfirmLabel = (record: OutboundOrder) =>
     record.outbound_type === 'production_picking'
       ? t('app.kuaizhizao.warehouseOutbound.action.confirmPicking')
-      : t('app.kuaizhizao.warehouseOutbound.action.confirmOutbound');
+      : record.outbound_type === 'purchase_return'
+        ? t('app.kuaizhizao.purchaseReturn.confirmReturn')
+        : t('app.kuaizhizao.warehouseOutbound.action.confirmOutbound');
+
+  const getOutboundWithdrawLabel = (record: OutboundOrder) =>
+    record.outbound_type === 'production_picking'
+      ? t('app.kuaizhizao.warehouseOutbound.action.withdrawPicking')
+      : record.outbound_type === 'purchase_return'
+        ? t('app.kuaizhizao.purchaseReturn.withdrawReturn')
+        : t('app.kuaizhizao.warehouseOutbound.action.withdrawOutbound');
 
   const canRunOutboundConfirm = (record: OutboundOrder): boolean => {
     if (record.outbound_type === 'production_picking') {
@@ -888,7 +1050,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       return outboundPerms.canAction?.('execute') ?? false;
     }
     if (record.outbound_type === 'purchase_return') {
-      return purchaseReturnPerms.canAction?.('submit') ?? false;
+      return purchaseReturnPerms.canAction?.('execute') ?? false;
     }
     return outboundPerms.canAction?.('execute') ?? outboundPerms.canUpdate;
   };
@@ -933,6 +1095,264 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     },
     [parseOutboundRowKey],
   );
+
+  const salesDeliveryToolbarAuditMenus = useMemo(() => {
+    if (fixedOutboundType !== 'sales_delivery') {
+      return { submitItems: [] as UniBatchMenuItem[], auditItems: [] as UniBatchMenuItem[] };
+    }
+    const rows = selectedOutboundForBatch.filter((row) => row.outbound_type === 'sales_delivery');
+    const reload = () => {
+      setSelectedRowKeys([]);
+      invalidateMenuBadgeCounts();
+      actionRef.current?.reload();
+    };
+    const reviewOf = (row: OutboundOrder) => String(row.review_status || '').trim();
+    const allowed = (row: OutboundOrder, key: string) => pickCapability(row, key)?.allowed === true;
+    const run = (
+      keys: React.Key[],
+      records: OutboundOrder[],
+      capabilityKey: string,
+      permAllowed: boolean,
+      onRun: (id: number) => Promise<unknown>,
+      notAllowedMessage?: string,
+    ) =>
+      runCapabilityBatchLoop({
+        keys,
+        records,
+        capabilityKey,
+        permAllowed,
+        // 出库 Hub rowKey 为 type::id，须解析；禁止 Number(key) 直接取 id
+        resolveId: resolveOutboundCapabilityRowId,
+        notAllowedMessage,
+        onRun,
+        onSuccess: reload,
+        message: messageApi,
+        t,
+      });
+    const submitRows = rows.filter((row) => allowed(row, 'submit'));
+    const committedRows = rows.filter(
+      (row) => reviewOf(row) === 'SUBMITTED' && allowed(row, 'withdraw_submit'),
+    );
+    const pendingRows = rows.filter((row) => {
+      const review = reviewOf(row);
+      return review !== 'SUBMITTED' && isPendingReviewStatus(review) && allowed(row, 'withdraw_submit');
+    });
+    const reviewRows = rows.filter((row) => allowed(row, 'submit_review'));
+    const approveRows = rows.filter(
+      (row) => reviewOf(row) !== 'SUBMITTED' && isPendingReviewStatus(reviewOf(row)) && allowed(row, 'approve'),
+    );
+    const revokeRows = rows.filter((row) => allowed(row, 'revoke_approval'));
+    const canSubmit = outboundPerms.canAction?.('submit') ?? false;
+    const canApprove = outboundPerms.canAction?.('approve') ?? false;
+    const canRevoke = outboundPerms.canAction?.('revoke') ?? false;
+    const hasSelection = rows.length > 0;
+    const submitDisabled = hasSelection && !(canSubmit && submitRows.length > 0);
+    const submitItems: UniBatchMenuItem[] = withDocumentSubmitCombinedItem(
+      [
+        {
+          key: 'submit',
+          label: t('common.submit'),
+          disabled: submitDisabled,
+          onClick: (keys) =>
+            run(keys, submitRows, 'submit', canSubmit, (id) => warehouseApi.salesDelivery.commit(id)),
+        },
+        {
+          key: 'withdraw-submit',
+          label: t('app.kuaizhizao.warehouseOutbound.toolbar.withdrawSubmit'),
+          disabled: hasSelection && committedRows.length === 0,
+          onClick: (keys) =>
+            run(
+              keys,
+              committedRows,
+              'withdraw_submit',
+              canSubmit,
+              (id) => warehouseApi.salesDelivery.withdrawSubmit(id),
+            ),
+        },
+        {
+          key: 'submit-review',
+          label: t('app.kuaizhizao.warehouseOutbound.toolbar.submitReview'),
+          disabled: hasSelection && !(canSubmit && reviewRows.length > 0),
+          onClick: (keys) =>
+            run(
+              keys,
+              reviewRows,
+              'submit_review',
+              canSubmit,
+              (id) => warehouseApi.salesDelivery.submitForReview(id),
+              t('app.kuaizhizao.warehouseOutbound.toolbar.submitReviewNotAllowed'),
+            ),
+        },
+      ],
+      {
+        t,
+        message: messageApi,
+        disabled: submitDisabled,
+        commitRecords: submitRows,
+        permAllowed: canSubmit,
+        resolveId: resolveOutboundCapabilityRowId,
+        commit: (id) => warehouseApi.salesDelivery.commit(id),
+        submitReview: (id) => warehouseApi.salesDelivery.submitForReview(id),
+        onSuccess: reload,
+      },
+    );
+    const auditItems: UniBatchMenuItem[] = [
+      {
+        key: 'approve',
+        label: t('components.uniAction.audit'),
+        disabled: hasSelection && !(canApprove && approveRows.length > 0),
+        onClick: (keys) => run(keys, approveRows, 'approve', canApprove, (id) => warehouseApi.salesDelivery.approve(id)),
+      },
+      {
+        key: 'withdraw-review',
+        label: t('app.kuaizhizao.warehouseOutbound.toolbar.withdrawReview'),
+        disabled: hasSelection && pendingRows.length === 0,
+        onClick: (keys) =>
+          run(keys, pendingRows, 'withdraw_submit', canApprove, (id) => warehouseApi.salesDelivery.withdrawSubmit(id)),
+      },
+      {
+        key: 'revoke',
+        label: t('app.kuaizhizao.warehouseOutbound.toolbar.revoke'),
+        disabled: hasSelection && !(canRevoke && revokeRows.length > 0),
+        onClick: (keys) =>
+          run(keys, revokeRows, 'revoke_approval', canRevoke, (id) => warehouseApi.salesDelivery.revokeApproval(id)),
+      },
+    ];
+    return { submitItems, auditItems };
+  }, [
+    fixedOutboundType,
+    invalidateMenuBadgeCounts,
+    messageApi,
+    outboundPerms,
+    resolveOutboundCapabilityRowId,
+    selectedOutboundForBatch,
+    t,
+  ]);
+
+  const purchaseReturnToolbarAuditMenus = useMemo(() => {
+    if (fixedOutboundType !== 'purchase_return') {
+      return { submitItems: [] as UniBatchMenuItem[], auditItems: [] as UniBatchMenuItem[] };
+    }
+    const rows = selectedOutboundForBatch.filter((row) => row.outbound_type === 'purchase_return');
+    const reload = () => {
+      setSelectedRowKeys([]);
+      invalidateMenuBadgeCounts();
+      actionRef.current?.reload();
+    };
+    const reviewOf = (row: OutboundOrder) => String(row.review_status || '').trim();
+    const allowed = (row: OutboundOrder, key: string) => pickCapability(row, key)?.allowed === true;
+    const run = (
+      keys: React.Key[],
+      records: OutboundOrder[],
+      capabilityKey: string,
+      permAllowed: boolean,
+      onRun: (id: number) => Promise<unknown>,
+      notAllowedMessage?: string,
+    ) =>
+      runCapabilityBatchLoop({
+        keys,
+        records,
+        capabilityKey,
+        permAllowed,
+        resolveId: resolveOutboundCapabilityRowId,
+        notAllowedMessage,
+        onRun,
+        onSuccess: reload,
+        message: messageApi,
+        t,
+      });
+    const submitRows = rows.filter((row) => allowed(row, 'submit'));
+    const committedRows = rows.filter(
+      (row) => reviewOf(row) === 'SUBMITTED' && allowed(row, 'withdraw_submit'),
+    );
+    const pendingRows = rows.filter((row) => {
+      const review = reviewOf(row);
+      return review !== 'SUBMITTED' && isPendingReviewStatus(review) && allowed(row, 'withdraw_submit');
+    });
+    const reviewRows = rows.filter((row) => allowed(row, 'submit_review'));
+    const approveRows = rows.filter(
+      (row) => reviewOf(row) !== 'SUBMITTED' && isPendingReviewStatus(reviewOf(row)) && allowed(row, 'approve'),
+    );
+    const revokeRows = rows.filter((row) => allowed(row, 'revoke_approval'));
+    const canSubmit = purchaseReturnPerms.canAction?.('submit') ?? false;
+    const canApprove = purchaseReturnPerms.canAction?.('approve') ?? false;
+    const canRevoke = purchaseReturnPerms.canAction?.('revoke') ?? false;
+    const hasSelection = rows.length > 0;
+    const submitDisabled = hasSelection && !(canSubmit && submitRows.length > 0);
+    const submitItems: UniBatchMenuItem[] = withDocumentSubmitCombinedItem(
+      [
+        {
+          key: 'submit',
+          label: t('common.submit'),
+          disabled: submitDisabled,
+          onClick: (keys) => run(keys, submitRows, 'submit', canSubmit, (id) => commitPurchaseReturn(id)),
+        },
+        {
+          key: 'withdraw-submit',
+          label: t('app.kuaizhizao.purchaseReturn.toolbar.withdrawSubmit'),
+          disabled: hasSelection && committedRows.length === 0,
+          onClick: (keys) =>
+            run(keys, committedRows, 'withdraw_submit', canSubmit, (id) => withdrawPurchaseReturn(id)),
+        },
+        {
+          key: 'submit-review',
+          label: t('app.kuaizhizao.purchaseReturn.toolbar.submitReview'),
+          disabled: hasSelection && !(canSubmit && reviewRows.length > 0),
+          onClick: (keys) =>
+            run(
+              keys,
+              reviewRows,
+              'submit_review',
+              canSubmit,
+              (id) => submitPurchaseReturnForReview(id),
+              t('app.kuaizhizao.purchaseReturn.toolbar.submitReviewNotAllowed'),
+            ),
+        },
+      ],
+      {
+        t,
+        message: messageApi,
+        disabled: submitDisabled,
+        commitRecords: submitRows,
+        permAllowed: canSubmit,
+        resolveId: resolveOutboundCapabilityRowId,
+        commit: (id) => commitPurchaseReturn(id),
+        submitReview: (id) => submitPurchaseReturnForReview(id),
+        onSuccess: reload,
+      },
+    );
+    const auditItems: UniBatchMenuItem[] = [
+      {
+        key: 'approve',
+        label: t('components.uniAction.audit'),
+        disabled: hasSelection && !(canApprove && approveRows.length > 0),
+        onClick: (keys) => run(keys, approveRows, 'approve', canApprove, (id) => approvePurchaseReturn(id)),
+      },
+      {
+        key: 'withdraw-review',
+        label: t('app.kuaizhizao.purchaseReturn.toolbar.withdrawReview'),
+        disabled: hasSelection && pendingRows.length === 0,
+        onClick: (keys) =>
+          run(keys, pendingRows, 'withdraw_submit', canApprove, (id) => withdrawPurchaseReturn(id)),
+      },
+      {
+        key: 'revoke',
+        label: t('app.kuaizhizao.purchaseReturn.toolbar.revoke'),
+        disabled: hasSelection && !(canRevoke && revokeRows.length > 0),
+        onClick: (keys) =>
+          run(keys, revokeRows, 'revoke_approval', canRevoke, (id) => revokePurchaseReturn(id)),
+      },
+    ];
+    return { submitItems, auditItems };
+  }, [
+    fixedOutboundType,
+    invalidateMenuBadgeCounts,
+    messageApi,
+    purchaseReturnPerms,
+    resolveOutboundCapabilityRowId,
+    selectedOutboundForBatch,
+    t,
+  ]);
 
   const productionPickingToolbarAuditMenus = useMemo(() => {
     if (fixedOutboundType !== 'production_picking') {
@@ -1035,6 +1455,107 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     t,
   ]);
 
+  const outboundToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(() => {
+    const menus =
+      fixedOutboundType === 'sales_delivery'
+        ? salesDeliveryToolbarAuditMenus
+        : fixedOutboundType === 'purchase_return'
+          ? purchaseReturnToolbarAuditMenus
+          : fixedOutboundType === 'production_picking'
+            ? productionPickingToolbarAuditMenus
+            : { submitItems: [] as UniBatchMenuItem[], auditItems: [] as UniBatchMenuItem[] };
+    if (menus.submitItems.length === 0 && menus.auditItems.length === 0) return [];
+    return [
+      ...menus.submitItems,
+      { key: 'outbound-batch-div', label: '—', disabled: true, onClick: () => {} },
+      ...menus.auditItems,
+    ];
+  }, [
+    fixedOutboundType,
+    productionPickingToolbarAuditMenus.auditItems,
+    productionPickingToolbarAuditMenus.submitItems,
+    purchaseReturnToolbarAuditMenus.auditItems,
+    purchaseReturnToolbarAuditMenus.submitItems,
+    salesDeliveryToolbarAuditMenus.auditItems,
+    salesDeliveryToolbarAuditMenus.submitItems,
+  ]);
+
+  /** 出入库统一：操作列只留详情、编辑（及装箱绑定）；确认/撤回进功能区 */
+  const hideRowExecutionActions = true;
+
+  const reloadOutboundListAfterCapability = useCallback(() => {
+    setSelectedRowKeys([]);
+    invalidateMenuBadgeCounts();
+    actionRef.current?.reload();
+  }, [invalidateMenuBadgeCounts]);
+
+  const outboundToolbarConfirmLabel = useMemo(() => {
+    const type =
+      fixedOutboundType ??
+      (selectedOutboundForBatch.length === 1
+        ? selectedOutboundForBatch[0]?.outbound_type
+        : undefined);
+    if (type === 'production_picking') {
+      return t('app.kuaizhizao.warehouseOutbound.action.confirmPicking');
+    }
+    if (type === 'purchase_return') {
+      return t('app.kuaizhizao.purchaseReturn.confirmReturn');
+    }
+    if (type === 'material_borrow') {
+      return t('app.kuaizhizao.materialBorrow.action.confirmBorrow');
+    }
+    return t('app.kuaizhizao.warehouseOutbound.action.confirmOutbound');
+  }, [fixedOutboundType, selectedOutboundForBatch, t]);
+
+  const outboundToolbarWithdrawLabel = useMemo(() => {
+    const type =
+      fixedOutboundType ??
+      (selectedOutboundForBatch.length === 1
+        ? selectedOutboundForBatch[0]?.outbound_type
+        : undefined);
+    if (type === 'production_picking') {
+      return t('app.kuaizhizao.warehouseOutbound.action.withdrawPicking');
+    }
+    if (type === 'purchase_return') {
+      return t('app.kuaizhizao.purchaseReturn.withdrawReturn');
+    }
+    if (type === 'material_borrow') {
+      return t('app.kuaizhizao.materialBorrow.action.withdrawBorrow');
+    }
+    return t('app.kuaizhizao.warehouseOutbound.action.withdrawOutbound');
+  }, [fixedOutboundType, selectedOutboundForBatch, t]);
+
+  const outboundToolbarConfirmPerm = outboundPerms.canAction?.('execute') ?? false;
+  const outboundToolbarWithdrawPerm = outboundPerms.canAction?.('revoke') ?? false;
+
+  const outboundToolbarConfirmDisabledTitle = useMemo(() => {
+    if (!outboundToolbarConfirmPerm) {
+      return t('app.kuaizhizao.warehouseOutbound.msg.noConfirmExecutePermission');
+    }
+    if (selectedOutboundForBatch.length === 0) return undefined;
+    const blocked = selectedOutboundForBatch.find(
+      (row) => pickCapability(row, 'confirm')?.allowed !== true,
+    );
+    if (!blocked) return undefined;
+    return (
+      outboundConfirmCapabilityReasonMessage(blocked, t) ||
+      t('app.kuaizhizao.warehouseOutbound.msg.noneConfirmable')
+    );
+  }, [outboundToolbarConfirmPerm, selectedOutboundForBatch, t]);
+
+  const outboundToolbarWithdrawDisabledTitle = useMemo(() => {
+    if (!outboundToolbarWithdrawPerm) return undefined;
+    if (selectedOutboundForBatch.length === 0) return undefined;
+    const blocked = selectedOutboundForBatch.find(
+      (row) => pickCapability(row, 'withdraw')?.allowed !== true,
+    );
+    if (!blocked) return undefined;
+    return (
+      outboundWithdrawCapabilityReasonMessage(blocked, t) ||
+      t('app.kuaizhizao.warehouseOutbound.msg.withdrawFailed')
+    );
+  }, [outboundToolbarWithdrawPerm, selectedOutboundForBatch, t]);
+
   const showSalesDeliveryPush = useMemo(() => {
     if (hubScopedOutboundTypes?.length) {
       return hubScopedOutboundTypes.includes('sales_delivery');
@@ -1085,7 +1606,6 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     return 'sales_delivery';
   }, [fixedOutboundType, outboundTypeFilter, selectedOutboundForBatch]);
 
-  /** 同步对账：有勾选用勾选，否则用当前列表页对应类型单据 */
   const getOutboundReconcileDocumentIds = useCallback(() => {
     if (outboundDocumentPushMode === 'production_picking') {
       if (selectedProductionPickingIdsForDocumentPush.length) {
@@ -1295,20 +1815,6 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     }
   };
 
-  const executePurchaseReturnConfirm = async (record: OutboundOrder) => {
-    try {
-      await warehouseApi.purchaseReturn.confirm(String(record.id));
-      messageApi.success(t('app.kuaizhizao.purchaseReturn.confirmSuccess'));
-      invalidateMenuBadgeCounts();
-      await refreshOrderAfterConfirm(record);
-    } catch (e: unknown) {
-      const err = e as { message?: string; response?: { data?: { detail?: string } } };
-      messageApi.error(
-        err?.message || err?.response?.data?.detail || t('app.kuaizhizao.purchaseReturn.confirmFailed'),
-      );
-    }
-  };
-
   const handleConfirm = async (record: OutboundOrder) => {
     if (record.outbound_type === 'outsource_issue') return;
     if (!isOutboundConfirmable(record)) {
@@ -1318,17 +1824,29 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       );
       return;
     }
-    if (record.outbound_type === 'purchase_return') {
-      getAntdModal().confirm({
-        title: t('app.kuaizhizao.purchaseReturn.confirmTitle'),
-        content: t('app.kuaizhizao.purchaseReturn.confirmContent', {
-          code: outboundDocumentCode(record),
-        }),
-        onOk: () => executePurchaseReturnConfirm(record),
-      });
+    if (record.outbound_type === 'sales_delivery') {
+      try {
+        await openOutboundConfirmFlow(record);
+      } catch (error) {
+        if (!isSalesDeliveryOqcReviewDismissed(error)) {
+          /* toast already handled */
+        }
+      }
       return;
     }
-    openConfirmPreview(record);
+    getAntdModal().confirm({
+      title:
+        record.outbound_type === 'purchase_return'
+          ? t('app.kuaizhizao.purchaseReturn.confirmTitle')
+          : t('app.kuaizhizao.warehouseOutbound.action.confirmAndPost'),
+      content:
+        record.outbound_type === 'purchase_return'
+          ? t('app.kuaizhizao.purchaseReturn.confirmContent', {
+              code: outboundDocumentCode(record),
+            })
+          : t('app.kuaizhizao.warehouseOutbound.confirm.hintMultiBatch'),
+      onOk: () => executeStoredOutboundConfirm(record),
+    });
   };
 
   /**
@@ -1384,73 +1902,15 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     return { primary: fallback };
   };
 
-  const pickingDetailColumns = useMemo(
-    () => [
-      { title: t('app.kuaizhizao.warehouseOutbound.col.materialCode'), dataIndex: 'material_code', width: 120 },
-      { title: t('app.kuaizhizao.warehouseOutbound.col.materialName'), dataIndex: 'material_name', width: 150 },
-      {
-        title: t('app.kuaizhizao.warehouseOutbound.col.requiredQty'),
-        dataIndex: 'required_quantity',
-        width: 100,
-        align: 'right' as const,
-        render: (_: unknown, row: OutboundOrderItem) => formatQuantity(row.required_quantity),
-      },
-      {
-        title: t('app.kuaizhizao.warehouseOutbound.col.pickedQty'),
-        dataIndex: 'picked_quantity',
-        width: 100,
-        align: 'right' as const,
-        render: (_: unknown, row: OutboundOrderItem) => formatQuantity(row.picked_quantity),
-      },
-      { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
-      { title: t('app.kuaizhizao.warehouseOutbound.col.warehouseName'), dataIndex: 'warehouse_name', width: 120 },
-      {
-        title: t('app.kuaizhizao.warehouseOutbound.col.batchNo'),
-        dataIndex: 'batch_number',
-        width: 100,
-        render: (_: unknown, row: OutboundOrderItem) => row.batch_number || '-',
-      },
-    ],
-    [t],
-  );
-
-  const deliveryDetailColumns = useMemo(
-    () =>
-      appendWarehouseLineAmountColumns(
-        [
-          { title: t('app.kuaizhizao.warehouseOutbound.col.materialCode'), dataIndex: 'material_code', width: 120 },
-          { title: t('app.kuaizhizao.warehouseOutbound.col.materialName'), dataIndex: 'material_name', width: 150 },
-          {
-            title: t('app.kuaizhizao.warehouseOutbound.col.deliveryQty'),
-            dataIndex: 'delivery_quantity',
-            width: 100,
-            align: 'right' as const,
-            render: (_: unknown, row: OutboundOrderItem) => formatQuantity(row.delivery_quantity),
-          },
-          { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
-          {
-            title: t('app.kuaizhizao.warehouseOutbound.col.batchNo'),
-            dataIndex: 'batch_number',
-            width: 100,
-            render: (_: unknown, row: OutboundOrderItem) => row.batch_number || '-',
-          },
-          {
-            title: t('app.kuaizhizao.warehouseOutbound.col.serialNo'),
-            dataIndex: 'serial_numbers',
-            width: 140,
-            render: (_: unknown, row: OutboundOrderItem) => {
-              const serials = parseOutboundLineSerialNumbers(row.serial_numbers);
-              return serials.length ? serials.join(', ') : '-';
-            },
-          },
-          { title: t('common.remark'), dataIndex: 'notes' },
-        ],
+  const resolveOutboundDetailLineColumns = useCallback(
+    (outboundType: OutboundOrder['outbound_type']) =>
+      buildOutboundHubDetailLineColumns({
         t,
+        outboundType,
+        trackingFlags,
         showAmount,
-        KUAIZHIZAO_OUTBOUND_FIELD_RESOURCE,
-        -2,
-      ),
-    [t, showAmount],
+      }),
+    [showAmount, t, trackingFlags],
   );
 
   const columns: ProColumns<OutboundOrder>[] = useMemo(
@@ -1532,6 +1992,20 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       title: t('app.kuaizhizao.common.colLineMaterials'),
       ...DOCUMENT_LINE_MATERIALS_COLUMN_WIDTH_FLAGS,
       render: (_, record) => renderDocumentLineMaterialsPreview(record.items, t),
+    },
+    {
+      title: t('app.kuaizhizao.warehouseOutbound.field.documentDate'),
+      dataIndex: 'delivery_date_range',
+      valueType: 'dateRange',
+      hideInTable: true,
+      formItemProps: formDateRangeFormItemProps,
+    },
+    {
+      title: t('common.updatedAt'),
+      dataIndex: 'updated_at_range',
+      valueType: 'dateRange',
+      hideInTable: true,
+      formItemProps: formDateRangeFormItemProps,
     },
     {
       title: t('app.kuaizhizao.warehouseOutbound.col.totalQuantity'),
@@ -1632,7 +2106,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       render: (_, record) => resolveOutboundHubOperator(record) || '-',
     },
     ...buildDocumentAuditColumns<Record<string, unknown>>(t),
-    ...(outboundAuditColumnEnabled ? [outboundAuditColumn] : []),
+    outboundAuditColumn,
     {
       title: t('app.kuaizhizao.warehouseOutbound.col.lifecycle'),
       dataIndex: 'lifecycle_stage',
@@ -1663,14 +2137,12 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       render: (_, record) => (
         <Space wrap>
           <Button {...rowActionKind('read')} onClick={() => void handleDetail(record)} />
-          {(record.outbound_type === 'production_picking' || record.outbound_type === 'sales_delivery') &&
-            isOutboundEditable(record) &&
-            canUpdateOutboundDocument() && (
-              <Button {...rowActionKind('update')} onClick={() => handleEdit(record)} />
-            )}
+          {isEditableHubOutboundRecord(record) && (
+            <Button {...rowActionKind('update')} onClick={() => handleOutboundEdit(record)} />
+          )}
           {record.outbound_type === 'sales_delivery' && record.id && packingBindingPerms.canRead && (
             <Button
-              {...rowActionKind('execute')}
+              {...rowActionPackingBinding()}
               {...rowActionLabelKeep()}
               onClick={() =>
                 navigate(
@@ -1709,7 +2181,9 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
               }}
             />
           ) : null}
-          {record.outbound_type === 'sales_delivery' && salesDeliveryAuditEnabled ? (
+          {!hideRowExecutionActions &&
+          record.outbound_type === 'sales_delivery' &&
+          salesDeliveryAuditEnabled ? (
             <UniWorkflowActions
               {...rowActionKind('skip')}
               key="sd-workflow"
@@ -1721,7 +2195,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
               resourcePrefix={OUTBOUND_RESOURCE}
               statusField="status"
               reviewStatusField="review_status"
-              draftStatuses={OUTBOUND_WORKFLOW_DRAFT_STATUSES}
+              draftStatuses={SALES_DELIVERY_WORKFLOW_DRAFT_STATUSES}
               pendingStatuses={OUTBOUND_WORKFLOW_PENDING_STATUSES}
               approvedStatuses={OUTBOUND_WORKFLOW_APPROVED_STATUSES}
               rejectedStatuses={OUTBOUND_WORKFLOW_REJECTED_STATUSES}
@@ -1737,7 +2211,9 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
               }}
             />
           ) : null}
-          {isOutboundConfirmable(record) && record.outbound_type !== 'outsource_issue' && (
+          {!hideRowExecutionActions &&
+            isOutboundConfirmable(record) &&
+            record.outbound_type !== 'outsource_issue' && (
             <Tooltip
               title={getOutboundConfirmBlockedReason(record)}
               data-row-action-visible-when-disabled={true}
@@ -1761,14 +2237,17 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
               </Button>
             </Tooltip>
           )}
-          {isOutboundWithdrawable(record) && record.outbound_type !== 'outsource_issue' && (
+          {!hideRowExecutionActions &&
+            isOutboundWithdrawable(record) &&
+            record.outbound_type !== 'outsource_issue' && (
             <ActionConfirmPopconfirm title={t('app.kuaizhizao.warehouseOutbound.msg.withdrawTitle')} description={t('app.kuaizhizao.warehouseOutbound.msg.withdrawConfirm', { code: outboundDocumentCode(record) })} onConfirm={() => executeWithdraw(record)}>
               <Button {...rowActionKind('revoke')} {...rowActionLabelKeep()} onClick={(e) => e.stopPropagation()}>
-              {t('app.kuaizhizao.warehouseOutbound.action.withdraw')}
+              {getOutboundWithdrawLabel(record)}
             </Button>
             </ActionConfirmPopconfirm>
           )}
-          {isOutboundDeletable(record) &&
+          {!hideRowExecutionActions &&
+            isOutboundDeletable(record) &&
             (record.outbound_type === 'purchase_return'
               ? purchaseReturnPerms.canDelete
               : outboundPerms.canDelete) && (
@@ -1784,7 +2263,8 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       t,
       executionConfig,
       handleDetail,
-      handleEdit,
+      handleOutboundEdit,
+      isEditableHubOutboundRecord,
       handleConfirm,
       handleWithdraw,
       handleDelete,
@@ -1799,11 +2279,11 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       currentUser,
       outboundHubCustomFieldColumns,
       outboundAuditColumn,
-      outboundAuditColumnEnabled,
-      productionPickingAuditEnabled,
+      showProductionPickingAuditActions,
       salesDeliveryAuditEnabled,
       handleProductionPickingAuditSuccess,
       handleSalesDeliveryAuditSuccess,
+      hideRowExecutionActions,
       showAmount,
     ],
   );
@@ -1931,7 +2411,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
                       : ['kingdee_im_saloutbill']
                   }
                   getReconcileDocumentIds={getOutboundReconcileDocumentIds}
-                  size="medium"
+                  size="middle"
                   renderPushPanel={({ active, close }) =>
                     outboundDocumentPushMode === 'production_picking' ? (
                       <ProductionPickingDocumentPushPanel
@@ -1962,6 +2442,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
             : undefined
         }
         showDeleteButton={outboundPerms.canDelete}
+        deleteButtonText={t('common.delete')}
         rowSelectionGetCheckboxProps={(record) => ({
           disabled: !isOutboundDeletable(record) && !isOutboundPrintable(record),
         })}
@@ -1969,7 +2450,10 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
         deleteConfirmTitle={(count) =>
           t('app.kuaizhizao.warehouseCommon.batchDeleteConfirm', {
             count,
-            noun: t('app.kuaizhizao.warehouseOutbound.title'),
+            noun:
+              fixedOutboundType === 'purchase_return'
+                ? t('app.kuaizhizao.purchaseReturn.entityName')
+                : t('app.kuaizhizao.warehouseOutbound.title'),
           })
         }
         showExportButton
@@ -2101,17 +2585,18 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
         }}
         toolBarRender={() => {
           const items: React.ReactNode[] = [];
-          if (enablePurchaseReturnCreate) {
+          if (enablePurchaseReturnOutboundPull && purchaseReturnPullMenuItems.length) {
             items.push(
-              <UniPullCreateToolbar
-                key="outbound-purchase-return-create"
-                compactKey="outbound-purchase-return-create"
-                createIcon={<PlusOutlined />}
-                createLabel={purchaseReturnCreateButtonLabel}
-                onCreate={handleCreate}
+              <UniPullLoadButton
+                key="purchase-return-outbound-pull"
+                compactKey="purchase-return-outbound-pull"
+                label={pullLoadLabel}
+                type="primary"
+                variant="solid"
                 menuItems={purchaseReturnPullMenuItems}
               />,
             );
+            return items;
           }
           const pullMenuItems = buildKuaizhizaoPullCreateMenuItems(t, outboundPullMenuSpecs);
           const blankCreateEnabled =
@@ -2177,6 +2662,22 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
               />,
             );
           }
+          if (fixedOutboundType === 'sales_delivery') {
+            items.push(
+              <UniBatchMenuButton
+                key="sales-delivery-submit"
+                selectedRowKeys={selectedRowKeys}
+                menuItems={salesDeliveryToolbarAuditMenus.submitItems}
+                buttonText={t('common.submit')}
+              />,
+              <UniBatchMenuButton
+                key="sales-delivery-audit"
+                selectedRowKeys={selectedRowKeys}
+                menuItems={salesDeliveryToolbarAuditMenus.auditItems}
+                buttonText={t('components.uniAction.audit')}
+              />,
+            );
+          }
           if (fixedOutboundType === 'production_picking') {
             items.push(
               <UniBatchMenuButton
@@ -2196,6 +2697,113 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
           return items;
         }}
         toolBarActionsAfterBatch={[
+          ...(outboundToolbarBatchMenuItems.length > 0
+            ? [
+                <UniBatchMenuButton
+                  key="outbound-batch-actions"
+                  selectedRowKeys={selectedRowKeys}
+                  menuItems={outboundToolbarBatchMenuItems}
+                  buttonText={t('components.uniBatch.batchActions')}
+                  appendAuditDetail={false}
+                />,
+              ]
+            : []),
+          <UniCapabilityBatchButton
+            key="outbound-hub-confirm"
+            selectedRowKeys={selectedRowKeys}
+            selectedRecords={selectedOutboundForBatch}
+            capabilityKey="confirm"
+            permAllowed={outboundToolbarConfirmPerm}
+            resolveId={resolveOutboundCapabilityRowId}
+            onRunSelected={async (eligibleIds) => {
+              let success = 0;
+              let failed = 0;
+              let lastError: unknown = null;
+              let dismissed = 0;
+              const multi = eligibleIds.length > 1;
+              for (const id of eligibleIds) {
+                const row = selectedOutboundForBatch.find((r) => Number(r.id) === id);
+                if (!row) {
+                  failed += 1;
+                  lastError = new Error(t('app.kuaizhizao.warehouseOutbound.msg.noneConfirmable'));
+                  continue;
+                }
+                try {
+                  await openOutboundConfirmFlow(row, { silentSuccess: multi });
+                  success += 1;
+                } catch (error) {
+                  if (isSalesDeliveryOqcReviewDismissed(error)) {
+                    dismissed += 1;
+                    continue;
+                  }
+                  failed += 1;
+                  lastError = error;
+                }
+              }
+              if (success === 0 && failed === 0 && dismissed > 0) {
+                return;
+              }
+              if (multi) {
+                if (failed === 0 && success > 0) {
+                  messageApi.success(
+                    t('components.uniBatch.capability.success', { count: success }),
+                  );
+                } else if (failed > 0) {
+                  const reason = getApiErrorMessage(lastError, '');
+                  messageApi.warning(
+                    reason
+                      ? t('components.uniBatch.capability.partialWithReason', {
+                          success,
+                          failed,
+                          reason,
+                        })
+                      : t('components.uniBatch.capability.partial', { success, failed }),
+                  );
+                }
+              }
+            }}
+            onSuccess={reloadOutboundListAfterCapability}
+            requireConfirm
+            notAllowedMessage={outboundToolbarConfirmDisabledTitle}
+            disabledTitle={outboundToolbarConfirmDisabledTitle}
+            labels={{
+              single: outboundToolbarConfirmLabel,
+              batch: outboundToolbarConfirmLabel,
+              singleConfirmTitle: outboundToolbarConfirmLabel,
+            }}
+            icon={<CheckCircleOutlined />}
+            size="medium"
+            color="green"
+            variant="solid"
+          />,
+          <UniCapabilityBatchButton
+            key="outbound-hub-withdraw"
+            selectedRowKeys={selectedRowKeys}
+            selectedRecords={selectedOutboundForBatch}
+            capabilityKey="withdraw"
+            permAllowed={outboundToolbarWithdrawPerm}
+            resolveId={resolveOutboundCapabilityRowId}
+            onRun={async (id) => {
+              const row = selectedOutboundForBatch.find((r) => Number(r.id) === id);
+              if (!row) {
+                throw new Error(t('app.kuaizhizao.warehouseOutbound.msg.withdrawFailed'));
+              }
+              await withdrawOutboundDocument(row);
+            }}
+            onSuccess={reloadOutboundListAfterCapability}
+            requireConfirm
+            notAllowedMessage={outboundToolbarWithdrawDisabledTitle}
+            disabledTitle={outboundToolbarWithdrawDisabledTitle}
+            labels={{
+              single: outboundToolbarWithdrawLabel,
+              batch: outboundToolbarWithdrawLabel,
+              singleConfirmTitle: outboundToolbarWithdrawLabel,
+            }}
+            icon={<RollbackOutlined />}
+            size="medium"
+            color="orange"
+            variant="solid"
+          />,
           <WarehouseShowAmountSwitch
             key="outbound-show-amount"
             checked={showAmount}
@@ -2228,14 +2836,6 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
 
       <OutboundQuickPullModals ref={quickPullRef} onSuccess={handleQuickPullSuccess} />
 
-      <OutboundConfirmPreviewModal
-        open={confirmPreviewOpen}
-        record={confirmPreviewRecord}
-        executionConfig={executionConfig}
-        onClose={closeConfirmPreview}
-        onSuccess={() => void handleConfirmPreviewSuccess()}
-      />
-
       <Suspense fallback={null}>
         <LazyOutboundDetailDrawer
           open={detailDrawerVisible}
@@ -2258,15 +2858,15 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
           extra={
             currentOrder ? (
               <Space>
-                {(isEditableProductionPicking(currentOrder) || isEditableSalesDelivery(currentOrder)) ? (
-                  prepareRowActionButton('update', {
-                    onClick: () => {
-                      const order = currentOrder;
-                      setDetailDrawerVisible(false);
-                      handleEdit(order);
-                    },
-                  })
-                ) : null}
+                {isEditableHubOutboundRecord(currentOrder)
+                  ? prepareRowActionButton('update', {
+                      onClick: () => {
+                        const order = currentOrder;
+                        setDetailDrawerVisible(false);
+                        handleOutboundEdit(order);
+                      },
+                    })
+                  : null}
                 {currentOrder.outbound_type === 'production_picking' && showProductionPickingAuditActions ? (
                   <UniWorkflowActions
                     record={currentOrder}
@@ -2301,7 +2901,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
                     resourcePrefix={OUTBOUND_RESOURCE}
                     statusField="status"
                     reviewStatusField="review_status"
-                    draftStatuses={OUTBOUND_WORKFLOW_DRAFT_STATUSES}
+                    draftStatuses={SALES_DELIVERY_WORKFLOW_DRAFT_STATUSES}
                     pendingStatuses={OUTBOUND_WORKFLOW_PENDING_STATUSES}
                     approvedStatuses={OUTBOUND_WORKFLOW_APPROVED_STATUSES}
                     rejectedStatuses={OUTBOUND_WORKFLOW_REJECTED_STATUSES}
@@ -2312,6 +2912,30 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
                       submit: isManualAuditEnabled(currentOrder.audit)
                         ? t('app.kuaizhizao.warehouseOutbound.delivery.submitConfirmAudit')
                         : t('app.kuaizhizao.warehouseOutbound.delivery.submitConfirmAuto'),
+                    }}
+                  />
+                ) : null}
+                {currentOrder.outbound_type === 'purchase_return' && purchaseReturnAuditEnabled ? (
+                  <UniWorkflowActions
+                    record={currentOrder}
+                    entityName={t('app.kuaizhizao.purchaseReturn.entityName')}
+                    entityType="purchase_return"
+                    auditNodeKey="purchase_return"
+                    unifiedAudit
+                    resourcePrefix={PURCHASE_RETURN_RESOURCE}
+                    statusField="status"
+                    reviewStatusField="review_status"
+                    draftStatuses={PURCHASE_RETURN_WORKFLOW_DRAFT_STATUSES}
+                    pendingStatuses={OUTBOUND_WORKFLOW_PENDING_STATUSES}
+                    approvedStatuses={OUTBOUND_WORKFLOW_APPROVED_STATUSES}
+                    rejectedStatuses={OUTBOUND_WORKFLOW_REJECTED_STATUSES}
+                    onSuccess={() => {
+                      void handlePurchaseReturnAuditSuccess();
+                    }}
+                    confirmMessages={{
+                      submit: isManualAuditEnabled(currentOrder.audit)
+                        ? t('app.kuaizhizao.purchaseReturn.submitConfirmAudit')
+                        : t('app.kuaizhizao.purchaseReturn.submitConfirmAuto'),
                     }}
                   />
                 ) : null}
@@ -2329,7 +2953,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
                 )}
                 {isOutboundWithdrawable(currentOrder) && currentOrder.outbound_type !== 'outsource_issue' && (
                   <Button danger icon={<RollbackOutlined />} onClick={() => handleWithdraw(currentOrder)}>
-                    {t('app.kuaizhizao.warehouseOutbound.action.withdraw')}
+                    {getOutboundWithdrawLabel(currentOrder)}
                   </Button>
                 )}
               </Space>
@@ -2350,11 +2974,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
                     return r.id != null ? String(r.id) : `row-${idx ?? 0}`;
                   }}
                   pagination={false}
-                  columns={
-                    currentOrder.outbound_type === 'production_picking'
-                      ? pickingDetailColumns
-                      : deliveryDetailColumns
-                  }
+                  columns={resolveOutboundDetailLineColumns(currentOrder.outbound_type)}
                   dataSource={currentOrder.items}
                 />
               </>
@@ -2369,23 +2989,16 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
         onClose={handleEditModalClose}
         onSuccess={handleEditModalSuccess}
       />
-      <ProductionPickingCreateModal
-        open={productionPickingCreateOpen || productionPickingEditId != null}
-        editingId={productionPickingEditId}
-        onClose={() => {
-          setProductionPickingCreateOpen(false);
-          setProductionPickingEditId(null);
-        }}
-        onSuccess={() => {
-          invalidateMenuBadgeCounts();
-          actionRef.current?.reload();
-          if (
-            productionPickingEditId != null &&
-            currentOrder?.id === productionPickingEditId &&
-            currentOrder.outbound_type === 'production_picking'
-          ) {
-            void handleDetail(currentOrder);
-          }
+      <SalesDeliveryOqcReviewModal
+        open={oqcReviewOpen}
+        loading={oqcReviewLoading}
+        salesDeliveryId={oqcReviewSalesDeliveryId}
+        ensure={oqcReviewEnsure}
+        t={t}
+        navigate={navigate}
+        onCancel={handleOqcReviewCancel}
+        onContinue={() => {
+          void handleOqcReviewContinue();
         }}
       />
       {PrintModal}

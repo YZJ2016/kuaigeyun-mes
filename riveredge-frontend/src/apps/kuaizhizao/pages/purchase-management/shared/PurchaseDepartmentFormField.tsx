@@ -13,7 +13,7 @@ import {
 
 export type PurchaseDepartmentOption = Pick<DepartmentPickerOption, 'label' | 'value' | 'uuid'>;
 
-export function usePurchaseDepartmentOptions(): {
+export function usePurchaseDepartmentOptions(enabled = true): {
   options: PurchaseDepartmentOption[];
   loading: boolean;
   resolveName: (departmentId: number | null | undefined) => string | undefined;
@@ -22,6 +22,9 @@ export function usePurchaseDepartmentOptions(): {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
     let cancelled = false;
     setLoading(true);
     void getDepartmentTree({ is_active: true })
@@ -44,7 +47,7 @@ export function usePurchaseDepartmentOptions(): {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [enabled]);
 
   const resolveName = (departmentId: number | null | undefined) => {
     if (departmentId == null || !Number.isFinite(Number(departmentId))) return undefined;

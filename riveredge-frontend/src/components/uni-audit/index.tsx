@@ -119,6 +119,7 @@ function inferResourcePrefix(apiPrefix?: string): string {
   if (prefix.includes('/apps/kuaizhizao/shipment-notices')) return 'kuaizhizao:shipment-notice';
   if (prefix.includes('/apps/kuaicaiwu/receivables')) return 'kuaicaiwu:receivable';
   if (prefix.includes('/apps/kuaicaiwu/payables')) return 'kuaicaiwu:payable';
+  if (prefix.includes('/apps/kuaizhizao/purchase-invoices')) return 'kuaicaiwu:purchase-invoice';
   if (prefix.includes('/apps/kuaicaiwu/purchase-invoices')) return 'kuaicaiwu:purchase-invoice';
   if (prefix.includes('/apps/kuaicaiwu/finance/receivables')) return 'kuaicaiwu:receivable';
   if (prefix.includes('/apps/kuaicaiwu/finance/payables')) return 'kuaicaiwu:payable';
@@ -416,6 +417,7 @@ export const UniAuditActions: React.FC<UniAuditActionsProps> = ({
     || resolvedEntityType === 'demand'
     || resolvedEntityType === 'purchase_receipt'
     || resolvedEntityType === 'receipt_notice'
+    || resolvedEntityType === 'production_inbound_notice'
     || resolvedEntityType === 'shipment_notice'
     || resolvedEntityType === 'sales_delivery'
     || resolvedEntityType === 'purchase_arrival_delay'
@@ -666,6 +668,7 @@ export const UniAuditActions: React.FC<UniAuditActionsProps> = ({
       || resolvedEntityType === 'demand'
       || resolvedEntityType === 'purchase_receipt'
       || resolvedEntityType === 'receipt_notice'
+    || resolvedEntityType === 'production_inbound_notice'
       || resolvedEntityType === 'shipment_notice'
       || resolvedEntityType === 'sales_delivery'
       || resolvedEntityType === 'purchase_arrival_delay'

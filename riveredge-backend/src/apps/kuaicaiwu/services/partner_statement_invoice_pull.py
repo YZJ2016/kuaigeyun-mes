@@ -1,5 +1,8 @@
 """
-对账单 → 购销发票加载源：按 ledger_posting_mode 过滤对账明细行。
+对账单 → 购销发票加载源。
+
+立账方式 immediate / by_invoice 均优先从快照解析业务源单行（采购入库、工序委外收货、销售出库）；
+仅无此类头行时才回落应付单/应收单 id。立即立账仍生成对账单级应付，收票走入库明细占用。
 """
 
 from __future__ import annotations
@@ -11,6 +14,11 @@ from typing import Any, Dict, List, Literal, Optional, Sequence, Set, Tuple
 from infra.exceptions.exceptions import BusinessLogicError
 
 _PARTNER_STMT_APPROVED_REVIEW = frozenset({"已审核", "approved", "APPROVED"})
+_MONEY = Decimal("0.01")
+
+
+def _q_money(value: Any) -> Decimal:
+    return Decimal(str(value or 0)).quantize(_MONEY)
 
 
 def parse_partner_statement_id_csv(raw: Optional[str]) -> List[int]:
@@ -131,8 +139,42 @@ def _iter_invoice_statement_lines(
     return matched
 
 
+def statement_line_invoice_period_amount_inclusive(
+    ln: Dict[str, Any],
+    statement_amount: Decimal,
+    amount_basis: str,
+) -> Decimal:
+    """
+    对账单→发票取单：行本期贡献一律为价税合计（与已开票占用、入库明细 max_push_amount 同口径）。
+    头表 amount_basis=tax_inclusive 时 statement_amount 已是价税；未税口径按比例由分列字段换算。
+    """
+    stmt = _q_money(statement_amount)
+    if stmt <= 0:
+        return Decimal("0")
+    basis = str(amount_basis or "tax_inclusive").strip()
+    if basis != "tax_exclusive":
+        return stmt
+    excl_full = ln.get("amount_excluding_tax")
+    incl_full = ln.get("amount_including_tax")
+    if excl_full is not None and incl_full is not None:
+        excl_ref = _q_money(excl_full)
+        incl_ref = _q_money(incl_full)
+        if excl_ref > 0:
+            return (stmt * incl_ref / excl_ref).quantize(Decimal("0.01"))
+    doc_amount = ln.get("doc_amount")
+    if doc_amount is not None and incl_full is not None:
+        doc_excl = _q_money(doc_amount)
+        incl_ref = _q_money(incl_full)
+        if doc_excl > 0:
+            return (stmt * incl_ref / doc_excl).quantize(Decimal("0.01"))
+    raise BusinessLogicError(
+        "对账单为未税口径且行缺少价税分列，无法计算含税可开票金额，请重新生成对账明细"
+    )
+
+
+
 def sum_statement_invoice_period_amount(transaction_details: Any, doc_type: str) -> Decimal:
-    """本期可开票对账金额：明细「本次对账金额」合计（与对账单金额口径一致，默认含税）。"""
+    """本期可开票对账金额：各行本次对账金额折算价税合计后汇总（购销发票取单唯一口径）。"""
     return sum_statement_invoice_period_for_sources(transaction_details, doc_type, None)
 
 
@@ -141,7 +183,8 @@ def sum_statement_invoice_period_for_sources(
     doc_type: str,
     allowed_doc_ids: Optional[Set[int]],
 ) -> Decimal:
-    """限定源单 id 时，只合计对账单上对应行的本次对账金额。"""
+    """限定源单 id 时，只合计对账单上对应行的本期价税合计。"""
+    basis = resolve_statement_amount_basis(transaction_details)
     total = Decimal("0")
     for ln, amt in _iter_invoice_statement_lines(transaction_details, doc_type):
         if allowed_doc_ids is not None:
@@ -151,7 +194,7 @@ def sum_statement_invoice_period_for_sources(
                 continue
             if doc_id not in allowed_doc_ids:
                 continue
-        total += amt
+        total += statement_line_invoice_period_amount_inclusive(ln, amt, basis)
     return total
 
 
@@ -179,6 +222,26 @@ def sum_supplier_by_invoice_statement_period(transaction_details: Any) -> Decima
     return total
 
 
+def supplier_statement_uses_receipt_invoice_sources(
+    snapshot: PartnerStatementInvoicePullSnapshot,
+) -> bool:
+    return bool(snapshot.purchase_receipt_ids or snapshot.outsource_order_receipt_ids)
+
+
+def resolve_statement_invoice_period_amount(
+    *,
+    side: InvoicePullSide,
+    snapshot: PartnerStatementInvoicePullSnapshot,
+    transaction_details: Any,
+) -> Decimal:
+    """取单列表/预算：有入库/委外/出库头行时按业务单类型汇总本期价税，否则按快照 doc_type。"""
+    if side == "purchase" and supplier_statement_uses_receipt_invoice_sources(snapshot):
+        return sum_supplier_by_invoice_statement_period(transaction_details)
+    if snapshot.source_type == "sales_delivery" and snapshot.source_ids:
+        return sum_statement_invoice_period_amount(transaction_details, "销售出库")
+    return sum_statement_invoice_period_amount(transaction_details, snapshot.doc_type)
+
+
 def resolve_statement_invoice_source_ids(
     *,
     partner_type: str,
@@ -189,7 +252,7 @@ def resolve_statement_invoice_source_ids(
     pt = str(partner_type or "").strip()
     purchase_receipt_ids: List[int] = []
     outsource_order_receipt_ids: List[int] = []
-    if pt == "Supplier" and mode == "by_invoice":
+    if pt == "Supplier":
         purchase_receipt_ids = extract_statement_source_doc_ids(
             transaction_details, "采购入库"
         )
@@ -207,11 +270,21 @@ def resolve_statement_invoice_source_ids(
         else:
             doc_type = invoice_source_doc_type_for_mode(pt, mode)
             source_type = invoice_source_type_for_mode(pt, mode)
-            source_ids = []
+            source_ids = extract_statement_source_doc_ids(transaction_details, doc_type)
+    elif pt == "Customer":
+        sales_delivery_ids = extract_statement_source_doc_ids(
+            transaction_details, "销售出库"
+        )
+        if sales_delivery_ids:
+            doc_type = "销售出库"
+            source_type = "sales_delivery"
+            source_ids = list(sales_delivery_ids)
+        else:
+            doc_type = invoice_source_doc_type_for_mode(pt, mode)
+            source_type = invoice_source_type_for_mode(pt, mode)
+            source_ids = extract_statement_source_doc_ids(transaction_details, doc_type)
     else:
-        doc_type = invoice_source_doc_type_for_mode(pt, mode)
-        source_type = invoice_source_type_for_mode(pt, mode)
-        source_ids = extract_statement_source_doc_ids(transaction_details, doc_type)
+        raise BusinessLogicError(f"不支持的往来单位类型: {partner_type}")
     return PartnerStatementInvoicePullSnapshot(
         ledger_posting_mode=mode,
         doc_type=doc_type,
@@ -368,6 +441,81 @@ async def sum_pushed_by_source_type(
     return {}
 
 
+async def sum_statement_source_invoiced_amount(
+    tenant_id: int,
+    source_type: str,
+    source_ids: List[int],
+) -> Decimal:
+    """源单已开票占用（入库占用台账）。对账单取单列表「已收票」不得用此函数，须走发票明细 partner_statement_line_id。"""
+    ids = [int(x) for x in source_ids if int(x) > 0]
+    if not ids:
+        return Decimal("0")
+    if source_type == "purchase_receipt":
+        from apps.kuaicaiwu.services.purchase_receipt_finance_pull_lines import (
+            batch_purchase_receipt_invoice_occupied_incl_totals,
+        )
+
+        occ_map = await batch_purchase_receipt_invoice_occupied_incl_totals(tenant_id, ids)
+        occ_total = sum((occ_map.get(i, Decimal("0")) for i in ids), Decimal("0"))
+        if occ_total > Decimal("0"):
+            return occ_total
+    if source_type == "outsource_order_receipt":
+        from apps.kuaicaiwu.services.purchase_invoice_detail_post_approve import (
+            sum_outsource_batch_invoice_occupied_incl,
+        )
+
+        occ_total = Decimal("0")
+        for batch_id in ids:
+            occ_total += await sum_outsource_batch_invoice_occupied_incl(
+                tenant_id, int(batch_id)
+            )
+        if occ_total > Decimal("0"):
+            return occ_total
+    pushed_map = await sum_pushed_by_source_type(tenant_id, source_type, ids)
+    return sum((pushed_map.get(i, Decimal("0")) for i in ids), Decimal("0"))
+
+
+async def aggregate_purchase_statement_pull_line_stats(
+    tenant_id: int,
+    snapshot: PartnerStatementInvoicePullSnapshot,
+) -> Tuple[int, int]:
+    """对账单采购取单：明细行数与已收票行数（与入库明细取单列表同源）。"""
+    detail_count = 0
+    invoiced_count = 0
+    receipt_ids = [int(x) for x in (snapshot.purchase_receipt_ids or []) if int(x) > 0]
+    if receipt_ids:
+        from apps.kuaicaiwu.services.purchase_receipt_finance_pull_lines import (
+            batch_purchase_receipt_invoice_line_stats,
+        )
+        from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+
+        receipts = await PurchaseReceipt.filter(
+            tenant_id=tenant_id,
+            id__in=receipt_ids,
+            deleted_at__isnull=True,
+        ).all()
+        stats = await batch_purchase_receipt_invoice_line_stats(tenant_id, receipts)
+        for rid in receipt_ids:
+            st = stats.get(int(rid), {})
+            detail_count += int(st.get("detail_line_count") or 0)
+            invoiced_count += int(st.get("invoiced_line_count") or 0)
+    outsource_ids = [
+        int(x) for x in (snapshot.outsource_order_receipt_ids or []) if int(x) > 0
+    ]
+    if outsource_ids:
+        from apps.kuaicaiwu.services.purchase_invoice_detail_post_approve import (
+            sum_outsource_batch_invoice_occupied_incl,
+        )
+
+        detail_count += len(outsource_ids)
+        for batch_id in outsource_ids:
+            if await sum_outsource_batch_invoice_occupied_incl(tenant_id, int(batch_id)) > Decimal(
+                "0"
+            ):
+                invoiced_count += 1
+    return detail_count, invoiced_count
+
+
 async def sum_source_invoice_pushable_remaining(
     tenant_id: int,
     source_type: str,
@@ -442,6 +590,7 @@ async def resolve_partner_statement_invoice_budget(
     source_type: str,
     source_ids: List[int],
     statement_period_amount: Decimal,
+    include_source_pushable: bool = True,
 ) -> PartnerStatementInvoiceBudget:
     """
     对账单→发票：可开票以对账单为准。
@@ -449,13 +598,14 @@ async def resolve_partner_statement_invoice_budget(
     source_pushable 仅回显/诊断，不得再压低头表「可开票」。
     """
     ids = [int(x) for x in source_ids if int(x) > 0]
-    pushed_map = await sum_pushed_by_source_type(tenant_id, source_type, ids)
-    invoiced = sum((pushed_map.get(sid, Decimal("0")) for sid in ids), Decimal("0"))
+    invoiced = await sum_statement_source_invoiced_amount(tenant_id, source_type, ids)
     period = Decimal(str(statement_period_amount or 0))
     statement_remaining = max(Decimal("0"), period - invoiced)
-    source_pushable = await sum_source_invoice_pushable_remaining(
-        tenant_id, source_type, ids
-    )
+    source_pushable = Decimal("0")
+    if include_source_pushable:
+        source_pushable = await sum_source_invoice_pushable_remaining(
+            tenant_id, source_type, ids
+        )
     invoiceable = statement_remaining
     return PartnerStatementInvoiceBudget(
         period_amount=period,
@@ -506,11 +656,7 @@ async def resolve_budget_for_statements(
         if not source_type:
             source_type = snapshot.source_type
         details = stmt.transaction_details
-        if (
-            side == "purchase"
-            and snapshot.ledger_posting_mode == "by_invoice"
-            and (snapshot.purchase_receipt_ids or snapshot.outsource_order_receipt_ids)
-        ):
+        if side == "purchase" and supplier_statement_uses_receipt_invoice_sources(snapshot):
             for doc_type, sid_list in (
                 ("采购入库", snapshot.purchase_receipt_ids),
                 ("工序委外收货", snapshot.outsource_order_receipt_ids),
@@ -561,35 +707,35 @@ async def resolve_budget_for_statements(
             source_groups.append((st, sorted(id_set)))
     if not source_type or not source_ids_ordered:
         raise BusinessLogicError("对账单无可用于开票的源单")
-    if len(source_groups) > 1:
-        invoiced = Decimal("0")
-        source_pushable = Decimal("0")
-        for st, ids in source_groups:
-            pushed_map = await sum_pushed_by_source_type(tenant_id, st, ids)
-            invoiced += sum((pushed_map.get(i, Decimal("0")) for i in ids), Decimal("0"))
-            source_pushable += await sum_source_invoice_pushable_remaining(
-                tenant_id, st, ids
-            )
-        invoiceable = max(Decimal("0"), period - invoiced)
-        return PartnerStatementInvoiceBudget(
-            period_amount=period,
-            source_pushable=source_pushable,
-            invoiced=invoiced,
-            invoiceable=invoiceable,
-        )
-    return await resolve_partner_statement_invoice_budget(
+    from apps.kuaicaiwu.services.partner_statement_line_invoice_map import (
+        batch_statement_invoiced_from_invoice_items,
+    )
+
+    stmt_occ = await batch_statement_invoiced_from_invoice_items(
         tenant_id,
+        stmt_ids,
         side=side,
-        source_type=source_type,
-        source_ids=source_ids_ordered,
-        statement_period_amount=period,
+        restrict_source_ids=restrict,
+    )
+    invoiced = sum((rec.invoiced for rec in stmt_occ.values()), Decimal("0"))
+    source_pushable = Decimal("0")
+    groups_for_pushable = source_groups or ([(source_type, source_ids_ordered)] if source_type else [])
+    for st, ids in groups_for_pushable:
+        source_pushable += await sum_source_invoice_pushable_remaining(tenant_id, st, ids)
+    invoiceable = max(Decimal("0"), period - invoiced)
+    return PartnerStatementInvoiceBudget(
+        period_amount=period,
+        source_pushable=source_pushable,
+        invoiced=invoiced,
+        invoiceable=invoiceable,
     )
 
 
 def resolve_pull_preview_invoice_cap(preview: Dict[str, Any]) -> Decimal:
     """
     列表 / 预览 / 保存共用：可开票价税合计上限。
-    优先对账单唯一预算字段，其次 max_push_total，再按明细行合计。
+    优先对账单唯一预算字段，其次 max_push_total，有 detail_lines 时按 max_push_amount 合计，
+    无明细时再按表头 items.max_push_quantity（汇总源单时为金额，非件数）。
     """
     budget_cap = preview.get("partner_statement_invoice_budget")
     if budget_cap is not None:
@@ -597,6 +743,12 @@ def resolve_pull_preview_invoice_cap(preview: Dict[str, Any]) -> Decimal:
     raw_total = preview.get("max_push_total")
     if raw_total is not None:
         return Decimal(str(raw_total))
+    detail_lines = preview.get("detail_lines") or []
+    if detail_lines:
+        return sum(
+            (Decimal(str(line.get("max_push_amount") or 0)) for line in detail_lines),
+            Decimal("0"),
+        )
     items = preview.get("items") or []
     return sum(
         (Decimal(str(item.get("max_push_quantity") or 0)) for item in items),
@@ -608,12 +760,21 @@ def apply_invoice_budget_to_pull_preview(
     preview: Dict[str, Any],
     budget: PartnerStatementInvoiceBudget,
 ) -> None:
-    """将 pull-preview 价税上限钉死在唯一预算上（含明细行按比收缩）。"""
+    """钉死整单可开上限。明细行 max_push 只认占用台账，禁止按预算比例缩行额。"""
     cap = budget.invoiceable
     cap_f = float(cap)
     preview["partner_statement_invoice_budget"] = cap_f
     preview["statement_period_amount"] = float(budget.period_amount)
     preview["source_invoice_pushable"] = float(budget.source_pushable)
+    detail_lines = preview.get("detail_lines") or []
+    if detail_lines:
+        line_cap = sum(
+            Decimal(str(line.get("max_push_amount") or 0)) for line in detail_lines
+        )
+        preview["max_push_total"] = float(min(cap, line_cap) if line_cap > 0 else cap)
+        if cap_f <= 0:
+            preview["has_blocking_issues"] = True
+        return
     items = preview.get("items") or []
     items_sum = sum(
         Decimal(str(item.get("max_push_quantity") or 0)) for item in items
@@ -633,13 +794,6 @@ def apply_invoice_budget_to_pull_preview(
                         Decimal("0.01")
                     )
                 )
-            for line in preview.get("detail_lines") or []:
-                for key in ("max_push_amount", "max_push_quantity"):
-                    if key not in line or line[key] is None:
-                        continue
-                    line[key] = float(
-                        (Decimal(str(line[key])) * ratio).quantize(Decimal("0.01"))
-                    )
         return
     ratio = cap / items_sum
     for item in items:
@@ -648,58 +802,8 @@ def apply_invoice_budget_to_pull_preview(
                 Decimal("0.01")
             )
         )
-    for line in preview.get("detail_lines") or []:
-        for key in ("max_push_amount", "max_push_quantity"):
-            if key not in line or line[key] is None:
-                continue
-            line[key] = float(
-                (Decimal(str(line[key])) * ratio).quantize(Decimal("0.01"))
-            )
     preview["max_push_total"] = cap_f
 
-
-def scale_line_push_caps_to_header(
-    max_by_item: Dict[int, Decimal],
-    header_amount: Decimal,
-) -> Dict[int, Decimal]:
-    """对账单开票：行分摊上限随表头价税合计同比放大，使落库校验以对账单为准。"""
-    if not max_by_item:
-        return max_by_item
-    header = Decimal(str(header_amount or 0))
-    if header <= 0:
-        return max_by_item
-    total = sum(max_by_item.values(), Decimal("0"))
-    if total <= 0 or header <= total:
-        return max_by_item
-    ratio = header / total
-    scaled: Dict[int, Decimal] = {
-        int(k): (v * ratio).quantize(Decimal("0.01")) for k, v in max_by_item.items()
-    }
-    drift = header - sum(scaled.values(), Decimal("0"))
-    if drift and scaled:
-        top_key = max(scaled, key=lambda key: scaled[key])
-        scaled[top_key] = scaled[top_key] + drift
-    return scaled
-
-
-async def statement_scaled_receipt_line_caps(
-    tenant_id: int,
-    receipt_id: int,
-    *,
-    header_amount: Decimal,
-) -> Dict[int, Decimal]:
-    from apps.kuaicaiwu.services.purchase_receipt_finance_pull_lines import (
-        build_purchase_receipt_finance_detail_lines,
-    )
-
-    detail = await build_purchase_receipt_finance_detail_lines(
-        tenant_id, int(receipt_id), "invoice"
-    )
-    max_by = {
-        int(d["purchase_receipt_item_id"]): Decimal(str(d.get("max_push_amount") or 0))
-        for d in detail
-    }
-    return scale_line_push_caps_to_header(max_by, header_amount)
 
 
 async def enforce_partner_statement_invoice_total(
@@ -723,6 +827,142 @@ async def enforce_partner_statement_invoice_total(
     return budget
 
 
+def _invoiced_amount_from_prefetch(
+    source_type: str,
+    source_ids: List[int],
+    *,
+    receipt_occ: Dict[int, Decimal],
+    outsource_occ: Dict[int, Decimal],
+    pushed_by_type: Dict[str, Dict[int, Decimal]],
+) -> Decimal:
+    ids = [int(x) for x in source_ids if int(x) > 0]
+    if not ids:
+        return Decimal("0")
+    if source_type == "purchase_receipt":
+        occ_total = sum((receipt_occ.get(i, Decimal("0")) for i in ids), Decimal("0"))
+        if occ_total > Decimal("0"):
+            return occ_total
+        pushed = pushed_by_type.get("purchase_receipt") or {}
+        return sum((pushed.get(i, Decimal("0")) for i in ids), Decimal("0"))
+    if source_type == "outsource_order_receipt":
+        occ_total = sum((outsource_occ.get(i, Decimal("0")) for i in ids), Decimal("0"))
+        if occ_total > Decimal("0"):
+            return occ_total
+        pushed = pushed_by_type.get("outsource_order_receipt") or {}
+        return sum((pushed.get(i, Decimal("0")) for i in ids), Decimal("0"))
+    if source_type == "payable":
+        pushed = pushed_by_type.get("payable") or {}
+        return sum((pushed.get(i, Decimal("0")) for i in ids), Decimal("0"))
+    if source_type == "sales_delivery":
+        pushed = pushed_by_type.get("sales_delivery") or {}
+        return sum((pushed.get(i, Decimal("0")) for i in ids), Decimal("0"))
+    if source_type == "receivable":
+        pushed = pushed_by_type.get("receivable") or {}
+        return sum((pushed.get(i, Decimal("0")) for i in ids), Decimal("0"))
+    return Decimal("0")
+
+
+def _purchase_statement_line_stats_from_maps(
+    snapshot: PartnerStatementInvoicePullSnapshot,
+    line_stats: Dict[int, Dict[str, int]],
+    outsource_occ: Dict[int, Decimal],
+) -> Tuple[int, int]:
+    detail_count = 0
+    invoiced_count = 0
+    for rid in snapshot.purchase_receipt_ids or []:
+        st = line_stats.get(int(rid), {})
+        detail_count += int(st.get("detail_line_count") or 0)
+        invoiced_count += int(st.get("invoiced_line_count") or 0)
+    for batch_id in snapshot.outsource_order_receipt_ids or []:
+        bid = int(batch_id)
+        if bid <= 0:
+            continue
+        detail_count += 1
+        if outsource_occ.get(bid, Decimal("0")) > Decimal("0"):
+            invoiced_count += 1
+    return detail_count, invoiced_count
+
+
+@dataclass(frozen=True)
+class StatementPullListMetrics:
+    invoiced: float
+    invoiceable: float
+    allowed: bool
+    reason: Optional[str]
+    detail_line_count: int
+    invoiced_line_count: int
+
+
+async def batch_statement_pull_list_metrics(
+    tenant_id: int,
+    *,
+    side: InvoicePullSide,
+    statements: Sequence[Any],
+    include_purchase_line_stats: bool = False,
+) -> Dict[int, StatementPullListMetrics]:
+    """
+    对账单取单列表：已收票只认本单发票明细 partner_statement_line_id，
+    禁止把共用入库占用记到其它对账单。
+    """
+    if not statements:
+        return {}
+
+    prepped: List[Tuple[int, PartnerStatementInvoicePullSnapshot, Decimal]] = []
+    for stmt in statements:
+        sid = int(stmt.id)
+        snapshot = resolve_statement_invoice_source_ids(
+            partner_type=str(stmt.partner_type or ""),
+            ledger_posting_mode=stmt.ledger_posting_mode,
+            transaction_details=stmt.transaction_details,
+        )
+        period_amt = resolve_statement_invoice_period_amount(
+            side=side,
+            snapshot=snapshot,
+            transaction_details=stmt.transaction_details,
+        )
+        prepped.append((sid, snapshot, period_amt))
+
+    from apps.kuaicaiwu.services.partner_statement_line_invoice_map import (
+        batch_statement_invoiced_from_invoice_items,
+    )
+
+    stmt_occ = await batch_statement_invoiced_from_invoice_items(
+        tenant_id,
+        [sid for sid, _snap, _period in prepped],
+        side=side,
+    )
+
+    out: Dict[int, StatementPullListMetrics] = {}
+    for sid, snapshot, period_amt in prepped:
+        period = Decimal(str(period_amt or 0))
+        rec = stmt_occ.get(sid)
+        invoiced = rec.invoiced if rec else Decimal("0")
+        invoiceable = max(Decimal("0"), period - invoiced)
+        remaining = float(invoiceable)
+        groups = statement_purchase_invoice_source_groups(snapshot)
+        if not groups:
+            groups = (
+                [(snapshot.source_type, snapshot.source_ids)] if snapshot.source_ids else []
+            )
+        source_ids = [i for _, id_list in groups for i in id_list]
+        if not source_ids:
+            source_ids = list(snapshot.source_ids)
+        allowed, reason = derive_pull_capability(
+            side=side, source_ids=source_ids, remaining=remaining
+        )
+        detail_line_count = int(rec.detail_line_count) if rec and include_purchase_line_stats else 0
+        invoiced_line_count = int(rec.invoiced_line_count) if rec and include_purchase_line_stats else 0
+        out[sid] = StatementPullListMetrics(
+            invoiced=float(invoiced),
+            invoiceable=remaining,
+            allowed=allowed,
+            reason=reason,
+            detail_line_count=detail_line_count,
+            invoiced_line_count=invoiced_line_count,
+        )
+    return out
+
+
 async def compute_statement_invoice_pull_metrics(
     tenant_id: int,
     *,
@@ -731,6 +971,7 @@ async def compute_statement_invoice_pull_metrics(
     source_type: str,
     statement_period_amount: Optional[Decimal] = None,
     snapshot: Optional[PartnerStatementInvoicePullSnapshot] = None,
+    include_source_pushable: bool = True,
 ) -> Tuple[float, float, bool, Optional[str]]:
     groups = statement_purchase_invoice_source_groups(snapshot) if snapshot else []
     if not groups:
@@ -746,13 +987,12 @@ async def compute_statement_invoice_pull_metrics(
         groups
         and snapshot
         and side == "purchase"
-        and snapshot.ledger_posting_mode == "by_invoice"
+        and supplier_statement_uses_receipt_invoice_sources(snapshot)
         and (snapshot.purchase_receipt_ids and snapshot.outsource_order_receipt_ids)
     ):
         invoiced = Decimal("0")
         for st, ids in groups:
-            pushed_map = await sum_pushed_by_source_type(tenant_id, st, ids)
-            invoiced += sum((pushed_map.get(i, Decimal("0")) for i in ids), Decimal("0"))
+            invoiced += await sum_statement_source_invoiced_amount(tenant_id, st, ids)
         invoiceable = max(Decimal("0"), Decimal(str(period or 0)) - invoiced)
         all_ids = [i for _, id_list in groups for i in id_list]
         remaining = float(invoiceable)
@@ -766,6 +1006,7 @@ async def compute_statement_invoice_pull_metrics(
         source_type=source_type,
         source_ids=source_ids,
         statement_period_amount=Decimal(str(period or 0)),
+        include_source_pushable=include_source_pushable,
     )
     remaining = float(budget.invoiceable)
     allowed, reason = derive_pull_capability(
@@ -780,7 +1021,7 @@ async def _covered_source_ids_from_statements(
     *,
     side: InvoicePullSide,
 ) -> Set[int]:
-    """已审核且按发票立账的对账单所引用的源单 id（采购入库/销售出库）。"""
+    """已审核且可开票的往来对账单所引用的业务源单 id（采购入库/委外收货/销售出库）。"""
     if not statement_ids:
         return set()
     from apps.kuaicaiwu.models.partner_statement import PartnerStatement
@@ -798,8 +1039,6 @@ async def _covered_source_ids_from_statements(
         if str(stmt.status or "").strip() not in _PARTNER_STMT_INVOICE_PULL_STATUSES:
             continue
         mode = normalize_ledger_posting_mode(stmt.ledger_posting_mode)
-        if mode != "by_invoice":
-            continue
         snapshot = resolve_statement_invoice_source_ids(
             partner_type=str(stmt.partner_type or ""),
             ledger_posting_mode=mode,

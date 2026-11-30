@@ -16,6 +16,7 @@ import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import {
   ActionType,
   ProColumns,
+  ProForm,
   ProFormDigit,
   ProFormTextArea,
   ProFormSelect,
@@ -42,7 +43,14 @@ import {
 } from 'antd';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
 import { getDataDictionaryList, getDictionaryItemList } from '../../../../../services/dataDictionary';
-import { CheckCircleOutlined, CloseCircleOutlined, DeleteOutlined, EyeOutlined, PlusOutlined, RollbackOutlined } from '@ant-design/icons';
+import {
+  ArrowLeftOutlined,
+  CheckCircleOutlined,
+  CloseCircleOutlined,
+  EyeOutlined,
+  PlusOutlined,
+  RollbackOutlined,
+} from '@ant-design/icons';
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
 import {
   UniPullQueryModal,
@@ -70,12 +78,23 @@ import {
 } from '../components/qualityDetailColumns';
 import {
   buildIncomingCustomerMaterialPullColumns,
-  buildIncomingOutsourceReceiptPullColumns,
   buildIncomingPurchaseOrderPullColumns,
   buildIncomingPurchaseReceiptPullColumns,
   type QualityPullCandidateBase,
 } from '../components/qualityPullQueryColumns';
-import { ListPageTemplate, FormModalTemplate, MODAL_CONFIG } from '../../../../../components/layout-templates';
+import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
+  ListPageTemplate,
+  MODAL_CONFIG,
+} from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import {
+  INCOMING_INSPECTION_LIST_PATH,
+  incomingInspectionConductPath,
+} from './incomingInspectionPaths';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
 import { useDocumentTracking } from '../../../../../components/document-tracking-panel';
@@ -180,8 +199,6 @@ interface IncomingInspection {
   inspection_code?: string;
   purchase_receipt_id?: number;
   purchase_receipt_code?: string;
-  outsource_material_receipt_id?: number;
-  outsource_material_receipt_code?: string;
   supplier_id?: number;
   supplier_name?: string;
   material_id?: number;
@@ -222,6 +239,15 @@ interface IncomingInspection {
 const IncomingInspectionPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const conductRouteMatch = location.pathname.match(/\/incoming-inspection\/(\d+)\/conduct$/);
+  const conductRouteId = conductRouteMatch ? Number(conductRouteMatch[1]) : null;
+  const isConductPage =
+    conductRouteId != null && Number.isFinite(conductRouteId) && conductRouteId > 0;
+  const isFormPage = isConductPage;
+  const leaveIncomingConductPage = useLeaveFormTab(INCOMING_INSPECTION_LIST_PATH);
+  const conductFormInitRef = useRef<string | null>(null);
+  const [conductFormLoading, setConductFormLoading] = useState(false);
+  const [conductFormSubmitting, setConductFormSubmitting] = useState(false);
   const [searchParams] = useSearchParams();
   const { t, i18n } = useTranslation();
   const pushToPurchaseReturnAction = resolveKuaizhizaoDocumentAction(t, 'purchase_return.pull_from_incoming_inspection');
@@ -229,7 +255,6 @@ const IncomingInspectionPage: React.FC = () => {
   const pullFromPurchaseReceiptAction = resolveKuaizhizaoDocumentAction(t, 'incoming_inspection.pull_from_purchase_receipt');
   const pullFromPurchaseOrderAction = resolveKuaizhizaoDocumentAction(t, 'incoming_inspection.pull_from_purchase_order');
   const pullFromCustomerMaterialAction = resolveKuaizhizaoDocumentAction(t, 'incoming_inspection.pull_from_customer_material_registration');
-  const pullFromOutsourceReceiptAction = resolveKuaizhizaoDocumentAction(t, 'incoming_inspection.pull_from_outsource_material_receipt');
   const urlListFiltersRef = useRef<{ purchase_receipt_id?: number }>({});
   const deepLinkOpenedRef = useRef(false);
 
@@ -353,10 +378,11 @@ const IncomingInspectionPage: React.FC = () => {
     };
     load();
   }, [disposalFallback]);
-  // 检验Modal状态
-  const [inspectionModalVisible, setInspectionModalVisible] = useState(false);
   const [currentInspection, setCurrentInspection] = useState<IncomingInspection | null>(null);
   const formRef = useRef<any>(null);
+  useSubmitShortcut(() => {
+    void formRef.current?.submit?.();
+  }, isFormPage);
 
   const {
     customFields: inspectionFormCustomFields,
@@ -368,7 +394,7 @@ const IncomingInspectionPage: React.FC = () => {
   } = useCustomFields({
     tableName: INCOMING_INSPECTION_CUSTOM_FIELD_TABLE,
     loadWhenOpen: true,
-    open: inspectionModalVisible,
+    open: isConductPage,
   });
 
   const {
@@ -607,26 +633,70 @@ const IncomingInspectionPage: React.FC = () => {
     totalInspected: statsData?.total_count ?? 0,
   };
 
-  // 处理检验
-  const handleInspect = async (record: IncomingInspection) => {
-    setCurrentInspection(record);
-    setInspectionModalVisible(true);
-    const baseValues = {
-      qualified_quantity: record.inspection_quantity || 0,
-      unqualified_quantity: 0,
-      notes: '',
-      attachments: mapAttachmentsToUploadList(record.attachments),
-    };
-    if (record.id != null) {
-      const customFormValues = await loadInspectionFormFieldValues(record.id);
-      formRef.current?.setFieldsValue({ ...baseValues, ...customFormValues });
-    } else {
-      formRef.current?.setFieldsValue(baseValues);
+  const handleInspect = useCallback(
+    (record: IncomingInspection) => {
+      if (record.id == null) return;
+      navigate(incomingInspectionConductPath(record.id));
+    },
+    [navigate],
+  );
+
+  useEffect(() => {
+    if (!isConductPage || conductRouteId == null) {
+      conductFormInitRef.current = null;
+      if (!isConductPage) {
+        setCurrentInspection(null);
+      }
+      return;
     }
-  };
+    const initKey = `conduct-${conductRouteId}`;
+    if (conductFormInitRef.current === initKey) return;
+    conductFormInitRef.current = initKey;
+    setConductFormLoading(true);
+    void (async () => {
+      try {
+        const record = (await qualityApi.incomingInspection.get(
+          String(conductRouteId),
+        )) as IncomingInspection;
+        const gates = qualityInspectionRowGates(record, incomingPerms, ncPerms, t);
+        if (!gates.conduct.allowed) {
+          messageApi.error(
+            gates.conduct.title || t('app.kuaizhizao.quality.common.messages.inspectFailed'),
+          );
+          leaveIncomingConductPage();
+          return;
+        }
+        setCurrentInspection(record);
+        const baseValues = {
+          qualified_quantity: record.inspection_quantity || 0,
+          unqualified_quantity: 0,
+          notes: '',
+          attachments: mapAttachmentsToUploadList(record.attachments),
+        };
+        const customFormValues = await loadInspectionFormFieldValues(conductRouteId);
+        formRef.current?.resetFields();
+        formRef.current?.setFieldsValue({ ...baseValues, ...customFormValues });
+      } catch (error: unknown) {
+        messageApi.error(getApiErrorMessage(error, t('common.loadFailed')));
+        leaveIncomingConductPage();
+      } finally {
+        setConductFormLoading(false);
+      }
+    })();
+  }, [
+    conductRouteId,
+    incomingPerms,
+    isConductPage,
+    leaveIncomingConductPage,
+    loadInspectionFormFieldValues,
+    messageApi,
+    ncPerms,
+    t,
+  ]);
 
   // 处理检验提交
   const handleInspectionSubmit = async (values: any) => {
+  setConductFormSubmitting(true);
     try {
       const normalized = await normalizeInspectionConductPayload(values, {
         materialId: currentInspection?.material_id,
@@ -658,7 +728,6 @@ const IncomingInspectionPage: React.FC = () => {
       }
 
       messageApi.success(t('app.kuaizhizao.quality.common.messages.inspectSuccess'));
-      setInspectionModalVisible(false);
       formRef.current?.resetFields();
       resetInspectionFormFieldValues();
       invalidateStats();
@@ -666,6 +735,7 @@ const IncomingInspectionPage: React.FC = () => {
       if (inspectionDetail?.id === currentInspection?.id && currentInspection?.id != null) {
         await loadInspectionFieldValuesForDetail(currentInspection.id);
       }
+      leaveIncomingConductPage();
     } catch (error: any) {
       messageApi.error(
         formatApiErrorDetail(error?.response?.data?.detail) ||
@@ -673,6 +743,8 @@ const IncomingInspectionPage: React.FC = () => {
           t('app.kuaizhizao.quality.common.messages.inspectFailed'),
       );
       throw error;
+    } finally {
+      setConductFormSubmitting(false);
     }
   };
 
@@ -811,10 +883,6 @@ const IncomingInspectionPage: React.FC = () => {
   );
   const customerMaterialPullColumns = useMemo(
     () => buildIncomingCustomerMaterialPullColumns(t),
-    [t],
-  );
-  const outsourceReceiptPullColumns = useMemo(
-    () => buildIncomingOutsourceReceiptPullColumns(t),
     [t],
   );
 
@@ -1196,58 +1264,6 @@ const IncomingInspectionPage: React.FC = () => {
       }
     },
   });
-  const pullFromOutsourceReceiptQuery = useUniPullQuery<PullSourceCandidate>({
-    rowKey: 'id',
-    selectionType: 'checkbox',
-    scopeOptions: pullQueryScopeOptions,
-    defaultScope: 'pullable',
-    loadData: async ({ keyword, page, pageSize, scope }) => {
-      try {
-        const trimmed = keyword.trim();
-        const res = await qualityApi.incomingInspection.listOutsourceReceiptPullCandidates({
-          skip: (page - 1) * pageSize,
-          limit: pageSize,
-          receipt_code: trimmed || undefined,
-        });
-        const rows = (res.data || []) as PullSourceCandidate[];
-        const filtered = isPullableScope(scope)
-          ? rows.filter((row) => isPullIncomingInspectionSelectable(row))
-          : rows;
-        return { data: filtered, total: Number(res.total ?? filtered.length) };
-      } catch {
-        messageApi.error(t('app.kuaizhizao.quality.incoming.messages.loadReceiptFailed'));
-        return { data: [], total: 0 };
-      }
-    },
-    isRowDisabled: (row) => !isPullIncomingInspectionSelectable(row),
-    onConfirm: async (_keys, rows) => {
-      const selectedIds = rows
-        .filter((row) => isPullIncomingInspectionSelectable(row))
-        .map((row) => Number(row.id))
-        .filter((id) => id > 0);
-      if (!selectedIds.length) {
-        messageApi.warning(t('app.kuaizhizao.quality.incoming.form.selectReceipt'));
-        return;
-      }
-      try {
-        let count = 0;
-        for (const receiptId of selectedIds) {
-          const created = await qualityApi.incomingInspection.createFromOutsourceReceipt(String(receiptId));
-          count += Array.isArray(created) ? created.length : 0;
-        }
-        if (!count) {
-          messageApi.warning(t('app.kuaizhizao.quality.incoming.messages.createFailed'));
-          return;
-        }
-        messageApi.success(t('app.kuaizhizao.quality.incoming.messages.createSuccess'));
-        pullFromOutsourceReceiptQuery.closeModal();
-        invalidateStats();
-        actionRef.current?.reload();
-      } catch (error: unknown) {
-        messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.quality.incoming.messages.createFailed')));
-      }
-    },
-  });
   useNewShortcut(
     iqcCreateEnabled ? pullFromPurchaseReceiptQuery.openModal : () => undefined,
   );
@@ -1265,11 +1281,6 @@ const IncomingInspectionPage: React.FC = () => {
         onClick: () => pullFromCustomerMaterialQuery.openModal(),
       },
       {
-        key: 'from-outsource-receipt',
-        label: pullFromOutsourceReceiptAction.label,
-        onClick: () => pullFromOutsourceReceiptQuery.openModal(),
-      },
-      {
         key: 'from-purchase-order',
         label: pullFromPurchaseOrderAction.label,
         onClick: () => pullFromPurchaseOrderQuery.openModal(),
@@ -1278,11 +1289,9 @@ const IncomingInspectionPage: React.FC = () => {
     [
       pullFromPurchaseReceiptAction.label,
       pullFromCustomerMaterialAction.label,
-      pullFromOutsourceReceiptAction.label,
       pullFromPurchaseOrderAction.label,
       pullFromPurchaseReceiptQuery.openModal,
       pullFromCustomerMaterialQuery.openModal,
-      pullFromOutsourceReceiptQuery.openModal,
       pullFromPurchaseOrderQuery.openModal,
     ],
   );
@@ -1522,10 +1531,6 @@ const IncomingInspectionPage: React.FC = () => {
         title: t('app.kuaizhizao.quality.common.columns.purchaseReceiptCode'),
         dataIndex: 'purchase_receipt_code',
       },
-      {
-        title: t('components.documentTrackingPanel.docType.outsource_material_receipt'),
-        dataIndex: 'outsource_material_receipt_code',
-      },
       { title: t('app.kuaizhizao.quality.common.columns.supplier'), dataIndex: 'supplier_name' },
       ...buildQualityInspectionDetailQuantityStatusColumns<IncomingInspection>(t),
       ...buildQualityInspectionDetailPeopleColumns<IncomingInspection>(t),
@@ -1535,17 +1540,6 @@ const IncomingInspectionPage: React.FC = () => {
   );
 
   const inspectionCustomFieldColumns = generateInspectionCustomFieldColumns();
-
-  const executeDeleteRow = useCallback(async (record: IncomingInspection) => {
-    await qualityApi.incomingInspection.delete(String(record.id));
-          messageApi.success(t('app.kuaizhizao.quality.common.messages.deleteSuccess', { count: 1 }));
-          if (inspectionDetail?.id === record.id) {
-            setDetailVisible(false);
-            setInspectionDetail(null);
-          }
-          invalidateStats();
-    actionRef.current?.reload();
-  }, [inspectionDetail?.id, messageApi, t]);
 
   const executeRevokeConduct = useCallback(async (record: IncomingInspection) => {
     await qualityApi.incomingInspection.revokeConduct(String(record.id));
@@ -1694,25 +1688,6 @@ const IncomingInspectionPage: React.FC = () => {
             </ActionConfirmPopconfirm>,
       );
     }
-    if (gates.delete.allowed) {
-      nodes.push(
-        <ActionConfirmPopconfirm title={t('app.kuaizhizao.quality.incoming.messages.deleteConfirm', { count: 1 })} onConfirm={() => executeDeleteRow(record)}>
-              <Button
-          {...rowActionKind('delete')}
-          key="delete"
-          size="small"
-          type="link"
-          danger
-          icon={<DeleteOutlined />}
-          disabled={gates.delete.disabled}
-          title={gates.delete.title}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {t('common.delete')}
-        </Button>
-            </ActionConfirmPopconfirm>,
-      );
-    }
     return nodes;
   };
 
@@ -1787,6 +1762,112 @@ const IncomingInspectionPage: React.FC = () => {
   ], SALES_DOC_LIST_FIELD_RANK),
     [t, incomingAuditColumn, inspectionCustomFieldColumns, inspectionDocStatusValueEnum, inspectionQualityStatusValueEnum],
   );
+
+  const conductFormUsesLargeWidth = hasInspectionPlanSteps(
+    getInspectionTemplateSource(currentInspection as Record<string, unknown>),
+  );
+
+  const incomingConductFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveIncomingConductPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {t('app.kuaizhizao.quality.common.modal.inspectTitle', {
+            code: currentInspection?.inspection_code || '',
+          })}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveIncomingConductPage}
+        onSaveDraft={() => void formRef.current?.submit?.()}
+        onPrimarySubmit={() => void formRef.current?.submit?.()}
+        isCreatePage={false}
+        showSaveDraft={false}
+        showCommitSubmit={false}
+        primaryLoading={conductFormSubmitting}
+        primarySubmitLabel={t('app.kuaizhizao.quality.common.actions.inspect')}
+        canSubmitAfterSave
+      />
+    </>
+  );
+
+  const renderIncomingConductFormFields = () => (
+    <>
+      {currentInspection ? (
+        <Col span={24}>
+          <InspectionConductInfoCard inspection={currentInspection as Record<string, unknown>} />
+        </Col>
+      ) : null}
+      <InspectionTemplateConductFields
+        inspection={currentInspection as Record<string, unknown>}
+        photoCategory="incoming_inspection_attachments"
+        stepPhotoRequired={false}
+        planSwitch={incomingConductPlanSwitch}
+      />
+      <InspectionConductQuantityFields
+        materialId={currentInspection?.material_id}
+        materialUnit={currentInspection?.material_unit}
+        scenario="purchase"
+        inspectionQuantity={Number(currentInspection?.inspection_quantity || 0)}
+        inspection={currentInspection as Record<string, unknown> | undefined}
+        t={t}
+      />
+      <InspectionNonconformanceReasonField t={t} />
+      <CustomFieldsFormSection
+        customFields={inspectionFormCustomFields}
+        customFieldValues={inspectionFormCustomFieldValues}
+        gridColumns={2}
+      />
+      <ProFormTextArea
+        name="notes"
+        label={t('app.kuaizhizao.quality.common.form.notes')}
+        placeholder={t('app.kuaizhizao.quality.common.placeholder.notes')}
+        fieldProps={{ rows: 2 }}
+        colProps={{ span: 24 }}
+      />
+      <DocumentAttachmentsField category="incoming_inspection_attachments" />
+    </>
+  );
+
+  if (isConductPage) {
+    return (
+      <DocumentFormPageLayout
+        header={incomingConductFormPageHeader}
+        style={
+          conductFormUsesLargeWidth
+            ? { maxWidth: MODAL_CONFIG.LARGE_WIDTH, margin: '0 auto', width: '100%' }
+            : undefined
+        }
+      >
+        <Spin spinning={conductFormLoading || conductFormSubmitting}>
+          <div className="form-modal-content-inner">
+            <ProForm
+              formRef={formRef}
+              grid
+              layout="vertical"
+              submitter={false}
+              onFinish={handleInspectionSubmit}
+              onFinishFailed={({ errorFields }) => {
+                const first = errorFields?.[0];
+                const errText = first?.errors?.filter(Boolean)[0];
+                messageApi.error(
+                  errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                );
+              }}
+              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+            >
+              {renderIncomingConductFormFields()}
+            </ProForm>
+          </div>
+        </Spin>
+      </DocumentFormPageLayout>
+    );
+  }
 
   return (
     <ListPageTemplate
@@ -1993,69 +2074,11 @@ const IncomingInspectionPage: React.FC = () => {
               invalidateStats();
     actionRef.current?.reload();
             }}
-            toolBarButtonSize="medium"
+            toolBarButtonSize="middle"
           />,
         ]}
         deleteConfirmTitle={(count) => t('app.kuaizhizao.quality.incoming.messages.deleteConfirm', { count })}
       />
-
-      <FormModalTemplate
-        title={t('app.kuaizhizao.quality.common.modal.inspectTitle', { code: currentInspection?.inspection_code || '' })}
-        open={inspectionModalVisible}
-        onClose={() => {
-          setInspectionModalVisible(false);
-          resetInspectionFormFieldValues();
-        }}
-        onFinish={handleInspectionSubmit}
-        isEdit={false}
-        initialValues={
-          currentInspection ? {
-            qualified_quantity: currentInspection.inspection_quantity || 0,
-            unqualified_quantity: 0,
-          } : {}
-        }
-        width={
-          hasInspectionPlanSteps(getInspectionTemplateSource(currentInspection as Record<string, unknown>))
-            ? MODAL_CONFIG.LARGE_WIDTH
-            : MODAL_CONFIG.STANDARD_WIDTH
-        }
-        grid
-        formRef={formRef}
-      >
-        {currentInspection ? (
-          <Col span={24}>
-            <InspectionConductInfoCard inspection={currentInspection as Record<string, unknown>} />
-          </Col>
-        ) : null}
-        <InspectionTemplateConductFields
-          inspection={currentInspection as Record<string, unknown>}
-          photoCategory="incoming_inspection_attachments"
-          stepPhotoRequired={false}
-          planSwitch={incomingConductPlanSwitch}
-        />
-        <InspectionConductQuantityFields
-          materialId={currentInspection?.material_id}
-          materialUnit={currentInspection?.material_unit}
-          scenario="purchase"
-          inspectionQuantity={Number(currentInspection?.inspection_quantity || 0)}
-          inspection={currentInspection as Record<string, unknown> | undefined}
-          t={t}
-        />
-        <InspectionNonconformanceReasonField t={t} />
-        <CustomFieldsFormSection
-          customFields={inspectionFormCustomFields}
-          customFieldValues={inspectionFormCustomFieldValues}
-          gridColumns={2}
-        />
-        <ProFormTextArea
-          name="notes"
-          label={t('app.kuaizhizao.quality.common.form.notes')}
-          placeholder={t('app.kuaizhizao.quality.common.placeholder.notes')}
-          fieldProps={{ rows: 2 }}
-          colProps={{ span: 24 }}
-        />
-        <DocumentAttachmentsField category="incoming_inspection_attachments" />
-      </FormModalTemplate>
 
       <QualityInspectionDetailDrawer
         title={t('app.kuaizhizao.quality.common.modal.detailTitle', { code: inspectionDetail?.inspection_code || '' })}
@@ -2198,38 +2221,6 @@ const IncomingInspectionPage: React.FC = () => {
         scopeOptions={pullFromCustomerMaterialQuery.scopeOptions}
         scope={pullFromCustomerMaterialQuery.scope}
         onScopeChange={pullFromCustomerMaterialQuery.handleScopeChange}
-      />
-
-      <UniPullQueryModal<PullSourceCandidate>
-        open={pullFromOutsourceReceiptQuery.open}
-        title={pullFromOutsourceReceiptAction.label}
-        onCancel={pullFromOutsourceReceiptQuery.closeModal}
-        onOk={pullFromOutsourceReceiptQuery.handleConfirm}
-        rowKey="id"
-        columns={outsourceReceiptPullColumns}
-        dataSource={pullFromOutsourceReceiptQuery.dataSource}
-        loading={pullFromOutsourceReceiptQuery.loading}
-        confirmLoading={pullFromOutsourceReceiptQuery.confirmLoading}
-        selectionType={pullFromOutsourceReceiptQuery.selectionType}
-        selectedRowKeys={pullFromOutsourceReceiptQuery.selectedRowKeys}
-        selectedRows={pullFromOutsourceReceiptQuery.selectedRows}
-        onSelectedRowKeysChange={pullFromOutsourceReceiptQuery.handleSelectedRowKeysChange}
-        isRowDisabled={pullFromOutsourceReceiptQuery.isRowDisabled}
-        searchDraft={pullFromOutsourceReceiptQuery.searchDraft}
-        onSearchDraftChange={pullFromOutsourceReceiptQuery.setSearchDraft}
-        onSearchApply={pullFromOutsourceReceiptQuery.handleSearchApply}
-        onSearchClear={pullFromOutsourceReceiptQuery.handleSearchClear}
-        appliedKeyword={pullFromOutsourceReceiptQuery.appliedKeyword}
-        searchPlaceholder={t('app.kuaizhizao.quality.pullQuery.receiptCode')}
-        getRowLabel={(row) => row.receipt_code || String(row.id)}
-        okText={t('app.kuaizhizao.quality.incoming.pull.ok')}
-        page={pullFromOutsourceReceiptQuery.page}
-        pageSize={pullFromOutsourceReceiptQuery.pageSize}
-        total={pullFromOutsourceReceiptQuery.total}
-        onPageChange={pullFromOutsourceReceiptQuery.handlePageChange}
-        scopeOptions={pullFromOutsourceReceiptQuery.scopeOptions}
-        scope={pullFromOutsourceReceiptQuery.scope}
-        onScopeChange={pullFromOutsourceReceiptQuery.handleScopeChange}
       />
 
       <UniPullQueryModal<PullSourceCandidate>

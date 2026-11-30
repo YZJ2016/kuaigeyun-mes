@@ -8,12 +8,21 @@ import { rowActionKind, rowActionLabelKeep } from '../../../../../components/uni
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormTextArea } from '@ant-design/pro-components';
 import { App, Alert, Button, Descriptions, Form, Space, Spin, Typography } from 'antd';
-import { ArrowLeftOutlined, DeleteOutlined, EditOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, EditOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
-import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { LinkedDocumentCode } from '../../../../../components/linked-document-code';
-import { UniAuditBatchMenuButton } from '../../../../../components/uni-batch';
+import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
+import {
+  UniBatchMenuButton,
+  defaultAuditBatchAllowed,
+  pickCapability,
+  runCapabilityBatchLoop,
+  useAuditBatchRunner,
+  withDocumentSubmitCombinedItem,
+  type AuditBatchAction,
+  type UniBatchMenuItem,
+} from '../../../../../components/uni-batch';
 import {
   UniPullQueryModal,
   UNI_PULL_QUERY_MAX_FETCH_LIMIT,
@@ -39,10 +48,13 @@ import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
   DocumentFormPageLayout,
+  DetailDrawerSection,
   useDetailDrawerDescriptionItems,
 } from '../../../../../components/layout-templates';
+import { DocumentDetailTableStyles } from '../../../components/document-detail-table/documentDetailTable';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
 import { UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../components/document-tracking-panel';
@@ -55,7 +67,7 @@ import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { NEW_SHORTCUT_HINT } from '../../../../../utils/globalNewShortcut';
+import { isDraftStatus, isPendingReviewStatus, isRejectedStatus } from '../../../constants/documentStatus';
 import {
   applyPurchaseOrderChange,
   approvePurchaseOrderChange,
@@ -64,7 +76,9 @@ import {
   getPurchaseOrderChange,
   listPurchaseOrderChanges,
   previewPurchaseOrderChangeImpact,
+  revokePurchaseOrderChange,
   submitPurchaseOrderChange,
+  submitPurchaseOrderChangeForReview,
   unapplyPurchaseOrderChange,
   updatePurchaseOrderChange,
   withdrawPurchaseOrderChange,
@@ -88,9 +102,8 @@ import {
   OrderChangeItemsTable,
   type OrderChangeItemsTablePricing,
 } from '../../../components/order-change';
-import { OrderChangeImpactModal } from '../../../components/order-change/OrderChangeImpactModal';
 import { PurchaseOrderSourceOrderHeaderPanel } from '../../../components/order-change/PurchaseOrderSourceOrderHeaderPanel';
-import { isDraftStatus, isRejectedStatus } from '../../../constants/documentStatus';
+import { OrderChangeImpactModal } from '../../../components/order-change/OrderChangeImpactModal';
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
 import {
   DocumentAttachmentsReadonly,
@@ -157,6 +170,16 @@ const PurchaseOrderChangesPage: React.FC = () => {
   const isEditPage = editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
   const isFormPage = isEditPage;
   const leavePurchaseOrderChangeFormPage = useLeaveFormTab(PURCHASE_ORDER_CHANGE_LIST_PATH);
+
+  const {
+    runAfterPersist: runPurchaseOrderChangeSaveAndAudit,
+    initiatorModal: purchaseOrderChangeInitiatorModal,
+  } = useDocumentFormCommitAndSubmitReview({
+    entityType: 'purchase_order_change',
+    entityLabel: t('app.kuaizhizao.purchaseOrderChange.entityName'),
+    commit: submitPurchaseOrderChange,
+    submitReview: submitPurchaseOrderChangeForReview,
+  });
   const formPageInitKeyRef = useRef<string | null>(null);
   const [formPageLoading, setFormPageLoading] = useState(false);
   const pullFromPurchaseOrderAction = resolveKuaizhizaoDocumentAction(t, 'purchase_order_change.pull_from_purchase_order');
@@ -169,8 +192,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
   }, [invalidateMenuBadge]);
   const tableRowsRef = useRef<PurchaseOrderChange[]>([]);
   const pullQueryCloseRef = useRef<(() => void) | null>(null);
-  const commitAfterSaveRef = useRef(false);
-  const auditEnabled = useAuditRequired('purchase_order_change', false);
+  const auditEnabled = useAuditRequired('kuaizhizao', 'purchase-order-change');
   const purchaseOrderChangePerms = useResourcePermissions(PURCHASE_ORDER_CHANGE_RESOURCE);
 
   const [detailOpen, setDetailOpen] = useState(false);
@@ -183,6 +205,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
   const [editingStatus, setEditingStatus] = useState<string | null>(null);
   const [sourcePurchaseOrder, setSourcePurchaseOrder] = useState<PurchaseOrder | null>(null);
   const [sourcePurchaseOrderLoading, setSourcePurchaseOrderLoading] = useState(false);
+  const commitAfterSaveRef = useRef(false);
   const [changePricing, setChangePricing] = useState<OrderChangeItemsTablePricing | undefined>();
   const [impactOpen, setImpactOpen] = useState(false);
   const [impactLoading, setImpactLoading] = useState(false);
@@ -208,6 +231,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
       submit: (id: number) => submitPurchaseOrderChange(id),
       withdraw: (id: number) => withdrawPurchaseOrderChange(id),
       approve: (id: number) => approvePurchaseOrderChange(id, true),
+      revoke: (id: number) => revokePurchaseOrderChange(id),
     }),
     [],
   );
@@ -217,6 +241,24 @@ const PurchaseOrderChangesPage: React.FC = () => {
     reloadTable();
   }, [reloadTable]);
 
+  const selectedChangeForToolbar = useMemo(() => {
+    if (selectedChangesForBatch.length !== 1) return null;
+    return selectedChangesForBatch[0] ?? null;
+  }, [selectedChangesForBatch]);
+
+  const {
+    runAction: runPurchaseOrderChangeAuditBatch,
+    auditModal: purchaseOrderChangeAuditModal,
+  } = useAuditBatchRunner<PurchaseOrderChange>({
+    permGates: purchaseOrderChangePerms,
+    handlers: purchaseOrderChangeAuditBatchHandlers,
+    onBatchComplete: handlePurchaseOrderChangeAuditBatchSuccess,
+    auditEntity: {
+      entityType: 'purchase_order_change',
+      entityName: t('app.kuaizhizao.purchaseOrderChange.entityName'),
+    },
+  });
+
   const openDetail = async (record: PurchaseOrderChange) => {
     const full = await getPurchaseOrderChange(record.id!);
     setDetail(full);
@@ -225,6 +267,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
 
   const hydratePurchaseOrderChangeEditForm = useCallback(async (full: PurchaseOrderChange) => {
     setEditingId(full.id!);
+    setEditingStatus(full.status ?? null);
     setSourcePurchaseOrder(null);
     setSourcePurchaseOrderLoading(
       full.source_order_id != null && Number(full.source_order_id) > 0,
@@ -356,7 +399,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
 
   const pullFromPurchaseOrderQuery = useUniPullQuery<PullPurchaseOrderCandidate>({
     rowKey: 'id',
-    selectionType: 'radio',
+    selectionType: 'checkbox',
     scopeOptions: pullDocumentScopeOptions,
     defaultScope: 'pullable',
     isRowDisabled: (record) => !isPullChangeOrderSourceSelectable(record),
@@ -380,14 +423,19 @@ const PurchaseOrderChangesPage: React.FC = () => {
         return { data: [], total: 0 };
       }
     },
-    onConfirm: async (keys) => {
-      const orderId = Number(keys[0]);
-      if (!orderId || orderId <= 0) {
+    onConfirm: async (_keys, rows) => {
+      const orderIds = rows
+        .filter((row) => isPullChangeOrderSourceSelectable(row))
+        .map((row) => Number(row.id))
+        .filter((id) => id > 0);
+      if (!orderIds.length) {
         message.warning(t('app.kuaizhizao.purchaseOrderChange.selectPurchaseOrder'));
         return;
       }
       pullQueryCloseRef.current?.();
-      await createChangeFromPurchaseOrder(orderId);
+      for (const orderId of orderIds) {
+        await createChangeFromPurchaseOrder(orderId);
+      }
     },
   });
 
@@ -458,10 +506,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
     formPageInitKeyRef.current = initKey;
     setFormPageLoading(true);
     void getPurchaseOrderChange(editRouteId)
-      .then((full) => {
-        setEditingStatus(full.status ?? null);
-        hydratePurchaseOrderChangeEditForm(full);
-      })
+      .then((full) => hydratePurchaseOrderChangeEditForm(full))
       .catch((error: unknown) => {
         message.error(getApiErrorMessage(error, t('common.loadFailed')));
         leavePurchaseOrderChangeFormPage();
@@ -506,14 +551,157 @@ const PurchaseOrderChangesPage: React.FC = () => {
   };
 
   const confirmSubmit = async () => {
-    if (!pendingSubmitId) return;
-    await submitPurchaseOrderChange(pendingSubmitId);
-    message.success(t('app.kuaizhizao.purchaseOrderChange.submitSuccess'));
+    const id = pendingSubmitId;
+    if (!id) return;
+    try {
+      const { completed } = await runPurchaseOrderChangeSaveAndAudit(id);
+      if (!completed) {
+        return;
+      }
+    } catch (error: unknown) {
+      message.error(getApiErrorMessage(error, t('common.operationFailed')));
+      return;
+    }
     setImpactOpen(false);
     setPendingSubmitId(null);
     reloadTable();
-    if (detail?.id === pendingSubmitId) setDetail(await getPurchaseOrderChange(pendingSubmitId));
+    leavePurchaseOrderChangeFormPage();
+    if (detail?.id === id) setDetail(await getPurchaseOrderChange(id));
   };
+
+  const purchaseOrderChangeToolbarAuditMenus = useMemo(() => {
+    const canPerm = (action: AuditBatchAction) => {
+      const perm = action === 'approve' ? 'audit' : action === 'submit' ? 'submit' : 'revoke';
+      return purchaseOrderChangePerms.canAction?.(perm) ?? false;
+    };
+    const item = (
+      key: string,
+      action: AuditBatchAction,
+      label: string,
+      capKey: string,
+      rows: PurchaseOrderChange[],
+    ): UniBatchMenuItem => ({
+      key,
+      label,
+      disabled:
+        selectedChangesForBatch.length > 0
+        && !defaultAuditBatchAllowed(rows, canPerm(action), capKey, (row) => row),
+      onClick: (keys) => {
+        const idSet = new Set(rows.map((row) => String(row.id)));
+        return runPurchaseOrderChangeAuditBatch(
+          action,
+          keys.filter((rowKey) => idSet.has(String(rowKey))),
+          rows,
+          auditEnabled,
+        );
+      },
+    });
+    const capOn = (row: PurchaseOrderChange, capKey: string) => pickCapability(row, capKey)?.allowed === true;
+    const submittedRows = selectedChangesForBatch.filter(
+      (row) => String(row.status || '').trim() === 'SUBMITTED' && capOn(row, 'withdraw_submit'),
+    );
+    const pendingRows = selectedChangesForBatch.filter((row) => {
+      const status = String(row.status || '').trim();
+      return status !== 'SUBMITTED' && isPendingReviewStatus(status) && capOn(row, 'withdraw_submit');
+    });
+    const submitReviewRows = selectedChangesForBatch.filter((row) =>
+      (row.audit?.allowed_actions ?? []).includes('submit_review'),
+    );
+    const canSubmitReview = purchaseOrderChangePerms.canAction?.('submit') ?? false;
+    const canExecute = purchaseOrderChangePerms.canAction?.('execute') ?? false;
+    const submitRows = selectedChangesForBatch.filter((row) => capOn(row, 'submit'));
+    const withdrawApplyRows = selectedChangesForBatch.filter((row) => capOn(row, 'withdraw_apply'));
+    const submitDisabled =
+      selectedChangesForBatch.length > 0 && (!canPerm('submit') || submitRows.length === 0);
+    return {
+      submit: withDocumentSubmitCombinedItem(
+        [
+          {
+            key: 'submit',
+            label: t('common.submit'),
+            disabled: submitDisabled,
+            onClick: (keys: React.Key[]) => {
+              if (keys.length === 1) {
+                void runSubmitWithPreview(Number(keys[0]));
+                return Promise.resolve();
+              }
+              return runPurchaseOrderChangeAuditBatch('submit', keys, submitRows, auditEnabled);
+            },
+          },
+          item('withdraw-submit', 'withdraw', t('app.kuaizhizao.purchaseOrderChange.toolbar.withdrawSubmit'), 'withdraw_submit', submittedRows),
+          {
+            key: 'submit-review',
+            label: t('app.kuaizhizao.purchaseOrderChange.toolbar.submitReview'),
+            disabled: selectedChangesForBatch.length > 0 && !(canSubmitReview && submitReviewRows.length > 0),
+            onClick: (keys: React.Key[]) => runCapabilityBatchLoop({
+              keys,
+              records: submitReviewRows,
+              capabilityKey: 'submit_review',
+              permAllowed: canSubmitReview,
+              notAllowedMessage: t('app.kuaizhizao.purchaseOrderChange.toolbar.submitReviewNotAllowed'),
+              onRun: (id) => submitPurchaseOrderChangeForReview(id),
+              message,
+              t,
+              onSuccess: handlePurchaseOrderChangeAuditBatchSuccess,
+            }),
+          },
+        ],
+        {
+          t,
+          message,
+          disabled: submitDisabled,
+          commitRecords: submitRows,
+          permAllowed: canSubmitReview,
+          commit: (id) => submitPurchaseOrderChange(id),
+          submitReview: (id) => submitPurchaseOrderChangeForReview(id),
+          onSuccess: handlePurchaseOrderChangeAuditBatchSuccess,
+        },
+      ),
+      audit: [
+        item('approve', 'approve', t('components.uniAction.audit'), 'approve', selectedChangesForBatch.filter((row) => capOn(row, 'approve'))),
+        item('withdraw-review', 'withdraw', t('app.kuaizhizao.purchaseOrderChange.toolbar.withdrawReview'), 'withdraw_submit', pendingRows),
+        {
+          key: 'withdraw-apply',
+          label: t('app.kuaizhizao.purchaseOrderChange.toolbar.withdrawApply'),
+          disabled:
+            selectedChangesForBatch.length > 0 && !(canExecute && withdrawApplyRows.length > 0),
+          onClick: (keys: React.Key[]) =>
+            runCapabilityBatchLoop({
+              keys,
+              records: withdrawApplyRows,
+              capabilityKey: 'withdraw_apply',
+              permAllowed: canExecute,
+              notAllowedMessage: t(
+                'app.kuaizhizao.purchaseOrderChange.capability.purchase_order_change.withdraw_apply.not_applied',
+              ),
+              onRun: (id) => unapplyPurchaseOrderChange(id),
+              message,
+              t,
+              onSuccess: handlePurchaseOrderChangeAuditBatchSuccess,
+            }),
+        },
+        item('revoke', 'revoke', t('app.kuaizhizao.purchaseOrderChange.toolbar.revoke'), 'revoke_approval', selectedChangesForBatch.filter((row) => capOn(row, 'revoke_approval'))),
+      ] satisfies UniBatchMenuItem[],
+    };
+  }, [
+    auditEnabled,
+    handlePurchaseOrderChangeAuditBatchSuccess,
+    message,
+    purchaseOrderChangePerms,
+    runPurchaseOrderChangeAuditBatch,
+    runSubmitWithPreview,
+    selectedChangesForBatch,
+    t,
+  ]);
+
+  const purchaseOrderChangeToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(
+    () => [
+      ...purchaseOrderChangeToolbarAuditMenus.submit,
+      { key: 'purchase-order-change-batch-div', label: '—', disabled: true, onClick: () => {} },
+      ...purchaseOrderChangeToolbarAuditMenus.audit,
+    ],
+    [purchaseOrderChangeToolbarAuditMenus.audit, purchaseOrderChangeToolbarAuditMenus.submit],
+  );
 
   const orderChangeLifecycleValueEnum = useMemo(
     () => buildOrderChangeLifecycleValueEnum(t),
@@ -785,20 +973,12 @@ const PurchaseOrderChangesPage: React.FC = () => {
         fixed: 'right',
         render: (_, record) => {
           const canEdit = record.capabilities?.update?.allowed === true && purchaseOrderChangePerms.canUpdate;
-          const canDelete = record.capabilities?.delete?.allowed === true && purchaseOrderChangePerms.canDelete;
-          const canSubmit =
-            record.capabilities?.submit?.allowed === true &&
-            record.capabilities?.preview_impact?.allowed === true &&
-            (purchaseOrderChangePerms.canAction?.('submit') ?? false);
           const canApply =
             record.capabilities?.apply?.allowed === true &&
             (purchaseOrderChangePerms.canAction?.('execute') ?? false);
           const canWithdrawApply =
             record.capabilities?.withdraw_apply?.allowed === true &&
             (purchaseOrderChangePerms.canAction?.('execute') ?? false);
-          const canRevoke =
-            record.capabilities?.withdraw_submit?.allowed === true &&
-            (purchaseOrderChangePerms.canAction?.('revoke') ?? false);
           return [
             <Button {...rowActionKind('read')} key="view" onClick={() => openDetail(record)}>
               {t('common.detail')}
@@ -806,11 +986,6 @@ const PurchaseOrderChangesPage: React.FC = () => {
             canEdit ? (
               <Button {...rowActionKind('update')} key="edit" onClick={() => openEdit(record)}>
                 {t('common.edit')}
-              </Button>
-            ) : null,
-            canSubmit ? (
-              <Button {...rowActionKind('submit')} key="submit" onClick={() => runSubmitWithPreview(record.id!)}>
-                {t('components.uniAction.submit')}
               </Button>
             ) : null,
             canApply ? (
@@ -835,6 +1010,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
             canWithdrawApply ? (
               <Button
                 {...rowActionKind('revoke')}
+                {...rowActionLabelKeep()}
                 key="withdraw-apply"
                 type="link"
                 size="small"
@@ -850,42 +1026,6 @@ const PurchaseOrderChangesPage: React.FC = () => {
               >
                 {t('app.kuaizhizao.purchaseOrderChange.toolbar.withdrawApply')}
               </Button>
-            ) : null,
-            canRevoke ? (
-              <ActionConfirmPopconfirm
-                key="revoke"
-                title={t('components.uniAction.revoke')}
-                onConfirm={async () => {
-                  await withdrawPurchaseOrderChange(record.id!);
-                  message.success(t('common.updateSuccess'));
-                  reloadTable();
-                }}
-              >
-                <Button {...rowActionKind('revoke')} onClick={(e) => e.stopPropagation()}>
-                  {t('components.uniAction.revoke')}
-                </Button>
-              </ActionConfirmPopconfirm>
-            ) : null,
-            canDelete ? (
-              <ActionConfirmPopconfirm
-                key="del"
-                title={t('app.kuaizhizao.purchaseOrderChange.confirmDelete')}
-                onConfirm={async () => {
-                  await deletePurchaseOrderChange(record.id!);
-                  message.success(t('app.kuaizhizao.purchaseOrderChange.deleted'));
-                  reloadTable();
-                }}
-              >
-                <Button {...rowActionKind('delete')}
-                  type="link"
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {t('common.delete')}
-                </Button>
-              </ActionConfirmPopconfirm>
             ) : null,
           ];
         },
@@ -936,6 +1076,9 @@ const PurchaseOrderChangesPage: React.FC = () => {
     setSelectedRowKeys([]);
     reloadTable();
   }, [message, t]);
+
+  const purchaseOrderChangeCanCommit =
+    isDraftStatus(editingStatus ?? undefined) || isRejectedStatus(editingStatus ?? undefined);
 
   async function handleCopySelectedPurchaseOrderChange() {
     const row = selectedChangeForToolbar;
@@ -997,9 +1140,6 @@ const PurchaseOrderChangesPage: React.FC = () => {
   const showPurchaseOrderChangeAttachments =
     Boolean(detail) && hasDocumentAttachments(purchaseOrderChangeAttachments);
 
-  const purchaseOrderChangeCanCommit =
-    isDraftStatus(editingStatus ?? undefined) || isRejectedStatus(editingStatus ?? undefined);
-
   const triggerCommitAfterSave = useCallback(() => {
     commitAfterSaveRef.current = true;
     void editForm
@@ -1046,32 +1186,55 @@ const PurchaseOrderChangesPage: React.FC = () => {
           }
         >
           <Spin spinning={formPageLoading}>
-            <ProForm form={editForm} layout="vertical" submitter={false} onFinish={() => void handleSaveEdit()}>
-              <PurchaseOrderSourceOrderHeaderPanel
-                order={sourcePurchaseOrder}
-                loading={sourcePurchaseOrderLoading || formPageLoading}
-              />
-              {!editItemsHaveChangeContent ? (
-                <FormModalGridBlock style={{ marginBottom: 20 }}>
-                  <Alert type="info" title={t('app.kuaizhizao.purchaseOrderChange.submitNoChangesHint')} />
-                </FormModalGridBlock>
-              ) : null}
-              <OrderChangeItemsTable
-                items={editItems ?? []}
-                editable
-                onChange={setEditItems}
-                pricing={changePricing}
-              />
-              <ProFormTextArea
-                name="change_reason"
-                label={t('app.kuaizhizao.purchaseOrderChange.colChangeReason')}
-                rules={[{ required: true }]}
-              />
-              <ProFormTextArea name="notes" label={t('common.remark')} />
-              <DocumentAttachmentsField category="purchase_order_change_attachments" />
-            </ProForm>
+            <div className="form-modal-content-inner">
+              <ProForm
+                form={editForm}
+                layout="vertical"
+                submitter={false}
+                scrollToFirstError
+                onFinish={() => void handleSaveEdit()}
+              >
+                <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
+                  <PurchaseOrderSourceOrderHeaderPanel
+                    order={sourcePurchaseOrder}
+                    loading={sourcePurchaseOrderLoading || formPageLoading}
+                  />
+                  {!editItemsHaveChangeContent ? (
+                    <FormModalGridBlock style={{ marginBottom: 0 }}>
+                      <Alert type="info" title={t('app.kuaizhizao.purchaseOrderChange.submitNoChangesHint')} />
+                    </FormModalGridBlock>
+                  ) : null}
+                  <ProFormTextArea
+                    name="change_reason"
+                    label={t('app.kuaizhizao.purchaseOrderChange.colChangeReason')}
+                    rules={[{ required: true }]}
+                    fieldProps={{ rows: 3 }}
+                  />
+                </DetailDrawerSection>
+
+                <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionLines')}>
+                  <DocumentDetailTableStyles />
+                  <OrderChangeItemsTable
+                    items={editItems ?? []}
+                    editable
+                    onChange={setEditItems}
+                    pricing={changePricing}
+                  />
+                  <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 3 }} />
+                </DetailDrawerSection>
+
+                <DetailDrawerSection
+                  titleAccent
+                  title={t('app.uniDetail.sectionAttachments')}
+                  marginBottom={0}
+                >
+                  <DocumentAttachmentsField category="purchase_order_change_attachments" label={false} />
+                </DetailDrawerSection>
+              </ProForm>
+            </div>
           </Spin>
         </DocumentFormPageLayout>
+        {purchaseOrderChangeInitiatorModal}
         <OrderChangeImpactModal
           open={impactOpen}
           loading={impactLoading}
@@ -1087,6 +1250,8 @@ const PurchaseOrderChangesPage: React.FC = () => {
   }
 
   return (
+    <>
+      {purchaseOrderChangeAuditModal}
     <ListPageTemplate>
       <UniTable<PurchaseOrderChange>
         actionRef={actionRef}
@@ -1107,28 +1272,52 @@ const PurchaseOrderChangesPage: React.FC = () => {
         showAdvancedSearch={true}
         skipFuzzyPinyinClientFilter
         toolBarRender={() => [
-          <Button {...rowActionKind('create')}
-            key="create"
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={openCreate}
-          >
-            {pullFromPurchaseOrderAction.label + NEW_SHORTCUT_HINT}
-          </Button>,
+          <UniPullCreateToolbar
+            key="create-purchase-order-change"
+            compactKey="create-purchase-order-change"
+            createIcon={<PlusOutlined />}
+            createLabel={t('app.kuaizhizao.purchaseOrderChange.create')}
+            onCreate={openCreate}
+            menuItems={[
+              {
+                key: 'pull-from-purchase-order',
+                label: pullFromPurchaseOrderAction.label,
+                onClick: openCreate,
+              },
+              { type: 'divider', key: 'copy-selected-divider' },
+              {
+                key: 'copy-selected',
+                label: t('app.kuaizhizao.purchaseOrderChange.copySelectedCreate'),
+                disabled: !selectedChangeForToolbar,
+                onClick: () => void handleCopySelectedPurchaseOrderChange(),
+              },
+            ]}
+          />,
+          <UniBatchMenuButton
+            key="purchase-order-change-submit"
+            selectedRowKeys={selectedRowKeys}
+            menuItems={purchaseOrderChangeToolbarAuditMenus.submit}
+            buttonText={t('common.submit')}
+          />,
+          <UniBatchMenuButton
+            key="purchase-order-change-audit"
+            selectedRowKeys={selectedRowKeys}
+            menuItems={purchaseOrderChangeToolbarAuditMenus.audit}
+            buttonText={t('components.uniAction.audit')}
+          />,
         ]}
         showDeleteButton
+        deleteButtonText={t('common.delete')}
         onDelete={handleBatchDelete}
         deleteConfirmTitle={(count) => t('app.kuaizhizao.purchaseOrderChange.confirmBatchDelete', { count })}
-        toolBarActionsAfterDelete={[
-          <UniAuditBatchMenuButton
-            key="purchase-order-change-batch-menu"
+        toolBarActionsAfterDelete={[]}
+        toolBarActionsAfterBatch={[
+          <UniBatchMenuButton
+            key="purchase-order-change-batch-actions"
             selectedRowKeys={selectedRowKeys}
-            selectedRecords={selectedChangesForBatch}
-            auditEnabled={auditEnabled}
-            permGates={purchaseOrderChangePerms}
-            handlers={purchaseOrderChangeAuditBatchHandlers}
-            onSuccess={handlePurchaseOrderChangeAuditBatchSuccess}
-            toolBarButtonSize="medium"
+            menuItems={purchaseOrderChangeToolbarBatchMenuItems}
+            buttonText={t('components.uniBatch.batchActions')}
+            appendAuditDetail={false}
           />,
         ]}
       />
@@ -1206,12 +1395,12 @@ const PurchaseOrderChangesPage: React.FC = () => {
                   onClick={async () => {
                     try {
                       await applyPurchaseOrderChange(detail.id!);
-                      message.success(t('app.kuaizhizao.purchaseOrderChange.applySuccess'));
+                      messageApi.success(t('app.kuaizhizao.purchaseOrderChange.applySuccess'));
                       reloadTable();
                       setChangeTrackingRefreshKey((k) => k + 1);
                       setDetail(await getPurchaseOrderChange(detail.id!));
                     } catch (e: any) {
-                      message.error(e?.message || t('common.operationFailed'));
+                      messageApi.error(e?.message || t('common.operationFailed'));
                     }
                   }}
                 >
@@ -1224,12 +1413,12 @@ const PurchaseOrderChangesPage: React.FC = () => {
                   onClick={async () => {
                     try {
                       await unapplyPurchaseOrderChange(detail.id!);
-                      message.success(t('app.kuaizhizao.purchaseOrderChange.unapplySuccess'));
+                      messageApi.success(t('app.kuaizhizao.purchaseOrderChange.unapplySuccess'));
                       reloadTable();
                       setChangeTrackingRefreshKey((k) => k + 1);
                       setDetail(await getPurchaseOrderChange(detail.id!));
                     } catch (e: any) {
-                      message.error(e?.message || t('common.operationFailed'));
+                      messageApi.error(e?.message || t('common.operationFailed'));
                     }
                   }}
                 >
@@ -1238,6 +1427,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
               ) : null}
               <UniWorkflowActions {...rowActionKind('skip')}
                 record={detail}
+                entityType="purchase_order_change"
                 entityName={t('app.kuaizhizao.purchaseOrderChange.entityName')}
                 resourcePrefix={PURCHASE_ORDER_CHANGE_RESOURCE}
                 unifiedAudit
@@ -1332,6 +1522,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
         onConfirm={confirmSubmit}
       />
     </ListPageTemplate>
+    </>
   );
 };
 

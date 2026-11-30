@@ -18,7 +18,24 @@ import {
 import { PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
-import { FormModalTemplate, MODAL_CONFIG } from '../../../../../components/layout-templates';
+import { ProForm, type ProFormInstance } from '@ant-design/pro-components';
+import { EquipmentPersonSelect, resolveUserUuidById } from '../../../components/EquipmentPersonSelect';
+import {
+  resolvePurchaseDepartmentFromApplicant,
+  resolvePurchaseDepartmentPayload,
+  usePurchaseDepartmentOptions,
+} from '../../purchase-management/shared/PurchaseDepartmentFormField';
+import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
+import { normalizeUserDisplayName } from '../../../../../utils/userDisplay';
+import type { User } from '../../../../../services/user';
+import {
+  DetailDrawerSection,
+} from '../../../../../components/layout-templates';
+import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
+import {
+  mapAttachmentsToUploadList,
+  normalizeDocumentAttachments,
+} from '../../../utils/documentAttachments';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
@@ -30,6 +47,11 @@ import {
   DOCUMENT_DETAIL_TEXT_COL,
   DocumentDetailTableStyles,
 } from '../../../components/document-detail-table/documentDetailTable';
+import { buildDocumentLineDualQuantityPairColumns } from '../../../../../components/quantity-with-unit';
+import {
+  buildDocumentDetailSpecModelFormColumns,
+  withMaterialLineFillMapping,
+} from '../shared/materialLineFormDetail';
 import {
   KUAIZHIZAO_DOC_HOST,
   loadCustomerFormReferenceList,
@@ -37,7 +59,8 @@ import {
 import { toApiDateString } from '../../../../../utils/formDate';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { useOptionalLinkedDocumentDetail } from '../../../../../components/linked-document-detail';
-import { getDataDictionaryByCode, getDictionaryItemList } from '../../../../../services/dataDictionary';
+import { partnerSettlementTermsSelectOptions } from '../../../../master-data/utils/partner-static-labels';
+import { applyCustomerFormFields } from '../shared/applyCustomerFormFields';
 import {
   generateCode,
   getCodeRulePageConfig,
@@ -45,7 +68,7 @@ import {
 } from '../../../../../services/codeRule';
 import { resolveUserDisplay } from '../../../../../services/user';
 import { getPageRuleCode, isAutoGenerateEnabled } from '../../../../../utils/codeRulePage';
-import { SALES_FORM_ROW_GUTTER } from '../shared/salesFormLayout';
+import { SALES_FORM_ROW_GUTTER, salesFormEqualColSpans } from '../shared/salesFormLayout';
 import {
   salesReviewApi,
   type SalesReview,
@@ -54,6 +77,11 @@ import {
 } from '../../../services/sales-review';
 import { formatAmount } from '../../../../../utils/format';
 import {
+  buildSalesReviewRiskSegmentedOptions,
+  buildSalesReviewUrgencySegmentedOptions,
+  coerceSalesReviewUrgencyForForm,
+} from '../../../utils/salesReviewPresentation';
+import {
   buildReviewDeptPlanFormRows,
   ReviewDeptPlanFormItem,
   resolveReviewDeptPlanPayload,
@@ -61,6 +89,51 @@ import {
 } from './ReviewDeptPlanFields';
 
 const SALES_REVIEW_PAGE_CODE = 'kuaizhizao-sales-review';
+
+/** 每格固定 24 栅格五等分（未满五行时禁止 flex 均分撑宽） */
+const SALES_REVIEW_FIFTH_SPANS = salesFormEqualColSpans(5);
+const salesReviewFifthCol = (slotIndex: number) => ({
+  span: SALES_REVIEW_FIFTH_SPANS[Math.min(slotIndex, 4)],
+  style: { minWidth: 0 } as const,
+});
+
+const SalesReviewUrgencyCol: React.FC<{ t: (key: string) => string; slotIndex: number }> = ({
+  t,
+  slotIndex,
+}) => (
+  <Col {...salesReviewFifthCol(slotIndex)}>
+    <Form.Item
+      name="urgency"
+      label={t('app.kuaizhizao.salesReview.fieldUrgency')}
+      initialValue="normal"
+    >
+      <ThemedSegmented
+        className="form-field-segmented"
+        style={{ width: 'fit-content', maxWidth: '100%' }}
+        options={buildSalesReviewUrgencySegmentedOptions(t)}
+      />
+    </Form.Item>
+  </Col>
+);
+
+const SalesReviewRiskCol: React.FC<{ t: (key: string) => string; slotIndex: number }> = ({
+  t,
+  slotIndex,
+}) => (
+  <Col {...salesReviewFifthCol(slotIndex)}>
+    <Form.Item
+      name="risk_level"
+      label={t('app.kuaizhizao.salesReview.fieldRiskLevel')}
+      initialValue="medium"
+    >
+      <ThemedSegmented
+        className="form-field-segmented"
+        style={{ width: 'fit-content', maxWidth: '100%' }}
+        options={buildSalesReviewRiskSegmentedOptions(t)}
+      />
+    </Form.Item>
+  </Col>
+);
 
 const getCustomerId = (c: any): number | null => {
   const id = Number(c?.id ?? c?.customer_id);
@@ -76,6 +149,33 @@ const getCustomerName = (c: any): string => {
 const getCustomerCode = (c: any): string =>
   String(c?.code ?? c?.customer_code ?? '').trim();
 
+/** API settlement_method ↔ 表单 settlement_terms_code（与销售订单同码表） */
+function salesReviewSettlementToForm(code?: string | null): string | undefined {
+  const raw = String(code ?? '').trim();
+  return raw || undefined;
+}
+
+/** API payment_cycle ↔ 表单 payment_terms_days（新数据为天数） */
+function salesReviewPaymentCycleToFormDays(cycle?: string | null): number | undefined {
+  const raw = String(cycle ?? '').trim();
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return Math.trunc(n);
+}
+
+function salesReviewFormSettlementToApi(code: unknown): string | null {
+  const raw = String(code ?? '').trim();
+  return raw || null;
+}
+
+function salesReviewFormDaysToPaymentCycle(days: unknown): string | null {
+  if (days == null || days === '') return null;
+  const n = Number(days);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return String(Math.trunc(n));
+}
+
 type DocumentFlowSubmitExtras = {
   documentFlowSourceType?: string;
   documentFlowSourceId?: number;
@@ -83,14 +183,14 @@ type DocumentFlowSubmitExtras = {
 };
 
 export type SalesReviewFormModalProps = {
-  open: boolean;
-  onClose: () => void;
+  active: boolean;
   onSuccess?: (row: SalesReview) => void;
   editing?: SalesReview | null;
   /** 上拉/下推 handoff 预填（仅新建） */
   createSeed?: Record<string, unknown> | null;
   documentFlowSubmitExtrasRef?: MutableRefObject<DocumentFlowSubmitExtras | null>;
-  zIndex?: number;
+  /** 供 DocumentFormPageHeaderActions 触发保存 */
+  registerSubmit?: (submit: () => void) => void;
 };
 
 type LineFormRow = {
@@ -127,9 +227,14 @@ function applyCreateSeedToForm(
     project_name: seed.project_name,
     review_date: seed.review_date ? dayjs(String(seed.review_date)) : dayjs(),
     delivery_date: seed.delivery_date ? dayjs(String(seed.delivery_date)) : undefined,
-    urgency: seed.urgency || 'normal',
+    urgency: coerceSalesReviewUrgencyForForm(seed.urgency),
     risk_level: seed.risk_level || 'medium',
-    payment_cycle: seed.payment_cycle,
+    salesman_id: seed.salesman_id as number | undefined,
+    salesman_name: seed.salesman_name as string | undefined,
+    department_id: seed.department_id as number | undefined,
+    department_name: seed.department_name as string | undefined,
+    settlement_terms_code: salesReviewSettlementToForm(seed.settlement_method as string | undefined),
+    payment_terms_days: salesReviewPaymentCycleToFormDays(seed.payment_cycle as string | undefined),
     delivery_location: seed.delivery_location,
     transport_method: seed.transport_method,
     remarks: seed.remarks,
@@ -152,25 +257,32 @@ function applyCreateSeedToForm(
 }
 
 export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
-  open,
-  onClose,
+  active,
   onSuccess,
   editing = null,
   createSeed = null,
   documentFlowSubmitExtrasRef,
-  zIndex,
+  registerSubmit,
 }) => {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const linkedDetail = useOptionalLinkedDocumentDetail();
   const [form] = Form.useForm();
   const [customers, setCustomers] = useState<any[]>([]);
-  const [paymentTermsOptions, setPaymentTermsOptions] = useState<Array<{ label: string; value: string }>>([]);
   const [submitting, setSubmitting] = useState(false);
   const [previewCode, setPreviewCode] = useState<string | null>(null);
   const [effectiveRuleCode, setEffectiveRuleCode] = useState<string | null>(null);
   const [effectiveAutoGen, setEffectiveAutoGen] = useState<boolean | null>(null);
   const customerDropdownRef = useRef<any>(null);
+  const initiatorDepartmentUuidRef = useRef<string | undefined>();
+  const formRef = useRef<ProFormInstance | undefined>(undefined);
+  formRef.current = form as unknown as ProFormInstance;
+  const currentUser = useCurrentUser();
+  const {
+    options: departmentOptions,
+    loading: departmentOptionsLoading,
+    resolveName: resolveDepartmentName,
+  } = usePurchaseDepartmentOptions();
   const isEdit = Boolean(editing);
 
   const customerOptions = useMemo(
@@ -195,30 +307,49 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    const loadPaymentTerms = async () => {
-      try {
-        const dict = await getDataDictionaryByCode('PAYMENT_TERMS');
-        const items = await getDictionaryItemList(dict.uuid, true);
-        if (cancelled) return;
-        setPaymentTermsOptions(
-          items
-            .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-            .map((it) => ({ label: it.label, value: it.value })),
-        );
-      } catch {
-        if (!cancelled) setPaymentTermsOptions([]);
-      }
-    };
-    void loadPaymentTerms();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const baseSettlementTermsOptions = useMemo(
+    () => partnerSettlementTermsSelectOptions(t),
+    [t],
+  );
+
+  const applyDepartmentFromInitiator = (user: User | User[] | undefined) => {
+    const picked = Array.isArray(user) ? user[0] : user;
+    const deptUuid = picked?.department_uuid || picked?.department?.uuid;
+    if (!deptUuid) {
+      initiatorDepartmentUuidRef.current = undefined;
+      form.setFieldsValue({ department_id: undefined, department_name: undefined });
+      return;
+    }
+    initiatorDepartmentUuidRef.current = deptUuid;
+    const payload = resolvePurchaseDepartmentFromApplicant(deptUuid, departmentOptions);
+    if (payload.department_id == null) {
+      form.setFieldsValue({ department_id: undefined, department_name: undefined });
+      return;
+    }
+    form.setFieldsValue(payload);
+  };
 
   useEffect(() => {
-    if (!open) return;
+    const deptUuid = initiatorDepartmentUuidRef.current;
+    if (!deptUuid || !departmentOptions.length) return;
+    const payload = resolvePurchaseDepartmentFromApplicant(deptUuid, departmentOptions);
+    if (payload.department_id != null) {
+      form.setFieldsValue(payload);
+    }
+  }, [departmentOptions, form]);
+
+  const settlementTermsOptions = useMemo(() => {
+    const legacy = String(
+      editing?.settlement_method ?? (createSeed?.settlement_method as string | undefined) ?? '',
+    ).trim();
+    if (!legacy || baseSettlementTermsOptions.some((o) => o.value === legacy)) {
+      return baseSettlementTermsOptions;
+    }
+    return [...baseSettlementTermsOptions, { value: legacy, label: legacy }];
+  }, [baseSettlementTermsOptions, editing?.settlement_method, createSeed]);
+
+  useEffect(() => {
+    if (!active) return;
     let cancelled = false;
     if (editing) {
       setPreviewCode(null);
@@ -235,12 +366,17 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
         project_name: editing.project_name,
         review_date: editing.review_date ? dayjs(editing.review_date) : undefined,
         delivery_date: editing.delivery_date ? dayjs(editing.delivery_date) : undefined,
-        urgency: editing.urgency || 'normal',
+        urgency: coerceSalesReviewUrgencyForForm(editing.urgency),
         risk_level: editing.risk_level || 'medium',
-        settlement_method: editing.settlement_method,
-        payment_cycle: editing.payment_cycle,
+        settlement_terms_code: salesReviewSettlementToForm(editing.settlement_method),
+        payment_terms_days: salesReviewPaymentCycleToFormDays(editing.payment_cycle),
         remarks: editing.remarks,
+        attachments: mapAttachmentsToUploadList(editing.attachments),
         review_dept_plan_rows: planRows,
+        salesman_id: editing.salesman_id ?? undefined,
+        salesman_name: editing.salesman_name ?? undefined,
+        department_id: editing.department_id ?? undefined,
+        department_name: editing.department_name ?? undefined,
         items: (editing.items || []).map((it) => ({
           material_id: it.material_id ?? undefined,
           material_code: it.material_code,
@@ -255,6 +391,12 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
       const reviewerIds = planRows
         .map((r) => r.assigned_reviewer_id)
         .filter((id): id is number => typeof id === 'number' && id > 0);
+      if (editing.salesman_id) {
+        void resolveUserUuidById(editing.salesman_id).then((uuid) => {
+          if (cancelled || !uuid) return;
+          form.setFieldsValue({ initiator_uuid: uuid });
+        });
+      }
       if (reviewerIds.length) {
         void resolveUserDisplay({ user_ids: reviewerIds }).then((users) => {
           if (cancelled) return;
@@ -272,12 +414,19 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
       };
     }
     setPreviewCode(null);
-    form.setFieldsValue({
+    const initiatorId = Number(currentUser?.id);
+    const initiatorName = normalizeUserDisplayName(
+      currentUser?.full_name || currentUser?.username || currentUser?.name,
+    );
+  form.setFieldsValue({
       review_code: undefined,
       urgency: 'normal',
       risk_level: 'medium',
       review_date: dayjs(),
       review_dept_plan_rows: [],
+      initiator_uuid: currentUser?.uuid,
+      salesman_id: Number.isFinite(initiatorId) && initiatorId > 0 ? initiatorId : undefined,
+      salesman_name: initiatorName || undefined,
       items: [
         {
           material_id: undefined,
@@ -320,19 +469,21 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
       if (createSeed && !cancelled) {
         applyCreateSeedToForm(form, createSeed);
       }
+      if (!cancelled && currentUser) {
+        applyDepartmentFromInitiator(currentUser);
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, editing, form, createSeed]);
+  }, [active, editing, form, createSeed, currentUser, departmentOptions]);
 
-  const handleClose = () => {
-    form.resetFields();
-    setPreviewCode(null);
-    setEffectiveRuleCode(null);
-    setEffectiveAutoGen(null);
-    onClose();
-  };
+  useEffect(() => {
+    if (!active || !registerSubmit) return;
+    registerSubmit(() => {
+      void submit();
+    });
+  }, [active, registerSubmit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const buildItems = (rawItems: LineFormRow[]): SalesReviewItemInput[] =>
     (rawItems || [])
@@ -417,15 +568,21 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
       delivery_date: toApiDateString(values.delivery_date) || null,
       urgency: values.urgency || 'normal',
       risk_level: values.risk_level || 'medium',
-      settlement_method: values.settlement_method || null,
-      payment_cycle: values.payment_cycle || null,
+      settlement_method: salesReviewFormSettlementToApi(values.settlement_terms_code),
+      payment_cycle: salesReviewFormDaysToPaymentCycle(values.payment_terms_days),
       delivery_location: values.delivery_location || (seed?.delivery_location as string | undefined) || null,
       transport_method: values.transport_method || (seed?.transport_method as string | undefined) || null,
       remarks: values.remarks || null,
+      attachments: normalizeDocumentAttachments(values.attachments),
       quotation_id: (seed?.quotation_id as number | undefined) ?? null,
       quotation_code: (seed?.quotation_code as string | undefined) ?? null,
-      salesman_id: (seed?.salesman_id as number | undefined) ?? null,
-      salesman_name: (seed?.salesman_name as string | undefined) ?? null,
+      salesman_id: values.salesman_id != null ? Number(values.salesman_id) : null,
+      salesman_name: String(values.salesman_name ?? '').trim() || null,
+      ...resolvePurchaseDepartmentPayload(
+        values.department_id,
+        resolveDepartmentName,
+        values.department_name,
+      ),
       items,
       review_dept_plan: reviewDeptPlan,
       ...(flowExtras?.documentFlowSourceType
@@ -447,7 +604,6 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
         : await salesReviewApi.create(payload);
       message.success(t('common.saveSuccess'));
       onSuccess?.(row);
-      handleClose();
     } catch (err) {
       message.error(getApiErrorMessage(err, t('common.saveFailed')));
     } finally {
@@ -455,168 +611,202 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
     }
   };
 
+  if (!active) return null;
+
   return (
-    <FormModalTemplate
-      title={
-        editing
-          ? t('app.kuaizhizao.salesReview.editTitle')
-          : t('app.kuaizhizao.salesReview.createTitle')
-      }
-      open={open}
-      onClose={handleClose}
-      onFinish={submit}
-      form={form}
-      width={MODAL_CONFIG.LARGE_WIDTH}
-      zIndex={zIndex}
-      loading={submitting}
-    >
-      <Row gutter={SALES_FORM_ROW_GUTTER}>
-        <Col xs={24} md={8}>
-          <Form.Item
-            name="review_code"
-            label={t('app.kuaizhizao.salesReview.fieldReviewCode')}
-            rules={
-              isEdit
-                ? undefined
-                : [{ required: true, whitespace: true, message: t('app.kuaizhizao.salesReview.codeRequired') }]
-            }
-          >
-            <Input
-              maxLength={120}
-              disabled={isEdit}
-              placeholder={
-                (effectiveAutoGen ?? isAutoGenerateEnabled(SALES_REVIEW_PAGE_CODE))
-                  ? t('app.kuaizhizao.quotation.form.codeAutoGenerate')
-                  : t('app.kuaizhizao.salesReview.codeRequired')
-              }
-            />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={8}>
-          <Form.Item name="customer_code" hidden>
-            <Input />
-          </Form.Item>
-          <Form.Item name="customer_name" hidden>
-            <Input />
-          </Form.Item>
-          <Form.Item
-            name="customer_id"
-            label={t('app.kuaizhizao.salesReview.fieldCustomer')}
-            rules={[{ required: true, message: t('common.required') }]}
-          >
-            <UniDropdown
-              ref={customerDropdownRef}
-              showSearch
-              optionFilterProp="label"
-              options={customerOptions}
-              onChange={(val) => {
-                const opt = customerOptions.find((o) => o.value === Number(val));
-                form.setFieldsValue({
-                  customer_code: opt?.code,
-                  customer_name: opt?.name || opt?.label,
-                });
-              }}
-            />
-          </Form.Item>
-        </Col>
-        {editing?.quotation_code ? (
-          <Col xs={24} md={8}>
-            <Form.Item label={t('app.kuaizhizao.customerFollowUp.fieldLinkedQuotation')}>
-              {editing.quotation_id ? (
-                <Typography.Link
-                  onClick={() => linkedDetail?.openLinkedDocumentDetail('quotation', editing.quotation_id!)}
-                >
-                  {editing.quotation_code}
-                </Typography.Link>
-              ) : (
-                <Typography.Text>{editing.quotation_code}</Typography.Text>
-              )}
+    <div className="form-modal-content-inner">
+    <ProForm form={form} layout="vertical" submitter={false} scrollToFirstError onFinish={() => void submit()}>
+      <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
+        <div className="document-form-untitled-groups">
+          <div className="document-form-untitled-group">
+            <Form.Item name="customer_code" hidden>
+              <Input />
             </Form.Item>
-          </Col>
-        ) : null}
-        <Col xs={24} md={8}>
-          <Form.Item
-            name="project_name"
-            label={t('app.kuaizhizao.salesReview.fieldProjectName')}
-            rules={[{ required: true, message: t('common.required') }]}
-          >
-            <Input maxLength={200} />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={8}>
-          <Form.Item name="customer_contact" label={t('app.kuaizhizao.salesReview.fieldContact')}>
-            <Input maxLength={100} />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={8}>
-          <Form.Item name="customer_phone" label={t('app.kuaizhizao.salesReview.fieldPhone')}>
-            <Input maxLength={50} />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={8}>
-          <Form.Item name="review_date" label={t('app.kuaizhizao.salesReview.fieldReviewDate')}>
-            <DatePicker style={{ width: '100%' }} />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={8}>
-          <Form.Item name="delivery_date" label={t('app.kuaizhizao.salesReview.fieldDeliveryDate')}>
-            <DatePicker style={{ width: '100%' }} />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={8}>
-          <Form.Item
-            name="settlement_method"
-            label={t('app.kuaizhizao.salesReview.fieldSettlement')}
-          >
-            <Input maxLength={100} />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={8}>
-          <Form.Item name="payment_cycle" label={t('app.kuaizhizao.salesReview.fieldPaymentCycle')}>
-            <UniDropdown
-              showSearch
-              allowClear
-              optionFilterProp="label"
-              options={paymentTermsOptions}
-              placeholder={t('app.kuaizhizao.quotation.form.selectPaymentTerms')}
-            />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={8}>
-          <Form.Item
-            name="urgency"
-            label={t('app.kuaizhizao.salesReview.fieldUrgency')}
-            initialValue="normal"
-          >
-            <ThemedSegmented
-              options={[
-                { label: t('app.kuaizhizao.salesReview.urgency.low'), value: 'low' },
-                { label: t('app.kuaizhizao.salesReview.urgency.normal'), value: 'normal' },
-                { label: t('app.kuaizhizao.salesReview.urgency.high'), value: 'high' },
-                { label: t('app.kuaizhizao.salesReview.urgency.urgent'), value: 'urgent' },
-              ]}
-            />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={8}>
-          <Form.Item
-            name="risk_level"
-            label={t('app.kuaizhizao.salesReview.fieldRiskLevel')}
-            initialValue="medium"
-          >
-            <ThemedSegmented
-              options={[
-                { label: t('app.kuaizhizao.salesReview.risk.low'), value: 'low' },
-                { label: t('app.kuaizhizao.salesReview.risk.medium'), value: 'medium' },
-                { label: t('app.kuaizhizao.salesReview.risk.high'), value: 'high' },
-              ]}
-            />
-          </Form.Item>
-        </Col>
-      </Row>
+            <Form.Item name="customer_name" hidden>
+              <Input />
+            </Form.Item>
+            <Form.Item name="department_name" hidden>
+              <Input />
+            </Form.Item>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col {...salesReviewFifthCol(0)}>
+                <Form.Item
+                  name="review_code"
+                  label={t('app.kuaizhizao.salesReview.fieldReviewCode')}
+                  rules={
+                    isEdit
+                      ? undefined
+                      : [{ required: true, whitespace: true, message: t('app.kuaizhizao.salesReview.codeRequired') }]
+                  }
+                >
+                  <Input
+                    maxLength={120}
+                    disabled={isEdit}
+                    placeholder={
+                      (effectiveAutoGen ?? isAutoGenerateEnabled(SALES_REVIEW_PAGE_CODE))
+                        ? t('app.kuaizhizao.quotation.form.codeAutoGenerate')
+                        : t('app.kuaizhizao.salesReview.codeRequired')
+                    }
+                  />
+                </Form.Item>
+              </Col>
+              <Col {...salesReviewFifthCol(1)}>
+                <Form.Item
+                  name="customer_id"
+                  label={t('app.kuaizhizao.salesReview.fieldCustomer')}
+                  rules={[{ required: true, message: t('common.required') }]}
+                >
+                  <UniDropdown
+                    ref={customerDropdownRef}
+                    showSearch
+                    optionFilterProp="label"
+                    options={customerOptions}
+                    onChange={(val) => {
+                      const id = Number(val);
+                      const opt = customerOptions.find((o) => o.value === id);
+                      const full =
+                        customers.find((c) => getCustomerId(c) === id) ?? null;
+                      applyCustomerFormFields(
+                        { current: form as unknown as ProFormInstance },
+                        full,
+                        { customerList: customers, paymentTermsOptions: [] },
+                      );
+                      form.setFieldsValue({
+                        customer_code: opt?.code,
+                        customer_name: opt?.name || opt?.label,
+                      });
+                    }}
+                  />
+                </Form.Item>
+              </Col>
+              <Col {...salesReviewFifthCol(2)}>
+                <Form.Item
+                  name="project_name"
+                  label={t('app.kuaizhizao.salesReview.fieldProjectName')}
+                  rules={[{ required: true, message: t('common.required') }]}
+                >
+                  <Input maxLength={200} />
+                </Form.Item>
+              </Col>
+              <Col {...salesReviewFifthCol(3)}>
+                <Form.Item name="customer_contact" label={t('app.kuaizhizao.salesReview.fieldContact')}>
+                  <Input maxLength={100} />
+                </Form.Item>
+              </Col>
+              <Col {...salesReviewFifthCol(4)}>
+                <Form.Item name="customer_phone" label={t('app.kuaizhizao.salesReview.fieldPhone')}>
+                  <Input maxLength={50} />
+                </Form.Item>
+              </Col>
+            </Row>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col {...salesReviewFifthCol(0)}>
+                <EquipmentPersonSelect
+                  uuidFieldName="initiator_uuid"
+                  idFieldName="salesman_id"
+                  nameFieldName="salesman_name"
+                  label={t('app.kuaizhizao.salesReview.fieldReviewInitiator')}
+                  formRef={formRef}
+                  required
+                  onUserChange={applyDepartmentFromInitiator}
+                />
+              </Col>
+              <Col {...salesReviewFifthCol(1)}>
+                <Form.Item
+                  name="department_id"
+                  label={t('app.kuaizhizao.salesReview.fieldInitiatorDepartment')}
+                  rules={[{ required: true, message: t('app.kuaizhizao.salesReview.initiatorDepartmentRequired') }]}
+                >
+                  <UniDropdown
+                    showSearch
+                    optionFilterProp="label"
+                    allowClear
+                    loading={departmentOptionsLoading}
+                    options={departmentOptions}
+                    placeholder={t('app.kuaizhizao.materialBorrow.field.selectDepartment')}
+                    style={{ width: '100%' }}
+                    onChange={(val) => {
+                      const id = val != null && val !== '' ? Number(val) : undefined;
+                      form.setFieldsValue({
+                        department_name: id ? resolveDepartmentName(id) : undefined,
+                      });
+                    }}
+                  />
+                </Form.Item>
+              </Col>
+              <Col {...salesReviewFifthCol(2)}>
+                <Form.Item name="review_date" label={t('app.kuaizhizao.salesReview.fieldReviewDate')}>
+                  <DatePicker style={{ width: '100%' }} />
+                </Form.Item>
+              </Col>
+              <Col {...salesReviewFifthCol(3)}>
+                <Form.Item name="delivery_date" label={t('app.kuaizhizao.salesReview.fieldDeliveryDate')}>
+                  <DatePicker style={{ width: '100%' }} />
+                </Form.Item>
+              </Col>
+              <Col {...salesReviewFifthCol(4)}>
+                <Form.Item
+                  name="settlement_terms_code"
+                  label={t('app.kuaizhizao.salesOrder.settlementTerms')}
+                >
+                  <UniDropdown
+                    allowClear
+                    showSearch
+                    optionFilterProp="label"
+                    options={settlementTermsOptions}
+                    placeholder={t('app.kuaizhizao.salesOrder.selectSettlementTerms')}
+                    style={{ width: '100%' }}
+                  />
+                </Form.Item>
+              </Col>
+            </Row>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col {...salesReviewFifthCol(0)}>
+                <Form.Item
+                  name="payment_terms_days"
+                  label={t('app.kuaizhizao.salesOrder.paymentCycle')}
+                  tooltip={t('app.kuaizhizao.salesOrder.paymentCycleDaysHint')}
+                >
+                  <InputNumber
+                    min={0}
+                    precision={0}
+                    style={{ width: '100%' }}
+                    placeholder={t('app.kuaizhizao.salesOrder.paymentCycleDaysPlaceholder')}
+                  />
+                </Form.Item>
+              </Col>
+              {editing?.quotation_code ? (
+                <Col {...salesReviewFifthCol(1)}>
+                  <Form.Item label={t('app.kuaizhizao.customerFollowUp.fieldLinkedQuotation')}>
+                    {editing.quotation_id ? (
+                      <Typography.Link
+                        onClick={() => linkedDetail?.openLinkedDocumentDetail('quotation', editing.quotation_id!)}
+                      >
+                        {editing.quotation_code}
+                      </Typography.Link>
+                    ) : (
+                      <Typography.Text>{editing.quotation_code}</Typography.Text>
+                    )}
+                  </Form.Item>
+                </Col>
+              ) : null}
+              <SalesReviewUrgencyCol
+                t={t}
+                slotIndex={editing?.quotation_code ? 2 : 1}
+              />
+              <SalesReviewRiskCol
+                t={t}
+                slotIndex={editing?.quotation_code ? 3 : 2}
+              />
+            </Row>
+          </div>
+          <div className="document-form-untitled-group">
+            <ReviewDeptPlanFormItem />
+          </div>
+        </div>
+      </DetailDrawerSection>
 
-      <ReviewDeptPlanFormItem />
-
+      <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionLines')}>
       <DocumentDetailTableStyles />
       <UniTableDetail
         name="items"
@@ -655,6 +845,7 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
         }}
         tableProps={DOCUMENT_DETAIL_TABLE_PROPS}
         columns={[
+          /* 物料组（评审裁剪价税，保留规格型号） */
           {
             title: t('app.kuaizhizao.salesReview.colMaterial'),
             dataIndex: 'material_id',
@@ -670,12 +861,9 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
                   size={DOCUMENT_DETAIL_CONTROL_SIZE}
                   listFieldKey={index}
                   listFieldName="items"
-                  fillMapping={{
-                    material_code: 'mainCode',
-                    material_name: 'name',
-                    material_spec: 'specification',
+                  fillMapping={withMaterialLineFillMapping({
                     material_unit: 'baseUnit',
-                  }}
+                  })}
                   formItemProps={{ style: { margin: 0 } }}
                   showAdvancedSearch
                 />
@@ -694,20 +882,21 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
               </>
             ),
           },
-          {
-            title: t('common.quantity'),
-            dataIndex: 'quantity',
-            width: 110,
-            render: (_: unknown, __: unknown, index: number) => (
-              <Form.Item
-                name={[index, 'quantity']}
-                rules={[{ required: true, message: t('common.required') }]}
-                style={{ margin: 0 }}
-              >
-                <InputNumber min={0.0001} style={{ width: '100%' }} size={DOCUMENT_DETAIL_CONTROL_SIZE} />
-              </Form.Item>
-            ),
-          },
+          ...buildDocumentDetailSpecModelFormColumns(t, {
+            includeTotalStock: true,
+            textCol: DOCUMENT_DETAIL_TEXT_COL,
+          }),
+          /* 数量组 */
+          ...buildDocumentLineDualQuantityPairColumns({
+            t,
+            getForm: () => form as unknown as ProFormInstance,
+            quantityField: 'quantity',
+            unitField: 'material_unit',
+            scenario: 'sale',
+            width: 168,
+            columnSpread: DOCUMENT_DETAIL_TEXT_COL,
+          }),
+          /* 价格组（简化） */
           {
             title: t('app.kuaizhizao.salesReview.colUnitPrice'),
             dataIndex: 'unit_price',
@@ -726,11 +915,16 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
           },
         ]}
       />
+        <Form.Item name="remarks" label={t('common.remark')} style={{ marginTop: 16, marginBottom: 0 }}>
+          <Input.TextArea rows={3} maxLength={1000} showCount />
+        </Form.Item>
+      </DetailDrawerSection>
 
-      <Form.Item name="remarks" label={t('common.remark')}>
-        <Input.TextArea rows={2} maxLength={1000} showCount />
-      </Form.Item>
-    </FormModalTemplate>
+      <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionAttachments')} marginBottom={0}>
+        <DocumentAttachmentsField category="sales_review_attachments" label={false} />
+      </DetailDrawerSection>
+    </ProForm>
+    </div>
   );
 };
 
