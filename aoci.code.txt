@@ -6760,6 +6760,8 @@ index.tsx[EU5L]: F:Modal 相关状态 | R:- | A:- | S:1342L; Modal 相关状态
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/inventory-transfer/===
 index.tsx[EU5L]: F:库存调拨页:UniTable+双模式(transfer/bin_relocation)建编Modal,行级批次分配校验/拆行展开,添加明细+执行+详情抽屉,id/uuid深链 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/inventory-transfer.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/warehouseListCore.ts, code:riveredge-frontend/src/components/uni-table/index.tsx | A:InventoryTransferPage,buildItemPayload,expandTransferItemsWithBatchAllocs,validateTransferItems | S:2245行;批次alloc拆行展开;execute权限门控
+InventoryTransferFormPage.tsx[EU5T]: F:库存调拨新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/inventory-transfer/index.tsx | A:- | S:2行;仅re-export
+inventoryTransferPaths.ts[EU5T]: F:inventoryTransferPaths路由路径常量与构造/解析辅助 | R:- | A:INVENTORY_TRANSFER_LIST_PATH,inventoryTransferCreatePath,inventoryTransferEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/inventory/===
 InventoryDocumentPushPanel.tsx[EU5M]: F:已是真实 MaterialBatch.id（兜底） | R:- | A:- | S:233L; 已是真实 MaterialBatch.id（兜底）
@@ -6770,22 +6772,30 @@ index.tsx[EU5M]: F:线边仓管理页面 查看线边仓列表及线边仓库存
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/material-borrows/===
 index.tsx[EU5L]: F:借料单页:UniTable+CodeField编号建单Modal(明细行+批量选料picker),确认/撤销/删除+详情抽屉,xlsx导出+数据集同步+打印,深链 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/production.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/warehouseListCore.ts, code:riveredge-frontend/src/components/uni-table/index.tsx | A:MaterialBorrowsPage,translateMaterialBorrowStatus,executeConfirm,executeWithdraw | S:1583行;换仓清空行物料;待借出才可删
+MaterialBorrowFormPage.tsx[EU5T]: F:借料单新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/material-borrows/index.tsx | A:- | S:2行;仅re-export
+materialBorrowPaths.ts[EU5T]: F:materialBorrowPaths路由路径常量与构造/解析辅助 | R:- | A:MATERIAL_BORROW_LIST_PATH,materialBorrowCreatePath,materialBorrowEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/material-calls/===
 index.tsx[EU5T]: F:已合并至配料中心，保留路由重定向 | R:- | A:MaterialCallsRedirect | S:12行
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/material-returns/===
 index.tsx[EU5L]: F:createMaterialReturn 已提示业务错误 | R:- | A:- | S:829L; createMaterialReturn 已提示业务错误
+MaterialReturnFormPage.tsx[EU5T]: F:还料单新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/material-returns/index.tsx | A:- | S:2行;仅re-export
+materialReturnPaths.ts[EU5T]: F:materialReturnPaths路由路径常量与构造/解析辅助 | R:- | A:MATERIAL_RETURN_LIST_PATH,materialReturnCreatePath,materialReturnEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/other-inbound/===
 index.tsx[EB6L]: F:其他入库单管理页：单据CRUD、原因类型数据字典、批号规则与自动批号、确认入库、明细行编辑 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/production.ts | A:OtherInboundPage | S:原因类型取数据字典INBOUND_REASON_TYPE
 OtherInboundDocumentPushPanel.tsx[EU5M]: F:其他入库外推面板(source=other_inbound→kingdee_im_otherinbill) | R:- | A:OtherInboundDocumentPushPanel | S:-
+OtherInboundFormPage.tsx[EU5T]: F:其他入库单新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/other-inbound/index.tsx | A:- | S:2行;仅re-export
+otherInboundPaths.ts[EU5T]: F:otherInboundPaths路由路径常量与构造/解析辅助 | R:- | A:OTHER_INBOUND_LIST_PATH,otherInboundCreatePath,otherInboundEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/other-outbound/===
 index.tsx[EB6L]: F:其他出库单管理页：单据CRUD（盘亏/样品/报废/其他）、部门/人员/仓库表单、明细行与批序管理、确认出库 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/production.ts | A:OtherOutboundPage | S:-
 OtherOutboundDocumentPushPanel.tsx[EU5M]: F:其他出库外推面板(source=other_outbound→kingdee_im_otheroutbill) | R:- | A:OtherOutboundDocumentPushPanel | S:-
 otherOutboundReasonTypeLabels.ts[EU5T]: F:其他出库原因类型i18n映射(中文值/英文码双兼容) | R:- | A:OTHER_OUTBOUND_REASON_TYPE_I18N | S:-
 otherOutboundTypeLabels.ts[EU5T]: F:其他出库类型常量(物料出库/资产出库) | R:- | A:OTHER_OUTBOUND_TYPE_MATERIAL | S:-
+OtherOutboundFormPage.tsx[EU5T]: F:其他出库单新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/other-outbound/index.tsx | A:- | S:2行;仅re-export
+otherOutboundPaths.ts[EU5T]: F:otherOutboundPaths路由路径常量与构造/解析辅助 | R:- | A:OTHER_OUTBOUND_LIST_PATH,otherOutboundCreatePath,otherOutboundEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/outbound/===
 OutboundBatchAllocationField.tsx[DB5M]: F:出库/领料批号多选分配字段：按批勾选并填写本次发料数量、合计校验对齐需求量、可用量提示 | R:- | A:OutboundBatchAllocationField | S:各批数量合计须等于本次发料量，超分禁止提交
@@ -6816,6 +6826,9 @@ SalesDeliveryCreateModal.tsx[EU5L]: F:销售出库空白建单/编辑(UniTab Doc
 SalesDeliveryDocumentPushPanel.tsx[EU5M]: F:销售出库外推面板(source=sales_delivery→kingdee_im_saloutbill) | R:- | A:SalesDeliveryDocumentPushPanel | S:-
 SplitByWarehouseModal.tsx[EU5M]: F:销售出库新建按仓拆行Modal(一行多仓→多行一仓) | R:- | A:SplitByWarehouseModal | S:-
 outboundHubRunConfirm.ts[EU5M]: F:出库Hub发货确认执行：详情行富化(仓/批/库位默认值)+确认前校验+载荷构建提交 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/shared/outboundConfirmFromDetail.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/outbound/outboundConfirmInventoryOptions.ts | A:outboundHubRunConfirm | S:232行
+ProductionPickingFormPage.tsx[EU5T]: F:生产领料空白建单/编辑UniTab表单页路由入口：仅re-export ProductionPickingCreateModal实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/outbound/ProductionPickingCreateModal.tsx | A:- | S:4行;仅re-export
+SalesDeliveryOqcReviewModal.tsx[EU5M]: F:销售出库OQC审核确认弹窗：逐行展示是否需检/检验方案/质检单号/状态/可否出库，门禁未过可跳OQC检验页 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/warehouse-execution.ts | A:SalesDeliveryOqcReviewModal | S:192行;继续确认仅can_confirm_outbound为真可用；跳检携带sales_delivery_id与首个未过行inspection_id
+outboundSalesDeliveryOqcGate.ts[EU5T]: F:销售出库OQC门禁前置封装：ensureOqc取数+用户关闭弹窗哨兵错误与类型守卫 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/warehouse-execution.ts | A:fetchSalesDeliveryOqcEnsure,SalesDeliveryOqcReviewDismissedError,isSalesDeliveryOqcReviewDismissed | S:19行;关闭弹窗非业务失败批量汇总静默跳过
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/outbound/components/===
 OutboundDetailDrawer.tsx[EU5L]: F:出库单原版详情抽屉（列表 / 关联嵌套共用）。 单一 DetailDrawerTemplate：加载中遮罩，失败 Result+重试 | R:- | A:OutboundDetailRecord,OutboundDetailDrawerProps,OutboundDetailDrawer | S:443行
@@ -6856,6 +6869,8 @@ warehouseLineDetailColumns.tsx[DB6L]: F:出入库Hub/详情抽屉明细行只读
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/stocktaking/===
 index.tsx[EU5L]: F:库存盘点单列表页:新建(类型/行粒度material|batch/含零库存)+部分盘点库存拣选+抽屉行内实盘单条/批量保存+开始/完成/撤回+id|uuid深链 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/stocktaking.ts,code:riveredge-frontend/src/apps/kuaizhizao/utils/stocktakingLifecycle.ts,code:riveredge-frontend/src/apps/kuaizhizao/utils/warehouseListCore.ts | A:StocktakingPage | S:1262行;完成须counted=total;有差异弹confirm
 StocktakingSurplusDocumentPushPanel.tsx[EU5M]: F:盘点外推面板(source=stocktaking→kingdee_im_surplusbill/deficitbill) | R:- | A:StocktakingSurplusDocumentPushPanel | S:-
+StocktakingFormPage.tsx[EU5T]: F:盘点单新建 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/stocktaking/index.tsx | A:- | S:2行;仅re-export
+stocktakingPaths.ts[EU5T]: F:stocktakingPaths路由路径常量与构造/解析辅助 | R:- | A:STOCKTAKING_LIST_PATH,stocktakingCreatePath | S:3行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/schemas/===
 holiday.ts[EU5T]: F:假期表单 Schema 配置 | R:- | A:holidayFormSchema | S:45行
@@ -6948,6 +6963,7 @@ documentLineMaterialAttachments.ts[EU5T]: F:单据行物料附件源拉取(mater
 management-report.ts[EU5T]: F:快制造经营报表API(/management-report,FinancialKPIs) | R:- | A:FinancialKPIs | S:-
 material-line-stock.ts[EU5T]: F:物料分仓在库类型(MaterialWarehouseStockLine) | R:- | A:MaterialWarehouseStockLine | S:-
 purchase-demand-party.ts[EU5T]: F:采购询价需方API服务 | R:- | A:purchase-demand-party | S:-
+production-inbound-notice.ts[EU5S]: F:生产入库通知API封装与类型：CRUD/从工单建单/通知预览与执行/uni-audit审核流，capabilities门禁类型 | R:code:riveredge-frontend/src/services/api.ts,code:riveredge-frontend/src/apps/kuaizhizao/services/receipt-notice.ts | A:ProductionInboundNoticeCapabilities,ProductionInboundNotice,productionInboundNoticeApi | S:81行;审核动作走core/uni-audit/production_inbound_notice路径
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/types/===
 index.ts[EU5T]: F:快格轻制造类型定义入口 | R:- | A:- | S:6行
@@ -7065,6 +7081,8 @@ partnerPayeeAccounts.ts[EU5S]: F:客商收款账户类型+拉取(付款单据对
 pullReceiptFinanceLines.ts[DB6M]: F:取单财务明细行工具：采购发票/付款申请取单行的票据号回填、按金额反算开票数量、明细载荷构建、行选择与金额汇总、头行金额对齐调和 | R:- | A:pullReceiptDetailLineRowKey;seedPullReceiptLineInvoiceNumbers;deriveInvoiceQtyFromLineAmount;buildPurchaseDetailItemsFromPullLines;buildPullReceiptLinesPayload;reconcilePullReceiptLinesForHeaderAmount | S:明细行rowKey用purchase_receipt_item_id字符串，须与selectedRowKeys同型
 purchaseInvoiceCapabilityMessages.ts[DB4T]: F:采购发票取单能力拒绝原因码到中文提示映射与解析函数（不可加载/无可开票/已全部开票/对账单立账约束） | R:- | A:purchaseInvoiceCapabilityReasonMessage | S:-
 salesInvoiceCapabilityMessages.ts[DB4T]: F:销售发票取单能力拒绝原因码到中文提示映射与解析函数（含对账单立账、应收/出库来源约束） | R:- | A:salesInvoiceCapabilityReasonMessage | S:优先读app.kuaicaiwu.salesInvoice.capability.* i18n key，映射表仅兜底
+productionInboundNoticeLifecycle.ts[EU5S]: F:生产入库通知生命周期(待入库→已通知→已入库)解析器与列表查询参数组装：生命周期段/排序/模糊关键字 | R:code:riveredge-frontend/src/apps/kuaizhizao/utils/createLifecycleResolver.ts,code:riveredge-frontend/src/utils/listLifecycleStage.ts | A:PRODUCTION_INBOUND_NOTICE_LIFECYCLE_STAGE_LABELS,getProductionInboundNoticeLifecycle,buildProductionInboundNoticeLifecycleValueEnum,resolveProductionInboundNoticeListLifecycleParams,resolveProductionInboundNoticeListApiParams | S:81行;生命周期段映射为status过滤参数；无排序时不带order_by
+qualityInspectionItemSnapshot.ts[EU5S]: F:质检项快照与表单双向转换：质检项→方案步骤快照、表单值→提交payload、记录→表单回填值 | R:code:riveredge-frontend/src/apps/kuaizhizao/types/inspectionStepSpec.ts | A:QualityInspectionItemRecord,mapQualityInspectionItemToStep,buildQualityInspectionItemPayloadFromForm,qualityInspectionItemToFormValues | S:126行;acceptance_criteria按值类型+抽样预览自动生成再追加补充说明；步骤key优先crypto.randomUUID
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/master-data/===
 bomSyncConfig.ts[EU5T]: F:line_key 由 parent/version/component 派生，不必映射源列 | R:- | A:- | S:29L
@@ -8210,6 +8228,11 @@ UniTableDetail.tsx[EU5L]: F:Form.List通用明细表：Header(必填星/leftExtr
 index.less[DU5M]: F:uni-table-detail通用明细表样式：仅外层容器1px描边+表内行分隔1px避免与global.less Modal表框叠粗；header按钮统一主题色描边(含:has图标选择器兼容headerExtra)；固定列/删除列不透明背景 | R:- | A:- | S:280行
 index.ts[EU5T]: F:uni-table-detail入口 | R:- | A:- | S:2行
 sortableFormListTable.tsx[EU5S]: F:Form.List明细行拖拽：UniTableDetailSortableTable包DndContext/SortableContext映onDragEnd→move；buildUniTableDetailDragIndexColumn造88px序号手柄列 | R:code:riveredge-frontend/src/components/sequence-index-cell/index.tsx | A:UniTableDetailSortableTable,buildUniTableDetailDragIndexColumn,uniTableDetailSortableComponents,UNI_TABLE_DETAIL_DRAG_INDEX_COL_WIDTH | S:112行
+UniTableDetailColumnSetting.tsx[EU5S]: F:表单明细表列设置按钮：包装ProTable ColumnSetting，附列宽拖动帮助与重置入口 | R:code:riveredge-frontend/src/components/uni-table/UniTableColumnWidthResizeHelp.tsx,code:riveredge-frontend/src/components/uni-action/operationColumn.ts | A:UniTableDetailColumnSettingProps,UniTableDetailColumnSetting | S:88行;操作列/拖拽序号列/fixed right列禁取消勾选
+uniTableDetailColumnState.ts[EU5T]: F:明细表列显隐排序应用：按columnsState过滤显隐并按ProTable columnSort重排，代码契约fixed列保持锁定 | R:code:riveredge-frontend/src/components/uni-table/uniTableLayoutEngine.ts | A:applyColumnsStateToAntdColumns | S:28行;无columnsState原样返回
+uniTableDetailPersistence.ts[EU5T]: F:表单明细表列偏好持久化id解析：显式id优先，否则按路由path+Form.List name自动生成 | R:- | A:normalizeUniTableDetailFormListName,resolveUniTableDetailColumnPersistenceId | S:43行;同页多明细表靠list name区分命名空间
+useUniTableDetailColumnsState.ts[EU5M]: F:表单明细表列显隐状态hook：本地与云端偏好合并、代码契约锁定、变更防抖800ms回写用户偏好 | R:code:riveredge-frontend/src/components/uni-table/uniTableLayoutEngine.ts,code:riveredge-frontend/src/components/uni-table/uniTableColumnPreference.ts | A:useUniTableDetailColumnsState | S:172行;无tableId不持久化；重置同时清空本地缓存与云端字段
+useUniTableDetailResizableColumns.ts[EU5M]: F:表单明细表列宽拖拽hook：本地/云端列宽偏好加载钳制、resize结束防抖回写、总宽计算与重置 | R:code:riveredge-frontend/src/components/uni-table/uniTableColumnWidthPreference.ts,code:riveredge-frontend/src/components/uni-table/useUniTableAntdResizableHeader.ts | A:useUniTableDetailResizableColumns | S:157行;列宽按列声明minWidth钳制；reset清空云端width字段
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/components/uni-table/===
 dataActionIconOnlyContext.tsx[EU5T]: F:UniTable 右侧数据能力按钮（打印/导入/导出/同步）是否仅图标。 供 UniCapabilityBatchButton 等与工具栏同簇的按钮读取，避免页面手传 iconOnly | R:- | A:UniTableDataActionIconOnlyContext,useUniTableDataActionIconOnly | S:12行
@@ -8226,6 +8249,11 @@ uniTableViewPreference.ts[EU5T]: F:UniTable 视图类型用户偏好（排除 he
 uniTableZebraPreference.ts[EU5T]: F:UniTable 全局斑马纹用户偏好（跨设备同步） | R:- | A:TABLE_ZEBRA_STRIPE_PREFERENCE_PATH,readPersistedTableZebraStripe,writePersistedTableZebraStripe | S:26行
 useUniTableLayoutEffects.ts[EU5M]: F:UniTable布局副作用Hook：ResizeObserver监听容器/表体变化驱动resolveLayoutPlan重算与scroll.x生效；数据/分页/视图变化才允许关回，列宽/loading/二次测量只能开不能关 | R:code:riveredge-frontend/src/components/uni-table/uniTableLayoutEngine.ts, code:riveredge-frontend/src/components/uni-table/uniTableScrollPolicy.ts | A:useUniTableLayoutEffects,UseUniTableLayoutEffectsParams | S:389行
 UniTableToolbarSwitch.tsx[EU5T]: F:列表工具栏开关：Switch左+文案右，Space size=8与size=medium统一全站间距尺寸，挂uni-table-toolbar-switch/uni-table-toolbar-plain-label类 | R:- | A:UniTableToolbarSwitch | S:22行
+UniTableColumnWidthResizeHelp.tsx[EU5T]: F:列宽拖动规则帮助图标：列设置浮层内Tooltip提示，不占标题栏宽度 | R:- | A:UniTableColumnWidthResizeHelp | S:20行
+cardViewGrid.ts[EU5M]: F:UniTable卡片视图栅格解析：断点列数/最小卡宽收口/host宽度修正/grid与waterfall样式生成 | R:- | A:CARD_VIEW_GRID_GAP_PX,resolveCardViewColumnCountFromScreens,resolveCardViewColumnCount,clampCardViewColumnCountToHost,buildCardViewGridStyle,resolveCardViewGridHostWidth | S:134行;列数优先antd Grid断点避免误量窄宽落xs单列；host<400且桌面宽时忽略误量值
+toolbarOverflow.tsx[EU5L]: F:UniTable列表工具栏宽度溢出编排：新建/下推/提交/审核/删除主流程优先直出，其余按宽度折行进「更多」或并入既有下拉，右侧数据能力极窄时图标化 | R:code:riveredge-frontend/src/components/uni-action/overflow.ts,code:riveredge-frontend/src/components/uni-table/observeLayoutTargets.ts | A:isToolbarDocumentCoreAction,flattenToolbarActionItems,planToolbarLeftVisibility,tightenToolbarLeftPlan,UniTableListToolbarLeftActions,UniTableListToolbarRightActions | S:429行;页面已有「更多」下拉时溢出并入其menu不叠第二层
+uniTableColumnWidthPreference.ts[EU5M]: F:UniTable列宽用户偏好读写：列表/明细/表单明细三字段命名、按列契约裁剪钳制、旧版tableId迁移读取 | R:code:riveredge-frontend/src/components/uni-table/uniTableLayoutEngine.ts,code:riveredge-frontend/src/components/uni-table/uniTablePreferenceMigration.ts | A:normalizeColumnWidthMap,columnWidthPreferenceSignature,readAccountColumnWidths,readAccountFormDetailColumnWidths,uniTableColumnWidthPreferencePath | S:132行;列宽钳制在声明minWidth与USER_COLUMN_WIDTH_MAX之间；云端优先旧版id兜底
+useUniTableAntdResizableHeader.ts[EU5S]: F:UniTable列宽拖拽唯一包装器：列资格映射resizable与min/max约束、resize结束按列状态键回传宽度 | R:code:riveredge-frontend/src/components/uni-table/uniTableLayoutEngine.ts | A:prepareColumnsForAntdResizableHeader,useUniTableAntdResizableHeader | S:75行;仅isUniTableUserResizableColumn通过列可拖；非有限或非正宽度不回写
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/components/uni-tabs/===
 TabRouteCache.tsx[EU5M]: F:多标签路由keep-alive缓存：normalizeTabRouteKey规范化路径，liveRouteMatchesTabKey判定首访且live路由匹配才采纳；Suspense下页面可继续更新跨路由不污染 | R:- | A:normalizeTabRouteKey,liveRouteMatchesTabKey,TabRouteCache | S:233行
@@ -8377,6 +8405,7 @@ sidebarMenuLayout.ts[EU5M]: F:ProLayout transformRoute 可能把 `#app-group-x` 
 sidebarSearchBgFollow.ts[EU5T]: F:侧栏菜单搜索条背景跟随：标签栏 / 菜单栏 | R:- | A:SidebarSearchBgFollow,SIDEBAR_SEARCH_BG_FOLLOW_PREF_KEY,DEFAULT_SIDEBAR_SEARCH_BG_FOLLOW,readSidebarSearchBgFollowPref | S:15行
 splitSidebarMenuItems.tsx[EU5T]: F:双列侧栏右栏菜单项构建：递归过滤hideInMenu/骨架节点，group或无path有子项生成可折叠子菜单，叶子按menuItemKey取key并用Link渲染，支持menuItemRender覆盖 | R:code:riveredge-frontend/src/layouts/basicLayout/sidebarMenuLayout.ts | A:buildSplitSecondaryMenuItems | S:68行;1导出函数+递归walk+2内部渲染helper
 KuaiconnectLockedPopoverContent.tsx[EU5T]: F:kuaiconnect未开通锁定浮层：FEATURE_META映射4个数据中心系统路径(连接器/接口库/数据源/数据集)，Title带PRO徽标，Content按功能展示介绍+跳应用中心按钮 | R:code:riveredge-frontend/src/utils/kuaiconnectAccess.ts | A:KuaiconnectLockedPopoverContent,KuaiconnectLockedPopoverTitle,resolveKuaiconnectFeatureMeta | S:97行
+headerMinimalWidth.ts[EU5T]: F:顶栏极简模式宽度阈值与判定：视口低于1100px仅保留Logo/菜单/用户基础入口 | R:- | A:HEADER_MINIMAL_MAX_WIDTH_PX,isViewportHeaderMinimal | S:6行;SSR无window恒false
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/locales/antd/===
 lo_LA.ts[EU5M]: F:antd老挝语(lo_LA)组件文案包；antd 6无官方lo locale，基于enUS展开覆盖分页/日期时间选择/日历/表格/弹窗/穿梭框/上传/表单校验等18个组件域，月份星期名对齐dayjs lo | R:- | A:loLA | S:219行;Locale对象字面量，18组件域+Form.defaultValidateMessages全套校验模板
@@ -8533,6 +8562,7 @@ index.tsx[EU5L]: F:如果加载失败，使用默认语言列表 | R:- | A:- | S
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/pages/personal/profile/===
 ProfileNotionistsAvatar.tsx[EU5T]: F:个人资料头像组件：优先上传图、其次DiceBear生成图、两级onError失败后回退姓名首字母，有图时去底色/边框/阴影 | R:code:riveredge-frontend/src/utils/avatar.ts | A:ProfileNotionistsAvatar,ProfileNotionistsAvatarProps | S:70行;Props类型+单组件;getAvatarText取首字母
 index.tsx[EU7L]: F:个人中心资料页：左栏信息卡+右栏编辑Tabs(基本资料/安全设置)，头像上传/DiceBear换一换/清除，微信QQ企微钉钉飞书Gitee六渠道联系方式卡与OAuth绑定解绑(企微扫码面板、其余跳授权页回调处理code+state)，改密码走站点密码策略 | R:code:riveredge-frontend/src/services/userProfile.ts, code:riveredge-frontend/src/services/publicAuth.ts, code:riveredge-frontend/src/utils/giteeAuth.ts | A:UserProfilePage,SocialContactCard | S:1783行;SocialContactCard子组件+UserProfilePage主组件;OAuth回调节点useEffect消费code+state
+personal-profile-form.less[DU5T]: F:编辑资料表单样式：字段标题label与全站表单标签一致加粗600 | R:- | A:- | S:5行
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/pages/personal/tasks/===
 index.tsx[EU5L]: F:个人任务页：ListPageTemplate四统计卡+UniTable待处理/已处理/我提交三Tab，pending行Badge高亮与看板卡片视图，审批/拒绝弹窗附意见，详情抽屉含表单数据JSON与审批历史，批量删除与XLSX导出，PLM变更类审批文案i18n映射 | R:code:riveredge-frontend/src/services/userTask.ts, code:riveredge-frontend/src/components/uni-table/index.tsx, code:riveredge-frontend/src/apps/kuaiplm/components/kuaiplmMeta.ts | A:UserTasksPage | S:725行;formatApprovalTaskContent/Title两纯函数+映射表;单FC:stats/Tab/Modal/Drawer+action列
@@ -8746,6 +8776,7 @@ index.tsx[EU5L]: F:Modal 相关状态（创建/编辑） | R:- | A:- | S:680L; M
 CustomMenuLayoutEditor.tsx[EU5L]: F:超出自组允许深度：子目录内叶子扁平并入当前分组 | R:- | A:- | S:1158L; 超出自组允许深度：子目录内叶子扁平并入当前分组
 index.tsx[EU5L]: F:系统菜单管理页：UniTable树形表格展示菜单树(关键词过滤/一键展开收起/批量删/xlsx导出)，FormModal建编(父菜单TreeSelect、MenuIconPicker图标选择、权限码/外链条件校验)，manifest菜单一键同步、后台首页设置/清除、自组菜单布局编辑Modal与详情抽屉 | R:code:riveredge-frontend/src/services/menu.ts, code:riveredge-frontend/src/services/application.ts, code:riveredge-frontend/src/pages/system/menus/CustomMenuLayoutEditor.tsx | A:MenuListPage | S:1296行
 menuMeta.ts[EU5T]: F:菜单管理：图标 / 来源列徽章（分类标识 → MarkerTag filled） | R:- | A:renderMenuIconMarker,renderMenuSourceMarker | S:38行
+menus.less[DU5T]: F:菜单管理行内上移/下移按钮样式：filled主题色盖操作列透明底、禁用浅灰底、暗色主题禁用色适配 | R:- | A:- | S:34行;仅作用于data-menu-move-sort-btn标记按钮
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/pages/system/messages/config/===
 index.tsx[EU5L]: F:消息渠道配置列表页：UniTable+FormModal CRUD，内置站内通知渠道只读保护不可编删，按type(email/sms/push)动态渲染SMTP/阿里云密钥/Webhook字段，支持连通性测试、批量删、xlsx导出与详情抽屉 | R:code:riveredge-frontend/src/services/messageConfig.ts, code:riveredge-frontend/src/services/integrationConfig.ts, code:riveredge-frontend/src/components/uni-table/index.tsx | A:MessageConfigListPage | S:894行
@@ -9185,6 +9216,7 @@ notifyDataRefreshed.ts[EU5T]: F:数据刷新成功反馈唯一文案真源：not
 partnerFormPrefillHydration.ts[EU5S]: F:新建单据客商预填补全hook：supplier_id/customer_id已预填但未点选时从引用展示resolve并apply头字段(含立账策略/默认币种)，供应商与客户两套useHydrate*OnCreatePrefill | R:code:riveredge-frontend/src/utils/referenceDisplay.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/sales-management/shared/applyCustomerFormFields.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/purchase-management/shared/applySupplierFormFields.ts | A:useHydrateSupplierOnCreatePrefill,useHydrateCustomerOnCreatePrefill | S:173行
 spreadsheetPreserveText.ts[EU5T]: F:导入单元格文本保全：仅千分位数字形态才剥逗号供数量解析，编码/名称保留原逗号；spreadsheetNumericCompareText仅供已确认数字的数值比较 | R:- | A:spreadsheetPlainCellText,spreadsheetNumericCompareText | S:30行
 submitReviewUserCancelled.ts[EU5T]: F:送审弹窗用户取消标记：SUBMIT_REVIEW_USER_CANCELLED哨兵+SubmitReviewUserCancelledError+isSubmitReviewUserCancelled判定，区分接口失败 | R:- | A:SUBMIT_REVIEW_USER_CANCELLED,SubmitReviewUserCancelledError,isSubmitReviewUserCancelled | S:19行
+documentLineMaterialSpecModel.ts[EU5S]: F:单据行物料规格/型号解析与批量补齐：行快照优先物料主数据兜底，按hostResource批量加载物料引用回填明细行 | R:code:riveredge-frontend/src/utils/documentFormReferenceLoad.ts | A:resolveDocumentLineMaterialSpec,resolveDocumentLineMaterialModel,applyDocumentLineMaterialSpecModelToRow,enrichFormLinesMaterialSpecModel | S:55行;行内已有快照值不被主数据覆盖；无有效material_id时仅规范化现有行
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/utils/generated/===
 codeRulePageRegistry.ts[EU5T]: F:Auto-generated by scripts/generate_code_rule_page_locale.py — do not edit manually | R:- | A:CODE_RULE_PAGE_CODES,isCodeRulePageCode | S:8行
