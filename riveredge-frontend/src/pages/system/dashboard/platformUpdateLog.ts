@@ -15514,6 +15514,20 @@ export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
     descriptionKey: 'pages.dashboard.updateLog.entries.cosmic-warehouse-getlist-sync-r01.description',
   },
   {
+    id: 'kuaiai-p3-scene-tools-r01',
+    date: '2026-10-24',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.kuaiai-p3-scene-tools-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.kuaiai-p3-scene-tools-r01.description',
+  },
+  {
+    id: 'kuaiai-p2-scene-tools-r01',
+    date: '2026-10-24',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.kuaiai-p2-scene-tools-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.kuaiai-p2-scene-tools-r01.description',
+  },
+  {
     id: 'quality-inspection-center-osqc-patrol-kpi-r01',
     date: '2026-10-24',
     type: 'improvement',
@@ -15848,6 +15862,13 @@ export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
     type: 'fix',
     titleKey: 'pages.dashboard.updateLog.entries.platform-admin-cross-tenant-audit-actor-r01.title',
     descriptionKey: 'pages.dashboard.updateLog.entries.platform-admin-cross-tenant-audit-actor-r01.description',
+  },
+  {
+    id: 'kuaiai-p1-scene-templates-r01',
+    date: '2026-10-23',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.kuaiai-p1-scene-templates-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.kuaiai-p1-scene-templates-r01.description',
   },
   {
     id: 'drawings-list-file-probe-hang-r03',
@@ -16704,6 +16725,13 @@ export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
     descriptionKey: 'pages.dashboard.updateLog.entries.kuaizhizao-oss-no-pro-route-register-r01.description',
   },
   {
+    id: 'flow-generate-preview-precheck-timeout-r01',
+    date: '2026-10-21',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.flow-generate-preview-precheck-timeout-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.flow-generate-preview-precheck-timeout-r01.description',
+  },
+  {
     id: 'kuaioa-attendance-line-roster-r01',
     date: '2026-10-21',
     type: 'fix',
@@ -17488,6 +17516,13 @@ export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
     descriptionKey: 'pages.dashboard.updateLog.entries.purchase-requisition-line-delivery-carry-r01.description',
   },
   {
+    id: 'data-backup-restore-unique-remap-r01',
+    date: '2026-10-17',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.data-backup-restore-unique-remap-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.data-backup-restore-unique-remap-r01.description',
+  },
+  {
     id: 'modal-portal-click-isolation-r01',
     date: '2026-10-17',
     type: 'fix',
@@ -17738,6 +17773,13 @@ export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
     type: 'fix',
     titleKey: 'pages.dashboard.updateLog.entries.purchase-order-withdraw-submit-r01.title',
     descriptionKey: 'pages.dashboard.updateLog.entries.purchase-order-withdraw-submit-r01.description',
+  },
+  {
+    id: 'audit-writeback-finance-docs-r01',
+    date: '2026-10-15',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.audit-writeback-finance-docs-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.audit-writeback-finance-docs-r01.description',
   },
   {
     id: 'finance-invoice-face-date-r01',
