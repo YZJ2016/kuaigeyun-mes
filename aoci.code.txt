@@ -5675,25 +5675,36 @@ equipmentAcceptancePaths.ts[EU5T]: F:设备验收列表路径与新建/编辑Uni
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-calibrations/===
 index.tsx[EU5L]: F:index定义1个符号 | R:- | A:EquipmentCalibrationsPage | S:451行
 EquipmentCalibrationFormPage.tsx[EU5T]: F:设备校准新建/编辑UniTab表单页路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-calibrations/index.tsx | A:- | S:1行;仅re-export
+equipmentCalibrationPaths.ts[EU5T]: F:equipmentCalibrationPaths路由路径常量与构造/解析辅助 | R:- | A:EQUIPMENT_CALIBRATION_LIST_PATH,equipmentCalibrationCreatePath | S:4行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-faults/===
 index.tsx[EU5L]: F:设备故障管理页：故障记录UniTable列表+创建/编辑Modal+详情抽屉，故障/维修流程状态流转。 | R:code:riveredge-frontend/src/components/uni-action/index.tsx | A:- | S:1410行
+EquipmentFaultFormPage.tsx[EU5T]: F:EquipmentFaultFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-faults/index.tsx | A:- | S:1行;仅re-export
+equipmentFaultPaths.ts[EU5T]: F:equipmentFaultPaths路由路径常量与构造/解析辅助 | R:- | A:EQUIPMENT_FAULT_LIST_PATH,equipmentFaultCreatePath,equipmentFaultEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-line-rebinds/===
 index.tsx[EU5L]: F:设备换线绑定（R-10 WP-10.7）：选定目标产线 → 纳入设备 → 完成换线并强制初检 | R:- | A:EquipmentLineRebindsPage | S:599行
+EquipmentLineRebindFormPage.tsx[EU5T]: F:EquipmentLineRebindFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-line-rebinds/index.tsx | A:- | S:1行;仅re-export
+equipmentLineRebindPaths.ts[EU5T]: F:equipmentLineRebindPaths路由路径常量与构造/解析辅助 | R:- | A:EQUIPMENT_LINE_REBIND_LIST_PATH,equipmentLineRebindCreatePath,equipmentLineRebindContinuePath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-repairs/===
 index.tsx[EU5L]: F:设备维修管理页：维修单UniTable列表+详情抽屉+FormModal，确认/转派/指派行内动作，单据状态Tag。 | R:code:riveredge-frontend/src/components/uni-table/index.tsx, code:riveredge-frontend/src/components/layout-templates/index.tsx | A:EquipmentRepairsPage | S:786行
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-scrap/===
 index.tsx[EU5L]: F:index定义1个符号 | R:- | A:EquipmentScrapPage | S:510行
+EquipmentScrapFormPage.tsx[EU5T]: F:EquipmentScrapFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-scrap/index.tsx | A:- | S:1行;仅re-export
+equipmentScrapPaths.ts[EU5T]: F:equipmentScrapPaths路由路径常量与构造/解析辅助 | R:- | A:EQUIPMENT_SCRAP_LIST_PATH,equipmentScrapCreatePath,equipmentScrapEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-status/===
 index.tsx[EU5L]: F:筛选状态 | R:- | A:- | S:744L; 筛选状态
 index.less[EU5T]: F:设备状态页样式(stat-grid响应式2/4列) | R:- | A:- | S:-
+EquipmentStatusFormPage.tsx[EU5T]: F:EquipmentStatusFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-status/index.tsx | A:- | S:1行;仅re-export
+equipmentStatusPaths.ts[EU5T]: F:equipmentStatusPaths路由路径常量与构造/解析辅助 | R:- | A:EQUIPMENT_STATUS_LIST_PATH,equipmentStatusUpdatePath | S:4行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-transfers/===
 index.tsx[EU5L]: F:index定义1个符号 | R:- | A:EquipmentTransfersPage | S:490行
+EquipmentTransferFormPage.tsx[EU5T]: F:EquipmentTransferFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment-transfers/index.tsx | A:- | S:1行;仅re-export
+equipmentTransferPaths.ts[EU5T]: F:equipmentTransferPaths路由路径常量与构造/解析辅助 | R:- | A:EQUIPMENT_TRANSFER_LIST_PATH,equipmentTransferCreatePath,equipmentTransferEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment/detail/===
 index.tsx[EU5L]: F:设备详情页：Tab经searchParams联动点检/巡检/报修/保养/备件/报废；信息Tab含照片/二维码/自定义字段/点检保养方案绑定/单据时间线；可打印设备卡、回列表编辑、登记校准 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipment.ts, code:riveredge-frontend/src/apps/kuaizhizao/services/equipmentOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment/equipmentTraceTabs.tsx | A:EquipmentDetailPage,equipmentStatusTag,EquipmentDetail | S:722行;tab写URL;方案绑定bulkReplace
@@ -5702,12 +5713,17 @@ index.tsx[EU5L]: F:设备详情页：Tab经searchParams联动点检/巡检/报�
 equipmentPaths.ts[EU5T]: F:equipmentPaths定义4个符号 | R:- | A:KUAIZHIZAO_EQUIPMENT_LIST_PATH,KUAIZHIZAO_EQUIPMENT_DETAIL_PATH,buildEquipmentDetailPath,EquipmentDetailTabKey | S:18行
 equipmentTraceTabs.tsx[EU5L]: F:equipmentTraceTabs定义4个符号 | R:- | A:EquipmentTraceData,useEquipmentTraceColumns,buildEquipmentDetailTabItems,resolveEquipmentDetailTabKey | S:488行
 index.tsx[EB7L]: F:设备台账管理页：设备CRUD、序列号管理、关联工作中心与工序、附件上传、IoT实时数据接入与设备详情查看 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipment.ts | A:EquipmentPage（UniTable+FormModalTemplate） | S:-
+EquipmentFormPage.tsx[EU5T]: F:EquipmentFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/equipment/index.tsx | A:- | S:1行;仅re-export
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/inspection-items/===
 index.tsx[EB5L]: F:设备点检项目主数据页：点检项CRUD、启用开关、详情抽屉（抽屉extra提供编辑入口） | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipmentOps.ts | A:InspectionItemsPage（EquipmentMasterDetailDrawer+FormModalTemplate） | S:-
+InspectionItemFormPage.tsx[EU5T]: F:点检项目新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/inspection-items/index.tsx | A:- | S:2行;仅re-export
+inspectionItemPaths.ts[EU5T]: F:inspectionItemPaths路由路径常量与构造/解析辅助 | R:- | A:INSPECTION_ITEM_LIST_PATH,inspectionItemCreatePath,inspectionItemEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/inspection-schemes/===
 index.tsx[EB5L]: F:设备点检方案主数据页：方案CRUD、方案内点检项配置、启用开关、详情抽屉 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipmentOps.ts | A:InspectionSchemesPage（EquipmentMasterDetailDrawer+FormModalTemplate） | S:FormModal为destroyOnHidden，只能用initialValues回填，打开瞬间setFieldsValue无效
+InspectionSchemeFormPage.tsx[EU5T]: F:点检方案新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/inspection-schemes/index.tsx | A:- | S:2行;仅re-export
+inspectionSchemePaths.ts[EU5T]: F:inspectionSchemePaths路由路径常量与构造/解析辅助 | R:- | A:INSPECTION_SCHEME_LIST_PATH,inspectionSchemeCreatePath,inspectionSchemeEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/inspection/===
 index.tsx[EU5S]: F:index定义1个符号 | R:- | A:EquipmentInspectionPage | S:112行
@@ -5717,25 +5733,35 @@ index.tsx[EU5L]: F:保养执行列表页：UniTable+DetailDrawerTemplate只读�
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/maintenance-items/===
 index.tsx[EU5L]: F:保养项主数据CRUD页：UniTable列表+FormModal新建编辑+共享主数据详情抽屉；含Excel导入模板/导出/批量删，is_active默认启用 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipmentOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentListCore.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail.tsx | A:MaintenanceItemsPage | S:419行;行操作按perms门控
+MaintenanceItemFormPage.tsx[EU5T]: F:保养项目新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/maintenance-items/index.tsx | A:- | S:2行;仅re-export
+maintenanceItemPaths.ts[EU5T]: F:maintenanceItemPaths路由路径常量与构造/解析辅助 | R:- | A:MAINTENANCE_ITEM_LIST_PATH,maintenanceItemCreatePath,maintenanceItemEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/maintenance-plan-calendar/===
 index.tsx[EU5S]: F:index定义1个符号 | R:- | A:MaintenancePlanCalendarPage | S:148行
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/maintenance-plans/===
 index.tsx[EU5L]: F:维护保养计划列表页：UniTable+FormModal方案联动设备池多选+执行Modal(方案明细勾选/备件择库存库位)+详情抽屉(生命周期stepper+单据追踪)；uuid深链开详情 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipment.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentListCore.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail.tsx | A:MaintenancePlansPage | S:1506行;可执行态草稿/已发布/执行中;备件库位取最大库存
+MaintenancePlanFormPage.tsx[EU5T]: F:MaintenancePlanFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/maintenance-plans/index.tsx | A:- | S:1行;仅re-export
+maintenancePlanPaths.ts[EU5T]: F:maintenancePlanPaths路由路径常量与构造/解析辅助 | R:- | A:MAINTENANCE_PLAN_LIST_PATH,maintenancePlanCreatePath,maintenancePlanEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/maintenance-reminders/===
 index.tsx[EU5L]: F:处理Modal | R:- | A:- | S:768L; 处理Modal
+MaintenanceReminderFormPage.tsx[EU5T]: F:MaintenanceReminderFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/maintenance-reminders/index.tsx | A:- | S:1行;仅re-export
+maintenanceReminderPaths.ts[EU5T]: F:maintenanceReminderPaths路由路径常量与构造/解析辅助 | R:- | A:MAINTENANCE_REMINDER_LIST_PATH,maintenanceReminderHandlePath | S:5行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/maintenance-schemes/===
 index.tsx[EU5L]: F:保养方案主数据CRUD页：UniTable+grid=false FormModal(明细FormListDetailTable选保养项+排序+批量加)+共享详情抽屉含明细行；周期默认查maintenanceTypeCycleDefaults | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipmentOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentListCore.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/maintenance-schemes/maintenanceTypeCycleDefaults.ts | A:MaintenanceSchemesPage | S:794行;明细批量加保养项;行数列=lines.length
 maintenanceTypeCycleDefaults.ts[EU5T]: F:保养方案周期类型/维护类型默认周期常量与解析(与后端constants对齐)：按时间(日/月/季/半年/年)/运行100时/次数100次，仅表单预填用户可改。 | R:- | A:CYCLE_TYPE_TIME,CYCLE_TYPE_RUNTIME,CYCLE_TYPE_COUNT,resolveMaintenanceTypeDefaultCycle,resolveCycleTypeDefault,isTimeCycleType | S:51行;仅预填默认值不强制
+MaintenanceSchemeFormPage.tsx[EU5T]: F:保养方案新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/maintenance-schemes/index.tsx | A:- | S:2行;仅re-export
+maintenanceSchemePaths.ts[EU5T]: F:maintenanceSchemePaths路由路径常量与构造/解析辅助 | R:- | A:MAINTENANCE_SCHEME_LIST_PATH,maintenanceSchemeCreatePath,maintenanceSchemeEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/measuring-instruments/calibration-reminders/===
 index.tsx[EU5M]: F:index定义1个符号 | R:- | A:MeasuringInstrumentCalibrationRemindersPage | S:340行
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/measuring-instruments/calibrations/===
 index.tsx[EU5L]: F:计量器具校准记录页：UniTable列表+FormModal新建编辑(器具/校准日期/结果/证书号)+详情抽屉，校准结论MarkerTag。 | R:code:riveredge-frontend/src/components/uni-table/index.tsx, code:riveredge-frontend/src/constants/statusBadges.tsx | A:MeasuringInstrumentCalibrationsPage | S:561行
+MeasuringInstrumentCalibrationFormPage.tsx[EU5T]: F:MeasuringInstrumentCalibrationFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/measuring-instruments/calibrations/index.tsx | A:- | S:1行;仅re-export
+measuringInstrumentCalibrationPaths.ts[EU5T]: F:measuringInstrumentCalibrationPaths路由路径常量与构造/解析辅助 | R:- | A:MEASURING_INSTRUMENT_CALIBRATION_LIST_PATH,measuringInstrumentCalibrationCreatePath,measuringInstrumentCalibrationEditPath | S:8行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/measuring-instruments/detail/===
 index.tsx[EU5L]: F:计量器具详情页：info/校准记录双Tab经searchParams写URL；基本信息ProDescriptions+equipment单据时间线；校准Tab内Modal增改删校准记录含证书附件上传 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipment.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/measuring-instruments/measuringInstrumentPaths.ts | A:MeasuringInstrumentDetailPage,MeasuringInstrumentDetail,CalibrationRecord | S:517行;双resource权限门控增改删
@@ -5744,6 +5770,7 @@ index.tsx[EU5L]: F:计量器具详情页：info/校准记录双Tab经searchParam
 index.tsx[EU5L]: F:index定义1个符号 | R:- | A:MeasuringInstrumentsPage | S:836行
 measuringInstrumentConstants.ts[EU5T]: F:计量器具台账：与系统字典 EQUIPMENT_NATURE「测量设备」对齐 | R:- | A:MEASURING_INSTRUMENT_NATURE | S:3行
 measuringInstrumentPaths.ts[EU5T]: F:measuringInstrumentPaths定义4个符号 | R:- | A:KUAIZHIZAO_MEASURING_INSTRUMENT_LIST_PATH,buildMeasuringInstrumentDetailPath,MeasuringInstrumentDetailTabKey,resolveMeasuringInstrumentDetailTabKey | S:17行
+MeasuringInstrumentFormPage.tsx[EU5T]: F:MeasuringInstrumentFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/measuring-instruments/index.tsx | A:- | S:1行;仅re-export
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/measuring-instruments/reports/calibration-alerts/===
 index.tsx[EU5S]: F:index定义1个符号 | R:- | A:MeasuringInstrumentCalibrationAlertsReport | S:101行
@@ -5753,39 +5780,61 @@ index.tsx[EU5S]: F:index定义1个符号 | R:- | A:MeasuringInstrumentCalibratio
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-borrows/===
 index.tsx[EU5L]: F:模具借用单页：UniTable列表+FormModal(模具/借用人EquipmentPersonSelect/借出归还日期)+归还动作+详情抽屉，uuid深链。 | R:code:riveredge-frontend/src/apps/kuaizhizao/components/EquipmentPersonSelect.tsx, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentFormFieldProps.ts | A:MoldBorrowsPage | S:626行
+MoldBorrowFormPage.tsx[EU5T]: F:MoldBorrowFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-borrows/index.tsx | A:- | S:1行;仅re-export
+moldBorrowPaths.ts[EU5T]: F:moldBorrowPaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_BORROW_LIST_PATH,moldBorrowCreatePath,moldBorrowEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-calibrations/===
 index.tsx[EU5L]: F:模具校准记录页面 展示全量模具校准记录，支持新建校准记录 | R:- | A:MoldCalibrationsPage | S:409行
+MoldCalibrationFormPage.tsx[EU5T]: F:MoldCalibrationFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-calibrations/index.tsx | A:- | S:1行;仅re-export
+moldCalibrationPaths.ts[EU5T]: F:moldCalibrationPaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_CALIBRATION_LIST_PATH,moldCalibrationCreatePath | S:4行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-maintenance-items/===
 index.tsx[EB5L]: F:模具保养项目主数据页：保养项CRUD、启用开关、详情抽屉与编辑入口 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/moldOps.ts | A:MoldMaintenanceItemsPage（useEquipmentDetailDrawer+FormModalTemplate） | S:-
+MoldMaintenanceItemFormPage.tsx[EU5T]: F:模具保养项新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-maintenance-items/index.tsx | A:- | S:2行;仅re-export
+moldMaintenanceItemPaths.ts[EU5T]: F:moldMaintenanceItemPaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_MAINTENANCE_ITEM_LIST_PATH,moldMaintenanceItemCreatePath,moldMaintenanceItemEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-maintenance-reminders/===
 index.tsx[EU5M]: F:模具保养提醒页：按使用次数maintenance_interval展示即将到期/已过期模具保养提醒。 | R:- | A:MoldMaintenanceRemindersPage | S:291行
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-maintenance-schemes/===
 index.tsx[EU5L]: F:模具保养方案主数据页：UniTable+FormModal(明细选保养项+周期/次数阈值)+详情抽屉，方案-模具绑定。 | R:- | A:MoldMaintenanceSchemesPage | S:891行
+MoldMaintenanceSchemeFormPage.tsx[EU5T]: F:模具保养方案新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-maintenance-schemes/index.tsx | A:- | S:2行;仅re-export
+moldMaintenanceSchemePaths.ts[EU5T]: F:moldMaintenanceSchemePaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_MAINTENANCE_SCHEME_LIST_PATH,moldMaintenanceSchemeCreatePath,moldMaintenanceSchemeEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-maintenances/===
 index.tsx[EU5L]: F:模具保养执行单页：UniTable列表+FormModal(保养人EquipmentPersonSelect)+执行/完成动作Modal(明细行勾选/备件Switch)+详情抽屉，uuid深链。 | R:code:riveredge-frontend/src/apps/kuaizhizao/components/EquipmentPersonSelect.tsx, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentFormFieldProps.ts | A:MoldMaintenancesPage | S:761行
+MoldMaintenanceFormPage.tsx[EU5T]: F:MoldMaintenanceFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-maintenances/index.tsx | A:- | S:1行;仅re-export
+moldMaintenancePaths.ts[EU5T]: F:moldMaintenancePaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_MAINTENANCE_LIST_PATH,moldMaintenanceCreatePath,moldMaintenanceEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-repair-items/===
 index.tsx[EB5L]: F:模具维修项目主数据页：维修项CRUD、启用开关、详情抽屉与编辑入口 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/moldOps.ts | A:MoldRepairItemsPage（useEquipmentDetailDrawer+FormModalTemplate） | S:-
+MoldRepairItemFormPage.tsx[EU5T]: F:模具维修项新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-repair-items/index.tsx | A:- | S:2行;仅re-export
+moldRepairItemPaths.ts[EU5T]: F:moldRepairItemPaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_REPAIR_ITEM_LIST_PATH,moldRepairItemCreatePath,moldRepairItemEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-repair-schemes/===
 index.tsx[EU5L]: F:模具维修方案主数据页：UniTable+FormModal(明细维修项)+详情抽屉，方案-模具绑定。 | R:- | A:MoldRepairSchemesPage | S:803行
+MoldRepairSchemeFormPage.tsx[EU5T]: F:模具维修方案新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-repair-schemes/index.tsx | A:- | S:2行;仅re-export
+moldRepairSchemePaths.ts[EU5T]: F:moldRepairSchemePaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_REPAIR_SCHEME_LIST_PATH,moldRepairSchemeCreatePath,moldRepairSchemeEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-repairs/===
 index.tsx[EU5L]: F:模具维修单页：UniTable列表+FormModal(报修人EquipmentPersonSelect)+执行/验收动作+详情抽屉，uuid深链。 | R:code:riveredge-frontend/src/apps/kuaizhizao/components/EquipmentPersonSelect.tsx, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentFormFieldProps.ts | A:MoldRepairsPage | S:787行
+MoldRepairFormPage.tsx[EU5T]: F:MoldRepairFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-repairs/index.tsx | A:- | S:1行;仅re-export
+moldRepairPaths.ts[EU5T]: F:moldRepairPaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_REPAIR_LIST_PATH,moldRepairCreatePath,moldRepairEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-returns/===
 index.tsx[EU5L]: F:index定义1个符号 | R:- | A:MoldReturnsPage | S:522行
+MoldReturnFormPage.tsx[EU5T]: F:MoldReturnFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-returns/index.tsx | A:- | S:1行;仅re-export
+moldReturnPaths.ts[EU5T]: F:moldReturnPaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_RETURN_LIST_PATH,moldReturnCreatePath,moldReturnEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-scrap-applications/===
 index.tsx[EU5L]: F:index定义1个符号 | R:- | A:MoldScrapApplicationsPage | S:494行
+MoldScrapApplicationFormPage.tsx[EU5T]: F:MoldScrapApplicationFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-scrap-applications/index.tsx | A:- | S:1行;仅re-export
+moldScrapApplicationPaths.ts[EU5T]: F:moldScrapApplicationPaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_SCRAP_APPLICATION_LIST_PATH,moldScrapApplicationCreatePath,moldScrapApplicationEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-trials/===
 index.tsx[EU5L]: F:模具试模单页：UniTable列表+FormModal(模具/试模日期/结果)+详情抽屉，uuid深链开详情。 | R:- | A:MoldTrialsPage | S:643行
+MoldTrialFormPage.tsx[EU5T]: F:MoldTrialFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/mold-trials/index.tsx | A:- | S:1行;仅re-export
+moldTrialPaths.ts[EU5T]: F:moldTrialPaths路由路径常量与构造/解析辅助 | R:- | A:MOLD_TRIAL_LIST_PATH,moldTrialCreatePath,moldTrialEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/molds/detail/===
 index.tsx[EU5L]: F:模具详情页：info/领还流水/校验/运营单据四Tab写URL；信息Tab含二维码/自定义字段/保养维修方案绑定bulkReplace/寿命与校准到期预警/单据时间线；可打印模具卡+登记校准Modal+回列表编辑 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipment.ts, code:riveredge-frontend/src/apps/kuaizhizao/services/moldOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/molds/moldPaths.ts | A:MoldDetailPage,moldStatusTag,MoldDetail,MoldBorrowReturnLog,MoldCalibration | S:870行;方案绑定bulkReplace
@@ -5793,9 +5842,12 @@ index.tsx[EU5L]: F:模具详情页：info/领还流水/校验/运营单据四Tab
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/molds/===
 index.tsx[EU5L]: F:Modal 相关状态（创建/编辑模具） | R:- | A:- | S:1074L; Modal 相关状态（创建/编辑模具）
 moldPaths.ts[EU5T]: F:moldPaths定义5个符号 | R:- | A:KUAIZHIZAO_MOLD_LIST_PATH,KUAIZHIZAO_MOLD_DETAIL_PATH,buildMoldDetailPath,MoldDetailTabKey,resolveMoldDetailTabKey | S:19行
+MoldFormPage.tsx[EU5T]: F:MoldFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/molds/index.tsx | A:- | S:1行;仅re-export
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/patrol-routes/===
 index.tsx[EB5L]: F:巡检路线主数据页：路线CRUD、关联点检方案与设备、启用开关、详情抽屉 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipmentOps.ts | A:PatrolRoutesPage（EquipmentMasterDetailDrawer+FormModalTemplate） | S:-
+PatrolRouteFormPage.tsx[EU5T]: F:巡检路线新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/patrol-routes/index.tsx | A:- | S:2行;仅re-export
+patrolRoutePaths.ts[EU5T]: F:patrolRoutePaths路由路径常量与构造/解析辅助 | R:- | A:PATROL_ROUTE_LIST_PATH,patrolRouteCreatePath,patrolRouteEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/reports/===
 EquipmentFaultAnalysis.tsx[EU5T]: F:EquipmentFaultAnalysis定义1个符号 | R:- | A:EquipmentFaultAnalysis | S:22行
@@ -5833,6 +5885,8 @@ index.tsx[EU5T]: F:index定义1个符号 | R:- | A:ToolRepairAnalysisReport | S:
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/route-patrols/===
 index.tsx[EU5L]: F:设备巡检单页：UniTable列表+共享详情抽屉+FormModal(巡检人EquipmentPersonSelect/明细行)+提交/审批动作，uuid深链。 | R:code:riveredge-frontend/src/apps/kuaizhizao/components/EquipmentPersonSelect.tsx, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentFormFieldProps.ts | A:RoutePatrolsPage | S:865行
+RoutePatrolFormPage.tsx[EU5T]: F:RoutePatrolFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/route-patrols/index.tsx | A:- | S:1行;仅re-export
+routePatrolPaths.ts[EU5T]: F:routePatrolPaths路由路径常量与构造/解析辅助 | R:- | A:ROUTE_PATROL_LIST_PATH,routePatrolCreatePath,routePatrolEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/shared/===
 equipmentMasterDataDetail.tsx[EU5M]: F:设备域主数据共享详情/行操作helper：启用Tag列、明细行表、DetailDrawer壳+编辑extra，供点检/保养项/方案等页复用。 | R:code:riveredge-frontend/src/components/layout-templates/index.tsx, code:riveredge-frontend/src/components/uni-action/index.tsx | A:renderIsActiveTag,buildIsActiveDescriptionColumn,renderEquipmentMasterRowActions,EquipmentMasterDetailDrawer,MasterDataLinesTable,buildDetailDrawerEditExtra | S:244行
@@ -5845,19 +5899,29 @@ EquipmentMaintenanceItemQuickCreateModal.tsx[EU5S]: F:设备保养项快速新�
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/spare-part-requisitions/===
 index.tsx[EU5L]: F:index定义1个符号 | R:- | A:SparePartRequisitionsPage | S:550行
+SparePartRequisitionFormPage.tsx[EU5T]: F:SparePartRequisitionFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/spare-part-requisitions/index.tsx | A:- | S:1行;仅re-export
+sparePartRequisitionPaths.ts[EU5T]: F:sparePartRequisitionPaths路由路径常量与构造/解析辅助 | R:- | A:SPARE_PART_REQUISITION_LIST_PATH,sparePartRequisitionCreatePath,sparePartRequisitionEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/spare-parts/===
 index.tsx[EB5L]: F:备品备件主数据页：备件CRUD、库存列表与低库存预警多Tab、详情抽屉 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipment.ts | A:SparePartsPage（MultiTabListPageTemplate+FormModalTemplate） | S:-
+SparePartFormPage.tsx[EU5T]: F:SparePartFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/spare-parts/index.tsx | A:- | S:1行;仅re-export
+sparePartPaths.ts[EU5T]: F:sparePartPaths路由路径常量与构造/解析辅助 | R:- | A:SPARE_PART_LIST_PATH,sparePartCreatePath,sparePartEditPath | S:5行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/spot-checks/===
 index.tsx[EU5L]: F:设备点检单列表页:UniTable+共享详情抽屉+FormModal按capture_mode分A/B/C采集(B仅整单照片);布尔项is_pass开关联动实测值;审批/驳回;异常联动故障单;Excel导入 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/equipmentOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentListCore.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail.tsx | A:SpotChecksPage,SpotCheck,SpotCheckLine,formatSpotCheckFormDate | S:1159行;B模式仅整单照片
 spotCheckExcelImport.ts[EU5M]: F:设备点检单Excel导入共用模块(列表页+造数页):模板5列(设备/方案编号,日期,点检人,备注);编号解析+previewLines全合格建单;capture_mode B方案拒导 | R:code:riveredge-frontend/src/utils/spreadsheetImportTemplate.ts, code:riveredge-frontend/src/apps/kuaizhizao/services/equipmentOps.ts, code:riveredge-frontend/src/utils/fetchAllListPages.ts | A:SPOT_CHECK_IMPORT_I18N,buildSpotCheckImportTemplate,runSpotCheckExcelImport | S:225行;按编号建单;B模式拒导;失败列≤8条
+SpotCheckFormPage.tsx[EU5T]: F:SpotCheckFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/spot-checks/index.tsx | A:- | S:1行;仅re-export
+spotCheckPaths.ts[EU5T]: F:spotCheckPaths路由路径常量与构造/解析辅助 | R:- | A:SPOT_CHECK_LIST_PATH,spotCheckCreatePath,spotCheckEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-borrows/===
 index.tsx[EU5L]: F:工装领用列表页:UniTable+共享详情抽屉+FormModal;关联在制工单(work_order回写source_type/id/no);计划数量并入remark;仅领用中可编辑;含帮助视图 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/toolOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentListCore.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail.tsx | A:ToolBorrowsPage,ToolBorrow,buildToolBorrowSubmitPayload,toApiBorrowDateTimeString,IN_PROGRESS_WO_STATUSES | S:641行;计划数量拼进remark
+ToolBorrowFormPage.tsx[EU5T]: F:ToolBorrowFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-borrows/index.tsx | A:- | S:1行;仅re-export
+toolBorrowPaths.ts[EU5T]: F:toolBorrowPaths路由路径常量与构造/解析辅助 | R:- | A:TOOL_BORROW_LIST_PATH,toolBorrowCreatePath,toolBorrowEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-calibrations/===
 index.tsx[EU5L]: F:工装校准记录页：UniTable列表+行点只读详情抽屉+新建校准Modal（选工装/校准日/结果/证书号/有效期/机构/附件首件uuid随单）；结果三态MarkerTag；calibrationsApi取数 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/toolOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/services/equipment.ts | A:ToolCalibrationsPage,ToolCalibration,CALIBRATION_RESULT_LABEL_KEYS | S:456行;校准结果三态Tag;附件取首uuid提交
+ToolCalibrationFormPage.tsx[EU5T]: F:ToolCalibrationFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-calibrations/index.tsx | A:- | S:1行;仅re-export
+toolCalibrationPaths.ts[EU5T]: F:toolCalibrationPaths路由路径常量与构造/解析辅助 | R:- | A:TOOL_CALIBRATION_LIST_PATH,toolCalibrationCreatePath,toolCalibrationCreatePathWithTool | S:9行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-ledger/detail/===
 index.tsx[EU5L]: F:工装详情页（独立标签：基本信息 / 维保 / 校验 / 运营单据） | R:- | A:ToolLedgerDetailPage | S:579行
@@ -5866,33 +5930,50 @@ index.tsx[EU5L]: F:工装详情页（独立标签：基本信息 / 维保 / 校�
 index.tsx[EU5L]: F:eslint-disable-next-line react-hooks/exhaustive-deps | R:- | A:- | S:806L
 toolLedgerPaths.ts[EU5T]: F:toolLedgerPaths定义5个符号 | R:- | A:KUAIZHIZAO_TOOL_LEDGER_LIST_PATH,KUAIZHIZAO_TOOL_LEDGER_DETAIL_PATH,buildToolLedgerDetailPath,ToolLedgerDetailTabKey,resolveToolLedgerDetailTabKey | S:19行
 toolLedgerStatus.ts[EU5T]: F:工装台账状态码/展示映射 | R:- | A:toolLedgerStatus | S:-
+ToolLedgerFormPage.tsx[EU5T]: F:ToolLedgerFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-ledger/index.tsx | A:- | S:1行;仅re-export
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-maintenance-items/===
 index.tsx[EB5L]: F:工装保养项目主数据页：保养项CRUD、启用开关、详情抽屉与编辑入口 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/toolOps.ts | A:ToolMaintenanceItemsPage（EquipmentMasterDetailDrawer+FormModalTemplate） | S:-
+ToolMaintenanceItemFormPage.tsx[EU5T]: F:工装保养项新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-maintenance-items/index.tsx | A:- | S:2行;仅re-export
+toolMaintenanceItemPaths.ts[EU5T]: F:toolMaintenanceItemPaths路由路径常量与构造/解析辅助 | R:- | A:TOOL_MAINTENANCE_ITEM_LIST_PATH,toolMaintenanceItemCreatePath,toolMaintenanceItemEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-maintenance-reminders/===
 index.tsx[EU5L]: F:工装保养/校准提醒页：保养=方案周期+上次保养日期/次数；校准=台账下次校准日期7天窗口。 | R:- | A:ToolMaintenanceRemindersPage | S:562行
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-maintenance-schemes/===
 index.tsx[EU5L]: F:工装保养方案主数据CRUD页：UniTable+共享详情抽屉(含行项目表)+FormModal；触发类型days/count归一usage_count；FormListDetailTable行明细支持批量添加与保养项快建 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/toolOps.ts, code:riveredge-frontend/src/components/form-list-detail-table/FormListDetailTable.tsx | A:ToolMaintenanceSchemesPage,resolveMaintenanceTriggerTypeLabel,SchemeLine,MaintenanceScheme | S:554行;行明细批量+保养项快建;count归一usage_count
+ToolMaintenanceSchemeFormPage.tsx[EU5T]: F:工装保养方案新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-maintenance-schemes/index.tsx | A:- | S:2行;仅re-export
+toolMaintenanceSchemePaths.ts[EU5T]: F:toolMaintenanceSchemePaths路由路径常量与构造/解析辅助 | R:- | A:TOOL_MAINTENANCE_SCHEME_LIST_PATH,toolMaintenanceSchemeCreatePath,toolMaintenanceSchemeEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-maintenances/===
 index.tsx[EU5L]: F:工装保养单列表页:UniTable+共享详情抽屉(含行明细)+grid=false表单;选工装经schemeBindings唯一绑定自填方案→previewLines行可勾选执行;提交/审批/驳回/完成按状态门控 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/toolOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/services/equipment.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentListCore.ts | A:ToolMaintenancesPage,ToolMaintenance,MaintenanceLine,handleToolChange,handlePreview,handleComplete | S:801行;唯一绑定自填方案;驳回必填原因
+ToolMaintenanceFormPage.tsx[EU5T]: F:ToolMaintenanceFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-maintenances/index.tsx | A:- | S:1行;仅re-export
+toolMaintenancePaths.ts[EU5T]: F:toolMaintenancePaths路由路径常量与构造/解析辅助 | R:- | A:TOOL_MAINTENANCE_LIST_PATH,toolMaintenanceCreatePath,toolMaintenanceEditPath,toolMaintenanceCreatePathWithTool | S:13行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-repair-items/===
 index.tsx[EB5L]: F:工装维修项目主数据页：维修项CRUD、启用开关、详情抽屉与编辑入口 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/toolOps.ts | A:ToolRepairItemsPage（EquipmentMasterDetailDrawer+FormModalTemplate） | S:-
+ToolRepairItemFormPage.tsx[EU5T]: F:工装维修项新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-repair-items/index.tsx | A:- | S:2行;仅re-export
+toolRepairItemPaths.ts[EU5T]: F:toolRepairItemPaths路由路径常量与构造/解析辅助 | R:- | A:TOOL_REPAIR_ITEM_LIST_PATH,toolRepairItemCreatePath,toolRepairItemEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-repair-schemes/===
 index.tsx[EU5L]: F:工装维修方案主数据CRUD页:UniTable+共享详情抽屉(行明细表)+grid=false FormModal;FormListDetailTable行项目选维修项+排序,批量添加与维修项快建回填bulk或行字段 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/toolOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentListCore.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail.tsx | A:ToolRepairSchemesPage,RepairScheme,SchemeLine,handleItemQuickCreated,openItemQuickCreate,loadItemOptions | S:493行;维修项快建可回填bulk或行字段
+ToolRepairSchemeFormPage.tsx[EU5T]: F:工装维修方案新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-repair-schemes/index.tsx | A:- | S:2行;仅re-export
+toolRepairSchemePaths.ts[EU5T]: F:toolRepairSchemePaths路由路径常量与构造/解析辅助 | R:- | A:TOOL_REPAIR_SCHEME_LIST_PATH,toolRepairSchemeCreatePath,toolRepairSchemeEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-repairs/===
 index.tsx[EU5L]: F:工装维修单列表页:UniTable+共享详情抽屉(含行明细)+grid=false表单;选工装经schemeBindings唯一绑定自填维修方案→previewLines行可编辑;含故障描述/紧急度,完成弹窗选维修结果三态 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/toolOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/services/equipment.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentListCore.ts | A:ToolRepairsPage,ToolRepair,RepairLine,handleToolChange,handlePreview,handleCompleteConfirm | S:825行;完成弹窗三态维修结果
+ToolRepairFormPage.tsx[EU5T]: F:ToolRepairFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-repairs/index.tsx | A:- | S:1行;仅re-export
+toolRepairPaths.ts[EU5T]: F:toolRepairPaths路由路径常量与构造/解析辅助 | R:- | A:TOOL_REPAIR_LIST_PATH,toolRepairCreatePath,toolRepairEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-returns/===
 index.tsx[EU5L]: F:工装归还单列表页：UniTable+FormModal按借用单选归还（反填tool_id，日期/加工数/使用次数），共享主数据详情抽屉，编辑/删除/批量删按perms门控 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/toolOps.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentListCore.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail.tsx | A:ToolReturnsPage,ToolReturn,BorrowOption | S:502行;编辑禁换借用单
+ToolReturnFormPage.tsx[EU5T]: F:ToolReturnFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-returns/index.tsx | A:- | S:1行;仅re-export
+toolReturnPaths.ts[EU5T]: F:toolReturnPaths路由路径常量与构造/解析辅助 | R:- | A:TOOL_RETURN_LIST_PATH,toolReturnCreatePath,toolReturnEditPath,toolReturnCreatePathWithBorrow | S:12行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-scrap-applications/===
 index.tsx[EU5L]: F:工装报废申请单页：UniTable列表+FormModal(工装/报废原因/日期)+审批/驳回动作+共享详情抽屉，uuid深链。 | R:code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentFormFieldProps.ts | A:ToolScrapApplicationsPage | S:534行
+ToolScrapApplicationFormPage.tsx[EU5T]: F:ToolScrapApplicationFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/equipment-management/tool-scrap-applications/index.tsx | A:- | S:1行;仅re-export
+toolScrapApplicationPaths.ts[EU5T]: F:toolScrapApplicationPaths路由路径常量与构造/解析辅助 | R:- | A:TOOL_SCRAP_APPLICATION_LIST_PATH,toolScrapApplicationCreatePath,toolScrapApplicationEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/exception-management/delivery-delay/===
 index.tsx[EU5M]: F:Modal 相关状态 | R:- | A:- | S:384L; Modal 相关状态
@@ -5948,6 +6029,8 @@ index.tsx[EU5T]: F:index定义1个符号 | R:- | A:OutsourceMaterialReturnPage |
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/outsource-management/outsource-orders/===
 index.tsx[EU5L]: F:工序委外管理页：UniTable列表+加载选源后录入表单Modal+详情抽屉，审批/删除按perms；新建须经拉式选源。 | R:code:riveredge-frontend/src/components/uni-action/index.tsx, code:riveredge-frontend/src/components/action-confirm/index.tsx | A:OutsourceOrdersPage | S:1598行;新建必经选源
+OutsourceOrderFormPage.tsx[EU5T]: F:工序委外新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/outsource-management/outsource-orders/index.tsx | A:- | S:2行;仅re-export
+outsourceOrderPaths.ts[EU5T]: F:outsourceOrderPaths路由路径常量与构造/解析辅助 | R:- | A:OUTSOURCE_ORDER_LIST_PATH,outsourceOrderEditPath,outsourceOrderCreatePath | S:10行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/outsource-management/outsource-product-return/===
 index.tsx[EU5T]: F:index定义1个符号 | R:- | A:OutsourceProductReturnPage | S:18行
@@ -5957,6 +6040,8 @@ index.tsx[EU5T]: F:index定义1个符号 | R:- | A:OutsourceReceiptPage | S:18�
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/outsource-management/outsource-work-orders/===
 index.tsx[EU5L]: F:产品/供应商列表：仅供新建/编辑弹窗与高级搜索供应商下拉；按需加载，无 master-data 权限时不阻断列表 | R:- | A:- | S:2333L
+OutsourceWorkOrderFormPage.tsx[EU5T]: F:工单委外新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/outsource-management/outsource-work-orders/index.tsx | A:- | S:2行;仅re-export
+outsourceWorkOrderPaths.ts[EU5T]: F:outsourceWorkOrderPaths路由路径常量与构造/解析辅助 | R:- | A:OUTSOURCE_WORK_ORDER_LIST_PATH,outsourceWorkOrderCreatePath,outsourceWorkOrderEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/outsource-management/reports/===
 OutsourceMaterialReconciliation.tsx[EU5T]: F:委外发料对账 | R:- | A:OutsourceMaterialReconciliation | S:93行
@@ -5965,6 +6050,8 @@ OutsourceOrderQuery.tsx[EU5S]: F:委外工单查询 | R:- | A:OutsourceOrderQuer
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/outsource-management/settlements/===
 OutsourceSettlementFormModal.tsx[EU5L]: F:OutsourceSettlementFormModal定义2个符号 | R:- | A:OutsourceSettlementFormModalProps,OutsourceSettlementFormModal | S:420行
 index.tsx[EB5L]: F:委外结算单列表页：结算单查询展示、明细物料预览列、状态与金额 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/outsource-settlement.ts | A:OutsourceSettlementsPage | S:-
+OutsourceSettlementFormPage.tsx[EU5T]: F:委外结算新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/outsource-management/settlements/index.tsx | A:- | S:2行;仅re-export
+outsourceSettlementPaths.ts[EU5T]: F:outsourceSettlementPaths路由路径常量与构造/解析辅助 | R:- | A:OUTSOURCE_SETTLEMENT_LIST_PATH,outsourceSettlementCreatePath,outsourceSettlementEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/outsource-management/settlements/components/===
 OutsourceSettlementDetailDrawer.tsx[EU5M]: F:OutsourceSettlementDetailDrawer定义2个符号 | R:- | A:OutsourceSettlementDetailDrawerProps,OutsourceSettlementDetailDrawer | S:232行
@@ -5978,15 +6065,23 @@ performanceMeta.ts[EU5M]: F:performanceMeta定义6个符号 | R:- | A:PERFORMANC
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/performance/employee-configs/===
 index.tsx[EU5L]: F:列稀疏：业务列不堆叠（表单序：员工 → 计薪模式 → 单价/底薪 → 启用）；审计叠列保留 | R:- | A:- | S:445L
+EmployeeConfigFormPage.tsx[EU5T]: F:员工绩效配置新建/编辑 UniTab 路由入口（菜单在轻办公 hr）：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/performance/employee-configs/index.tsx | A:- | S:2行;仅re-export
+employeeConfigPaths.ts[EU5T]: F:employeeConfigPaths路由路径常量与构造/解析辅助 | R:- | A:EMPLOYEE_CONFIG_LIST_PATH,employeeConfigCreatePath,employeeConfigEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/performance/holidays/===
 index.tsx[EU5M]: F:列稀疏：业务列不堆叠；审计叠列仍走 buildDocumentAuditColumns | R:- | A:- | S:338L
+HolidayFormPage.tsx[EU5T]: F:假期新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/performance/holidays/index.tsx | A:- | S:2行;仅re-export
+holidayPaths.ts[EU5T]: F:holidayPaths路由路径常量与构造/解析辅助 | R:- | A:HOLIDAY_LIST_PATH,holidayCreatePath,holidayEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/performance/hourly-rates/===
 index.tsx[EU5M]: F:列稀疏：业务列不堆叠（表单序：部门 → 岗位 → 单价 → 启用）；审计叠列保留 | R:- | A:- | S:367L
+HourlyRateFormPage.tsx[EU5T]: F:工时单价新建/编辑 UniTab 路由入口（菜单在轻办公 hr）：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/performance/hourly-rates/index.tsx | A:- | S:2行;仅re-export
+hourlyRatePaths.ts[EU5T]: F:hourlyRatePaths路由路径常量与构造/解析辅助 | R:- | A:HOURLY_RATE_LIST_PATH,hourlyRateCreatePath,hourlyRateEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/performance/kpi-definitions/===
 index.tsx[EU5M]: F:列稀疏：业务列不堆叠（表单序：编码 → 名称 → 权重 → 计算类型 → 启用）；审计叠列保留 | R:- | A:- | S:378L
+KpiDefinitionFormPage.tsx[EU5T]: F:KPI 指标定义新建/编辑 UniTab 路由入口（菜单在轻办公 hr）：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/performance/kpi-definitions/index.tsx | A:- | S:2行;仅re-export
+kpiDefinitionPaths.ts[EU5T]: F:kpiDefinitionPaths路由路径常量与构造/解析辅助 | R:- | A:KPI_DEFINITION_LIST_PATH,kpiDefinitionCreatePath,kpiDefinitionEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/performance/reports/===
 EmployeeEfficiencyRanking.tsx[EU5T]: F:EmployeeEfficiencyRanking定义1个符号 | R:- | A:EmployeeEfficiencyRanking | S:21行
@@ -6003,9 +6098,13 @@ index.tsx[EU5L]: F:排班管理页：MultiTabListPageTemplate四Tab（周矩阵/
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/performance/shifts/===
 index.tsx[EU5M]: F:列稀疏：业务列不堆叠（表单序：编码 → 名称）；审计叠列仍走 buildDocumentAuditColumns | R:- | A:- | S:339L
+ShiftFormPage.tsx[EU5T]: F:班次定义新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/performance/shifts/index.tsx | A:- | S:2行;仅re-export
+shiftPaths.ts[EU5T]: F:shiftPaths路由路径常量与构造/解析辅助 | R:- | A:SHIFT_LIST_PATH,shiftCreatePath,shiftEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/performance/skills/===
 index.tsx[EU5M]: F:列稀疏：业务列不堆叠（表单序：编码 → 名称 → 分类 → 备注）；审计叠列保留 | R:- | A:- | S:304L
+SkillFormPage.tsx[EU5T]: F:技能管理新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/performance/skills/index.tsx | A:- | S:2行;仅re-export
+skillPaths.ts[EU5T]: F:skillPaths路由路径常量与构造/解析辅助 | R:- | A:SKILL_LIST_PATH,skillCreatePath,skillEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/performance/summaries/components/===
 PerformanceSummaryDetailDrawer.tsx[EU5M]: F:绩效汇总详情抽屉。 单一 DetailDrawerTemplate：加载中遮罩，失败 Result+重试 | R:- | A:PerformanceSummaryDetailDrawerProps,PerformanceSummaryDetailDrawer | S:297行
@@ -6139,6 +6238,7 @@ index.tsx[EU5L]: F:产品/供应商列表：仅供新建/编辑弹窗与高级�
 PackingBindingQrcodePreviewModal.tsx[EU5S]: F:PackingBindingQrcodePreviewModal定义3个符号 | R:- | A:PackingBindingQrcodePreviewItem,PackingBindingQrcodePreviewModalProps,PackingBindingQrcodePreviewModal | S:169行
 index.tsx[EU5L]: F:装箱打包绑定管理页：产线末端每箱产品批次绑定追溯；UniTable列表+详情抽屉+扫码会话Modal；uuid精确匹配优先,箱号模糊回退兼容旧参数。 | R:code:riveredge-frontend/src/components/uni-action/index.tsx, code:riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/packing-binding/PackingBindingScanSessionModal.tsx | A:- | S:2116行;uuid优先箱号回退
 PackingBindingScanSessionModal.tsx[EU5S]: F:装箱绑定扫码会话Modal：按销售出库/产成品入库source逐行扫码绑箱，Table已绑明细+Input扫码回车提交。 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/packing-binding.ts | A:PackingBindingScanSessionModal,PackingScanSessionSource | S:180行;扫码回车逐行提交
+PackingBindingFormPage.tsx[EU5T]: F:装箱绑定新建/编辑 UniTab 表单页路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/packing-binding/index.tsx | A:- | S:4行;仅re-export
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/production-daily-reports/===
 ProductionDailyReportsScreen.tsx[EU5L]: F:生产日报录入（R-13） | R:- | A:ProductionDailyReportsPage | S:401行
@@ -6162,6 +6262,7 @@ index.tsx[EU5L]: F:报工管理列表页：UniPullQueryModal拉式选源(工序�
 kiosk.tsx[EU5L]: F:工位机触屏报工页：扫码/工单号精确命中加载工单工序，跳序规则校验(节点工序/前序合格产出)，按数量或状态报工+不良类型，quickCreate提交；工位路径未确认操作员禁写 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/production.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/workOrderReporting.ts, code:riveredge-frontend/src/utils/materialScenarioUnit.ts | A:ReportingKioskPage | S:824行;扫码报工+跳序校验+工位写门禁
 reportingSyncConfig.ts[EU5T]: F:reportingSyncConfig定义1个符号 | R:- | A:createReportingSyncConfig | S:50行
 reportingSyncFields.ts[EU5T]: F:报工记录同步字段白名单（目标字段） | R:- | A:REPORTING_SYNC_TARGET_FIELDS,REPORTING_SYNC_REQUIRED_TARGETS,REPORTING_SYNC_CUSTOM_FIELD_TABLE | S:32行
+ReportingFormPage.tsx[EU5T]: F:报工新建 UniTab 表单页路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/reporting/index.tsx | A:- | S:4行;仅re-export
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/reporting/statistics/===
 index.tsx[EU5L]: F:报工统计分析页面 | R:- | A:ReportingStatisticsPage | S:441行
@@ -6178,6 +6279,8 @@ WorkOrderTracking.tsx[EU5S]: F:工单状态跟踪 | R:- | A:WorkOrderTracking | 
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/rework-orders/===
 index.tsx[EU5L]: F:返工单管理页：REWORK_TYPE字典未预置静默回退三类型；成品检验/原工单两源拉式创建；multi_signoff/inventory_verify会签与排位策划profile扩展；返工报工Modal+提交/放行/会签/PQC/OQC/完工/关闭全生命周期+详情抽屉全链路 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/production.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/reworkOrderLifecycle.ts, code:riveredge-frontend/src/apps/kuaizhizao/constants/documentActionRegistry.ts | A:ReworkOrdersPage | S:3251行;两源拉式创建+会签/报工
+ReworkOrderFormPage.tsx[EU5T]: F:返工单编辑 UniTab 表单页路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/rework-orders/index.tsx | A:- | S:4行;仅re-export
+reworkOrderPaths.ts[EU5T]: F:reworkOrderPaths路由路径常量与构造/解析辅助 | R:- | A:REWORK_ORDER_LIST_PATH,reworkOrderEditPath,reworkOrderCreatePath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/rework-position-plan-templates/===
 ReworkPositionPlanTemplatesScreen.tsx[EB5L]: F:返工排位策划模板主数据页：模板CRUD、产品线与排位明细配置、启用开关、堆叠主列 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/rework-position-plan-template.ts | A:ReworkPositionPlanTemplatesPage | S:-
@@ -6334,6 +6437,8 @@ eightDStageOutlineTemplates.ts[EU5T]: F:eightDStageOutlineTemplates定义2个符
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/eight-d-reports/===
 index.tsx[EB6L]: F:8D报告列表页：报告CRUD、打开8D工作台、审核/关闭/打印、严重度与状态徽标、自定义字段 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/quality-improvement.ts | A:EightDReportsPage（行动作跳WORKBENCH_PATH工作台） | S:打开工作台禁止setSearchParams（相对navigate会抢回列表），须绝对路径navigate
+EightDReportFormPage.tsx[EU5T]: F:8D 报告新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/eight-d-reports/index.tsx | A:- | S:2行;仅re-export
+eightDReportPaths.ts[EU5T]: F:eightDReportPaths路由路径常量与构造/解析辅助 | R:- | A:EIGHT_D_REPORT_LIST_PATH,eightDReportCreatePath,eightDReportEditPath,eightDReportWorkbenchPath | S:9行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/eight-d-reports/workbench/===
 EightDWorkbench.tsx[EU5L]: F:8D报告工作台：阶段步进+阶段编辑/负责人分配/行动项面板+历史与阶段修订时间线+附件+打印 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/quality-improvement.ts | A:EightDWorkbench | S:604行;阶段流转由getEightDNextStatus驱动
@@ -6344,18 +6449,26 @@ FaiDrawingPickerModal.tsx[EU5M]: F:从工程图纸库选取可用于气泡标注
 balloon.tsx[EU5T]: F:旧FAI气泡页书签重定向：按单id取关联气泡标注单跳编辑器，无单/异常跳列表，Spin过渡 | R:code:riveredge-backend/src/apps/kuaizhizao/api/productions/drawing_balloon_sheets.py | A:FaiBalloonLegacyRedirect | S:53行;旧书签重定向至气泡标注单新页
 index.tsx[EU5L]: F:FAI首件检验单页：列表+Modal建编(特性行Table)+批量提交/审批/驳回+计划/气泡单导入+FAIR导出；物料列勿用RemainderFlex | R:code:riveredge-frontend/src/apps/kuaizhizao/services/fai-order.ts,code:riveredge-frontend/src/apps/kuaizhizao/services/production.ts | A:FaiOrdersPage | S:1180行;FAI_BATCH_*状态集门控批量与行内动作
 paths.ts[EU5T]: F:paths定义2个符号 | R:- | A:FAI_BALLOON_LIST_PATH,faiBalloonPath | S:6行
+FaiOrderFormPage.tsx[EU5T]: F:FAI 首件检验新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/fai-orders/index.tsx | A:- | S:2行;仅re-export
+faiOrderPaths.ts[EU5T]: F:faiOrderPaths路由路径常量与构造/解析辅助 | R:- | A:FAI_ORDER_LIST_PATH,faiOrderCreatePath,faiOrderEditPath | S:5行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/finished-goods-inspection/===
 index.tsx[EU5L]: F:成品检验(FQC)一体页：列表+检验Modal+详情抽屉；工单拉检、预览下推返工/入库、不合格登记跳NC台账、合格证打印、导入导出 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/production.ts,code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/components/qualityTableColumns.tsx | A:FinishedGoodsInspectionPage | S:1995行;pushPreview门控下推数量;FINISHED/inbound/NC三资源
+FinishedGoodsInspectionFormPage.tsx[EU5T]: F:FinishedGoodsInspectionFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/finished-goods-inspection/index.tsx | A:- | S:1行;仅re-export
+finishedGoodsInspectionPaths.ts[EU5T]: F:finishedGoodsInspectionPaths路由路径常量与构造/解析辅助 | R:- | A:FINISHED_GOODS_INSPECTION_LIST_PATH,finishedGoodsInspectionConductPath | S:5行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/incoming-inspection/===
 index.tsx[EU5L]: F:来料检验页：UniTable+采购订单/采购收货/客户来料/委外收货四源拉式取单，下推采购退货/入库带数量预览；执行检验含模板项/自定义字段/附件，缺陷登记+审核生命周期+详情抽屉+统计+xlsx导入导出 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/quality-execution.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/components/InspectionConductInfoCard.tsx | A:IncomingInspectionPage,createFromPostedReceipts,openPushReturnPreview,openPushInboundPreview | S:2554行;四源拉取+双下推预览+检验执行全生命周期
+IncomingInspectionFormPage.tsx[EU5T]: F:IncomingInspectionFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/incoming-inspection/index.tsx | A:- | S:1行;仅re-export
+incomingInspectionPaths.ts[EU5T]: F:incomingInspectionPaths路由路径常量与构造/解析辅助 | R:- | A:INCOMING_INSPECTION_LIST_PATH,incomingInspectionConductPath | S:5行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/inspection-center/===
 index.tsx[EU5L]: F:index定义1个符号 | R:- | A:InspectionCenter | S:551行
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/inspection-plans/===
 index.tsx[EU5L]: F:质检方案管理页：UniTable列表CRUD+详情，检验步骤拖拽排序/增删 | R:- | A:InspectionPlansPage | S:916行
+InspectionPlanFormPage.tsx[EU5T]: F:检验方案新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/inspection-plans/index.tsx | A:- | S:2行;仅re-export
+inspectionPlanPaths.ts[EU5T]: F:inspectionPlanPaths路由路径常量与构造/解析辅助 | R:- | A:INSPECTION_PLAN_LIST_PATH,inspectionPlanCreatePath,inspectionPlanEditPath,InspectionPlanFormSeedState | S:15行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/internal-audits/===
 index.tsx[EU5L]: F:QMS内部审核页：UniTable台账+FormModal建编（标准/条款/发现链接/证据链接/附件+检查表面板） | R:code:riveredge-frontend/src/components/uni-table/index.tsx, code:riveredge-frontend/src/apps/kuaizhizao/services/quality-qms.ts | A:InternalAuditsPage | S:460行;审核状态下拉走QMS_AUDIT_STATUS_OPTIONS
@@ -6377,9 +6490,13 @@ ncLedgerSource.tsx[EU5M]: F:ncLedgerSource定义6个符号 | R:- | A:SOURCE_INSP
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/oqc-inspection/===
 index.tsx[EU5L]: F:OQC出货检验页：UniTable+发货通知/销售出库两源拉式取单（预览勾选行明细），行gates门控检验/审核/撤回/删除，执行Modal含放行结论+附件+模板项，详情抽屉+批量审核+xlsx导出+URL深链 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/quality-improvement.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/components/InspectionConductInfoCard.tsx | A:OQCInspectionPage,openPullPreview,handlePullPreviewConfirm | S:1130行;两源拉取行级预览+放行结论
+OQCInspectionFormPage.tsx[EU5T]: F:OQCInspectionFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/oqc-inspection/index.tsx | A:- | S:1行;仅re-export
+oqcInspectionPaths.ts[EU5T]: F:oqcInspectionPaths路由路径常量与构造/解析辅助 | R:- | A:OQC_INSPECTION_LIST_PATH,oqcInspectionConductPath | S:4行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/process-inspection/===
 index.tsx[EU5L]: F:过程检验(PQC)页:UniTable+工单拉式取单(候选预览)+检验执行Modal+详情抽屉+统计卡,xlsx分片导入导出,缺陷登记跳NC台账,撤回/批量审核 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/production.ts,code:riveredge-frontend/src/components/uni-pull-query/UniPullQueryModal.tsx | A:ProcessInspectionPage | S:1432行;工单拉检+执行+缺陷登记+批量审核
+ProcessInspectionFormPage.tsx[EU5T]: F:ProcessInspectionFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/process-inspection/index.tsx | A:- | S:1行;仅re-export
+processInspectionPaths.ts[EU5T]: F:processInspectionPaths路由路径常量与构造/解析辅助 | R:- | A:PROCESS_INSPECTION_LIST_PATH,processInspectionConductPath | S:5行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/qc-sop/===
 index.tsx[EU5T]: F:QC 材料 SOP（R-01 #55）：与 PE 制造 SOP 分域，共用文控能力 | R:- | A:QcSopPage | S:11行
@@ -6393,6 +6510,8 @@ qmsMeta.ts[EU5S]: F:QMS共享元：证据链接文本/JSON互转+文档/审核/�
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/quality-complaints/===
 index.tsx[EU5L]: F:质量投诉列表页:UniTable+新建/编辑Modal(extension_payload拆整单字段)+详情抽屉,行动作提交/关闭/撤销(原因Modal),五业务类型+缺陷分类+xlsx导出 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/quality-complaint.ts,code:riveredge-frontend/src/components/uni-table/index.tsx | A:QualityComplaintsPage | S:876行;提交/关闭/撤销状态机+xlsx导出
+QualityComplaintFormPage.tsx[EU5T]: F:质量投诉新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/quality-complaints/index.tsx | A:- | S:2行;仅re-export
+qualityComplaintPaths.ts[EU5T]: F:qualityComplaintPaths路由路径常量与构造/解析辅助 | R:- | A:QUALITY_COMPLAINT_LIST_PATH,qualityComplaintCreatePath,qualityComplaintEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/reports/===
 FinishedInspectionReport.tsx[EU5T]: F:FinishedInspectionReport定义1个符号 | R:- | A:FinishedInspectionReport | S:24行
@@ -6411,6 +6530,8 @@ index.tsx[EU5M]: F:index定义1个符号 | R:- | A:SPCMonitorPage | S:275行
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/supplier-evaluations/===
 index.tsx[EU5L]: F:供应商评价五Tab页:计划release/generate出单+进度、汇总、评价单submit/approve/reject/整改闭环、环保资料与模板,XLSX导出,扩展host向导 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/supplier-evaluation.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/supplierEvalListCore.ts, code:riveredge-frontend/src/components/uni-table/index.tsx | A:SupplierEvaluationsPage,currentEvalYear,canCloseRectification,EVAL_EXPORT_COLUMNS | S:3662行;评价单状态机+整改闭环;计划generate出单
+SupplierEvaluationFormPage.tsx[EU5T]: F:供应商评价多类单据新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/supplier-evaluations/index.tsx | A:- | S:2行;仅re-export
+supplierEvaluationPaths.ts[EU5T]: F:supplierEvaluationPaths路由路径常量与构造/解析辅助 | R:- | A:SUPPLIER_EVAL_LIST_PATH,SupplierEvalFormKind,SUPPLIER_EVAL_TAB_BY_KIND,supplierEvalPlanCreatePath,supplierEvalPlanEditPath,supplierEvalRecordCreatePath | S:93行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/system-documents/===
 index.tsx[EU5L]: F:index定义1个符号 | R:- | A:SystemDocumentsPage | S:888行
@@ -6546,6 +6667,8 @@ WarehouseTraceBriefFooter.tsx[EU5M]: F:仓储管理 Uni-detail：关联简览底
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/assembly-orders/===
 index.tsx[EU5T]: F:index定义1个符号 | R:- | A:AssemblyOrdersPage | S:63行
+AssemblyOrdersFormPage.tsx[EU5T]: F:组装单新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/assembly-orders/index.tsx | A:- | S:2行;仅re-export
+assemblyOrderPaths.ts[EU5T]: F:assemblyOrderPaths路由路径常量与构造/解析辅助 | R:- | A:ASSEMBLY_ORDER_LIST_PATH,assemblyOrderCreatePath,assemblyOrderEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/assembly-templates/===
 AssemblyTemplatesTab.tsx[EU5L]: F:AssemblyTemplatesTab定义1个符号 | R:- | A:AssemblyTemplatesTab | S:746行
@@ -6570,6 +6693,8 @@ useBatchingPullFromWorkOrder.tsx[EU5S]: F:useBatchingPullFromWorkOrder定义3个
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/customer-material-registration/===
 index.tsx[EU5L]: F:使用列表返回字段 | R:- | A:- | S:1307L; 使用列表返回字段
+CustomerMaterialRegistrationFormPage.tsx[EU5T]: F:客户来料登记新建 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/customer-material-registration/index.tsx | A:- | S:2行;仅re-export
+customerMaterialRegistrationPaths.ts[EU5T]: F:customerMaterialRegistrationPaths路由路径常量与构造/解析辅助 | R:- | A:CUSTOMER_MATERIAL_REGISTRATION_LIST_PATH,customerMaterialRegistrationCreatePath | S:5行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/dashboard/===
 index.tsx[EU5L]: F:index定义1个符号 | R:- | A:WarehouseDashboard | S:427行
@@ -6580,9 +6705,13 @@ DeliveryNoticeDetailDrawer.tsx[EU5M]: F:送货单原版详情抽屉（列表 / �
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/delivery-notes/===
 index.tsx[EU5L]: F:送货单管理页：销售出库前/后向客户发发货通知并记录物流信息；UniTable+FormModal建编+详情抽屉+数据集同步 | R:code:riveredge-frontend/src/components/uni-table/index.tsx | A:DeliveryNotesPage | S:1611行;归属仓储出库组
 deliveryNoteListExport.ts[EU5S]: F:送货单列表导出xlsx(downloadRecordsAsXlsx列定义) | R:- | A:deliveryNoteListExport | S:-
+DeliveryNoteFormPage.tsx[EU5T]: F:送货单新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/delivery-notes/index.tsx | A:- | S:2行;仅re-export
+deliveryNotePaths.ts[EU5T]: F:deliveryNotePaths路由路径常量与构造/解析辅助 | R:- | A:DELIVERY_NOTE_LIST_PATH,deliveryNoteCreatePath,deliveryNoteEditPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/disassembly-orders/===
 index.tsx[EU5T]: F:拆卸单列表薄壳:useMemo组装i18n config(权限资源/附件类/produced完成态)注入shared AssemblyDisassemblyOrdersPage+disassemblyOrderApi | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/shared/assemblyDisassemblyOrdersPage.tsx, code:riveredge-frontend/src/apps/kuaizhizao/services/disassembly-order.ts, code:riveredge-frontend/src/apps/kuaizhizao/utils/disassemblyOrderLifecycle.ts | A:DisassemblyOrdersPage | S:40行;stockConsumeKind=product
+DisassemblyOrdersFormPage.tsx[EU5T]: F:拆卸单新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/disassembly-orders/index.tsx | A:- | S:2行;仅re-export
+disassemblyOrderPaths.ts[EU5T]: F:disassemblyOrderPaths路由路径常量与构造/解析辅助 | R:- | A:DISASSEMBLY_ORDER_LIST_PATH,disassemblyOrderCreatePath,disassemblyOrderEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/inbound/===
 CustomerMaterialIqcReviewModal.tsx[EU5S]: F:CustomerMaterialIqcReviewModal定义1个符号 | R:- | A:CustomerMaterialIqcReviewModal | S:180行
@@ -6618,6 +6747,7 @@ PurchaseInboundLineWhCells.tsx[EU5T]: F:采购入库行仓库/库位单元格(ho
 PurchaseReceiptCreateModal.tsx[EB7L]: F:采购入库新建/编辑独立表单页：表头供应商/采购员/验收人/付款方式/币别，明细行含税与未税价税、仓位/批号/序列号、附件与行附件、提交并送审 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/purchase-management/shared/purchaseOrderAmounts.ts,code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/inbound/inboundPoReceiptEntryUtils.ts | A:PurchaseReceiptCreateModal（路由purchase-management/inbound[/new|/:id/edit]） | S:税率在明细行不在表头；billtype_number走业务配置不进表单；buyer_operator_number由选人自动写隐藏字段
 PurchaseReceiptDocumentPushPanel.tsx[EU5M]: F:采购入库外推面板（DocumentPushBatchPanel source=purchase_receipt→kingdee_im_purinbill） | R:code:riveredge-frontend/src/apps/kuaizhizao/components/DocumentPushBatchPanel.tsx | A:PurchaseReceiptDocumentPushPanel | S:325行
 inboundHubRunConfirm.ts[EU5T]: F:入库Hub收货确认执行(详情调executeInboundConfirmFromDetail) | R:- | A:inboundHubRunConfirm | S:-
+FinishedGoodsReceiptFormPage.tsx[EU5T]: F:成品/半成品入库UniTab表单页路由入口：仅re-export FinishedGoodsReceiptCreateModal实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/inbound/FinishedGoodsReceiptCreateModal.tsx | A:- | S:4行;仅re-export
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/inbound/components/===
 InboundDetailDrawer.tsx[DB6L]: F:入库单原版详情抽屉：多类型入库单基本信息、明细行、附件与跟踪时间线，列表与关联嵌套共用只读壳 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/warehouse-management/shared/warehouseLineDetailColumns.tsx | A:InboundDetailDrawer | S:单一DetailDrawerTemplate：加载遮罩、失败Result加重试留在壳内，禁止loading与内容双树
@@ -10406,9 +10536,13 @@ index.tsx[EU5M]: F:图纸气泡标注单列表页：UniTable堆叠主列(编码+
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/outsource-inspection/===
 index.tsx[EU5L]: F:委外检验OSQC页：UniTable+委外收货UniPullQuery拉式建单，行capabilities门控检验/审核/删除，批量撤回执行+审核，详情抽屉+执行检验Modal | R:code:riveredge-frontend/src/apps/kuaizhizao/services/quality-execution.ts, code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/components/InspectionConductInfoCard.tsx | A:OutsourceInspectionPage,executeBatchRevokeConduct | S:785行;委外收货拉单+capabilities门控
+OutsourceInspectionFormPage.tsx[EU5T]: F:OutsourceInspectionFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/outsource-inspection/index.tsx | A:- | S:1行;仅re-export
+outsourceInspectionPaths.ts[EU5T]: F:outsourceInspectionPaths路由路径常量与构造/解析辅助 | R:- | A:OUTSOURCE_INSPECTION_LIST_PATH,outsourceInspectionConductPath | S:5行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/quality-patrol/===
 index.tsx[EU5L]: F:质量巡检列表页:UniTable+新建Modal(物料/数量必填,可快建patrol方案,车间产线工位/工序/工单可选)+检验Modal+详情抽屉,行caps门控检验/撤回/审核/删除 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/quality-execution.ts,code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/components/qualityTableColumns.tsx | A:QualityPatrolPage | S:944行;新建无来源拉单;批量审核/撤回/删除
+QualityPatrolFormPage.tsx[EU5T]: F:QualityPatrolFormPage路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/quality-patrol/index.tsx | A:- | S:1行;仅re-export
+qualityPatrolPaths.ts[EU5T]: F:qualityPatrolPaths路由路径常量与构造/解析辅助 | R:- | A:QUALITY_PATROL_LIST_PATH,qualityPatrolCreatePath,qualityPatrolConductPath | S:6行;仅集中路径构造与解析，不含页面行为
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/sales-management/quotations/components/===
 QuotationDetailTimelinePane.tsx[EU5T]: F:报价单详情时间线槽：useDocumentTracking('quotation')取数渲染DocumentTrackingTimelineBody，独立文件供列表页lazy避免首屏静态拉入tracking面板 | R:code:riveredge-frontend/src/components/document-tracking-panel/index.tsx | A:QuotationDetailTimelinePane,QuotationDetailTimelinePaneProps | S:45行;open且id非空才取数
@@ -10709,4 +10843,18 @@ OrderTracePage.tsx[EU5M]: F:单据全链路追溯页(spec231):顶部检索选单
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-backend/src/apps/kuaizhizao/api/production_inbound_notices/===
 __init__.py[EB1T]: F:生产入库通知 API 包标记 | R:- | A:- | S:仅含包 docstring，无符号导出
 production_inbound_notices.py[EB7S]: F:生产入库通知单 API：CRUD、按工单创建、通知仓库预览与执行 | R:code:riveredge-backend/src/apps/kuaizhizao/services/production_inbound_notice_service.py,code:riveredge-backend/src/apps/kuaizhizao/schemas/production_inbound_notice.py | A:create_notice,create_from_work_order,list_notices,preview_notify,notify_warehouse,get_notice | S:路由级门禁 production-inbound-notice；错误 detail 带 trace_id；list/get 传 viewer_id 参与可见性控制
+
+===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/production-inbound-notices/===
+ProductionInboundNoticeFormFields.tsx[EU5M]: F:生产入库通知表单字段区：新建页选工单联动带出产品物料行，仓库/计划入库日期/明细行表/备注 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/work-order.ts | A:defaultProductionInboundNoticeItem,ProductionInboundNoticeFormFields | S:221行;工单读取失败不改行留后端保存校验；明细物料只读仅数量与入库类型可编辑
+index.tsx[EU5L]: F:生产入库通知单列表与UniTab表单页同文件：UniTable列表/工单拉单/通知仓库/撤回/审核流/详情抽屉，按路由分流新建编辑 | R:code:riveredge-frontend/src/apps/kuaizhizao/services/production-inbound-notice.ts,code:riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/production-inbound-notices/ProductionInboundNoticeFormFields.tsx | A:ProductionInboundNoticesPage | S:921行;columnPersistenceId带-v3后缀改列须bump；通知/撤回走capabilities门禁
+
+===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/production-execution/production-inbound-notices/components/===
+ProductionInboundNoticeDetailDrawer.tsx[EU5M]: F:生产入库通知详情抽屉：HALF_WIDTH单抽屉壳，基本信息双列+生命周期步骤条+明细行表，失败Result可重试 | R:code:riveredge-frontend/src/apps/kuaizhizao/utils/productionInboundNoticeLifecycle.ts | A:ProductionInboundNoticeDetailRecord,ProductionInboundNoticeDetailDrawerProps,ProductionInboundNoticeDetailDrawer | S:159行;工单号经LinkedDocumentCode跳关联抽屉；receipt_kind二分成品/半成品
+
+===D:/kuaigeyun-pro/kuaigeyun/riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/inspection-items/===
+QualityInspectionItemFormFields.tsx[EU5M]: F:质检项表单字段区：编码/名称/值类型/值规格/检验方法/抽样类型与抽样规格/启用 | R:code:riveredge-frontend/src/apps/kuaizhizao/types/inspectionStepSpec.ts,code:riveredge-frontend/src/apps/kuaizhizao/components/InspectionStepValueSpecFields.tsx | A:QualityInspectionItemFormFieldsProps,QualityInspectionItemFormFields | S:144行;值类型切换即用默认值重置value_spec；仅sampling时渲染抽样规格区
+QualityInspectionItemFormPage.tsx[EU5T]: F:质检项新建/编辑 UniTab 路由入口：仅re-export列表index实现 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/inspection-items/index.tsx | A:- | S:2行;仅re-export
+QualityInspectionItemsManageModal.tsx[EU5M]: F:质检项库管理弹窗(从质检方案列表打开)：内嵌UniTable列表+新建/编辑表单弹窗+批量删除 | R:code:riveredge-frontend/src/apps/kuaizhizao/utils/qualityInspectionItemSnapshot.ts,code:riveredge-frontend/src/apps/kuaizhizao/utils/equipmentListCore.ts | A:QualityInspectionItemsManageModalProps,QualityInspectionItemsManageModal | S:328行;行操作复用设备主数据渲染器；编辑先get回填再提交payload规范化
+index.tsx[EU5L]: F:质检项主数据列表与UniTab表单页同文件：UniTable列表/主数据详情抽屉/新建编辑按路由分流 | R:code:riveredge-frontend/src/apps/kuaizhizao/pages/quality-management/inspection-items/qualityInspectionItemPaths.ts,code:riveredge-frontend/src/apps/kuaizhizao/utils/qualityInspectionItemSnapshot.ts | A:QualityInspectionItemsPage | S:465行;编码CodeField按createCodeSessionKey重置；沿用主数据启用态徽章与审计列约定
+qualityInspectionItemPaths.ts[EU5T]: F:qualityInspectionItemPaths路由路径常量与构造/解析辅助 | R:- | A:QUALITY_INSPECTION_ITEM_LIST_PATH,qualityInspectionItemCreatePath,qualityInspectionItemEditPath | S:7行;仅集中路径构造与解析，不含页面行为
 
