@@ -1016,9 +1016,11 @@ class FileService:
         local = LocalFileStorage()
         key_prefix = cfg.get("key_prefix") or ""
         delete_local = cfg.get("delete_local_after_migrate") is not False
+        storage_backend_name = str(getattr(remote, "backend_name", None) or "tencent_cos")
         target_bucket = str((getattr(remote, "config", None) or {}).get("bucket") or "").strip() or None
         target_endpoint = getattr(remote, "display_base_url", None) or getattr(remote, "base_url", None) or None
-        storage_backend_name = str(getattr(remote, "backend_name", None) or "tencent_cos")
+        if storage_backend_name == "nas_webdav":
+            target_bucket = FileService._remote_storage_target_label(remote, None)
         safe_limit = _resolve_migrate_batch_limit(storage_backend_name, limit)
         leftover_batch = _resolve_leftover_tier_batch(storage_backend_name)
         migrate_phase = str(phase or "originals").strip().lower()

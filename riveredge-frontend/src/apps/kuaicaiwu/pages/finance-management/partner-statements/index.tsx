@@ -47,8 +47,10 @@ import {
 import { buildPartnerStatementStatusEnum } from '../../../utils/financeSharedOptions';
 import {
   buildLineAmountPayload,
-  filterMaterialLinesByDocumentRowKeys,
+  filterLinesBySelectedKeys,
+  isPartnerStatementMaterialTableLine,
   partnerStatementDocumentRowKey,
+  previewLineKey,
   recalcPartnerStatementLines,
   resolvePartnerStatementTableLines,
 } from '../../../utils/partnerStatementAmountUtils';
@@ -563,14 +565,18 @@ const PartnerStatementsPage: React.FC = () => {
   }, [eligiblePartnerRows, eligiblePartnerKeyword]);
 
   const createPendingDocumentRows = useMemo(() => {
-    const docs = createPartnerContext?.document_lines ?? [];
-    const excluded = createPartnerContext?.excluded_document_lines ?? [];
-    const merged = [...docs, ...excluded];
-    if (!merged.length) return [];
-    return merged.map((ln) => ({
+    const openLines = (createPartnerContext?.lines ?? []).map((ln) => ({
+      ...ln,
+      rowKey: previewLineKey(ln),
+    }));
+    const excluded = (createPartnerContext?.excluded_document_lines ?? []).map((ln) => ({
       ...ln,
       rowKey: partnerStatementDocumentRowKey(ln),
+      selection_excluded: true,
     }));
+    const merged = [...openLines, ...excluded];
+    if (!merged.length) return [];
+    return merged;
   }, [createPartnerContext]);
 
   useEffect(() => {
@@ -634,6 +640,24 @@ const PartnerStatementsPage: React.FC = () => {
           formatBusinessDateOnly(record.date) || '—',
       },
       {
+        title: t(`${PS}.lineDetail.materialCode`),
+        dataIndex: 'material_code',
+        key: 'material_code',
+        width: 120,
+        ellipsis: true,
+        render: (v: string, record: PartnerStatementLine) =>
+          isPartnerStatementMaterialTableLine(record) ? v || '—' : '—',
+      },
+      {
+        title: t(`${PS}.lineDetail.materialName`),
+        dataIndex: 'material_name',
+        key: 'material_name',
+        width: 140,
+        ellipsis: true,
+        render: (v: string, record: PartnerStatementLine) =>
+          isPartnerStatementMaterialTableLine(record) ? v || '—' : '—',
+      },
+      {
         title: t(`${PS}.createPendingPriorStated`),
         key: 'prior_stated_amount',
         width: 112,
@@ -682,7 +706,7 @@ const PartnerStatementsPage: React.FC = () => {
         end_date: periodRange.end.format('YYYY-MM-DD'),
         amount_basis: createAmountBasis,
       });
-      const materialFiltered = filterMaterialLinesByDocumentRowKeys(
+      const materialFiltered = filterLinesBySelectedKeys(
         previewData.lines || [],
         createPendingDocRowKeys,
       );
@@ -1278,7 +1302,7 @@ const PartnerStatementsPage: React.FC = () => {
                 size="small"
                 rowKey="rowKey"
                 pagination={false}
-                scroll={{ x: 640 }}
+                scroll={{ x: 920 }}
                 dataSource={createPendingDocumentRows}
                 rowSelection={createPendingDocRowSelection}
                 columns={createPendingDocumentColumns}

@@ -411,6 +411,18 @@ export default {
   'ui.placeholder.loading': '加载中...',
   'ui.placeholder.searchMenu': '搜索菜单、功能...',
   'ui.search.menuPinyinLoading': '正在匹配菜单，请稍候',
+  'pages.dashboard.updateLog.entries.partner-statement-create-partial-material-lines-r01.title':
+    '新建对账单按勾选明细行生成',
+  'pages.dashboard.updateLog.entries.partner-statement-create-partial-material-lines-r01.description':
+    '客户/供应商新建往来对账单时，「本期待纳入单据」按物料明细分行展示与勾选；生成时仅纳入所选明细行，不再因勾选同一入库单之一行而带入该单全部物料行。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.nas-webdav-put-201-html-r05.title':
+    '修复铁威马 WebDAV PUT 201 HTML 误报未写入',
+  'pages.dashboard.updateLog.entries.nas-webdav-put-201-html-r05.description':
+    '铁威马 PUT 成功常返回 HTML「201 Created」说明页；试传与上传在 HTTP 201/204 时不再把响应体当错误页，避免 NAS 已落库仍提示失败。',
+  'pages.dashboard.updateLog.entries.nas-storage-migrate-target-label-r01.title':
+    'NAS 文件迁移提示改为 WebDAV 落点',
+  'pages.dashboard.updateLog.entries.nas-storage-migrate-target-label-r01.description':
+    '迁移 NAS 时不再显示「目标桶 -」；接口返回 WebDAV 地址与 Root Path，失败与跳过提示区分本机 uploads 缺失与上传校验失败。',
   'pages.dashboard.updateLog.entries.role-matrix-data-field-policy-gate-r01.title':
     '角色权限页不再误弹权限不足',
   'pages.dashboard.updateLog.entries.role-matrix-data-field-policy-gate-r01.description':
@@ -27923,9 +27935,9 @@ export default {
   'app.kuaicaiwu.partnerStatement.createEligiblePendingLines': '待对账单据笔数',
   'app.kuaicaiwu.partnerStatement.createPendingDocumentsSection': '本期待纳入单据',
   'app.kuaicaiwu.partnerStatement.createPendingDocumentsHint':
-    '每张业务单据单独一行，请勾选本次要纳入对账单的单据；未勾选的待对账单据留待下次再对。上期尾差与新单分列展示，不按单合并。',
+    '每条待对账明细单独一行（同一入库单多物料各占一行），请勾选本次要纳入的行；未勾选留待下次再对。已对清单据为只读展示。',
   'app.kuaicaiwu.partnerStatement.selectPendingDocumentsRequired':
-    '请至少勾选一张本期待纳入的业务单据',
+    '请至少勾选一条本期待纳入的对账明细',
   'app.kuaicaiwu.partnerStatement.createPendingDocType': '单据类型',
   'app.kuaicaiwu.partnerStatement.createPendingDocCode': '单号',
   'app.kuaicaiwu.partnerStatement.createPendingDocDate': '日期',
@@ -57006,6 +57018,13 @@ export default {
     '正在检测 NAS 写入并统计本地存量（首批可能需 1～3 分钟，进度仍为 0% 属正常，请勿关闭窗口）。',
   'pages.system.files.storageMigrateLoopStuck':
     '迁移批次长时间无进展，已自动中止。请检查 NAS 网络、应用服务器是否已重启加载最新版本，或先点「预估迁移」查看报错。',
+  'pages.system.files.storageMigrateAllFailedNas':
+    '迁移未写入 NAS：失败 {{failed}} 个（落点 {{target}}）。请查看下方失败样例中的 reason；多为 PUT 校验失败（需部署 WebDAV 201 修复）、Root Path 非 /oAmanager，或读回校验失败。',
+  'pages.system.files.storageMigrateAllSkippedNas':
+    '未迁移到 NAS：跳过 {{skipped}} 个（落点 {{target}}）。失败样例中若均为「本地文件不存在」，说明当前服务器 UPLOAD_DIR 下无对应物理文件，需在原环境迁移或复制 uploads。',
+  'pages.system.files.storageMigrateAllSkipped':
+    '未迁移：跳过 {{skipped}} 个（本地文件不存在或路径无效）。请核对运行环境的 UPLOAD_DIR。',
+  'pages.system.files.storageMigrateTargetNas': 'NAS WebDAV 落点：{{target}}',
   'pages.system.files.category.sales_review_attachments': '订单评审附件',
   'pages.system.applicationConnections.nasWebdavUrlLabel': 'WebDAV URL',
   'pages.system.applicationConnections.nasWebdavUrlPlaceholder': 'http://192.168.1.3（不含端口时请在下方填 WebDAV 端口）',
@@ -57013,7 +57032,7 @@ export default {
   'pages.system.applicationConnections.nasWebdavPortExtra':
     '铁威马等在控制面板查看通讯端口（如 9653）；若 URL 已含端口可留空。',
   'pages.system.applicationConnections.nasWebdavRootPathExtra':
-    '与 NAS 文件管理里文件夹名完全一致（大小写敏感，您侧为 /OAfiles 即按此填写）。WebDAV URL 已含该目录时填 /。',
+    '与 NAS 文件管理里共享名一致（大小写敏感）。铁威马 PUT 403 时须先按文档用 curl 验收写入路径，再在 /OAfiles、/oAmanager、/oAmanager/OAfiles 三方案中选定 Root Path，勿反复改层级试错。URL 已含该目录时填 /。',
   'pages.system.applicationConnections.nasTrialUploadHint':
     '一键试传由服务端自动生成带租户与时间戳的测试文本，按当前 WebDAV 配置（可不保存）以扁平文件名直接写入 Root Path（铁威马等禁 WebDAV 建目录时不建子文件夹）；文件保留在 NAS 供核对，不写入业务文件库。',
   'pages.system.applicationConnections.nasTrialUploadAutoButton': '一键试传',
