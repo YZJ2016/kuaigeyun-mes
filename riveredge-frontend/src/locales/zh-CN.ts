@@ -439,6 +439,51 @@ export default {
     '修复其他出库新建页人员展示报错',
   'pages.dashboard.updateLog.entries.other-outbound-create-user-display-trim-r01.description':
     '领用人远程搜索加载时工号为数字不再触发 trim 报错，其他出库新建页可正常打开。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.sales-dashboard-crm-card-feed-r01.title': '销售中心 CRM 卡片接入动态流',
+  'pages.dashboard.updateLog.entries.sales-dashboard-crm-card-feed-r01.description':
+    '销售工作台客户相关卡片统一接入动态事项流展示，跟进线索、公海与订单进展一屏掌握。',
+  'pages.dashboard.updateLog.entries.warehouse-outbound-field-mask-r01.title': '仓储出库单字段权限遮罩生效',
+  'pages.dashboard.updateLog.entries.warehouse-outbound-field-mask-r01.description':
+    '修复仓储出库相关页面未按角色字段权限遮罩敏感列的问题，无权限字段不再透出。',
+  'pages.dashboard.updateLog.entries.partner-statement-invoice-cap-resolver-r02.title': '对账单开票预算口径修正',
+  'pages.dashboard.updateLog.entries.partner-statement-invoice-cap-resolver-r02.description':
+    '修复对账单可开票预算在多张对账单并存时只按首张计算的问题，现按全部对账单合并口径计算。',
+  'pages.dashboard.updateLog.entries.partner-statement-remove-push-r09.title': '对账单创建流程移除多余推送环节',
+  'pages.dashboard.updateLog.entries.partner-statement-remove-push-r09.description':
+    '新建对账单流程精简，不再暴露与实际单据流不符的推送入口，操作路径更直观。',
+  'pages.dashboard.updateLog.entries.partner-statement-ledger-mode-visible-r01.title': '对账单立账方式全程可见',
+  'pages.dashboard.updateLog.entries.partner-statement-ledger-mode-visible-r01.description':
+    '修复立账方式（立即立账/以票立账）在列表与详情不显示的问题，创建后各环节口径一致可查。',
+  'pages.dashboard.updateLog.entries.material-unit-conversion-preview-main-aux-r01.title': '单位换算预览主辅单位对齐',
+  'pages.dashboard.updateLog.entries.material-unit-conversion-preview-main-aux-r01.description':
+    '物料单位换算预览的主辅单位显示修正，换算方向与数量不再颠倒。',
+  'pages.dashboard.updateLog.entries.work-order-split-mobile-print-r01.title': '工单拆分后移动端打印修复',
+  'pages.dashboard.updateLog.entries.work-order-split-mobile-print-r01.description':
+    '修复工单拆分场景下移动端打印取不到拆分后单据信息的问题。',
+  'pages.dashboard.updateLog.entries.payment-application-list-search-keyword-r01.title': '付款申请列表关键字搜索修复',
+  'pages.dashboard.updateLog.entries.payment-application-list-search-keyword-r01.description':
+    '修复付款申请列表关键字搜索不生效的问题，可按单号与往来单位检索。',
+  'pages.dashboard.updateLog.entries.doc-list-line-material-search-unify-r01.title': '单据列表行物料搜索口径统一',
+  'pages.dashboard.updateLog.entries.doc-list-line-material-search-unify-r01.description':
+    '各业务单据列表按行内物料编码/名称搜索的口径统一，查询结果跨单据一致。',
+  'pages.dashboard.updateLog.entries.kingdee-push-billno-org-prefix-all-r01.title': '金蝶外推单号组织前缀全量覆盖',
+  'pages.dashboard.updateLog.entries.kingdee-push-billno-org-prefix-all-r01.description':
+    '修复部分单据外推金蝶时单号未带组织前缀的问题，全部外推单据类型统一携带。',
+  'pages.dashboard.updateLog.entries.custom-field-source-fk-manual-r01.title': '自定义字段来源支持手工外键',
+  'pages.dashboard.updateLog.entries.custom-field-source-fk-manual-r01.description':
+    '自定义字段的数据来源支持手工指定外键关联，取值不再局限于预置资源。',
+  'pages.dashboard.updateLog.entries.wecom-h5-reopen-any-page-r02.title': '企业微信 H5 可重开任意页面',
+  'pages.dashboard.updateLog.entries.wecom-h5-reopen-any-page-r02.description':
+    '修复企业微信 H5 内仅首页可重开的问题，任意页面刷新后均可正确恢复会话与路由。',
+  'pages.dashboard.updateLog.entries.mobile-tenant-login-jwt-r02.title': '移动端租户登录令牌修复',
+  'pages.dashboard.updateLog.entries.mobile-tenant-login-jwt-r02.description':
+    '修复移动端多租户场景登录令牌签发与续期异常的问题，切换租户后不再掉线。',
+  'pages.dashboard.updateLog.entries.qc-sop-domain-r01.title': '质检 SOP 按质检域管理',
+  'pages.dashboard.updateLog.entries.qc-sop-domain-r01.description':
+    '质检 SOP 支持按质检域归类维护，检验方案引用更精准。',
+  'pages.dashboard.updateLog.entries.rd-project-system-archive-r01.title': '研发项目体系化归档',
+  'pages.dashboard.updateLog.entries.rd-project-system-archive-r01.description':
+    '研发项目支持体系化归档管理，归档后项目资料可追溯、不再占用进行中列表。',
   'pages.dashboard.updateLog.entries.purchase-order-list-total-quantity-r02.title':
     '采购订单列表总数量可正常展示',
   'pages.dashboard.updateLog.entries.purchase-order-list-total-quantity-r02.description':
