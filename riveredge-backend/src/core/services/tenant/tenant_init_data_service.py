@@ -320,9 +320,9 @@ class TenantInitDataService:
                     kz_rules.get("templates_created") or 0
                 )
             if "kuaiplm" in installed:
-                from apps.common.optional_pro import pro_app_available
+                from apps.common.app_orm import app_available
 
-                if pro_app_available("kuaiplm"):
+                if app_available("kuaiplm"):
                     from apps.kuaiplm.services.kuaiplm_notification_rule_presets import (
                         load_kuaiplm_notification_rule_presets,
                     )
@@ -332,9 +332,9 @@ class TenantInitDataService:
                         plm_rules.get("templates_created") or 0
                     )
             if "kuaioa" in installed:
-                from apps.common.optional_pro import pro_app_available
+                from apps.common.app_orm import app_available
 
-                if pro_app_available("kuaioa"):
+                if app_available("kuaioa"):
                     from apps.kuaioa.services.kuaioa_training_notification_presets import (
                         load_kuaioa_training_notification_rule_presets,
                     )
@@ -381,9 +381,9 @@ class TenantInitDataService:
             return await MenuService.sync_all_menus_from_applications(tenant_id)
 
         if key == "kuaiai_faq_preset":
-            from apps.common.optional_pro import pro_app_available
+            from apps.common.app_orm import app_available
 
-            if not pro_app_available("kuaiai"):
+            if not app_available("kuaiai"):
                 return 0
             from apps.kuaiai.services.corpus_service import (
                 seed_default_faqs_for_tenant,

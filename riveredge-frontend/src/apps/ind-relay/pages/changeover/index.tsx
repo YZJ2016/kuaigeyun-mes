@@ -56,7 +56,6 @@ export default function RelayChangeoverPage() {
       {
         title: t('common.actions'),
         valueType: 'option',
-        width: 160,
         render: (_, row) =>
           perms.canUpdate ? (
             <Space size={0}>

@@ -334,7 +334,6 @@ const AttendanceDayRegisterPage: React.FC = () => {
       {
         title: t('common.actions'),
         valueType: 'option',
-        width: 110,
         render: (_, record) => (
           <>
             {perms.canUpdate ? (

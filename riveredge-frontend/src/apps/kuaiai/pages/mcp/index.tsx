@@ -179,7 +179,6 @@ export default function KuaiaiMcpPage() {
       {
         title: t('common.actions'),
         valueType: 'option',
-        width: 130,
         fixed: 'right',
         render: (_, r) => [
           canEdit ? (

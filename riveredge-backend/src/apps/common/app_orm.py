@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+
 from infra.exceptions.exceptions import BusinessLogicError
 
 _FINANCE_MODEL_MARKERS = (
@@ -20,6 +22,14 @@ _FINANCE_MODEL_MARKERS = (
     "receipt",
     "settlement",
 )
+
+
+def app_available(app_code: str) -> bool:
+    """应用源码包是否可导入（本仓内建包为 True；保留运行时探测语义）。"""
+    mod = (app_code or "").strip().replace("-", "_")
+    if not mod:
+        return False
+    return importlib.util.find_spec(f"apps.{mod}") is not None
 
 
 def app_orm_ready(app_code: str) -> bool:

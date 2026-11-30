@@ -56,7 +56,6 @@ const FaDepreciationRunsPage: React.FC = () => {
       {
         title: t('common.actions'),
         valueType: 'option',
-        width: 160,
         render: (_, record) => [
           <a
             key="view"

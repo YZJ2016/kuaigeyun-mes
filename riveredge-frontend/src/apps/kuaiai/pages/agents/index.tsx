@@ -176,7 +176,6 @@ export default function KuaiaiAgentsPage() {
       {
         title: t('common.actions', { defaultValue: '操作' }),
         valueType: 'option',
-        width: 170,
         render: (_, row) => [
           canEdit && (
             <Button

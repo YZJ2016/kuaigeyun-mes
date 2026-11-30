@@ -375,7 +375,7 @@ class ApplicationRegistryService:
     ) -> List[Dict[str, Any]]:
         """宿主已启用时补上 API/ORM 伴生（磁盘已 compose，不必伴生 is_active）。"""
         from core.services.application.enabled_apps import apply_runtime_api_companions
-        from apps.common.optional_pro import pro_app_available
+        from apps.common.app_orm import app_available
 
         present = {str(a.get("code") or "") for a in apps if a.get("code")}
         needed = apply_runtime_api_companions(present) - present
@@ -383,7 +383,7 @@ class ApplicationRegistryService:
             return apps
         out = list(apps)
         for code in sorted(needed):
-            if code in cls._placeholder_app_codes or not pro_app_available(code):
+            if code in cls._placeholder_app_codes or not app_available(code):
                 continue
             out.append(
                 {
@@ -428,7 +428,7 @@ class ApplicationRegistryService:
             clear_enabled_apps_cache,
             resolve_enabled_app_codes,
         )
-        from apps.common.optional_pro import pro_app_available
+        from apps.common.app_orm import app_available
 
         # 启用后先重建 ORM，再挂路由（否则会 default_connection is None）
         clear_enabled_apps_cache()
@@ -457,7 +457,7 @@ class ApplicationRegistryService:
                 app_data = dict(rows[0])
             else:
                 enabled = await resolve_enabled_app_codes()
-                if app_code not in enabled or not pro_app_available(app_code):
+                if app_code not in enabled or not app_available(app_code):
                     all_rows = await conn.fetch(
                         "SELECT tenant_id, code, is_active, is_installed FROM core_applications WHERE code = $1",
                         app_code,

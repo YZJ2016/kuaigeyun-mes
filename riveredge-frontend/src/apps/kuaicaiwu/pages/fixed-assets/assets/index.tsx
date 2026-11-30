@@ -91,7 +91,6 @@ const FaAssetsPage: React.FC = () => {
       {
         title: t('common.actions'),
         valueType: 'option',
-        width: 120,
         render: (_, record) => [
           <a key="edit" onClick={async () => { await loadCategories(); setEditing(record); setModalOpen(true); }}>
             {t('common.edit')}

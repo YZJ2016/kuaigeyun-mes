@@ -1612,9 +1612,9 @@ class MenuService:
             and cache_key_suffix == NAV_TREE_CACHE_SUFFIX
             and ApplicationService.is_manifest_deployed_on_node("kuaioa")
         ):
-            from apps.common.optional_pro import pro_app_available
+            from apps.common.app_orm import app_available
 
-            if pro_app_available("kuaioa"):
+            if app_available("kuaioa"):
                 from apps.kuaioa.services.form_template_menu_extension import (
                     append_mounted_form_template_menus,
                 )

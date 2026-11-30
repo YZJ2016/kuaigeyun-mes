@@ -1458,9 +1458,9 @@ class ReportingService(AppBaseService[ReportingRecord]):
     ) -> None:
         """审核通过后外推：唯一入口 DocumentPushService（禁止直连金蝶服务）。"""
         try:
-            from apps.common.optional_pro import pro_orm_ready
+            from apps.common.app_orm import app_orm_ready
 
-            if not pro_orm_ready("kuaiconnect"):
+            if not app_orm_ready("kuaiconnect"):
                 logger.info(
                     "报工审核通过后外推跳过：快连接未就绪 tenant_id={} record_id={}",
                     tenant_id,

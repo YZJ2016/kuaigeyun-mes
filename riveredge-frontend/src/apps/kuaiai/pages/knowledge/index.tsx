@@ -296,7 +296,6 @@ export default function KuaiaiKnowledgePage() {
       {
         title: t('common.actions'),
         valueType: 'option',
-        width: 190,
         fixed: 'right',
         render: (_, r) => [
           <Button key="docs" type="link" size="small" onClick={() => openDocs(r)}>

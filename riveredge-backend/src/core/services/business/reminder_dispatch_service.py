@@ -41,13 +41,13 @@ def _ensure_domain_handlers() -> None:
     global _HANDLERS_LOADED
     if _HANDLERS_LOADED:
         return
-    from apps.common.optional_pro import pro_app_available
+    from apps.common.app_orm import app_available
 
-    if pro_app_available("kuaiplm"):
+    if app_available("kuaiplm"):
         from apps.kuaiplm.services import annual_lab_plan_reminder_service  # noqa: F401
         from apps.kuaiplm.services import trial_flow_reminder_service  # noqa: F401
         from apps.kuaiplm.services import plm_pending_approval_reminder_service  # noqa: F401
-    if pro_app_available("kuaioa"):
+    if app_available("kuaioa"):
         from apps.kuaioa.services import training_reminder_service  # noqa: F401
         from apps.kuaioa.services import license_reminder_service  # noqa: F401
         from apps.kuaioa.services import kuaioa_form_request_reminder_service  # noqa: F401

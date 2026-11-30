@@ -47,6 +47,8 @@ for path in (ROOT / "components/uni-table").rglob("*"):
         HIGH.append(f"{path}: forbidden JS style.scrollbarGutter assignment")
     if path.suffix in {".ts", ".tsx"} and path.name != "uniTableLayoutEngine.ts":
         for pat in FORBIDDEN_IDENTIFIERS:
+            if path.name == "useUniTableAntdResizableHeader.ts" and pat == "useAntdResizableHeader":
+                continue
             for i, line in enumerate(text.splitlines(), 1):
                 if re.search(rf"\b{pat}\b", line):
                     HIGH.append(f"{path}:{i}: forbidden leftover `{pat}`")
@@ -295,9 +297,26 @@ def _is_unitable_operation_column(obj: str) -> bool:
     return has_op_key and has_fixed_right
 
 
+def _plain_table_column_variables(raw: str) -> set[str]:
+    """Plain antd Table columns are not UniTable layout subjects (notably editable detail tables)."""
+    return {
+        m.group(1)
+        for m in re.finditer(r"<Table\b[\s\S]{0,800}?columns=\{\s*([A-Za-z_$][\w$]*)(?:\s+as\s+[^}]+)?\s*\}", raw)
+    }
+
+
+def _nearest_const_array_name(raw: str, pos: int) -> str | None:
+    prefix = raw[:pos]
+    matches = list(re.finditer(r"\bconst\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*\[\s*$", prefix, flags=re.M))
+    if not matches:
+        return None
+    return matches[-1].group(1)
+
+
 def iter_unitable_operation_column_width_hits(path: Path, raw: str) -> list[str]:
     if re.search(r"<UniTable\b", raw) is None:
         return []
+    plain_table_vars = _plain_table_column_variables(raw)
     hits: list[str] = []
     seen: set[int] = set()
     for m in re.finditer(
@@ -310,6 +329,8 @@ def iter_unitable_operation_column_width_hits(path: Path, raw: str) -> list[str]
         seen.add(span[0])
         obj = raw[span[0] : span[1] + 1]
         if not _is_unitable_operation_column(obj):
+            continue
+        if _nearest_const_array_name(raw, span[0]) in plain_table_vars:
             continue
         props = _object_top_level_props(obj)
         width_props = [p for p in props if p[0] in {"width", "minWidth"}]

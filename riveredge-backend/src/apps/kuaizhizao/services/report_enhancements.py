@@ -1542,7 +1542,7 @@ async def build_purchase_reconciliation_order_detail(
     purchase_order_id: int,
 ) -> Dict[str, Any]:
     """采购对账报表：单张采购订单的物料行与关联入库/收票/应付。"""
-    from apps.common.optional_pro import finance_orm_ready
+    from apps.common.app_orm import finance_orm_ready
     from apps.kuaizhizao.models.purchase_order import PurchaseOrder, PurchaseOrderItem
     from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
 

@@ -1088,9 +1088,9 @@ class TenantService:
 
         # 1.1 KU-AI 出厂默认 FAQ（幂等，新组织自动写入）
         try:
-            from apps.common.optional_pro import pro_app_available
+            from apps.common.app_orm import app_available
 
-            if pro_app_available("kuaiai"):
+            if app_available("kuaiai"):
                 from apps.kuaiai.services.corpus_service import (
                     seed_default_faqs_for_tenant,
                 )

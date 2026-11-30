@@ -147,7 +147,7 @@ RUNTIME_API_COMPANIONS: dict[str, tuple[str, ...]] = {
 
 def apply_runtime_api_companions(enabled: set[str]) -> set[str]:
     """宿主启用集上叠加已组装的 API/ORM 伴生应用编码。"""
-    from apps.common.optional_pro import pro_app_available
+    from apps.common.app_orm import app_available
 
     out = set(enabled)
     for host, companions in RUNTIME_API_COMPANIONS.items():
@@ -156,7 +156,7 @@ def apply_runtime_api_companions(enabled: set[str]) -> set[str]:
         for companion in companions:
             if companion in out:
                 continue
-            if pro_app_available(companion):
+            if app_available(companion):
                 out.add(companion)
     return out
 

@@ -254,9 +254,9 @@ async def ai_stats_overview(
 async def ai_stats_pulse_count(
     ai_auth: AiAuth = Depends(get_ai_auth),
 ):
-    from apps.common.optional_pro import pro_app_available
+    from apps.common.app_orm import app_available
 
-    if not pro_app_available("kuaiai"):
+    if not app_available("kuaiai"):
         return {"pulse_suggestion_count": None}
     from apps.kuaiai.services.pulse import registry as pulse_registry
 

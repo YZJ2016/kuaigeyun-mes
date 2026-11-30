@@ -124,7 +124,6 @@ export function ModelsSection() {
       {
         title: t('common.actions', { defaultValue: '操作' }),
         valueType: 'option',
-        width: 130,
         render: (_, row) => [
           canEdit && (
             <Button

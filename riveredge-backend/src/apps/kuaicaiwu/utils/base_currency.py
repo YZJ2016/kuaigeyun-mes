@@ -1,11 +1,11 @@
-"""业财宿主：读账套本位币（真源在轻财务 Pro 总账设置）。"""
+"""业财宿主：读账套本位币（真源在轻财务总账设置）。"""
 
 from __future__ import annotations
 
+import importlib
 from typing import Any
 
-from apps.common.optional_pro import import_pro_attr, pro_app_available, try_import_pro_module
-from infra.exceptions.exceptions import BusinessLogicError
+from apps.common.app_orm import app_available
 
 
 def _model_bound(model: Any) -> bool:
@@ -14,20 +14,17 @@ def _model_bound(model: Any) -> bool:
 
 
 async def read_tenant_base_currency(tenant_id: int, *, default: str = "CNY") -> str:
-    """无 Pro 总账时返回 default。"""
-    if not pro_app_available("kuaicaiwu"):
+    """无总账设置或 ORM 未绑定时返回 default。"""
+    if not app_available("kuaicaiwu"):
         return default
     try:
-        GlSettingsService = import_pro_attr(
-            "apps.kuaicaiwu.services.gl.settings_service", "GlSettingsService"
-        )
-    except BusinessLogicError:
+        settings_mod = importlib.import_module("apps.kuaicaiwu.services.gl.settings_service")
+        model_mod = importlib.import_module("apps.kuaicaiwu.models.gl_book_settings")
+    except ImportError:
         return default
-    try:
-        ProGl = import_pro_attr("apps.kuaicaiwu.models.gl_book_settings", "GlBookSettings")
-    except BusinessLogicError:
-        return default
-    if not _model_bound(ProGl):
+    ProGl = getattr(model_mod, "GlBookSettings", None)
+    GlSettingsService = getattr(settings_mod, "GlSettingsService", None)
+    if ProGl is None or GlSettingsService is None or not _model_bound(ProGl):
         return default
     row = await GlSettingsService().get_or_create(tenant_id)
     code = (getattr(row, "base_currency", None) or "").strip()
@@ -35,8 +32,11 @@ async def read_tenant_base_currency(tenant_id: int, *, default: str = "CNY") -> 
 
 
 async def try_gl_settings_service():
-    """汇率等只读：Pro 未就绪时 None。"""
-    mod = try_import_pro_module("apps.kuaicaiwu.services.gl.settings_service")
-    if mod is None:
+    """汇率等只读：总账设置模块不可用时返回 None。"""
+    if not app_available("kuaicaiwu"):
+        return None
+    try:
+        mod = importlib.import_module("apps.kuaicaiwu.services.gl.settings_service")
+    except ImportError:
         return None
     return getattr(mod, "GlSettingsService", None)

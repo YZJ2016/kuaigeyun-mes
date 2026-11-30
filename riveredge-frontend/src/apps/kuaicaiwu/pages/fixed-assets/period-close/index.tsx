@@ -130,7 +130,6 @@ const FaPeriodClosePage: React.FC = () => {
       {
         title: t('common.actions'),
         valueType: 'option',
-        width: 200,
         render: (_, record) => {
           if (!canUpdate) return [];
           const eventCount = Number(record.fa_event_count) || 0;

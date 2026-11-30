@@ -81,7 +81,6 @@ const InternalAuditAnnualPlansPage: React.FC = () => {
         title: t('common.actions'),
         key: 'option',
         fixed: 'right',
-        width: 120,
         render: (_, row) => [
           canUpdate ? (
             <Button

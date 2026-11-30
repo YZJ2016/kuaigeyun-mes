@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Any, TypeVar
+import importlib
+from typing import Any
 
-from apps.common.optional_pro import import_pro_attr, require_pro_orm
-
-T = TypeVar("T")
+from apps.common.app_orm import require_app_orm
+from infra.exceptions.exceptions import BusinessLogicError
 
 
 def load_document_push_attr(module_leaf: str, attr: str) -> Any:
     """例：load_document_push_attr('document_push_service', 'DocumentPushService')"""
-    require_pro_orm("kuaiconnect")
-    return import_pro_attr(
-        f"apps.kuaiconnect.services.document_push.{module_leaf}",
-        attr,
-    )
+    require_app_orm("kuaiconnect", "快连接")
+    path = f"apps.kuaiconnect.services.document_push.{module_leaf}"
+    try:
+        mod = importlib.import_module(path)
+    except ImportError as exc:
+        raise BusinessLogicError(f"快连接模块加载失败：{path}。") from exc
+    try:
+        return getattr(mod, attr)
+    except AttributeError as exc:
+        raise BusinessLogicError(f"快连接模块 {path} 缺少符号 {attr}") from exc
 
 
 def document_push_service() -> Any:

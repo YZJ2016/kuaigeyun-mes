@@ -36,7 +36,6 @@ export default function MoldMaterialArrivalsPage() {
       {
         title: t('common.actions'),
         valueType: 'option',
-        width: 100,
         render: (_, row) =>
           row.status === 'pending' && perms.canUpdate ? (
             <Button

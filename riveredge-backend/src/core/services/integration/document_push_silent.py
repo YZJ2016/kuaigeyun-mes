@@ -181,9 +181,9 @@ def _target_would_auto_push_on_action(
 
 async def list_active_silent_push_entity_types(tenant_id: int) -> List[str]:
     """只读：列出当前租户配置了自动无感外推的单据类型（用于造数预检提示）。"""
-    from apps.common.optional_pro import pro_orm_ready
+    from apps.common.app_orm import app_orm_ready
 
-    if not pro_orm_ready("kuaiconnect"):
+    if not app_orm_ready("kuaiconnect"):
         return []
     active: List[str] = []
     for entity_type in _ENTITY_SOURCE_TYPE:
@@ -215,9 +215,9 @@ async def silent_push_would_run_on_confirm(tenant_id: int, entity_type: str) -> 
     triggers, targets = _normalize_push_targets_readonly(entity_type, row)
     if act not in triggers or not targets:
         return False
-    from apps.common.optional_pro import pro_orm_ready
+    from apps.common.app_orm import app_orm_ready
 
-    if not pro_orm_ready("kuaiconnect"):
+    if not app_orm_ready("kuaiconnect"):
         return False
     for target in targets:
         if _target_would_auto_push_on_action(target, act=act, binding_triggers=triggers):
@@ -325,9 +325,9 @@ async def maybe_silent_push_after_audit(
     if not targets:
         return
 
-    from apps.common.optional_pro import pro_orm_ready
+    from apps.common.app_orm import app_orm_ready
 
-    if not pro_orm_ready("kuaiconnect"):
+    if not app_orm_ready("kuaiconnect"):
         logger.info(
             "无感外推跳过：快连接未就绪 tenant_id=%s entity_type=%s entity_id=%s",
             tenant_id,

@@ -60,7 +60,6 @@ const FaDepreciationAdjustmentsPage: React.FC = () => {
       {
         title: t('common.actions'),
         valueType: 'option',
-        width: 100,
         render: (_, record) =>
           record.status === 'draft' ? (
             <a

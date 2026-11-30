@@ -7,7 +7,7 @@ from tortoise.expressions import Q
 from tortoise.transactions import in_transaction
 
 from apps.common.base_service import AppBaseService
-from apps.common.optional_pro import require_finance_orm
+from apps.common.app_orm import require_finance_orm
 from apps.kuaizhizao.models.logistics import FreightBill, FreightBillItem, FreightOrder, LogisticsCarrier
 from apps.kuaizhizao.schemas.logistics import FreightBillCreate, FreightBillItemInput, FreightBillUpdate
 from core.utils.timezone_utils import resolve_business_datetime, today_site_str, to_site_date

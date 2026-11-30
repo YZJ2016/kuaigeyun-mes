@@ -119,7 +119,7 @@ class TestTenantFaqSeedTruthSource:
 
     async def test_tenant_init_run_single_kuaiai_faq_preset_calls_truth_source(self):
         with patch(
-            "apps.common.optional_pro.pro_app_available",
+            "apps.common.app_orm.app_available",
             MagicMock(return_value=True),
         ), patch.object(
             corpus_service,
@@ -135,7 +135,7 @@ class TestTenantFaqSeedTruthSource:
 
     async def test_tenant_init_run_single_skips_when_kuaiai_unavailable(self):
         with patch(
-            "apps.common.optional_pro.pro_app_available",
+            "apps.common.app_orm.app_available",
             MagicMock(return_value=False),
         ), patch.object(
             corpus_service,
@@ -272,7 +272,7 @@ class TestHubPulseDecoupling:
         user = _user()
         auth = SimpleNamespace(tenant_id=TENANT, user=user)
         with patch(
-            "apps.common.optional_pro.pro_app_available",
+            "apps.common.app_orm.app_available",
             MagicMock(return_value=True),
         ), patch(
             "apps.kuaiai.services.pulse.registry.pulse_total_count",
@@ -286,7 +286,7 @@ class TestHubPulseDecoupling:
     async def test_core_stats_pulse_count_returns_none_when_kuaiai_unavailable(self):
         auth = SimpleNamespace(tenant_id=TENANT, user=_user())
         with patch(
-            "apps.common.optional_pro.pro_app_available",
+            "apps.common.app_orm.app_available",
             MagicMock(return_value=False),
         ):
             res = await ai_stats_pulse_count(ai_auth=auth)
