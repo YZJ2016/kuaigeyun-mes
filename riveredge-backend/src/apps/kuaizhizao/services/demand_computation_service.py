@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, date, timezone, time
 from decimal import Decimal, ROUND_CEILING
 from tortoise.transactions import in_transaction
 from loguru import logger
+from core.utils.db_transaction import reuse_or_begin_transaction
 
 from apps.kuaizhizao.constants import DemandStatus, ReviewStatus, DocumentStatus
 from apps.kuaizhizao.constants.demand_computation_status import (
@@ -4085,9 +4086,8 @@ class DemandComputationService(AppBaseService):
 
     @staticmethod
     def resolve_default_work_order_granularity(computation: DemandComputation) -> str:
-        """下推面板默认「独立工单」；组工单需用户显式选择。"""
-        _ = computation
-        return "individual"
+        """有需求行 BOM 树时保留成品与半成品的编组关系。"""
+        return "grouped" if computation.demand_item_bom_trees else "individual"
 
     async def count_pushable_demand_lines_for_work_order_group(
         self,
@@ -4118,20 +4118,18 @@ class DemandComputationService(AppBaseService):
             demand_item_id = tree.get("demand_item_id")
             if demand_item_id is None:
                 continue
-            root_mid = tree.get("material_id")
-            comp_item = (
-                item_by_material.get(int(root_mid)) if root_mid is not None else None
-            )
-            if selected_comp_ids is not None:
-                if comp_item is None or int(comp_item.id) not in selected_comp_ids:
-                    continue
             pending = WorkOrderGroupService._collect_pending_production_nodes(
                 tree,
                 int(demand_item_id),
                 generate_mode=generate_mode,
                 already_pushed_keys=already_pushed_keys,
             )
-            if pending:
+            if any(
+                (comp_item := item_by_material.get(int(node["material_id"]))) is not None
+                and float(comp_item.suggested_work_order_quantity or 0) > 0
+                and (selected_comp_ids is None or int(comp_item.id) in selected_comp_ids)
+                for node in pending
+            ):
                 pushable_demand_lines += 1
         return pushable_demand_lines
 
@@ -4145,23 +4143,13 @@ class DemandComputationService(AppBaseService):
         generate_mode: str,
         selected_item_ids: Optional[List[int]] = None,
     ) -> str:
-        """
-        组工单仅当：用户选 grouped 且可下推需求行（demand_item 维度）> 1。
-        仅 1 条需求明细时一律独立工单，避免单行走工单组。
-        """
+        """单条需求也可能含多级半成品，不以需求行数取消编组。"""
         normalized = self.normalize_work_order_granularity(
             requested or self.resolve_default_work_order_granularity(computation)
         )
         if normalized != "grouped":
             return normalized
-        pushable_demand_lines = await self.count_pushable_demand_lines_for_work_order_group(
-            tenant_id,
-            computation,
-            items,
-            generate_mode=generate_mode,
-            selected_item_ids=selected_item_ids,
-        )
-        if pushable_demand_lines <= 1:
+        if not computation.demand_item_bom_trees:
             return "individual"
         return "grouped"
 
@@ -4295,18 +4283,19 @@ class DemandComputationService(AppBaseService):
         prev_omit_notes = bool(getattr(self, "_omit_document_notes", False))
         self._omit_document_notes = bool(omit_document_notes)
         try:
-            return await self._generate_work_orders_and_purchase_orders_body(
-                tenant_id=tenant_id,
-                computation_id=computation_id,
-                created_by=created_by,
-                generate_mode=generate_mode,
-                allow_draft=allow_draft,
-                push_mode=push_mode,
-                selected_item_ids=selected_item_ids,
-                include_sales_order_attachments=include_sales_order_attachments,
-                work_order_granularity=work_order_granularity,
-                fill_missing_supplier=fill_missing_supplier,
-            )
+            async with reuse_or_begin_transaction():
+                return await self._generate_work_orders_and_purchase_orders_body(
+                    tenant_id=tenant_id,
+                    computation_id=computation_id,
+                    created_by=created_by,
+                    generate_mode=generate_mode,
+                    allow_draft=allow_draft,
+                    push_mode=push_mode,
+                    selected_item_ids=selected_item_ids,
+                    include_sales_order_attachments=include_sales_order_attachments,
+                    work_order_granularity=work_order_granularity,
+                    fill_missing_supplier=fill_missing_supplier,
+                )
         finally:
             self._omit_document_notes = prev_omit_notes
 
@@ -4332,9 +4321,10 @@ class DemandComputationService(AppBaseService):
                 resolved_push_mode = await BusinessConfigService().get_push_default_mode(tenant_id)
         allow_draft = resolved_push_mode == "draft"
         push_as_confirm = resolved_push_mode == "confirm"
-        # 不使用外层 in_transaction，避免与 create_work_order/create_purchase_order 内部事务嵌套，
-        # 导致内层失败后 PostgreSQL 报「当前事务被终止, 事务块结束之前的查询被忽略」
-        computation = await DemandComputation.get_or_none(tenant_id=tenant_id, id=computation_id)
+        # 同一计算的并发下推串行检查剩余量，创建与追溯关系随外层事务一起提交。
+        computation = await DemandComputation.filter(
+            tenant_id=tenant_id, id=computation_id
+        ).select_for_update().first()
         if not computation:
             raise NotFoundError(f"需求计算不存在: {computation_id}")
         
@@ -4591,7 +4581,7 @@ class DemandComputationService(AppBaseService):
                 if remaining_qty <= 0:
                     continue
                 if item.suggested_work_order_quantity and item.suggested_work_order_quantity > 0:
-                    allow_draft_for_item = allow_draft and item.material_id in failed_validation_material_ids
+                    allow_draft_for_item = allow_draft
                     pushed_wos = await self._push_production_from_item(
                         tenant_id=tenant_id,
                         computation=computation,
@@ -4643,7 +4633,7 @@ class DemandComputationService(AppBaseService):
                 if remaining_qty <= 0:
                     continue
                 if item.suggested_work_order_quantity and item.suggested_work_order_quantity > 0:
-                    allow_draft_for_item = allow_draft and item.material_id in failed_validation_material_ids
+                    allow_draft_for_item = allow_draft
                     pushed_wos = await self._push_production_from_item(
                         tenant_id=tenant_id,
                         computation=computation,
@@ -4664,7 +4654,7 @@ class DemandComputationService(AppBaseService):
                 if remaining_qty <= 0:
                     continue
                 if item.suggested_work_order_quantity and item.suggested_work_order_quantity > 0:
-                    allow_draft_for_item = allow_draft and item.material_id in failed_validation_material_ids
+                    allow_draft_for_item = allow_draft
                     pushed_wos = await self._push_production_from_item(
                         tenant_id=tenant_id,
                         computation=computation,
@@ -4684,7 +4674,7 @@ class DemandComputationService(AppBaseService):
                     if item.material_id not in created_wo_material_ids:
                         remaining_qty = production_remaining_by_material.get(int(item.material_id or 0), 0.0)
                         if remaining_qty > 0:
-                            allow_draft_for_item = allow_draft and item.material_id in failed_validation_material_ids
+                            allow_draft_for_item = allow_draft
                             pushed_wos = await self._push_production_from_item(
                                 tenant_id=tenant_id,
                                 computation=computation,
@@ -4935,7 +4925,7 @@ class DemandComputationService(AppBaseService):
                 )
                 wo["status"] = getattr(released, "status", "released")
             except Exception as e:
-                logger.warning(f"需求计算下推自动下达生产工单 {wo_id} 失败: {e}")
+                raise BusinessLogicError(f"生产工单 {wo_id} 下达失败: {e}") from e
 
         for owo in outsource_work_orders:
             owo_id = owo.get("id")
@@ -4949,7 +4939,7 @@ class DemandComputationService(AppBaseService):
                 )
                 owo["status"] = getattr(released, "status", "released")
             except Exception as e:
-                logger.warning(f"需求计算下推自动下达委外工单 {owo_id} 失败: {e}")
+                raise BusinessLogicError(f"委外工单 {owo_id} 下达失败: {e}") from e
 
         for po in purchase_orders:
             po_id = po.get("id")
@@ -4969,7 +4959,7 @@ class DemandComputationService(AppBaseService):
                 )
                 po["status"] = getattr(submitted, "status", None)
             except Exception as e:
-                logger.warning(f"需求计算下推自动提交采购单 {po_id} 失败: {e}")
+                raise BusinessLogicError(f"采购单 {po_id} 提交失败: {e}") from e
 
     async def get_push_records(
         self,
@@ -6340,7 +6330,7 @@ class DemandComputationService(AppBaseService):
         items: List[DemandComputationItem],
         *,
         generate_mode: str = "work_order_only",
-        work_order_granularity: str = "individual",
+        work_order_granularity: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """按与 generate_orders 一致的规则构建工单加载预览明细（数量三列）。"""
         from apps.kuaizhizao.services.work_order_group_service import WorkOrderGroupService
@@ -6383,7 +6373,9 @@ class DemandComputationService(AppBaseService):
 
         group_svc = WorkOrderGroupService()
         use_group_preview = (
-            self.normalize_work_order_granularity(work_order_granularity) == "grouped"
+            self.normalize_work_order_granularity(
+                work_order_granularity or self.resolve_default_work_order_granularity(computation)
+            ) == "grouped"
             and generate_mode in ("all", "work_order_only", "outsource_only")
             and bool(computation.demand_item_bom_trees)
         )
@@ -6804,6 +6796,11 @@ class DemandComputationService(AppBaseService):
         outsource_count = 0
         purchase_items_with_supplier = 0
         purchase_items_without_supplier = 0
+        selected_production_ids = (
+            set(int(i) for i in preview_selected_item_ids)
+            if preview_selected_item_ids is not None
+            else None
+        )
 
         for item in items:
             st = item.material_source_type
@@ -6812,11 +6809,24 @@ class DemandComputationService(AppBaseService):
             if st in (SOURCE_TYPE_MAKE, SOURCE_TYPE_CONFIGURE):
                 if item.suggested_work_order_quantity and item.suggested_work_order_quantity > 0:
                     make_count += 1
+                    if production != "work_order" or (
+                        selected_production_ids is not None
+                        and int(item.id) not in selected_production_ids
+                    ):
+                        continue
                     validation_passed, errors = await validate_material_source_config(
                         tenant_id=tenant_id,
                         material_id=item.material_id,
                         source_type=st,
                     )
+                    from apps.kuaizhizao.utils.mrp_bom_snapshot import build_mrp_bom_snapshot_for_material
+
+                    bom_snapshot = await build_mrp_bom_snapshot_for_material(
+                        tenant_id, computation, int(item.material_id)
+                    )
+                    if not bom_snapshot.get("product_bom_version"):
+                        errors = [*errors, "无已审核且生效的BOM版本，请先审核BOM后重新执行MRP"]
+                        validation_passed = False
                     if not validation_passed:
                         validation_failures.append({
                             "material_code": item.material_code,
@@ -6828,6 +6838,11 @@ class DemandComputationService(AppBaseService):
             elif st == SOURCE_TYPE_OUTSOURCE:
                 if item.suggested_work_order_quantity and item.suggested_work_order_quantity > 0:
                     outsource_count += 1
+                    if production != "work_order" or (
+                        selected_production_ids is not None
+                        and int(item.id) not in selected_production_ids
+                    ):
+                        continue
                     validation_passed, errors = await validate_material_source_config(
                         tenant_id=tenant_id,
                         material_id=item.material_id,
@@ -6988,7 +7003,9 @@ class DemandComputationService(AppBaseService):
             and not outsource_only
             and not can_direct_wo
         )
-        has_blocking_issues = requires_production_plan or bool(validation_failures) or (
+        has_blocking_issues = requires_production_plan or (
+            resolved_push_mode == "confirm" and bool(validation_failures)
+        ) or (
             pushable_count == 0 and bool(production or purchase)
         )
         blocking_reason = blocking_reasons[0] if has_blocking_issues and blocking_reasons else None
@@ -7015,7 +7032,7 @@ class DemandComputationService(AppBaseService):
             "work_order_group_count": work_order_group_count,
             "work_order_granularity": wo_granularity,
             "pushable_demand_line_count": pushable_demand_line_count,
-            "group_work_order_eligible": pushable_demand_line_count > 1
+            "group_work_order_eligible": pushable_demand_line_count > 0
             and bool(computation.demand_item_bom_trees),
             "outsource_work_order_count": outsource_work_order_count,
             "purchase_requisition_count": purchase_requisition_count,
@@ -7258,6 +7275,11 @@ class DemandComputationService(AppBaseService):
             bom_snap = await build_mrp_bom_snapshot_for_material(
                 tenant_id, computation, int(item.material_id)
             )
+            if not allow_draft and not bom_snap.get("product_bom_version"):
+                raise BusinessLogicError(
+                    f"物料 {item.material_code} ({item.material_name}) "
+                    "无已审核且生效的BOM版本，请先审核BOM后重新执行MRP"
+                )
             work_order_data = WorkOrderCreate(
                 code_rule="WORK_ORDER_CODE",
                 product_id=item.material_id,

@@ -434,7 +434,7 @@ def test_group_preview_item_id_is_computation_item_id(monkeypatch):
     assert rows[0]["max_push_quantity"] == 10
 
 
-def test_single_demand_line_forces_individual_work_order_granularity(monkeypatch):
+def test_single_demand_line_preserves_grouped_work_order_granularity(monkeypatch):
     import asyncio
 
     from apps.kuaizhizao.services.work_order_group_service import WorkOrderGroupService
@@ -489,7 +489,7 @@ def test_single_demand_line_forces_individual_work_order_granularity(monkeypatch
 
     effective, count = asyncio.run(_run())
     assert count == 1
-    assert effective == "individual"
+    assert effective == "grouped"
 
 
 def test_grouped_push_counts_one_group_for_multi_line_order():

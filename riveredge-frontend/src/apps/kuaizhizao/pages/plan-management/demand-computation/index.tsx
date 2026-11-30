@@ -176,7 +176,6 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts'
 import { buildKuaizhizaoPullCreateMenuItems, resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry'
-import { handoffDemandComputationToWorkOrderPull } from '../../../utils/documentFlowHandoff'
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions'
 import { SupplierSelectDropdown } from '../../../../master-data/components/SupplierSelectDropdown'
 import {
@@ -188,6 +187,7 @@ import {
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut'
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut'
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
+import { getApiErrorMessage } from '../../../../../utils/errorHandler'
 
 const DEMAND_COMPUTATION_RESOURCE = 'kuaizhizao:plan-management-demand-computation'
 const MATERIAL_RESOURCE = 'master-data:material'
@@ -875,6 +875,7 @@ const DemandComputationPage: React.FC = () => {
     purchase?: 'requisition' | 'purchase_order'
   }>({})
   const [pushPanelLoading, setPushPanelLoading] = useState(false)
+  const [pushPreviewLoading, setPushPreviewLoading] = useState(false)
   const [pushPanelSubmitting, setPushPanelSubmitting] = useState(false)
   const [pushPreviewLoadError, setPushPreviewLoadError] = useState<string | null>(null)
   const [pushMode, setPushMode] = useState<'draft' | 'confirm'>('draft')
@@ -968,6 +969,7 @@ const DemandComputationPage: React.FC = () => {
       generate_mode?: 'work_order_only'
       push_mode?: 'draft' | 'confirm'
       work_order_granularity?: 'grouped' | 'individual'
+      production_item_ids?: number[]
     } = {}
     if (pushConfig.production) {
       params.production = pushConfig.production
@@ -978,10 +980,13 @@ const DemandComputationPage: React.FC = () => {
       }
     }
     if (pushConfig.purchase) params.purchase = pushConfig.purchase
-    if (pushConfig.purchase === 'purchase_order') params.push_mode = pushMode
+    if (pushConfig.purchase || pushConfig.production) params.push_mode = pushMode
+    let cancelled = false
+    setPushPreviewLoading(true)
     setPushPreviewLoadError(null)
     getPushPreview(pushPanelRecord.id!, Object.keys(params).length ? params : undefined)
       .then((data) => {
+        if (cancelled) return
         setPushPreviewData(data)
         setPushPreviewLoadError(null)
         if (
@@ -1009,9 +1014,14 @@ const DemandComputationPage: React.FC = () => {
         }
       })
       .catch((e: any) => {
+        if (cancelled) return
         setPushPreviewData(null)
         setPushPreviewLoadError(e?.response?.data?.detail || e?.message || t('app.kuaizhizao.demandComputation.pushPreviewFailed'))
       })
+      .finally(() => {
+        if (!cancelled) setPushPreviewLoading(false)
+      })
+    return () => { cancelled = true }
   }, [
     pushPanelRecord?.id,
     pushPanelLoading,
@@ -2115,121 +2125,99 @@ const DemandComputationPage: React.FC = () => {
     messageApi,
   ])
 
-  /** 下推面板确认执行 */
+  /** 下推面板确认执行：按预览所选明细直接创建工单与采购单据 */
   const handlePushPanelConfirm = async () => {
-    if (!pushPanelRecord) return
+    if (
+      !pushPanelRecord || pushPanelSubmitting || pushPanelLoading || pushPreviewLoading ||
+      !pushPreviewData || pushPreviewLoadError || pushPreviewData.has_blocking_issues
+    ) return
     const record = pushPanelRecord
     setPushPanelSubmitting(true)
     try {
-      const hasProduction = pushConfig.production
-      const hasPurchase = pushConfig.purchase
-      if (hasProduction || hasPurchase) {
-        let purchaseRequisitionItemIds: number[] | undefined
-        let productionItemIds: number[] | undefined
-        let purchaseOrderItemIds: number[] | undefined
-        if (pushConfig.purchase === 'requisition') {
-          const prRows = (pushPreviewData?.items || []).filter((row) =>
-            isDemandPushPreviewLineSelectable(row, { purchase: 'requisition' }),
-          )
-          if (prRows.length > 0) {
-            const selected = pushSelectedItemIds.filter((id) =>
-              prRows.some((row) => Number(row.item_id) === id),
-            )
-            if (!selected.length) {
-              messageApi.warning(t('app.kuaizhizao.purchaseRequisition.pull.selectLinesFirst'))
-              return
-            }
-            purchaseRequisitionItemIds = selected
-          }
-        }
-        if (pushConfig.purchase === 'purchase_order') {
-          const poRows = (pushPreviewData?.items || []).filter((row) =>
-            isDemandPushPreviewLineSelectable(row, { purchase: 'purchase_order' }),
-          )
-          if (poRows.length > 0) {
-            const selected = pushSelectedItemIds.filter((id) =>
-              poRows.some((row) => Number(row.item_id) === id),
-            )
-            if (!selected.length) {
-              messageApi.warning(t('app.kuaizhizao.purchaseRequisition.pull.selectLinesFirst'))
-              return
-            }
-            purchaseOrderItemIds = selected
-          }
-        }
-        if (pushConfig.production === 'work_order') {
-          const prodRows = (pushPreviewData?.items || []).filter((row) =>
-            isDemandPushPreviewLineSelectable(row, { production: 'work_order' }),
-          )
-          if (prodRows.length > 0) {
-            const selected = pushSelectedItemIds.filter((id) =>
-              prodRows.some((row) => Number(row.item_id) === id),
-            )
-            if (!selected.length) {
-              messageApi.warning(t('app.kuaizhizao.workOrder.computationPull.selectLinesFirst'))
-              return
-            }
-            productionItemIds = selected
-          }
-        }
-        // 仅采购申请 / 仅采购订单：与「工单+采购」一致，确认后直接建单，不跳转新建页 handoff
-        if (
-          hasProduction &&
-          !hasPurchase &&
-          pushConfig.production === 'work_order'
-        ) {
-          handoffDemandComputationToWorkOrderPull(navigate, record.id!, {
-            selectedItemIds: productionItemIds,
-            pushMode,
-            workOrderGranularity,
-          })
-          messageApi.success(
-            t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
-              target: pushToWorkOrderAction.targetLabel,
-            }),
-          )
-          setPushPanelRecord(null)
-          setIncludeSalesOrderAttachments(false)
-          invalidateStatistics()
-          actionRef.current?.reload()
-          if (drawerVisible && currentComputation?.id === record.id) {
-            void getDemandComputation(record.id!, true)
-              .then(setCurrentComputation)
-              .catch(() => {})
-            setComputationTrackingRefreshKey((k) => k + 1)
-          }
-          return
-        }
-        await pushAll(record.id!, {
-          production: pushConfig.production,
-          purchase: pushConfig.purchase,
-          include_outsource: true,
-          push_mode: pushMode,
-          purchase_requisition_item_ids: purchaseRequisitionItemIds,
-          production_item_ids: productionItemIds,
-          purchase_order_item_ids: purchaseOrderItemIds,
-          include_sales_order_attachments:
-            showIncludeSalesOrderAttachmentsOption && includeSalesOrderAttachments,
-          work_order_granularity: pushConfig.production === 'work_order'
-            ? workOrderGranularity
-            : undefined,
-        })
-        if (hasProduction && hasPurchase) {
-          messageApi.success(t('app.kuaizhizao.demandComputation.pushSuccess'))
-        } else if (hasProduction) {
-          messageApi.success(t('app.kuaizhizao.demandComputation.workOrderPushSuccess'))
-        } else if (pushConfig.purchase === 'purchase_order') {
-          messageApi.success(t('app.kuaizhizao.demandComputation.purchaseOrderPushSuccess'))
-        } else {
-          messageApi.success(t('app.kuaizhizao.demandComputation.requisitionPushSuccess'))
-        }
-      } else {
+      const hasProduction = Boolean(pushConfig.production)
+      const hasPurchase = Boolean(pushConfig.purchase)
+      if (!hasProduction && !hasPurchase) {
         messageApi.warning(t('app.kuaizhizao.demandComputation.pushSelectAtLeastOne'))
         return
       }
+
+      let purchaseRequisitionItemIds: number[] | undefined
+      let productionItemIds: number[] | undefined
+      let purchaseOrderItemIds: number[] | undefined
+
+      if (pushConfig.purchase === 'requisition') {
+        const prRows = (pushPreviewData.items || []).filter((row) =>
+          isDemandPushPreviewLineSelectable(row, { purchase: 'requisition' }),
+        )
+        if (prRows.length > 0) {
+          const selected = pushSelectedItemIds.filter((id) =>
+            prRows.some((row) => Number(row.item_id) === id),
+          )
+          if (!selected.length) {
+            messageApi.warning(t('app.kuaizhizao.purchaseRequisition.pull.selectLinesFirst'))
+            return
+          }
+          purchaseRequisitionItemIds = [...new Set(selected)]
+        }
+      }
+      if (pushConfig.purchase === 'purchase_order') {
+        const poRows = (pushPreviewData.items || []).filter((row) =>
+          isDemandPushPreviewLineSelectable(row, { purchase: 'purchase_order' }),
+        )
+        if (poRows.length > 0) {
+          const selected = pushSelectedItemIds.filter((id) =>
+            poRows.some((row) => Number(row.item_id) === id),
+          )
+          if (!selected.length) {
+            messageApi.warning(t('app.kuaizhizao.purchaseRequisition.pull.selectLinesFirst'))
+            return
+          }
+          purchaseOrderItemIds = [...new Set(selected)]
+        }
+      }
+      if (pushConfig.production === 'work_order') {
+        const prodRows = (pushPreviewData.items || []).filter((row) =>
+          isDemandPushPreviewLineSelectable(row, { production: 'work_order' }),
+        )
+        const selected = pushSelectedItemIds.filter((id) =>
+          prodRows.some((row) => Number(row.item_id) === id),
+        )
+        if (!selected.length) {
+          messageApi.warning(t('app.kuaizhizao.workOrder.computationPull.selectLinesFirst'))
+          return
+        }
+        productionItemIds = [...new Set(selected)]
+      }
+
+      const result = await pushAll(record.id!, {
+        production: pushConfig.production,
+        purchase: pushConfig.purchase,
+        include_outsource: true,
+        push_mode: pushMode,
+        purchase_requisition_item_ids: purchaseRequisitionItemIds,
+        production_item_ids: productionItemIds,
+        purchase_order_item_ids: purchaseOrderItemIds,
+        include_sales_order_attachments:
+          showIncludeSalesOrderAttachmentsOption && includeSalesOrderAttachments,
+        work_order_granularity: pushConfig.production === 'work_order'
+          ? workOrderGranularity
+          : undefined,
+      })
+      if (!result.success) throw new Error(result.message)
+      if (hasProduction && hasPurchase) {
+        messageApi.success(t('app.kuaizhizao.demandComputation.pushSuccess'))
+      } else if (hasProduction) {
+        messageApi.success(t('app.kuaizhizao.demandComputation.workOrderPushSuccess'))
+      } else if (pushConfig.purchase === 'purchase_order') {
+        messageApi.success(t('app.kuaizhizao.demandComputation.purchaseOrderPushSuccess'))
+      } else {
+        messageApi.success(t('app.kuaizhizao.demandComputation.requisitionPushSuccess'))
+      }
+
       setPushPanelRecord(null)
       setIncludeSalesOrderAttachments(false)
-      invalidateStatistics(); actionRef.current?.reload()
+      invalidateStatistics()
+      actionRef.current?.reload()
       if (drawerVisible && currentComputation?.id === record.id) {
         void getDemandComputation(record.id!, true)
           .then(setCurrentComputation)
@@ -2237,7 +2225,7 @@ const DemandComputationPage: React.FC = () => {
         setComputationTrackingRefreshKey((k) => k + 1)
       }
     } catch (e: any) {
-      messageApi.error(e?.response?.data?.detail || t('app.kuaizhizao.demandComputation.pushFailed'))
+      messageApi.error(getApiErrorMessage(e, t('app.kuaizhizao.demandComputation.pushFailed')))
     } finally {
       setPushPanelSubmitting(false)
     }
@@ -3226,12 +3214,16 @@ const DemandComputationPage: React.FC = () => {
         open={!!pushPanelRecord}
         title={t('app.kuaizhizao.demandComputation.pushPanelTitle', { code: pushPanelRecord?.computation_code || '' })}
         width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
-        okText={t('app.kuaizhizao.demandComputation.confirmPush')}
+        okText={t(pushConfig.production === 'work_order'
+          ? 'app.kuaizhizao.salesOrder.confirmPush'
+          : 'app.kuaizhizao.demandComputation.confirmPush')}
         confirmLoading={pushPanelSubmitting}
         onOk={handlePushPanelConfirm}
         okButtonProps={{
           disabled:
             pushPanelLoading ||
+            pushPreviewLoading ||
+            pushPanelSubmitting ||
             !!pushPreviewLoadError ||
             !!pushPreviewData?.has_blocking_issues ||
             !(pushPreviewData?.items || []).some(
@@ -3253,6 +3245,7 @@ const DemandComputationPage: React.FC = () => {
             })(),
         }}
         onCancel={() => {
+          if (pushPanelSubmitting) return
           setPushPanelRecord(null)
           setPushOptions(null)
           setPushPreviewData(null)
