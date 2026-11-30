@@ -411,6 +411,14 @@ export default {
   'ui.placeholder.loading': '加载中...',
   'ui.placeholder.searchMenu': '搜索菜单、功能...',
   'ui.search.menuPinyinLoading': '正在匹配菜单，请稍候',
+  'pages.dashboard.updateLog.entries.partner-statement-ledger-by-invoice-default-r01.title':
+    '对账单默认根据发票立账',
+  'pages.dashboard.updateLog.entries.partner-statement-ledger-by-invoice-default-r01.description':
+    '往来对账单立账方式将「根据发票立账」排在「立即立账」之前，新建默认根据发票立账；已保存单据仍沿用原方式。需重启后端并更新 Web 端。',
+  'pages.dashboard.updateLog.entries.partner-statement-preview-source-line-r02.title':
+    '新建对账单勾选只带入所选物料行',
+  'pages.dashboard.updateLog.entries.partner-statement-preview-source-line-r02.description':
+    '预览接口补回物料编码、名称与源单行 ID；勾选一行只生成该物料明细，不再因接口丢掉行 ID 而把整张入库单其它行一并带入。需重启后端并更新 Web 端。',
   'pages.dashboard.updateLog.entries.partner-statement-create-partial-material-lines-r01.title':
     '新建对账单按勾选明细行生成',
   'pages.dashboard.updateLog.entries.partner-statement-create-partial-material-lines-r01.description':
@@ -27950,7 +27958,7 @@ export default {
   'app.kuaicaiwu.partnerStatement.createPendingDocFullyReconciledTag': '已对清',
   'app.kuaicaiwu.partnerStatement.createEligibleExistingStatement': '本月已有单号',
   'app.kuaicaiwu.partnerStatement.createGenerateDirectHint':
-    '默认全选待纳入单据，可取消勾选后仅对选中单生成；生成后仍可在详情调整本次对账金额。',
+    '默认全选待纳入明细，可取消勾选后仅对选中行生成；生成后仍可在详情调整本次对账金额。',
   'app.kuaicaiwu.partnerStatement.loadingEligiblePartners': '正在加载有待对账的往来单位…',
   'app.kuaicaiwu.partnerStatement.noEligiblePartnersInPeriod': '所选期间内暂无有待对账明细的往来单位',
   'app.kuaicaiwu.partnerStatement.noEligiblePartnersMatchSearch': '无匹配的待对账往来单位',
