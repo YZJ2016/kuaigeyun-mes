@@ -143,7 +143,7 @@ import {
   renderDocumentLineMaterialsPreview,
 } from '../shared/documentLineMaterialsPreview';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
-import { flattenDocumentDetailRows, resolveDetailTableViewMode } from '../../shared/detailTableFlatRows';
+import { flattenDocumentDetailRows } from '../../shared/detailTableFlatRows';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../components/document-tracking-panel';
 import { WarehouseTraceBriefPrimaryActions } from '../../warehouse-management/WarehouseTraceBriefFooter';
 import {
@@ -337,18 +337,13 @@ const ShipmentNoticesPage: React.FC = () => {
     [defaultUnit],
   );
   const actionRef = useRef<ActionType>(null);
-  const [viewTypeState, setViewTypeState] = useState<'table' | 'detailTable' | 'help'>(() =>
+  const [viewTypeState, setViewTypeState] = useState<'table' | 'help'>(() =>
     readPersistedUniTableViewType(SHIPMENT_NOTICE_LIST_PERSISTENCE_ID, 'table', [
       'table',
-      'detailTable',
       'help',
-    ]) as 'table' | 'detailTable' | 'help',
+    ]) as 'table' | 'help',
   );
-  const dataViewMode = resolveDetailTableViewMode(viewTypeState);
-  const dataViewModeRef = useRef(dataViewMode);
-  useEffect(() => {
-    dataViewModeRef.current = dataViewMode;
-  }, [dataViewMode]);
+  const dataViewModeRef = useRef<'order' | 'detail'>('order');
   const { message: messageApi, modal: modalApi } = App.useApp();
   const { token } = AntdTheme.useToken();
   const noticeDetailDrawerZIndex = token.zIndexPopupBase;
@@ -551,7 +546,6 @@ const ShipmentNoticesPage: React.FC = () => {
   }, [invalidateMenuBadgeCounts, messageApi, selectedNoticesForBatch, shipmentNoticePerms, t]);
 
   const shipmentNoticeToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(() => {
-    if (viewTypeState === 'detailTable') return [];
     return [
       ...shipmentNoticeToolbarAuditMenus.submitItems,
       { key: 'shipment-notice-batch-div', label: '—', disabled: true, onClick: () => {} },
@@ -872,7 +866,7 @@ const ShipmentNoticesPage: React.FC = () => {
     ],
   );
 
-  const detailTableColumns: ProColumns<ShipmentNoticeItemRow>[] = useMemo(
+  const _detailTableColumnsDisabled: ProColumns<ShipmentNoticeItemRow>[] = useMemo(
     () => [
       {
         title: t('app.kuaizhizao.shipmentNotice.colCustomerNotice'),
@@ -2511,17 +2505,15 @@ const ShipmentNoticesPage: React.FC = () => {
           columnPersistenceId={SHIPMENT_NOTICE_LIST_PERSISTENCE_ID}
           headerTitle={t('app.kuaizhizao.shipmentNotice.title')}
           actionRef={actionRef}
-          rowKey={dataViewMode === 'detail' ? '_rowKey' : 'id'}
+          rowKey="id"
           columns={columns}
-          viewTypes={['table', 'detailTable', 'help']}
+          viewTypes={['table', 'help']}
           defaultViewType={viewTypeState === 'help' ? 'table' : viewTypeState}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.shipmentNotice)}
           onViewTypeChange={(v) => {
-            dataViewModeRef.current = resolveDetailTableViewMode(v as 'table' | 'detailTable' | 'help');
-            setViewTypeState(v as 'table' | 'detailTable' | 'help');
+            setViewTypeState(v as 'table' | 'help');
             setTimeout(() => actionRef.current?.reload(), 0);
           }}
-          detailTableColumns={detailTableColumns}
           onTableDataChange={(rows) => {
             if (dataViewModeRef.current === 'order') {
               tableRowsRef.current = rows as ShipmentNotice[];
@@ -2574,7 +2566,7 @@ const ShipmentNoticesPage: React.FC = () => {
               buttonText={t('components.uniAction.audit')}
             />,
           ]}
-          enableRowSelection={viewTypeState !== 'detailTable'}
+          enableRowSelection
           selectedRowKeys={selectedRowKeys}
           onRowSelectionChange={setSelectedRowKeys}
           showDeleteButton
@@ -2582,17 +2574,13 @@ const ShipmentNoticesPage: React.FC = () => {
           onDelete={handleBatchDelete}
           deleteConfirmTitle={(count) => t('app.kuaizhizao.shipmentNotice.confirmBatchDelete', { count })}
           toolBarActionsAfterBatch={[
-            ...(viewTypeState !== 'detailTable'
-              ? [
-                  <UniBatchMenuButton
-                    key="shipment-notice-batch-actions"
-                    selectedRowKeys={selectedRowKeys}
-                    menuItems={shipmentNoticeToolbarBatchMenuItems}
-                    buttonText={t('components.uniBatch.batchActions')}
-                    appendAuditDetail={false}
-                  />,
-                ]
-              : []),
+            <UniBatchMenuButton
+              key="shipment-notice-batch-actions"
+              selectedRowKeys={selectedRowKeys}
+              menuItems={shipmentNoticeToolbarBatchMenuItems}
+              buttonText={t('components.uniBatch.batchActions')}
+              appendAuditDetail={false}
+            />,
             <UniCapabilityBatchButton
               key="shipment-notice-withdraw"
               selectedRowKeys={selectedRowKeys}
