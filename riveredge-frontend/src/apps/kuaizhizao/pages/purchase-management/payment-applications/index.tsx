@@ -132,6 +132,10 @@ import {
   formatDateBySiteSetting,
   todaySiteDateString,
 } from '../../../../../utils/format';
+import {
+  renderDocumentAmountDisplay,
+  renderDocumentPartyNameDisplay,
+} from '../../../utils/documentFieldDisplay';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { coerceFormDate, toApiDateString } from '../../../../../utils/formDate';
 import { normalizeFormListItems } from '../../../../../utils/formListItems';
@@ -1078,6 +1082,11 @@ const PaymentApplicationsPage: React.FC = () => {
             render: (_, r) => (
               <UniTableStackedPrimaryCell
                 primary={String(r.supplierName ?? '')}
+                primaryContent={renderDocumentPartyNameDisplay(
+                  r.supplierName,
+                  RESOURCE,
+                  'supplier_name',
+                )}
                 secondary={String(r.applicationCode ?? '')}
                 onSecondaryClick={() => void openDetail(r)}
               />
@@ -1115,7 +1124,8 @@ const PaymentApplicationsPage: React.FC = () => {
             uniTableKeepWidth: true,
             resizable: false,
             hideInSearch: true,
-            render: (_, r) => formatCurrencyAmount(r.totalRequestAmount),
+            render: (_, r) =>
+              renderDocumentAmountDisplay(r.totalRequestAmount, RESOURCE, 'total_request_amount'),
           },
           {
             title: t('app.kuaizhizao.paymentApplication.remainingAmount'),
@@ -1127,7 +1137,8 @@ const PaymentApplicationsPage: React.FC = () => {
             uniTableKeepWidth: true,
             resizable: false,
             hideInSearch: true,
-            render: (_, r) => formatCurrencyAmount(r.remainingAmount),
+            render: (_, r) =>
+              renderDocumentAmountDisplay(r.remainingAmount, RESOURCE, 'remaining_amount'),
           },
           {
             title: t('app.kuaizhizao.paymentApplication.applicationDate'),
@@ -2190,7 +2201,7 @@ const PaymentApplicationsPage: React.FC = () => {
           <>
             <Descriptions column={2} size="small" bordered>
               <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.supplierName')}>
-                {detail.supplierName}
+                {renderDocumentPartyNameDisplay(detail.supplierName, RESOURCE, 'supplier_name')}
               </Descriptions.Item>
               <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.col.paymentSettlement')}>
                 {(() => {
@@ -2220,10 +2231,14 @@ const PaymentApplicationsPage: React.FC = () => {
                   : '—'}
               </Descriptions.Item>
               <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.totalRequestAmount')}>
-                {formatCurrencyAmount(detail.totalRequestAmount)}
+                {renderDocumentAmountDisplay(
+                  detail.totalRequestAmount,
+                  RESOURCE,
+                  'total_request_amount',
+                )}
               </Descriptions.Item>
               <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.remainingAmount')}>
-                {formatCurrencyAmount(detail.remainingAmount)}
+                {renderDocumentAmountDisplay(detail.remainingAmount, RESOURCE, 'remaining_amount')}
               </Descriptions.Item>
               <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.paymentMethod')}>
                 {formatPaymentMethod(detail.paymentMethod, t)}

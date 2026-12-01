@@ -47,7 +47,11 @@ import {
 } from '../../../services/finance/sales-invoice';
 import DocumentAttachmentsField from '../../../../kuaizhizao/components/DocumentAttachmentsField';
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../../kuaizhizao/utils/documentAttachments';
-import { formatDateTime, formatCurrencyAmount } from '../../../../../utils/format';
+import { formatDateTime } from '../../../../../utils/format';
+import {
+  resolveDocumentStackedPartyPrimary,
+  renderDocumentAmountDisplay,
+} from '../../../../kuaizhizao/utils/documentFieldDisplay';
 import {
   FINANCE_INVOICE_PINNED_REVIEW_FIELD,
   financeDocCodePartnerSearchColumns,
@@ -388,15 +392,17 @@ const SalesInvoicesPage: React.FC = () => {
         hideInSearch: true,
         sorter: true,
         ellipsis: false,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.customer_name ?? '')}
-            secondary={String(r.invoice_code ?? displaySalesInvoiceListCode(r))}
-            onSecondaryClick={() =>
-              navigate(`${LIST_BASE}/${r.id}`)
-            }
-          />
-        ),
+        render: (_, r) => {
+          const party = resolveDocumentStackedPartyPrimary(SALES_INVOICE_RESOURCE, r);
+          return (
+            <UniTableStackedPrimaryCell
+              primary={party?.primary ?? String(r.customer_name ?? '')}
+              primaryContent={party?.primaryContent}
+              secondary={String(r.invoice_code ?? displaySalesInvoiceListCode(r))}
+              onSecondaryClick={() => navigate(`${LIST_BASE}/${r.id}`)}
+            />
+          );
+        },
       },
       {
         title: t('app.kuaicaiwu.common.customer'),
@@ -469,7 +475,6 @@ const SalesInvoicesPage: React.FC = () => {
       {
         title: t(`${P}.col.exclTax`),
         dataIndex: 'invoice_amount',
-        valueType: 'money',
         align: 'right',
         width: 130,
         minWidth: 130,
@@ -477,11 +482,12 @@ const SalesInvoicesPage: React.FC = () => {
         resizable: false,
         hideInSearch: true,
         sorter: true,
+        render: (_, r) =>
+          renderDocumentAmountDisplay(r.invoice_amount, SALES_INVOICE_RESOURCE, 'invoice_amount'),
       },
       {
         title: t(`${P}.col.taxAmount`),
         dataIndex: 'tax_amount',
-        valueType: 'money',
         align: 'right',
         width: 110,
         minWidth: 110,
@@ -489,11 +495,12 @@ const SalesInvoicesPage: React.FC = () => {
         resizable: false,
         hideInSearch: true,
         sorter: true,
+        render: (_, r) =>
+          renderDocumentAmountDisplay(r.tax_amount, SALES_INVOICE_RESOURCE, 'tax_amount'),
       },
       {
         title: t('app.kuaicaiwu.invoice.col.totalAmount'),
         dataIndex: 'total_amount',
-        valueType: 'money',
         align: 'right',
         width: 130,
         minWidth: 130,
@@ -503,7 +510,7 @@ const SalesInvoicesPage: React.FC = () => {
         sorter: true,
         render: (_, record) => (
           <span style={{ fontWeight: 'bold', color: '#1677ff' }}>
-            {formatCurrencyAmount(record.total_amount)}
+            {renderDocumentAmountDisplay(record.total_amount, SALES_INVOICE_RESOURCE, 'total_amount')}
           </span>
         ),
       },

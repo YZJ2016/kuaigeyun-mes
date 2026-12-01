@@ -66,6 +66,11 @@ import DocumentAttachmentsField from '../../../../kuaizhizao/components/Document
 import { normalizeDocumentAttachments } from '../../../../kuaizhizao/utils/documentAttachments';
 import { formatDateTime, todaySiteDateString, formatCurrencyAmount, formatAmount } from '../../../../../utils/format';
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
+import { KUAICAIWU_RECEIVABLE_FIELD_RESOURCE as AR_FIELD } from '../../../../../constants/fieldPermissionResources';
+import {
+  resolveDocumentStackedPartyPrimary,
+  renderDocumentAmountDisplay,
+} from '../../../../kuaizhizao/utils/documentFieldDisplay';
 import {
   DocumentPushProgressBar,
   DOCUMENT_PROGRESS_COLUMN_DEFAULTS,
@@ -901,9 +906,12 @@ const ReceivableList: React.FC = () => {
             hideInSearch: true,
             sorter: true,
             ellipsis: false,
-            render: (_, entity) => (
+            render: (_, entity) => {
+                const party = resolveDocumentStackedPartyPrimary(AR_FIELD, entity);
+                return (
                 <UniTableStackedPrimaryCell
-                    primary={String(entity.customer_name ?? '')}
+                    primary={party?.primary ?? ''}
+                    primaryContent={party?.primaryContent}
                     secondary={String(entity.receivable_code ?? '')}
                     onSecondaryClick={() =>
                         navigate(`/apps/kuaicaiwu/finance-management/receivables/${entity.id}`)
@@ -932,7 +940,8 @@ const ReceivableList: React.FC = () => {
                         })()
                     }
                 />
-            ),
+            );
+            },
         },
         {
             title: t(`${P}.col.customerName`),
@@ -966,7 +975,6 @@ const ReceivableList: React.FC = () => {
         {
             title: t(`${P}.col.totalAmount`),
             dataIndex: 'total_amount',
-            valueType: 'money',
             align: 'right',
             width: 120,
             minWidth: 120,
@@ -974,6 +982,7 @@ const ReceivableList: React.FC = () => {
             resizable: false,
             hideInSearch: true,
             sorter: true,
+            render: (_, r) => renderDocumentAmountDisplay(r.total_amount, AR_FIELD, 'total_amount'),
         },
         {
             title: t(`${P}.col.receivedAmount`),

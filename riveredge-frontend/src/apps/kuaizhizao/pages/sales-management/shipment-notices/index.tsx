@@ -32,6 +32,11 @@ import {
   hasCustomFieldsDetailContent,
 } from '../../../../../components/custom-fields';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
+import { KUAIZHIZAO_SHIPMENT_NOTICE_FIELD_RESOURCE as SN_FIELD } from '../../../../../constants/fieldPermissionResources';
+import {
+  resolveDocumentStackedPartyPrimary,
+  renderDocumentAmountDisplay,
+} from '../../../utils/documentFieldDisplay';
 import {
   UniTableStackedPrimaryCell,
   MaterialStackedCell,
@@ -650,12 +655,16 @@ const ShipmentNoticesPage: React.FC = () => {
       fixed: 'left',
       sorter: true,
       fieldProps: { placeholder: t('app.kuaizhizao.shipmentNotice.colNoticeCode') },
-      render: (_, record) => (
-        <UniTableStackedPrimaryCell
-          primary={String(record.customer_name ?? '')}
-          secondary={String(record.notice_code ?? '')}
-        />
-      ),
+      render: (_, record) => {
+        const party = resolveDocumentStackedPartyPrimary(SN_FIELD, record);
+        return (
+          <UniTableStackedPrimaryCell
+            primary={party?.primary ?? ''}
+            primaryContent={party?.primaryContent}
+            secondary={String(record.notice_code ?? '')}
+          />
+        );
+      },
     },
     {
       title: t('app.kuaizhizao.quotation.form.customer'),
@@ -877,12 +886,16 @@ const ShipmentNoticesPage: React.FC = () => {
         fixed: 'left',
         hideInSearch: false,
         fieldProps: { placeholder: t('app.kuaizhizao.shipmentNotice.colNoticeCode') },
-        render: (_, record) => (
-          <UniTableStackedPrimaryCell
-            primary={String(record.customer_name ?? '')}
-            secondary={String(record.notice_code ?? '')}
-          />
-        ),
+        render: (_, record) => {
+          const party = resolveDocumentStackedPartyPrimary(SN_FIELD, record);
+          return (
+            <UniTableStackedPrimaryCell
+              primary={party?.primary ?? ''}
+              primaryContent={party?.primaryContent}
+              secondary={String(record.notice_code ?? '')}
+            />
+          );
+        },
       },
       {
         title: t('app.kuaizhizao.shipmentNotice.colNoticeCode'),
@@ -935,7 +948,7 @@ const ShipmentNoticesPage: React.FC = () => {
         resizable: false,
         align: 'right',
         render: (text: unknown, record: any) =>
-          `${resolveDocumentCurrencyInputPrefix(record?.currency_code)}${formatPrice(text)}`,
+          renderDocumentAmountDisplay(text, SN_FIELD, 'unit_price', record?.currency_code),
       },
       {
         title: t('app.kuaizhizao.shipmentNotice.amount'),
@@ -946,7 +959,7 @@ const ShipmentNoticesPage: React.FC = () => {
         resizable: false,
         align: 'right',
         render: (text: unknown, record: any) =>
-          `${resolveDocumentCurrencyInputPrefix(record?.currency_code)}${formatAmount(text)}`,
+          renderDocumentAmountDisplay(text, SN_FIELD, 'total_amount', record?.currency_code),
       },
       {
         title: t('app.kuaizhizao.shipmentNotice.plannedShipDate'),

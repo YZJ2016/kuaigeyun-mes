@@ -50,6 +50,13 @@ from fastapi.responses import HTMLResponse
 from fastapi import HTTPException, status as http_status
 from loguru import logger
 
+from apps.kuaizhizao.utils.document_field_mask import (
+    KUAIZHIZAO_PURCHASE_ORDER_RESOURCE,
+    mask_kuaizhizao_dict,
+    mask_kuaizhizao_model,
+    mask_kuaizhizao_page,
+)
+
 
 # 注意：路由前缀为空，因为应用路由注册时会自动添加 /apps/kuaizhizao 前缀
 router = APIRouter(
@@ -58,29 +65,6 @@ router = APIRouter(
 )
 
 purchase_order_sync_service = PurchaseOrderSyncService()
-
-_PURCHASE_ORDER_FIELD_RESOURCE = "kuaizhizao:purchase-order"
-
-
-async def mask_purchase_order_read_payload(tenant_id: int, user_id: int, payload: Any) -> Any:
-    """采购订单读出口：金额 / 客商名按现有字段策略脱敏，含嵌套行与汇总。"""
-    from core.services.authorization.permission_policy_service import PermissionPolicyService
-
-    if isinstance(payload, list):
-        return await PermissionPolicyService.apply_field_masks_to_list(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            resource=_PURCHASE_ORDER_FIELD_RESOURCE,
-            payloads=payload,
-        )
-    if isinstance(payload, dict):
-        return await PermissionPolicyService.apply_field_masks_to_dict(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            resource=_PURCHASE_ORDER_FIELD_RESOURCE,
-            payload=payload,
-        )
-    return payload
 
 
 @router.get(
@@ -268,13 +252,15 @@ async def list_purchase_orders(
         pending_my_review=pending_my_review,
     )
 
-    result = await PurchaseService().list_purchase_orders(
-        tenant_id, params, current_user=current_user
-    )
-    rows = result.get("data") if isinstance(result, dict) else None
-    if isinstance(rows, list):
-        result["data"] = await mask_purchase_order_read_payload(
-            tenant_id, int(current_user.id), rows
+    result = await PurchaseService().list_purchase_orders(tenant_id, params, current_user=current_user)
+    if isinstance(result, dict) and isinstance(result.get("data"), list):
+        return await mask_kuaizhizao_page(
+            tenant_id=tenant_id,
+            user_id=current_user.id,
+            resource=KUAIZHIZAO_PURCHASE_ORDER_RESOURCE,
+            page=result,
+            rows_key="data",
+            row_items_key="items",
         )
     return result
 
@@ -426,10 +412,11 @@ async def get_purchase_order_statistics(
         annual_total_amount = 0; monthly_arrival_rate = 0; supplier_on_time_rate = 0
         trend_annual = [0] * 7
 
-    return await mask_purchase_order_read_payload(
-        tenant_id,
-        int(current_user.id),
-        {
+    return await mask_kuaizhizao_dict(
+        tenant_id=tenant_id,
+        user_id=int(current_user.id),
+        resource=KUAIZHIZAO_PURCHASE_ORDER_RESOURCE,
+        payload={
             "active_count": active_count,
             "pending_review_count": pending_review_count,
             "in_progress_count": in_progress_count,
@@ -754,7 +741,7 @@ async def pull_purchase_order_from_inquiry(
 async def get_purchase_order(
     order_id: int = Path(..., description="采购订单ID"),
     current_user: CurrentUser = Depends(get_current_user),
-    tenant_id: int = Depends(get_current_tenant)
+    tenant_id: int = Depends(get_current_tenant),
 ):
     """
     根据ID获取采购订单详情
@@ -762,10 +749,13 @@ async def get_purchase_order(
     - **order_id**: 采购订单ID
     """
     order = await PurchaseService().get_purchase_order_by_id(tenant_id, order_id)
-    masked = await mask_purchase_order_read_payload(
-        tenant_id, int(current_user.id), order.model_dump()
+    return await mask_kuaizhizao_model(
+        tenant_id=tenant_id,
+        user_id=current_user.id,
+        resource=KUAIZHIZAO_PURCHASE_ORDER_RESOURCE,
+        model=order,
+        items_key="items",
     )
-    return PurchaseOrderResponse.model_validate(masked)
 
 
 @router.get("/purchase-orders/{order_id}/demand-source-chain", summary="Purchase order demand source chain")
