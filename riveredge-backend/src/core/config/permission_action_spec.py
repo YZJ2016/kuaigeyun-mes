@@ -44,6 +44,8 @@ STANDARD_ACTIONS: set[str] = {
     "flow-generate",
     # 开放 API 凭证管理
     "manage",
+    # 详情抽屉附件中心 Tab（与单据 :read 解耦，工单等 manifest 单独声明）
+    "view-attachments",
 }
 
 def canonical_action(action: str) -> str:
@@ -88,6 +90,7 @@ ACTION_DISPLAY_LABELS: dict[str, str] = {
     "obsolete": "作废",
     "design": "设计",
     "upload-part-spec": "上传部品规格书",
+    "view-attachments": "详情附件",
 }
 
 PERMISSION_CODE_DISPLAY_LABELS: dict[str, str] = {
@@ -129,6 +132,7 @@ def permission_code_display_label(code: str) -> str:
 # 编写 manifest.permissions 时的动作顺序参考
 MANIFEST_ACTION_ORDER: tuple[str, ...] = (
     "read",
+    "view-attachments",
     "create",
     "delete",
     "update",

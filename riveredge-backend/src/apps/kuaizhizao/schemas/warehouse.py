@@ -824,7 +824,7 @@ class SalesDeliveryBase(BaseSchema):
     review_remarks: Optional[str] = Field(None, description="审核备注")
     status: str = Field("待出库", max_length=20, description="出库状态")
     total_quantity: float = Field(0, ge=0, description="总出库数量")
-    total_amount: float = Field(0, ge=0, description="总金额")
+    total_amount: Optional[float] = Field(None, ge=0, description="总金额（字段权限隐藏时为 null）")
     price_type: Optional[str] = Field(
         "tax_inclusive",
         max_length=20,
@@ -930,6 +930,9 @@ class SalesDeliveryUpdate(BaseSchema):
 
 class SalesDeliveryResponse(SalesDeliveryBase):
     """销售出库单响应schema"""
+    customer_name: Optional[str] = Field(
+        None, max_length=200, description="客户名称（字段权限隐藏客商时为 null）",
+    )
     id: int = Field(..., description="出库单ID")
     tenant_id: int = Field(..., description="租户ID")
     created_at: datetime = Field(..., description="创建时间")
@@ -1019,6 +1022,8 @@ class SalesDeliveryItemUpdate(SalesDeliveryItemBase):
 
 class SalesDeliveryItemResponse(SalesDeliveryItemBase):
     """销售出库单明细响应schema"""
+    unit_price: Optional[float] = Field(None, ge=0, description="单价（字段权限隐藏时为 null）")
+    total_amount: Optional[float] = Field(None, ge=0, description="金额（字段权限隐藏时为 null）")
     id: int = Field(..., description="明细ID")
     tenant_id: int = Field(..., description="租户ID")
     delivery_id: int = Field(..., description="出库单ID")
@@ -1107,9 +1112,9 @@ class PurchaseReceiptBase(BaseSchema):
     review_remarks: Optional[str] = Field(None, description="审核备注")
     status: str = Field("待入库", max_length=20, description="入库状态")
     total_quantity: float = Field(0, ge=0, description="总入库数量")
-    total_amount: float = Field(0, ge=0, description="未税合计")
-    tax_amount: float = Field(0, ge=0, description="税额")
-    net_amount: float = Field(0, ge=0, description="价税合计")
+    total_amount: Optional[float] = Field(None, ge=0, description="未税合计（字段权限隐藏时为 null）")
+    tax_amount: Optional[float] = Field(None, ge=0, description="税额（字段权限隐藏时为 null）")
+    net_amount: Optional[float] = Field(None, ge=0, description="价税合计（字段权限隐藏时为 null）")
     delivery_note: Optional[str] = Field(None, max_length=100, description="送货单号")
     invoice_number: Optional[str] = Field(None, max_length=100, description="发票号")
     notes: Optional[str] = Field(None, description="备注")
@@ -1193,6 +1198,8 @@ class PurchaseReceiptItemUpdate(PurchaseReceiptItemBase):
 
 class PurchaseReceiptItemResponse(PurchaseReceiptItemBase):
     """采购入库单明细响应schema"""
+    unit_price: Optional[float] = Field(None, ge=0, description="单价（字段权限隐藏时为 null）")
+    total_amount: Optional[float] = Field(None, ge=0, description="金额（字段权限隐藏时为 null）")
     id: int = Field(..., description="明细ID")
     tenant_id: int = Field(..., description="租户ID")
     receipt_id: int = Field(..., description="入库单ID")
@@ -1238,6 +1245,9 @@ class PurchaseReceiptFinanceOutcome(BaseSchema):
 
 class PurchaseReceiptResponse(PurchaseReceiptBase):
     """采购入库单响应schema"""
+    supplier_name: Optional[str] = Field(
+        None, max_length=200, description="供应商名称（字段权限隐藏客商时为 null）",
+    )
     id: int = Field(..., description="入库单ID")
     tenant_id: int = Field(..., description="租户ID")
     created_at: datetime = Field(..., description="创建时间")
@@ -1320,7 +1330,7 @@ class SalesReturnBase(BaseSchema):
     
     status: str = Field("待退货", max_length=20, description="退货状态")
     total_quantity: float = Field(0, ge=0, description="总退货数量")
-    total_amount: float = Field(0, ge=0, description="总金额")
+    total_amount: Optional[float] = Field(None, ge=0, description="总金额（字段权限隐藏时为 null）")
     currency_code: Optional[str] = Field("CNY", max_length=20, description="币种代码")
     exchange_rate: Decimal = Field(default=Decimal("1"), gt=0, description="汇率（相对本位币）")
     shipping_method: Optional[str] = Field(None, max_length=50, description="退货方式")
@@ -1345,6 +1355,9 @@ class SalesReturnUpdate(SalesReturnBase):
 
 class SalesReturnResponse(SalesReturnBase):
     """销售退货单响应schema"""
+    customer_name: Optional[str] = Field(
+        None, max_length=200, description="客户名称（字段权限隐藏客商时为 null）",
+    )
     id: int = Field(..., description="退货单ID")
     tenant_id: int = Field(..., description="租户ID")
     lifecycle: Optional[dict] = Field(None, description="生命周期（后端计算，供 UniLifecycleStepper 展示）")
@@ -1422,6 +1435,8 @@ class SalesReturnItemUpdate(SalesReturnItemBase):
 
 class SalesReturnItemResponse(SalesReturnItemBase):
     """销售退货单明细响应schema"""
+    unit_price: Optional[float] = Field(None, ge=0, description="单价（字段权限隐藏时为 null）")
+    total_amount: Optional[float] = Field(None, ge=0, description="金额（字段权限隐藏时为 null）")
     id: int = Field(..., description="明细ID")
     tenant_id: int = Field(..., description="租户ID")
     return_id: int = Field(..., description="退货单ID")
@@ -1476,7 +1491,7 @@ class PurchaseReturnBase(BaseSchema):
 
     status: str = Field("待退货", max_length=20, description="退货状态")
     total_quantity: float = Field(0, ge=0, description="总退货数量")
-    total_amount: float = Field(0, ge=0, description="总金额")
+    total_amount: Optional[float] = Field(None, ge=0, description="总金额（字段权限隐藏时为 null）")
     shipping_method: Optional[str] = Field(None, max_length=50, description="退货方式")
     tracking_number: Optional[str] = Field(None, max_length=100, description="物流单号")
     shipping_address: Optional[str] = Field(None, description="退货地址")
@@ -1531,6 +1546,9 @@ class PurchaseReturnFinanceOutcome(BaseSchema):
 
 class PurchaseReturnResponse(PurchaseReturnBase):
     """采购退货单响应schema"""
+    supplier_name: Optional[str] = Field(
+        None, max_length=200, description="供应商名称（字段权限隐藏客商时为 null）",
+    )
     id: int = Field(..., description="退货单ID")
     tenant_id: int = Field(..., description="租户ID")
     created_at: datetime = Field(..., description="创建时间")
@@ -1607,6 +1625,8 @@ class PurchaseReturnItemUpdate(PurchaseReturnItemBase):
 
 class PurchaseReturnItemResponse(PurchaseReturnItemBase):
     """采购退货单明细响应schema"""
+    unit_price: Optional[float] = Field(None, ge=0, description="单价（字段权限隐藏时为 null）")
+    total_amount: Optional[float] = Field(None, ge=0, description="金额（字段权限隐藏时为 null）")
     id: int = Field(..., description="明细ID")
     tenant_id: int = Field(..., description="租户ID")
     return_id: int = Field(..., description="退货单ID")
@@ -1651,7 +1671,7 @@ class OtherInboundBase(BaseSchema):
     review_remarks: Optional[str] = Field(None, description="审核备注")
     status: str = Field("待入库", max_length=20, description="入库状态")
     total_quantity: float = Field(0, ge=0, description="总入库数量")
-    total_amount: float = Field(0, ge=0, description="总金额")
+    total_amount: Optional[float] = Field(None, ge=0, description="总金额（字段权限隐藏时为 null）")
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
@@ -1661,7 +1681,6 @@ class OtherInboundBase(BaseSchema):
         if isinstance(value, str):
             return normalize_other_inbound_reason_type(value)
         return value
-
 
 class OtherInboundCreate(OtherInboundBase):
     """其他入库单创建schema"""
@@ -1752,7 +1771,9 @@ class OtherInboundItemUpdate(OtherInboundItemBase):
 
 
 class OtherInboundItemResponse(LedgerDualQuantityReadMixin, OtherInboundItemBase):
-    """其他入库单明细响应schema"""
+    """其他入库单明细响应schema（含与库存一致的 primary_*/secondary_*）"""
+    unit_price: Optional[float] = Field(None, ge=0, description="单价（字段权限隐藏时为 null）")
+    total_amount: Optional[float] = Field(None, ge=0, description="金额（字段权限隐藏时为 null）")
     id: int = Field(..., description="明细ID")
     tenant_id: int = Field(..., description="租户ID")
     inbound_id: int = Field(..., description="入库单ID")
@@ -1810,7 +1831,7 @@ class OtherOutboundBase(BaseSchema):
     review_remarks: Optional[str] = Field(None, description="审核备注")
     status: str = Field("待出库", max_length=20, description="出库状态")
     total_quantity: float = Field(0, ge=0, description="总出库数量")
-    total_amount: float = Field(0, ge=0, description="总金额")
+    total_amount: Optional[float] = Field(None, ge=0, description="总金额（字段权限隐藏时为 null）")
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
@@ -1938,7 +1959,9 @@ class OtherOutboundItemUpdate(OtherOutboundItemBase):
 
 
 class OtherOutboundItemResponse(LedgerDualQuantityReadMixin, OtherOutboundItemBase):
-    """其他出库单明细响应schema"""
+    """其他出库单明细响应schema（含与库存一致的 primary_*/secondary_*）"""
+    unit_price: Optional[float] = Field(None, ge=0, description="单价（字段权限隐藏时为 null）")
+    total_amount: Optional[float] = Field(None, ge=0, description="金额（字段权限隐藏时为 null）")
     id: int = Field(..., description="明细ID")
     tenant_id: int = Field(..., description="租户ID")
     outbound_id: int = Field(..., description="出库单ID")
