@@ -803,13 +803,9 @@ const NodeReportsPage: React.FC = () => {
         />
 
         <CustomFieldsFormSection
-
           customFields={formCustomFields}
-
           customFieldValues={formCustomFieldValues}
-
           gridColumns={2}
-
         />
 
         <ProFormTextArea

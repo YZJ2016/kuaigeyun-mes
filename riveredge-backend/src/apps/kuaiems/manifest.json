@@ -1,7 +1,7 @@
 {
   "code": "kuaiems",
   "name": "星设备",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "设备运维应用：设备/模具/工装台账、作业单据与报表（业务能力由星制造提供）",
   "icon": "wrench",
   "author": "StarTech",
