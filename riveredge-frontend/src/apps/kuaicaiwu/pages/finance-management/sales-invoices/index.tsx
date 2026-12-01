@@ -581,6 +581,100 @@ const SalesInvoicesPage: React.FC = () => {
   pullFromReceivableCloseRef.current = pullFromReceivableQuery.closeModal;
   pullFromReceivableOpenRef.current = pullFromReceivableQuery.openModal;
 
+  const openPreviewFromPartnerStatementRows = async (
+    selected: SalesInvoicePullCandidate[],
+  ) => {
+    const sourceIds = selected
+      .map((row) => Number(row.id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+    if (!sourceIds.length) {
+      showPullFlowNotice(
+        'warning',
+        t(`${P}.selectSource`, { label: pullFromPartnerStatementAction.sourceLabel }),
+      );
+      return;
+    }
+    const partnerKeys = new Set(
+      selected.map((x) => resolvePullQueryPartnerKey(x)).filter(Boolean),
+    );
+    if (partnerKeys.size > 1) {
+      showPullFlowNotice('warning', t(`${P}.pull.sameCustomerRequired`));
+      return;
+    }
+    const ledgerModes = new Set(
+      selected.map((x) => (x.ledger_posting_mode === 'by_invoice' ? 'by_invoice' : 'immediate')),
+    );
+    if (ledgerModes.size > 1) {
+      showPullFlowNotice('warning', t(`${P}.pull.partnerStatementSameLedgerModeRequired`));
+      return;
+    }
+    const mode = ledgerModes.values().next().value as 'by_invoice' | 'immediate';
+    const partnerStatementCodes = selected
+      .map((row) => String(row.statement_code || row.doc_code || '').trim())
+      .filter(Boolean);
+    const openOpts = {
+      closeSourceModal: () => pullFromPartnerStatementCloseRef.current?.(),
+      reopenSourceModal: () => pullFromPartnerStatementOpenRef.current?.(),
+      partnerStatementIds: sourceIds,
+      partnerStatementCodes,
+    };
+    if (mode === 'by_invoice') {
+      const deliveryIds = Array.from(
+        new Set(
+          selected.flatMap((row) =>
+            (row.delivery_ids || []).map((id) => Number(id)).filter((id) => id > 0),
+          ),
+        ),
+      );
+      if (!deliveryIds.length) {
+        showPullFlowNotice('warning', t('app.kuaicaiwu.partnerStatement.detail.pushSelectDelivery'));
+        return;
+      }
+      await openPullPreview('sales_delivery', deliveryIds, openOpts);
+      return;
+    }
+    const receivableIds = Array.from(
+      new Set(
+        selected.flatMap((row) =>
+          (row.receivable_ids || []).map((id) => Number(id)).filter((id) => id > 0),
+        ),
+      ),
+    );
+    if (!receivableIds.length) {
+      showPullFlowNotice('warning', t('app.kuaicaiwu.partnerStatement.detail.pushSelectReceivable'));
+      return;
+    }
+    await openPullPreview('receivable', receivableIds, openOpts);
+  };
+
+  const openFromPushedPartnerStatement = async (statementId: number) => {
+    try {
+      const res = await salesInvoiceService.listPartnerStatementPullCandidates({
+        skip: 0,
+        limit: 1,
+        ids: [statementId],
+      });
+      const row = (res.data ?? []).find((item) => Number(item.id) === statementId);
+      if (!row) {
+        showPullFlowNotice(
+          'warning',
+          t(`${P}.selectSource`, { label: pullFromPartnerStatementAction.sourceLabel }),
+        );
+        return;
+      }
+      if (row.capabilities?.pull_sales_invoice?.allowed !== true) {
+        const blockedText =
+          salesInvoiceCapabilityReasonMessage(row.capabilities?.pull_sales_invoice?.reason, t)
+          || t(`${P}.pullPreviewBlocked`);
+        showPullFlowNotice('warning', blockedText, t(`${P}.pullPreviewBlocked`));
+        return;
+      }
+      await openPreviewFromPartnerStatementRows([row]);
+    } catch (e: unknown) {
+      showPullFlowNotice('error', resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
+    }
+  };
+
   const receivablePullRowDisabled = useCallback(
     (record: SalesInvoicePullCandidate) =>
       composePullRowDisabled(record, {
@@ -619,63 +713,9 @@ const SalesInvoicesPage: React.FC = () => {
         return;
       }
       const selectedIdSet = new Set(sourceIds);
-      const selected = rows.filter((x) => selectedIdSet.has(Number(x.id)));
-      const partnerKeys = new Set(
-        selected.map((x) => resolvePullQueryPartnerKey(x)).filter(Boolean),
+      await openPreviewFromPartnerStatementRows(
+        rows.filter((x) => selectedIdSet.has(Number(x.id))),
       );
-      if (partnerKeys.size > 1) {
-        showPullFlowNotice('warning', t(`${P}.pull.sameCustomerRequired`));
-        return;
-      }
-      const ledgerModes = new Set(
-        selected.map((x) => (x.ledger_posting_mode === 'by_invoice' ? 'by_invoice' : 'immediate')),
-      );
-      if (ledgerModes.size > 1) {
-        showPullFlowNotice('warning', t(`${P}.pull.partnerStatementSameLedgerModeRequired`));
-        return;
-      }
-      const mode = ledgerModes.values().next().value as 'by_invoice' | 'immediate';
-      if (mode === 'by_invoice') {
-        const deliveryIds = Array.from(
-          new Set(
-            selected.flatMap((row) =>
-              (row.delivery_ids || []).map((id) => Number(id)).filter((id) => id > 0),
-            ),
-          ),
-        );
-        if (!deliveryIds.length) {
-          showPullFlowNotice('warning', t('app.kuaicaiwu.partnerStatement.detail.pushSelectDelivery'));
-          return;
-        }
-        await openPullPreview('sales_delivery', deliveryIds, {
-          closeSourceModal: () => pullFromPartnerStatementCloseRef.current?.(),
-          reopenSourceModal: () => pullFromPartnerStatementOpenRef.current?.(),
-          partnerStatementIds: sourceIds,
-          partnerStatementCodes: selected.map((row) =>
-            String(row.statement_code || row.doc_code || '').trim(),
-          ).filter(Boolean),
-        });
-        return;
-      }
-      const receivableIds = Array.from(
-        new Set(
-          selected.flatMap((row) =>
-            (row.receivable_ids || []).map((id) => Number(id)).filter((id) => id > 0),
-          ),
-        ),
-      );
-      if (!receivableIds.length) {
-        showPullFlowNotice('warning', t('app.kuaicaiwu.partnerStatement.detail.pushSelectReceivable'));
-        return;
-      }
-      await openPullPreview('receivable', receivableIds, {
-        closeSourceModal: () => pullFromPartnerStatementCloseRef.current?.(),
-        reopenSourceModal: () => pullFromPartnerStatementOpenRef.current?.(),
-        partnerStatementIds: sourceIds,
-        partnerStatementCodes: selected.map((row) =>
-          String(row.statement_code || row.doc_code || '').trim(),
-        ).filter(Boolean),
-      });
     },
     onConfirmFailed: pullConfirmFailed,
   });
@@ -1428,37 +1468,36 @@ const SalesInvoicesPage: React.FC = () => {
     pullForm.setFieldsValue(payload);
   }, [departmentOptions, pullPreviewOpen, pullForm]);
 
+  const inboundHandledRef = useRef(false);
   useEffect(() => {
+    if (inboundHandledRef.current) return;
     const state = (location.state ?? null) as {
       pullReceivableId?: number;
       openSalesInvoicePullFromPartnerStatement?: boolean;
       pushPartnerStatementId?: number;
     } | null;
-    if (state?.pushPartnerStatementId) {
+    if (
+      !state?.pushPartnerStatementId
+      && !state?.openSalesInvoicePullFromPartnerStatement
+      && !state?.pullReceivableId
+    ) {
+      return;
+    }
+    inboundHandledRef.current = true;
+    if (location.state) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+    if (state.pushPartnerStatementId) {
       const statementId = Number(state.pushPartnerStatementId);
-      navigate(location.pathname, { replace: true, state: null });
       if (!Number.isFinite(statementId) || statementId <= 0) return;
-      void (async () => {
-        try {
-          const { partnerStatementService } = await import('../../../services/finance/partnerStatement');
-          const stmt = await partnerStatementService.get(statementId);
-          const code = String(stmt.statement_code || '').trim();
-          pullFromPartnerStatementQuery.openModal();
-          if (code) {
-            pullFromPartnerStatementQuery.handleSearchApply(code);
-          }
-        } catch (e: unknown) {
-          messageApi.error(resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
-        }
-      })();
+      void openFromPushedPartnerStatement(statementId);
       return;
     }
-    if (state?.openSalesInvoicePullFromPartnerStatement) {
+    if (state.openSalesInvoicePullFromPartnerStatement) {
       pullFromPartnerStatementQuery.openModal();
-      navigate(location.pathname, { replace: true, state: null });
       return;
     }
-    const pullReceivableId = state?.pullReceivableId;
+    const pullReceivableId = state.pullReceivableId;
     if (!pullReceivableId) return;
     void openPullPreview('receivable', pullReceivableId);
     navigate(location.pathname, { replace: true, state: null });

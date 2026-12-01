@@ -1215,6 +1215,7 @@ class SalesInvoiceService(AppBaseService[Invoice]):
         skip: int = 0,
         limit: int = 20,
         keyword: Optional[str] = None,
+        ids: Optional[Sequence[int]] = None,
     ) -> Dict[str, Any]:
         """客户往来对账单 → 销售发票头表取单候选。"""
         from apps.kuaicaiwu.models.partner_statement import PartnerStatement
@@ -1233,6 +1234,9 @@ class SalesInvoiceService(AppBaseService[Invoice]):
             status__in=["Confirmed", "Sent", "LedgerPosted"],
             review_status__in=["已审核", "approved", "APPROVED"],
         )
+        id_list = [int(x) for x in (ids or []) if int(x) > 0]
+        if id_list:
+            query = query.filter(id__in=id_list)
         kw = str(keyword or "").strip()
         if kw:
             query = query.filter(

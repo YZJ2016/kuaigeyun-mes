@@ -664,6 +664,132 @@ const PurchaseInvoiceList: React.FC = () => {
   pullFromPayableCloseRef.current = pullFromPayableQuery.closeModal;
   pullFromPayableOpenRef.current = pullFromPayableQuery.openModal;
 
+  const openPreviewFromPartnerStatementRows = async (
+    selected: PurchaseInvoicePullCandidate[],
+  ) => {
+    const selectedIds = selected
+      .map((row) => Number(row.id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+    if (!selectedIds.length) {
+      messageApi.warning(t(`${P}.selectSource`, { label: pullFromPartnerStatementAction.sourceLabel }));
+      return;
+    }
+    const partnerKeys = new Set(
+      selected.map((x) => resolvePullQueryPartnerKey(x)).filter(Boolean),
+    );
+    if (partnerKeys.size > 1) {
+      messageApi.warning(t(`${P}.pull.sameSupplierRequired`));
+      return;
+    }
+    const ledgerModes = new Set(
+      selected.map((x) => (x.ledger_posting_mode === 'by_invoice' ? 'by_invoice' : 'immediate')),
+    );
+    if (ledgerModes.size > 1) {
+      messageApi.warning(t(`${P}.pull.partnerStatementSameLedgerModeRequired`));
+      return;
+    }
+    const { receiptIds, outsourceReceiptIds, payableIds } =
+      collectPurchaseStatementPullSourceIds(selected);
+    const partnerStatementCodes = selected
+      .map((row) => String(row.statement_code || row.doc_code || '').trim())
+      .filter(Boolean);
+    const openOpts = {
+      closeSourceModal: () => pullFromPartnerStatementCloseRef.current?.(),
+      reopenSourceModal: () => pullFromPartnerStatementOpenRef.current?.(),
+      partnerStatementIds: selectedIds,
+      partnerStatementCodes,
+    };
+    if (receiptIds.length || outsourceReceiptIds.length) {
+      if (receiptIds.length && outsourceReceiptIds.length) {
+        setPullPreviewKind('purchase_receipt');
+        setPullPreviewOpen(false);
+        setPullPreviewLoading(true);
+        setPullPreviewData(null);
+        const allIds = [...receiptIds, ...outsourceReceiptIds];
+        setPullPreviewSourceIds(allIds);
+        pullPartnerStatementIdsRef.current = [...selectedIds];
+        pullPartnerStatementCodesRef.current = partnerStatementCodes;
+        const hideLoading = messageApi.loading(t(`${P}.pullPreviewLoading`), 0);
+        try {
+          const data = await fetchPurchaseInvoicePartnerStatementPullPreview({
+            receiptIds,
+            outsourceOrderReceiptIds: outsourceReceiptIds,
+            partnerStatementIds: selectedIds,
+          });
+          if (data.has_blocking_issues) {
+            const blockedText =
+              purchaseInvoiceCapabilityReasonMessage(data.blocking_reason, t)
+              || (data.summary ? String(data.summary) : '')
+              || t(`${P}.pullPreviewBlocked`);
+            showPullFlowNotice('warning', blockedText, t(`${P}.pullPreviewBlocked`));
+            resetPullPreview();
+            return;
+          }
+          const maxPush = resolvePurchaseInvoicePullPreviewCap(data);
+          if (maxPush <= 0) {
+            showPullFlowNotice('warning', t(`${P}.pullNoInvoiceableAmount`));
+            resetPullPreview();
+            return;
+          }
+          openOpts.closeSourceModal?.();
+          setPullPreviewData(data);
+          setPullPreviewOpen(true);
+        } catch (e: unknown) {
+          showPullFlowNotice('error', resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
+          resetPullPreview();
+        } finally {
+          hideLoading();
+          setPullPreviewLoading(false);
+        }
+        return;
+      }
+      if (outsourceReceiptIds.length) {
+        await openPullPreview('outsource_order_receipt', outsourceReceiptIds, openOpts);
+        return;
+      }
+      await openPullPreview('purchase_receipt', receiptIds, openOpts);
+      return;
+    }
+    if (!payableIds.length) {
+      messageApi.warning(
+        purchaseInvoiceCapabilityReasonMessage(
+          'purchase_invoice.pull_from_partner_statement.no_lines',
+          t,
+        ),
+      );
+      return;
+    }
+    await openPullPreview('payable', payableIds, openOpts);
+  };
+
+  const openFromPushedPartnerStatement = async (statementId: number) => {
+    try {
+      const res = await purchaseInvoiceService.listPartnerStatementPullCandidates({
+        skip: 0,
+        limit: 1,
+        ids: [statementId],
+      });
+      const row = (res.data ?? []).find((item) => Number(item.id) === statementId);
+      if (!row) {
+        showPullFlowNotice(
+          'warning',
+          t(`${P}.selectSource`, { label: pullFromPartnerStatementAction.sourceLabel }),
+        );
+        return;
+      }
+      if (row.capabilities?.pull_purchase_invoice?.allowed !== true) {
+        const blockedText =
+          purchaseInvoiceCapabilityReasonMessage(row.capabilities?.pull_purchase_invoice?.reason, t)
+          || t(`${P}.pullPreviewBlocked`);
+        showPullFlowNotice('warning', blockedText, t(`${P}.pullPreviewBlocked`));
+        return;
+      }
+      await openPreviewFromPartnerStatementRows([row]);
+    } catch (e: unknown) {
+      showPullFlowNotice('error', resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
+    }
+  };
+
   const pullFromPartnerStatementQuery = useUniPullQuery<PurchaseInvoicePullCandidate>({
     rowKey: 'id',
     selectionType: 'checkbox',
@@ -692,93 +818,9 @@ const PurchaseInvoiceList: React.FC = () => {
         return;
       }
       const selectedIdSet = new Set(selectedIds);
-      const selected = rows.filter((x) => selectedIdSet.has(Number(x.id)));
-      const partnerKeys = new Set(
-        selected.map((x) => resolvePullQueryPartnerKey(x)).filter(Boolean),
+      await openPreviewFromPartnerStatementRows(
+        rows.filter((x) => selectedIdSet.has(Number(x.id))),
       );
-      if (partnerKeys.size > 1) {
-        messageApi.warning(t(`${P}.pull.sameSupplierRequired`));
-        return;
-      }
-      const ledgerModes = new Set(
-        selected.map((x) => (x.ledger_posting_mode === 'by_invoice' ? 'by_invoice' : 'immediate')),
-      );
-      if (ledgerModes.size > 1) {
-        messageApi.warning(t(`${P}.pull.partnerStatementSameLedgerModeRequired`));
-        return;
-      }
-      const { receiptIds, outsourceReceiptIds, payableIds } =
-        collectPurchaseStatementPullSourceIds(selected);
-      const partnerStatementCodes = selected
-        .map((row) => String(row.statement_code || row.doc_code || '').trim())
-        .filter(Boolean);
-      const openOpts = {
-        closeSourceModal: () => pullFromPartnerStatementCloseRef.current?.(),
-        reopenSourceModal: () => pullFromPartnerStatementOpenRef.current?.(),
-        partnerStatementIds: selectedIds,
-        partnerStatementCodes,
-      };
-      if (receiptIds.length || outsourceReceiptIds.length) {
-        if (receiptIds.length && outsourceReceiptIds.length) {
-          setPullPreviewKind('purchase_receipt');
-          setPullPreviewOpen(false);
-          setPullPreviewLoading(true);
-          setPullPreviewData(null);
-          const allIds = [...receiptIds, ...outsourceReceiptIds];
-          setPullPreviewSourceIds(allIds);
-          pullPartnerStatementIdsRef.current = [...selectedIds];
-          pullPartnerStatementCodesRef.current = partnerStatementCodes;
-          const hideLoading = messageApi.loading(t(`${P}.pullPreviewLoading`), 0);
-          try {
-            const data = await fetchPurchaseInvoicePartnerStatementPullPreview({
-              receiptIds,
-              outsourceOrderReceiptIds: outsourceReceiptIds,
-              partnerStatementIds: selectedIds,
-            });
-            if (data.has_blocking_issues) {
-              const blockedText =
-                purchaseInvoiceCapabilityReasonMessage(data.blocking_reason, t)
-                || (data.summary ? String(data.summary) : '')
-                || t(`${P}.pullPreviewBlocked`);
-              showPullFlowNotice('warning', blockedText, t(`${P}.pullPreviewBlocked`));
-              resetPullPreview();
-              return;
-            }
-            const maxPush = resolvePurchaseInvoicePullPreviewCap(data);
-            if (maxPush <= 0) {
-              showPullFlowNotice('warning', t(`${P}.pullNoInvoiceableAmount`));
-              resetPullPreview();
-              return;
-            }
-            openOpts.closeSourceModal?.();
-            setPullPreviewData(data);
-            setPullPreviewOpen(true);
-          } catch (e: unknown) {
-            showPullFlowNotice('error', resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
-            resetPullPreview();
-          } finally {
-            hideLoading();
-            setPullPreviewLoading(false);
-          }
-          return;
-        }
-        if (outsourceReceiptIds.length) {
-          await openPullPreview('outsource_order_receipt', outsourceReceiptIds, openOpts);
-          return;
-        }
-        await openPullPreview('purchase_receipt', receiptIds, openOpts);
-        return;
-      }
-      if (!payableIds.length) {
-        messageApi.warning(
-          purchaseInvoiceCapabilityReasonMessage(
-            'purchase_invoice.pull_from_partner_statement.no_lines',
-            t,
-          ),
-        );
-        return;
-      }
-      await openPullPreview('payable', payableIds, openOpts);
     },
     onConfirmFailed: (error) => {
       showPullFlowNotice('error', resolveApiErrorMessage(error, t(`${P}.loadSourceFailed`)));
@@ -948,7 +990,8 @@ const PurchaseInvoiceList: React.FC = () => {
       actionRef.current?.reload();
       return true;
     } catch (e: unknown) {
-      messageApi.error(resolveApiErrorMessage(e, t('common.createFailed')));
+      const raw = resolveApiErrorMessage(e, t('common.createFailed'));
+      messageApi.error(purchaseInvoiceCapabilityReasonMessage(raw, t) || raw);
       return false;
     } finally {
       setPullSubmitting(false);
@@ -1462,37 +1505,36 @@ const PurchaseInvoiceList: React.FC = () => {
     pullForm.setFieldsValue(payload);
   }, [departmentOptions, pullPreviewOpen, pullForm]);
 
+  const inboundHandledRef = useRef(false);
   useEffect(() => {
+    if (inboundHandledRef.current) return;
     const state = (location.state ?? null) as {
       pullPayableId?: number;
       openPurchaseInvoicePullFromPartnerStatement?: boolean;
       pushPartnerStatementId?: number;
     } | null;
-    if (state?.pushPartnerStatementId) {
+    if (
+      !state?.pushPartnerStatementId
+      && !state?.openPurchaseInvoicePullFromPartnerStatement
+      && !state?.pullPayableId
+    ) {
+      return;
+    }
+    inboundHandledRef.current = true;
+    if (location.state) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+    if (state.pushPartnerStatementId) {
       const statementId = Number(state.pushPartnerStatementId);
-      navigate(location.pathname, { replace: true, state: null });
       if (!Number.isFinite(statementId) || statementId <= 0) return;
-      void (async () => {
-        try {
-          const { partnerStatementService } = await import('../../../services/finance/partnerStatement');
-          const stmt = await partnerStatementService.get(statementId);
-          const code = String(stmt.statement_code || '').trim();
-          pullFromPartnerStatementQuery.openModal();
-          if (code) {
-            pullFromPartnerStatementQuery.handleSearchApply(code);
-          }
-        } catch (e: unknown) {
-          messageApi.error(resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
-        }
-      })();
+      void openFromPushedPartnerStatement(statementId);
       return;
     }
-    if (state?.openPurchaseInvoicePullFromPartnerStatement) {
+    if (state.openPurchaseInvoicePullFromPartnerStatement) {
       pullFromPartnerStatementQuery.openModal();
-      navigate(location.pathname, { replace: true, state: null });
       return;
     }
-    const pullPayableId = state?.pullPayableId;
+    const pullPayableId = state.pullPayableId;
     if (!pullPayableId) return;
     void openPullPreview('payable', pullPayableId);
     navigate(location.pathname, { replace: true, state: null });

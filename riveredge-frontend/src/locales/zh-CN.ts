@@ -5762,6 +5762,28 @@ export default {
     'NAS 文件迁移分批优化避免网关超时',
   'pages.dashboard.updateLog.entries.nas-storage-migrate-batch-timeout-r01.description':
     '迁移到 NAS WebDAV 时单批改为少量文件并分页处理剩余图片档位；网关为 storage-migrate 放宽读超时，前端循环带更长超时，减少约 25 秒中断。',
+  'pages.dashboard.updateLog.entries.purchase-invoice-statement-already-pulled-r07.title':
+    '对账单收票不再误报入库已开完',
+  'pages.dashboard.updateLog.entries.purchase-invoice-statement-already-pulled-r07.description':
+    '从往来对账单创建采购发票时，按入库行占用余量校验；同一批里一张入库开完不会挡住其它仍有余量的入库，发票号码拆单也只校验本张票的入库单。需更新 Web 端并重启后端。',
+  'pages.dashboard.updateLog.entries.partner-statement-push-invoice-preview-r06.title':
+    '往来对账下推直接打开填票',
+  'pages.dashboard.updateLog.entries.partner-statement-push-invoice-preview-r06.description':
+    '往来对账单下推采购发票或销售发票时，按已选对账单直接打开填票预览，不再只跳到发票列表。需更新 Web 端并重启后端。',
+
+
+
+
+
+
+
+
+
+
+
+
+
+
   'pages.dashboard.updateLog.entries.nas-webdav-probe-head-r01.title': '修复 NAS WebDAV 连接测试误报写探针失败',
   'pages.dashboard.updateLog.entries.nas-webdav-probe-head-r01.description':
     '铁威马等 NAS 在 HEAD 不写 Content-Length 或不支持 HEAD 时，读写探针改以 PROPFIND 与 Range 读回校验，避免上传成功仍提示无法 HEAD 读回。',
