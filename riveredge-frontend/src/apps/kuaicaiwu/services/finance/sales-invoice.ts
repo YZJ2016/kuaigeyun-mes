@@ -41,6 +41,8 @@ export type SalesInvoicePullPreview = DocumentPushPreview & {
   /** 同时收款上限（应收剩余可收） */
   remaining_settle_amount?: number;
   max_push_total?: number;
+  /** 源单建议税率（%），含 0 */
+  tax_rate?: number;
 };
 
 /** 明细销售开票：销售出库开口行取单 */

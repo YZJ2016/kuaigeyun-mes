@@ -57,6 +57,8 @@ export type PurchaseInvoicePullPreview = DocumentPushPreview & {
   /** 源单物料明细，便于确认本次开票对应内容 */
   detail_lines?: PurchaseInvoicePullDetailLine[];
   ledger_posting_mode?: 'immediate' | 'by_invoice' | string;
+  /** 源单建议税率（%），含 0 */
+  tax_rate?: number;
 };
 
 /** 明细采购收票：入库开口行取单 */

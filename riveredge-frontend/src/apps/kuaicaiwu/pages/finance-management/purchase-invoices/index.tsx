@@ -65,6 +65,7 @@ import {
   quantizeMoney,
   recalcEnteredAmountOnTaxRateChange,
   resolveInvoiceAmountsForSubmit,
+  resolveInvoiceFormTaxRatePercent,
   type InvoiceAmountInputMode,
 } from '../../../utils/invoiceAmountInput';
 import dayjs from 'dayjs';
@@ -214,7 +215,7 @@ const PurchaseInvoiceList: React.FC = () => {
     options: departmentOptions,
     loading: departmentOptionsLoading,
     resolveName: resolveDepartmentName,
-  } = usePurchaseDepartmentOptions();
+  } = usePurchaseDepartmentOptions(pullPreviewOpen);
   const ledgerPostingModeFromOrder = pullPreviewKind === 'purchase_order';
   const ledgerPostingModeOptions = useMemo(
     () => [
@@ -354,7 +355,7 @@ const PurchaseInvoiceList: React.FC = () => {
   const handleRegister = async (values: any) => {
     try {
       const enteredAmount = Number(values.invoice_amount) || 0;
-      const taxRate = Number(values.tax_rate) || 13;
+      const taxRate = resolveInvoiceFormTaxRatePercent(values.tax_rate);
       const discountAmount = Number(values.discount_amount) || 0;
       if (enteredAmount <= 0) {
         messageApi.warning(t(`${P}.amountRequired`));
@@ -804,8 +805,8 @@ const PurchaseInvoiceList: React.FC = () => {
       messageApi.warning(t(`${P}.amountRequired`));
       return false;
     }
-    const taxRate = Number(values.tax_rate) || 13;
-    const amountMode = (values.amount_input_mode || 'tax_exclusive') as InvoiceAmountInputMode;
+    const taxRate = resolveInvoiceFormTaxRatePercent(values.tax_rate);
+    const amountMode = (values.amount_input_mode || 'tax_inclusive') as InvoiceAmountInputMode;
     const discountAmount = Number(values.discount_amount) || 0;
     const { invoiceAmountExcl: invoiceAmount, totalIncl: estimatedTotal } = resolveInvoiceAmountsForSubmit(
       enteredAmount,
@@ -1386,8 +1387,8 @@ const PurchaseInvoiceList: React.FC = () => {
   const pullFormInitialValues = useMemo(() => {
     if (!pullPreviewData || !pullPreviewKind) return undefined;
     const maxPush = resolvePurchaseInvoicePullPreviewCap(pullPreviewData);
-    const taxRate = 13;
-    // 默认取含税可开票上限，避免默认值正算再超 0.01
+    const taxRate = resolveInvoiceFormTaxRatePercent(pullPreviewData.tax_rate);
+    // 默认含税：录入金额取可开票价税合计上限
     const defaultIncl = maxPush > 0 ? maxPush : undefined;
     const sourceLabel =
       pullPreviewKind === 'purchase_order'
@@ -1499,9 +1500,9 @@ const PurchaseInvoiceList: React.FC = () => {
 
   useEffect(() => {
     if (!pullPreviewOpen || pullPreviewLoading || !pullFormInitialValues) return;
-    pullAmountModeRef.current = 'tax_exclusive';
-    pullTaxRateRef.current = Number(pullFormInitialValues.tax_rate) || 13;
-    pullBroughtAmountRef.current = Number(pullPreviewData?.items?.[0]?.max_push_quantity) || 0;
+    pullAmountModeRef.current = 'tax_inclusive';
+    pullTaxRateRef.current = resolveInvoiceFormTaxRatePercent(pullFormInitialValues.tax_rate);
+    pullBroughtAmountRef.current = Number(pullFormInitialValues.invoice_amount) || 0;
     pullForm.setFieldsValue(pullFormInitialValues);
   }, [pullPreviewOpen, pullPreviewLoading, pullFormInitialValues, pullForm]);
 
@@ -1519,7 +1520,7 @@ const PurchaseInvoiceList: React.FC = () => {
 
   const createResolvedAmounts = useMemo(() => {
     const entered = Number(createInvoiceAmountWatch || 0);
-    const taxRate = Number(createTaxRateWatch) || 13;
+    const taxRate = resolveInvoiceFormTaxRatePercent(createTaxRateWatch);
     const discount = Number(createDiscountWatch) || 0;
     const mode = (createAmountInputMode || 'tax_inclusive') as InvoiceAmountInputMode;
     if (!(entered > 0)) {
@@ -1548,8 +1549,8 @@ const PurchaseInvoiceList: React.FC = () => {
     if (!pullPreviewOpen || !(pullBroughtAmountRef.current > 0)) return;
     const faceIncl = pullBroughtAmountRef.current - (Number(pullDiscountWatch) || 0);
     if (faceIncl <= 0) return;
-    const mode = (pullForm.getFieldValue('amount_input_mode') || 'tax_exclusive') as InvoiceAmountInputMode;
-    const taxRate = Number(pullForm.getFieldValue('tax_rate')) || 13;
+    const mode = (pullForm.getFieldValue('amount_input_mode') || 'tax_inclusive') as InvoiceAmountInputMode;
+    const taxRate = resolveInvoiceFormTaxRatePercent(pullForm.getFieldValue('tax_rate'));
     const next = mode === 'tax_inclusive' ? faceIncl : invoiceExclFromIncl(faceIncl, taxRate);
     const current = Number(pullForm.getFieldValue('invoice_amount')) || 0;
     if (Math.abs(current - next) > 0.009) {
@@ -1559,9 +1560,9 @@ const PurchaseInvoiceList: React.FC = () => {
 
   const pullAmountCounterpartHint = useMemo(() => {
     const entered = Number(pullInvoiceAmountWatch || 0);
-    const taxRate = Number(pullTaxRateWatch) || 13;
+    const taxRate = resolveInvoiceFormTaxRatePercent(pullTaxRateWatch);
     if (!(entered > 0)) return '';
-    const mode = (pullAmountInputMode || 'tax_exclusive') as InvoiceAmountInputMode;
+    const mode = (pullAmountInputMode || 'tax_inclusive') as InvoiceAmountInputMode;
     const resolved = resolveInvoiceAmountsForSubmit(entered, taxRate, mode, {
       maxTotalIncl: pullPreviewMaxPush - (Number(pullDiscountWatch) || 0),
     });
@@ -1938,7 +1939,7 @@ const PurchaseInvoiceList: React.FC = () => {
                       const mode = (pullForm.getFieldValue('amount_input_mode')
                         || 'tax_inclusive') as InvoiceAmountInputMode;
                       const current = Number(pullForm.getFieldValue('invoice_amount')) || 0;
-                      const next = Number(nextRate) || 0;
+                      const next = resolveInvoiceFormTaxRatePercent(nextRate, prevRate);
                       if (current > 0) {
                         pullForm.setFieldValue(
                           'invoice_amount',
@@ -1964,7 +1965,7 @@ const PurchaseInvoiceList: React.FC = () => {
                     onChange={(next) => {
                       const nextMode = next as InvoiceAmountInputMode;
                       const prevMode = pullAmountModeRef.current;
-                      const taxRate = Number(pullForm.getFieldValue('tax_rate')) || 13;
+                      const taxRate = resolveInvoiceFormTaxRatePercent(pullForm.getFieldValue('tax_rate'));
                       const current = Number(pullForm.getFieldValue('invoice_amount')) || 0;
                       if (current > 0 && prevMode && prevMode !== nextMode) {
                         pullForm.setFieldValue(
@@ -2235,7 +2236,7 @@ const PurchaseInvoiceList: React.FC = () => {
               onChange={(next) => {
                 const nextMode = next as InvoiceAmountInputMode;
                 const prevMode = createAmountModeRef.current;
-                const taxRate = Number(createForm.getFieldValue('tax_rate')) || 13;
+                const taxRate = resolveInvoiceFormTaxRatePercent(createForm.getFieldValue('tax_rate'));
                 const current = Number(createForm.getFieldValue('invoice_amount')) || 0;
                 if (current > 0 && prevMode && prevMode !== nextMode) {
                   createForm.setFieldValue(

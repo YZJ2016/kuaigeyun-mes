@@ -88,9 +88,19 @@ import {
   ArrowLeftOutlined,
 } from '@ant-design/icons'
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table'
+import { UniTableColumnSettingSwitch } from '../../../../../components/uni-table/UniTableColumnSettingSwitch'
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki'
 import { LinkedDocumentCode } from '../../../../../components/linked-document-code'
-import { UniBatchButton, UniBatchMenuButton, UniCapabilityBatchButton } from '../../../../../components/uni-batch'
+import {
+  UniBatchButton,
+  UniBatchMenuButton,
+  UniCapabilityBatchButton,
+  pickCapability,
+  runCapabilityBatchLoop,
+  runDocumentBatchDelete,
+  withDocumentSubmitCombinedItem,
+  type UniBatchMenuItem,
+} from '../../../../../components/uni-batch'
 import {
   UniTableStackedPrimaryCell,
   UniTableStackedLineBadge,
@@ -6215,20 +6225,22 @@ const WorkOrdersPage: React.FC = () => {
   }
 
   const handleDelete = async (keys: React.Key[]) => {
-    const workOrderIds = resolveWorkOrderIdsFromListRowKeys(keys, workOrderRowByKeyRef.current)
-    if (workOrderIds.length === 0) {
-      messageApi.warning('未找到可删除的工单')
-      return
-    }
-    try {
-      await Promise.all(workOrderIds.map((id) => workOrderApi.delete(String(id))))
-      messageApi.success('删除成功')
-      setSelectedRowKeys([])
-      invalidateStatistics()
-      actionRef.current?.reload()
-    } catch (error: any) {
-      messageApi.error(error.message || '删除失败')
-    }
+    await runDocumentBatchDelete({
+      keys,
+      resolveRecord: (key) => workOrderRowByKeyRef.current.get(String(key)) ?? null,
+      isDeletable: (record) => record.capabilities?.delete?.allowed === true,
+      deleteRecord: async (record) => {
+        await workOrderApi.delete(String(record.id))
+      },
+      message: messageApi,
+      t,
+      noneDeletableMessage: t('components.uniBatch.delete.noneDeletable'),
+      onAnySuccess: () => {
+        setSelectedRowKeys([])
+        invalidateStatistics()
+        actionRef.current?.reload()
+      },
+    })
   }
 
   /**
@@ -9297,18 +9309,6 @@ const WorkOrdersPage: React.FC = () => {
     [operationPanelAnchorToRoot, highlightPlannedEndOverdue],
   )
 
-  const workOrderHighlightOverdueToolbar = useMemo(
-    () => (
-      <Space key="highlight-overdue-switch" align="center">
-        <Switch checked={highlightPlannedEndOverdue} onChange={setHighlightPlannedEndOverdue} />
-        <span className="uni-table-toolbar-plain-label">
-          {t('app.kuaizhizao.workOrder.highlightOverdue')}
-        </span>
-      </Space>
-    ),
-    [highlightPlannedEndOverdue, t],
-  )
-
   const workOrderTableExpandable = useMemo(
     () => ({
       expandedRowKeys: workOrderTreeExpandedRowKeys,
@@ -10702,7 +10702,17 @@ const WorkOrdersPage: React.FC = () => {
                 )
               : undefined
           }
-          toolBarActionsEnd={[workOrderHighlightOverdueToolbar]}
+          options={{
+            setting: {
+              extra: (
+                <UniTableColumnSettingSwitch
+                  checked={highlightPlannedEndOverdue}
+                  onChange={setHighlightPlannedEndOverdue}
+                  label={t('app.kuaizhizao.workOrder.highlightOverdue')}
+                />
+              ),
+            },
+          }}
           toolBarRender={() => [
             <UniPullCreateToolbar
               key="create-work-order-with-pull"
