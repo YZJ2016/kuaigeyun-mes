@@ -607,7 +607,6 @@ const DatasetListPage: React.FC = () => {
       dataIndex: 'description',
       minWidth: 140,
       uniTableRemainderFlex: true,
-      uniTablePrimaryFlex: true,
       resizable: false,
       ellipsis: true,
       hideInSearch: true,
@@ -616,6 +615,7 @@ const DatasetListPage: React.FC = () => {
       title: t('pages.system.datasets.columnEnabled'),
       dataIndex: 'is_active',
       ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
+      fixed: 'right',
       valueType: 'select',
       valueEnum: {
         true: { text: t('common.enabled'), status: 'Success' },
@@ -697,7 +697,7 @@ const DatasetListPage: React.FC = () => {
             <UniTable<Dataset>
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('system.datasets')}
-          columnPersistenceId="pages.system.datasets.list-v4"
+          columnPersistenceId="pages.system.datasets.list-v5"
           tanstackQuery={{ queryKeyPrefix: ['pages.system.datasets.list', selectedCategoryKey] }}
           actionRef={actionRef}
           columns={columns}

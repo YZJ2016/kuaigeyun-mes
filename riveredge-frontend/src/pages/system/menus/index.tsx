@@ -1084,7 +1084,6 @@ const MenuListPage: React.FC = () => {
         dataIndex: 'path',
         minWidth: 180,
         uniTableRemainderFlex: true,
-        uniTablePrimaryFlex: true,
         resizable: false,
         copyable: true,
         ellipsis: true,
@@ -1113,6 +1112,7 @@ const MenuListPage: React.FC = () => {
         title: t('common.status'),
         dataIndex: 'is_active',
         ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
+        fixed: 'right',
         valueType: 'select',
         valueEnum: {
             true: { text: t('common.enabled'), status: 'Success' },
@@ -1273,7 +1273,7 @@ const MenuListPage: React.FC = () => {
         <UniTable<Menu>
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('system.menus')}
-            columnPersistenceId="pages.system.menus.list-v10"
+            columnPersistenceId="pages.system.menus.list-v11"
             showAdvancedSearch
             actionRef={actionRef}
             headerTitle={t('pages.system.menus.listTitle')}

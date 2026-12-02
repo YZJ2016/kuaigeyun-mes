@@ -14,7 +14,7 @@ import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../../apps/ku
 import { renderSystemActiveTag, renderSystemYesNoTag, SystemUserAvatar } from '../../utils/systemListPresentation';
 import { renderInlineMarkerTagGroupPreview } from '../../../../components/inline-marker-tag-preview';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
-import { buildDocumentAuditColumns } from '../../../../apps/kuaizhizao/pages/shared/documentAuditColumns';
+import { masterCrudCreatedUpdatedSnakeColumns } from '../../../../apps/master-data/utils/materialListCore';
 import { QrcodeOutlined, CheckCircleOutlined, StopOutlined, ApartmentOutlined, IdcardOutlined, TeamOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../components/uni-table';
 import { ListPageTemplate, MODAL_CONFIG } from '../../../../components/layout-templates';
@@ -663,7 +663,6 @@ const UserListPage: React.FC = () => {
       dataIndex: 'roles',
       minWidth: 200,
       uniTableRemainderFlex: true,
-      uniTablePrimaryFlex: true,
       resizable: false,
       ellipsis: false,
       hideInSearch: true,
@@ -715,6 +714,7 @@ const UserListPage: React.FC = () => {
       title: t('common.status'),
       dataIndex: 'is_active',
       ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
+      fixed: 'right',
       valueType: 'select',
       valueEnum: {
         true: { text: t('common.enabled'), status: 'Success' },
@@ -723,7 +723,7 @@ const UserListPage: React.FC = () => {
       render: (_, record) =>
         renderSystemActiveTag(t, record.is_active, 'common.enabled', 'common.disabled'),
     },
-    ...buildDocumentAuditColumns<User>(t),
+    ...masterCrudCreatedUpdatedSnakeColumns<User>(t, { stackedAudit: false }),
     {
       title: t('field.user.lastLogin'),
       dataIndex: 'last_login',
@@ -830,7 +830,7 @@ const UserListPage: React.FC = () => {
         <UniTable<User>
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('system.users')}
-        columnPersistenceId="pages.system.users.list-v8"
+        columnPersistenceId="pages.system.users.list-v10"
         actionRef={actionRef}
         columns={columns}
         request={async (params, _, __, searchFormValues) => {

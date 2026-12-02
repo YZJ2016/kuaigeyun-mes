@@ -413,7 +413,6 @@ const MessageConfigListPage: React.FC = () => {
       dataIndex: 'description',
       minWidth: 140,
       uniTableRemainderFlex: true,
-      uniTablePrimaryFlex: true,
       resizable: false,
       ellipsis: true,
       hideInSearch: true,
@@ -422,6 +421,7 @@ const MessageConfigListPage: React.FC = () => {
       title: t('pages.system.messageConfig.activeStatus'),
       dataIndex: 'is_active',
       ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
+      fixed: 'right',
       valueType: 'select',
       valueEnum: {
         true: { text: t('common.enabled'), status: 'Success' },
@@ -536,7 +536,7 @@ const MessageConfigListPage: React.FC = () => {
         <UniTable<MessageConfig>
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('system.messageConfig')}
-        columnPersistenceId="pages.system.messages.config.list-v3"
+        columnPersistenceId="pages.system.messages.config.list-v4"
         actionRef={actionRef}
         columns={columns}
         request={async (params, _sort, _filter, searchFormValues) => {
