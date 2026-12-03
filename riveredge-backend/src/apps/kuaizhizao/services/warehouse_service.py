@@ -16388,10 +16388,22 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                         quantity=getattr(item_data, "return_quantity", None),
                         scene="销售退货",
                     )
+                    loc_id, loc_code = await _resolve_line_location_pair(
+                        tenant_id,
+                        # 工单/订单下推的退货明细不带行级 warehouse_id，须回退表头退货仓；
+                        # 否则解析器因无仓提前返回，库位管理开启时报「须选择库位」且被
+                        # 前端通用文案吞掉（销售订单下推退货单失败）
+                        warehouse_id=getattr(item_data, "warehouse_id", None)
+                        or return_data.warehouse_id,
+                        location_id=getattr(item_data, "location_id", None),
+                        location_code=getattr(item_data, "location_code", None),
+                        material_label=material_name or material_code or "未知物料",
+                        direction_label="入库",
+                    )
                     _validate_location_if_required(
                         location_required=location_required,
-                        location_id=getattr(item_data, 'location_id', None),
-                        location_code=getattr(item_data, 'location_code', None),
+                        location_id=loc_id,
+                        location_code=loc_code,
                         scene="销售退货",
                         material_label=material_name or material_code or "未知物料",
                     )
@@ -16419,8 +16431,8 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                         return_quantity=item_data.return_quantity,
                         unit_price=item_data.unit_price,
                         total_amount=item_data.total_amount,
-                        location_id=getattr(item_data, 'location_id', None),
-                        location_code=getattr(item_data, 'location_code', None),
+                        location_id=loc_id,
+                        location_code=loc_code,
                         batch_number=getattr(item_data, 'batch_number', None),
                         expiry_date=getattr(item_data, 'expiry_date', None),
                         serial_numbers=serial_numbers_json,  # 批号和序列号选择功能增强
