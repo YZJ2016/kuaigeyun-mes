@@ -28,6 +28,23 @@ from loguru import logger
 
 _CONVERSION_QTY_EPS = Decimal("0.0000001")
 
+# 提交步骤已经走过：待审核，或免审/审核已落到已通过。再次提交应成功返回，不再报仅草稿可提交。
+_REQUISITION_REVIEW_ENTERED_STATUSES = (
+    DocumentStatus.PENDING_REVIEW.value,
+    DocumentStatus.CONFIRMED.value,
+    DocumentStatus.AUDITED.value,
+    DocumentStatus.APPROVED.value,
+)
+
+
+def _requisition_review_already_entered(status: str) -> bool:
+    raw = str(status or "").strip()
+    if not raw:
+        return False
+    if is_pending_review_status(raw):
+        return True
+    return normalize_status(raw) in _REQUISITION_REVIEW_ENTERED_STATUSES
+
 
 def compute_requisition_conversion_status_from_occupancy(
     current_status: str,
@@ -1409,6 +1426,59 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
 
         return await self.get_requisition_by_id(tenant_id, requisition_id)
 
+    async def commit_requisition(
+        self,
+        tenant_id: int,
+        requisition_id: int,
+        submitted_by: int,
+    ) -> PurchaseRequisitionResponse:
+        """草稿或已驳回 → 已提交。不启动审批。"""
+        req = await PurchaseRequisition.get_or_none(
+            tenant_id=tenant_id, id=requisition_id, deleted_at__isnull=True
+        )
+        if not req:
+            raise NotFoundError(f"采购申请不存在: {requisition_id}")
+        status = str(req.status or "")
+        # 已提交，或保存并审核已经进入待审核/已通过：提交步骤完成，交给送审继续或直接结束
+        if is_submitted_status(status) or _requisition_review_already_entered(status):
+            return await self.get_requisition_by_id(tenant_id, requisition_id)
+        assert_purchase_requisition_capability(req, "submit")
+        req.status = DocumentStatus.SUBMITTED.value
+        req.review_status = ReviewStatus.DRAFT.value
+        user_info = await self.get_user_info(submitted_by)
+        req.updated_by = submitted_by
+        req.updated_by_name = user_info["name"]
+        await req.save()
+        return await self.get_requisition_by_id(tenant_id, requisition_id)
+
+    async def submit_requisition_for_review(
+        self,
+        tenant_id: int,
+        requisition_id: int,
+        submitted_by: int,
+        *,
+        selected_approver_user_ids: Optional[List[int]] = None,
+        selected_approver_by_node: Optional[Dict[str, List[int]]] = None,
+    ) -> PurchaseRequisitionResponse:
+        """已提交 → 待审核，或未开审核时直接已通过。"""
+        req = await PurchaseRequisition.get_or_none(
+            tenant_id=tenant_id, id=requisition_id, deleted_at__isnull=True
+        )
+        if not req:
+            raise NotFoundError(f"采购申请不存在: {requisition_id}")
+        status = str(req.status or "")
+        if _requisition_review_already_entered(status):
+            return await self.get_requisition_by_id(tenant_id, requisition_id)
+        if not is_submitted_status(status):
+            raise BusinessLogicError("请先提交采购申请，再提交审核")
+        return await self._enter_requisition_review(
+            tenant_id,
+            req,
+            submitted_by,
+            selected_approver_user_ids=selected_approver_user_ids,
+            selected_approver_by_node=selected_approver_by_node,
+        )
+
     async def submit_requisition(
         self,
         tenant_id: int,
@@ -1418,16 +1488,31 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         selected_approver_user_ids: Optional[List[int]] = None,
         selected_approver_by_node: Optional[Dict[str, List[int]]] = None,
     ) -> PurchaseRequisitionResponse:
-        """提交采购申请（启动审批或直接通过）"""
+        """内部一次性提交审核。页面提交走 commit_requisition。"""
         req = await PurchaseRequisition.get_or_none(
             tenant_id=tenant_id, id=requisition_id, deleted_at__isnull=True
         )
         if not req:
             raise NotFoundError(f"采购申请不存在: {requisition_id}")
-
-
         assert_purchase_requisition_capability(req, "submit")
+        return await self._enter_requisition_review(
+            tenant_id,
+            req,
+            submitted_by,
+            selected_approver_user_ids=selected_approver_user_ids,
+            selected_approver_by_node=selected_approver_by_node,
+        )
 
+    async def _enter_requisition_review(
+        self,
+        tenant_id: int,
+        req: PurchaseRequisition,
+        submitted_by: int,
+        *,
+        selected_approver_user_ids: Optional[List[int]] = None,
+        selected_approver_by_node: Optional[Dict[str, List[int]]] = None,
+    ) -> PurchaseRequisitionResponse:
+        requisition_id = int(req.id)
         # 检查是否需要审核
         audit_required = await self.business_config_service.check_audit_required(tenant_id, "purchase_request")
         

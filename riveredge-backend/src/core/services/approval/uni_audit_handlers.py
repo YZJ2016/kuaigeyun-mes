@@ -583,8 +583,10 @@ async def _dispatch_purchase_request(
 
     svc = PurchaseRequisitionService()
     if action == "submit":
+        return await svc.commit_requisition(tenant_id, entity_id, user_id)
+    if action == "submit_review":
         user_ids, by_node = parse_submit_approver_selection(payload)
-        return await svc.submit_requisition(
+        return await svc.submit_requisition_for_review(
             tenant_id,
             entity_id,
             user_id,
