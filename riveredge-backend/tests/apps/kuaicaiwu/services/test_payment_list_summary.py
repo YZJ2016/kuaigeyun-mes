@@ -17,6 +17,14 @@ from apps.kuaicaiwu.services.payment_list_enrichment import (
     build_payment_list_query,
     summarize_payment_list,
 )
+from infra.domain.tenant_context import with_tenant
+
+
+@pytest.fixture(autouse=True)
+def _tenant_ctx():
+    """本地租户隔离硬化为 fail-closed：测试内查询须显式组织上下文。"""
+    with with_tenant(1):
+        yield
 
 
 @pytest_asyncio.fixture
