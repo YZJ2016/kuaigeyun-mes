@@ -21,6 +21,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Dayjs } from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
+import './partner-statement-scroll.less';
 import {
   UniBatchMenuButton,
   pickCapability,
@@ -1240,6 +1241,7 @@ const PartnerStatementsPage: React.FC = () => {
             {t(`${PS}.generate`)}
           </Button>,
         ]}
+        classNames={{ body: 'scrollbar-like-modal' }}
         destroyOnHidden
       >
         <Space orientation="vertical" size={16} style={{ width: '100%' }}>
@@ -1297,15 +1299,17 @@ const PartnerStatementsPage: React.FC = () => {
               <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
                 {t(`${PS}.createPendingDocumentsHint`)}
               </Typography.Text>
-              <Table
-                size="small"
-                rowKey="rowKey"
-                pagination={false}
-                scroll={{ x: 920 }}
-                dataSource={createPendingDocumentRows}
-                rowSelection={createPendingDocRowSelection}
-                columns={createPendingDocumentColumns}
-              />
+              <div className="partner-statement-pending-lines">
+                <Table
+                  size="small"
+                  rowKey="rowKey"
+                  pagination={false}
+                  scroll={{ x: 920 }}
+                  dataSource={createPendingDocumentRows}
+                  rowSelection={createPendingDocRowSelection}
+                  columns={createPendingDocumentColumns}
+                />
+              </div>
             </DetailDrawerSection>
           ) : null}
           {createPartnerContext ? (
