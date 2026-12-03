@@ -2475,6 +2475,17 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             await ContractMilestoneBillingService().sync_milestone_on_receivable_settled(
                 tenant_id, receivable_id
             )
+            from apps.kuaizhizao.services.misc_voucher_finance_bridge import (
+                MiscVoucherFinanceBridge,
+            )
+
+            await MiscVoucherFinanceBridge().sync_income_status_from_receivable(
+                tenant_id,
+                receivable_id,
+                receipt_id=receipt_id,
+                operator_id=operator_id,
+                user_name=user_name,
+            )
         await self._log_settlement_amount_audit(
             tenant_id=tenant_id,
             operator_id=operator_id,
@@ -2702,6 +2713,17 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             await ContractMilestoneBillingService().sync_milestone_on_payable_settled(
                 tenant_id, payable_id
             )
+            from apps.kuaizhizao.services.misc_voucher_finance_bridge import (
+                MiscVoucherFinanceBridge,
+            )
+
+            await MiscVoucherFinanceBridge().sync_expense_status_from_payable(
+                tenant_id,
+                payable_id,
+                payment_id=payment_id,
+                operator_id=operator_id,
+                user_name=user_name,
+            )
         await self._log_settlement_amount_audit(
             tenant_id=tenant_id,
             operator_id=operator_id,
@@ -2867,6 +2889,16 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             updated_by=operator_id,
             updated_by_name=user_name or None,
         )
+        from apps.kuaizhizao.services.misc_voucher_finance_bridge import (
+            MiscVoucherFinanceBridge,
+        )
+
+        await MiscVoucherFinanceBridge().sync_income_status_from_receivable(
+            tenant_id,
+            receivable_id,
+            operator_id=operator_id,
+            user_name=user_name or None,
+        )
 
     async def sync_payable_amounts_from_settlements(
         self,
@@ -2955,6 +2987,16 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             refund_execution_status=refund_status,
             updated_by=operator_id,
             updated_by_name=user_name or None,
+        )
+        from apps.kuaizhizao.services.misc_voucher_finance_bridge import (
+            MiscVoucherFinanceBridge,
+        )
+
+        await MiscVoucherFinanceBridge().sync_expense_status_from_payable(
+            tenant_id,
+            payable_id,
+            operator_id=operator_id,
+            user_name=user_name or None,
         )
 
     async def reverse_receivable_settlements_for_refund(
