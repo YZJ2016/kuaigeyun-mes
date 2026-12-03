@@ -123,9 +123,6 @@ class PurchaseOrderBase(BaseSchema):
     prepayment_unsettled_balance: Optional[Decimal] = Field(
         None, ge=0, description="关联预付付款单未核销余额（详情）"
     )
-    estimated_payable_after_prepayment: Optional[Decimal] = Field(
-        None, ge=0, description="按订单金额扣未核销预付后的预计待付（详情）"
-    )
 
     @field_validator("price_type", mode="before")
     @classmethod
@@ -230,6 +227,16 @@ class PurchaseOrderCreate(PurchaseOrderBase):
         None,
         description="handoff 保存后写销售订单关联",
         alias="documentFlowSalesOrderId",
+    )
+    document_flow_sales_order_ids: Optional[List[int]] = Field(
+        None,
+        description="跨多张销售订单合并下推时的来源 SO id 列表",
+        alias="documentFlowSalesOrderIds",
+    )
+    skip_post_create_lifecycle: bool = Field(
+        False,
+        description="为 true 时不执行创建后自动提交/自动待审（手工页保存草稿或保存后走提交审核）",
+        alias="skipPostCreateLifecycle",
     )
 
 
@@ -365,6 +372,7 @@ class PurchaseOrderItemCreate(PurchaseOrderItemBase):
 
 class PurchaseOrderItemUpdate(PurchaseOrderItemBase):
     """采购订单明细更新Schema"""
+    id: Optional[int] = Field(None, description="明细ID（更新时用于保留行来源）")
     material_id: Optional[int] = Field(None, description="物料ID")
     material_code: Optional[str] = Field(None, max_length=50, description="物料编码")
     material_name: Optional[str] = Field(None, max_length=200, description="物料名称")
