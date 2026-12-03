@@ -94,7 +94,8 @@ def test_mrp_explicit_bom_snapshot_keeps_requested_version(monkeypatch):
     assert snapshot["product_bom_version"] == "1.0"
     assert snapshot["material_bom_versions"] == {"633": "1.0"}
     lookup.assert_awaited_once_with(
-        tenant_id=7, material_id=633, only_approved=True, version="1.0", use_default=False
+        tenant_id=7, material_id=633, only_approved=True, version="1.0", use_default=False,
+        strict_version=True,
     )
 
 

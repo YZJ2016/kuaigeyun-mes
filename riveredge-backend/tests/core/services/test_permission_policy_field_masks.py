@@ -249,7 +249,11 @@ def _patch_masks(masks: dict):
 
 @pytest.mark.asyncio
 async def test_purchase_order_read_hides_supplier_and_amounts():
-    from apps.kuaizhizao.api.purchases.purchases import mask_purchase_order_read_payload
+    from apps.kuaizhizao.utils.document_field_mask import (
+        KUAIZHIZAO_PURCHASE_ORDER_RESOURCE,
+        mask_kuaizhizao_dict,
+        mask_kuaizhizao_page,
+    )
 
     secret_supplier = "秘密供应商"
     header_amount = "8800.50"
@@ -281,8 +285,21 @@ async def test_purchase_order_read_hides_supplier_and_amounts():
     }
     masks = _amount_hidden("kuaizhizao:purchase-order", party="supplier_name")
     with _patch_masks(masks)[0], _patch_masks(masks)[1]:
-        masked_rows = await mask_purchase_order_read_payload(1, 7, rows)
-        masked_summary = await mask_purchase_order_read_payload(1, 7, summary)
+        masked_page = await mask_kuaizhizao_page(
+            tenant_id=7,
+            user_id=1,
+            resource=KUAIZHIZAO_PURCHASE_ORDER_RESOURCE,
+            page={"data": rows},
+            rows_key="data",
+            row_items_key="items",
+        )
+        masked_rows = masked_page["data"]
+        masked_summary = await mask_kuaizhizao_dict(
+            tenant_id=7,
+            user_id=1,
+            resource=KUAIZHIZAO_PURCHASE_ORDER_RESOURCE,
+            payload=summary,
+        )
 
     row = masked_rows[0]
     assert row["order_code"] == "PO-1"
@@ -313,7 +330,10 @@ async def test_purchase_order_read_hides_supplier_and_amounts():
 
 @pytest.mark.asyncio
 async def test_purchase_order_read_keeps_amounts_without_hide_policy():
-    from apps.kuaizhizao.api.purchases.purchases import mask_purchase_order_read_payload
+    from apps.kuaizhizao.utils.document_field_mask import (
+        KUAIZHIZAO_PURCHASE_ORDER_RESOURCE,
+        mask_kuaizhizao_dict,
+    )
 
     payload = {
         "supplier_name": "公开供应商",
@@ -330,13 +350,23 @@ async def test_purchase_order_read_keeps_amounts_without_hide_policy():
         }
     }
     with _patch_masks(full)[0], _patch_masks(full)[1]:
-        kept = await mask_purchase_order_read_payload(1, 7, payload)
+        kept = await mask_kuaizhizao_dict(
+            tenant_id=7,
+            user_id=1,
+            resource=KUAIZHIZAO_PURCHASE_ORDER_RESOURCE,
+            payload=payload,
+        )
     assert kept["supplier_name"] == "公开供应商"
     assert kept["total_amount"] == "100.00"
     assert kept["items"][0]["total_price"] == "100.00"
 
     with _patch_masks({})[0], _patch_masks({})[1]:
-        untouched = await mask_purchase_order_read_payload(1, 7, payload)
+        untouched = await mask_kuaizhizao_dict(
+            tenant_id=7,
+            user_id=1,
+            resource=KUAIZHIZAO_PURCHASE_ORDER_RESOURCE,
+            payload=payload,
+        )
     assert untouched["total_amount"] == "100.00"
     assert untouched["items"][0]["unit_price"] == "10.00"
 

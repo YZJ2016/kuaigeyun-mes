@@ -208,19 +208,7 @@ def test_sync_repairs_orphaned_application_menu_parent():
     assert "META_TENANT_PARENT_OVERRIDE" in src
 
 
-def test_update_custom_menu_layout_retired():
-    from core.schemas.menu import CustomMenuLayoutUpdate
-
-    with pytest.raises(ValidationError, match="已下线"):
-        asyncio.run(
-            MenuService.update_custom_menu_layout(  # noqa: SLF001
-                1,
-                CustomMenuLayoutUpdate(enabled=False, show_app_names=True, nodes=[]),
-            )
-        )
-
-
-def test_get_custom_menu_layout_forces_disabled_when_retired():
+def test_get_custom_menu_layout_returns_enabled_when_restored():
     with patch(
         "core.services.system.menu_service.SiteSettingService.get_settings",
         new=AsyncMock(
@@ -241,7 +229,7 @@ def test_get_custom_menu_layout_forces_disabled_when_retired():
         ),
     ):
         resp = asyncio.run(MenuService.get_custom_menu_layout(1))  # noqa: SLF001
-        assert resp.enabled is False
+        assert resp.enabled is True
 
 
 def test_sync_all_menus_never_writes_custom_menu_layout():
