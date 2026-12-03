@@ -2302,6 +2302,14 @@ async def _resolve_line_location_into_mapping(
         return
     else:
         lid = None
+    if location_id is not None and int(location_id) == 0 and direction_label != "入库":
+        # 显式「未分库位」（前端哨兵 location_id=0）：出库保持行无库位，
+        # 扣减走仓级 FIFO（含无库位维度台账行）；入库维持自动补库位，避免再造无主库存。
+        # 场景：仓已划分库位但存量库存无库位维度（初始建账/期初未分），出库下拉以
+        # 「未分库位（库存 n）」呈现，不自动补库位导致按错误库位扣减报库存不足。
+        target["location_id"] = 0
+        target["location_code"] = ""
+        return
     resolved_id, resolved_code = await _require_line_location(
         tenant_id,
         wh_id,
