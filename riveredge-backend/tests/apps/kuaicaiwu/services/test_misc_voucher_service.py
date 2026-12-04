@@ -138,6 +138,7 @@ async def test_unpost_expense_reverts_payment_back_to_draft(monkeypatch):
     )
     bridge = MagicMock()
     bridge.finance_links_for_expense = AsyncMock(return_value={"payment_id": 3})
+    bridge.get_payable_for_expense = AsyncMock(return_value=None)
     monkeypatch.setattr(posting_module, "MiscVoucherFinanceBridge", lambda: bridge)
     monkeypatch.setattr(
         posting_module.Payment,

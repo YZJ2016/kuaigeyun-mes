@@ -111,7 +111,7 @@ def test_location_scoped_when_line_has_location_code():
     assert InventoryService.location_kwargs_from_line_item(item) == {"location_code": "A-01"}
     blank = SimpleNamespace(location_code="", location_id=None)
     assert InventoryService.line_item_location_scoped(blank) is False
-    assert InventoryService.location_kwargs_from_line_item(blank) == {}
+    assert InventoryService.location_kwargs_from_line_item(blank) == {"location_code": ""}
 
 
 @asynccontextmanager

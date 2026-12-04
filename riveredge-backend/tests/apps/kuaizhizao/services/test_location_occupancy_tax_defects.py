@@ -304,7 +304,7 @@ async def test_null_location_batch_restore_does_not_create_blank_location_row():
             exact_batch_no=True,
         )
     assert batch.quantity == Decimal("5")
-    assert batch.location_code is None
+    assert batch.location_code == ""
     create.assert_not_awaited()
 
     rows = [
@@ -638,7 +638,7 @@ async def _withdraw_blank_location_receipt(service, method_name, item_model_path
         for item_patch in reversed(patches):
             item_patch.stop()
     assert decrease.await_args.kwargs["location_scoped"] is True
-    assert "location_code" not in decrease.await_args.kwargs
+    assert decrease.await_args.kwargs["location_code"] == ""
 
 
 @pytest.mark.asyncio
