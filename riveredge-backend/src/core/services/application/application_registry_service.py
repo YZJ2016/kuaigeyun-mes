@@ -503,6 +503,9 @@ class ApplicationRegistryService:
 
         cls._registered_apps[app_code] = app_data
         logger.info(f"✅ 应用 {app_code} 动态注册成功")
+        from core.services.runtime_events import EVENT_APPS_CHANGED, publish_runtime_event
+
+        await publish_runtime_event(EVENT_APPS_CHANGED)  # 多 worker：其它进程照此重载
         return True
     
     @classmethod
@@ -542,7 +545,11 @@ class ApplicationRegistryService:
             route_manager = get_route_manager()
             if route_manager:
                 route_manager.unregister_app_routes(app_code)
-                
+
+            from core.services.runtime_events import EVENT_APPS_CHANGED, publish_runtime_event
+
+            await publish_runtime_event(EVENT_APPS_CHANGED)  # 多 worker：其它进程照此重载
+
         except Exception as e:
             logger.error(f"❌ 注销应用 {app_code} 失败: {e}")
 

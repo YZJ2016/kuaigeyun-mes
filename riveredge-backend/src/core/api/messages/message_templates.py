@@ -13,6 +13,7 @@ from core.schemas.message_template import (
     MessageTemplateUpdate,
     MessageTemplateResponse,
 )
+from core.schemas.base import CountResponse
 from core.schemas.resource_category import (
     ResourceCategoryCreate,
     ResourceCategoryUpdate,
@@ -112,6 +113,38 @@ async def list_message_templates(
     return [
         MessageTemplateService.build_message_template_response(mt) for mt in message_templates
     ]
+
+
+@router.get("/count", response_model=CountResponse)
+async def count_message_templates(
+    type: Optional[str] = Query(None, description="消息类型（可选）"),
+    is_active: Optional[bool] = Query(None, description="是否启用（可选）"),
+    keyword: Optional[str] = Query(None, description="模糊搜索（名称、代码、描述、主题）"),
+    category_uuid: Optional[UUID] = Query(None, description="分类 UUID 筛选"),
+    no_category: bool = Query(False, description="仅未分类"),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """
+    获取消息模板总数
+
+    筛选条件与列表接口一致，供分页组件取 total，免去逐页拉全量数据计数。
+    """
+    if category_uuid and no_category:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="category_uuid 与 no_category 不能同时使用",
+        )
+    return CountResponse(
+        total=await MessageTemplateService.count_message_templates(
+            tenant_id=tenant_id,
+            type=type,
+            is_active=is_active,
+            keyword=keyword,
+            installed_app_codes=await get_installed_application_codes(tenant_id),
+            category_uuid=category_uuid,
+            no_category=no_category,
+        )
+    )
 
 
 @router.get("/categories", response_model=ResourceCategoryListResponse)

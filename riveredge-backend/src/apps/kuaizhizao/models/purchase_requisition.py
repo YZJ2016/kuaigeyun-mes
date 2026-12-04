@@ -88,6 +88,7 @@ class PurchaseRequisitionItem(
 
     # 来源
     demand_computation_item_id = fields.IntField(null=True, description="需求计算明细ID")
+    sales_forecast_item_id = fields.IntField(null=True, description="来源销售预测明细ID")
     work_order_id = fields.IntField(null=True, description="关联工单ID（现采/补领请购）")
     work_order_code = fields.CharField(max_length=50, null=True, description="关联工单编码快照")
 

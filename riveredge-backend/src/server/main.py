@@ -163,6 +163,12 @@ async def lifespan(app: FastAPI):
     await register_db(app)
     logger.info("✅ Tortoise ORM 已注册")
 
+    # 请求内查询去重（缓存分层 L0）。必须晚于 SQL 审计钩子安装：被去重的调用不会再到达审计，
+    # X-SQL-Count 反映的仍是真正发到数据库的条数。
+    from infra.infrastructure.database.request_query_dedup import install_asyncpg
+
+    install_asyncpg()
+
     # 同步初始化：httpx 全局客户端与路由管理器不需要 await，放在早期避免被 gather 序列化
     try:
         from infra.infrastructure.http import init_http_client
@@ -199,6 +205,18 @@ async def lifespan(app: FastAPI):
         return_exceptions=False,
     )
 
+    # 单实例守卫（规范 L0）：多 worker 时定时循环只执行一次，启动对账不误伤别的进程
+    from core.services.runtime_events import multi_process_enabled, runtime_event_loop
+    from core.utils.single_instance import guard as single_instance_guard
+    from core.utils.single_instance import other_live_instances, run_exclusive
+
+    other_instances = None
+    try:
+        await single_instance_guard.start()
+        other_instances = await other_live_instances()
+    except Exception as e:
+        logger.error(f"❌ 单实例守卫启动失败，跳过需求计算启动对账: {e}")
+
     from core.services.authorization.data_scope_bootstrap import ensure_data_scope_framework
     from core.services.application.enabled_apps import resolve_enabled_app_codes
     from core.services.application.plugin_bootstrap import register_plugin_bootstraps
@@ -213,7 +231,11 @@ async def lifespan(app: FastAPI):
     if "kuaizhizao" in enabled_codes:
         from apps.kuaizhizao.services.demand_computation_service import DemandComputationService
 
-        await DemandComputationService.reconcile_interrupted_computations()
+        if other_instances != 0:
+            # 有别的进程在跑（或判断不了）：它们可能正在运算，不能把「计算中」当成中断回正
+            logger.info(f"ℹ️  其它存活 API 实例数={other_instances}，跳过需求计算启动对账")
+        else:
+            await DemandComputationService.reconcile_interrupted_computations()
 
     # 确保平台超级管理员存在（表为空时从 .env 创建；未登录过的账号可与 .env 同步密码）
     try:
@@ -304,8 +326,9 @@ async def lifespan(app: FastAPI):
         while True:
             try:
                 await asyncio.sleep(600)
-                removed = await _cache.purge_expired()
-                if removed:
+                # 多 worker 时每拍只有一个进程执行（没抢到的进程 ran=False）
+                ran, removed = await run_exclusive("cache-purge", _cache.purge_expired)
+                if ran and removed:
                     logger.debug(f"🧹 Cache 过期清理: 删除 {removed} 条")
             except asyncio.CancelledError:
                 break
@@ -321,8 +344,9 @@ async def lifespan(app: FastAPI):
         while True:
             try:
                 await asyncio.sleep(300)
-                n = await ApprovalTimeoutService.scan_and_escalate()
-                if n:
+                # 多 worker 时每拍只有一个进程执行，避免同一张单被重复升级
+                ran, n = await run_exclusive("approval-timeout", ApprovalTimeoutService.scan_and_escalate)
+                if ran and n:
                     logger.info("⏱ 审批超时扫描处理 {} 条", n)
             except asyncio.CancelledError:
                 break
@@ -331,6 +355,28 @@ async def lifespan(app: FastAPI):
 
     app.state._approval_timeout_task = asyncio.create_task(_approval_timeout_loop())
     logger.info("✅ 审批超时扫描任务已启动（5 分钟/次）")
+
+    if multi_process_enabled():
+        # 多 worker：应用启停后让本进程与其它进程保持一致（PG LISTEN/NOTIFY）
+        from core.services.realtime.pg_notify_manager import ensure_realtime_listener_ready
+
+        runtime_ready = asyncio.Event()
+        app.state._runtime_event_task = asyncio.create_task(runtime_event_loop(on_ready=runtime_ready.set))
+        # 两路跨进程监听（应用启停、实时推送）都就绪后才对外服务：LISTEN 建立之前收不到通知
+        for name, waiter in (
+            ("运行时事件", runtime_ready.wait),
+            ("实时推送", ensure_realtime_listener_ready),
+        ):
+            try:
+                ready = await asyncio.wait_for(waiter(), timeout=15)
+            except Exception as e:
+                ready = False
+                logger.warning(f"{name}跨进程监听启动失败（后台继续重连）: {e}")
+            if ready:
+                logger.info(f"✅ {name}跨进程监听已就绪")
+            else:
+                logger.warning(f"⚠️ {name}跨进程监听未在 15 秒内就绪（后台继续重连）")
+        logger.info("✅ 运行时事件监听已启动（多进程模式）")
 
     # Taskiq：API 进程仅启动 broker（供 kiq 投递），实际消费由独立 worker 进程完成
     try:
@@ -394,6 +440,20 @@ async def lifespan(app: FastAPI):
             await timeout_task
         except (asyncio.CancelledError, Exception):
             pass
+
+    runtime_event_task = getattr(app.state, "_runtime_event_task", None)
+    if runtime_event_task is not None:
+        runtime_event_task.cancel()
+        try:
+            await runtime_event_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    # 释放进程存活锁（必须在关闭 ORM 连接之前）
+    try:
+        await single_instance_guard.stop()
+    except Exception as e:
+        logger.warning(f"释放进程存活锁时出错: {e}")
 
     openapi_task = getattr(app.state, "_openapi_warmup_task", None)
     if openapi_task is not None:
@@ -636,8 +696,12 @@ app.add_middleware(
 )
 
 # ReDoc / OpenAPI 文档：可选 HTTP Basic（DOCS_BASIC_AUTH_USER + DOCS_BASIC_AUTH_PASSWORD 均配置时生效）
-from core.middleware.docs_auth_middleware import DocsBasicAuthMiddleware
-app.add_middleware(DocsBasicAuthMiddleware)
+from core.middleware.docs_auth_middleware import DocsBasicAuthMiddleware, _is_protected_docs_path
+
+# 写路径守卫统一加闸门（core/middleware/gated.py）：读请求原样透传，不进中间件层。
+# 闸门取各中间件自身判断的超集，命中与否行为不变。
+from core.middleware.gated import gated, is_api_write_scope
+app.add_middleware(gated(DocsBasicAuthMiddleware, gate=lambda scope: _is_protected_docs_path(scope.get("path") or "")))
 
 # 启用 GZip 压缩（Caddy 透明代理时也会压缩，直连后端时生效）
 # 同步流式进度（stream=true / NDJSON）必须跳过 GZip，否则小块会被攒到结束才刷出
@@ -646,21 +710,21 @@ app.add_middleware(SelectiveGZipMiddleware, minimum_size=500)
 
 # 敏感词拦截须在异常中间件内侧，便于统一包装；命中时中间件自身返回 422。
 from core.middleware.sensitive_word_middleware import SensitiveWordMiddleware
-app.add_middleware(SensitiveWordMiddleware)
+app.add_middleware(gated(SensitiveWordMiddleware, gate=is_api_write_scope))
 
 # 写接口官方客户端渠道门禁（后注册先执行，先于敏感词扫 body）
 from core.middleware.client_channel_write_guard_middleware import ClientChannelWriteGuardMiddleware
-app.add_middleware(ClientChannelWriteGuardMiddleware)
+app.add_middleware(gated(ClientChannelWriteGuardMiddleware, gate=is_api_write_scope))
 
 # integration 渠道强制开放 API Token（拒绝普通用户 JWT 对接写）
 from core.middleware.open_api_integration_guard_middleware import OpenApiIntegrationGuardMiddleware
-app.add_middleware(OpenApiIntegrationGuardMiddleware)
+app.add_middleware(gated(OpenApiIntegrationGuardMiddleware, gate=is_api_write_scope))
 
 # 写限流 / 幂等（内存、不读 body；置于渠道门禁之外侧以便拒掉头后仍可计数——实际后注册先执行）
 from core.middleware.api_write_rate_limit_middleware import ApiWriteRateLimitMiddleware
-app.add_middleware(ApiWriteRateLimitMiddleware)
+app.add_middleware(gated(ApiWriteRateLimitMiddleware, gate=is_api_write_scope))
 from core.middleware.api_idempotency_middleware import ApiIdempotencyMiddleware
-app.add_middleware(ApiIdempotencyMiddleware)
+app.add_middleware(gated(ApiIdempotencyMiddleware, gate=is_api_write_scope))
 
 # 注册统一异常处理中间件（应该在其他中间件之前注册）
 from core.middleware.exception_handler_middleware import ExceptionHandlerMiddleware
@@ -705,6 +769,17 @@ app.add_middleware(DocsAssetCacheMiddleware)
 # API 墙钟超时（最外层）：低于网关 header 超时，避免单 worker 无限挂起
 from core.middleware.request_timeout_middleware import RequestTimeoutMiddleware
 app.add_middleware(RequestTimeoutMiddleware)
+
+# 运行态 SQL 审计（RIVEREDGE_SQL_AUDIT / RIVEREDGE_SLOW_SQL_LOG 任一开启才挂钩）：最外层建计数上下文，
+# 响应头带 X-SQL-Count。放在墙钟超时之外，超时被取消的请求也能在日志里看到自己发了多少条 SQL。
+from core.middleware.sql_audit import SqlAuditMiddleware
+app.add_middleware(SqlAuditMiddleware)
+
+# 请求内查询去重（缓存分层 L0，infra/infrastructure/database/request_query_dedup.py）：同一请求里完全相同的
+# 读语句只执行一次。只对 GET / HEAD / OPTIONS 建立上下文，请求内出现写语句立即失效。
+# 放在 SQL 审计之外：被去重的调用不计入 X-SQL-Count。
+from core.middleware.request_query_dedup_middleware import RequestQueryDedupMiddleware
+app.add_middleware(RequestQueryDedupMiddleware)
 
 # 动态加载插件路由
 # 使用新的插件管理器进行动态插件加载

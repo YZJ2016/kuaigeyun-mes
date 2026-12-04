@@ -34,6 +34,8 @@ export interface MessageTemplateListParams {
   no_category?: boolean;
 }
 
+export type MessageTemplateCountParams = Omit<MessageTemplateListParams, 'skip' | 'limit'>;
+
 export interface CreateMessageTemplateData {
   name: string;
   code: string;
@@ -63,6 +65,14 @@ export async function getMessageTemplateList(params?: MessageTemplateListParams)
   return apiRequest<MessageTemplate[]>('/core/message-templates', {
     params,
   });
+}
+
+/**
+ * 获取消息模板总数：筛选条件与列表一致，分页组件取 total 用，不要逐页拉全量再数
+ */
+export async function getMessageTemplateCount(params?: MessageTemplateCountParams): Promise<number> {
+  const res = await apiRequest<{ total: number }>('/core/message-templates/count', { params });
+  return res.total;
 }
 
 /**

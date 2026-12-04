@@ -34,6 +34,7 @@ import { buildDetailDrawerEditExtra } from '../../../../apps/kuaizhizao/pages/eq
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
 import {
   getMessageTemplateList,
+  getMessageTemplateCount,
   getMessageTemplateByUuid,
   createMessageTemplate,
   updateMessageTemplate,
@@ -56,7 +57,6 @@ import {
 } from '../../../../utils/tableQueryKey';
 import { todaySiteDateString } from '../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../components/page-help-wiki';
-import { countWithPagedRequests } from '../../../../utils/pagedCount';
 
 /**
  * 消息模板管理列表页面组件
@@ -512,11 +512,10 @@ const MessageTemplateListPage: React.FC = () => {
           Object.assign(apiParams, categoryListFilterRef.current);
           
           try {
-            // 接口无 total 字段，按后端上限分批统计总量（否则 total 只是当前页条数，分页只有一页）
             const { skip, limit, ...filterParams } = apiParams;
             const [result, total] = await Promise.all([
               getMessageTemplateList(apiParams),
-              countWithPagedRequests(getMessageTemplateList, filterParams, { chunkSize: 1000 }),
+              getMessageTemplateCount(filterParams),
             ]);
             return {
               data: result,

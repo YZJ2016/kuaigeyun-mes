@@ -166,9 +166,15 @@ async def apply_forecast_consumption_for_sales_order(
         forecast_date__lte=hi,
     ).order_by("forecast_date", "id").all()
 
+    from apps.kuaizhizao.services.sales_forecast_push import reserved_non_consumed_qty_by_item
+
+    reserved = await reserved_non_consumed_qty_by_item(
+        tenant_id, [int(fi.id) for fi in forecast_items]
+    )
     lines: List[Dict[str, Any]] = []
     for fi in forecast_items:
         open_qty = forecast_open_quantity(fi.forecast_quantity, getattr(fi, "consumed_quantity", 0))
+        open_qty -= float(reserved.get(int(fi.id), 0))
         if open_qty <= 0:
             continue
         lines.append(

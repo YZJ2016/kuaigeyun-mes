@@ -466,6 +466,22 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
 
             order = await PurchaseOrder.create(**order_dict)
 
+            forecast_picks = []
+            for it in order_data.items:
+                fid = getattr(it, "sales_forecast_item_id", None)
+                if not fid and getattr(it, "source_type", None) == "sales_forecast_item":
+                    fid = getattr(it, "source_id", None)
+                if fid:
+                    forecast_picks.append((int(fid), it.ordered_quantity))
+            if forecast_picks:
+                from apps.kuaizhizao.services.sales_forecast_push import (
+                    assert_forecast_push_quantities,
+                )
+
+                await assert_forecast_push_quantities(
+                    tenant_id, forecast_picks, "purchase_order"
+                )
+
             # 创建订单明细
             total_quantity = Decimal(0)
             total_amount = Decimal(0)
@@ -526,6 +542,11 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 )
 
                 item_dict = item_data.model_dump()
+                if (
+                    item_dict.get("source_type") == "sales_forecast_item"
+                    and not item_dict.get("sales_forecast_item_id")
+                ):
+                    item_dict["sales_forecast_item_id"] = item_dict.get("source_id")
                 item_dict["ordered_quantity"] = ordered_qty
                 item_dict["outstanding_quantity"] = outstanding_quantity
                 item_dict["tax_rate"] = line_tax_pct
@@ -1856,6 +1877,22 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 # 删除原有明细
                 await PurchaseOrderItem.filter(tenant_id=tenant_id, order_id=order_id).delete()
 
+                forecast_picks = []
+                for it in order_data.items:
+                    fid = getattr(it, "sales_forecast_item_id", None)
+                    if not fid and getattr(it, "source_type", None) == "sales_forecast_item":
+                        fid = getattr(it, "source_id", None)
+                    if fid:
+                        forecast_picks.append((int(fid), it.ordered_quantity))
+                if forecast_picks:
+                    from apps.kuaizhizao.services.sales_forecast_push import (
+                        assert_forecast_push_quantities,
+                    )
+
+                    await assert_forecast_push_quantities(
+                        tenant_id, forecast_picks, "purchase_order"
+                    )
+
                 # 重新创建明细
                 total_quantity = Decimal(0)
                 total_amount = Decimal(0)
@@ -1914,6 +1951,12 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                     )
 
                     item_dict = item_data.model_dump()
+                    item_dict.pop("id", None)
+                    if (
+                        item_dict.get("source_type") == "sales_forecast_item"
+                        and not item_dict.get("sales_forecast_item_id")
+                    ):
+                        item_dict["sales_forecast_item_id"] = item_dict.get("source_id")
                     item_dict["ordered_quantity"] = ordered_qty
                     item_dict["outstanding_quantity"] = outstanding_quantity
                     item_dict["tax_rate"] = line_tax_pct

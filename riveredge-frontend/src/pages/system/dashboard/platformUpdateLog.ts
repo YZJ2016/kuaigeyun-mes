@@ -44,6 +44,34 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'document-detail-column-resize-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.document-detail-column-resize-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.document-detail-column-resize-r01.description',
+  },
+  {
+    id: 'sales-forecast-variant-select-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.sales-forecast-variant-select-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.sales-forecast-variant-select-r01.description',
+  },
+  {
+    id: 'sales-forecast-period-once-r01',
+    date: '2026-12-04',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.sales-forecast-period-once-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.sales-forecast-period-once-r01.description',
+  },
+  {
+    id: 'sales-forecast-push-execution-r01',
+    date: '2026-12-04',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.sales-forecast-push-execution-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.sales-forecast-push-execution-r01.description',
+  },
+  {
     id: 'outbound-unlocated-confirm-r01',
     date: '2026-12-04',
     type: 'fix',

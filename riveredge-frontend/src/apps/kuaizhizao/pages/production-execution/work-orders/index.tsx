@@ -274,7 +274,7 @@ import {
   resolveWorkOrderDefaultPushQuantity,
   type SalesOrderWorkOrderPullLine,
 } from '../../../services/sales-order'
-import { listSalesForecasts } from '../../../services/sales-forecast'
+import { listSalesForecastPushCandidates } from '../../../services/sales-forecast'
 import {
   listDemandPlanWorkOrderPullLines,
   type DemandPlanWorkOrderPullLine,
@@ -764,12 +764,14 @@ type PullSalesForecastWorkOrderLine = {
   material_name?: string
   material_spec?: string
   forecast_quantity: number
+  max_push_quantity: number
+  forecast_item_id: number
   forecast_date?: string
   variant_attributes?: Record<string, unknown>
 }
 
 function isPullWorkOrderSalesForecastSelectable(record: PullSalesForecastWorkOrderLine): boolean {
-  return Number(record.material_id) > 0 && Number(record.forecast_quantity) > 0
+  return Number(record.material_id) > 0 && Number(record.max_push_quantity) > 0
 }
 
 /** 报工数量框：失焦时若为空则视为未填写，需恢复打开弹窗时的默认值 */
@@ -1774,6 +1776,7 @@ const WorkOrdersPage: React.FC = () => {
   const pullFromDemandPlanAction = resolveKuaizhizaoDocumentAction(t, 'work_order.pull_from_demand_plan')
   const [searchParams, setSearchParams] = useSearchParams()
   const soPullFromSalesOrderDeepLinkRef = useRef<string | null>(null)
+  const forecastPullDeepLinkRef = useRef<string | null>(null)
   const dcPullFromComputationDeepLinkRef = useRef<string | null>(null)
   const pushToOutboundAction = resolveKuaizhizaoDocumentAction(t, 'outbound.pull_from_work_order')
   const pushToInboundAction = resolveKuaizhizaoDocumentAction(t, 'inbound.pull_from_work_order')
@@ -2494,6 +2497,11 @@ const WorkOrdersPage: React.FC = () => {
     /** 从销售订单加载时写入，提交时带出 MTO 与销售订单快照 */
     salesOrderRef?: { id: number; code?: string; name?: string }
     demandItemId?: number
+    forecastRef?: {
+      sales_forecast_id?: number
+      sales_forecast_item_id?: number
+      sales_forecast_code?: string
+    }
   } | null>(null)
   // 紧急插单模拟状态
   const [urgentSimulationVisible, setUrgentSimulationVisible] = useState(false);
@@ -2511,6 +2519,7 @@ const WorkOrdersPage: React.FC = () => {
   const [isEdit, setIsEdit] = useState(false)
   const [currentWorkOrder, setCurrentWorkOrder] = useState<WorkOrder | null>(null)
   const formRef = useRef<any>(null)
+  const forecastPullPresetIdRef = useRef<number | undefined>(undefined)
   const productBomVersionLoadSeqRef = useRef(0)
   const commitAfterSaveRef = useRef(false)
   const saveAndAuditAfterSaveRef = useRef(false)
@@ -2803,6 +2812,9 @@ const WorkOrdersPage: React.FC = () => {
         : {}),
       ...(first.deliveryDate
         ? { required_date: toWorkOrderRequiredDateDayjs(first.deliveryDate) }
+        : {}),
+      ...(productSourceData.forecastRef?.sales_forecast_item_id
+        ? productSourceData.forecastRef
         : {}),
     })
     if (so?.id) {
@@ -4099,35 +4111,26 @@ const WorkOrdersPage: React.FC = () => {
     defaultScope: 'pushable',
     loadData: async (params) => {
       try {
-        const res = await listSalesForecasts({
-          skip: 0,
-          limit: UNI_PULL_QUERY_MAX_FETCH_LIMIT,
-          include_items: true,
+        const res = await listSalesForecastPushCandidates({
+          channel: 'work_order',
           keyword: params.keyword.trim() || undefined,
+          forecast_id: forecastPullPresetIdRef.current,
         })
-        const flat: PullSalesForecastWorkOrderLine[] = []
-        for (const forecast of res?.data ?? []) {
-          const forecastId = Number(forecast.id)
-          if (!Number.isFinite(forecastId) || forecastId <= 0) continue
-          const items = forecast.items ?? forecast.forecast_items ?? []
-          items.forEach((item, idx) => {
-            const materialId = Number(item.material_id)
-            const lineId = 'id' in item && item.id != null ? Number(item.id) : idx
-            flat.push({
-              id: `${forecastId}-${lineId}-${Number.isFinite(materialId) ? materialId : idx}`,
-              forecast_id: forecastId,
-              forecast_code: forecast.forecast_code,
-              forecast_name: forecast.forecast_name,
-              material_id: Number.isFinite(materialId) ? materialId : 0,
-              material_code: item.material_code,
-              material_name: item.material_name,
-              material_spec: item.material_spec,
-              forecast_quantity: Number(item.forecast_quantity ?? 0),
-              forecast_date: 'forecast_date' in item ? item.forecast_date : undefined,
-              variant_attributes: item.variant_attributes,
-            })
-          })
-        }
+        const flat: PullSalesForecastWorkOrderLine[] = (res.items ?? []).map((item) => ({
+          id: String(item.item_id),
+          forecast_id: Number(item.forecast_id),
+          forecast_code: item.forecast_code,
+          forecast_name: item.forecast_name,
+          material_id: Number(item.material_id),
+          material_code: item.material_code,
+          material_name: item.material_name,
+          material_spec: item.material_spec,
+          forecast_quantity: Number(item.forecast_quantity ?? 0),
+          max_push_quantity: Number(item.max_push_quantity ?? 0),
+          forecast_item_id: Number(item.item_id),
+          forecast_date: item.forecast_date,
+          variant_attributes: item.variant_attributes,
+        }))
         return pagePullCandidates(
           flat,
           params.scope,
@@ -4175,16 +4178,36 @@ const WorkOrdersPage: React.FC = () => {
           items: [
             {
               productId: selected.material_id,
-              quantity: selected.forecast_quantity,
+              quantity: selected.max_push_quantity,
               variant_attributes: selected.variant_attributes,
             },
           ],
+          forecastRef: {
+            sales_forecast_id: selected.forecast_id,
+            sales_forecast_item_id: selected.forecast_item_id,
+            sales_forecast_code: selected.forecast_code,
+          },
         }),
       )
       pullFromSalesForecastQuery.closeModal()
+      forecastPullPresetIdRef.current = undefined
       navigate(`${WORK_ORDER_LIST_PATH}/new`)
     },
   })
+
+  useEffect(() => {
+    const raw = searchParams.get('pullFromSalesForecastId')
+    const id = raw ? Number(raw) : NaN
+    if (!Number.isFinite(id) || id <= 0) return
+    const sig = String(id)
+    if (forecastPullDeepLinkRef.current === sig) return
+    forecastPullDeepLinkRef.current = sig
+    forecastPullPresetIdRef.current = id
+    pullFromSalesForecastQuery.openModal()
+    const next = new URLSearchParams(searchParams)
+    next.delete('pullFromSalesForecastId')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams, pullFromSalesForecastQuery])
 
   /**
    * 处理编辑工单
@@ -4559,6 +4582,11 @@ const WorkOrdersPage: React.FC = () => {
           type: 'sales_forecast'
           materials: any[]
           items: { productId: number; quantity: number }[]
+          forecastRef?: {
+            sales_forecast_id?: number
+            sales_forecast_item_id?: number
+            sales_forecast_code?: string
+          }
         }
         try {
           parsed = JSON.parse(raw)
@@ -6544,7 +6572,12 @@ const WorkOrdersPage: React.FC = () => {
           }
         }
         delete values.serial_entry_mode
-        const created = await workOrderApi.create(values)
+        const created = await workOrderApi.create({
+          ...values,
+          ...(productSourceData?.forecastRef?.sales_forecast_item_id
+            ? productSourceData.forecastRef
+            : {}),
+        })
         const childHint =
           created?.serial_split_child_count && created.serial_split_child_count > 0
             ? `，已按序列号拆分为 ${created.serial_split_child_count} 张子工单`
@@ -10764,7 +10797,10 @@ const WorkOrdersPage: React.FC = () => {
                   {
                     key: 'pull-from-sales-forecast',
                     actionKey: 'work_order.pull_from_sales_forecast',
-                    onClick: pullFromSalesForecastQuery.openModal,
+                    onClick: () => {
+                      forecastPullPresetIdRef.current = undefined
+                      pullFromSalesForecastQuery.openModal()
+                    },
                   },
                   {
                     key: 'pull-from-demand-plan',
@@ -11159,7 +11195,7 @@ const WorkOrdersPage: React.FC = () => {
           },
           {
             title: t('app.kuaizhizao.warehouseOutbound.pull.colOrderQty'),
-            dataIndex: 'forecast_quantity',
+            dataIndex: 'max_push_quantity',
             width: 100,
             align: 'right' as const,
             render: formatQuantity,

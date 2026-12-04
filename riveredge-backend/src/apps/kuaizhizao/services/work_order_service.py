@@ -1664,6 +1664,17 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             ValidationError: 数据验证失败
         """
         async with in_transaction():
+            forecast_item_id = getattr(work_order_data, "sales_forecast_item_id", None)
+            if forecast_item_id:
+                from apps.kuaizhizao.services.sales_forecast_push import (
+                    assert_forecast_push_quantities,
+                )
+
+                await assert_forecast_push_quantities(
+                    tenant_id,
+                    [(int(forecast_item_id), work_order_data.quantity)],
+                    "work_order",
+                )
             # 处理工单编码
             # 1. 如果提供了 code，验证唯一性并使用（手工填写）
             # 2. 如果未提供 code 但提供了 code_rule，使用编码规则生成
@@ -1913,6 +1924,13 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 sales_order_item_id=getattr(work_order_data, "sales_order_item_id", None),
                 sales_order_code=resolved_so_code,
                 sales_order_name=resolved_so_name,
+                sales_forecast_id=getattr(work_order_data, "sales_forecast_id", None),
+                sales_forecast_item_id=getattr(work_order_data, "sales_forecast_item_id", None),
+                sales_forecast_code=getattr(work_order_data, "sales_forecast_code", None),
+                warehouse_id=getattr(work_order_data, "warehouse_id", None),
+                warehouse_name=getattr(work_order_data, "warehouse_name", None),
+                manufacturing_department_id=getattr(work_order_data, "manufacturing_department_id", None),
+                manufacturing_department_name=getattr(work_order_data, "manufacturing_department_name", None),
                 customer_id=resolved_customer_id,
                 customer_name=resolved_customer_name,
                 customer_order_no=resolved_customer_order_no,

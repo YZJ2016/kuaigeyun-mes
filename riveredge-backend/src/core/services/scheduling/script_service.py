@@ -127,6 +127,21 @@ class ScriptService:
         Returns:
             List[Script]: 脚本列表
         """
+        query = ScriptService._list_query(
+            tenant_id, type=type, is_active=is_active, keyword=keyword
+        )
+        
+        return await query.order_by("-created_at").offset(skip).limit(limit).all()
+
+    @staticmethod
+    def _list_query(
+        tenant_id: int,
+        *,
+        type: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        keyword: Optional[str] = None,
+    ):
+        """列表与计数共用的筛选条件；排序、分页由调用方加。"""
         query = Script.filter(
             tenant_id=tenant_id,
             deleted_at__isnull=True
@@ -138,9 +153,19 @@ class ScriptService:
         if is_active is not None:
             query = query.filter(is_active=is_active)
 
-        query = apply_keyword_icontains(query, keyword, ["name", "code", "description"])
-        
-        return await query.order_by("-created_at").offset(skip).limit(limit).all()
+        return apply_keyword_icontains(query, keyword, ["name", "code", "description"])
+
+    @staticmethod
+    async def count_scripts(
+        tenant_id: int,
+        type: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        keyword: Optional[str] = None,
+    ) -> int:
+        """获取脚本总数，与 list_scripts 共用筛选条件，供分页组件取 total。"""
+        return await ScriptService._list_query(
+            tenant_id, type=type, is_active=is_active, keyword=keyword
+        ).count()
     
     @staticmethod
     async def update_script(

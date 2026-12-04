@@ -73,6 +73,25 @@ def _is_audited_status(status: Any) -> bool:
     return normalized in (DocumentStatus.AUDITED.value, DocumentStatus.CONFIRMED.value) or raw in LEGACY_AUDITED_VALUES
 
 
+def forecast_header_push_block_reason(forecast: Any, *, has_items: bool = True) -> Optional[str]:
+    """表头不允许任何执行下推时返回原因码。"""
+    status = getattr(forecast, "status", None)
+    review_status = getattr(forecast, "review_status", None)
+    if is_draft_status(status or "") or is_pending_review_status(status or ""):
+        return "sales_forecast.push.not_approved"
+    if _is_rejected_status(status):
+        return "sales_forecast.push.rejected"
+    if _is_cancelled_status(status):
+        return "sales_forecast.push.cancelled"
+    if _is_completed_status(status):
+        return "sales_forecast.push.completed"
+    if not _is_review_approved(review_status) or not _is_audited_status(status):
+        return "sales_forecast.push.not_approved"
+    if not has_items:
+        return "sales_forecast.push.no_items"
+    return None
+
+
 def derive_sales_forecast_capabilities(
     forecast: Any,
     *,
@@ -80,6 +99,12 @@ def derive_sales_forecast_capabilities(
     has_downstream: bool = False,
     has_items: bool = True,
     review_submitted: Optional[bool] = None,
+    has_direct_downstream: bool = False,
+    has_any_remaining: Optional[bool] = None,
+    has_make_remaining: Optional[bool] = None,
+    has_buy_remaining: Optional[bool] = None,
+    procurement_mode: Optional[str] = None,
+    require_purchase_requisition: bool = False,
 ) -> SalesForecastCapabilities:
     status = getattr(forecast, "status", None)
     review_status = getattr(forecast, "review_status", None)
@@ -160,26 +185,48 @@ def derive_sales_forecast_capabilities(
 
     print_cap = _cap(True)
 
-    push_allowed = False
-    push_reason = "sales_forecast.push.not_approved"
-    if pushed_to_computation:
-        push_reason = "sales_forecast.push.already_pushed"
-    elif is_draft_status(status or "") or is_pending_review_status(status or ""):
-        push_reason = "sales_forecast.push.not_approved"
-    elif _is_rejected_status(status):
-        push_reason = "sales_forecast.push.rejected"
-    elif _is_cancelled_status(status):
-        push_reason = "sales_forecast.push.cancelled"
-    elif _is_completed_status(status):
-        push_reason = "sales_forecast.push.completed"
-    elif not _is_review_approved(review_status) or not _is_audited_status(status):
-        push_reason = "sales_forecast.push.not_approved"
-    elif not has_items:
-        push_reason = "sales_forecast.push.no_items"
-    else:
-        push_allowed = True
-        push_reason = None
-    push_cap = _cap(push_allowed, push_reason)
+    header_block = forecast_header_push_block_reason(forecast, has_items=has_items)
+    header_ok = header_block is None
+
+    def _direct_cap(
+        *,
+        allowed_when_remaining: Optional[bool],
+        no_remaining_reason: str,
+        extra_block: Optional[str] = None,
+    ) -> ActionCapability:
+        if not header_ok:
+            return _cap(False, header_block)
+        if pushed_to_computation:
+            return _cap(False, "sales_forecast.push_work_order.computation_pushed")
+        if extra_block:
+            return _cap(False, extra_block)
+        if allowed_when_remaining is False:
+            return _cap(False, no_remaining_reason)
+        if allowed_when_remaining is None:
+            return _cap(False, no_remaining_reason)
+        return _cap(True)
+
+    computation_allowed = False
+    computation_reason = header_block or "sales_forecast.push.not_approved"
+    if header_ok:
+        if pushed_to_computation:
+            computation_reason = "sales_forecast.push.already_pushed"
+        elif has_direct_downstream:
+            computation_reason = "sales_forecast.push_computation.direct_downstream"
+        elif has_any_remaining is False:
+            computation_reason = "sales_forecast.push_sales_order.no_remaining"
+        else:
+            computation_allowed = True
+            computation_reason = None
+
+    purchase_extra = None
+    if procurement_mode == "purchase_order":
+        purchase_extra = "sales_forecast.push_purchase_requisition.mode_locked_order"
+    order_extra = None
+    if require_purchase_requisition:
+        order_extra = "sales_forecast.push_purchase_order.require_requisition"
+    elif procurement_mode == "purchase_requisition":
+        order_extra = "sales_forecast.push_purchase_order.mode_locked_requisition"
 
     return SalesForecastCapabilities(
         update=update_cap,
@@ -190,7 +237,25 @@ def derive_sales_forecast_capabilities(
         reject=reject_cap,
         revoke_approval=revoke_cap,
         print=print_cap,
-        push_computation=push_cap,
+        push_computation=_cap(computation_allowed, computation_reason if not computation_allowed else None),
+        push_work_order=_direct_cap(
+            allowed_when_remaining=has_make_remaining,
+            no_remaining_reason="sales_forecast.push_work_order.no_remaining",
+        ),
+        push_purchase_requisition=_direct_cap(
+            allowed_when_remaining=has_buy_remaining,
+            no_remaining_reason="sales_forecast.push_purchase_requisition.no_buy_items",
+            extra_block=purchase_extra,
+        ),
+        push_purchase_order=_direct_cap(
+            allowed_when_remaining=has_buy_remaining,
+            no_remaining_reason="sales_forecast.push_purchase_order.no_buy_items",
+            extra_block=order_extra,
+        ),
+        push_sales_order=_direct_cap(
+            allowed_when_remaining=has_any_remaining,
+            no_remaining_reason="sales_forecast.push_sales_order.no_remaining",
+        ),
     )
 
 
@@ -201,12 +266,24 @@ def assert_sales_forecast_capability(
     pushed_to_computation: bool = False,
     has_downstream: bool = False,
     has_items: bool = True,
+    has_direct_downstream: bool = False,
+    has_any_remaining: Optional[bool] = None,
+    has_make_remaining: Optional[bool] = None,
+    has_buy_remaining: Optional[bool] = None,
+    procurement_mode: Optional[str] = None,
+    require_purchase_requisition: bool = False,
 ) -> None:
     caps = derive_sales_forecast_capabilities(
         forecast,
         pushed_to_computation=pushed_to_computation,
         has_downstream=has_downstream,
         has_items=has_items,
+        has_direct_downstream=has_direct_downstream,
+        has_any_remaining=has_any_remaining,
+        has_make_remaining=has_make_remaining,
+        has_buy_remaining=has_buy_remaining,
+        procurement_mode=procurement_mode,
+        require_purchase_requisition=require_purchase_requisition,
     )
     cap_map = {
         "update": caps.update,
@@ -218,6 +295,10 @@ def assert_sales_forecast_capability(
         "revoke_approval": caps.revoke_approval,
         "print": caps.print,
         "push_computation": caps.push_computation,
+        "push_work_order": caps.push_work_order,
+        "push_purchase_requisition": caps.push_purchase_requisition,
+        "push_purchase_order": caps.push_purchase_order,
+        "push_sales_order": caps.push_sales_order,
     }
     cap = cap_map.get(action)
     if cap is None:

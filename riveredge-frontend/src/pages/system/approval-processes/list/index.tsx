@@ -14,7 +14,6 @@ import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../../apps/ku
 import { renderSystemActiveTag } from '../../utils/systemListPresentation';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { useNavigate } from 'react-router-dom';
-import { countWithPagedRequests } from '../../../../utils/pagedCount';
 import { CODE_FONT_FAMILY } from '../../../../constants/fonts';
 import { UniTable } from '../../../../components/uni-table';
 import { FormModalTemplate, MODAL_CONFIG, TwoColumnLayout } from '../../../../components/layout-templates';

@@ -7,6 +7,7 @@ import { isCreateTabKey } from './isCreateTabKey';
 export const EPHEMERAL_TAB_SEARCH_PARAM_KEYS = [
   'pullFromDemandComputationId',
   'pullFromSalesOrderId',
+  'pullFromSalesForecastId',
 ] as const;
 
 export function stripEphemeralTabSearchParams(pathOrTabKey: string): string {

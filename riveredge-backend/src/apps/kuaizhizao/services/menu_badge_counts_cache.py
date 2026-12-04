@@ -14,6 +14,8 @@ import random
 import time
 from typing import Any, Awaitable, Callable
 
+from core.utils.process_cache import register_process_cache
+
 SectionFragment = dict[str, Any]
 
 _SECTION_TTL_SEC = max(15, int(os.getenv("MENU_BADGE_SECTION_CACHE_TTL", "90")))
@@ -95,3 +97,7 @@ def invalidate_menu_badge_section_cache(*, tenant_id: int | None = None) -> None
 def touch_kuaizhizao_menu_badges_for_tenant(tenant_id: int) -> None:
     """单据/审批状态变更后立即使菜单与工作台角标缓存失效。"""
     invalidate_menu_badge_section_cache(tenant_id=int(tenant_id))
+
+
+# 进程内缓存的统一登记处：测试逐用例清空、性能画像的「缓存刚过期」口径都从这里清
+register_process_cache("menu_badge_sections", invalidate_menu_badge_section_cache)

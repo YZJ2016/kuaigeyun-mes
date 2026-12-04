@@ -14,6 +14,7 @@ from core.schemas.script import (
     ScriptResponse,
     ScriptExecuteResponse,
 )
+from core.schemas.base import CountResponse
 from core.services.scheduling.script_service import ScriptService
 from core.api.deps.deps import get_current_tenant
 from infra.api.deps.deps import get_current_user as soil_get_current_user
@@ -109,6 +110,28 @@ async def list_scripts(
         keyword=keyword,
     )
     return [ScriptResponse.model_validate(s) for s in scripts]
+
+
+@router.get("/count", response_model=CountResponse)
+async def count_scripts(
+    type: Optional[str] = Query(None, description="脚本类型（可选）"),
+    is_active: Optional[bool] = Query(None, description="是否启用（可选）"),
+    keyword: Optional[str] = Query(None, description="模糊搜索（名称、代码、描述）"),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """
+    获取脚本总数
+
+    筛选条件与列表接口一致，供分页组件取 total，免去逐页拉全量数据计数。
+    """
+    return CountResponse(
+        total=await ScriptService.count_scripts(
+            tenant_id=tenant_id,
+            type=type,
+            is_active=is_active,
+            keyword=keyword,
+        )
+    )
 
 
 @router.get("/{uuid}", response_model=ScriptResponse)

@@ -175,6 +175,27 @@ export const DOCUMENT_FLOW_HANDOFF_REGISTRY: Partial<
     createPath: PURCHASE_ORDER_CREATE,
     draftResourceKey: 'kuaizhizao:purchase-order',
   },
+  'sales_order.pull_from_sales_forecast': {
+    actionKey: 'sales_order.pull_from_sales_forecast',
+    shell: 'uniTabEntry',
+    targetListPath: SALES_ORDER_LIST,
+    createPath: SALES_ORDER_CREATE,
+    draftResourceKey: 'kuaizhizao:sales-order',
+  },
+  'purchase_requisition.pull_from_sales_forecast': {
+    actionKey: 'purchase_requisition.pull_from_sales_forecast',
+    shell: 'uniTabEntry',
+    targetListPath: PURCHASE_REQUISITION_LIST,
+    createPath: PURCHASE_REQUISITION_CREATE,
+    draftResourceKey: 'kuaizhizao:purchase-requisition',
+  },
+  'purchase_order.pull_from_sales_forecast': {
+    actionKey: 'purchase_order.pull_from_sales_forecast',
+    shell: 'uniTabEntry',
+    targetListPath: PURCHASE_ORDER_LIST,
+    createPath: PURCHASE_ORDER_CREATE,
+    draftResourceKey: 'kuaizhizao:purchase-order',
+  },
   // 采购/计划/财务等下一阶段：补 BE draft 后在此登记 shell（formModal | uniTabEntry）
 };
 
@@ -967,6 +988,77 @@ export function handoffDemandComputationToWorkOrderPull(
   };
   sessionStorage.setItem(DC_TO_WO_HANDOFF_KEY, JSON.stringify(payload));
   navigate(`${WORK_ORDERS_LIST}?pullFromDemandComputationId=${computationId}`);
+}
+
+export type SalesForecastPushDraftResponse = {
+  source_type: string;
+  source_id: number;
+  source_code?: string;
+  document_flow: Record<string, unknown>;
+  create_payload: Record<string, unknown>;
+};
+
+function openSalesForecastDraft(
+  navigate: NavigateFunction,
+  actionKey: KuaizhizaoDocumentActionKey,
+  draft: SalesForecastPushDraftResponse,
+): void {
+  const config = resolveDocumentFlowHandoff(actionKey);
+  if (!config) return;
+  const sourceId = Number(draft.source_id);
+  const search = `?flow=sales_forecast&sourceId=${sourceId}`;
+  openSinglePoHandoffDraft(
+    navigate,
+    config,
+    search,
+    draft.create_payload,
+    draft.document_flow,
+    'sales_forecast',
+  );
+}
+
+export async function handoffSalesForecastToSalesOrderCreate(
+  navigate: NavigateFunction,
+  body: { forecast_id?: number; item_ids?: number[] },
+): Promise<void> {
+  const { draftSalesOrderFromSalesForecast } = await import('../services/sales-forecast');
+  openSalesForecastDraft(
+    navigate,
+    'sales_order.pull_from_sales_forecast',
+    await draftSalesOrderFromSalesForecast(body),
+  );
+}
+
+export async function handoffSalesForecastToPurchaseRequisitionCreate(
+  navigate: NavigateFunction,
+  body: { forecast_id?: number; item_ids?: number[] },
+): Promise<void> {
+  const { draftPurchaseRequisitionFromSalesForecast } = await import('../services/sales-forecast');
+  openSalesForecastDraft(
+    navigate,
+    'purchase_requisition.pull_from_sales_forecast',
+    await draftPurchaseRequisitionFromSalesForecast(body),
+  );
+}
+
+export async function handoffSalesForecastToPurchaseOrderCreate(
+  navigate: NavigateFunction,
+  body: { forecast_id?: number; item_ids?: number[] },
+): Promise<void> {
+  const { draftPurchaseOrderFromSalesForecast } = await import('../services/sales-forecast');
+  openSalesForecastDraft(
+    navigate,
+    'purchase_order.pull_from_sales_forecast',
+    await draftPurchaseOrderFromSalesForecast(body),
+  );
+}
+
+export function handoffSalesForecastToWorkOrderPull(
+  navigate: NavigateFunction,
+  forecastId: number,
+): void {
+  if (!(forecastId > 0)) return;
+  navigate(`${WORK_ORDERS_LIST}?pullFromSalesForecastId=${forecastId}`);
 }
 
 /** 销售订单下推工单：在工单列表打开「从销售订单创建」预览（复杂录入，UniTab + 下游 Modal）。 */

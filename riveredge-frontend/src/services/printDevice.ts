@@ -34,6 +34,8 @@ export interface PrintDeviceListParams {
   keyword?: string;
 }
 
+export type PrintDeviceCountParams = Omit<PrintDeviceListParams, 'skip' | 'limit'>;
+
 export interface CreatePrintDeviceData {
   name: string;
   code: string;
@@ -80,6 +82,30 @@ export async function getPrintDeviceList(params?: PrintDeviceListParams): Promis
   return apiRequest<PrintDevice[]>('/core/print-devices', {
     params,
   });
+}
+
+/**
+ * 获取打印设备总数：筛选条件与列表一致，分页组件取 total 用，不要逐页拉全量再数
+ */
+export async function getPrintDeviceCount(params?: PrintDeviceCountParams): Promise<number> {
+  const res = await apiRequest<{ total: number }>('/core/print-devices/count', { params });
+  return res.total;
+}
+
+export interface PrintDeviceStats {
+  total: number;
+  active: number;
+  /** 启用且在线 */
+  online: number;
+  /** 启用且不在线 */
+  offline: number;
+}
+
+/**
+ * 打印设备统计（列表页统计卡）：后端一条聚合查询返回，口径是本组织全部未删除设备
+ */
+export async function getPrintDeviceStats(): Promise<PrintDeviceStats> {
+  return apiRequest<PrintDeviceStats>('/core/print-devices/stats');
 }
 
 /**

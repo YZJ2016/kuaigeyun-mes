@@ -2,9 +2,10 @@
 资源分类管理服务
 """
 
-from typing import List, Optional, Type
+from typing import Dict, List, Optional, Type
 from uuid import UUID
 
+from tortoise.functions import Count
 from tortoise.models import Model
 
 from core.models.api import API
@@ -97,6 +98,25 @@ class ResourceCategoryService:
             query = query.filter(category_id=category_id)
         return await query.count()
 
+    async def _count_items_by_category(
+        self,
+        tenant_id: int,
+        resource_type: str,
+    ) -> Dict[Optional[int], int]:
+        """各分类下的资源数（键为分类 id，None 表示未分类），一条分组查询。"""
+        model = self._resource_model(resource_type)
+        rows = await (
+            model.filter(tenant_id=tenant_id, deleted_at__isnull=True)
+            .annotate(total=Count("id"))
+            .group_by("category_id")
+            .values("category_id", "total")
+        )
+        counts: Dict[Optional[int], int] = {}
+        for row in rows:
+            category_id = row["category_id"]
+            counts[int(category_id) if category_id is not None else None] = int(row["total"])
+        return counts
+
     def _build_response(
         self,
         category: ResourceCategory,
@@ -128,21 +148,12 @@ class ResourceCategoryService:
             deleted_at__isnull=True,
         ).order_by("sort_order", "name", "id").all()
 
-        items: List[ResourceCategoryResponse] = []
-        for category in categories:
-            count = await self._count_items(tenant_id, resource_type, category.id)
-            items.append(self._build_response(category, count))
-
-        total_count = await self._count_items(tenant_id, resource_type)
-        uncategorized_count = await self._count_items(
-            tenant_id,
-            resource_type,
-            uncategorized_only=True,
-        )
+        counts = await self._count_items_by_category(tenant_id, resource_type)
+        items = [self._build_response(category, counts.get(category.id, 0)) for category in categories]
         return {
             "items": items,
-            "total_count": total_count,
-            "uncategorized_count": uncategorized_count,
+            "total_count": sum(counts.values()),
+            "uncategorized_count": counts.get(None, 0),
         }
 
     async def ensure_category_by_code(

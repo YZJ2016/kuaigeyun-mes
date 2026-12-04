@@ -15,7 +15,9 @@ from core.schemas.print_device import (
     PrintDeviceResponse,
     PrintDeviceTestResponse,
     PrintDevicePrintResponse,
+    PrintDeviceStatsResponse,
 )
+from core.schemas.base import CountResponse
 from core.services.print.print_device_service import PrintDeviceService
 from core.api.deps.deps import get_current_tenant
 from infra.api.deps.deps import get_current_user as soil_get_current_user
@@ -92,6 +94,40 @@ async def list_print_devices(
         keyword=keyword,
     )
     return [PrintDeviceResponse.model_validate(pd) for pd in print_devices]
+
+
+@router.get("/count", response_model=CountResponse)
+async def count_print_devices(
+    type: Optional[str] = Query(None, description="设备类型（可选）"),
+    is_active: Optional[bool] = Query(None, description="是否启用（可选）"),
+    keyword: Optional[str] = Query(None, description="模糊搜索（名称、代码、描述）"),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """
+    获取打印设备总数
+
+    筛选条件与列表接口一致，供分页组件取 total，免去逐页拉全量数据计数。
+    """
+    return CountResponse(
+        total=await PrintDeviceService.count_print_devices(
+            tenant_id=tenant_id,
+            type=type,
+            is_active=is_active,
+            keyword=keyword,
+        )
+    )
+
+
+@router.get("/stats", response_model=PrintDeviceStatsResponse)
+async def get_print_device_stats(
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """
+    打印设备统计
+
+    列表页统计卡用的总数、启用、在线、离线，一条聚合查询返回，不取回整表。
+    """
+    return PrintDeviceStatsResponse(**await PrintDeviceService.get_print_device_stats(tenant_id))
 
 
 @router.get("/{uuid}", response_model=PrintDeviceResponse)

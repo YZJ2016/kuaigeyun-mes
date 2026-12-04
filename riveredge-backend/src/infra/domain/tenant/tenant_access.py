@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import time
+from contextvars import ContextVar
+
 from fastapi import HTTPException, status
 
 from infra.models.tenant import Tenant, TenantStatus
@@ -14,6 +17,39 @@ TENANT_EXPIRED_DETAIL = "组织已过期，请联系管理员续期"
 TENANT_SUSPENDED_DETAIL = "组织已暂停，无法继续使用"
 TENANT_INACTIVE_DETAIL = "组织未激活，无法继续使用"
 TENANT_NOT_OPERATIONAL_DETAIL = "所属组织不可用，请重新登录"
+
+# 同一请求内组织行只取一次：鉴权链路里「会话校验」与「租户校验」各取一次，原本是两条相同的 SQL。
+# 条目带短寿命：uvicorn 每请求独立上下文，这里只是让长生命周期的任务上下文（如后台任务）不会读到旧行。
+_TENANT_ROW_MEMO: ContextVar[dict[int, tuple[float, Tenant | None]] | None] = ContextVar(
+    "tenant_row_request_memo",
+    default=None,
+)
+_TENANT_ROW_MEMO_TTL_SECONDS = 5.0
+
+
+def invalidate_tenant_row_memo(tenant_id: int | None = None) -> None:
+    """组织行被本进程改写后调用，避免同一上下文继续读到旧行。"""
+    bag = _TENANT_ROW_MEMO.get()
+    if not bag:
+        return
+    if tenant_id is None:
+        bag.clear()
+    else:
+        bag.pop(int(tenant_id), None)
+
+
+async def load_tenant_row(tenant_id: int) -> Tenant | None:
+    bag = _TENANT_ROW_MEMO.get()
+    if bag is None:
+        bag = {}
+        _TENANT_ROW_MEMO.set(bag)
+    key = int(tenant_id)
+    hit = bag.get(key)
+    if hit is not None and hit[0] > time.monotonic():
+        return hit[1]
+    tenant = await Tenant.get_or_none(id=tenant_id)
+    bag[key] = (time.monotonic() + _TENANT_ROW_MEMO_TTL_SECONDS, tenant)
+    return tenant
 
 
 def tenant_access_denied_detail(tenant: Tenant) -> str | None:
@@ -56,7 +92,7 @@ async def require_existing_tenant_by_id(tenant_id: int) -> Tenant:
 
     供平台超管运维入口：可进入非 active 组织，但拒绝幽灵/已删组织 ID。
     """
-    tenant = await Tenant.get_or_none(id=tenant_id)
+    tenant = await load_tenant_row(tenant_id)
     if not tenant:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -77,7 +113,7 @@ async def require_operational_tenant_by_id(tenant_id: int) -> Tenant:
 
 async def require_operational_tenant_for_session(tenant_id: int) -> Tenant:
     """会话续期/鉴权：组织不可用时按 401 处理，促使前端重新登录。"""
-    tenant = await Tenant.get_or_none(id=tenant_id)
+    tenant = await load_tenant_row(tenant_id)
     if not tenant:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

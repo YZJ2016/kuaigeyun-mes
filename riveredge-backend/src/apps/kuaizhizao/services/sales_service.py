@@ -144,6 +144,13 @@ class SalesForecastService(AppBaseService[SalesForecast]):
                 if d.id is not None and int(d.id) in demand_with_comp and d.source_id is not None:
                     blocked.add(int(d.source_id))
 
+        from apps.kuaizhizao.services.sales_forecast_push import batch_forecast_push_facts
+
+        facts = await batch_forecast_push_facts(tenant_id, forecast_ids)
+        for fid, fact in facts.items():
+            if fact.has_direct_downstream:
+                blocked.add(int(fid))
+
         return blocked
 
     async def _cleanup_unpushed_forecast_demand(
@@ -365,12 +372,31 @@ class SalesForecastService(AppBaseService[SalesForecast]):
         pushed = self._is_forecast_pushed_to_computation(forecast, demand)
         has_downstream = await self._forecast_has_downstream(tenant_id, forecast_id)
         has_items = bool(item_rows)
+        from apps.kuaizhizao.services.sales_forecast_push import batch_forecast_push_facts_resolved
+        from apps.kuaizhizao.services.sales_order_purchase_push import (
+            require_purchase_requisition_for_tenant,
+        )
+
+        facts = await batch_forecast_push_facts_resolved(
+            tenant_id,
+            [forecast_id],
+            pushed_to_computation_by_id={forecast_id: pushed},
+        )
+        fact = facts.get(forecast_id)
+        if fact is not None:
+            resp.push_progress = fact.push_progress
         resp = enrich_sales_forecast_capabilities_on_response(
             forecast,
             resp,
             pushed_to_computation=pushed,
             has_downstream=has_downstream,
             has_items=has_items,
+            has_direct_downstream=bool(fact.has_direct_downstream) if fact else False,
+            has_any_remaining=fact.has_any_remaining if fact else None,
+            has_make_remaining=fact.has_make_remaining if fact else None,
+            has_buy_remaining=fact.has_buy_remaining if fact else None,
+            procurement_mode=fact.procurement_mode if fact else None,
+            require_purchase_requisition=await require_purchase_requisition_for_tenant(tenant_id),
         )
         return await enrich_record(tenant_id, "sales_forecast", resp)
 
@@ -467,6 +493,17 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             d = demand_by_fid.get(fid)
             pushed_by_id[fid] = self._is_forecast_pushed_to_computation(f, d)
 
+        from apps.kuaizhizao.services.sales_forecast_push import batch_forecast_push_facts_resolved
+        from apps.kuaizhizao.services.sales_order_purchase_push import (
+            require_purchase_requisition_for_tenant,
+        )
+
+        push_facts = await batch_forecast_push_facts_resolved(
+            tenant_id,
+            forecast_ids,
+            pushed_to_computation_by_id=pushed_by_id,
+        )
+        require_pr = await require_purchase_requisition_for_tenant(tenant_id)
         list_responses: List[SalesForecastListResponse] = []
         for forecast in forecasts:
             resp = SalesForecastListResponse.model_validate(forecast)
@@ -478,6 +515,9 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             )
             resp.total_quantity = qty_by_id.get(fid, Decimal("0"))
             resp.items_count = items_count_by_id.get(fid, 0)
+            fact = push_facts.get(fid)
+            if fact is not None:
+                resp.push_progress = fact.push_progress
             if include_items:
                 f_items = items_by_forecast.get(fid, [])
                 resp.items = [self._forecast_item_to_response(it) for it in f_items]
@@ -489,6 +529,8 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             pushed_by_id=pushed_by_id,
             downstream_by_id={fid: fid in downstream_ids for fid in forecast_ids},
             has_items_by_id=has_items_by_id,
+            push_facts_by_id=push_facts,
+            require_purchase_requisition=require_pr,
         )
         result = [r.model_dump() for r in enriched]
         from core.services.approval.audit_record_enricher import enrich_data_payload
@@ -1376,10 +1418,30 @@ class SalesForecastService(AppBaseService[SalesForecast]):
         item_count = await SalesForecastItem.filter(
             tenant_id=tenant_id, forecast_id=forecast_id
         ).count()
+        from apps.kuaizhizao.services.sales_forecast_push import (
+            batch_forecast_push_facts_resolved,
+            load_forecast_push_lines,
+        )
+        from apps.kuaizhizao.services.sales_order_purchase_push import (
+            require_purchase_requisition_for_tenant,
+        )
+
+        facts = await batch_forecast_push_facts_resolved(
+            tenant_id,
+            [forecast_id],
+            pushed_to_computation_by_id={forecast_id: pushed},
+        )
+        fact = facts.get(forecast_id)
         caps = derive_sales_forecast_capabilities(
             forecast_row,
             pushed_to_computation=pushed,
             has_items=item_count > 0,
+            has_direct_downstream=bool(fact.has_direct_downstream) if fact else False,
+            has_any_remaining=fact.has_any_remaining if fact else None,
+            has_make_remaining=fact.has_make_remaining if fact else None,
+            has_buy_remaining=fact.has_buy_remaining if fact else None,
+            procurement_mode=fact.procurement_mode if fact else None,
+            require_purchase_requisition=await require_purchase_requisition_for_tenant(tenant_id),
         )
         push_allowed = caps.push_computation.allowed
         blocking_reason = caps.push_computation.reason if not push_allowed else None
@@ -1395,6 +1457,10 @@ class SalesForecastService(AppBaseService[SalesForecast]):
         items = await SalesForecastItem.filter(
             tenant_id=tenant_id, forecast_id=forecast_id
         ).order_by("id")
+        push_lines = await load_forecast_push_lines(
+            tenant_id, forecast_ids=[forecast_id], only_audited=False
+        )
+        remaining_by_item = {ln.item_id: ln.remaining_quantity for ln in push_lines}
         if not items:
             raise BusinessLogicError("销售预测无明细，无法下推需求计算")
 
@@ -1414,6 +1480,7 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             qty = float(it.forecast_quantity or 0)
             if qty <= 0:
                 continue
+            remaining = float(remaining_by_item.get(int(it.id), 0))
             material_id = int(it.material_id) if getattr(it, "material_id", None) else None
             preview_items.append({
                 "item_id": int(it.id),
@@ -1421,8 +1488,8 @@ class SalesForecastService(AppBaseService[SalesForecast]):
                 "material_code": str(it.material_code or "").strip(),
                 "material_name": str(it.material_name or "").strip(),
                 "quantity": float(qty),
-                "pushed_quantity": float(qty) if pushed else 0.0,
-                "max_push_quantity": 0.0 if pushed or not push_allowed else float(qty),
+                "pushed_quantity": max(0.0, float(qty) - remaining),
+                "max_push_quantity": remaining if push_allowed else 0.0,
                 "forecast_date": str(it.forecast_date) if it.forecast_date else None,
                 "forecast_month": str(it.forecast_month) if getattr(it, "forecast_month", None) else None,
                 "has_bom": bom_map.get(material_id, False) if material_id else False,
@@ -1447,7 +1514,7 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             "items": preview_items,
             "has_blocking_issues": not push_allowed,
             "blocking_reason": blocking_reason if not push_allowed else None,
-            "tip": "确认后将创建需求并下推需求计算任务；整单下推后不可重复操作。",
+            "tip": "确认后按各行剩余数量创建需求并下推需求计算；整单下推后不可再直接下推工单、采购或转销售订单。",
         }
 
     async def push_to_computation(
@@ -1483,11 +1550,29 @@ class SalesForecastService(AppBaseService[SalesForecast]):
         demand = await self._get_linked_demand_for_forecast(tenant_id, forecast_id)
         pushed = self._is_forecast_pushed_to_computation(forecast_row, demand)
         item_count = await SalesForecastItem.filter(tenant_id=tenant_id, forecast_id=forecast_id).count()
+        from apps.kuaizhizao.services.sales_forecast_push import (
+            assert_forecast_direct_push_allowed,
+            batch_forecast_push_facts_resolved,
+        )
+        from apps.kuaizhizao.services.sales_order_purchase_push import (
+            require_purchase_requisition_for_tenant,
+        )
+
+        await assert_forecast_direct_push_allowed(tenant_id, forecast_id)
+        facts = await batch_forecast_push_facts_resolved(
+            tenant_id,
+            [forecast_id],
+            pushed_to_computation_by_id={forecast_id: pushed},
+        )
+        fact = facts.get(forecast_id)
         assert_sales_forecast_capability(
             forecast_row,
             "push_computation",
             pushed_to_computation=pushed,
             has_items=item_count > 0,
+            has_direct_downstream=bool(fact.has_direct_downstream) if fact else False,
+            has_any_remaining=fact.has_any_remaining if fact else None,
+            require_purchase_requisition=await require_purchase_requisition_for_tenant(tenant_id),
         )
 
         forecast = await self.get_sales_forecast_by_id(tenant_id, forecast_id)

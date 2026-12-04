@@ -4,7 +4,7 @@
 提供打印设备的 CRUD 操作和打印设备连接测试功能。
 """
 
-from typing import Optional, List
+from typing import Optional, List, Dict
 from uuid import UUID
 from datetime import datetime
 import socket
@@ -113,6 +113,21 @@ class PrintDeviceService:
         Returns:
             List[PrintDevice]: 打印设备列表
         """
+        query = PrintDeviceService._list_query(
+            tenant_id, type=type, is_active=is_active, keyword=keyword
+        )
+        
+        return await query.order_by("-created_at").offset(skip).limit(limit).all()
+
+    @staticmethod
+    def _list_query(
+        tenant_id: int,
+        *,
+        type: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        keyword: Optional[str] = None,
+    ):
+        """列表与计数共用的筛选条件；排序、分页由调用方加。"""
         query = PrintDevice.filter(
             tenant_id=tenant_id,
             deleted_at__isnull=True
@@ -124,9 +139,34 @@ class PrintDeviceService:
         if is_active is not None:
             query = query.filter(is_active=is_active)
 
-        query = apply_keyword_icontains(query, keyword, ["name", "code", "description"])
-        
-        return await query.order_by("-created_at").offset(skip).limit(limit).all()
+        return apply_keyword_icontains(query, keyword, ["name", "code", "description"])
+
+    @staticmethod
+    async def count_print_devices(
+        tenant_id: int,
+        type: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        keyword: Optional[str] = None,
+    ) -> int:
+        """获取打印设备总数，与 list_print_devices 共用筛选条件，供分页组件取 total。"""
+        return await PrintDeviceService._list_query(
+            tenant_id, type=type, is_active=is_active, keyword=keyword
+        ).count()
+
+    @staticmethod
+    async def get_print_device_stats(tenant_id: int) -> Dict[str, int]:
+        """列表页统计卡：总数、启用、在线（启用且在线）、离线（启用且不在线），一条 SQL。
+
+        口径是本组织全部未删除设备，与列表页的搜索条件无关。
+        """
+        from core.utils.multi_count import count_many
+
+        total, active, online = await count_many([
+            PrintDeviceService._list_query(tenant_id),
+            PrintDeviceService._list_query(tenant_id).filter(is_active=True),
+            PrintDeviceService._list_query(tenant_id).filter(is_active=True, is_online=True),
+        ])
+        return {"total": total, "active": active, "online": online, "offline": active - online}
     
     @staticmethod
     async def update_print_device(

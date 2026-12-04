@@ -412,6 +412,12 @@ async def kuaiai_hitl_purge_tick() -> dict:
         return {"purged_threads": 0, "tenants_skipped": 0, "disabled": True}
 
     return await purge_expired_pending()
+@task(schedule=[{"cron": "45 3 * * *"}])
+async def operation_log_retention_tick() -> dict:
+    """每天凌晨分批删除超过保留期的操作日志（OPERATION_LOG_RETENTION_DAYS，默认 180 天，0 表示不清理）。"""
+    from core.services.logging.operation_log_retention import purge_expired_operation_logs
+
+    return await purge_expired_operation_logs()
 
 
 @task(schedule=[{"cron": "15 2 * * *"}])

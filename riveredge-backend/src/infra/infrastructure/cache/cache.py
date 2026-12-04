@@ -1,19 +1,82 @@
 """
 PostgreSQL 缓存工具模块
+
+两级缓存（规范 L1/L2，见 docs/notes/core-performance-contract.md）：
+- L2 = core_cache_entries 表（跨进程共享，带 TTL）；
+- L1 = 进程内 TTL 缓存。表命中原本也是一次数据库往返——每个鉴权请求进业务代码前要读它。
+
+L1 只对登记的命名空间生效：权限/访问类 5 秒，配置/字典/菜单类 60 秒。同进程的写操作
+（set / add / delete / delete_by_pattern / expire）立即清掉对应 L1；跨进程变更最迟一个 TTL 生效。
+TTL 由 RIVEREDGE_CACHE_L1_ACCESS_TTL / RIVEREDGE_CACHE_L1_CONFIG_TTL 调整，0 表示关闭。
+
+这张表同时是跨进程互斥的载体：``add``（不存在才写入）用于定时循环的租约与 API 幂等键。
 """
 
+import os
 from datetime import datetime, timedelta
 from typing import Optional
 
 from loguru import logger
+from tortoise.exceptions import IntegrityError
+from tortoise.expressions import Q
 
 from core.models.cache_entry import CacheEntry
+from core.security.ttl_lru_cache import TtlLruCache
+from core.utils.process_cache import register_process_cache
 from core.utils.timezone_utils import resolve_business_datetime
+
+
+def _ttl_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return default
+
+
+_L1_ACCESS_TTL = _ttl_env("RIVEREDGE_CACHE_L1_ACCESS_TTL", 5)
+_L1_CONFIG_TTL = _ttl_env("RIVEREDGE_CACHE_L1_CONFIG_TTL", 60)
+_L1_ACCESS_NAMESPACES = frozenset({"riveredge:effective_access", "riveredge:permissions"})
+_L1_CONFIG_NAMESPACES = frozenset({"riveredge:menu", "riveredge:data_dictionary", "riveredge:file_preview"})
+# 进程内条目上限：每条是缓存值的字符串（权限并集约数 KB），2000 条在低配机上也只占几十 MB
+_L1_MAX_ENTRIES = 2000
+
+_l1: TtlLruCache[str] = TtlLruCache(max_size=_L1_MAX_ENTRIES)
+
+
+def _l1_ttl_for(namespace: str) -> int:
+    if namespace in _L1_ACCESS_NAMESPACES:
+        return _L1_ACCESS_TTL
+    if namespace in _L1_CONFIG_NAMESPACES:
+        return _L1_CONFIG_TTL
+    return 0
+
+
+def access_l1_ttl() -> int:
+    """权限/访问类数据的进程内缓存秒数；不经缓存表的访问判定（权限版本、有效访问对象）与它同寿。"""
+    return _L1_ACCESS_TTL
+
+
+def config_l1_ttl() -> int:
+    """配置类数据（组织配置等）的进程内缓存秒数，与菜单/字典缓存同一档。"""
+    return _L1_CONFIG_TTL
+
+
+def clear_l1_cache() -> int:
+    """清空进程内缓存，返回清除的条目数。"""
+    removed = len(_l1)
+    _l1.clear()
+    return removed
+
+
+register_process_cache("pg_cache_l1", clear_l1_cache)
 
 
 class Cache:
     """
-    PostgreSQL 缓存工具类
+    PostgreSQL 缓存工具类（L2）+ 进程内 L1
     """
     _connected: bool = False
 
@@ -31,6 +94,7 @@ class Cache:
         断开缓存连接
         """
         cls._connected = False
+        _l1.clear()
         logger.info("PostgreSQL cache disconnected")
 
     @classmethod
@@ -47,12 +111,26 @@ class Cache:
         if not cls._connected:
             raise RuntimeError("Cache 未连接，请先调用 connect()")
         namespace, real_key = cls._split_key(key)
+        l1_key = f"{namespace}:{real_key}"
+        l1_ttl = _l1_ttl_for(namespace)
+        if l1_ttl > 0:
+            hit = _l1.get(l1_key)
+            if hit is not None:
+                return hit
         entry = await CacheEntry.filter(namespace=namespace, key=real_key).first()
         if not entry:
             return None
-        if entry.expires_at and entry.expires_at <= resolve_business_datetime():
+        now = resolve_business_datetime()
+        if entry.expires_at and entry.expires_at <= now:
             await entry.delete()
             return None
+        if l1_ttl > 0:
+            # 不得越过 L2 的过期时间
+            remaining = l1_ttl
+            if entry.expires_at:
+                remaining = min(l1_ttl, (entry.expires_at - now).total_seconds())
+            if remaining > 0:
+                _l1.set(l1_key, entry.value, ttl_seconds=remaining)
         return entry.value
 
     @classmethod
@@ -60,7 +138,7 @@ class Cache:
         cls,
         key: str,
         value: str,
-        expire: Optional[int] = None,
+        expire: Optional[float] = None,
     ) -> bool:
         """
         设置缓存值
@@ -82,7 +160,67 @@ class Cache:
             namespace=namespace,
             key=real_key,
         )
+        l1_key = f"{namespace}:{real_key}"
+        l1_ttl = _l1_ttl_for(namespace)
+        if l1_ttl > 0:
+            ttl = l1_ttl if not expire else min(l1_ttl, expire)
+            if ttl > 0:
+                _l1.set(l1_key, value, ttl_seconds=ttl)
+        else:
+            _l1.delete(l1_key)
         return True
+
+    @classmethod
+    async def update(cls, key: str, value: str, expire: Optional[float] = None) -> bool:
+        """改写已存在的键（不创建），一条 SQL，返回是否有键被改写。
+
+        用于改写自己用 ``add`` 抢到的键（例如把「处理中」改成结果）；键不存在时返回 False。
+        """
+        if not cls._connected:
+            raise RuntimeError("Cache 未连接，请先调用 connect()")
+        namespace, real_key = cls._split_key(key)
+        expires_at = resolve_business_datetime() + timedelta(seconds=expire) if expire else None
+        updated = await CacheEntry.filter(namespace=namespace, key=real_key).update(value=value, expires_at=expires_at)
+        return updated > 0
+
+    @classmethod
+    async def add(cls, key: str, value: str, expire: Optional[float] = None) -> bool:
+        """只在键不存在（或已过期）时写入，返回是否写入成功。
+
+        多进程互斥的唯一入口：依赖 core_cache_entries (namespace, key) 唯一索引，先到的进程写入成功，
+        其它进程触发唯一冲突。用法是「抢到才执行」，不依赖 Redis / 咨询锁。
+        """
+        if not cls._connected:
+            raise RuntimeError("Cache 未连接，请先调用 connect()")
+        namespace, real_key = cls._split_key(key)
+        expires_at = resolve_business_datetime() + timedelta(seconds=expire) if expire else None
+        entry = CacheEntry(namespace=namespace, key=real_key, value=value, expires_at=expires_at)
+        try:
+            await entry.save()
+        except IntegrityError:
+            existing = await CacheEntry.filter(namespace=namespace, key=real_key).first()
+            now = resolve_business_datetime()
+            if existing is None or existing.expires_at is None or existing.expires_at > now:
+                return False  # 别的进程持有未过期的键
+            # 残留的是已过期、还没被惰性清理的旧键：清掉再抢一次（仍可能输给并发进程）
+            await existing.delete()
+            try:
+                await entry.save()
+            except IntegrityError:
+                return False
+        return True
+
+    @classmethod
+    async def keys(cls, prefix: str) -> list[str]:
+        """按前缀列出未过期的键，返回完整键名（含命名空间）。"""
+        if not cls._connected:
+            raise RuntimeError("Cache 未连接，请先调用 connect()")
+        namespace, key_prefix = cls._split_key(prefix)
+        now = resolve_business_datetime()
+        rows = await CacheEntry.filter(namespace=namespace, key__startswith=key_prefix).filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=now)
+        ).values_list("key", flat=True)
+        return [f"{namespace}:{row_key}" for row_key in rows]
 
     @classmethod
     async def delete(cls, key: str) -> int:
@@ -98,7 +236,17 @@ class Cache:
         if not cls._connected:
             raise RuntimeError("Cache 未连接，请先调用 connect()")
         namespace, real_key = cls._split_key(key)
+        _l1.delete(f"{namespace}:{real_key}")
         return await CacheEntry.filter(namespace=namespace, key=real_key).delete()
+
+    @classmethod
+    async def delete_owned(cls, key: str, value: str) -> int:
+        """只在键的当前值等于 ``value`` 时删除——用来释放「自己的」租约，不误删已转手的键。"""
+        if not cls._connected:
+            raise RuntimeError("Cache 未连接，请先调用 connect()")
+        namespace, real_key = cls._split_key(key)
+        _l1.delete(f"{namespace}:{real_key}")
+        return await CacheEntry.filter(namespace=namespace, key=real_key, value=value).delete()
 
     @classmethod
     async def delete_by_pattern(cls, pattern: str) -> int:
@@ -125,10 +273,13 @@ class Cache:
         if key_pattern.endswith("*"):
             key_prefix = key_pattern[:-1]
             if not key_prefix:
+                _l1.delete_prefix(f"{namespace}:")
                 return await CacheEntry.filter(namespace=namespace).delete()
+            _l1.delete_prefix(f"{namespace}:{key_prefix}")
             return await CacheEntry.filter(
                 namespace=namespace, key__startswith=key_prefix
             ).delete()
+        _l1.delete(f"{namespace}:{key_pattern}")
         return await CacheEntry.filter(namespace=namespace, key=key_pattern).delete()
 
     @classmethod
@@ -145,6 +296,8 @@ class Cache:
         if not cls._connected:
             raise RuntimeError("Cache 未连接，请先调用 connect()")
         namespace, real_key = cls._split_key(key)
+        if _l1_ttl_for(namespace) > 0 and _l1.get(f"{namespace}:{real_key}") is not None:
+            return True
         entry = await CacheEntry.filter(namespace=namespace, key=real_key).first()
         if not entry:
             return False
@@ -184,6 +337,7 @@ class Cache:
         if not cls._connected:
             raise RuntimeError("Cache 未连接，请先调用 connect()")
         namespace, real_key = cls._split_key(key)
+        _l1.delete(f"{namespace}:{real_key}")  # 过期时间变了，L1 里的剩余寿命不再可信
         updated = await CacheEntry.filter(namespace=namespace, key=real_key).update(
             expires_at=resolve_business_datetime() + timedelta(seconds=seconds)
         )

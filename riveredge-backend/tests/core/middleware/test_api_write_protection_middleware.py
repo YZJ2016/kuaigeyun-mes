@@ -2,11 +2,28 @@
 
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from tortoise import Tortoise
 
 from core.middleware.api_idempotency_middleware import ApiIdempotencyMiddleware
 from core.middleware.api_write_rate_limit_middleware import ApiWriteRateLimitMiddleware
 from core.utils.client_channel import CLIENT_CHANNEL_HEADER
 import infra.config.infra_config as infra_config_module
+
+
+async def _start_cache_db() -> None:
+    """幂等状态存在 core_cache_entries 表里（跨进程生效），测试用内存 sqlite 提供这块缓存。"""
+    from infra.infrastructure.cache.cache import cache
+
+    await Tortoise.init(db_url="sqlite://:memory:", modules={"models": ["core.models.cache_entry"]}, use_tz=True)
+    await Tortoise.generate_schemas()
+    await cache.connect()
+
+
+async def _stop_cache_db() -> None:
+    from infra.infrastructure.cache.cache import cache
+
+    await cache.disconnect()
+    await Tortoise.close_connections()
 
 
 def _settings(**over):
@@ -24,11 +41,15 @@ def _settings(**over):
     return S()
 
 
-def _app(monkeypatch, *, middlewares: list):
+def _app(monkeypatch, *, middlewares: list, with_cache: bool = False):
     monkeypatch.setattr(infra_config_module, "infra_settings", _settings())
     app = FastAPI()
     for mw in middlewares:
         app.add_middleware(mw)
+    if with_cache:
+        # 缓存连接跟随 TestClient 的事件循环：调用方必须写 `with _app(...) as client`，多个请求才落在同一个库上
+        app.add_event_handler("startup", _start_cache_db)
+        app.add_event_handler("shutdown", _stop_cache_db)
 
     @app.post("/api/v1/apps/kuaizhizao/sales-orders/1/approve")
     async def approve():
@@ -62,10 +83,10 @@ def test_soft_idempotency_on_approve(monkeypatch):
     monkeypatch.setattr(m, "get_request_user_id", lambda r: 9)
     monkeypatch.setattr(m, "get_request_tenant_id", lambda r: 1)
 
-    client = _app(monkeypatch, middlewares=[ApiIdempotencyMiddleware])
     headers = {CLIENT_CHANNEL_HEADER: "pc"}
-    assert client.post("/api/v1/apps/kuaizhizao/sales-orders/1/approve", headers=headers).status_code == 200
-    r2 = client.post("/api/v1/apps/kuaizhizao/sales-orders/1/approve", headers=headers)
+    with _app(monkeypatch, middlewares=[ApiIdempotencyMiddleware], with_cache=True) as client:
+        assert client.post("/api/v1/apps/kuaizhizao/sales-orders/1/approve", headers=headers).status_code == 200
+        r2 = client.post("/api/v1/apps/kuaizhizao/sales-orders/1/approve", headers=headers)
     assert r2.status_code == 409
 
 
@@ -75,11 +96,11 @@ def test_explicit_idempotency_replays_body(monkeypatch):
     monkeypatch.setattr(m, "get_request_user_id", lambda r: 3)
     monkeypatch.setattr(m, "get_request_tenant_id", lambda r: 1)
 
-    client = _app(monkeypatch, middlewares=[ApiIdempotencyMiddleware])
     headers = {CLIENT_CHANNEL_HEADER: "pc", "Idempotency-Key": "abc-123"}
-    r1 = client.post("/api/v1/apps/kuaizhizao/sales-orders", headers=headers)
-    assert r1.status_code == 200
-    r2 = client.post("/api/v1/apps/kuaizhizao/sales-orders", headers=headers)
+    with _app(monkeypatch, middlewares=[ApiIdempotencyMiddleware], with_cache=True) as client:
+        r1 = client.post("/api/v1/apps/kuaizhizao/sales-orders", headers=headers)
+        assert r1.status_code == 200
+        r2 = client.post("/api/v1/apps/kuaizhizao/sales-orders", headers=headers)
     assert r2.status_code == 200
     assert r2.headers.get("X-Idempotency-Replay") == "1"
     assert r2.json() == r1.json()

@@ -76,6 +76,7 @@ class SalesOrderItemBase(BaseSchema):
     configurable_selections: Optional[dict] = Field(None, description="配置位选择（BOM配置位，格式 {\"parentMaterialId_configurableGroupId\": componentId}）")
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="行附件列表")
+    forecast_item_id: Optional[int] = Field(None, description="来源销售预测明细ID")
 
 
 class SalesOrderItemCreate(SalesOrderItemBase):

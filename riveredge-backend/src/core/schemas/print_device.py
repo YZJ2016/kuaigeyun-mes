@@ -85,3 +85,12 @@ class PrintDevicePrintResponse(BaseModel):
     error: Optional[str] = Field(None, description="错误信息")
     inngest_run_id: Optional[str] = Field(None, description="Inngest 运行ID（如果异步执行）")
 
+
+class PrintDeviceStatsResponse(BaseModel):
+    """打印设备列表页统计卡：数据库里一条聚合算出来，不把设备整表取回内存再数"""
+
+    total: int = Field(..., ge=0, description="设备总数")
+    active: int = Field(..., ge=0, description="启用设备数")
+    online: int = Field(..., ge=0, description="在线设备数（启用且在线）")
+    offline: int = Field(..., ge=0, description="离线设备数（启用且不在线）")
+

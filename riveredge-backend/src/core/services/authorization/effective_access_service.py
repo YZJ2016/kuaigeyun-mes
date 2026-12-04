@@ -14,6 +14,7 @@ from typing import Any
 from core.models.permission import Permission, PermissionType
 from core.models.role_permission import RolePermission
 from core.models.user_role import UserRole
+from core.security.ttl_lru_cache import TtlLruCache
 from core.services.authorization.data_scope_resource_registry import (
     normalize_resource_key,
     resolve_data_scope_function_grant_resource,
@@ -25,6 +26,8 @@ from core.services.authorization.menu_resource_resolver import (
 from core.services.authorization.permission_registry_service import PermissionRegistryService
 from core.services.authorization.permission_version_service import PermissionVersionService
 from core.services.authorization.user_permission_service import UserPermissionService
+from core.utils.process_cache import register_process_cache
+from infra.infrastructure.cache.cache import access_l1_ttl
 from infra.infrastructure.cache.cache_manager import cache_manager
 from infra.models.user import User
 
@@ -32,6 +35,17 @@ _REQUEST_MEMO: ContextVar[dict[str, Any] | None] = ContextVar(
     "effective_access_request_memo",
     default=None,
 )
+
+# 跨请求的进程内对象缓存（权限类 L1）：键含权限版本号，bump 后自然换桶。
+# 表缓存命中后仍要回表取角色与用户，这一层让同一用户 5 秒内的后续请求零 SQL。
+_ACCESS_L1: TtlLruCache["EffectiveUserAccess"] = TtlLruCache(max_size=4096)
+
+
+def invalidate_effective_access_cache() -> None:
+    _ACCESS_L1.clear()
+
+
+register_process_cache("effective_access", invalidate_effective_access_cache)
 
 # 系统管理员角色：该角色视为授予全部功能资源（判定真源 UserPermissionService.is_admin_system_role）
 ALL_RESOURCES_MARKER = "*"
@@ -145,6 +159,12 @@ class EffectiveAccessService:
         )
         version = f"{tenant_version}.{user_version}"
         cache_key = f"{memo_key}:v{version}"
+        l1_ttl = access_l1_ttl()
+        if l1_ttl > 0:
+            shared = _ACCESS_L1.get(cache_key)
+            if isinstance(shared, EffectiveUserAccess):
+                memo[memo_key] = shared
+                return shared
         cached = await cache_manager.get("effective_access", cache_key)
         if isinstance(cached, dict):
             access = await cls._hydrate_from_cache(
@@ -154,6 +174,8 @@ class EffectiveAccessService:
                 user=user,
             )
             if access is not None:
+                if l1_ttl > 0:
+                    _ACCESS_L1.set(cache_key, access, ttl_seconds=l1_ttl)
                 memo[memo_key] = access
                 return access
 
@@ -183,6 +205,8 @@ class EffectiveAccessService:
             sorted(access.permission_codes),
             ttl=1800,
         )
+        if l1_ttl > 0:
+            _ACCESS_L1.set(cache_key, access, ttl_seconds=l1_ttl)
         memo[memo_key] = access
         return access
 

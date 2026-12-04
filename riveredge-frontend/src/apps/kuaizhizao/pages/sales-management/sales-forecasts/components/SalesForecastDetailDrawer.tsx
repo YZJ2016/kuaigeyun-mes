@@ -51,6 +51,7 @@ const FORECAST_WORKFLOW_PROPS = {
 function formatForecastPeriod(period: string | undefined, t: (key: string) => string): string {
   if (!period) return '-';
   const periodMap: Record<string, string> = {
+    ONCE: t('app.kuaizhizao.salesForecast.period.once'),
     WEEKLY: t('app.kuaizhizao.salesForecast.period.weekly'),
     MONTHLY: t('app.kuaizhizao.salesForecast.period.monthly'),
     QUARTERLY: t('app.kuaizhizao.salesForecast.period.quarterly'),

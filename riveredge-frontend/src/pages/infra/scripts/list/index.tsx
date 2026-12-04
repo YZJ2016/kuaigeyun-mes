@@ -19,6 +19,7 @@ import { SystemMasterDetailDrawer } from '../../../system/shared/systemMasterDet
 import { MarkerTag, StatusTag } from '../../../../constants/statusBadges';
 import {
   getScriptList,
+  getScriptCount,
   getScriptByUuid,
   createScript,
   updateScript,
@@ -31,7 +32,6 @@ import {
   ExecuteScriptData,
   ScriptExecuteResponse,
 } from '../../../../services/script';
-import { countWithPagedRequests } from '../../../../utils/pagedCount';
 import { resolveScriptListFilter } from '../../../../utils/systemUniTableListFilters';
 import { fetchAllListItems } from '../../../../utils/fetchAllListPages';
 import { downloadRecordsAsXlsx } from '../../../../utils/exportRecordsXlsx';
@@ -428,7 +428,7 @@ const ScriptListPage: React.FC = () => {
             
             const [data, total] = await Promise.all([
               getScriptList(listParams),
-              countWithPagedRequests(getScriptList, filter, { chunkSize: 100 }),
+              getScriptCount(filter),
             ]);
             return {
               data,

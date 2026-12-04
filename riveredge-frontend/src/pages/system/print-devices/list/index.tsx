@@ -23,6 +23,8 @@ import { buildDetailDrawerEditExtra } from '../../../../apps/kuaizhizao/pages/eq
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
 import {
   getPrintDeviceList,
+  getPrintDeviceCount,
+  getPrintDeviceStats,
   getPrintDeviceByUuid,
   createPrintDevice,
   updatePrintDevice,
@@ -31,6 +33,7 @@ import {
   printWithDevice,
   PrintDevice,
   PrintDeviceListParams,
+  PrintDeviceStats,
   CreatePrintDeviceData,
   UpdatePrintDeviceData,
   PrintDeviceTestResponse,
@@ -39,7 +42,6 @@ import {
 } from '../../../../services/printDevice';
 import { getPrintTemplateList } from '../../../../services/printTemplate';
 import { formatDateTime, todaySiteDateString } from '../../../../utils/format';
-import { countWithPagedRequests } from '../../../../utils/pagedCount';
 import { resolvePrintDeviceListFilter } from '../../../../utils/systemUniTableListFilters';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -107,7 +109,7 @@ const PrintDeviceListPage: React.FC = () => {
   const [currentPrintDeviceUuid, setCurrentPrintDeviceUuid] = useState<string | null>(null);
   const [formLoading, setFormLoading] = useState(false);
   const [formInitialValues, setFormInitialValues] = useState<Record<string, any> | undefined>(undefined);
-  const [allDevices, setAllDevices] = useState<PrintDevice[]>([]); // 用于统计
+  const [deviceStats, setDeviceStats] = useState<PrintDeviceStats | null>(null); // 统计卡，后端聚合
   
   // Modal 相关状态（测试连接）
   const [testModalVisible, setTestModalVisible] = useState(false);
@@ -384,25 +386,15 @@ const PrintDeviceListPage: React.FC = () => {
    * 计算统计信息
    */
   const statCards = useMemo(() => {
-    if (allDevices.length === 0) return undefined;
-    
-    const stats = {
-      total: allDevices.length,
-      active: allDevices.filter((d) => d.is_active).length,
-      inactive: allDevices.filter((d) => !d.is_active).length,
-      online: allDevices.filter((d) => d.is_online && d.is_active).length,
-      offline: allDevices.filter((d) => !d.is_online && d.is_active).length,
-      default: allDevices.filter((d) => d.is_default).length,
-      totalUsage: allDevices.reduce((sum, d) => sum + (d.usage_count || 0), 0),
-    };
+    if (!deviceStats || deviceStats.total === 0) return undefined;
 
     return [
-      { title: t('pages.system.printDevices.statTotal'), value: stats.total, valueStyle: { color: '#1890ff' } },
-      { title: t('pages.system.printDevices.statOnline'), value: stats.online, valueStyle: { color: '#52c41a' } },
-      { title: t('pages.system.printDevices.statOffline'), value: stats.offline, valueStyle: { color: '#ff4d4f' } },
-      { title: t('pages.system.printDevices.statActive'), value: stats.active, valueStyle: { color: '#52c41a' } },
+      { title: t('pages.system.printDevices.statTotal'), value: deviceStats.total, valueStyle: { color: '#1890ff' } },
+      { title: t('pages.system.printDevices.statOnline'), value: deviceStats.online, valueStyle: { color: '#52c41a' } },
+      { title: t('pages.system.printDevices.statOffline'), value: deviceStats.offline, valueStyle: { color: '#ff4d4f' } },
+      { title: t('pages.system.printDevices.statActive'), value: deviceStats.active, valueStyle: { color: '#52c41a' } },
     ];
-  }, [allDevices, t]);
+  }, [deviceStats, t]);
 
   /**
    * 卡片渲染函数
@@ -725,17 +717,14 @@ const PrintDeviceListPage: React.FC = () => {
             try {
               const [data, total] = await Promise.all([
                 getPrintDeviceList(listParams),
-                countWithPagedRequests(getPrintDeviceList, filter, { chunkSize: 100 }),
+                getPrintDeviceCount(filter),
               ]);
-              
-              // 同时获取所有数据用于统计（如果当前页是第一页）
+
+              // 统计卡不在列表的关键路径上：第一页时另行取数，失败只记日志，不拖慢也不打断列表
               if (current === 1) {
-                try {
-                  const allData = await getPrintDeviceList({ skip: 0, limit: 1000 });
-                  setAllDevices(allData);
-                } catch (e) {
-                  // 忽略统计数据的错误
-                }
+                getPrintDeviceStats()
+                  .then(setDeviceStats)
+                  .catch((e) => console.error('获取打印设备统计失败:', e));
               }
               
               return {

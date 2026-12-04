@@ -33,6 +33,8 @@ from core.services.authorization.menu_resource_resolver import (
     parse_permission_code,
 )
 from core.services.authorization.permission_registry_service import PermissionRegistryService
+from core.security.ttl_lru_cache import TtlLruCache
+from core.utils.process_cache import register_process_cache
 from core.schemas.permission_policy import (
     DataPermissionPolicyResponse,
     DataPermissionPolicyUpsert,
@@ -60,6 +62,18 @@ def _request_memo() -> dict[str, Any]:
         memo = {}
         _FIELD_MASK_REQUEST_MEMO.set(memo)
     return memo
+
+
+# 进程内 L1（缓存分层 L1，权限类）：字段掩码每个列表响应都要算一次，一次 4 条 SQL（角色、角色行、
+# 别名、策略）。按权限版本号作键，版本变化立即失效；TTL 兜住别名这类不走版本号的变更。
+_FIELD_MASK_L1: TtlLruCache[dict[str, dict[str, str]]] = TtlLruCache(max_size=4096)
+
+
+def invalidate_field_mask_cache() -> None:
+    _FIELD_MASK_L1.clear()
+
+
+register_process_cache("field_mask", invalidate_field_mask_cache)
 
 
 async def _create_policy_row(model, **values):
@@ -1175,6 +1189,7 @@ class PermissionPolicyService:
         形如 {"kuaizhizao:quotation": {"tax_amount": "full", "unit_price": "masked", "customer_name": "full"}}。
 
         同一请求内按（组织, 用户, 资源）复用加载结果：列表逐行脱敏不再每行重查角色 / 别名 / 策略。
+        请求之间走进程内 L1（按权限版本号作键），同一个用户连续请求不再每次 4 条 SQL。
         """
         memo = _request_memo()
         memo_key = (
@@ -1184,9 +1199,22 @@ class PermissionPolicyService:
         cached = memo.get(memo_key)
         if cached is not None:
             return {res: dict(cols) for res, cols in cached.items()}
+        from core.services.authorization.permission_version_service import PermissionVersionService
+        from infra.infrastructure.cache.cache import access_l1_ttl
+
+        version = await PermissionVersionService.get_version(tenant_id=tenant_id, user_id=user_id)
+        l1_ttl = access_l1_ttl()
+        l1_key = f"{memo_key}:v{version}"
+        if l1_ttl > 0:
+            shared = _FIELD_MASK_L1.get(l1_key)
+            if isinstance(shared, dict):
+                memo[memo_key] = {res: dict(cols) for res, cols in shared.items()}
+                return {res: dict(cols) for res, cols in shared.items()}
         masks = await cls._load_user_effective_field_masks(
             tenant_id=tenant_id, user_id=user_id, resource=resource
         )
+        if l1_ttl > 0:
+            _FIELD_MASK_L1.set(l1_key, {res: dict(cols) for res, cols in masks.items()}, ttl_seconds=l1_ttl)
         memo[memo_key] = {res: dict(cols) for res, cols in masks.items()}
         return masks
 

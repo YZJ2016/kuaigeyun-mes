@@ -137,6 +137,10 @@ def sales_forecast_capabilities_to_suggestions(
     _append_if_allowed(suggestions, caps.withdraw_submit, "撤回提交（回到草稿）")
     _append_if_allowed(suggestions, caps.revoke_approval, "撤销审核")
     _append_if_allowed(suggestions, caps.push_computation, "下推需求计算")
+    _append_if_allowed(suggestions, caps.push_work_order, "下推工单")
+    _append_if_allowed(suggestions, caps.push_purchase_requisition, "下推采购申请")
+    _append_if_allowed(suggestions, caps.push_purchase_order, "下推采购订单")
+    _append_if_allowed(suggestions, caps.push_sales_order, "转销售订单")
 
     if current_stage_key == "pending_review" and caps.approve.allowed:
         return ["审核通过", "驳回", "撤回提交（回到草稿）"]

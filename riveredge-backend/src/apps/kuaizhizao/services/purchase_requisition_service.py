@@ -492,6 +492,19 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             material_by_id = await self._material_by_ids(
                 tenant_id, [int(it.material_id) for it in data.items]
             )
+            forecast_picks = [
+                (int(it.sales_forecast_item_id), it.quantity)
+                for it in data.items
+                if getattr(it, "sales_forecast_item_id", None)
+            ]
+            if forecast_picks:
+                from apps.kuaizhizao.services.sales_forecast_push import (
+                    assert_forecast_push_quantities,
+                )
+
+                await assert_forecast_push_quantities(
+                    tenant_id, forecast_picks, "purchase_requisition"
+                )
             for item_data, row in zip(data.items, item_rows):
                 line_supplier_id = _resolve_requisition_line_supplier_id(
                     item_data.supplier_id,
@@ -515,6 +528,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                     suggested_unit_price=item_data.suggested_unit_price or Decimal(0),
                     required_date=item_data.required_date or data.required_date,
                     demand_computation_item_id=item_data.demand_computation_item_id,
+                    sales_forecast_item_id=getattr(item_data, "sales_forecast_item_id", None),
                     work_order_id=item_data.work_order_id,
                     work_order_code=item_data.work_order_code,
                     supplier_id=line_supplier_id,
@@ -1388,6 +1402,19 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             await PurchaseRequisitionItem.filter(
                 tenant_id=tenant_id, requisition_id=requisition_id
             ).delete()
+            forecast_picks = [
+                (int(it.sales_forecast_item_id), it.quantity)
+                for it in data.items
+                if getattr(it, "sales_forecast_item_id", None)
+            ]
+            if forecast_picks:
+                from apps.kuaizhizao.services.sales_forecast_push import (
+                    assert_forecast_push_quantities,
+                )
+
+                await assert_forecast_push_quantities(
+                    tenant_id, forecast_picks, "purchase_requisition"
+                )
             item_rows = await overwrite_line_spec_model_from_material(
                 tenant_id,
                 [item.model_dump() if hasattr(item, "model_dump") else dict(item) for item in data.items],
@@ -1418,6 +1445,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                     suggested_unit_price=item_data.suggested_unit_price or Decimal(0),
                     required_date=item_data.required_date,
                     demand_computation_item_id=item_data.demand_computation_item_id,
+                    sales_forecast_item_id=getattr(item_data, "sales_forecast_item_id", None),
                     work_order_id=item_data.work_order_id,
                     work_order_code=item_data.work_order_code,
                     supplier_id=line_supplier_id,
@@ -2819,6 +2847,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                     required_date=line_required,
                     source_type="purchase_requisition",
                     source_id=item.id,
+                    sales_forecast_item_id=getattr(item, "sales_forecast_item_id", None),
                     demand_computation_item_id=item.demand_computation_item_id,
                     work_order_id=item.work_order_id,
                     work_order_code=item.work_order_code,
@@ -2942,6 +2971,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             suggested_unit_price=item.suggested_unit_price,
             required_date=item.required_date,
             demand_computation_item_id=item.demand_computation_item_id,
+            sales_forecast_item_id=getattr(item, "sales_forecast_item_id", None),
             work_order_id=item.work_order_id,
             work_order_code=item.work_order_code,
             supplier_id=item.supplier_id,
@@ -2998,6 +3028,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 suggested_unit_price=item.suggested_unit_price,
                 required_date=item.required_date,
                 demand_computation_item_id=item.demand_computation_item_id,
+                sales_forecast_item_id=getattr(item, "sales_forecast_item_id", None),
                 work_order_id=item.work_order_id,
                 work_order_code=item.work_order_code,
                 supplier_id=item.supplier_id,

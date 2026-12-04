@@ -16,7 +16,9 @@ from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
 from loguru import logger
 from tortoise.functions import Sum
+from tortoise.queryset import CountQuery
 
+from core.utils.multi_count import count_many
 from core.utils.timezone_utils import resolve_business_datetime
 from apps.kuaizhizao.constants import DocumentStatus
 from apps.kuaizhizao.services.exception_service import (
@@ -50,6 +52,7 @@ from apps.kuaizhizao.services.menu_badge_scope import (
     RES_WORK_ORDER,
     BadgeScopeCtx,
     badge_count,
+    PendingCount,
 )
 from apps.kuaizhizao.utils.rework_order_constants import (
     ACTIVE_REWORK_ORDER_STATUSES,
@@ -102,14 +105,37 @@ _SECTION_GRANT_RESOURCES: dict[str, tuple[str, ...]] = {
 }
 
 
-async def _gather_counts(*awaitables: Awaitable[Any]) -> Tuple[Any, ...]:
-    """并行 COUNT，但经信号量限流，防止菜单徽章打满连接池。"""
+async def _gather_counts(*items: Any) -> Tuple[Any, ...]:
+    """同一批里的 COUNT 合并成一条 SQL；其余 awaitable 照旧并行（经信号量限流）。
+
+    合并对象：badge_count() 的返回值（PendingCount）与 ORM 的 CountQuery（qs.count()）。
+    返回顺序与入参一致，调用方按原来的元组解包即可。
+    """
+    sources: List[Any] = []
+    source_positions: List[int] = []
+    others: List[Awaitable[Any]] = []
+    other_positions: List[int] = []
+    for position, item in enumerate(items):
+        if isinstance(item, PendingCount):
+            sources.append(await item.scoped())
+            source_positions.append(position)
+        elif isinstance(item, CountQuery):
+            sources.append(item)
+            source_positions.append(position)
+        else:
+            others.append(item)
+            other_positions.append(position)
 
     async def _one(aw: Awaitable[Any]) -> Any:
         async with _BADGE_COUNT_SEM:
             return await aw
 
-    return await asyncio.gather(*(_one(a) for a in awaitables))
+    merged, rest = await asyncio.gather(
+        count_many(sources), asyncio.gather(*(_one(aw) for aw in others))
+    )
+    results: Dict[int, Any] = dict(zip(source_positions, merged))
+    results.update(dict(zip(other_positions, rest)))
+    return tuple(results[position] for position in range(len(items)))
 
 # 销售/采购等通用单据终态（与 DocumentStatus / 生命周期 closed·completed 对齐）
 _DOC_TERMINAL_STATUSES: List[str] = [

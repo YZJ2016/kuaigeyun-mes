@@ -47,6 +47,7 @@ export type KuaizhizaoDocumentActionKey =
   | 'purchase_requisition.pull_from_demand_computation'
   | 'purchase_requisition.pull_from_replenishment_suggestion'
   | 'purchase_requisition.pull_from_sales_order'
+  | 'purchase_requisition.pull_from_sales_forecast'
   | 'demand_computation.pull_from_sales_forecast'
   | 'demand_computation.pull_from_demand'
   | 'demand_computation.pull_from_sales_order'
@@ -55,6 +56,8 @@ export type KuaizhizaoDocumentActionKey =
   | 'work_order.pull_from_sales_order'
   | 'work_order.pull_from_sales_forecast'
   | 'purchase_order.pull_from_sales_order'
+  | 'purchase_order.pull_from_sales_forecast'
+  | 'sales_order.pull_from_sales_forecast'
   | 'outbound.pull_from_work_order'
   | 'outbound.pull_from_sales_order'
   | 'sales_delivery.pull_from_shipment_notice'
@@ -486,6 +489,30 @@ export const KUAIZHIZAO_DOCUMENT_ACTION_REGISTRY: Record<KuaizhizaoDocumentActio
     labelKey: documentActionI18n('purchase_order.pull_from_sales_order', 'label'),
     sourceLabelKey: documentActionI18n('purchase_order.pull_from_sales_order', 'source'),
     targetLabelKey: documentActionI18n('purchase_order.pull_from_sales_order', 'target'),
+  },
+  'purchase_requisition.pull_from_sales_forecast': {
+    key: 'purchase_requisition.pull_from_sales_forecast',
+    module: 'kuaizhizao',
+    kind: 'pull_create',
+    labelKey: documentActionI18n('purchase_requisition.pull_from_sales_forecast', 'label'),
+    sourceLabelKey: documentActionI18n('purchase_requisition.pull_from_sales_forecast', 'source'),
+    targetLabelKey: documentActionI18n('purchase_requisition.pull_from_sales_forecast', 'target'),
+  },
+  'purchase_order.pull_from_sales_forecast': {
+    key: 'purchase_order.pull_from_sales_forecast',
+    module: 'kuaizhizao',
+    kind: 'pull_create',
+    labelKey: documentActionI18n('purchase_order.pull_from_sales_forecast', 'label'),
+    sourceLabelKey: documentActionI18n('purchase_order.pull_from_sales_forecast', 'source'),
+    targetLabelKey: documentActionI18n('purchase_order.pull_from_sales_forecast', 'target'),
+  },
+  'sales_order.pull_from_sales_forecast': {
+    key: 'sales_order.pull_from_sales_forecast',
+    module: 'kuaizhizao',
+    kind: 'pull_create',
+    labelKey: documentActionI18n('sales_order.pull_from_sales_forecast', 'label'),
+    sourceLabelKey: documentActionI18n('sales_order.pull_from_sales_forecast', 'source'),
+    targetLabelKey: documentActionI18n('sales_order.pull_from_sales_forecast', 'target'),
   },
   'demand_computation.pull_from_sales_forecast': {
     key: 'demand_computation.pull_from_sales_forecast',

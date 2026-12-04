@@ -306,6 +306,10 @@ import {
   type QuotationSalesOrderPullLine,
 } from '../../../services/quotation';
 import {
+  listSalesForecastPushCandidates,
+  type SalesForecastPushCandidate,
+} from '../../../services/sales-forecast';
+import {
   listSalesContractSalesOrderPullLines,
   type SalesContractSalesOrderPullLine,
 } from '../../../services/sales-contract';
@@ -359,6 +363,7 @@ import {
   handoffSalesContractsToSalesOrderCreate,
   continuePoHandoffQueueIfAny,
   handoffSalesOrderToPurchaseRequisitionCreate,
+  handoffSalesForecastToSalesOrderCreate,
   hydrateDocumentFlowCreateFormValues,
 } from '../../../utils/documentFlowHandoff';
 import { buildFutureDateShortcutFieldProps, FutureDatePicker } from '../../../../../utils/futureDatePickerShortcuts';
@@ -670,6 +675,7 @@ const SalesOrdersPage: React.FC = () => {
   );
   const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const pullFromQuotationAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_quotation');
+  const pullFromSalesForecastAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_sales_forecast');
   const pullFromSalesContractAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_sales_contract');
   const pullFromSalesReviewAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_sales_review');
   const pullSourceQuotationIdRef = useRef<number | undefined>(undefined);
@@ -2199,6 +2205,10 @@ const SalesOrdersPage: React.FC = () => {
           is_gift: giftFields.is_gift,
           gift_ref_unit_price: giftFields.gift_ref_unit_price,
           notes: (it as any).notes,
+          forecast_item_id:
+            (it as any).forecast_item_id != null && Number((it as any).forecast_item_id) > 0
+              ? Number((it as any).forecast_item_id)
+              : undefined,
           attachments: normalizeDocumentAttachments((it as any).attachments),
           customer_order_no: headerCustomerOrderNo || undefined,
         };
@@ -3667,6 +3677,64 @@ const SalesOrdersPage: React.FC = () => {
     [t],
   );
 
+  const pullFromSalesForecastColumns = useMemo(
+    () => [
+      { title: t('app.kuaizhizao.salesForecast.forecastCode'), dataIndex: 'forecast_code', width: 140 },
+      { title: t('app.kuaizhizao.purchaseOrder.col.materialCode'), dataIndex: 'material_code', width: 140 },
+      { title: t('app.kuaizhizao.purchaseOrder.col.materialName'), dataIndex: 'material_name', width: 160, ellipsis: true },
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.pull.colOrderQty'),
+        dataIndex: 'max_push_quantity',
+        width: 100,
+        align: 'right' as const,
+      },
+    ],
+    [t],
+  );
+
+  const pullFromSalesForecastQuery = useUniPullQuery<SalesForecastPushCandidate>({
+    rowKey: 'id',
+    selectionType: 'checkbox',
+    scopeOptions: pullFromQuotationScopeOptions,
+    defaultScope: 'pullable',
+    isRowDisabled: (record) => Number(record.max_push_quantity) <= 0,
+    loadData: async ({ keyword, page, pageSize }) => {
+      try {
+        const res = await listSalesForecastPushCandidates({
+          channel: 'sales_order',
+          keyword: keyword.trim() || undefined,
+        });
+        const items = res.items ?? [];
+        const start = (page - 1) * pageSize;
+        return { data: items.slice(start, start + pageSize), total: items.length };
+      } catch (error: unknown) {
+        messageApi.error(salesOrderCatchMessage(error, t('common.loadFailed')));
+        return { data: [], total: 0 };
+      }
+    },
+    onConfirm: async (_keys, rows) => {
+      const itemIds = rows
+        .map((row) => Number(row.item_id))
+        .filter((id) => Number.isFinite(id) && id > 0);
+      if (!itemIds.length) {
+        messageApi.warning(t('app.kuaizhizao.salesOrder.selectAtLeastOneLine'));
+        return;
+      }
+      try {
+        await handoffSalesForecastToSalesOrderCreate(navigate, { item_ids: itemIds });
+        pullFromSalesForecastQuery.closeModal();
+        messageApi.success(
+          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+            target: pullFromSalesForecastAction.targetLabel,
+          }),
+        );
+      } catch (error: unknown) {
+        messageApi.error(salesOrderCatchMessage(error, t('common.operationFailed')));
+        throw error;
+      }
+    },
+  });
+
   /** 打开“从报价单创建销售订单”弹窗 */
   const handlePullFromQuotation = () => {
     pullFromQuotationQuery.openModal();
@@ -4643,6 +4711,11 @@ const SalesOrdersPage: React.FC = () => {
               key: 'pull-from-sales-review',
               actionKey: 'sales_order.pull_from_sales_review',
               onClick: handlePullFromSalesReview,
+            },
+            {
+              key: 'pull-from-sales-forecast',
+              actionKey: 'sales_order.pull_from_sales_forecast',
+              onClick: () => pullFromSalesForecastQuery.openModal(),
             },
           ]),
           { type: 'divider', key: 'copy-selected-divider' },
@@ -6235,9 +6308,14 @@ const SalesOrdersPage: React.FC = () => {
                       width: DOCUMENT_DETAIL_COL_WIDTH.notes,
                       ...DOCUMENT_DETAIL_TEXT_COL,
                       render: (_: any, __: any, index: number) => (
-                        <AntForm.Item name={[index, 'notes']} style={{ margin: 0 }}>
-                          <Input placeholder={t('common.remark')} size={DOCUMENT_DETAIL_CONTROL_SIZE} />
-                        </AntForm.Item>
+                        <>
+                          <AntForm.Item name={[index, 'forecast_item_id']} hidden preserve>
+                            <Input type="hidden" />
+                          </AntForm.Item>
+                          <AntForm.Item name={[index, 'notes']} style={{ margin: 0 }}>
+                            <Input placeholder={t('common.remark')} size={DOCUMENT_DETAIL_CONTROL_SIZE} />
+                          </AntForm.Item>
+                        </>
                       ),
                     },
                   ];
@@ -6979,6 +7057,41 @@ const SalesOrdersPage: React.FC = () => {
             </Space>
           ) : null
         }
+      />
+
+      <UniPullQueryModal<SalesForecastPushCandidate>
+        title={pullFromSalesForecastAction.label}
+        open={pullFromSalesForecastQuery.open}
+        zIndex={elevatedModalZIndex}
+        onCancel={pullFromSalesForecastQuery.closeModal}
+        onOk={pullFromSalesForecastQuery.handleConfirm}
+        okText={t('app.kuaizhizao.salesOrder.create')}
+        rowKey="id"
+        columns={pullFromSalesForecastColumns}
+        dataSource={pullFromSalesForecastQuery.dataSource}
+        loading={pullFromSalesForecastQuery.loading}
+        confirmLoading={pullFromSalesForecastQuery.confirmLoading}
+        selectionType={pullFromSalesForecastQuery.selectionType}
+        selectedRowKeys={pullFromSalesForecastQuery.selectedRowKeys}
+        selectedRows={pullFromSalesForecastQuery.selectedRows}
+        onSelectedRowKeysChange={pullFromSalesForecastQuery.handleSelectedRowKeysChange}
+        isRowDisabled={pullFromSalesForecastQuery.isRowDisabled}
+        searchDraft={pullFromSalesForecastQuery.searchDraft}
+        onSearchDraftChange={pullFromSalesForecastQuery.setSearchDraft}
+        onSearchApply={pullFromSalesForecastQuery.handleSearchApply}
+        onSearchClear={pullFromSalesForecastQuery.handleSearchClear}
+        appliedKeyword={pullFromSalesForecastQuery.appliedKeyword}
+        page={pullFromSalesForecastQuery.page}
+        pageSize={pullFromSalesForecastQuery.pageSize}
+        total={pullFromSalesForecastQuery.total}
+        onPageChange={pullFromSalesForecastQuery.handlePageChange}
+        scopeOptions={pullFromSalesForecastQuery.scopeOptions}
+        scope={pullFromSalesForecastQuery.scope}
+        onScopeChange={pullFromSalesForecastQuery.handleScopeChange}
+        searchPlaceholder={t('app.kuaizhizao.purchaseOrder.pull.searchPlaceholder')}
+        getRowLabel={(row) => [row.forecast_code, row.material_code].filter(Boolean).join(' ')}
+        emptyText={t('common.noData')}
+        emptySearchText={t('common.noData')}
       />
 
       <UniPullQueryModal<QuotationSalesOrderPullLine>

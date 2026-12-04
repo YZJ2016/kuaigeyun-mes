@@ -40,6 +40,7 @@ class PurchaseRequisitionItemBase(BaseModel):
 class PurchaseRequisitionItemCreate(PurchaseRequisitionItemBase):
     """采购申请行创建"""
     demand_computation_item_id: Optional[int] = Field(None, description="需求计算明细ID")
+    sales_forecast_item_id: Optional[int] = Field(None, description="来源销售预测明细ID")
     work_order_id: Optional[int] = Field(None, description="关联工单ID")
     work_order_code: Optional[str] = Field(None, max_length=50, description="关联工单编码")
 
@@ -59,6 +60,7 @@ class PurchaseRequisitionItemResponse(PurchaseRequisitionItemBase):
     requisition_id: int
     tenant_id: int
     demand_computation_item_id: Optional[int] = None
+    sales_forecast_item_id: Optional[int] = None
     work_order_id: Optional[int] = None
     work_order_code: Optional[str] = None
     purchase_order_id: Optional[int] = None

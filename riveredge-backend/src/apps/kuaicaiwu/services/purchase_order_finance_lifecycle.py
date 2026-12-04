@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Dict, List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from apps.common.app_orm import finance_orm_ready
 
@@ -140,21 +140,20 @@ async def batch_purchase_order_payment_settlement(
     prepay_unsettled_map = await batch_sum_prepayment_unsettled_by_order_ids(
         tenant_id, order_ids
     )
-    settlements: Dict[int, Optional[str]] = {}
-    for order in eligible:
-        oid = int(order.id)
-        gross = purchase_order_settlement_gross(order)
-        snap = await compute_purchase_order_finance_lifecycle(
-            tenant_id,
-            oid,
-            gross,
-            prepayment_unsettled=prepay_unsettled_map.get(oid),
-        )
-        if not purchase_order_shows_payment_settlement(order):
-            settlements[oid] = None
-        else:
-            settlements[oid] = snap.payment_settlement
-    return settlements
+    snapshots = await batch_compute_purchase_order_finance_lifecycle(
+        tenant_id,
+        [
+            (int(o.id), purchase_order_settlement_gross(o), prepay_unsettled_map.get(int(o.id)))
+            for o in eligible
+        ],
+    )
+    # 审核通过与否在整批计算期间可能变化，以返回时的状态为准
+    return {
+        int(o.id): snapshots[int(o.id)].payment_settlement
+        if purchase_order_shows_payment_settlement(o)
+        else None
+        for o in eligible
+    }
 
 
 def _money_scale() -> Decimal:
@@ -229,6 +228,186 @@ async def _invoice_ids_for_purchase_order(tenant_id: int, order_id: int) -> Set[
     return ids
 
 
+async def batch_compute_purchase_order_finance_lifecycle(
+    tenant_id: int,
+    items: Sequence[Tuple[int, Decimal, Optional[Decimal]]],
+) -> Dict[int, PurchaseOrderFinanceLifecycleSnapshot]:
+    """一批采购订单的生命周期快照：SQL 条数固定（最多 7 条），不随订单数增长。
+
+    items 元素为 (order_id, 订单价税合计, 预付待核销)；预付待核销传 None 时按订单单独取，
+    调用方通常已用 batch_sum_prepayment_unsettled_by_order_ids 整批取好。
+
+    此前 batch_purchase_order_payment_settlement 名为批量、实则逐单调
+    compute_purchase_order_finance_lifecycle，每张订单 5~7 条 SQL——采购订单列表 20 行曾发出 166 条。
+    """
+    scale = _money_scale()
+    if not finance_orm_ready():
+        return {
+            int(order_id): PurchaseOrderFinanceLifecycleSnapshot(
+                has_purchase_invoice=False,
+                invoice_amount_progress=0.0,
+                payment_progress=0.0,
+                obligation_total=Decimal("0"),
+            )
+            for order_id, _, _ in items
+        }
+    from apps.kuaicaiwu.models.payable import Payable
+    from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
+    from apps.kuaicaiwu.services.purchase_invoice_amounts import (
+        purchase_invoice_occupancy_amount,
+    )
+    from apps.kuaizhizao.models.document_relation import DocumentRelation
+    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+
+    excluded = list(_EXCLUDED_INVOICE_STATUSES)
+    gross_by_order: Dict[int, Decimal] = {}
+    prepay_by_order: Dict[int, Decimal] = {}
+    for order_id, order_gross, prepayment_unsettled in items:
+        oid = int(order_id)
+        gross_by_order[oid] = Decimal(str(order_gross)).quantize(scale)
+        if prepayment_unsettled is None:
+            prepayment_unsettled = await _sum_prepayment_unsettled_for_order(tenant_id, oid)
+        prepay_by_order[oid] = Decimal(str(prepayment_unsettled or 0)).quantize(scale)
+    order_ids = list(gross_by_order)
+    if not order_ids:
+        return {}
+
+    # ---- 发票：表头直连 + 单据关联。候选 ID 一次取回有效行（未删除、未作废/红冲），
+    # 关联目标是否有效以取回的行是否存在为准，与逐单版一致
+    direct_pairs = await PurchaseInvoice.filter(
+        tenant_id=tenant_id,
+        purchase_order_id__in=order_ids,
+        deleted_at__isnull=True,
+    ).exclude(status__in=excluded).values_list("purchase_order_id", "id")
+    linked_pairs = await DocumentRelation.filter(
+        tenant_id=tenant_id,
+        source_type="purchase_order",
+        source_id__in=order_ids,
+        target_type="purchase_invoice",
+    ).values_list("source_id", "target_id")
+    candidate_invoice_ids = {int(invoice_id) for _, invoice_id in direct_pairs}
+    candidate_invoice_ids.update(int(target_id) for _, target_id in linked_pairs if target_id)
+    invoice_by_id: Dict[int, Any] = {}
+    if candidate_invoice_ids:
+        invoice_by_id = {
+            int(row.id): row
+            for row in await PurchaseInvoice.filter(
+                tenant_id=tenant_id,
+                id__in=sorted(candidate_invoice_ids),
+                deleted_at__isnull=True,
+            ).exclude(status__in=excluded)
+        }
+    invoice_ids_by_order: Dict[int, Set[int]] = {oid: set() for oid in order_ids}
+    for po_id, invoice_id in direct_pairs:
+        if int(invoice_id) in invoice_by_id:
+            invoice_ids_by_order.setdefault(int(po_id), set()).add(int(invoice_id))
+    for source_id, target_id in linked_pairs:
+        if int(target_id) in invoice_by_id:
+            invoice_ids_by_order.setdefault(int(source_id), set()).add(int(target_id))
+
+    # ---- 入库：只对订单金额 > 0 的订单取（与单订单版一致）
+    positive_ids = [oid for oid in order_ids if gross_by_order[oid] > 0]
+    receipt_ids_by_order: Dict[int, Set[int]] = {oid: set() for oid in positive_ids}
+    if positive_ids:
+        for po_id, receipt_id in await PurchaseReceipt.filter(
+            tenant_id=tenant_id,
+            purchase_order_id__in=positive_ids,
+            deleted_at__isnull=True,
+        ).values_list("purchase_order_id", "id"):
+            receipt_ids_by_order.setdefault(int(po_id), set()).add(int(receipt_id))
+        for source_id, target_id in await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="purchase_order",
+            source_id__in=positive_ids,
+            target_type="purchase_receipt",
+        ).values_list("source_id", "target_id"):
+            if target_id:
+                receipt_ids_by_order.setdefault(int(source_id), set()).add(int(target_id))
+
+    payable_total: Dict[int, Decimal] = {oid: Decimal("0") for oid in order_ids}
+    paid_total: Dict[int, Decimal] = {oid: Decimal("0") for oid in order_ids}
+    all_receipt_ids = sorted({rid for ids in receipt_ids_by_order.values() for rid in ids})
+    if all_receipt_ids:
+        receipt_payables = await Payable.filter(
+            tenant_id=tenant_id,
+            source_id__in=all_receipt_ids,
+            deleted_at__isnull=True,
+        ).values_list("source_type", "source_id", "total_amount", "paid_amount")
+        for source_type, source_id, total_amount, paid_amount in receipt_payables:
+            if str(source_type or "").strip() not in _RECEIPT_PAYABLE_SOURCE_TYPES:
+                continue
+            for oid, receipt_ids in receipt_ids_by_order.items():
+                if int(source_id) in receipt_ids:
+                    payable_total[oid] += Decimal(str(total_amount or 0))
+                    paid_total[oid] += Decimal(str(paid_amount or 0))
+    # 入库应付为空时回看进项发票应付（仅对有发票的订单）
+    invoice_fallback_orders = [
+        oid
+        for oid in positive_ids
+        if payable_total[oid] <= 0 and invoice_ids_by_order.get(oid)
+    ]
+    if invoice_fallback_orders:
+        fallback_invoice_ids = sorted(
+            {iid for oid in invoice_fallback_orders for iid in invoice_ids_by_order[oid]}
+        )
+        invoice_payables = await Payable.filter(
+            tenant_id=tenant_id,
+            source_type__in=("PurchaseInvoice", "purchase_invoice"),
+            source_id__in=fallback_invoice_ids,
+            deleted_at__isnull=True,
+        ).values_list("source_id", "total_amount", "paid_amount")
+        for source_id, total_amount, paid_amount in invoice_payables:
+            for oid in invoice_fallback_orders:
+                if int(source_id) in invoice_ids_by_order[oid]:
+                    payable_total[oid] += Decimal(str(total_amount or 0))
+                    paid_total[oid] += Decimal(str(paid_amount or 0))
+
+    snapshots: Dict[int, PurchaseOrderFinanceLifecycleSnapshot] = {}
+    for oid in order_ids:
+        order_gross = gross_by_order[oid]
+        invoice_ids = invoice_ids_by_order.get(oid, set())
+        invoiced_total = sum(
+            (purchase_invoice_occupancy_amount(invoice_by_id[iid]) for iid in invoice_ids if iid in invoice_by_id),
+            Decimal("0"),
+        )
+        prepayment_unsettled = prepay_by_order[oid]
+        if order_gross <= 0:
+            effective_paid = prepayment_unsettled
+            snapshots[oid] = PurchaseOrderFinanceLifecycleSnapshot(
+                has_purchase_invoice=False,
+                invoice_amount_progress=0.0,
+                payment_progress=0.0,
+                effective_paid_total=effective_paid,
+                obligation_total=order_gross,
+                payment_settlement=resolve_purchase_order_payment_settlement(
+                    effective_paid, order_gross
+                ),
+            )
+            continue
+
+        invoiced_total = invoiced_total.quantize(scale)
+        invoice_amount_progress = float(
+            min(Decimal("100"), (invoiced_total / order_gross) * Decimal("100"))
+        )
+        order_payable = payable_total[oid].quantize(scale)
+        order_paid = paid_total[oid].quantize(scale)
+        effective_paid = (order_paid + prepayment_unsettled).quantize(scale)
+        payment_progress = float(
+            min(Decimal("100"), (effective_paid / order_gross) * Decimal("100"))
+        )
+        snapshots[oid] = PurchaseOrderFinanceLifecycleSnapshot(
+            has_purchase_invoice=invoiced_total > 0 or bool(invoice_ids),
+            invoice_amount_progress=round(invoice_amount_progress, 1),
+            payment_progress=round(payment_progress, 1),
+            effective_paid_total=effective_paid,
+            obligation_total=order_gross,
+            payment_settlement=resolve_purchase_order_payment_settlement(
+                effective_paid, order_gross
+            ),
+        )
+    return snapshots
+
+
 async def compute_purchase_order_finance_lifecycle(
     tenant_id: int,
     order_id: int,
@@ -236,7 +415,7 @@ async def compute_purchase_order_finance_lifecycle(
     *,
     prepayment_unsettled: Optional[Decimal] = None,
 ) -> PurchaseOrderFinanceLifecycleSnapshot:
-    scale = _money_scale()
+    """单张采购订单的生命周期快照；算法与批量版共用同一段实现。"""
     if not finance_orm_ready():
         return PurchaseOrderFinanceLifecycleSnapshot(
             has_purchase_invoice=False,
@@ -244,100 +423,13 @@ async def compute_purchase_order_finance_lifecycle(
             payment_progress=0.0,
             obligation_total=Decimal("0"),
         )
-
-    from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
-    from apps.kuaicaiwu.models.payable import Payable
-
-    invoice_ids = await _invoice_ids_for_purchase_order(tenant_id, order_id)
-    invoiced_total = Decimal("0")
-    if invoice_ids:
-        inv_rows = await PurchaseInvoice.filter(
-            tenant_id=tenant_id,
-            id__in=list(invoice_ids),
-            deleted_at__isnull=True,
-        ).exclude(status__in=list(_EXCLUDED_INVOICE_STATUSES))
-        from apps.kuaicaiwu.services.purchase_invoice_amounts import (
-            purchase_invoice_occupancy_amount,
-        )
-
-        invoiced_total = sum(
-            (purchase_invoice_occupancy_amount(inv) for inv in inv_rows), Decimal("0")
-        )
-
-    order_gross = order_gross.quantize(scale)
-    if order_gross <= 0:
-        unsettled = prepayment_unsettled
-        if unsettled is None:
-            unsettled = await _sum_prepayment_unsettled_for_order(tenant_id, order_id)
-        effective_paid = unsettled.quantize(scale)
-        return PurchaseOrderFinanceLifecycleSnapshot(
-            has_purchase_invoice=False,
-            invoice_amount_progress=0.0,
-            payment_progress=0.0,
-            effective_paid_total=effective_paid,
-            obligation_total=order_gross,
-            payment_settlement=resolve_purchase_order_payment_settlement(
-                effective_paid, order_gross
-            ),
-        )
-    invoiced_total = invoiced_total.quantize(scale)
-
-    invoice_amount_progress = float(
-        min(Decimal("100"), (invoiced_total / order_gross) * Decimal("100"))
-    )
-    has_purchase_invoice = invoiced_total > 0 or bool(invoice_ids)
-
-    receipt_ids = await _receipt_ids_for_purchase_order(tenant_id, order_id)
-    payable_total = Decimal("0")
-    paid_total = Decimal("0")
-    if receipt_ids:
-        payables = await Payable.filter(
-            tenant_id=tenant_id,
-            source_id__in=list(receipt_ids),
-            deleted_at__isnull=True,
-        ).values_list("source_type", "total_amount", "paid_amount")
-        for source_type, total_amount, paid_amount in payables:
-            if str(source_type or "").strip() not in _RECEIPT_PAYABLE_SOURCE_TYPES:
-                continue
-            payable_total += Decimal(str(total_amount or 0))
-            paid_total += Decimal(str(paid_amount or 0))
-
-    if payable_total <= 0 and invoice_ids:
-        inv_payables = await Payable.filter(
-            tenant_id=tenant_id,
-            source_type__in=("PurchaseInvoice", "purchase_invoice"),
-            source_id__in=list(invoice_ids),
-            deleted_at__isnull=True,
-        ).values_list("total_amount", "paid_amount")
-        for total_amount, paid_amount in inv_payables:
-            payable_total += Decimal(str(total_amount or 0))
-            paid_total += Decimal(str(paid_amount or 0))
-
-    payable_total = payable_total.quantize(scale)
-    paid_total = paid_total.quantize(scale)
     if prepayment_unsettled is None:
-        prepayment_unsettled = await _sum_prepayment_unsettled_for_order(tenant_id, order_id)
-    prepayment_unsettled = prepayment_unsettled.quantize(scale)
-    effective_paid = (paid_total + prepayment_unsettled).quantize(scale)
-    if order_gross > 0:
-        payment_progress = float(
-            min(Decimal("100"), (effective_paid / order_gross) * Decimal("100"))
+        prepayment_unsettled = await _sum_prepayment_unsettled_for_order(tenant_id, int(order_id))
+    return (
+        await batch_compute_purchase_order_finance_lifecycle(
+            tenant_id, [(int(order_id), order_gross, prepayment_unsettled)]
         )
-    elif effective_paid > 0:
-        payment_progress = 100.0
-    else:
-        payment_progress = 0.0
-
-    return PurchaseOrderFinanceLifecycleSnapshot(
-        has_purchase_invoice=has_purchase_invoice,
-        invoice_amount_progress=round(invoice_amount_progress, 1),
-        payment_progress=round(payment_progress, 1),
-        effective_paid_total=effective_paid,
-        obligation_total=order_gross,
-        payment_settlement=resolve_purchase_order_payment_settlement(
-            effective_paid, order_gross
-        ),
-    )
+    )[int(order_id)]
 
 
 async def link_purchase_invoice_to_order_receipt_payables(

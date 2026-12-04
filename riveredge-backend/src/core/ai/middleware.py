@@ -1,14 +1,16 @@
-"""AI 请求审计中间件。"""
+"""AI 请求审计中间件：记录 AI 网关请求的 tenant/user/route/latency。
+
+纯 ASGI 且按路径短路：只有 AI 网关路径才被包一层，其余请求原样透传（此前全站请求都要
+穿过它，只为判断一次路径）。审计落库放在响应发完之后，不占用户等待时间；抛异常的请求
+照旧不记。
+"""
 
 from __future__ import annotations
 
 import time
-from typing import Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
 
 from core.models.ai_audit_log import AiAuditLog
 
@@ -18,119 +20,126 @@ _LEGACY_AI_PATHS = (
 )
 
 
-class AiAuditMiddleware(BaseHTTPMiddleware):
-    """记录 AI 网关请求的 tenant/user/route/latency。"""
+def _is_ai_path(path: str) -> bool:
+    if path.startswith(_AI_PATH_PREFIX):
+        return True
+    return path in _LEGACY_AI_PATHS
 
-    async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        path = request.url.path
-        if not self._is_ai_path(path):
-            return await call_next(request)
+
+def _parse_capability(path: str) -> Optional[str]:
+    if "/chat/completions" in path:
+        return "chat"
+    if "/draft/structure" in path:
+        return "draft"
+    if "/agent/run" in path:
+        return "agent"
+    if "/jobs" in path:
+        return "jobs"
+    if "/status" in path:
+        return "status"
+    return None
+
+
+def _extract_identity(scope: dict[str, Any]) -> tuple[Optional[int], Optional[int]]:
+    """审计归属只认已认证身份。
+
+    红线：禁止信 ``X-Tenant-ID`` 等客户端租户头（可伪造归属）。
+    优先取认证链路写入的 ``scope["state"]`` 租户/用户；缺失时回退直接解析
+    Authorization JWT（与 OperationLogMiddleware 同款）。
+    """
+    state = scope.get("state")
+    if isinstance(state, dict):
+        tenant_id = state.get("tenant_id")
+        user_id = state.get("user_id")
+        if user_id is not None:
+            try:
+                return (
+                    int(tenant_id) if tenant_id is not None else None
+                ), int(user_id)
+            except (ValueError, TypeError):
+                pass
+        user = state.get("user")
+        if user is not None and getattr(user, "id", None) is not None:
+            tenant_id = getattr(user, "tenant_id", None)
+            try:
+                return (
+                    int(tenant_id) if tenant_id is not None else None
+                ), int(user.id)
+            except (ValueError, TypeError):
+                pass
+
+    authorization: Optional[str] = None
+    for raw_key, raw_value in scope.get("headers") or ():
+        if raw_key.decode("latin-1").lower() == "authorization":
+            authorization = raw_value.decode("latin-1").strip()
+            break
+    if not authorization or not authorization.startswith("Bearer "):
+        return None, None
+    try:
+        from infra.domain.security.security import get_token_payload
+
+        payload = get_token_payload(authorization[7:])
+        if not payload:
+            return None, None
+        tenant_id = payload.get("tenant_id")
+        sub = payload.get("sub")
+        tenant_id_int = int(tenant_id) if tenant_id is not None else None
+        user_id_int = int(sub) if sub is not None else None
+        return tenant_id_int, user_id_int
+    except (ValueError, TypeError):
+        return None, None
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+class AiAuditMiddleware:
+    def __init__(self, app: Callable[..., Awaitable[Any]]) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Callable, send: Callable) -> None:
+        path = scope.get("path") or ""
+        if scope["type"] != "http" or not _is_ai_path(path):
+            await self.app(scope, receive, send)
+            return
 
         started = time.perf_counter()
-        response = await call_next(request)
-        latency_ms = int((time.perf_counter() - started) * 1000)
+        status_code: Optional[int] = None
 
-        tenant_id, user_id = self._extract_identity(request)
-        capability = self._parse_capability(path)
-        await self._persist_audit(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            route=path,
-            capability=capability,
-            latency_ms=latency_ms,
-            status_code=response.status_code,
-        )
-        return response
-
-    @staticmethod
-    def _is_ai_path(path: str) -> bool:
-        if path.startswith(_AI_PATH_PREFIX):
-            return True
-        return path in _LEGACY_AI_PATHS
-
-    @staticmethod
-    def _parse_capability(path: str) -> Optional[str]:
-        if "/chat/completions" in path:
-            return "chat"
-        if "/draft/structure" in path:
-            return "draft"
-        if "/agent/run" in path:
-            return "agent"
-        if "/jobs" in path:
-            return "jobs"
-        if "/status" in path:
-            return "status"
-        return None
-
-    @staticmethod
-    def _extract_identity(request: Request) -> tuple[Optional[int], Optional[int]]:
-        """审计归属只认已认证身份。
-
-        红线：禁止信 ``X-Tenant-ID`` 等客户端租户头（可伪造归属）。
-        优先取 get_current_user 处理期写入的 ``request.state.tenant_id``
-        /``user_id``（JWT 解析结果）；state 缺失时回退直接解析
-        Authorization JWT（与 OperationLogMiddleware 同款）。
-        """
-        state = getattr(request, "state", None)
-        if state is not None:
-            cached_tenant_id = getattr(state, "tenant_id", None)
-            cached_user_id = getattr(state, "user_id", None)
-            if cached_user_id is not None:
-                try:
-                    tenant_id = (
-                        int(cached_tenant_id) if cached_tenant_id is not None else None
+        async def send_wrapper(message: dict[str, Any]) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                if status_code is not None:
+                    await self._persist_audit(
+                        scope=scope,
+                        path=path,
+                        status_code=status_code,
+                        latency_ms=int((time.perf_counter() - started) * 1000),
                     )
-                    return tenant_id, int(cached_user_id)
-                except (ValueError, TypeError):
-                    pass
 
-        authorization = request.headers.get("Authorization")
-        if not authorization or not authorization.startswith("Bearer "):
-            return None, None
-        try:
-            from infra.domain.security.security import get_token_payload
-
-            payload = get_token_payload(authorization[7:])
-            if not payload:
-                return None, None
-            tenant_id = payload.get("tenant_id")
-            sub = payload.get("sub")
-            tenant_id_int = int(tenant_id) if tenant_id is not None else None
-            user_id_int = int(sub) if sub is not None else None
-            return tenant_id_int, user_id_int
-        except (ValueError, TypeError):
-            return None, None
-        except Exception:  # noqa: BLE001
-            return None, None
+        await self.app(scope, receive, send_wrapper)
 
     @staticmethod
     async def _persist_audit(
         *,
-        tenant_id: Optional[int],
-        user_id: Optional[int],
-        route: str,
-        capability: Optional[str],
-        latency_ms: int,
+        scope: dict[str, Any],
+        path: str,
         status_code: int,
-        model: Optional[str] = None,
-        prompt_tokens: Optional[int] = None,
-        completion_tokens: Optional[int] = None,
-        error_message: Optional[str] = None,
+        latency_ms: int,
     ) -> None:
+        tenant_id, user_id = _extract_identity(scope)
         if tenant_id is None:
             return
         try:
             await AiAuditLog.create(
                 tenant_id=tenant_id,
                 user_id=user_id,
-                route=route,
-                capability=capability,
-                model=model,
+                route=path,
+                capability=_parse_capability(path),
                 latency_ms=latency_ms,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
                 status_code=status_code,
-                error_message=error_message,
             )
-        except Exception as exc:
-            logger.warning("AI 审计写入失败 route={} error={}", route, exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("AI 审计写入失败 route={} error={}", path, exc)

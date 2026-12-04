@@ -7,11 +7,28 @@ from typing import ClassVar, Optional
 
 from loguru import logger
 
+from core.security.ttl_lru_cache import TtlLruCache
+from core.utils.process_cache import register_process_cache
+from infra.domain.tenant.tenant_access import load_tenant_row
 from infra.exceptions.exceptions import AuthorizationError, ValidationError
-from infra.infrastructure.cache.cache import cache
+from infra.infrastructure.cache.cache import access_l1_ttl, cache
 
 MAX_STRIKES = 3
 _CACHE_PREFIX = "content:sensitive_word"
+
+# 组织「敏感词控制」开关的进程内缓存。每个带组织的写请求都要读它，原本每次回表。
+# 开关属于策略类数据，与权限同寿（access_l1_ttl）；组织资料被改写时由 TenantService 失效。
+_sensitive_control_l1: TtlLruCache[bool] = TtlLruCache(max_size=4096)
+
+
+def invalidate_sensitive_word_control_cache(tenant_id: Optional[int] = None) -> None:
+    if tenant_id is None:
+        _sensitive_control_l1.clear()
+    else:
+        _sensitive_control_l1.delete(str(int(tenant_id)))
+
+
+register_process_cache("sensitive_word_control", invalidate_sensitive_word_control_cache)
 
 
 async def tenant_has_sensitive_word_control(tenant_id: Optional[int]) -> bool:
@@ -24,12 +41,18 @@ async def tenant_has_sensitive_word_control(tenant_id: Optional[int]) -> bool:
         return False
     if parsed <= 0:
         return False
-    from infra.models.tenant import Tenant
 
-    tenant = await Tenant.get_or_none(id=parsed)
+    hit = _sensitive_control_l1.get(str(parsed))
+    if hit is not None:
+        return hit
+    tenant = await load_tenant_row(parsed)
     if tenant is None:
-        return False
-    return bool(tenant.sensitive_word_enabled)
+        return False  # 组织不存在不缓存：建出来之后要立刻生效
+    enabled = bool(tenant.sensitive_word_enabled)
+    ttl = access_l1_ttl()
+    if ttl > 0:
+        _sensitive_control_l1.set(str(parsed), enabled, ttl_seconds=ttl)
+    return enabled
 
 
 @dataclass(frozen=True)

@@ -365,6 +365,7 @@ class SalesOrderService:
             "variant_attributes": getattr(item_data, "variant_attributes", None),
             "configurable_selections": getattr(item_data, "configurable_selections", None),
             "notes": item_data.notes,
+            "forecast_item_id": getattr(item_data, "forecast_item_id", None),
             "attachments": getattr(item_data, "attachments", None),
             "is_gift": is_gift,
             "gift_ref_unit_price": gift_ref,
@@ -2290,6 +2291,7 @@ class SalesOrderService:
                         variant_attributes=row["variant_attributes"],
                         configurable_selections=row["configurable_selections"],
                         notes=row["notes"],
+                        forecast_item_id=row.get("forecast_item_id"),
                         attachments=row.get("attachments"),
                         is_gift=row["is_gift"],
                         gift_ref_unit_price=row["gift_ref_unit_price"],
@@ -2300,6 +2302,11 @@ class SalesOrderService:
                     for idx, row in enumerate(item_rows)
                 ]
             )
+            from apps.kuaizhizao.services.sales_forecast_push import (
+                bind_explicit_sales_order_forecast_items,
+            )
+
+            await bind_explicit_sales_order_forecast_items(tenant_id, int(order.id))
             await SalesOrder.filter(id=order.id).update(
                 total_quantity=total_qty,
                 total_amount=total_amt,
@@ -5897,6 +5904,11 @@ class SalesOrderService:
             await SalesContractService().rollback_release_for_sales_order(
                 tenant_id, sales_order_id, operator_id=None
             )
+            from apps.kuaizhizao.services.sales_forecast_push import (
+                release_sales_order_forecast_consumption,
+            )
+
+            await release_sales_order_forecast_consumption(tenant_id, sales_order_id)
             await SalesOrderItem.filter(
                 tenant_id=tenant_id, sales_order_id=sales_order_id
             ).delete()

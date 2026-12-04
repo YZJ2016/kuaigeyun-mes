@@ -9,6 +9,7 @@ from uuid import UUID
 from datetime import datetime
 
 from tortoise.exceptions import IntegrityError
+from tortoise.functions import Trim
 
 from core.models.message_template import MessageTemplate
 from core.utils.search_utils import apply_keyword_icontains
@@ -147,30 +148,17 @@ class MessageTemplateService:
         return message_template
     
     @staticmethod
-    async def list_message_templates(
+    async def _build_list_query(
         tenant_id: int,
-        skip: int = 0,
-        limit: int = 100,
+        *,
         type: Optional[str] = None,
         is_active: Optional[bool] = None,
         keyword: Optional[str] = None,
         installed_app_codes: Optional[Set[str]] = None,
         category_uuid: Optional[UUID] = None,
         no_category: bool = False,
-    ) -> List[MessageTemplate]:
-        """
-        获取消息模板列表
-        
-        Args:
-            tenant_id: 组织ID
-            skip: 跳过数量
-            limit: 限制数量
-            type: 消息类型筛选
-            is_active: 是否启用筛选
-            
-        Returns:
-            List[MessageTemplate]: 消息模板列表
-        """
+    ):
+        """列表与计数共用的筛选条件。"""
         query = MessageTemplate.filter(
             tenant_id=tenant_id,
             deleted_at__isnull=True
@@ -194,29 +182,76 @@ class MessageTemplateService:
             )
             query = query.filter(category_id=category_id)
 
-        if installed_app_codes is None:
-            return await query.order_by("-created_at").offset(skip).limit(limit).prefetch_related("category").all()
+        if installed_app_codes is not None:
+            from core.services.system.installed_feature_scope import message_template_list_visibility_q
 
-        from core.services.system.installed_feature_scope import (
-            message_template_code_visible_for_installed_apps,
+            # 归属应用在数据库里过滤；可见性按去掉首尾空白的 code 判断（SQL 的 TRIM 只去空格）
+            query = query.annotate(normalized_code=Trim("code")).filter(
+                message_template_list_visibility_q(installed_app_codes, code_field="normalized_code")
+            )
+        return query
+
+    @staticmethod
+    async def list_message_templates(
+        tenant_id: int,
+        skip: int = 0,
+        limit: int = 100,
+        type: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        keyword: Optional[str] = None,
+        installed_app_codes: Optional[Set[str]] = None,
+        category_uuid: Optional[UUID] = None,
+        no_category: bool = False,
+    ) -> List[MessageTemplate]:
+        """
+        获取消息模板列表
+        
+        Args:
+            tenant_id: 组织ID
+            skip: 跳过数量
+            limit: 限制数量
+            type: 消息类型筛选
+            is_active: 是否启用筛选
+            keyword: 名称/代码/描述/主题模糊搜索
+            installed_app_codes: 已安装应用；传入时按归属应用过滤列表
+            category_uuid: 分类 UUID 筛选
+            no_category: 仅未分类
+        
+        Returns:
+            List[MessageTemplate]: 消息模板列表
+        """
+        query = await MessageTemplateService._build_list_query(
+            tenant_id,
+            type=type,
+            is_active=is_active,
+            keyword=keyword,
+            installed_app_codes=installed_app_codes,
+            category_uuid=category_uuid,
+            no_category=no_category,
         )
+        return await query.order_by("-created_at").offset(skip).limit(limit).prefetch_related("category").all()
 
-        scan_cap = 4000
-        rows = await query.order_by("-created_at").limit(scan_cap).all()
-        filtered = [
-            r
-            for r in rows
-            if message_template_code_visible_for_installed_apps(str(r.code or ""), installed_app_codes)
-        ]
-        sliced = filtered[skip : skip + limit]
-        if not sliced:
-            return sliced
-        enriched = await MessageTemplate.filter(
-            tenant_id=tenant_id,
-            id__in=[row.id for row in sliced],
-        ).prefetch_related("category").all()
-        by_id = {row.id: row for row in enriched}
-        return [by_id[row.id] for row in sliced if row.id in by_id]
+    @staticmethod
+    async def count_message_templates(
+        tenant_id: int,
+        type: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        keyword: Optional[str] = None,
+        installed_app_codes: Optional[Set[str]] = None,
+        category_uuid: Optional[UUID] = None,
+        no_category: bool = False,
+    ) -> int:
+        """获取消息模板总数，与 list_message_templates 共用筛选条件，供分页组件取 total。"""
+        query = await MessageTemplateService._build_list_query(
+            tenant_id,
+            type=type,
+            is_active=is_active,
+            keyword=keyword,
+            installed_app_codes=installed_app_codes,
+            category_uuid=category_uuid,
+            no_category=no_category,
+        )
+        return await query.count()
     
     @staticmethod
     async def update_message_template(

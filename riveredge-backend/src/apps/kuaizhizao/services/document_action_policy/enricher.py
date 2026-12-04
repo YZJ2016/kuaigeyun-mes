@@ -670,6 +670,12 @@ def enrich_sales_forecast_capabilities_on_response(
     has_downstream: bool = False,
     has_items: bool = True,
     review_submitted: Optional[bool] = None,
+    has_direct_downstream: bool = False,
+    has_any_remaining: Optional[bool] = None,
+    has_make_remaining: Optional[bool] = None,
+    has_buy_remaining: Optional[bool] = None,
+    procurement_mode: Optional[str] = None,
+    require_purchase_requisition: bool = False,
 ) -> T:
     caps = derive_sales_forecast_capabilities(
         forecast,
@@ -677,6 +683,12 @@ def enrich_sales_forecast_capabilities_on_response(
         has_downstream=has_downstream,
         has_items=has_items,
         review_submitted=review_submitted,
+        has_direct_downstream=has_direct_downstream,
+        has_any_remaining=has_any_remaining,
+        has_make_remaining=has_make_remaining,
+        has_buy_remaining=has_buy_remaining,
+        procurement_mode=procurement_mode,
+        require_purchase_requisition=require_purchase_requisition,
     )
     if hasattr(response, "model_copy"):
         return _attach_capabilities_to_response(response, caps)
@@ -691,17 +703,27 @@ def enrich_sales_forecast_list_capabilities(
     downstream_by_id: Optional[dict[int, bool]] = None,
     has_items_by_id: Optional[dict[int, bool]] = None,
     review_submitted_by_id: Optional[dict[int, bool]] = None,
+    push_facts_by_id: Optional[dict[int, Any]] = None,
+    require_purchase_requisition: bool = False,
 ) -> List[T]:
     pushed_map = pushed_by_id or {}
     downstream_map = downstream_by_id or {}
     items_map = has_items_by_id or {}
     submitted_map = review_submitted_by_id or {}
+    facts_map = push_facts_by_id or {}
     out: List[T] = []
     for forecast_model, resp in zip(forecasts, responses):
         fid = int(getattr(forecast_model, "id", 0) or 0)
+        fact = facts_map.get(fid)
         caps = derive_sales_forecast_capabilities(
             forecast_model,
             pushed_to_computation=pushed_map.get(fid, False),
+            has_direct_downstream=bool(getattr(fact, "has_direct_downstream", False)) if fact else False,
+            has_any_remaining=getattr(fact, "has_any_remaining", None) if fact else None,
+            has_make_remaining=getattr(fact, "has_make_remaining", None) if fact else None,
+            has_buy_remaining=getattr(fact, "has_buy_remaining", None) if fact else None,
+            procurement_mode=getattr(fact, "procurement_mode", None) if fact else None,
+            require_purchase_requisition=require_purchase_requisition,
             has_downstream=downstream_map.get(fid, False),
             has_items=items_map.get(fid, True),
             review_submitted=submitted_map.get(fid),

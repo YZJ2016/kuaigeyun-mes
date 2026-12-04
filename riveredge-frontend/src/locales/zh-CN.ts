@@ -3668,6 +3668,22 @@ export default {
     '销售发票开票与票面保存修复',
   'pages.dashboard.updateLog.entries.sales-invoice-write-api-namespace-r01.description':
     '销售发票列表删除、票面编辑保存，以及汇总开票与明细开票提交已回到轻财务接口。发票号码、日期、税率、金额与附件保存不再返回接口不存在。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.document-detail-column-resize-r01.title':
+    '单据明细表可拖动列宽',
+  'pages.dashboard.updateLog.entries.document-detail-column-resize-r01.description':
+    '新建、编辑单据的明细表表头可按列表同一方式拖动列宽。销售预测明细的产品、属性、数量、日期、备注列已纳入。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.sales-forecast-variant-select-r01.title':
+    '销售预测属性改为选择',
+  'pages.dashboard.updateLog.entries.sales-forecast-variant-select-r01.description':
+    '销售预测明细的属性列不再手填。配置件按销售订单同一方式选择 SKU 或属性组合，普通物料显示空占位。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.sales-forecast-period-once-r01.title':
+    '销售预测增加单次预测',
+  'pages.dashboard.updateLog.entries.sales-forecast-period-once-r01.description':
+    '新建销售预测时，预测周期第一项为单次预测，并作为默认值。周预测、月预测、季预测仍可改选。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.sales-forecast-push-execution-r01.title':
+    '销售预测可下推执行单据',
+  'pages.dashboard.updateLog.entries.sales-forecast-push-execution-r01.description':
+    '已审核销售预测可按行余量下推需求计算、工单、采购申请、采购订单，或转销售订单。需求计算与直接下推互斥，采购申请与采购订单按组织规则锁定其中一条路径。需更新 Web 端。',
   'pages.dashboard.updateLog.entries.outbound-unlocated-confirm-r01.title':
     '确认出库保留未分库位',
   'pages.dashboard.updateLog.entries.outbound-unlocated-confirm-r01.description':
@@ -23178,6 +23194,15 @@ export default {
   'app.kuaizhizao.documentAction.work_order.pull_from_sales_order.label': '从销售订单创建工单',
   'app.kuaizhizao.documentAction.work_order.pull_from_sales_order.source': '销售订单',
   'app.kuaizhizao.documentAction.work_order.pull_from_sales_order.target': '工单',
+  'app.kuaizhizao.documentAction.sales_order.pull_from_sales_forecast.label': '从销售预测创建销售订单',
+  'app.kuaizhizao.documentAction.sales_order.pull_from_sales_forecast.source': '销售预测',
+  'app.kuaizhizao.documentAction.sales_order.pull_from_sales_forecast.target': '销售订单',
+  'app.kuaizhizao.documentAction.purchase_requisition.pull_from_sales_forecast.label': '从销售预测创建采购申请',
+  'app.kuaizhizao.documentAction.purchase_requisition.pull_from_sales_forecast.source': '销售预测',
+  'app.kuaizhizao.documentAction.purchase_requisition.pull_from_sales_forecast.target': '采购申请',
+  'app.kuaizhizao.documentAction.purchase_order.pull_from_sales_forecast.label': '从销售预测创建采购订单',
+  'app.kuaizhizao.documentAction.purchase_order.pull_from_sales_forecast.source': '销售预测',
+  'app.kuaizhizao.documentAction.purchase_order.pull_from_sales_forecast.target': '采购订单',
   'app.kuaizhizao.documentAction.work_order.pull_from_sales_forecast.label': '从销售预测创建工单',
   'app.kuaizhizao.documentAction.work_order.pull_from_sales_forecast.source': '销售预测',
   'app.kuaizhizao.documentAction.work_order.pull_from_sales_forecast.target': '工单',
@@ -53818,6 +53843,7 @@ export default {
   'app.kuaizhizao.salesForecast.deleteDisabledTip': '仅草稿或待审核状态可删除',
   'app.kuaizhizao.salesForecast.viewModeOrder': '单据视图',
   'app.kuaizhizao.salesForecast.viewModeItem': '明细视图',
+  'app.kuaizhizao.salesForecast.period.once': '单次预测',
   'app.kuaizhizao.salesForecast.period.weekly': '周预测',
   'app.kuaizhizao.salesForecast.period.monthly': '月预测',
   'app.kuaizhizao.salesForecast.period.quarterly': '季预测',
@@ -53963,6 +53989,7 @@ export default {
   'app.kuaizhizao.salesForecast.pushDisabledLifecycle': '当前阶段不可下推',
   'app.kuaizhizao.salesForecast.colProductKinds': '产品种类',
   'app.kuaizhizao.salesForecast.totalQuantity': '总数量',
+  'app.kuaizhizao.salesForecast.pushProgressTooltip': '已占用 {{percent}}%',
 
   // Demand Management
   'app.kuaizhizao.demandManagement.title': '计划生产',

@@ -44,6 +44,9 @@ class WorkOrderBase(BaseSchema):
     )
     sales_order_code: Optional[str] = Field(None, description="销售订单编码")
     sales_order_name: Optional[str] = Field(None, description="销售订单名称")
+    sales_forecast_id: Optional[int] = Field(None, description="来源销售预测ID")
+    sales_forecast_item_id: Optional[int] = Field(None, description="来源销售预测明细ID")
+    sales_forecast_code: Optional[str] = Field(None, description="来源销售预测编码")
 
     # 车间工作中心信息
     workshop_id: Optional[int] = Field(None, description="车间ID")

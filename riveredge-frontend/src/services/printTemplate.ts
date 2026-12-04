@@ -38,6 +38,8 @@ export interface PrintTemplateListParams {
   no_category?: boolean;
 }
 
+export type PrintTemplateCountParams = Omit<PrintTemplateListParams, 'skip' | 'limit'>;
+
 export interface CreatePrintTemplateData {
   name: string;
   code: string;
@@ -118,6 +120,14 @@ export async function getPrintTemplateList(params?: PrintTemplateListParams): Pr
   return apiRequest<PrintTemplate[]>('/core/print-templates', {
     params,
   });
+}
+
+/**
+ * 获取打印模板总数：筛选条件与列表一致，分页组件取 total 用，不要逐页拉全量再数
+ */
+export async function getPrintTemplateCount(params?: PrintTemplateCountParams): Promise<number> {
+  const res = await apiRequest<{ total: number }>('/core/print-templates/count', { params });
+  return res.total;
 }
 
 /**

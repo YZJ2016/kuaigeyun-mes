@@ -218,6 +218,7 @@ class PurchaseOrderItem(
     # 来源信息（用于关联MRP/LRP运算结果）
     source_type = fields.CharField(max_length=50, null=True, description="来源类型")
     source_id = fields.IntField(null=True, description="来源ID")
+    sales_forecast_item_id = fields.IntField(null=True, description="来源销售预测明细ID")
     demand_computation_item_id = fields.IntField(null=True, description="需求计算明细ID（溯源影响总成）")
     work_order_id = fields.IntField(null=True, description="关联工单ID（由采购申请行带入）")
     work_order_code = fields.CharField(max_length=50, null=True, description="关联工单编码快照")

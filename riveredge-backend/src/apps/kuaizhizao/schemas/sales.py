@@ -75,6 +75,7 @@ class SalesForecastResponse(SalesForecastBase):
     )
     total_quantity: Optional[Decimal] = Field(None, description="预测总数量（明细合计，列表可不带 items）")
     items_count: Optional[int] = Field(None, description="产品种类数（明细中不重复物料数，列表可不带 items）")
+    push_progress: Optional[float] = Field(None, description="执行下推进度 0-100")
     items: Optional[List[SalesForecastItemResponse]] = Field(None, description="预测明细列表")
 
     class Config:

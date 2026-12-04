@@ -85,11 +85,21 @@ def init_socketio_server() -> socketio.AsyncServer:
     global _sio
     if _sio is not None:
         return _sio
+    options: dict[str, Any] = {}
+    if infra_settings.API_MULTI_PROCESS:
+        # 多 worker：各进程只持有自己那份客户端连接，emit 经 PG LISTEN/NOTIFY 送到所有进程。
+        # 轮询传输的请求会落到不同 worker 导致会话错乱，只保留 websocket（前端已是 websocket 优先）。
+        from core.services.realtime.pg_notify_manager import PgNotifyPubSubManager
+
+        options["client_manager"] = PgNotifyPubSubManager()
+        options["transports"] = ["websocket"]
+        logger.info("实时推送：多进程模式，经 PG LISTEN/NOTIFY 跨进程广播，仅 websocket 传输")
     _sio = socketio.AsyncServer(
         async_mode="asgi",
         cors_allowed_origins="*",
         logger=False,
         engineio_logger=False,
+        **options,
     )
     _register_handlers(_sio)
     return _sio

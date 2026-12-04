@@ -7,7 +7,6 @@ from typing import Any, Optional
 
 from core.services.authorization.data_scope_service import DataScopeService
 from infra.models.user import User
-
 # 与 manifest data_scope_key / data_scope_setup 注册一致；None 表示列表无范围收敛，徽章计全租户。
 RES_WORK_ORDER = "kuaizhizao:work-order"
 RES_REWORK_ORDER = "kuaizhizao:rework-order"
@@ -41,18 +40,38 @@ class BadgeScopeCtx:
     user: User
 
 
-async def badge_count(
-    queryset: Any,
-    ctx: BadgeScopeCtx,
-    resource: Optional[str] = None,
-) -> int:
+class PendingCount:
+    """一次待执行的 COUNT（badge_count 的返回值）。
+
+    单独 ``await`` 时与原先逐条 COUNT 的结果完全相同；交给 menu_badge_counts_service._gather_counts
+    时，与同批的 COUNT 合并成一条 SQL（规范 L2）。一个分区的十几个 COUNT 原本是十几次数据库往返。
+    """
+
+    __slots__ = ("queryset", "ctx", "resource")
+
+    def __init__(self, queryset: Any, ctx: BadgeScopeCtx, resource: Optional[str]) -> None:
+        self.queryset = queryset
+        self.ctx = ctx
+        self.resource = resource
+
+    async def scoped(self) -> Any:
+        queryset = self.queryset
+        if self.resource:
+            queryset = await DataScopeService.apply(
+                queryset,
+                tenant_id=self.ctx.tenant_id,
+                user=self.ctx.user,
+                resource=self.resource,
+            )
+        return queryset
+
+    async def _resolve(self) -> int:
+        return int(await (await self.scoped()).count())
+
+    def __await__(self):
+        return self._resolve().__await__()
+
+
+def badge_count(queryset: Any, ctx: BadgeScopeCtx, resource: Optional[str] = None) -> PendingCount:
     """对 QuerySet 施加与列表相同的数据范围后再 COUNT。"""
-    qs = queryset
-    if resource:
-        qs = await DataScopeService.apply(
-            qs,
-            tenant_id=ctx.tenant_id,
-            user=ctx.user,
-            resource=resource,
-        )
-    return int(await qs.count())
+    return PendingCount(queryset, ctx, resource)

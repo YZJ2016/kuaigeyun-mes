@@ -359,6 +359,7 @@ class PurchaseOrderItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     inspection_required: bool = Field(True, description="是否需要检验")
     source_type: Optional[str] = Field(None, max_length=50, description="来源类型")
     source_id: Optional[int] = Field(None, description="来源ID")
+    sales_forecast_item_id: Optional[int] = Field(None, description="来源销售预测明细ID")
     demand_computation_item_id: Optional[int] = Field(None, description="需求计算明细ID")
     work_order_id: Optional[int] = Field(None, description="关联工单ID")
     work_order_code: Optional[str] = Field(None, max_length=50, description="关联工单编码")

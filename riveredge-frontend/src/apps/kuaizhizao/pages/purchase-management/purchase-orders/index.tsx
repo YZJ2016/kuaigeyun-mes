@@ -220,6 +220,10 @@ import {
   type PurchaseRequisitionPullLine,
 } from '../../../services/purchase-requisition';
 import {
+  listSalesForecastPushCandidates,
+  type SalesForecastPushCandidate,
+} from '../../../services/sales-forecast';
+import {
   buildDocumentCreateDraftKey,
   clearDocumentFormDraft,
   getDocumentFormDraft,
@@ -229,6 +233,7 @@ import {
   handoffInquiryToPurchaseOrderCreate,
   handoffRequisitionToPurchaseOrderCreate,
   handoffSalesOrdersToPurchaseOrderCreate,
+  handoffSalesForecastToPurchaseOrderCreate,
   hydrateDocumentFlowCreateFormValues,
 } from '../../../utils/documentFlowHandoff';
 import { inboundPoEntryPath } from '../../warehouse-management/inbound/inboundPaths';
@@ -575,6 +580,7 @@ const PurchaseOrdersPage: React.FC = () => {
   const pullFromRequisitionAction = resolveKuaizhizaoDocumentAction(t, 'purchase_order.pull_from_requisition');
   const pullFromInquiryAction = resolveKuaizhizaoDocumentAction(t, 'purchase_order.pull_from_inquiry');
   const pullFromSalesOrderAction = resolveKuaizhizaoDocumentAction(t, 'purchase_order.pull_from_sales_order');
+  const pullFromSalesForecastAction = resolveKuaizhizaoDocumentAction(t, 'purchase_order.pull_from_sales_forecast');
   const pushToReceiptNoticeAction = resolveKuaizhizaoDocumentAction(t, 'receipt_notice.pull_from_purchase_order');
   const pushToReceiptAction = resolveKuaizhizaoDocumentAction(t, 'purchase_receipt.pull_from_purchase_order');
   const pushToInvoiceAction = resolveKuaizhizaoDocumentAction(t, 'purchase_invoice.pull_from_purchase_order');
@@ -2908,6 +2914,7 @@ const PurchaseOrdersPage: React.FC = () => {
         required_date: it.required_date || it.requiredDate ? dayjs(it.required_date || it.requiredDate) : undefined,
         source_type: it.source_type ?? it.sourceType ?? null,
         source_id: it.source_id ?? it.sourceId ?? null,
+        sales_forecast_item_id: it.sales_forecast_item_id ?? it.salesForecastItemId ?? null,
         demand_computation_item_id:
           it.demand_computation_item_id ?? it.demandComputationItemId ?? null,
         work_order_id: it.work_order_id ?? it.workOrderId ?? null,
@@ -3072,6 +3079,7 @@ const PurchaseOrdersPage: React.FC = () => {
               : undefined,
           source_type: item.source_type ?? item.sourceType ?? null,
           source_id: item.source_id ?? item.sourceId ?? null,
+          sales_forecast_item_id: item.sales_forecast_item_id ?? item.salesForecastItemId ?? null,
           demand_computation_item_id:
             item.demand_computation_item_id ?? item.demandComputationItemId ?? null,
           work_order_id: item.work_order_id ?? item.workOrderId ?? null,
@@ -3787,6 +3795,52 @@ const PurchaseOrdersPage: React.FC = () => {
     },
   });
 
+  const pullFromSalesForecastColumns = useMemo(
+    () => [
+      { title: t('app.kuaizhizao.salesForecast.forecastCode'), dataIndex: 'forecast_code', width: 140 },
+      { title: t('app.kuaizhizao.purchaseOrder.col.materialCode'), dataIndex: 'material_code', width: 140 },
+      { title: t('app.kuaizhizao.purchaseOrder.col.materialName'), dataIndex: 'material_name', width: 160, ellipsis: true },
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.pull.colOrderQty'),
+        dataIndex: 'max_push_quantity',
+        width: 100,
+        align: 'right' as const,
+      },
+    ],
+    [t],
+  );
+
+  const pullFromSalesForecastQuery = useUniPullQuery<SalesForecastPushCandidate>({
+    rowKey: 'id',
+    selectionType: 'checkbox',
+    scopeOptions: pullDocumentScopeOptions,
+    defaultScope: 'pullable',
+    isRowDisabled: (record) => Number(record.max_push_quantity) <= 0,
+    loadData: async ({ keyword, page, pageSize }) => {
+      try {
+        const res = await listSalesForecastPushCandidates({
+          channel: 'purchase_order',
+          keyword: keyword.trim() || undefined,
+        });
+        const items = res.items ?? [];
+        const start = (page - 1) * pageSize;
+        return { data: items.slice(start, start + pageSize), total: items.length };
+      } catch (error: unknown) {
+        messageApi.error(error instanceof Error ? error.message : t('common.loadFailed'));
+        return { data: [], total: 0 };
+      }
+    },
+    onConfirm: async (_keys, rows) => {
+      const itemIds = rows.map((row) => Number(row.item_id)).filter((id) => id > 0);
+      if (!itemIds.length) {
+        messageApi.warning(t('app.kuaizhizao.salesOrder.selectAtLeastOneLine'));
+        return;
+      }
+      await handoffSalesForecastToPurchaseOrderCreate(navigate, { item_ids: itemIds });
+      pullFromSalesForecastQuery.closeModal();
+    },
+  });
+
   const handleCopySelectedPurchaseOrder = useCallback(async () => {
     if (requirePurchaseRequisition) {
       messageApi.warning('当前组织要求先采购申请后下单，请从采购申请加载');
@@ -4108,6 +4162,12 @@ const PurchaseOrdersPage: React.FC = () => {
           inspection_required: true,
           source_type: it.source_type || null,
           source_id: it.source_id != null && Number(it.source_id) > 0 ? Number(it.source_id) : null,
+          sales_forecast_item_id:
+            it.sales_forecast_item_id != null && Number(it.sales_forecast_item_id) > 0
+              ? Number(it.sales_forecast_item_id)
+              : it.source_type === 'sales_forecast_item' && it.source_id != null && Number(it.source_id) > 0
+                ? Number(it.source_id)
+                : null,
           demand_computation_item_id:
             it.demand_computation_item_id != null && Number(it.demand_computation_item_id) > 0
               ? Number(it.demand_computation_item_id)
@@ -4898,6 +4958,9 @@ const PurchaseOrdersPage: React.FC = () => {
                               <AntForm.Item name={[index, 'source_id']} hidden preserve>
                                 <Input type="hidden" />
                               </AntForm.Item>
+                              <AntForm.Item name={[index, 'sales_forecast_item_id']} hidden preserve>
+                                <Input type="hidden" />
+                              </AntForm.Item>
                               <AntForm.Item name={[index, 'demand_computation_item_id']} hidden preserve>
                                 <Input type="hidden" />
                               </AntForm.Item>
@@ -5507,6 +5570,11 @@ const PurchaseOrdersPage: React.FC = () => {
                           actionKey: 'purchase_order.pull_from_sales_order',
                           onClick: pullFromSalesOrderQuery.openModal,
                         },
+                        {
+                          key: 'pull-from-sales-forecast',
+                          actionKey: 'purchase_order.pull_from_sales_forecast',
+                          onClick: pullFromSalesForecastQuery.openModal,
+                        },
                       ],
                 ),
                 { key: 'copy-selected-divider', type: 'divider' },
@@ -5939,6 +6007,38 @@ const PurchaseOrdersPage: React.FC = () => {
         scope={pullFromInquiryQuery.scope}
         onScopeChange={pullFromInquiryQuery.handleScopeChange}
         okText={t('app.kuaizhizao.purchaseOrder.pull.ok')}
+      />
+
+      <UniPullQueryModal<SalesForecastPushCandidate>
+        open={pullFromSalesForecastQuery.open}
+        title={pullFromSalesForecastAction.label}
+        onCancel={pullFromSalesForecastQuery.closeModal}
+        onOk={pullFromSalesForecastQuery.handleConfirm}
+        rowKey="id"
+        columns={pullFromSalesForecastColumns}
+        dataSource={pullFromSalesForecastQuery.dataSource}
+        loading={pullFromSalesForecastQuery.loading}
+        confirmLoading={pullFromSalesForecastQuery.confirmLoading}
+        selectionType={pullFromSalesForecastQuery.selectionType}
+        selectedRowKeys={pullFromSalesForecastQuery.selectedRowKeys}
+        selectedRows={pullFromSalesForecastQuery.selectedRows}
+        onSelectedRowKeysChange={pullFromSalesForecastQuery.handleSelectedRowKeysChange}
+        isRowDisabled={pullFromSalesForecastQuery.isRowDisabled}
+        searchDraft={pullFromSalesForecastQuery.searchDraft}
+        onSearchDraftChange={pullFromSalesForecastQuery.setSearchDraft}
+        onSearchApply={pullFromSalesForecastQuery.handleSearchApply}
+        onSearchClear={pullFromSalesForecastQuery.handleSearchClear}
+        appliedKeyword={pullFromSalesForecastQuery.appliedKeyword}
+        page={pullFromSalesForecastQuery.page}
+        pageSize={pullFromSalesForecastQuery.pageSize}
+        total={pullFromSalesForecastQuery.total}
+        onPageChange={pullFromSalesForecastQuery.handlePageChange}
+        scopeOptions={pullFromSalesForecastQuery.scopeOptions}
+        scope={pullFromSalesForecastQuery.scope}
+        onScopeChange={pullFromSalesForecastQuery.handleScopeChange}
+        okText={t('common.create')}
+        searchPlaceholder={t('app.kuaizhizao.purchaseOrder.pull.searchPlaceholder')}
+        getRowLabel={(row) => [row.forecast_code, row.material_code].filter(Boolean).join(' ')}
       />
 
       <UniPullQueryModal<PurchaseOrderSalesOrderPullLine>

@@ -102,6 +102,9 @@ class WorkOrder(BaseModel):
     )
     sales_order_code = fields.CharField(max_length=50, null=True, description="销售订单编码")
     sales_order_name = fields.CharField(max_length=200, null=True, description="销售订单名称")
+    sales_forecast_id = fields.IntField(null=True, description="来源销售预测ID")
+    sales_forecast_item_id = fields.IntField(null=True, description="来源销售预测明细ID")
+    sales_forecast_code = fields.CharField(max_length=50, null=True, description="来源销售预测编码")
 
     warehouse_id = fields.IntField(null=True, description="仓库ID")
     warehouse_name = fields.CharField(max_length=200, null=True, description="仓库名称")

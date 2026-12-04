@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger
 from tortoise.expressions import Q
-from tortoise.functions import Sum
+from tortoise.functions import Count, Sum
 from tortoise.transactions import in_transaction
 
 from apps.common.audit_actor import apply_create_audit, operator_name_from_user
@@ -672,6 +673,92 @@ class PackingBindingService(AppBaseService[PackingBinding]):
             box_count=sum(x.box_count for x in lines_out),
         )
 
+    async def _source_remaining_map(
+        self,
+        tenant_id: int,
+        *,
+        source_type: str,
+        source_ids: List[int],
+    ) -> Dict[int, PackingSourceRemainingResponse]:
+        """get_source_remaining 的批量版：一批来源单据固定 2 条 SQL（明细一条、装箱聚合一条）。
+
+        单据版对每张单查明细，再对每条明细查两次装箱表。任务池一次取 200+200 张单，
+        菜单角标因此发出上百条 SQL（规范 L2：循环内禁止逐行查询）。结果与逐张调用一致，
+        见 tests/perf/test_packing_task_pool.py。
+        """
+        result = {
+            int(source_id): PackingSourceRemainingResponse(
+                source_type=source_type,  # type: ignore[arg-type]
+                source_id=int(source_id),
+                lines=[],
+                required_quantity=Decimal("0"),
+                packed_quantity=Decimal("0"),
+                remaining_quantity=Decimal("0"),
+                box_count=0,
+            )
+            for source_id in source_ids
+        }
+        ids = list(result)
+        if not ids:
+            return result
+
+        if source_type == "sales_delivery":
+            doc_field, item_doc_field = "sales_delivery_id", "delivery_id"
+            item_rows = await SalesDeliveryItem.filter(
+                tenant_id=tenant_id, delivery_id__in=ids, deleted_at__isnull=True
+            ).values(
+                "id", "delivery_id", "material_id", "material_code", "material_name", "delivery_quantity"
+            )
+            required_of = self._line_required_qty_delivery
+        elif source_type == "finished_goods_receipt":
+            doc_field, item_doc_field = "finished_goods_receipt_id", "receipt_id"
+            item_rows = await FinishedGoodsReceiptItem.filter(
+                tenant_id=tenant_id, receipt_id__in=ids, deleted_at__isnull=True
+            ).values(
+                "id", "receipt_id", "material_id", "material_code", "material_name",
+                "qualified_quantity", "receipt_quantity",
+            )
+            required_of = self._line_required_qty_receipt
+        else:
+            raise ValidationError("source_type 须为 sales_delivery 或 finished_goods_receipt")
+
+        packed_rows = await PackingBinding.filter(
+            tenant_id=tenant_id, deleted_at__isnull=True, **{f"{doc_field}__in": ids}
+        ).annotate(packed=Sum("packing_quantity"), boxes=Count("id")).group_by(
+            doc_field, "source_line_id"
+        ).values(doc_field, "source_line_id", "packed", "boxes")
+        # 来源明细 ID 是全局主键，按它归并即可；未挂明细行的绑定不参与任何行的剩余量
+        packed_by_line = {
+            int(row["source_line_id"]): (_dec(row["packed"]), int(row["boxes"]))
+            for row in packed_rows
+            if row["source_line_id"] is not None
+        }
+
+        for item in item_rows:
+            target = result.get(int(item[item_doc_field]))
+            if target is None:
+                continue
+            required = required_of(SimpleNamespace(**item))
+            packed, box_count = packed_by_line.get(int(item["id"]), (Decimal("0"), 0))
+            target.lines.append(
+                PackingSourceRemainingLine(
+                    source_line_id=int(item["id"]),
+                    product_id=int(item["material_id"]),
+                    product_code=item["material_code"],
+                    product_name=item["material_name"],
+                    required_quantity=required,
+                    packed_quantity=packed,
+                    remaining_quantity=max(Decimal("0"), required - packed),
+                    box_count=box_count,
+                )
+            )
+        for target in result.values():
+            target.required_quantity = sum((x.required_quantity for x in target.lines), Decimal("0"))
+            target.packed_quantity = sum((x.packed_quantity for x in target.lines), Decimal("0"))
+            target.remaining_quantity = max(Decimal("0"), target.required_quantity - target.packed_quantity)
+            target.box_count = sum(x.box_count for x in target.lines)
+        return result
+
     async def get_packing_bindings_by_receipt(
         self, tenant_id: int, receipt_id: int
     ) -> List[PackingBindingListResponse]:
@@ -1015,11 +1102,23 @@ class PackingBindingService(AppBaseService[PackingBinding]):
             .limit(limit)
         )
 
+        # 剩余量整批取：每类来源单据 2 条 SQL，不随单据数增长（此前逐张单 2 + 2×明细行 条）
+        remaining_by_key: Dict[Tuple[str, int], PackingSourceRemainingResponse] = {}
+        for source_type, rows, id_of in (
+            ("sales_delivery", delivery_rows, lambda row: int(row.id)),
+            ("finished_goods_receipt", receipt_rows, lambda row: int(row.id)),
+        ):
+            source_ids = [id_of(row) for row in rows]
+            for source_id, remaining in (
+                await self._source_remaining_map(
+                    tenant_id, source_type=source_type, source_ids=source_ids
+                )
+            ).items():
+                remaining_by_key[(source_type, source_id)] = remaining
+
         items: List[PackingBindingTaskPoolItemResponse] = []
         for row in delivery_rows:
-            remaining = await self.get_source_remaining(
-                tenant_id, source_type="sales_delivery", source_id=row.id
-            )
+            remaining = remaining_by_key[("sales_delivery", int(row.id))]
             if remaining.remaining_quantity <= 0:
                 continue
             items.append(
@@ -1040,9 +1139,7 @@ class PackingBindingService(AppBaseService[PackingBinding]):
                 )
             )
         for row in receipt_rows:
-            remaining = await self.get_source_remaining(
-                tenant_id, source_type="finished_goods_receipt", source_id=row.id
-            )
+            remaining = remaining_by_key[("finished_goods_receipt", int(row.id))]
             if remaining.remaining_quantity <= 0:
                 continue
             items.append(

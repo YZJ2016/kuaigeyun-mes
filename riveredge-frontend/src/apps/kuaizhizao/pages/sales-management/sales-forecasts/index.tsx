@@ -101,9 +101,15 @@ import { buildDocumentLineDualQuantityPairColumns } from '../../../../../compone
 import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity'
 import { UniTableDetail } from '../../../../../components/uni-table-detail'
 import {
+  DOCUMENT_DETAIL_COL_WIDTH,
   DOCUMENT_DETAIL_CONTROL_SIZE,
+  DOCUMENT_DETAIL_NUM_COL,
   DOCUMENT_DETAIL_TABLE_PROPS,
+  DOCUMENT_DETAIL_TEXT_COL,
 } from '../../../components/document-detail-table/documentDetailTable'
+import { OrderLineVariantAttributesCell } from '../../../../master-data/components/OrderLineVariantAttributesCell'
+import { parseVariantAttributesValue } from '../../../../master-data/components/VariantAttributeFields'
+import { prefetchMaterialsForUnitSelect } from '../../../../../components/material-unit-select'
 import {
   alignProColumns,
   GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK,
@@ -114,10 +120,7 @@ import {
   renderDocumentLineMaterialsPreview,
 } from '../shared/documentLineMaterialsPreview'
 import { DocumentPushProgressBar, DOCUMENT_PROGRESS_COLUMN_DEFAULTS } from '../shared/DocumentPushProgressBar'
-import {
-  collectComputationPushDocuments,
-  salesForecastComputationPushPercent,
-} from '../shared/pushProgress'
+import { collectComputationPushDocuments } from '../shared/pushProgress'
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns'
 import { flattenDocumentDetailRows } from '../../shared/detailTableFlatRows';
 const LazyUniImport = lazy(() =>
@@ -175,6 +178,12 @@ import { downloadFile } from '../../../services/common'
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField'
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments'
 import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
+import {
+  handoffSalesForecastToPurchaseOrderCreate,
+  handoffSalesForecastToPurchaseRequisitionCreate,
+  handoffSalesForecastToSalesOrderCreate,
+  handoffSalesForecastToWorkOrderPull,
+} from '../../../utils/documentFlowHandoff';
 import { formatDateTime, formatQuantity, todaySiteDateString } from '../../../../../utils/format';
 import { extractProTableSort } from '../../../../../utils/tableQueryKey';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
@@ -184,6 +193,10 @@ export default function SalesForecastsPage() {
   const { t, i18n } = useTranslation();
   const quantityDecimals = useNumericPrecisionPlaces('quantity');
   const pushToComputationAction = resolveKuaizhizaoDocumentAction(t, 'demand_computation.pull_from_sales_forecast');
+  const pushToWorkOrderAction = resolveKuaizhizaoDocumentAction(t, 'work_order.pull_from_sales_forecast');
+  const pushToPurchaseRequisitionAction = resolveKuaizhizaoDocumentAction(t, 'purchase_requisition.pull_from_sales_forecast');
+  const pushToPurchaseOrderAction = resolveKuaizhizaoDocumentAction(t, 'purchase_order.pull_from_sales_forecast');
+  const pushToSalesOrderAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_sales_forecast');
   const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const { message: messageApi, modal: modalApi } = App.useApp()
   const navigate = useNavigate();
@@ -285,6 +298,22 @@ export default function SalesForecastsPage() {
     });
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false)
   const [productScope, setProductScope] = useState<'make' | 'all'>('make')
+  const [materialList, setMaterialList] = useState<Material[]>([])
+  const mergeMaterialsCache = useCallback((rows: Material[]) => {
+    if (!rows.length) return
+    setMaterialList((prev) => {
+      const byId = new Map<number, Material>()
+      for (const m of prev) {
+        const id = Number(m.id)
+        if (Number.isFinite(id) && id > 0) byId.set(id, m)
+      }
+      for (const m of rows) {
+        const id = Number(m.id)
+        if (Number.isFinite(id) && id > 0) byId.set(id, m)
+      }
+      return Array.from(byId.values())
+    })
+  }, [])
   const [importModalVisible, setImportModalVisible] = useState(false)
   const materialUnitImport = useImportMaterialUnitOptions()
   const forecastLineUnitOptions = materialUnitImport.options
@@ -301,6 +330,7 @@ export default function SalesForecastsPage() {
   )
   const forecastPeriodImportOptions = useMemo(
     () => [
+      t('app.kuaizhizao.salesForecast.period.once'),
       t('app.kuaizhizao.salesForecast.period.weekly'),
       t('app.kuaizhizao.salesForecast.period.monthly'),
       t('app.kuaizhizao.salesForecast.period.quarterly'),
@@ -329,7 +359,8 @@ export default function SalesForecastsPage() {
       const v = String(raw ?? '').trim()
       if (!v) return undefined
       const upper = v.toUpperCase()
-      if (upper === 'WEEKLY' || upper === 'MONTHLY' || upper === 'QUARTERLY') return upper
+      if (upper === 'ONCE' || upper === 'WEEKLY' || upper === 'MONTHLY' || upper === 'QUARTERLY') return upper
+      if (v === t('app.kuaizhizao.salesForecast.period.once')) return 'ONCE'
       if (v === t('app.kuaizhizao.salesForecast.period.weekly')) return 'WEEKLY'
       if (v === t('app.kuaizhizao.salesForecast.period.monthly')) return 'MONTHLY'
       if (v === t('app.kuaizhizao.salesForecast.period.quarterly')) return 'QUARTERLY'
@@ -388,7 +419,7 @@ export default function SalesForecastsPage() {
           ),
           pickImportExampleValue(
             forecastPeriodImportOptions,
-            t('app.kuaizhizao.salesForecast.period.monthly'),
+            t('app.kuaizhizao.salesForecast.period.once'),
           ),
           '2026-01-01',
           '2026-03-31',
@@ -415,6 +446,10 @@ export default function SalesForecastsPage() {
     [t, auditEnabled],
   )
   const forecastPerms = useResourcePermissions(SALES_FORECAST_RESOURCE)
+  const salesOrderPerms = useResourcePermissions('kuaizhizao:sales-order')
+  const workOrderPerms = useResourcePermissions('kuaizhizao:work-order')
+  const purchaseRequisitionPerms = useResourcePermissions('kuaizhizao:purchase-requisition')
+  const purchaseOrderPerms = useResourcePermissions('kuaizhizao:purchase-order')
   const permDeniedTitle = t('common.noPermission')
   const detailCapabilityGates = useSalesForecastCapabilities(currentForecast, forecastPerms, t, permDeniedTitle)
   const salesNodesEnabled = {
@@ -482,6 +517,7 @@ export default function SalesForecastsPage() {
 
   const appendForecastItemsFromMaterials = useCallback(
     (selected: Material[]) => {
+      mergeMaterialsCache(selected)
       const current = formRef.current?.getFieldValue('items') ?? []
       const newRows = selected.map((m) => ({
         ...defaultForecastItem,
@@ -490,6 +526,9 @@ export default function SalesForecastsPage() {
         material_name: m.name ?? '',
         material_spec: m.specification ?? '',
         material_unit: m.baseUnit ?? defaultUnit,
+        variant_attributes: undefined,
+        _sourceType: m.sourceType ?? m.source_type,
+        _masterMaterialUuid: m.uuid,
       }))
       // 如果当前只有一行且未选择产品，则替换该行
       if (current.length === 1 && !current[0].material_id && !current[0].material_code) {
@@ -499,7 +538,7 @@ export default function SalesForecastsPage() {
       }
       messageApi.success(t('app.kuaizhizao.common.materialBatchAdded', { count: selected.length }))
     },
-    [defaultForecastItem, defaultUnit, messageApi, t]
+    [defaultForecastItem, defaultUnit, mergeMaterialsCache, messageApi, t]
   )
 
   const handleItemImport = useCallback(
@@ -510,6 +549,7 @@ export default function SalesForecastsPage() {
         collectImportMaterialCodes(rows, 0),
         loaded,
       );
+      mergeMaterialsCache(materials);
       const newItems = rows
         .map((row) => {
           const materialCode = normalizeImportMaterialCode(row[0]);
@@ -533,6 +573,8 @@ export default function SalesForecastsPage() {
             forecast_quantity: quantity || 1,
             forecast_date: forecastDate && dayjs(forecastDate).isValid() ? dayjs(forecastDate) : dayjs(),
             notes: notes || undefined,
+            _sourceType: mat?.sourceType ?? mat?.source_type,
+            _masterMaterialUuid: mat?.uuid,
           };
         })
         .filter((it): it is NonNullable<typeof it> => it !== null);
@@ -547,7 +589,7 @@ export default function SalesForecastsPage() {
       messageApi.success(t('app.kuaizhizao.salesForecast.importItemsSuccess', { count: newItems.length }));
       setImportModalVisible(false);
     },
-    [defaultForecastItem, defaultUnit, materialUnitImport, messageApi, t],
+    [defaultForecastItem, defaultUnit, materialUnitImport, mergeMaterialsCache, messageApi, t],
   );
 
 
@@ -562,29 +604,42 @@ export default function SalesForecastsPage() {
     formRef.current?.resetFields();
     const copy = (location.state as { salesForecastCopy?: Record<string, any> } | null)?.salesForecastCopy;
     setTimeout(() => {
+      void (async () => {
       const copiedItems = Array.isArray(copy?.items) ? copy.items : [];
       if (copy) {
+        const loadedMaterials = await prefetchMaterialsForUnitSelect(
+          copiedItems.map((it: Record<string, any>) => it?.material_id),
+        );
+        if (loadedMaterials.size) mergeMaterialsCache([...loadedMaterials.values()]);
         formRef.current?.setFieldsValue({
           forecast_name: copy.forecast_name,
           forecast_type: copy.forecast_type || 'MTS',
-          forecast_period: copy.forecast_period,
+          forecast_period: copy.forecast_period || 'ONCE',
           start_date: copy.start_date ? dayjs(copy.start_date) : undefined,
           end_date: copy.end_date ? dayjs(copy.end_date) : undefined,
           notes: copy.notes,
           attachments: mapAttachmentsToUploadList(copy.attachments),
           items: copiedItems.length
-            ? copiedItems.map((it: Record<string, any>) => ({
-                ...it,
-                forecast_date: it.forecast_date ? dayjs(it.forecast_date) : undefined,
-              }))
+            ? copiedItems.map((it: Record<string, any>) => {
+                const mat = loadedMaterials.get(String(it?.material_id));
+                return {
+                  ...it,
+                  forecast_date: it.forecast_date ? dayjs(it.forecast_date) : undefined,
+                  variant_attributes: parseVariantAttributesValue(it.variant_attributes),
+                  _sourceType: mat?.sourceType ?? mat?.source_type,
+                  _masterMaterialUuid: mat?.uuid,
+                };
+              })
             : [defaultForecastItem],
         });
       } else {
         formRef.current?.setFieldsValue({
           items: [defaultForecastItem],
           forecast_type: 'MTS',
+          forecast_period: 'ONCE',
         });
       }
+      })();
     }, 100);
 
     let ruleCode = getPageRuleCode('kuaizhizao-sales-forecast');
@@ -756,10 +811,18 @@ export default function SalesForecastsPage() {
       const [data, itemsRes] = await Promise.all([getSalesForecast(forecastId), getSalesForecastItems(forecastId)]);
       setEditingStatus(data.status ?? null);
       const items = Array.isArray(itemsRes) ? itemsRes : [];
-      const itemsForm = items.map((it: SalesForecastItem) => ({
-        ...it,
-        forecast_date: it.forecast_date ? dayjs(it.forecast_date) : undefined,
-      }));
+      const loadedMaterials = await prefetchMaterialsForUnitSelect(items.map((it) => it.material_id));
+      if (loadedMaterials.size) mergeMaterialsCache([...loadedMaterials.values()]);
+      const itemsForm = items.map((it: SalesForecastItem) => {
+        const mat = loadedMaterials.get(String(it.material_id));
+        return {
+          ...it,
+          forecast_date: it.forecast_date ? dayjs(it.forecast_date) : undefined,
+          variant_attributes: parseVariantAttributesValue(it.variant_attributes),
+          _sourceType: mat?.sourceType ?? mat?.source_type,
+          _masterMaterialUuid: mat?.uuid,
+        };
+      });
       setTimeout(() => {
         formRef.current?.setFieldsValue({
           ...data,
@@ -959,16 +1022,7 @@ export default function SalesForecastsPage() {
       forecast_quantity: Number(it.forecast_quantity) || 0,
       forecast_date: forecastDateStr,
       historical_sales: it.historical_sales != null ? Number(it.historical_sales) : undefined,
-      variant_attributes: (() => {
-        const va = (it as any).variant_attributes
-        if (va == null) return undefined
-        if (typeof va === 'object') return va
-        try {
-          return va ? JSON.parse(va) : undefined
-        } catch {
-          return undefined
-        }
-      })(),
+      variant_attributes: parseVariantAttributesValue((it as any).variant_attributes),
       notes: it.notes ?? undefined,
     }
   }
@@ -1200,6 +1254,7 @@ export default function SalesForecastsPage() {
   const formatForecastPeriod = (period?: string) => {
     if (!period) return '-';
     const periodMap: Record<string, string> = {
+      ONCE: t('app.kuaizhizao.salesForecast.period.once'),
       WEEKLY: t('app.kuaizhizao.salesForecast.period.weekly'),
       MONTHLY: t('app.kuaizhizao.salesForecast.period.monthly'),
       QUARTERLY: t('app.kuaizhizao.salesForecast.period.quarterly'),
@@ -1207,6 +1262,7 @@ export default function SalesForecastsPage() {
     return periodMap[period] || period;
   };
   const getForecastPeriodTagColor = (period?: string): string => {
+    if (period === 'ONCE') return 'cyan';
     if (period === 'WEEKLY') return 'blue';
     if (period === 'MONTHLY') return 'purple';
     if (period === 'QUARTERLY') return 'gold';
@@ -1256,6 +1312,7 @@ export default function SalesForecastsPage() {
       ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
       sorter: true,
       valueEnum: {
+        ONCE: { text: t('app.kuaizhizao.salesForecast.period.once') },
         WEEKLY: { text: t('app.kuaizhizao.salesForecast.period.weekly') },
         MONTHLY: { text: t('app.kuaizhizao.salesForecast.period.monthly') },
         QUARTERLY: { text: t('app.kuaizhizao.salesForecast.period.quarterly') },
@@ -1325,15 +1382,12 @@ export default function SalesForecastsPage() {
       dataIndex: 'computation_push_progress',
       ...DOCUMENT_PROGRESS_COLUMN_DEFAULTS,
       render: (_text, record) => {
-        const percent = salesForecastComputationPushPercent(record.planning_pushed_to_computation);
+        const percent = Number(record.push_progress) || 0;
         return (
           <DocumentPushProgressBar
             percent={percent}
-            tooltip={t('app.kuaizhizao.salesManagement.pushProgress.computationTooltip', {
+            tooltip={t('app.kuaizhizao.salesForecast.pushProgressTooltip', {
               percent,
-              status: percent >= 100
-                ? t('app.kuaizhizao.salesManagement.pushProgress.pushed')
-                : t('app.kuaizhizao.salesManagement.pushProgress.notPushed'),
             })}
             documents={collectComputationPushDocuments(
               record.planning_computation_code,
@@ -1828,15 +1882,17 @@ export default function SalesForecastsPage() {
     [selectedForecastForToolbar, selectedRowKeys.length, t],
   );
 
-  const toolbarPushItemDisabledReason = useMemo(() => {
+  const forecastPushItemReason = (
+    cap: { allowed?: boolean; reason?: string | null } | undefined,
+    targetCanCreate: boolean,
+    nodeEnabled = true,
+  ) => {
     if (!selectedForecastForToolbar) return undefined;
-    if (!salesNodesEnabled.demand_computation) {
-      return t('app.kuaizhizao.salesForecast.demandComputationDisabled');
-    }
-    const cap = selectedForecastForToolbar.capabilities?.push_computation;
+    if (!nodeEnabled) return t('app.kuaizhizao.salesForecast.demandComputationDisabled');
+    if (!targetCanCreate) return t('common.permissionDenied');
     if (!cap || cap.allowed) return undefined;
     return salesForecastCapabilityReasonMessage(cap.reason, t);
-  }, [salesNodesEnabled.demand_computation, selectedForecastForToolbar, t]);
+  };
 
   /** 较昨日对比：显示 +x / -x 格式 */
   const renderDOD = (today?: number, yesterday?: number) => {
@@ -1936,7 +1992,9 @@ export default function SalesForecastsPage() {
                   label={t('app.kuaizhizao.salesForecast.forecastPeriod')}
                   placeholder={t('app.kuaizhizao.salesForecast.forecastPeriodPlaceholder')}
                   required
+                  initialValue="ONCE"
                   options={[
+                    { label: t('app.kuaizhizao.salesForecast.period.once'), value: 'ONCE' },
                     { label: t('app.kuaizhizao.salesForecast.period.weekly'), value: 'WEEKLY' },
                     { label: t('app.kuaizhizao.salesForecast.period.monthly'), value: 'MONTHLY' },
                     { label: t('app.kuaizhizao.salesForecast.period.quarterly'), value: 'QUARTERLY' },
@@ -2018,6 +2076,7 @@ export default function SalesForecastsPage() {
                     title: productColumnTitle,
                     dataIndex: 'material_id',
                     width: 260,
+                    ...DOCUMENT_DETAIL_TEXT_COL,
                     render: (_: any, __: any, index: number) => (
                       <UniMaterialSelect
                         name={[index, 'material_id']}
@@ -2032,22 +2091,35 @@ export default function SalesForecastsPage() {
                         formItemProps={{ style: { margin: 0 } }}
                         showAdvancedSearch
                       skipFuzzyPinyinClientFilter
+                        onChange={(_val, material) => {
+                          if (!material || Array.isArray(material)) return
+                          mergeMaterialsCache([material])
+                          formRef.current?.setFieldValue(
+                            ['items', index, '_sourceType'],
+                            material.sourceType || material.source_type,
+                          )
+                          formRef.current?.setFieldValue(
+                            ['items', index, '_masterMaterialUuid'],
+                            material.uuid,
+                          )
+                          formRef.current?.setFieldValue(['items', index, 'variant_attributes'], undefined)
+                        }}
                       />
                     ),
                   },
                   {
                     title: t('app.kuaizhizao.salesForecast.variantAttributes'),
                     dataIndex: 'variant_attributes',
-                    width: 140,
-                    render: (_: any, __: any, index: number) => (
-                      <AntForm.Item name={[index, 'variant_attributes']} style={{ margin: 0 }}>
-                        <Input
-                          placeholder={t('app.kuaizhizao.salesForecast.attributePlaceholder')}
-                          size={DOCUMENT_DETAIL_CONTROL_SIZE}
-                          allowClear
+                    width: DOCUMENT_DETAIL_COL_WIDTH.variantAttributes,
+                    ...DOCUMENT_DETAIL_TEXT_COL,
+                    render: (_: any, __: any, index: number) =>
+                      formRef.current ? (
+                        <OrderLineVariantAttributesCell
+                          form={formRef.current}
+                          rowIndex={index}
+                          materials={materialList}
                         />
-                      </AntForm.Item>
-                    ),
+                      ) : null,
                   },
                   ...buildDocumentDetailSpecModelFormColumns(t, { width: 120 }),
                   /* 数量组 */
@@ -2059,13 +2131,14 @@ export default function SalesForecastsPage() {
                     scenario: 'sale',
                     quantityPrecision: quantityDecimals,
                     width: 168,
-                    columnSpread: { align: 'right' as const },
+                    columnSpread: DOCUMENT_DETAIL_NUM_COL,
                   }),
                   /* 其他组 */
                   {
                     title: t('app.kuaizhizao.salesForecast.forecastDate'),
                     dataIndex: 'forecast_date',
                     width: 140,
+                    ...DOCUMENT_DETAIL_TEXT_COL,
                     render: (_: any, __: any, index: number) => (
                       <AntForm.Item
                         name={[index, 'forecast_date']}
@@ -2092,6 +2165,8 @@ export default function SalesForecastsPage() {
                   {
                     title: t('common.remark'),
                     dataIndex: 'notes',
+                    width: DOCUMENT_DETAIL_COL_WIDTH.notes,
+                    ...DOCUMENT_DETAIL_TEXT_COL,
                     render: (_: any, __: any, index: number) => (
                       <AntForm.Item name={[index, 'notes']} style={{ margin: 0 }}>
                         <Input placeholder={t('common.remark')} size={DOCUMENT_DETAIL_CONTROL_SIZE} />
@@ -2441,11 +2516,117 @@ export default function SalesForecastsPage() {
                 {
                   key: 'push-to-computation',
                   label: pushToComputationAction.label,
-                  disabled: !!toolbarPushItemDisabledReason,
-                  title: toolbarPushItemDisabledReason,
+                  disabled: !!forecastPushItemReason(
+                    selectedForecastForToolbar?.capabilities?.push_computation,
+                    true,
+                    salesNodesEnabled.demand_computation,
+                  ),
+                  title: forecastPushItemReason(
+                    selectedForecastForToolbar?.capabilities?.push_computation,
+                    true,
+                    salesNodesEnabled.demand_computation,
+                  ),
                   onClick: () => {
-                    if (!selectedForecastForToolbar?.id || toolbarPushItemDisabledReason) return;
+                    const reason = forecastPushItemReason(
+                      selectedForecastForToolbar?.capabilities?.push_computation,
+                      true,
+                      salesNodesEnabled.demand_computation,
+                    );
+                    if (!selectedForecastForToolbar?.id || reason) return;
                     void handlePushToComputation(selectedForecastForToolbar.id);
+                  },
+                },
+                {
+                  key: 'push-to-work-order',
+                  label: pushToWorkOrderAction.label,
+                  disabled: !!forecastPushItemReason(
+                    selectedForecastForToolbar?.capabilities?.push_work_order,
+                    workOrderPerms.canCreate,
+                  ),
+                  title: forecastPushItemReason(
+                    selectedForecastForToolbar?.capabilities?.push_work_order,
+                    workOrderPerms.canCreate,
+                  ),
+                  onClick: () => {
+                    const reason = forecastPushItemReason(
+                      selectedForecastForToolbar?.capabilities?.push_work_order,
+                      workOrderPerms.canCreate,
+                    );
+                    if (!selectedForecastForToolbar?.id || reason) return;
+                    handoffSalesForecastToWorkOrderPull(navigate, Number(selectedForecastForToolbar.id));
+                  },
+                },
+                {
+                  key: 'push-to-purchase-requisition',
+                  label: pushToPurchaseRequisitionAction.label,
+                  disabled: !!forecastPushItemReason(
+                    selectedForecastForToolbar?.capabilities?.push_purchase_requisition,
+                    purchaseRequisitionPerms.canCreate,
+                  ),
+                  title: forecastPushItemReason(
+                    selectedForecastForToolbar?.capabilities?.push_purchase_requisition,
+                    purchaseRequisitionPerms.canCreate,
+                  ),
+                  onClick: () => {
+                    const reason = forecastPushItemReason(
+                      selectedForecastForToolbar?.capabilities?.push_purchase_requisition,
+                      purchaseRequisitionPerms.canCreate,
+                    );
+                    if (!selectedForecastForToolbar?.id || reason) return;
+                    void handoffSalesForecastToPurchaseRequisitionCreate(navigate, {
+                      forecast_id: Number(selectedForecastForToolbar.id),
+                    }).catch((error: unknown) => {
+                      messageApi.error(error instanceof Error ? error.message : t('common.operationFailed'));
+                    });
+                  },
+                },
+                {
+                  key: 'push-to-purchase-order',
+                  label: pushToPurchaseOrderAction.label,
+                  disabled: !!forecastPushItemReason(
+                    selectedForecastForToolbar?.capabilities?.push_purchase_order,
+                    purchaseOrderPerms.canCreate,
+                  ),
+                  title: forecastPushItemReason(
+                    selectedForecastForToolbar?.capabilities?.push_purchase_order,
+                    purchaseOrderPerms.canCreate,
+                  ),
+                  onClick: () => {
+                    const reason = forecastPushItemReason(
+                      selectedForecastForToolbar?.capabilities?.push_purchase_order,
+                      purchaseOrderPerms.canCreate,
+                    );
+                    if (!selectedForecastForToolbar?.id || reason) return;
+                    void handoffSalesForecastToPurchaseOrderCreate(navigate, {
+                      forecast_id: Number(selectedForecastForToolbar.id),
+                    }).catch((error: unknown) => {
+                      messageApi.error(error instanceof Error ? error.message : t('common.operationFailed'));
+                    });
+                  },
+                },
+                { type: 'divider' as const, key: 'convert-sales-order-divider' },
+                {
+                  key: 'push-to-sales-order',
+                  label: pushToSalesOrderAction.label,
+                  disabled: !!forecastPushItemReason(
+                    selectedForecastForToolbar?.capabilities?.push_sales_order,
+                    salesOrderPerms.canCreate,
+                  ),
+                  title: forecastPushItemReason(
+                    selectedForecastForToolbar?.capabilities?.push_sales_order,
+                    salesOrderPerms.canCreate,
+                  ),
+                  onClick: () => {
+                    const reason = forecastPushItemReason(
+                      selectedForecastForToolbar?.capabilities?.push_sales_order,
+                      salesOrderPerms.canCreate,
+                    );
+                    if (!selectedForecastForToolbar?.id || reason) return;
+                    void handoffSalesForecastToSalesOrderCreate(navigate, {
+                      forecast_id: Number(selectedForecastForToolbar.id),
+                    }).catch((error: unknown) => {
+                      messageApi.error(error instanceof Error ? error.message : t('common.operationFailed'));
+                    });
                   },
                 },
               ])}

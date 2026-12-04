@@ -56,8 +56,10 @@ class UuidStrCoerceMixin(BaseModel):
         return str(value)
 
 
+class CountResponse(BaseModel):
+    """列表 ``/count`` 端点的统一返回：分页组件只取 total，不必把整张表拉回来数。"""
 
-
+    total: int = Field(..., ge=0, description="满足筛选条件的总行数")
 
 
 

@@ -9,7 +9,14 @@ import pytest
 
 from core.models.field_permission_policy import FieldMaskLevel, FieldPermissionPolicy
 from core.services.authorization.permission_policy_service import PermissionPolicyService
+from core.services.authorization.permission_version_service import PermissionVersionService
 INVENTORY_RESOURCE = "kuaizhizao:warehouse-management-inventory"
+
+
+@pytest.fixture(autouse=True)
+def _stable_permission_version(monkeypatch):
+    """字段掩码的进程内 L1 按权限版本号作键；本文件的用例不带数据库，版本号固定为 1。"""
+    monkeypatch.setattr(PermissionVersionService, "get_version", AsyncMock(return_value=1))
 
 
 def test_apply_single_mask_decimal_returns_zero_not_star_string():

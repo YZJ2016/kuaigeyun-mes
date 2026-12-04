@@ -422,6 +422,30 @@ def message_template_code_visible_for_installed_apps(code: str, installed: Set[s
     return bool(installed & req)
 
 
+def message_template_list_visibility_q(installed: Set[str], code_field: str = "code") -> Q:
+    """消息模板列表按归属应用过滤，与 message_template_code_visible_for_installed_apps 同一判定顺序。
+
+    空 code 始终可见；显式映射的 code 按所需应用判断；其余 code 按 code 前缀推断归属应用。
+    传入的 ``code_field`` 应指向去掉首尾空白的 code（例如 ``Trim("code")`` 的注解），与逐条判定一致。
+    """
+    hidden_codes = [code for code, required in _MESSAGE_TEMPLATE_REQUIRES_APPS.items() if not installed & required]
+    mapped_codes = list(_MESSAGE_TEMPLATE_REQUIRES_APPS)
+    hidden_prefixes = [
+        prefix for prefix, app_code in _MESSAGE_TEMPLATE_CODE_PREFIX_TO_APP.items() if app_code not in installed
+    ]
+    hidden: Optional[Q] = None
+    if hidden_codes:
+        hidden = Q(**{f"{code_field}__in": hidden_codes})
+    if hidden_prefixes:
+        by_prefix = ~Q(**{f"{code_field}__in": mapped_codes}) & reduce(
+            or_, (Q(**{f"{code_field}__istartswith": prefix}) for prefix in hidden_prefixes)
+        )
+        hidden = by_prefix if hidden is None else hidden | by_prefix
+    if hidden is None:
+        return Q()
+    return Q(**{f"{code_field}__isnull": True}) | ~hidden
+
+
 def message_template_codes_for_installed_apps(installed: Set[str]) -> Set[str]:
     """按已启用应用计算可初始化的消息模板 code 集合。"""
     visible: Set[str] = set(_MESSAGE_TEMPLATE_ALWAYS_VISIBLE)

@@ -459,7 +459,84 @@ async def get_sales_forecast_statistics(
         content=stats,
         status_code=http_status.HTTP_200_OK
     )
-    
+
+
+def _forecast_push_quantities(raw: Optional[Dict[str, Any]]) -> Dict[int, Decimal]:
+    out: Dict[int, Decimal] = {}
+    for key, value in (raw or {}).items():
+        out[int(key)] = Decimal(str(value))
+    return out
+
+
+@router.get("/sales-forecasts/push-candidates", summary="Sales forecast push candidates")
+async def list_sales_forecast_push_candidates(
+    channel: str = Query(..., description="work_order|purchase_requisition|purchase_order|sales_order"),
+    keyword: Optional[str] = Query(None),
+    forecast_id: Optional[int] = Query(None),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+) -> JSONResponse:
+    from apps.kuaizhizao.services.sales_forecast_push import list_push_candidates
+
+    rows = await list_push_candidates(
+        tenant_id,
+        channel,
+        keyword=keyword,
+        forecast_id=forecast_id,
+    )
+    return JSONResponse(content={"items": rows})
+
+
+@router.post("/sales-forecasts/draft-sales-order", summary="Draft sales order from forecast")
+async def draft_sales_order_from_sales_forecast(
+    body: Dict[str, Any] = Body(...),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+) -> JSONResponse:
+    from apps.kuaizhizao.services.sales_forecast_push import draft_sales_order_from_forecast
+
+    payload = await draft_sales_order_from_forecast(
+        tenant_id,
+        forecast_id=body.get("forecast_id"),
+        item_ids=body.get("item_ids"),
+        quantities=_forecast_push_quantities(body.get("quantities")),
+    )
+    return JSONResponse(content=payload)
+
+
+@router.post("/sales-forecasts/draft-purchase-requisition", summary="Draft purchase requisition from forecast")
+async def draft_purchase_requisition_from_sales_forecast(
+    body: Dict[str, Any] = Body(...),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+) -> JSONResponse:
+    from apps.kuaizhizao.services.sales_forecast_push import draft_purchase_requisition_from_forecast
+
+    payload = await draft_purchase_requisition_from_forecast(
+        tenant_id,
+        forecast_id=body.get("forecast_id"),
+        item_ids=body.get("item_ids"),
+        quantities=_forecast_push_quantities(body.get("quantities")),
+    )
+    return JSONResponse(content=payload)
+
+
+@router.post("/sales-forecasts/draft-purchase-order", summary="Draft purchase order from forecast")
+async def draft_purchase_order_from_sales_forecast(
+    body: Dict[str, Any] = Body(...),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+) -> JSONResponse:
+    from apps.kuaizhizao.services.sales_forecast_push import draft_purchase_order_from_forecast
+
+    payload = await draft_purchase_order_from_forecast(
+        tenant_id,
+        forecast_id=body.get("forecast_id"),
+        item_ids=body.get("item_ids"),
+        quantities=_forecast_push_quantities(body.get("quantities")),
+    )
+    return JSONResponse(content=payload)
+
 
 @router.get("/sales-forecasts/{forecast_id}", response_model=SalesForecastResponse, summary="Get sales forecast")
 async def get_sales_forecast(

@@ -25,6 +25,7 @@ import { buildDetailDrawerEditExtra } from '../../../../apps/kuaizhizao/pages/eq
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
 import {
   getPrintTemplateList,
+  getPrintTemplateCount,
   getPrintTemplateByUuid,
   createPrintTemplate,
   getNextPrintTemplateCode,
@@ -45,7 +46,6 @@ import {
   resolvePresetPrintTemplateDescription,
   resolvePresetPrintTemplateName,
 } from '../../../../utils/presetEntityI18n';
-import { countWithPagedRequests } from '../../../../utils/pagedCount';
 import { resolvePrintTemplateListFilter } from '../../../../utils/systemUniTableListFilters';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -720,11 +720,7 @@ const PrintTemplateListPage: React.FC = () => {
             try {
               const [data, total] = await Promise.all([
                 getPrintTemplateList(listParams),
-                countWithPagedRequests(
-                  (p) => getPrintTemplateList({ ...p, ...categoryFilter }),
-                  filter,
-                  { chunkSize: 100 },
-                ),
+                getPrintTemplateCount({ ...filter, ...categoryFilter }),
               ]);
               
               return {

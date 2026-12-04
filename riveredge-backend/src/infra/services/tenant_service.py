@@ -5,6 +5,7 @@
 """
 
 import asyncio
+import copy
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 from loguru import logger
@@ -21,8 +22,39 @@ from infra.models.tenant_activity_log import TenantActivityLog
 from infra.schemas.tenant import TenantCreate, TenantUpdate
 from infra.domain.query_filter import get_tenant_queryset
 from infra.domain.tenant_context import unscoped
+from infra.domain.tenant.tenant_access import invalidate_tenant_row_memo
+from infra.infrastructure.cache.cache import config_l1_ttl
 from infra.services.package_service import PackageService
+from core.security.ttl_lru_cache import TtlLruCache
+from core.utils.process_cache import register_process_cache
 from infra.exceptions.exceptions import tenant_name_already_exists, TenantError, ValidationError
+
+
+# 组织配置的进程内缓存（配置类 L1）。缓存里保留加载时的实例，对外永远给脱离缓存的副本，
+# 调用方改写返回值不会污染缓存。
+_tenant_config_l1: TtlLruCache[TenantConfig] = TtlLruCache(max_size=4096)
+
+
+def invalidate_tenant_config_cache() -> None:
+    _tenant_config_l1.clear()
+
+
+register_process_cache("tenant_config", invalidate_tenant_config_cache)
+
+
+def _remember_tenant_config(l1_key: str, row: TenantConfig) -> None:
+    ttl = config_l1_ttl()
+    if ttl > 0:
+        _tenant_config_l1.set(l1_key, row, ttl_seconds=ttl)
+    else:
+        _tenant_config_l1.delete(l1_key)
+
+
+def _detached_config_copy(row: TenantConfig) -> TenantConfig:
+    detached = row.clone()
+    if row.config_value is not None:
+        detached.config_value = copy.deepcopy(row.config_value)
+    return detached
 
 
 class TenantService:
@@ -560,6 +592,7 @@ class TenantService:
         root_tenant.max_users = new_max_users
         root_tenant.max_storage = new_max_storage
         await root_tenant.save(update_fields=["max_users", "max_storage"])
+        invalidate_tenant_row_memo(root_tenant.id)
 
         summary = await self.get_shared_user_quota_summary(root_tenant.id)
 
@@ -735,7 +768,12 @@ class TenantService:
                 changes.append(f"{field} 变更：{old_value} → {value}")
         
         await tenant.save()
-        
+        invalidate_tenant_row_memo(tenant.id)
+        # 函数内导入：敏感词模块的依赖链会回到本模块，放在模块顶层会形成循环导入
+        from core.services.content.sensitive_word_ip_guard import invalidate_sensitive_word_control_cache
+
+        invalidate_sensitive_word_control_cache(tenant.id)
+
         # 记录活动日志：组织更新
         if changes:
             await self._log_activity(
@@ -826,6 +864,7 @@ class TenantService:
         
         tenant.status = TenantStatus.ACTIVE
         await tenant.save()
+        invalidate_tenant_row_memo(tenant.id)
         
         # 记录活动日志：组织激活
         await self._log_activity(
@@ -859,6 +898,7 @@ class TenantService:
         
         tenant.status = TenantStatus.SUSPENDED
         await tenant.save()
+        invalidate_tenant_row_memo(tenant.id)
         
         # 记录活动日志：组织停用（已暂停）
         await self._log_activity(
@@ -878,20 +918,32 @@ class TenantService:
     ) -> Optional[TenantConfig]:
         """
         获取组织配置
-        
+
+        进程内缓存 config_l1_ttl() 秒（规范：配置类 L1 = 60 秒）。组织配置（质检环节开关、看板参数等）
+        几乎不变，却常在列表接口里被逐行读取——工单列表曾每行查一次。
+
         Args:
             tenant_id: 组织 ID
             config_key: 配置键
-            
+
         Returns:
-            Optional[TenantConfig]: 配置对象，如果不存在则返回 None
+            Optional[TenantConfig]: 配置对象（与缓存条目不共享实例），如果不存在则返回 None
         """
+        l1_key = f"{int(tenant_id)}:{config_key}"
+        ttl = config_l1_ttl()
+        if ttl > 0:
+            cached = _tenant_config_l1.get(l1_key)
+            if cached is not None:
+                return _detached_config_copy(cached)
         queryset = get_tenant_queryset(
             TenantConfig,
             tenant_id=tenant_id
         )
-        return await queryset.get_or_none(config_key=config_key)
-    
+        row = await queryset.get_or_none(config_key=config_key)
+        if row is not None:
+            _remember_tenant_config(l1_key, row)
+        return _detached_config_copy(row) if row is not None else None
+
     async def set_tenant_config(
         self,
         tenant_id: int,
@@ -901,20 +953,24 @@ class TenantService:
     ) -> TenantConfig:
         """
         设置组织配置
-        
-        如果配置已存在则更新，否则创建新配置。
-        
+
+        如果配置已存在则更新，否则创建新配置。写入后本进程的缓存立即换成新值。
+
         Args:
             tenant_id: 组织 ID
             config_key: 配置键
             config_value: 配置值
             description: 配置描述（可选）
-            
+
         Returns:
             TenantConfig: 配置对象
         """
-        config = await self.get_tenant_config(tenant_id, config_key)
-        
+        # 直接读库而不走缓存：下面要改写这个实例，不能动到缓存里共享的那份
+        config = await get_tenant_queryset(
+            TenantConfig,
+            tenant_id=tenant_id
+        ).get_or_none(config_key=config_key)
+
         if config:
             # 更新现有配置
             config.config_value = config_value
@@ -929,8 +985,9 @@ class TenantService:
                 config_value=config_value,
                 description=description,
             )
-        
-        return config
+        _remember_tenant_config(f"{int(tenant_id)}:{config_key}", config)
+
+        return _detached_config_copy(config)
     
     async def _log_activity(
         self,

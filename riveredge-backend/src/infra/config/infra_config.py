@@ -103,6 +103,10 @@ class InfraSettings(BaseSettings):
         default=2.5,
         description="关键路径无幂等键时的连点去重窗口秒数",
     )
+    OPERATION_LOG_RETENTION_DAYS: int = Field(
+        default=180,
+        description="操作日志保留天数（每日任务分批删除更早的行；0 表示不清理）",
+    )
     INTEGRATION_CLIENT_IP_ALLOWLIST_STR: str = Field(
         default="",
         alias="INTEGRATION_CLIENT_IP_ALLOWLIST",
@@ -458,6 +462,10 @@ class InfraSettings(BaseSettings):
     REALTIME_SOCKET_PATH: str = Field(
         default="/socket.io",
         description="python-socketio 挂载路径（与前端 io path 一致）",
+    )
+    API_MULTI_PROCESS: bool = Field(
+        default=False,
+        description="API 多进程运行（BACKEND_UVICORN_WORKERS > 1 时由部署脚本置为 true）：实时推送经 PG LISTEN/NOTIFY 跨进程广播且只走 websocket，应用启停广播到所有进程",
     )
     CENTRIFUGO_API_URL: str = Field(
         default="http://127.0.0.1:8001",

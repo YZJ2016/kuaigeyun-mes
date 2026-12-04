@@ -47,6 +47,7 @@ export interface SalesForecast {
   planning_pushed_to_computation?: boolean;
   planning_computation_id?: number;
   planning_computation_code?: string;
+  push_progress?: number;
   lifecycle?: Record<string, unknown>;
   capabilities?: SalesForecastCapabilities;
   /** 统一审核富化（phase / allowed_actions / entity_type） */
@@ -75,6 +76,10 @@ export interface SalesForecastCapabilities {
   revoke_approval: ActionCapability;
   print: ActionCapability;
   push_computation: ActionCapability;
+  push_work_order?: ActionCapability;
+  push_purchase_requisition?: ActionCapability;
+  push_purchase_order?: ActionCapability;
+  push_sales_order?: ActionCapability;
 }
 
 /** 销售预测明细创建/更新单条 payload（与后端 SalesForecastItemCreate 一致） */
@@ -233,6 +238,79 @@ export async function previewPushSalesForecastToComputation(id: number): Promise
 /**
  * 下推到需求计算
  */
+export type SalesForecastPushChannel =
+  | 'work_order'
+  | 'purchase_requisition'
+  | 'purchase_order'
+  | 'sales_order';
+
+export interface SalesForecastPushCandidate {
+  id: number;
+  forecast_id: number;
+  forecast_code?: string;
+  forecast_name?: string;
+  item_id: number;
+  material_id: number;
+  material_code?: string;
+  material_name?: string;
+  material_spec?: string;
+  material_unit?: string;
+  forecast_date?: string;
+  forecast_quantity: number;
+  consumed_quantity: number;
+  pushed_work_order_quantity: number;
+  pushed_purchase_quantity: number;
+  max_push_quantity: number;
+  variant_attributes?: Record<string, unknown>;
+}
+
+export interface SalesForecastPushDraftResponse {
+  source_type: string;
+  source_id: number;
+  source_code?: string;
+  document_flow: Record<string, unknown>;
+  create_payload: Record<string, unknown>;
+}
+
+export async function listSalesForecastPushCandidates(params: {
+  channel: SalesForecastPushChannel;
+  keyword?: string;
+  forecast_id?: number;
+}): Promise<{ items: SalesForecastPushCandidate[] }> {
+  return apiRequest(`/apps/kuaizhizao/sales-forecasts/push-candidates`, {
+    method: 'GET',
+    params,
+  });
+}
+
+async function draftSalesForecastPush(
+  path: string,
+  body: { forecast_id?: number; item_ids?: number[] },
+): Promise<SalesForecastPushDraftResponse> {
+  return apiRequest(path, { method: 'POST', data: body });
+}
+
+export function draftSalesOrderFromSalesForecast(body: {
+  forecast_id?: number;
+  item_ids?: number[];
+}) {
+  return draftSalesForecastPush('/apps/kuaizhizao/sales-forecasts/draft-sales-order', body);
+}
+
+export function draftPurchaseRequisitionFromSalesForecast(body: {
+  forecast_id?: number;
+  item_ids?: number[];
+}) {
+  return draftSalesForecastPush('/apps/kuaizhizao/sales-forecasts/draft-purchase-requisition', body);
+}
+
+export function draftPurchaseOrderFromSalesForecast(body: {
+  forecast_id?: number;
+  item_ids?: number[];
+}) {
+  return draftSalesForecastPush('/apps/kuaizhizao/sales-forecasts/draft-purchase-order', body);
+}
+
 export async function pushSalesForecastToComputation(
   id: number,
   planning_horizon: number = 12,
