@@ -236,8 +236,8 @@ export function buildUniReportSummaryFooter(options: BuildSummaryFooterOptions) 
 
   const metaMap = new Map(fieldMeta.map((m) => [m.field, m]));
 
-  return (pageRows: readonly Record<string, unknown>[]) => {
-    const rows = pageRows.length ? [...pageRows] : pageData;
+  return (pageRows: readonly unknown[]) => {
+    const rows = pageRows.length ? ([...pageRows] as Record<string, unknown>[]) : pageData;
     return (
       <Table.Summary fixed>
         <SummaryRowCells

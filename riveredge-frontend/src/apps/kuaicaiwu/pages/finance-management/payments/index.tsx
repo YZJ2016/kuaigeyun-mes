@@ -118,7 +118,7 @@ import {
 import { bankAccountService, type BankAccount } from '../../../services/finance/bank-account';
 import { getStatusDisplay } from '../../../../kuaizhizao/constants/documentStatus';
 import { paymentCapabilityReasonMessage } from '../../../utils/paymentCapabilityMessages';
-import { formatDateTime, todaySiteDateString } from '../../../../../utils/format';
+import { formatCurrencyAmount, formatDateTime, todaySiteDateString } from '../../../../../utils/format';
 import {
   resolveDocumentStackedPartyPrimary,
   renderDocumentAmountDisplay,
@@ -1754,7 +1754,7 @@ const PaymentsPage: React.FC = () => {
     return buildUniReportSummaryFooter({
       columns: alignedPaymentColumns,
       summaryFields: [...PAYMENT_LIST_AMOUNT_SUMMARY_FIELDS],
-      pageData: pageData as Record<string, unknown>[],
+      pageData: pageData as unknown as Record<string, unknown>[],
       globalSummary: paymentFilterAmountTotals,
     });
   }, [alignedPaymentColumns, paymentTableRows, paymentFilterAmountTotals]);
@@ -2118,7 +2118,7 @@ const PaymentsPage: React.FC = () => {
               return;
             }
             await downloadRecordsAsXlsx(
-              items as Array<Record<string, unknown>>,
+              items as unknown as Array<Record<string, unknown>>,
               `payments-${todaySiteDateString()}.xlsx`,
             );
             messageApi.success(t('common.exportSuccess', { count: items.length }));

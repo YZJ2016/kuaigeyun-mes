@@ -585,7 +585,7 @@ const PartnerStatementDetailPage: React.FC = () => {
         approvedStatuses={['已审核']}
         rejectedStatuses={['已驳回', '驳回']}
         theme="default"
-        size="middle"
+        size="medium"
         beforeAction={async (action) => {
           if (
             (action === 'submit' || action === 'submit_review') &&

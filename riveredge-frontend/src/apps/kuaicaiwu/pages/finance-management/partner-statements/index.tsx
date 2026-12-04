@@ -1010,7 +1010,7 @@ const PartnerStatementsPage: React.FC = () => {
   const sharedPartnerStatementListTableProps = useMemo(
     () => ({
       showAdvancedSearch: true as const,
-      viewTypes: ['table', 'help'] as const,
+      viewTypes: ['table', 'help'] as Array<'table' | 'help'>,
       helpViewConfig: buildReportHelpViewConfig(),
       showCreateButton: true as const,
       createButtonText: t(`${PS}.createButton`),

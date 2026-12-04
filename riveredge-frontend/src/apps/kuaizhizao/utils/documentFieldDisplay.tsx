@@ -60,6 +60,9 @@ export function renderDocumentAmountDisplay(
     | 'paid_amount'
     | 'invoice_amount'
     | 'discount_amount'
+    | 'settled_amount'
+    | 'unsettled_amount'
+    | 'prepayment_deduction_amount'
     | 'before_total_amount'
     | 'after_total_amount' = 'total_amount',
   currencyCode?: string | null,

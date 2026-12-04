@@ -385,6 +385,7 @@ export async function convertToPurchaseOrder(
 
 export interface DocumentPushPreviewItem {
   item_id: number;
+  source_code?: string;
   material_id?: number;
   material_code?: string;
   material_name?: string;

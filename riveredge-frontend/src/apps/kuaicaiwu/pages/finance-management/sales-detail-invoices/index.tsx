@@ -594,7 +594,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
   );
 
   const listRequest = useCallback(
-    async (params: Record<string, any>, sort: Record<string, any> | undefined, _filter: unknown, searchFormValues: Record<string, unknown>) => {
+    async (params: Record<string, any>, sort: Record<string, any> | undefined, _filter: unknown, searchFormValues: Record<string, unknown> = {}) => {
       const listParams = resolveSalesInvoiceListParams(searchFormValues, sort);
       lastListParamsRef.current = listParams;
       const apiParams: SalesInvoiceListParams = {

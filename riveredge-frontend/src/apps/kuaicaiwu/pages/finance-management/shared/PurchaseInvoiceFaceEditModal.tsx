@@ -20,7 +20,7 @@ import {
 } from '@ant-design/pro-components';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
-import { TaxRatePercentInput } from '../../../kuaizhizao/components/document-detail-table/documentDetailTable';
+import { TaxRatePercentInput } from '../../../../kuaizhizao/components/document-detail-table/documentDetailTable';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import { formatAmount, formatDateTime } from '../../../../../utils/format';
 import {
@@ -32,12 +32,12 @@ import {
   resolveInvoiceFormTaxRatePercent,
   type InvoiceAmountInputMode,
 } from '../../../utils/invoiceAmountInput';
-import DocumentAttachmentsField from '../../../kuaizhizao/components/DocumentAttachmentsField';
+import DocumentAttachmentsField from '../../../../kuaizhizao/components/DocumentAttachmentsField';
 import {
   mapAttachmentsToUploadList,
   normalizeDocumentAttachments,
   type DocumentAttachmentFile,
-} from '../../../kuaizhizao/utils/documentAttachments';
+} from '../../../../kuaizhizao/utils/documentAttachments';
 import {
   INVOICE_TYPE_OPTIONS as PURCHASE_INVOICE_TYPE_OPTIONS,
   canEditPurchaseInvoice,
