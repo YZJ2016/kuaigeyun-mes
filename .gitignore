@@ -211,3 +211,6 @@ riveredge-frontend/dist-live/
 
 # 性能画像单次运行结果（基线在 perf/baselines/ 与 perf/query_budgets.json 里提交）
 riveredge-backend/perf/last_run.json
+
+# pytest 临时目录，不入库
+pytest-of-*/
