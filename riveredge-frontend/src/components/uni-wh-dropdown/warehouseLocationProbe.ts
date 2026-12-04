@@ -47,9 +47,10 @@ export async function lineLocationSelectionRequired(
   if (!(wh > 0)) return true;
   const hasLoc = await probeWarehouseHasLocations(wh);
   if (!hasLoc) return false;
+  // 只认显式 0。Number(null) 也是 0，不能把「没选库位」当成「未分库位」。
+  if (acceptUnlocatedSentinel && locationId === 0) return false;
   const lid = Number(locationId);
   if (Number.isFinite(lid) && lid > 0) return false;
-  if (acceptUnlocatedSentinel && lid === 0) return false;
   return !String(locationCode || '').trim();
 }
 

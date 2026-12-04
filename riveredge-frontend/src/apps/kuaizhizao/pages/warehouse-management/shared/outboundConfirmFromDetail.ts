@@ -54,7 +54,12 @@ export async function hydrateOutboundDetailLinesDefaultLocation(
   const out: Record<string, unknown>[] = [];
   for (const it of lines) {
     const whId = Number(it.warehouse_id ?? 0);
-    const needLoc = await lineLocationSelectionRequired(whId, it.location_id, it.location_code);
+    const needLoc = await lineLocationSelectionRequired(
+      whId,
+      it.location_id as number | null | undefined,
+      it.location_code as string | null | undefined,
+      true,
+    );
     if (!needLoc) {
       out.push(it);
       continue;
@@ -239,7 +244,12 @@ export async function validateOutboundDetailBeforeConfirm(
         }),
       );
     }
-    const needLoc = await lineLocationSelectionRequired(whId, it.location_id, it.location_code);
+    const needLoc = await lineLocationSelectionRequired(
+      whId,
+      it.location_id as number | null | undefined,
+      it.location_code as string | null | undefined,
+      true,
+    );
     if (needLoc) {
       throw new Error(
         t('app.kuaizhizao.warehouseOutbound.msg.selectLocationForMaterial', {

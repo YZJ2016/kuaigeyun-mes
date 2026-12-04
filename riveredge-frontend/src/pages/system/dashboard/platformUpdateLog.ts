@@ -44,6 +44,13 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'outbound-unlocated-confirm-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.outbound-unlocated-confirm-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.outbound-unlocated-confirm-r01.description',
+  },
+  {
     id: 'production-picking-location-stock-r01',
     date: '2026-12-04',
     type: 'fix',

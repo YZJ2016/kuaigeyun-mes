@@ -3668,6 +3668,10 @@ export default {
     '销售发票开票与票面保存修复',
   'pages.dashboard.updateLog.entries.sales-invoice-write-api-namespace-r01.description':
     '销售发票列表删除、票面编辑保存，以及汇总开票与明细开票提交已回到轻财务接口。发票号码、日期、税率、金额与附件保存不再返回接口不存在。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.outbound-unlocated-confirm-r01.title':
+    '确认出库保留未分库位',
+  'pages.dashboard.updateLog.entries.outbound-unlocated-confirm-r01.description':
+    '其他出库等单据已选择未分库位时，列表确认不再改写成仓库第一个库位。无库位的旧库存按未分库位出库。需更新 Web 端。',
   'pages.dashboard.updateLog.entries.production-picking-location-stock-r01.title':
     '生产领料库位下拉显示库存',
   'pages.dashboard.updateLog.entries.production-picking-location-stock-r01.description':
