@@ -2630,6 +2630,12 @@ class DocumentPrintService:
         to_label = await _acct_label(transfer.to_bank_account_id)
         if not to_label and type_raw == "external_out":
             to_label = ext_name
+        status_raw = str(transfer.status or "")
+        review_raw = str(transfer.review_status or "")
+        review_labels = {
+            "SUBMITTED": "已提交",
+            "驳回": "已驳回",
+        }
         return {
             "document_type": "fund_transfer",
             "code": transfer.transfer_code,
@@ -2647,8 +2653,15 @@ class DocumentPrintService:
             "external_account_name": ext_name,
             "external_bank_name": transfer.external_bank_name or "",
             "external_account_number": transfer.external_account_number or "",
-            "status": transfer.status or "",
-            "review_status": transfer.review_status or "",
+            "status": self._FINANCE_PAYMENT_STATUS_LABELS.get(status_raw, status_raw),
+            "review_status": review_labels.get(review_raw, review_raw),
+            "created_by_name": str(getattr(transfer, "created_by_name", None) or ""),
+            "reviewer_name": await self._resolve_print_reviewer_name(
+                tenant_id=transfer.tenant_id,
+                entity_type="fund_transfer",
+                entity_id=int(transfer.id),
+                fallback=getattr(transfer, "reviewer_name", None),
+            ),
             "notes": transfer.notes or "",
             "items": [],
         }
