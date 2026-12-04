@@ -740,14 +740,10 @@ const RolesPermissionsPage: React.FC = () => {
   useEffect(() => {
     const treeNodes: DataNode[] = filteredRoles.map(role => ({
       title: (
-        <div className="role-tree-row" style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', minWidth: 0 }}>
-          <Space size={6} style={{ flex: 1, minWidth: 0 }} className="role-tree-row__label" wrap={false}>
-            <TeamOutlined
-              style={{
-                color: token.colorPrimary,
-                flexShrink: 0,
-              }}
-            />
+        <div className="role-tree-row">
+          {/* 不用 Space：space-item 是按文字基线排的行内盒，徽标/图标/按钮会各偏各的；统一做 flex item 居中 */}
+          <span className="role-tree-row__label">
+            <TeamOutlined className="role-tree-row__icon" style={{ color: token.colorPrimary }} />
             <span className="role-tree-row__name">{resolvePresetRoleName(role, t)}</span>
             <span className="role-tree-row__tags">
             {(role.user_count ?? 0) > 0 && (
@@ -772,7 +768,7 @@ const RolesPermissionsPage: React.FC = () => {
             {role.is_system && <Tag color="default">{t('pages.system.roles.system')}</Tag>}
             {!role.is_active && <Tag color="default">{t('common.disabled')}</Tag>}
             </span>
-          </Space>
+          </span>
           {(role.role_type === 'internal' || role.role_type === 'station') &&
             role.functional_domain?.trim() && (
               <MarkerTag color="blue" className="role-tree-row__domain">
@@ -781,7 +777,7 @@ const RolesPermissionsPage: React.FC = () => {
                 })}
               </MarkerTag>
             )}
-          <Space size={4} className="role-tree-row__actions" onClick={(e) => e.stopPropagation()}>
+          <span className="role-tree-row__actions" onClick={(e) => e.stopPropagation()}>
             <Tooltip title={t('common.edit')}>
               <Button
                 type="text"
@@ -813,7 +809,7 @@ const RolesPermissionsPage: React.FC = () => {
                 />
               </Tooltip>
             </Popconfirm>
-          </Space>
+          </span>
         </div>
       ),
       key: role.uuid,

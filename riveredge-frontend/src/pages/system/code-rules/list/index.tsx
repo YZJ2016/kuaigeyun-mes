@@ -56,11 +56,9 @@ interface PageListItemProps {
   isSelected: boolean;
   enabledTagText: string;
   colors: {
-    primary: string;
     primaryBg: string;
-    fillSecondary: string;
     textSecondary: string;
-    borderRadius: number;
+    split: string;
   };
   onSelect: (pageCode: string) => void;
 }
@@ -73,13 +71,10 @@ const PageListItem: React.FC<PageListItemProps> = React.memo(
         className={`${FEATURE_PAGE_LIST_ITEM_CLASS} code-rule-page-item${isSelected ? ' is-selected' : ''}`}
         onClick={handleClick}
         style={{
-          padding: '12px',
-          marginBottom: '4px',
+          padding: '10px 12px',
           cursor: 'pointer',
-          borderRadius: colors.borderRadius,
           backgroundColor: isSelected ? colors.primaryBg : undefined,
-          border: `1px solid ${isSelected ? colors.primary : 'transparent'}`,
-          transition: 'background-color 0.15s, border-color 0.15s',
+          borderBottom: `1px solid ${colors.split}`,
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -592,19 +587,11 @@ const CodeRuleListPage: React.FC = () => {
    */
   const itemColors = useMemo(
     () => ({
-      primary: token.colorPrimary,
       primaryBg: token.colorPrimaryBg,
-      fillSecondary: token.colorFillSecondary,
       textSecondary: token.colorTextSecondary,
-      borderRadius: token.borderRadius,
+      split: token.colorSplit,
     }),
-    [
-      token.colorPrimary,
-      token.colorPrimaryBg,
-      token.colorFillSecondary,
-      token.colorTextSecondary,
-      token.borderRadius,
-    ],
+    [token.colorPrimaryBg, token.colorTextSecondary, token.colorSplit],
   );
 
   const enabledTagText = t('pages.system.codeRules.enabled');
@@ -689,7 +676,7 @@ const CodeRuleListPage: React.FC = () => {
           </div>,
         ],
         leftContent: (
-        <div style={{ padding: 8 }}>
+        <div className="feature-page-divided-list">
           {pageConfigsLoading ? (
             <div style={{ textAlign: 'center', padding: '40px' }}>
               <Spin size="large" />
@@ -736,23 +723,22 @@ const CodeRuleListPage: React.FC = () => {
                   type="info"
                   showIcon
                   closable
-                  style={{ marginBottom: '12px' }}
+                  style={{ margin: '8px 8px 0' }}
                 />
               )}
               {groupedPages.map(({ module, pages }) => (
-                <div key={module} style={{ marginBottom: '16px' }}>
+                <div key={module}>
                   <div
                     style={{
                       padding: '8px 12px',
                       fontWeight: 500,
                       fontSize: '14px',
                       color: token.colorTextHeading,
-                      backgroundColor: token.colorFillSecondary,
-                      borderRadius: token.borderRadius,
-                      marginBottom: '8px',
+                      backgroundColor: token.colorFillAlter,
                       display: 'flex',
                       alignItems: 'center',
                       gap: '8px',
+                      borderBottom: `1px solid ${token.colorSplit}`,
                     }}
                   >
                     <DatabaseOutlined />

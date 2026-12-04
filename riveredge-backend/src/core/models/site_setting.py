@@ -6,6 +6,7 @@
 
 from typing import Dict, Any
 from tortoise import fields
+from core.utils.site_setting_merge import merge_site_settings
 from .base import BaseModel
 
 
@@ -81,10 +82,9 @@ class SiteSetting(BaseModel):
         Args:
             settings: 设置字典
         """
-        # JSONField 原地改 dict 时 Tortoise 可能不标记字段已变更，导致 save() 未写入库；整体赋新 dict 可靠
-        base = dict(self.settings) if self.settings else {}
-        base.update(settings)
-        self.settings = base
+        # JSONField 原地改 dict 时 Tortoise 可能不标记字段已变更，导致 save() 未写入库；整体赋新 dict 可靠。
+        # 点分键折进嵌套对象，network 等只合并一层，避免和 network.timeout 写成两份。
+        self.settings = merge_site_settings(self.settings if isinstance(self.settings, dict) else {}, settings)
     
     def __str__(self):
         """字符串表示"""

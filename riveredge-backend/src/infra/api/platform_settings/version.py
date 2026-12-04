@@ -16,6 +16,7 @@ from loguru import logger
 
 from infra.config.infra_config import infra_settings
 from infra.infrastructure.http import get_http_client
+from infra.services.build_provenance_service import resolve_build_git_branch
 
 router = APIRouter(prefix="/platform", tags=["Platform - Version"])
 
@@ -30,6 +31,10 @@ class PlatformVersionResponse(BaseModel):
     git_commit: str = Field(
         default="",
         description="当前运行代码的 Git 短 commit（由部署环境 GIT_SHA 等注入，未设置则为空）",
+    )
+    git_branch: str = Field(
+        default="",
+        description="当前运行代码所在的 Git 分支（develop=开发版 / prod=生产版；未注入且本机无法解析时为空）",
     )
     git_latest_commit_time: str = Field(description="代码仓库最新提交时间（ISO 8601 UTC，或 暂无）")
     git_repo_url: str = Field(default=GIT_REPO_URL, description="代码仓库地址")
@@ -139,9 +144,15 @@ async def get_platform_version():
             return token[:7].lower()
         return token[:7] if len(token) > 7 else token
 
+    def _display_git_branch() -> str:
+        # BUILD_GIT_BRANCH 由 fast-deploy 写入 .env；未写入时取本机检出分支（detached HEAD 不算分支）
+        branch = resolve_build_git_branch().strip()
+        return "" if branch.upper() == "HEAD" else branch
+
     return PlatformVersionResponse(
         build_time=build_time,
         git_commit=_display_git_commit(),
+        git_branch=_display_git_branch(),
         git_latest_commit_time=git_latest,
         git_repo_url=GIT_REPO_URL,
     )

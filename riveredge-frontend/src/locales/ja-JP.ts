@@ -23341,6 +23341,8 @@ export default {
   'pages.dashboard.todo.meta.segmentShippingAddress': '納入先住所：{{address}}',
   'pages.dashboard.realtimeMessages': 'ライブメッセージ',
   'pages.dashboard.versionLabel': 'バージョン',
+  'pages.dashboard.channelDev': '開発',
+  'pages.dashboard.channelProd': '本番',
   'pages.dashboard.buildTimeLabel': 'リリース時間',
   'pages.dashboard.updateLogButton': '更新ログ',
   'pages.dashboard.updateLogModalTitle': '更新ログ',

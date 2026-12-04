@@ -30,6 +30,8 @@ _PATH_MODULE_RULES: tuple[tuple[str, str], ...] = (
     ("/materials/bom", "process:engineering-bom"),
     ("/materials/unit-conversions", "material-unit"),
     ("/materials/units", "material-unit"),
+    # 单据「规则生成」只发号，不建物料。须先于其它 /materials 片段。
+    ("/materials/serials/generate", "material-serial"),
     ("/warehouses", "warehouse:warehouse"),
     ("/storage-areas", "warehouse:storage-area"),
     ("/storage-locations", "warehouse:storage-location"),

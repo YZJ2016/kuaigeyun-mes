@@ -23509,6 +23509,8 @@ export default {
   'pages.dashboard.todo.meta.segmentShippingAddress': '收貨地址：{{address}}',
   'pages.dashboard.realtimeMessages': '即時訊息',
   'pages.dashboard.versionLabel': '版本',
+  'pages.dashboard.channelDev': '開發',
+  'pages.dashboard.channelProd': '生產',
   'pages.dashboard.buildTimeLabel': '發布時間',
   'pages.dashboard.updateLogButton': '更新日誌',
   'pages.dashboard.updateLogModalTitle': '更新日誌',

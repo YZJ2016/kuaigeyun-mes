@@ -925,7 +925,16 @@ const SiteSettingsPage: React.FC = () => {
     ) {
       values.site_logo_dark = currentSiteLogoDark;
     }
+    const touchedSystemValues: Record<string, unknown> = {};
+    Object.keys(systemSettingsRef.current).forEach((key) => {
+      if (form.isFieldTouched(key)) {
+        touchedSystemValues[key] = form.getFieldValue(key);
+      }
+    });
     form.setFieldsValue(values);
+    if (Object.keys(touchedSystemValues).length > 0) {
+      form.setFieldsValue(touchedSystemValues);
+    }
     systemSettingsRef.current = {
       'security.token_check_interval': values['security.token_check_interval'],
       'security.inactivity_timeout': values['security.inactivity_timeout'],
@@ -944,6 +953,7 @@ const SiteSettingsPage: React.FC = () => {
       'user_location.region_codes': values['user_location.region_codes'],
       'network.timeout': values['network.timeout'],
       'system.max_retries': values['system.max_retries'],
+      ...touchedSystemValues,
     };
     const logo = String(values.site_logo ?? '').trim();
     if (logo) loadLogoPreview(logo);
@@ -1551,6 +1561,14 @@ const SiteSettingsPage: React.FC = () => {
       }
 
       await updateSiteSetting({ settings });
+      if (typeof settings.network?.timeout === 'number') {
+        useConfigStore.setState((state) => ({
+          configs: {
+            ...state.configs,
+            'network.timeout': settings.network.timeout,
+          },
+        }));
+      }
       messageApi.success(t('common.saveSuccess'));
 
       if (shouldRefreshTheme) {
@@ -2169,7 +2187,7 @@ const SiteSettingsPage: React.FC = () => {
                 label={t('pages.system.configCenter.param.network_timeout')}
                 tooltip={t('pages.system.configCenter.param.network_timeout_desc')}
               >
-                <InputNumber min={1000} style={{ width: '100%' }} />
+                <InputNumber min={1000} max={280000} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
             <Col xs={24} sm={8} md={8} lg={8} xl={8}>

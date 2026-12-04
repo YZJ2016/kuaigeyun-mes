@@ -3668,6 +3668,22 @@ export default {
     '销售发票开票与票面保存修复',
   'pages.dashboard.updateLog.entries.sales-invoice-write-api-namespace-r01.description':
     '销售发票列表删除、票面编辑保存，以及汇总开票与明细开票提交已回到轻财务接口。发票号码、日期、税率、金额与附件保存不再返回接口不存在。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.production-picking-location-stock-r01.title':
+    '生产领料库位下拉显示库存',
+  'pages.dashboard.updateLog.entries.production-picking-location-stock-r01.description':
+    '新建、编辑生产领料以及从工单取料时，库位下拉按该物料在所选仓库各库位的可出库数量展示，有库存的库位排在前面。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.inbound-serial-generate-permission-r01.title':
+    '入库生成序列号认序列号权限',
+  'pages.dashboard.updateLog.entries.inbound-serial-generate-permission-r01.description':
+    '入库、出库等单据按规则生成序列号时，改为校验序列号的新建权限。角色已勾选序列号规则即可生成，不再要求物料管理的新建。需重启后端。',
+  'pages.dashboard.updateLog.entries.code-rule-custom-field-list-pane-r01.title':
+    '编号规则与自定义字段左栏改为列表',
+  'pages.dashboard.updateLog.entries.code-rule-custom-field-list-pane-r01.description':
+    '编号规则和自定义字段的左栏功能页由圆角卡片改为通栏列表，分组和条目之间用分割线分隔。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.network-timeout-setting-r01.title':
+    '页面不再被 10 秒超时中止',
+  'pages.dashboard.updateLog.entries.network-timeout-setting-r01.description':
+    '昨天起站点设置里的 10 秒被套到所有接口上，超过 10 秒的页面会被浏览器中止。现已恢复：未单独放宽到 30 秒及以上时，普通页面不再被这 10 秒掐断。普通接口和 SQL 语句超时改为 30 秒。需更新 Web 端并重启后端。',
   'pages.dashboard.updateLog.entries.spot-check-fault-after-approval-r01.title':
     '点检报修单改到审核通过后生成',
   'pages.dashboard.updateLog.entries.spot-check-fault-after-approval-r01.description':
@@ -36636,7 +36652,7 @@ export default {
   'pages.system.configCenter.param.user_location_region_placeholder': '请选择省 / 市 / 区县',
   'pages.system.configCenter.param.user_location_region_required': '请选择行政区',
   'pages.system.configCenter.param.network_timeout': '请求超时时间 (毫秒)',
-  'pages.system.configCenter.param.network_timeout_desc': 'API 请求的默认超时时间',
+  'pages.system.configCenter.param.network_timeout_desc': '保存后刷新仍保留。小于 30000 毫秒时不作为页面中止时间。达到或超过 30000 毫秒时，浏览器和服务器按该值等待。同步和上传另有更长时限。',
   'pages.system.configCenter.param.system_max_retries': '最大重试次数',
   'pages.system.configCenter.param.system_max_retries_desc': '请求失败时的最大自动重试次数',
 
@@ -40558,6 +40574,8 @@ export default {
   'pages.dashboard.todo.meta.segmentShippingAddress': '收货地址：{{address}}',
   'pages.dashboard.realtimeMessages': '实时消息',
   'pages.dashboard.versionLabel': '版本',
+  'pages.dashboard.channelDev': '开发',
+  'pages.dashboard.channelProd': '生产',
   'pages.dashboard.buildTimeLabel': '发布时间',
   'pages.dashboard.updateLogButton': '更新日志',
   'pages.dashboard.updateLogModalTitle': '更新日志',

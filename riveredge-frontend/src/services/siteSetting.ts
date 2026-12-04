@@ -99,6 +99,8 @@ export interface UpdateBranchOrganizationData {
 
 /** 壳层启动时 theme / i18n / fetchConfigs 并发调用，合并为同一次请求 */
 let siteSettingInFlight: Promise<SiteSetting> | null = null;
+/** 保存成功后递增。保存前发出的 GET 完成后不得再当成最新设置。 */
+let siteSettingEpoch = 0;
 
 /**
  * 获取站点设置
@@ -108,12 +110,22 @@ let siteSettingInFlight: Promise<SiteSetting> | null = null;
  * @returns 站点设置信息
  */
 export async function getSiteSetting(): Promise<SiteSetting> {
-  if (!siteSettingInFlight) {
-    siteSettingInFlight = apiRequest<SiteSetting>('/core/site-settings').finally(() => {
-      siteSettingInFlight = null;
+  const epoch = siteSettingEpoch;
+  let flight = siteSettingInFlight;
+  if (!flight) {
+    const request = apiRequest<SiteSetting>('/core/site-settings').finally(() => {
+      if (siteSettingInFlight === request) {
+        siteSettingInFlight = null;
+      }
     });
+    flight = request;
+    siteSettingInFlight = request;
   }
-  return siteSettingInFlight;
+  const result = await flight;
+  if (epoch !== siteSettingEpoch) {
+    return getSiteSetting();
+  }
+  return result;
 }
 
 /**
@@ -129,7 +141,8 @@ export async function updateSiteSetting(data: UpdateSiteSettingData): Promise<Si
     method: 'PUT',
     data,
   });
-  // 避免随后 getSiteSetting / react-query 读到保存前的缓存
+  // 作废保存前已发出的 GET，避免它结束后把旧超时写回表单和本地缓存
+  siteSettingEpoch += 1;
   siteSettingInFlight = null;
   queryClient.setQueryData(buildSiteSettingQueryKey(getTenantId()), result);
   void queryClient.invalidateQueries({ queryKey: [SITE_SETTING_QUERY_ROOT] });

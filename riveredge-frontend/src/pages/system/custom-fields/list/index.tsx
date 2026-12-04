@@ -1270,7 +1270,7 @@ const CustomFieldListPage: React.FC = () => {
               allowClear: true,
             },
             leftContent: (
-            <div style={{ padding: 8 }}>
+            <div className="feature-page-divided-list">
               {pageConfigsLoading ? (
                 <div style={{ textAlign: 'center', padding: '40px' }}>
                   <Spin size="large" />
@@ -1284,19 +1284,18 @@ const CustomFieldListPage: React.FC = () => {
                   if (modulePages.length === 0) return null;
 
                   return (
-                    <div key={module} style={{ marginBottom: '16px' }}>
+                    <div key={module}>
                       <div
                         style={{
                           padding: '8px 12px',
                           fontWeight: 500,
                           fontSize: '14px',
                           color: token.colorTextHeading,
-                          backgroundColor: token.colorFillSecondary,
-                          borderRadius: token.borderRadius,
-                          marginBottom: '8px',
+                          backgroundColor: token.colorFillAlter,
                           display: 'flex',
                           alignItems: 'center',
                           gap: '8px',
+                          borderBottom: `1px solid ${token.colorSplit}`,
                         }}
                       >
                         <DatabaseOutlined />
@@ -1311,13 +1310,10 @@ const CustomFieldListPage: React.FC = () => {
                             className={`${FEATURE_PAGE_LIST_ITEM_CLASS}${isSelected ? ' is-selected' : ''}`}
                             onClick={() => setSelectedPageCode(page.pageCode)}
                             style={{
-                              padding: '12px',
-                              marginBottom: '4px',
+                              padding: '10px 12px',
                               cursor: 'pointer',
-                              borderRadius: token.borderRadius,
                               backgroundColor: isSelected ? token.colorPrimaryBg : undefined,
-                              border: isSelected ? `1px solid ${token.colorPrimary}` : `1px solid transparent`,
-                              transition: 'all 0.2s',
+                              borderBottom: `1px solid ${token.colorSplit}`,
                               display: 'flex',
                               justifyContent: 'space-between',
                               alignItems: 'center',

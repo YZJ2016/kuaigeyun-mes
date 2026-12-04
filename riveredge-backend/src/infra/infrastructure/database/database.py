@@ -58,7 +58,7 @@ def _int_env(name: str, default: int) -> int:
 # 应用运行态连接池（运行期 & aerich 迁移期分别读 ENV，缺省值与旧行为一致）
 # - RIVEREDGE_DB_POOL_MIN / RIVEREDGE_DB_POOL_MAX：普通进程
 # - RIVEREDGE_DB_POOL_MIN_AERICH / RIVEREDGE_DB_POOL_MAX_AERICH：aerich migrate
-# 命令/语句超时：运行态默认低于网关 ~30s，避免单 worker 上等满 300s 整站 504
+# 命令/语句超时：运行态默认 30s，与普通接口墙钟一致；避免单 worker 上等满 300s
 # - RIVEREDGE_DB_COMMAND_TIMEOUT（秒）/ RIVEREDGE_DB_STATEMENT_TIMEOUT_MS
 # - aerich：RIVEREDGE_DB_COMMAND_TIMEOUT_AERICH；语句超时默认不设（0=省略）
 if _is_aerich:
@@ -69,8 +69,8 @@ if _is_aerich:
 else:
     _pool_min = _int_env("RIVEREDGE_DB_POOL_MIN", 2)
     _pool_max = _int_env("RIVEREDGE_DB_POOL_MAX", 10)
-    _command_timeout = _int_env("RIVEREDGE_DB_COMMAND_TIMEOUT", 25)
-    _statement_timeout_ms = _int_env("RIVEREDGE_DB_STATEMENT_TIMEOUT_MS", 25000)
+    _command_timeout = _int_env("RIVEREDGE_DB_COMMAND_TIMEOUT", 30)
+    _statement_timeout_ms = _int_env("RIVEREDGE_DB_STATEMENT_TIMEOUT_MS", 30000)
 
 
 # Tortoise ORM 配置

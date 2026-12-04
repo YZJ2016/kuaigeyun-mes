@@ -23778,6 +23778,8 @@ export default {
   'pages.dashboard.todo.meta.segmentShippingAddress': 'Ship to: {{address}}',
   'pages.dashboard.realtimeMessages': 'Live messages',
   'pages.dashboard.versionLabel': 'Version',
+  'pages.dashboard.channelDev': 'Dev',
+  'pages.dashboard.channelProd': 'Prod',
   'pages.dashboard.buildTimeLabel': 'Release time',
   'pages.dashboard.updateLogButton': 'Changelog',
   'pages.dashboard.updateLogModalTitle': 'Changelog',

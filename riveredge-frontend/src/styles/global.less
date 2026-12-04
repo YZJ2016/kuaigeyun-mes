@@ -1958,6 +1958,12 @@ code {
   background-color: var(--ant-color-bg-container, #ffffff);
 }
 
+/* 编号规则 / 自定义字段左栏：通栏列表，条目之间用分割线，不用圆角卡片 */
+.feature-page-divided-list .feature-page-list-item:not(.is-selected):hover,
+.feature-page-divided-list .code-rule-page-item:not(.is-selected):hover {
+  background-color: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.04));
+}
+
 /* 全局：Modal 确认按钮组默认居左 */
 .ant-modal .ant-modal-footer,
 .ant-modal .ant-pro-form-submitter {
@@ -3591,6 +3597,14 @@ html[data-header-minimal] {
   flex-wrap: wrap;
   gap: 8px;
 }
+.dashboard-usage-tips-footer__version {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
 .dashboard-usage-tips-footer__copy-btn.ant-btn {
   width: 20px;
   height: 20px;
@@ -3714,6 +3728,37 @@ html[data-header-minimal] {
     color-mix(in srgb, #d4af37 12%, transparent) 100%
   );
   border-color: color-mix(in srgb, #d4af37 45%, transparent);
+}
+/* 版本号旁的渠道徽章：--prod 生产 / --dev 开发；其它分支用中性底色并显示分支名 */
+.dashboard-channel-badge {
+  display: inline-block;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.65));
+  background: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.04));
+  border: 1px solid var(--ant-color-border, #d9d9d9);
+
+  &--prod {
+    color: var(--ant-color-success-text, #237804);
+    background: var(--ant-color-success-bg, #f6ffed);
+    border-color: var(--ant-color-success-border, #b7eb8f);
+  }
+
+  &--dev {
+    color: var(--ant-color-info-text, #0958d9);
+    background: var(--ant-color-info-bg, #e6f4ff);
+    border-color: var(--ant-color-info-border, #91caff);
+  }
 }
 .dashboard-usage-tips-footer__changelog-btn.ant-btn {
   flex-shrink: 0;

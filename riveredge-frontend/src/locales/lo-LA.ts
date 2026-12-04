@@ -23566,6 +23566,8 @@ export default {
   'pages.dashboard.todo.meta.segmentShippingAddress': 'ສົ່ງໄປ: {{address}}',
   'pages.dashboard.realtimeMessages': 'ຂໍ້ຄວາມສົດ',
   'pages.dashboard.versionLabel': 'ຮຸ່ນ',
+  'pages.dashboard.channelDev': 'ການພັດທະນາ',
+  'pages.dashboard.channelProd': 'ຜະລິດ',
   'pages.dashboard.buildTimeLabel': 'ເວລາເຜີຍແຜ່',
   'pages.dashboard.updateLogButton': 'ບັນທຶກການອັບເດດ',
   'pages.dashboard.updateLogModalTitle': 'ບັນທຶກການອັບເດດ',

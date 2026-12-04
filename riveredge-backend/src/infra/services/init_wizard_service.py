@@ -81,7 +81,7 @@ class InitWizardService:
 
         # 仅未完成初始化时同步菜单 / 补默认设置。
         # 登录后会调本接口做状态检查：已完成组织若每次全量 sync（含 funide-oa 等大菜单树）
-        # 易超过 RequestTimeoutMiddleware 25s → 504 → 前端「服务器暂时不可用」。
+        # 易超过站点请求超时 → 504 → 前端「服务器暂时不可用」。
         # 菜单真源仍在应用启用 / 完成向导时同步，禁止在已完成租户的 GET 状态检查里再 sync。
         if not init_completed:
             try:

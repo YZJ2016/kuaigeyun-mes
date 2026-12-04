@@ -688,6 +688,8 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
               materialId={line.materialId > 0 ? line.materialId : undefined}
               warehouseId={whId}
               locationId={tr.location_id}
+              showStock={line.materialId > 0}
+              sortByStock={line.materialId > 0}
               selectWarehouseFirstPlaceholder={t('app.kuaizhizao.warehouseInbound.field.selectWarehouseFirst')}
               selectLocationPlaceholder={t('app.kuaizhizao.warehouseInbound.field.selectLocation')}
               onChange={(v, loc) => {

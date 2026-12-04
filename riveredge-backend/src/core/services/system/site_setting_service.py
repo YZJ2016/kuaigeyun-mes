@@ -346,6 +346,9 @@ class SiteSettingService:
         site_settings = await SiteSettingService.get_settings(tenant_id)
         site_settings.update_settings(data.settings)
         await site_settings.save(update_fields=["settings", "updated_at"])
+        from core.utils.request_timeout_setting import invalidate_request_timeout_cache
+
+        invalidate_request_timeout_cache(tenant_id)
         return site_settings
 
     @staticmethod

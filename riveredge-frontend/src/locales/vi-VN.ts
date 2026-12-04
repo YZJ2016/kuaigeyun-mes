@@ -23341,6 +23341,8 @@ export default {
   'pages.dashboard.todo.meta.segmentShippingAddress': 'Địa chỉ nhận hàng: {{address}}',
   'pages.dashboard.realtimeMessages': 'Tin nhắn trực tiếp',
   'pages.dashboard.versionLabel': 'Phiên bản',
+  'pages.dashboard.channelDev': 'Phát triển',
+  'pages.dashboard.channelProd': 'Sản xuất',
   'pages.dashboard.buildTimeLabel': 'Thời gian phát hành',
   'pages.dashboard.updateLogButton': 'Nhật ký cập nhật',
   'pages.dashboard.updateLogModalTitle': 'Nhật ký cập nhật',

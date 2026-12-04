@@ -978,6 +978,7 @@ export default function DashboardPage() {
               t={t}
               cardRadius={dashboardCardRadius}
               gitCommit={platformVersion?.git_commit}
+              gitBranch={platformVersion?.git_branch}
               buildTimeDisplay={buildTimeDisplay}
               onCopyCommit={copyPlatformCommit}
             />

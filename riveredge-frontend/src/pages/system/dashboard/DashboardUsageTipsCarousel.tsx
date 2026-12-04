@@ -20,6 +20,8 @@ export interface DashboardUsageTipsCarouselProps {
   t: TFunction;
   cardRadius?: number | string;
   gitCommit?: string;
+  /** 当前运行代码所在分支：develop 显示「开发」、prod 显示「生产」，其它分支原样显示 */
+  gitBranch?: string;
   buildTimeDisplay?: string;
   onCopyCommit?: () => void;
 }
@@ -28,6 +30,7 @@ export function DashboardUsageTipsCarousel({
   t,
   cardRadius,
   gitCommit = '',
+  gitBranch = '',
   buildTimeDisplay = '—',
   onCopyCommit,
 }: DashboardUsageTipsCarouselProps) {
@@ -46,6 +49,14 @@ export function DashboardUsageTipsCarousel({
   const [updateLogOpen, setUpdateLogOpen] = useState(false);
 
   const commitText = gitCommit.trim() || '—';
+  const branchName = gitBranch.trim();
+  const branchChannel = branchName === 'prod' ? 'prod' : branchName === 'develop' ? 'dev' : '';
+  const branchLabel =
+    branchChannel === 'prod'
+      ? t('pages.dashboard.channelProd')
+      : branchChannel === 'dev'
+        ? t('pages.dashboard.channelDev')
+        : branchName;
 
   useEffect(() => {
     if (tips.length <= 1) return undefined;
@@ -91,16 +102,29 @@ export function DashboardUsageTipsCarousel({
       <div className="dashboard-usage-tips-footer">
         <div className="dashboard-usage-tips-footer__row">
           <span className="dashboard-usage-tips-footer__label">{t('pages.dashboard.versionLabel')}</span>
-          <span className="dashboard-version-badge">{commitText}</span>
-          <Button
-            type="text"
-            size="small"
-            className="dashboard-usage-tips-footer__copy-btn"
-            icon={<CopyOutlined />}
-            disabled={!gitCommit.trim()}
-            onClick={onCopyCommit}
-            aria-label={t('pages.dashboard.copyCommitAria')}
-          />
+          {/* 版本号、渠道徽章、复制按钮作为一组不拆开换行：窄卡片时整组落到「版本」下一行 */}
+          <span className="dashboard-usage-tips-footer__version">
+            <span className="dashboard-version-badge">{commitText}</span>
+            {branchName && (
+              <span
+                className={`dashboard-channel-badge${
+                  branchChannel ? ` dashboard-channel-badge--${branchChannel}` : ''
+                }`}
+                title={branchLabel === branchName ? undefined : branchName}
+              >
+                {branchLabel}
+              </span>
+            )}
+            <Button
+              type="text"
+              size="small"
+              className="dashboard-usage-tips-footer__copy-btn"
+              icon={<CopyOutlined />}
+              disabled={!gitCommit.trim()}
+              onClick={onCopyCommit}
+              aria-label={t('pages.dashboard.copyCommitAria')}
+            />
+          </span>
         </div>
         <div className="dashboard-usage-tips-footer__build">
           <span className="dashboard-usage-tips-footer__build-text">

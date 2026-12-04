@@ -160,15 +160,28 @@
     overflow: hidden;
   }
 
+  .role-tree-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+
   .role-tree-row__label {
     flex: 1;
     min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
     overflow: hidden;
-    flex-wrap: nowrap;
+  }
+
+  .role-tree-row__icon {
+    flex-shrink: 0;
   }
 
   .role-tree-row__name {
-    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -191,6 +204,9 @@
 
   .role-tree-row__actions {
     flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
     opacity: 1;
   }
 

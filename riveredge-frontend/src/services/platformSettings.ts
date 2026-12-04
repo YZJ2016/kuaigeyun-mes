@@ -159,6 +159,8 @@ export interface PlatformVersion {
   build_time: string;
   /** 当前运行代码的短 commit，未注入或旧版后端时可能缺省 */
   git_commit?: string;
+  /** 当前运行代码所在的 Git 分支：develop=开发版 / prod=生产版；旧版后端不返回 */
+  git_branch?: string;
   git_latest_commit_time: string;
   git_repo_url: string;
   iteration_notice?: string;

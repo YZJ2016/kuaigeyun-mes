@@ -442,7 +442,8 @@ function ProductionPickingCreateLocationCell({
             warehouseId={warehouseId > 0 ? warehouseId : undefined}
             materialId={materialId > 0 ? materialId : undefined}
             hostResource={OUTBOUND_HOST_RESOURCE}
-            showStock={false}
+            showStock={materialId > 0 && warehouseId > 0}
+            sortByStock={materialId > 0 && warehouseId > 0}
             allowClear={false}
             size={DOCUMENT_DETAIL_CONTROL_SIZE}
             getPopupContainer={getPopupContainerInModal}

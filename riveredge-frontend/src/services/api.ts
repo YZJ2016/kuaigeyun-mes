@@ -30,13 +30,18 @@ import { applyStationOperatorSessionHeader } from '../apps/kuaizhizao/station/op
 import { useConfigStore } from '../stores/configStore';
 
 /**
- * 站点设置 network.timeout（毫秒）：调用方未显式传 timeoutMs 时的默认超时。
- * 该设置此前只写不读、从不生效；这里是它唯一的运行时消费方。
+ * 站点设置 network.timeout（毫秒）。
+ * 默认 10000 从 2026-12-03 起被套到所有未单独指定超时的接口上，
+ * 超过 10 秒的页面被浏览器中止（此前该值只保存、不生效）。
+ * 低于服务端 30 秒上限的值不再作为浏览器中止线。
  */
+const SITE_TIMEOUT_APPLIES_ABOVE_MS = 30000;
+
 function resolveDefaultRequestTimeoutMs(): number | undefined {
   const configured = useConfigStore.getState().getConfig('network.timeout', undefined) as unknown;
   const n = typeof configured === 'number' ? configured : Number(configured);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
+  if (!Number.isFinite(n) || n < SITE_TIMEOUT_APPLIES_ABOVE_MS) return undefined;
+  return n;
 }
 
 /**

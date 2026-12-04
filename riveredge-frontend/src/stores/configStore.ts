@@ -91,6 +91,37 @@ function flattenObject(obj: any, prefix = ''): Record<string, any> {
   return flattened;
 }
 
+/** 只提交本次补丁，并把 network.timeout 折成 network.timeout 对象，避免整份展平配置盖掉嵌套字段。 */
+function nestDottedKeys(flat: Record<string, any>): Record<string, any> {
+  const root: Record<string, any> = {};
+  Object.keys(flat).forEach((key) => {
+    const value = flat[key];
+    if (!key.includes('.')) {
+      root[key] = value;
+      return;
+    }
+    const parts = key.split('.').filter((part) => part.length > 0);
+    if (parts.length < 2) {
+      root[key] = value;
+      return;
+    }
+    let cursor = root;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const part = parts[i];
+      const next = cursor[part];
+      if (!next || typeof next !== 'object' || Array.isArray(next)) {
+        cursor[part] = {};
+      }
+      cursor = cursor[part] as Record<string, any>;
+    }
+    cursor[parts[parts.length - 1]] = value;
+  });
+  return root;
+}
+
+/** fetchConfigs 进行中又来了强制刷新时，结束后补一次，避免保存后的读取被丢掉。 */
+let queuedForceRefresh = false;
+
 /**
  * 当前租户对应的站点配置持久化键（与 zustand persist 一致）
  */
@@ -122,7 +153,10 @@ export const useConfigStore = create<ConfigState>()(
       
       fetchConfigs: async (force?: boolean) => {
         const { loading } = get();
-        if (loading) return;
+        if (loading) {
+          if (force) queuedForceRefresh = true;
+          return;
+        }
 
         set({ loading: true });
         try {
@@ -150,6 +184,10 @@ export const useConfigStore = create<ConfigState>()(
           await get().ensureSiteTimezoneConfig();
         } finally {
           set({ loading: false });
+        }
+        if (queuedForceRefresh) {
+          queuedForceRefresh = false;
+          await get().fetchConfigs(true);
         }
       },
 
@@ -205,15 +243,9 @@ export const useConfigStore = create<ConfigState>()(
         set({ loading: true });
         try {
           const { configs } = get();
-          // 更新单个配置项时，同时保持状态展平
           const newConfigs = { ...configs, [key]: value };
-          
-          // 发送给后端的仍是包含嵌套的对象（通过 updateSiteSetting 处理），但 store 内部保持展平
-          // 为兼容后端，这里实际上应由 updateSiteSetting 处理嵌套逻辑，但我们至少保证 store 同步
           set({ configs: newConfigs });
-          
-          // 对站点设置而言，通常采用批量更新更安全，因为后端存储的是 JSON
-          await updateSiteSetting({ settings: newConfigs });
+          await updateSiteSetting({ settings: nestDottedKeys({ [key]: value }) });
         } catch (error) {
           console.error('更新系统配置失败:', error);
           throw error;
@@ -228,9 +260,7 @@ export const useConfigStore = create<ConfigState>()(
           const { configs } = get();
           const flattenedUpdates = flattenObject(settings);
           const newConfigs = { ...configs, ...flattenedUpdates };
-          
-          await updateSiteSetting({ settings: newConfigs });
-          
+          await updateSiteSetting({ settings: nestDottedKeys(flattenedUpdates) });
           set({ configs: newConfigs });
         } catch (error) {
           console.error('批量更新系统配置失败:', error);

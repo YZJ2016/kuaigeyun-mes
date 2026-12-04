@@ -48,6 +48,9 @@ export type PurchaseInboundLineLocationCellProps = {
   warehouseId?: number;
   locationId?: number;
   disabled?: boolean;
+  /** 领料等出库行展示各库位可出库数量；入库默认关闭 */
+  showStock?: boolean;
+  sortByStock?: boolean;
   selectWarehouseFirstPlaceholder: string;
   selectLocationPlaceholder: string;
   getPopupContainer?: (node: HTMLElement) => HTMLElement;
@@ -62,6 +65,8 @@ export function PurchaseInboundLineLocationCell({
   warehouseId,
   locationId,
   disabled,
+  showStock = false,
+  sortByStock,
   selectWarehouseFirstPlaceholder,
   selectLocationPlaceholder,
   getPopupContainer,
@@ -76,7 +81,8 @@ export function PurchaseInboundLineLocationCell({
       hostResource={PURCHASE_INBOUND_WH_HOST}
       warehouseId={whId}
       materialId={mid}
-      showStock={false}
+      showStock={showStock}
+      sortByStock={sortByStock ?? showStock}
       allowClear={false}
       value={locationId}
       disabled={disabled}

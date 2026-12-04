@@ -44,6 +44,37 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'production-picking-location-stock-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.production-picking-location-stock-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.production-picking-location-stock-r01.description',
+  },
+  {
+    id: 'inbound-serial-generate-permission-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.inbound-serial-generate-permission-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.inbound-serial-generate-permission-r01.description',
+  },
+  {
+    id: 'code-rule-custom-field-list-pane-r01',
+    date: '2026-12-04',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.code-rule-custom-field-list-pane-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.code-rule-custom-field-list-pane-r01.description',
+  },
+  {
+    id: 'network-timeout-setting-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.network-timeout-setting-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.network-timeout-setting-r01.description',
+  },
+  {
     id: 'spot-check-fault-after-approval-r01',
     date: '2026-12-04',
     type: 'fix',
