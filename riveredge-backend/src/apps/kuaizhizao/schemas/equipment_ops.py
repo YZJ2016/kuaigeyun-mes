@@ -513,6 +513,8 @@ class SpotCheckResponse(AuditActorFields):
     created_at: datetime
     updated_at: datetime
     lines: Optional[List[SpotCheckLineResponse]] = None
+    capabilities: Optional[Dict[str, Any]] = None
+    audit: Optional[Dict[str, Any]] = None
 
 
 class SpotCheckRejectRequest(BaseModel):
