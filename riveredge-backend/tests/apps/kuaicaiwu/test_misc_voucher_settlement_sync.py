@@ -256,3 +256,92 @@ async def test_unpost_other_expense_blocks_merged_payment_affecting_other_payabl
     svc = MiscVoucherPostingService()
     with pytest.raises(ValidationError, match="关联付款单同时核销了其他应付单"):
         await svc.unpost_other_expense(tenant_id=2, expense_id=42, operator_id=7)
+
+
+@pytest.mark.asyncio
+async def test_sync_expense_partially_paid_relinks_latest_active_payment(monkeypatch):
+    from apps.kuaicaiwu.models.payable import Payable
+    from apps.kuaicaiwu.models.payment import Payment
+    from apps.kuaicaiwu.models.settlement import SettlementRecord
+    from apps.kuaicaiwu.models.other_voucher import OtherExpense
+
+    payable = SimpleNamespace(
+        id=88,
+        source_type=PAYABLE_SOURCE_OTHER_EXPENSE,
+        source_id=42,
+        total_amount=Decimal("100.00"),
+        paid_amount=Decimal("60.00"),
+        remaining_amount=Decimal("40.00"),
+        status="部分付款",
+    )
+    head = SimpleNamespace(
+        id=42,
+        expense_code="QZ202611260004",
+        status="Confirmed",
+        review_status="已审核",
+        created_by=1,
+        updated_by=1,
+    )
+    settlement = SimpleNamespace(credit_doc_id=301)
+    payment = SimpleNamespace(id=301, payment_code="PK202612030001")
+
+    monkeypatch.setattr(Payable, "get_or_none", AsyncMock(return_value=payable))
+    monkeypatch.setattr(OtherExpense, "get_or_none", AsyncMock(return_value=head))
+    monkeypatch.setattr(Payment, "get_or_none", AsyncMock(return_value=payment))
+    monkeypatch.setattr(
+        SettlementRecord,
+        "filter",
+        MagicMock(return_value=_make_qs(first_val=settlement)),
+    )
+    expense_qs = _make_qs()
+    monkeypatch.setattr(OtherExpense, "filter", MagicMock(return_value=expense_qs))
+
+    bridge = MiscVoucherFinanceBridge()
+    bridge.link_expense_payment = AsyncMock()
+
+    await bridge.sync_expense_status_from_payable(
+        tenant_id=2,
+        payable_id=88,
+        operator_id=7,
+    )
+
+    expense_qs.update.assert_awaited_once_with(
+        status="Draft",
+        review_status="已审核",
+        updated_by=7,
+    )
+    bridge.link_expense_payment.assert_awaited_once_with(
+        2,
+        42,
+        "QZ202611260004",
+        301,
+        "PK202612030001",
+        7,
+    )
+
+
+@pytest.mark.asyncio
+async def test_link_push_replaces_stale_target_for_same_misc_voucher(monkeypatch):
+    from apps.kuaizhizao.models.document_relation import DocumentRelation
+    from apps.kuaizhizao.services.document_relation_new_service import DocumentRelationNewService
+
+    rel_qs = _make_qs(first_val=None)
+    monkeypatch.setattr(DocumentRelation, "filter", MagicMock(return_value=rel_qs))
+    create_relation = AsyncMock()
+    monkeypatch.setattr(DocumentRelationNewService, "create_relation", create_relation)
+
+    await MiscVoucherFinanceBridge._link_push(
+        tenant_id=2,
+        source_type="other_expense",
+        source_id=42,
+        source_code="QZ202611260004",
+        target_type="payment",
+        target_id=301,
+        target_code="PK202612030001",
+        desc="其他费用支出确认付款",
+        created_by=7,
+    )
+
+    rel_qs.exclude.assert_called_once_with(target_id=301)
+    rel_qs.delete.assert_awaited_once()
+    create_relation.assert_awaited_once()

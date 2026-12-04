@@ -319,10 +319,7 @@ const SalesReturnOutboundBatchSelect: React.FC<{
       ? null
       : {
           label: savedBatch,
-          value:
-            Number.isFinite(selectedItemId) && selectedItemId > 0
-              ? String(selectedItemId)
-              : `saved:${savedBatch}`,
+          value: `saved:${savedBatch}`,
           row: null,
         };
   const finalOptions = syntheticOption ? [syntheticOption, ...selectOptions] : selectOptions;

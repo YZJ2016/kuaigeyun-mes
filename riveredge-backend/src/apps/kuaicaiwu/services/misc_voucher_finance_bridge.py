@@ -550,6 +550,43 @@ class MiscVoucherFinanceBridge:
                 source_id=int(head.id),
                 target_type="payment",
             ).delete()
+            return
+
+        latest_settlement = (
+            await SettlementRecord.filter(
+                tenant_id=tenant_id,
+                debit_doc_type="Payable",
+                debit_doc_id=payable_id,
+                credit_doc_type="Payment",
+                is_active=True,
+                deleted_at__isnull=True,
+            )
+            .order_by("-id")
+            .first()
+        )
+        if not latest_settlement or not latest_settlement.credit_doc_id:
+            return
+        payment = await Payment.get_or_none(
+            tenant_id=tenant_id,
+            id=int(latest_settlement.credit_doc_id),
+            deleted_at__isnull=True,
+        )
+        if not payment:
+            return
+        actor_id = int(
+            operator_id
+            or getattr(head, "updated_by", None)
+            or getattr(head, "created_by", None)
+            or 0
+        )
+        await self.link_expense_payment(
+            tenant_id,
+            int(head.id),
+            str(head.expense_code),
+            int(payment.id),
+            str(payment.payment_code),
+            actor_id,
+        )
 
     async def sync_income_status_from_receivable(
         self,
@@ -654,6 +691,43 @@ class MiscVoucherFinanceBridge:
                 source_id=int(head.id),
                 target_type="receipt",
             ).delete()
+            return
+
+        latest_settlement = (
+            await SettlementRecord.filter(
+                tenant_id=tenant_id,
+                debit_doc_type="Receivable",
+                debit_doc_id=receivable_id,
+                credit_doc_type="Receipt",
+                is_active=True,
+                deleted_at__isnull=True,
+            )
+            .order_by("-id")
+            .first()
+        )
+        if not latest_settlement or not latest_settlement.credit_doc_id:
+            return
+        receipt = await Receipt.get_or_none(
+            tenant_id=tenant_id,
+            id=int(latest_settlement.credit_doc_id),
+            deleted_at__isnull=True,
+        )
+        if not receipt:
+            return
+        actor_id = int(
+            operator_id
+            or getattr(head, "updated_by", None)
+            or getattr(head, "created_by", None)
+            or 0
+        )
+        await self.link_income_receipt(
+            tenant_id,
+            int(head.id),
+            str(head.income_code),
+            int(receipt.id),
+            str(receipt.receipt_code),
+            actor_id,
+        )
 
     @staticmethod
     async def _link_push(
@@ -668,6 +742,12 @@ class MiscVoucherFinanceBridge:
         desc: str,
         created_by: int,
     ) -> None:
+        await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type=source_type,
+            source_id=source_id,
+            target_type=target_type,
+        ).exclude(target_id=target_id).delete()
         exists = await DocumentRelation.filter(
             tenant_id=tenant_id,
             source_type=source_type,

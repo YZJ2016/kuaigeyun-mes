@@ -7,48 +7,13 @@ import { Table } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { getProColumnStateKey } from '../uni-table/uniTableLayoutEngine';
 import type { SummaryFieldMeta } from './types';
-
-/** 与 ProTable `valueType: 'money'`（pro-field Money / zh-Hans-CN + CNY）同一套，含币种符号 */
-const REPORT_MONEY_INTL = new Intl.NumberFormat('zh-Hans-CN', {
-  currency: 'CNY',
-  style: 'currency',
-});
-
-function formatSummaryValue(value: number, format?: string, precision = 2): string {
-  if (Number.isNaN(value)) return '-';
-  if (format === 'money') {
-    return REPORT_MONEY_INTL.format(value);
-  }
-  if (format === 'percent') {
-    return `${(value * 100).toFixed(precision)}%`;
-  }
-  if (format === 'digit' || format === 'number') {
-    return value.toLocaleString('zh-CN', { maximumFractionDigits: precision });
-  }
-  // 默认（列未声明 valueType 的金额类合计）：按 2 位小数本地化，
-  // 避免 String() 直接输出浮点累积误差（如 39461.359999999998）
-  return value.toLocaleString('zh-CN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
+import { formatUniReportSummaryValue, sumUniReportPageField } from './uniReportSummaryMath';
 
 function resolveSummaryAlign(col: ProColumns): 'left' | 'right' | 'center' | undefined {
   if (col.align === 'left' || col.align === 'right' || col.align === 'center') return col.align;
   const valueType = String(col.valueType ?? '');
   if (valueType === 'money' || valueType === 'digit' || valueType === 'percent') return 'right';
   return undefined;
-}
-
-function sumPageField(data: Record<string, unknown>[], field: string): number {
-  // 以分累加再回元，消除逐行浮点累加误差（0.1+0.2 类）
-  return (
-    data.reduce((accCents, row) => {
-      const v = row[field];
-      const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
-      return accCents + (Number.isFinite(n) ? Math.round(n * 100) : 0);
-    }, 0) / 100
-  );
 }
 
 export type BuildSummaryFooterOptions = {
@@ -179,7 +144,7 @@ const SummaryRowCells: React.FC<SummaryRowCellsProps> = ({
 
         if (isSummaryField) {
           const meta = metaMap.get(fieldKey);
-          const pageSum = sumPageField(rows, fieldKey);
+          const pageSum = sumUniReportPageField(rows, fieldKey);
           const globalRaw = globalSummary?.[fieldKey];
           const globalVal =
             globalRaw !== undefined && globalRaw !== null ? Number(globalRaw) : pageSum;
@@ -192,8 +157,8 @@ const SummaryRowCells: React.FC<SummaryRowCellsProps> = ({
               fixed={fixed}
             >
               <div style={{ whiteSpace: 'nowrap' }}>
-                <strong>{formatSummaryValue(pageSum, format)}</strong>
-                <div style={STACK_SECONDARY_STYLE}>{formatSummaryValue(globalVal, format)}</div>
+                <strong>{formatUniReportSummaryValue(pageSum, format)}</strong>
+                <div style={STACK_SECONDARY_STYLE}>{formatUniReportSummaryValue(globalVal, format)}</div>
               </div>
             </Table.Summary.Cell>
           );

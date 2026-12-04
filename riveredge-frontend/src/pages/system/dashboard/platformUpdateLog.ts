@@ -44,6 +44,46 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'sales-return-saved-batch-option-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.sales-return-saved-batch-option-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.sales-return-saved-batch-option-r01.description',
+  },
+  {
+    id: 'misc-voucher-settlement-link-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.misc-voucher-settlement-link-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.misc-voucher-settlement-link-r01.description',
+  },
+  {
+    id: 'purchase-requisition-withdraw-submitted-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-requisition-withdraw-submitted-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.purchase-requisition-withdraw-submitted-r01.description',
+  },
+  {
+    id: 'uni-report-summary-quantity-precision-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.uni-report-summary-quantity-precision-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.uni-report-summary-quantity-precision-r01.description',
+  },
+  {
+    id: 'sales-invoice-write-api-namespace-r01',
+    date: '2026-12-04',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.sales-invoice-write-api-namespace-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.sales-invoice-write-api-namespace-r01.description',
+  },
+  {
     id: 'other-outbound-pick-department-column-r01',
     date: '2026-12-04',
     type: 'improvement',

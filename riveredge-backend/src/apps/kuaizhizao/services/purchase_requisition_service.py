@@ -18,7 +18,7 @@ from tortoise.exceptions import IntegrityError
 from tortoise.transactions import in_transaction
 from apps.kuaizhizao.constants import (
     DocumentStatus, ReviewStatus, normalize_status, 
-    is_draft_status, is_pending_review_status, LEGACY_AUDITED_VALUES
+    is_draft_status, is_pending_review_status, is_submitted_status, LEGACY_AUDITED_VALUES
 )
 
 from apps.common.base_service import AppBaseService
@@ -1672,23 +1672,26 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         )
         if not req:
             raise NotFoundError(f"采购申请不存在: {requisition_id}")
-        if not is_pending_review_status(req.status):
-            raise BusinessLogicError("只有待审核状态的采购申请可撤回提交")
+        submitted = is_submitted_status(str(req.status or ""))
+        pending_review = is_pending_review_status(req.status)
+        if not submitted and not pending_review:
+            raise BusinessLogicError("只有已提交或待审核状态的采购申请可撤回提交")
 
-        try:
-            from core.services.approval.approval_instance_service import ApprovalInstanceService
+        if pending_review:
+            try:
+                from core.services.approval.approval_instance_service import ApprovalInstanceService
 
-            await ApprovalInstanceService.cancel_approval(
-                tenant_id=tenant_id,
-                entity_type="purchase_request",
-                entity_id=requisition_id,
-                operator_id=withdrawn_by,
-            )
-        except Exception as e:
-            logger.warning("取消采购申请审批流程失败或无需取消: {}", e)
+                await ApprovalInstanceService.cancel_approval(
+                    tenant_id=tenant_id,
+                    entity_type="purchase_request",
+                    entity_id=requisition_id,
+                    operator_id=withdrawn_by,
+                )
+            except Exception as e:
+                logger.warning("取消采购申请审批流程失败或无需取消: {}", e)
 
         req.status = DocumentStatus.DRAFT.value
-        req.review_status = ReviewStatus.PENDING.value
+        req.review_status = ReviewStatus.DRAFT.value if submitted else ReviewStatus.PENDING.value
         req.reviewer_id = None
         req.reviewer_name = None
         req.review_time = None

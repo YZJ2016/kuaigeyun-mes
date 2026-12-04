@@ -44,6 +44,13 @@ async def upgrade(db: BaseDBAsyncClient) -> str:
                OR (r."total_amount" > 0 AND r."remaining_amount" <= 0 AND r."received_amount" > 0)
            );
 
+        DELETE FROM "apps_kuaizhizao_document_relations"
+         WHERE "source_type" = 'other_expense'
+           AND "target_type" = 'payment'
+           AND "relation_type" = 'source'
+           AND "relation_mode" = 'push'
+           AND "relation_desc" = '其他费用支出确认付款';
+
         INSERT INTO "apps_kuaizhizao_document_relations" (
             "uuid",
             "tenant_id",
@@ -92,7 +99,7 @@ async def upgrade(db: BaseDBAsyncClient) -> str:
           ON e."tenant_id" = p."tenant_id"
          AND e."id" = p."source_id"
          AND e."deleted_at" IS NULL
-         AND e."status" = 'Confirmed'
+         AND e."status" <> 'Cancelled'
         JOIN "apps_kuaicaiwu_payments" AS pay
           ON pay."tenant_id" = latest."tenant_id"
          AND pay."id" = latest."payment_id"
@@ -104,8 +111,14 @@ async def upgrade(db: BaseDBAsyncClient) -> str:
               AND rel."source_type" = 'other_expense'
               AND rel."source_id" = e."id"
               AND rel."target_type" = 'payment'
-              AND rel."deleted_at" IS NULL
         );
+
+        DELETE FROM "apps_kuaizhizao_document_relations"
+         WHERE "source_type" = 'other_income'
+           AND "target_type" = 'receipt'
+           AND "relation_type" = 'source'
+           AND "relation_mode" = 'push'
+           AND "relation_desc" = '其他费用收入确认收款';
 
         INSERT INTO "apps_kuaizhizao_document_relations" (
             "uuid",
@@ -155,7 +168,7 @@ async def upgrade(db: BaseDBAsyncClient) -> str:
           ON i."tenant_id" = r."tenant_id"
          AND i."id" = r."source_id"
          AND i."deleted_at" IS NULL
-         AND i."status" = 'Confirmed'
+         AND i."status" <> 'Cancelled'
         JOIN "apps_kuaicaiwu_receipts" AS rec
           ON rec."tenant_id" = latest."tenant_id"
          AND rec."id" = latest."receipt_id"
@@ -167,7 +180,6 @@ async def upgrade(db: BaseDBAsyncClient) -> str:
               AND rel."source_type" = 'other_income'
               AND rel."source_id" = i."id"
               AND rel."target_type" = 'receipt'
-              AND rel."deleted_at" IS NULL
         );
     """
 

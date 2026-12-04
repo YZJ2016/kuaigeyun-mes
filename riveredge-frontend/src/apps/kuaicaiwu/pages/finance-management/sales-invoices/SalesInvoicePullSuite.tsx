@@ -250,7 +250,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
       attachments: normalizeDocumentAttachments(values.attachments),
     };
     try {
-      await apiRequest('/apps/kuaizhizao/sales-invoices', {
+      await apiRequest('/apps/kuaicaiwu/sales-invoices', {
         method: 'POST',
         data: { ...data, settlement_mode: 'summary' },
       });
@@ -761,7 +761,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
       pullPreviewData.ledger_posting_mode === 'by_invoice' ? 'by_invoice' : 'immediate';
     setPullSubmitting(true);
     try {
-      await apiRequest('/apps/kuaizhizao/sales-invoices', {
+      await apiRequest('/apps/kuaicaiwu/sales-invoices', {
         method: 'POST',
         data: {
           settlement_mode: 'summary',

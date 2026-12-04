@@ -84,9 +84,11 @@ import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uni
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import {
   FINANCE_DOC_PINNED_STATUS_FIELD,
+  buildFinanceAmountSummaryFieldMeta,
   financeDocCodePartnerSearchColumns,
   financeDocCreatedUpdatedColumns,
   parseFinanceAgingUrlFilters,
+  RECEIVABLE_LIST_AMOUNT_SUMMARY_FIELDS,
   resolveReceivableListParams,
 } from '../../../utils/financeListCore';
 import { formatAgingBucket, renderRefundExecutionMarker } from '../../../utils/financeUiLabels';
@@ -1307,6 +1309,7 @@ const ReceivableList: React.FC = () => {
             buildUniReportSummaryFooter({
                 columns: alignedReceivableColumns,
                 summaryFields: [...RECEIVABLE_LIST_AMOUNT_SUMMARY_FIELDS],
+                fieldMeta: buildFinanceAmountSummaryFieldMeta(RECEIVABLE_LIST_AMOUNT_SUMMARY_FIELDS),
                 pageData: tableRows as Record<string, unknown>[],
                 globalSummary: receivableFilterAmountTotals,
             }),

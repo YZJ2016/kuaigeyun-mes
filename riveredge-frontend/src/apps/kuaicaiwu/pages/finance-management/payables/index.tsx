@@ -78,6 +78,7 @@ import {
 } from '../../../../kuaizhizao/utils/documentFieldDisplay';
 import {
   FINANCE_DOC_PINNED_STATUS_FIELD,
+  buildFinanceAmountSummaryFieldMeta,
   financeDocCodePartnerSearchColumns,
   financeDocCreatedUpdatedColumns,
   parseFinanceAgingUrlFilters,
@@ -1345,6 +1346,7 @@ const PayableList: React.FC = () => {
             buildUniReportSummaryFooter({
                 columns: alignedPayableColumns,
                 summaryFields: [...PAYABLE_LIST_AMOUNT_SUMMARY_FIELDS],
+                fieldMeta: buildFinanceAmountSummaryFieldMeta(PAYABLE_LIST_AMOUNT_SUMMARY_FIELDS),
                 pageData: tableRows as Record<string, unknown>[],
                 globalSummary: payableFilterAmountTotals,
             }),

@@ -3648,6 +3648,26 @@ export default {
   'pages.dashboard.updateLog.entries.sales-order-shipping-address-width-r01.title': '销售订单收货地址列宽对齐',
   'pages.dashboard.updateLog.entries.sales-order-shipping-address-width-r01.description':
     '新建编辑销售订单基本信息第三行已按五列排布时，收货地址不再套用双列加宽样式，与联系人、电话列同宽对齐。',
+  'pages.dashboard.updateLog.entries.sales-return-saved-batch-option-r01.title':
+    '销售退货已保存批号显示更稳定',
+  'pages.dashboard.updateLog.entries.sales-return-saved-batch-option-r01.description':
+    '下推生成的销售退货行在来源出库行不可再选时，已保存批号使用独立选项展示，避免与真实出库行选项冲突。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.misc-voucher-settlement-link-r01.title':
+    '其他费用收付款关联自动纠正',
+  'pages.dashboard.updateLog.entries.misc-voucher-settlement-link-r01.description':
+    '其他费用多次部分收付款后反确认其中一笔时，单据关联会切换到仍有效的收付款单；全部冲销后自动清除关联。需重启后端并更新 Web 端。',
+  'pages.dashboard.updateLog.entries.purchase-requisition-withdraw-submitted-r01.title':
+    '采购申请已提交可撤回',
+  'pages.dashboard.updateLog.entries.purchase-requisition-withdraw-submitted-r01.description':
+    '采购申请提交后尚未送审时，撤回提交可正常回到草稿，不再提示只有待审核才能撤回。需重启后端并更新 Web 端。',
+  'pages.dashboard.updateLog.entries.uni-report-summary-quantity-precision-r01.title':
+    '报表数量合计恢复多位小数',
+  'pages.dashboard.updateLog.entries.uni-report-summary-quantity-precision-r01.description':
+    '报表页脚合计不再把数量、工时等字段逐行压成两位小数。整数计数不强制显示小数，金额合计仍按金额格式展示。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.sales-invoice-write-api-namespace-r01.title':
+    '销售发票开票与票面保存修复',
+  'pages.dashboard.updateLog.entries.sales-invoice-write-api-namespace-r01.description':
+    '销售发票列表删除、票面编辑保存，以及汇总开票与明细开票提交已回到轻财务接口。发票号码、日期、税率、金额与附件保存不再返回接口不存在。需更新 Web 端。',
   'pages.dashboard.updateLog.entries.other-outbound-pick-department-column-r01.title':
     '其他出库列表增加领用部门',
   'pages.dashboard.updateLog.entries.other-outbound-pick-department-column-r01.description':

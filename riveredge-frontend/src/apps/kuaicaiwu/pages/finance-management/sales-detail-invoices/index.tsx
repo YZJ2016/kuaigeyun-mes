@@ -168,7 +168,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
   const handleBatchDelete = async (keys: React.Key[]) => {
     try {
       for (const id of keys) {
-        await apiRequest(`/apps/kuaizhizao/sales-invoices/${id}`, { method: 'DELETE' });
+        await apiRequest(`/apps/kuaicaiwu/sales-invoices/${id}`, { method: 'DELETE' });
       }
       messageApi.success(t(`${P}.batchDeleteSuccess`, { count: keys.length }));
       setSelectedRowKeys([]);
@@ -332,7 +332,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
     if (!editingRecord) return false;
     setEditSubmitting(true);
     try {
-      await apiRequest(`/apps/kuaizhizao/sales-invoices/${editingRecord.id}`, {
+      await apiRequest(`/apps/kuaicaiwu/sales-invoices/${editingRecord.id}`, {
         method: 'PUT',
         data: payload,
       });

@@ -927,3 +927,7 @@ export const PAYMENT_LIST_AMOUNT_SUMMARY_FIELDS = [
   'prepayment_deduction_amount',
   'unsettled_amount',
 ] as const;
+
+export function buildFinanceAmountSummaryFieldMeta(fields: readonly string[]) {
+  return fields.map((field) => ({ field, format: 'money' }));
+}
