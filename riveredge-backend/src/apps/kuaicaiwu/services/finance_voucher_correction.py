@@ -154,7 +154,7 @@ async def _reverse_one_payable_payment_settlement(
     settlement.deleted_at = now_utc()
     await settlement.save()
 
-    from apps.kuaizhizao.services.misc_voucher_finance_bridge import (
+    from apps.kuaicaiwu.services.misc_voucher_finance_bridge import (
         MiscVoucherFinanceBridge,
     )
 
@@ -355,7 +355,7 @@ async def unwind_voucher_settlements(
             settlement.deleted_at = now_utc()
             await settlement.save()
 
-            from apps.kuaizhizao.services.misc_voucher_finance_bridge import (
+            from apps.kuaicaiwu.services.misc_voucher_finance_bridge import (
                 MiscVoucherFinanceBridge,
             )
 

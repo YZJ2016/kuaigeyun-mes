@@ -2475,7 +2475,7 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             await ContractMilestoneBillingService().sync_milestone_on_receivable_settled(
                 tenant_id, receivable_id
             )
-            from apps.kuaizhizao.services.misc_voucher_finance_bridge import (
+            from apps.kuaicaiwu.services.misc_voucher_finance_bridge import (
                 MiscVoucherFinanceBridge,
             )
 
@@ -2713,7 +2713,7 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             await ContractMilestoneBillingService().sync_milestone_on_payable_settled(
                 tenant_id, payable_id
             )
-            from apps.kuaizhizao.services.misc_voucher_finance_bridge import (
+            from apps.kuaicaiwu.services.misc_voucher_finance_bridge import (
                 MiscVoucherFinanceBridge,
             )
 
@@ -2889,7 +2889,7 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             updated_by=operator_id,
             updated_by_name=user_name or None,
         )
-        from apps.kuaizhizao.services.misc_voucher_finance_bridge import (
+        from apps.kuaicaiwu.services.misc_voucher_finance_bridge import (
             MiscVoucherFinanceBridge,
         )
 
@@ -2988,7 +2988,7 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             updated_by=operator_id,
             updated_by_name=user_name or None,
         )
-        from apps.kuaizhizao.services.misc_voucher_finance_bridge import (
+        from apps.kuaicaiwu.services.misc_voucher_finance_bridge import (
             MiscVoucherFinanceBridge,
         )
 
