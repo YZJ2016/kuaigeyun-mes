@@ -16,6 +16,7 @@ import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTab
 import { renderSystemActiveTag, renderSystemTypeMarker } from '../../utils/systemListPresentation';
 import { DeleteOutlined, EyeOutlined, PrinterOutlined, FileTextOutlined, EditOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../components/uni-table';
+import { toolbarLoadPresetIcon } from '../../../../components/uni-table/toolbarActionSpec';
 import { rowActionKind, rowActionDesign } from '../../../../components/uni-action';
 import { FormModalTemplate, MODAL_CONFIG, TwoColumnLayout } from '../../../../components/layout-templates';
 import { useResourceCategoryPanel } from '../../shared/useResourceCategoryPanel';
@@ -116,6 +117,7 @@ const PrintTemplateListPage: React.FC = () => {
   }, []);
 
   const categoryListFilterRef = useRef<ResourceCategoryListFilter>({});
+  const listQueryRef = useRef<PrintTemplateListParams>({});
 
   const handleCategorySelectionChange = useCallback(
     (nextFilter: ResourceCategoryListFilter) => {
@@ -715,6 +717,13 @@ const PrintTemplateListPage: React.FC = () => {
               limit,
               ...filter,
               ...categoryFilter,
+              summary: true,
+            };
+            listQueryRef.current = {
+              skip,
+              limit,
+              ...filter,
+              ...categoryFilter,
             };
             
             try {
@@ -745,22 +754,21 @@ const PrintTemplateListPage: React.FC = () => {
           onCreate={handleCreate}
           showDeleteButton
           onDelete={handleBatchDelete}
-          deleteButtonText={t('common.batchDelete')}
           enableRowSelection
           selectedRowKeys={selectedRowKeys}
           onRowSelectionChange={setSelectedRowKeys}
-          toolBarRender={() => [
-            <Button {...rowActionKind('import')} key="loadPreset" onClick={handleLoadPreset} loading={presetLoading}>
+          toolBarActionsAfterBatch={[
+            <Button {...rowActionKind('import')} key="loadPreset" icon={toolbarLoadPresetIcon()} onClick={handleLoadPreset} loading={presetLoading}>
               {t('pages.system.printTemplates.loadPresetButton')}
-            </Button>
+            </Button>,
           ]}
           showExportButton
-          onExport={async (type, keys, pageData) => {
+          onExport={async (type, keys) => {
             let items: PrintTemplate[] = [];
             if (type === 'selected' && keys?.length) {
               items = await Promise.all(keys.map((k) => getPrintTemplateByUuid(String(k))));
-            } else if (type === 'currentPage' && pageData?.length) {
-              items = pageData;
+            } else if (type === 'currentPage') {
+              items = await getPrintTemplateList(listQueryRef.current);
             } else {
               items = await fetchAllListItems((p) => getPrintTemplateList(p));
             }

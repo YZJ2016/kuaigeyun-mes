@@ -53,7 +53,8 @@ DISASSEMBLY_ORDER_SORTABLE_FIELDS = frozenset({
 })
 DELIVERY_NOTICE_SORTABLE_FIELDS = frozenset({
     "notice_code", "customer_name", "sales_delivery_code", "sales_order_code", "carrier",
-    "tracking_number", "status", "planned_delivery_date", "sent_at", "created_at", "updated_at",
+    "tracking_number", "status", "planned_delivery_date", "notice_date", "sent_at", "created_at",
+    "updated_at",
 })
 
 OTHER_INBOUND_KEYWORD_FIELDS = ["inbound_code", "warehouse_name", "reason_desc", "receiver_name"]

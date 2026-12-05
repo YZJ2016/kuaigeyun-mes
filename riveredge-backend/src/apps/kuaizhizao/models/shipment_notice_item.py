@@ -29,6 +29,7 @@ class ShipmentNoticeItem(
     """
     tenant_id = fields.IntField(description="租户ID")
     notice_id = fields.IntField(description="通知单ID")
+    line_no = fields.IntField(null=True, description="行号")
 
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
@@ -38,6 +39,7 @@ class ShipmentNoticeItem(
 
     notice_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="通知数量")
     unit_price = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="单价")
+    tax_rate = fields.DecimalField(max_digits=6, decimal_places=2, default=0, description="税率（%），来源销售订单行")
     total_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="金额")
     is_gift = fields.BooleanField(default=False, description="是否赠品")
     gift_ref_unit_price = fields.DecimalField(

@@ -6,9 +6,13 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from core.schemas.base import BaseSchema
+from apps.kuaizhizao.constants.price_type import DEFAULT_SALES_PRICE_TYPE, VALID_PRICE_TYPES
+from apps.kuaizhizao.schemas.document_line_dual_quantity import (
+    DocumentLineDualQuantitySchemaMixin,
+)
 
 
 SALES_REVIEW_DEPT_CODES = ("tech", "process", "purchase", "production", "quality")
@@ -20,15 +24,20 @@ class SalesReviewDeptPlanItem(BaseSchema):
     assigned_reviewer_name: Optional[str] = Field(None, max_length=100)
 
 
-class SalesReviewItemBase(BaseSchema):
+class SalesReviewItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     material_id: Optional[int] = Field(None, description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
     material_spec: Optional[str] = Field(None, max_length=200, description="规格")
+    material_model: Optional[str] = Field(None, max_length=200, description="物料型号")
+    partner_material_code: Optional[str] = Field(None, max_length=100, description="客户料号")
+    partner_material_name: Optional[str] = Field(None, max_length=200, description="客户品名")
     material_unit: Optional[str] = Field(None, max_length=20, description="单位")
     quantity: Decimal = Field(..., gt=0, description="数量")
     unit_price: Decimal = Field(Decimal("0"), ge=0, description="单价")
+    tax_rate: Decimal = Field(Decimal("0"), ge=0, le=100, description="税率（%）")
     amount: Optional[Decimal] = Field(None, description="金额（服务端重算）")
+    delivery_date: Optional[date] = Field(None, description="行交期（不填取表头交期）")
     tech_requirements: Optional[str] = Field(None, description="技术要求")
     notes: Optional[str] = Field(None, description="备注")
 
@@ -117,6 +126,22 @@ class SalesReviewBase(BaseSchema):
     salesman_name: Optional[str] = None
     department_id: Optional[int] = None
     department_name: Optional[str] = Field(None, max_length=200)
+    # 价格口径：行单价/金额按价类解释；下推销售订单沿用
+    price_type: str = Field(
+        DEFAULT_SALES_PRICE_TYPE,
+        max_length=20,
+        description="价格类型：含税单价(tax_inclusive)/不含税单价(tax_exclusive)",
+    )
+    currency_code: Optional[str] = Field("CNY", max_length=20, description="币种代码（默认 CNY 人民币）")
+    exchange_rate: Decimal = Field(default=Decimal("1"), gt=0, description="汇率（1 外币 = N 本位币，默认 1）")
+
+    @field_validator("price_type")
+    @classmethod
+    def _validate_price_type(cls, value: str) -> str:
+        value = (value or "").strip()
+        if value not in VALID_PRICE_TYPES:
+            raise ValueError("价格类型须为 tax_inclusive（含税）或 tax_exclusive（不含税）")
+        return value
 
 
 class SalesReviewCreate(SalesReviewBase):
@@ -181,8 +206,21 @@ class SalesReviewUpdate(BaseSchema):
     salesman_name: Optional[str] = None
     department_id: Optional[int] = None
     department_name: Optional[str] = None
+    price_type: Optional[str] = Field(None, max_length=20, description="价格类型：含税/不含税")
+    currency_code: Optional[str] = Field(None, max_length=20, description="币种代码")
+    exchange_rate: Optional[Decimal] = Field(None, gt=0, description="汇率（1 外币 = N 本位币）")
     items: Optional[List[SalesReviewItemCreate]] = None
     review_dept_plan: Optional[List[SalesReviewDeptPlanItem]] = None
+
+    @field_validator("price_type")
+    @classmethod
+    def _validate_price_type(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return value
+        value = value.strip()
+        if value not in VALID_PRICE_TYPES:
+            raise ValueError("价格类型须为 tax_inclusive（含税）或 tax_exclusive（不含税）")
+        return value
 
 
 class SalesReviewResponse(SalesReviewBase):
@@ -229,6 +267,7 @@ class SalesReviewListItem(BaseSchema):
     review_date: Optional[date] = None
     total_quantity: Decimal = Decimal("0")
     total_amount: Optional[Decimal] = None
+    currency_code: Optional[str] = None
     salesman_name: Optional[str] = None
     department_id: Optional[int] = None
     department_name: Optional[str] = None

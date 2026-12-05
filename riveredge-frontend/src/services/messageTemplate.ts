@@ -32,6 +32,8 @@ export interface MessageTemplateListParams {
   keyword?: string;
   category_uuid?: string;
   no_category?: boolean;
+  /** 列表摘要：不返回模板正文与变量 */
+  summary?: boolean;
 }
 
 export type MessageTemplateCountParams = Omit<MessageTemplateListParams, 'skip' | 'limit'>;

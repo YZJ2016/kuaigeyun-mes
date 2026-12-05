@@ -5,10 +5,10 @@ import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react'
 import { rowActionKind, rowActionCollectReceipt, rowActionIssueInvoice } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { ActionType, ProColumns } from '@ant-design/pro-components';
-import { Alert, App, Button, Modal, Form, theme } from 'antd';
-import { ModalForm, ProForm, ProFormDatePicker, ProFormMoney, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
+import { Alert, App, Button, Col, Row, Space, Spin, Typography } from 'antd';
+import { ProForm, ProFormDatePicker, ProFormMoney, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
 import type { ProFormInstance } from '@ant-design/pro-components';
-import { PlusOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { apiRequest } from '../../../../../services/api';
 import {
   RECEIVABLE_LIST_MAX_LIMIT,
@@ -24,9 +24,7 @@ import {
   buildFactoryImportTemplate,
   resolveFactoryImportHeaderIndexMap,
 } from '../../../../../utils/spreadsheetImportTemplate';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
-import { postSubmitReview } from '../../../../../services/uniAudit';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { UniTable } from '../../../../../components/uni-table';
 import {
   UniBatchMenuButton,
@@ -37,26 +35,28 @@ import {
   type UniBatchMenuItem,
 } from '../../../../../components/uni-batch';
 import { isPendingReviewStatus } from '../../../../kuaizhizao/constants/documentStatus';
-import { createListAuditPhaseColumn } from '../../../../kuaizhizao/pages/sales-management/shared/listAuditPhaseColumn';
-import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
 import {
+    DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+    DocumentFormPageHeaderActions,
+    DocumentFormPageLayout,
     ListPageTemplate,
-    MODAL_CONFIG,
-    MODAL_NESTED_ABOVE_PARENT_OFFSET,
 } from '../../../../../components/layout-templates';
-import { financeColFull, financeColHalf, financeFormGridProps } from '../../../utils/financeFormLayout';
+import {
+    navigateClosingTab,
+    uniTabKey,
+    useLeaveFormTab,
+} from '../../../../../components/uni-tabs/navigateClosingTab';
+import { renderDocumentPaymentMethodDisplay } from '../../../../kuaizhizao/components/PaymentMethodWithMixFormItems';
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import {
   UniPullQueryModal,
-  filterByPullScope,
-  paginatePullRows,
-  UNI_PULL_QUERY_MAX_FETCH_LIMIT,
   useUniPullQuery,
 } from '../../../../../components/uni-pull-query';
-import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
+import { loadFinancePullCandidatePage } from '../shared/loadFinancePullCandidatePage';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { getReceivableLifecycle } from '../../../utils/financeLifecycle';
 import { isSalesReturnOffsetReceivable } from '../../../utils/receivableOffset';
 import { buildReceivableStatusEnum, buildReviewStatusEnum } from '../../../utils/financeSharedOptions';
@@ -66,43 +66,55 @@ import dayjs from 'dayjs';
 import DocumentAttachmentsField from '../../../../kuaizhizao/components/DocumentAttachmentsField';
 import { normalizeDocumentAttachments } from '../../../../kuaizhizao/utils/documentAttachments';
 import { formatDateTime, todaySiteDateString, formatCurrencyAmount, formatAmount } from '../../../../../utils/format';
-import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { KUAICAIWU_RECEIVABLE_FIELD_RESOURCE as AR_FIELD } from '../../../../../constants/fieldPermissionResources';
 import {
   resolveDocumentStackedPartyPrimary,
   renderDocumentAmountDisplay,
 } from '../../../../kuaizhizao/utils/documentFieldDisplay';
+import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
+import { createListAuditPhaseColumn } from '../../../../kuaizhizao/pages/sales-management/shared/listAuditPhaseColumn';
 import {
   DocumentPushProgressBar,
   DOCUMENT_PROGRESS_COLUMN_DEFAULTS,
 } from '../../../../kuaizhizao/pages/sales-management/shared/DocumentPushProgressBar';
 import { receivableReceiptPushPercent, receivableInvoicePushPercent } from '../../../../kuaizhizao/pages/sales-management/shared/pushProgress';
-import { useOrgInvoiceListPath } from '../shared/FinanceInvoiceSettlementModeAlert';
 import { renderReceivableInvoiceStatusTag } from '../../../utils/financeInvoiceStatusUi';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import {
   FINANCE_DOC_PINNED_STATUS_FIELD,
-  buildFinanceAmountSummaryFieldMeta,
   financeDocCodePartnerSearchColumns,
   financeDocCreatedUpdatedColumns,
   parseFinanceAgingUrlFilters,
   RECEIVABLE_LIST_AMOUNT_SUMMARY_FIELDS,
   resolveReceivableListParams,
 } from '../../../utils/financeListCore';
+import { buildUniReportSummaryFooter } from '../../../../../components/uni-report/UniReportSummaryFooter';
 import { formatAgingBucket, renderRefundExecutionMarker } from '../../../utils/financeUiLabels';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import { LinkedDocumentCode } from '../../../../../components/linked-document-code/LinkedDocumentCode';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import MergeFinanceDocsModal, {
-  type MergeFinanceMode,
-  type MergeFinanceSourceRow,
+    type MergeFinanceMode,
+    type MergeFinanceSourceRow,
 } from '../../../components/MergeFinanceDocsModal';
+import {
+    financeCreatePath,
+    financeDetailPath,
+    financeEditPath,
+    financeListPath,
+    matchFinanceFormRoute,
+    openFinancePullFormPage,
+    readFinancePullDraft,
+    replaceFinanceFormTabWith,
+} from '../shared/financeFormTab';
 
 const P = 'app.kuaicaiwu.receivable';
 const RECEIVABLE_RESOURCE = 'kuaicaiwu:receivable';
+const RECEIVABLE_ROUTE = 'receivables';
+
 const RECEIPT_RESOURCE = 'kuaicaiwu:receipt';
 
 function canCorrectReceivableRow(record: Receivable): boolean {
@@ -111,6 +123,8 @@ function canCorrectReceivableRow(record: Receivable): boolean {
   if (Number(record.refunded_amount ?? 0) > 0) return false;
   const refundExec = String(record.refund_execution_status || '').trim();
   if (refundExec === '部分退款' || refundExec === '全部退款') return false;
+  const review = String(record.review_status || '').trim();
+  if (review && !['草稿', 'draft', '驳回', 'rejected', '已驳回'].includes(review)) return false;
   return true;
 }
 const SALES_INVOICE_RESOURCE = 'kuaicaiwu:sales-invoice';
@@ -120,12 +134,27 @@ type PullPreviewKind = 'sales_order' | 'sales_delivery';
 const ReceivableList: React.FC = () => {
     const actionRef = useRef<ActionType>();
     const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
+    const navigate = useNavigate();
+    const location = useLocation();
+    const { isCreatePage, isEditPage, editRouteId, isFormPage } = matchFinanceFormRoute(
+        location.pathname,
+        RECEIVABLE_ROUTE,
+    );
+    const listPath = financeListPath(RECEIVABLE_ROUTE);
+    const leaveReceivableFormPage = useLeaveFormTab(listPath);
+    const formPageSearch = new URLSearchParams(location.search);
+    /** 取单新建页签：地址栏带 flow，预览结果由取单弹窗经 location.state 交过来 */
+    const isPullCreatePage = isCreatePage && formPageSearch.has('flow');
+    const pullDraft = isPullCreatePage
+        ? readFinancePullDraft<ReceivablePullPreview>(location.state)
+        : null;
+    /** 复制新建页签只认地址栏 copy=<源单 id>：dayjs 进 location.state 会被克隆掉原型，初值按 id 取源单回填 */
+    const copySourceId = isCreatePage ? Number(formPageSearch.get('copy') || 0) : 0;
+    const formPageInitRef = useRef<string | null>(null);
     const createFormRef = useRef<ProFormInstance>(null);
-    const [pullForm] = Form.useForm();
-    const [createModalVisible, setCreateModalVisible] = useState(false);
-    const [editingRecord, setEditingRecord] = useState<Receivable | null>(null);
-    const [pullPreviewOpen, setPullPreviewOpen] = useState(false);
-    const [pullPreviewLoading, setPullPreviewLoading] = useState(false);
+    const [formPageLoading, setFormPageLoading] = useState(false);
+    const [formSubmitting, setFormSubmitting] = useState(false);
+    const [editingForForm, setEditingForForm] = useState<Receivable | null>(null);
     const [pullSubmitting, setPullSubmitting] = useState(false);
     const [pullPreviewData, setPullPreviewData] = useState<ReceivablePullPreview | null>(null);
     const [pullPreviewSourceIds, setPullPreviewSourceIds] = useState<number[]>([]);
@@ -134,15 +163,15 @@ const ReceivableList: React.FC = () => {
     const pullFromSalesOrderOpenRef = useRef<(() => void) | null>(null);
     const pullFromSalesDeliveryCloseRef = useRef<(() => void) | null>(null);
     const pullFromSalesDeliveryOpenRef = useRef<(() => void) | null>(null);
-    const { token } = theme.useToken();
-    const pullPreviewZIndex = token.zIndexPopupBase + MODAL_NESTED_ABOVE_PARENT_OFFSET * 2;
     const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
     const [tableRows, setTableRows] = useState<Receivable[]>([]);
+    const [receivableFilterAmountTotals, setReceivableFilterAmountTotals] = useState<
+        Record<string, number> | undefined
+    >(undefined);
+    const receivableAmountTotalsRequestRef = useRef(0);
     const [customerOptions, setCustomerOptions] = useState<{ label: string; value: number }[]>([]);
     const { message: messageApi } = App.useApp();
     const { t, i18n } = useTranslation();
-    const navigate = useNavigate();
-    const salesInvoiceListPath = useOrgInvoiceListPath('sales');
     const [searchParams, setSearchParams] = useSearchParams();
     const urlAgingFilters = useMemo(() => parseFinanceAgingUrlFilters(searchParams), [searchParams]);
     const pullFromSalesOrderAction = getKuaicaiwuDocumentAction('receivable.pull_from_sales_order');
@@ -157,7 +186,6 @@ const ReceivableList: React.FC = () => {
     const receiptPerms = useResourcePermissions(RECEIPT_RESOURCE);
     const salesInvoicePerms = useResourcePermissions(SALES_INVOICE_RESOURCE);
     const commitAfterSaveRef = useRef(false);
-    const editFormRef = useRef<ProFormInstance>(null);
     const selectedRecordsForBatch = useMemo(
         () => tableRows.filter((row) => row.id != null && selectedRowKeys.includes(row.id)),
         [tableRows, selectedRowKeys],
@@ -188,18 +216,6 @@ const ReceivableList: React.FC = () => {
         setSelectedRowKeys([]);
         actionRef.current?.reload();
     };
-    const {
-        runAfterPersist: runReceivableSaveAndAudit,
-        initiatorModal: receivableSaveAndAuditInitiatorModal,
-    } = useDocumentFormCommitAndSubmitReview({
-        entityType: 'receivable',
-        entityLabel: t(`${P}.entityName`),
-        commit: (id) => receivableService.commitReceivable(id),
-        submitReview: (id, payload) => postSubmitReview('receivable', id, payload),
-        onSuccess: () => {
-            actionRef.current?.reload();
-        },
-    });
 
     const receivableToolbarAuditMenus = useMemo(() => {
         const reviewOf = (row: Receivable) => String(row.review_status || '').trim();
@@ -283,7 +299,7 @@ const ReceivableList: React.FC = () => {
         const auditItems: UniBatchMenuItem[] = [
             {
                 key: 'approve',
-                label: t('components.uniAction.audit'),
+                label: t('common.audit'),
                 disabled: hasSelection && !(canApprove && approveRows.length > 0),
                 onClick: () =>
                     void runReceivableAuditBatch(
@@ -322,35 +338,8 @@ const ReceivableList: React.FC = () => {
 
     useSubmitShortcut(() => {
         commitAfterSaveRef.current = false;
-        if (createModalVisible) createFormRef.current?.submit?.();
-        else editFormRef.current?.submit?.();
-    }, createModalVisible || Boolean(editingRecord));
-
-    const renderReceivableSubmitter = (
-        props: { submit?: () => void },
-        dom: React.ReactNode,
-    ) => [
-        ...(Array.isArray(dom) ? [dom[0]] : []),
-        <Button
-            key="save"
-            type="primary"
-            onClick={() => {
-                commitAfterSaveRef.current = false;
-                props.submit?.();
-            }}
-        >
-            {t('common.save')}
-        </Button>,
-        <Button
-            key="commit"
-            onClick={() => {
-                commitAfterSaveRef.current = true;
-                props.submit?.();
-            }}
-        >
-            {t('components.layoutTemplates.documentFormPage.saveAndAudit')}
-        </Button>,
-    ];
+        void createFormRef.current?.submit?.();
+    }, isFormPage);
 
     useEffect(() => {
     actionRef.current?.reload();
@@ -467,6 +456,20 @@ const ReceivableList: React.FC = () => {
         load();
     }, []);
 
+    /** 表单页签保存后离开：有记录就转详情页签，否则回列表 */
+    const closeFormPageTo = (recordId?: number | null) => {
+        void actionRef.current?.reload();
+        if (recordId != null) {
+            replaceFinanceFormTabWith(
+                navigate,
+                financeDetailPath(RECEIVABLE_ROUTE, recordId),
+                uniTabKey(location.pathname, location.search),
+            );
+            return;
+        }
+        leaveReceivableFormPage();
+    };
+
     const handleCreate = async (values: any) => {
         const today = formatDateTime(dayjs(), 'YYYY-MM-DD');
         const data: ReceivableCreateData = {
@@ -490,25 +493,19 @@ const ReceivableList: React.FC = () => {
         try {
             const created = await receivableService.createReceivable(data);
             if (commit && created?.id) {
-                setCreateModalVisible(false);
-                actionRef.current?.reload();
-                let result;
                 try {
-                    result = await runReceivableSaveAndAudit(created.id);
-                } catch {
+                    await receivableService.commitReceivable(created.id);
+                } catch (error: any) {
+                    messageApi.error(error?.message || t('common.operationFailed'));
+                    // 单已建出、只是提交失败：同样转到详情页签处理
+                    closeFormPageTo(created.id);
                     return false;
                 }
-                if (result?.completed !== false) {
-                    navigate(`/apps/kuaicaiwu/finance-management/receivables/${created.id}`);
-                }
+                messageApi.success(t(`${P}.toolbar.submitted`));
             } else {
                 messageApi.success(t('common.createSuccess'));
-                setCreateModalVisible(false);
-                actionRef.current?.reload();
-                if (created?.id) {
-                    navigate(`/apps/kuaicaiwu/finance-management/receivables/${created.id}`);
-                }
             }
+            closeFormPageTo(created?.id);
             return true;
         } catch (error: any) {
             messageApi.error(error?.message || t('common.operationFailed'));
@@ -516,9 +513,6 @@ const ReceivableList: React.FC = () => {
         }
     };
 
-    const openEdit = (record: Receivable) => {
-        setEditingRecord(record);
-    };
 
     const executeDeleteOne = async (record: Receivable) => {
         try {
@@ -531,14 +525,14 @@ const ReceivableList: React.FC = () => {
     };
 
     const handleUpdate = async (values: any) => {
-        if (!editingRecord) return false;
+        if (!editingForForm) return false;
         const today = formatDateTime(dayjs(), 'YYYY-MM-DD');
         try {
             const commit = commitAfterSaveRef.current;
             commitAfterSaveRef.current = false;
-            await receivableService.updateReceivable(editingRecord.id, {
+            await receivableService.updateReceivable(editingForForm.id, {
                 customer_id: values.customer_id,
-                customer_name: customerOptions.find((o) => o.value === values.customer_id)?.label || editingRecord.customer_name,
+                customer_name: customerOptions.find((o) => o.value === values.customer_id)?.label || editingForForm.customer_name,
                 total_amount: values.total_amount,
                 due_date: values.due_date || today,
                 business_date: values.business_date || today,
@@ -546,18 +540,12 @@ const ReceivableList: React.FC = () => {
                 attachments: normalizeDocumentAttachments(values.attachments),
             });
             if (commit) {
-                setEditingRecord(null);
-                actionRef.current?.reload();
-                try {
-                    await runReceivableSaveAndAudit(editingRecord.id);
-                } catch {
-                    return false;
-                }
+                await receivableService.commitReceivable(editingForForm.id);
+                messageApi.success(t(`${P}.toolbar.submitted`));
             } else {
                 messageApi.success(t('common.updateSuccess'));
-                setEditingRecord(null);
-                actionRef.current?.reload();
             }
+            closeFormPageTo(editingForForm.id);
             return true;
         } catch (error: any) {
             messageApi.error(error?.message || t('common.updateFailed'));
@@ -565,25 +553,16 @@ const ReceivableList: React.FC = () => {
         }
     };
 
-    const resetPullPreview = () => {
-        setPullPreviewOpen(false);
-        setPullPreviewSourceIds([]);
-        setPullPreviewData(null);
-        setPullPreviewKind(null);
-        pullForm.resetFields();
-    };
-
     const openPullPreview = async (
         kind: PullPreviewKind,
-        sourceIds: number[],
+        sourceIdsInput: number | number[],
         options?: { closeSourceModal?: () => void; reopenSourceModal?: () => void },
     ) => {
+        const sourceIds = (Array.isArray(sourceIdsInput) ? sourceIdsInput : [sourceIdsInput])
+            .map((id) => Number(id))
+            .filter((id) => Number.isFinite(id) && id > 0);
+        if (!sourceIds.length) return;
         options?.closeSourceModal?.();
-        setPullPreviewKind(kind);
-        setPullPreviewOpen(false);
-        setPullPreviewLoading(true);
-        setPullPreviewData(null);
-        setPullPreviewSourceIds(sourceIds);
         const hideLoading = messageApi.loading(t(`${P}.pullPreviewLoading`), 0);
         try {
             const data =
@@ -592,17 +571,40 @@ const ReceivableList: React.FC = () => {
                     : sourceIds.length === 1
                       ? await receivableService.previewPullFromSalesDelivery(sourceIds[0])
                       : await receivableService.previewPullFromSalesDeliveries(sourceIds);
-            setPullPreviewData(data);
-            setPullPreviewOpen(true);
+            if (data.has_blocking_issues) {
+                messageApi.warning(
+                    receivableCapabilityReasonMessage(data.blocking_reason, t)
+                        || t(`${P}.pullPreviewBlocked`),
+                );
+                options?.reopenSourceModal?.();
+                return;
+            }
+            const maxPush =
+                Number(
+                    data.max_push_total
+                        ?? (data.items || []).reduce(
+                            (sum, row) => sum + Number(row.max_push_quantity ?? 0),
+                            0,
+                        ),
+                ) || 0;
+            if (maxPush <= 0) {
+                messageApi.warning(t(`${P}.pullNoReceivableAmount`));
+                options?.reopenSourceModal?.();
+                return;
+            }
+            // 预览结果交给新建页签填写，列表上不再开填写弹窗
+            openFinancePullFormPage(navigate, RECEIVABLE_ROUTE, {
+                kind,
+                sourceIds,
+                preview: data,
+            });
         } catch (e: any) {
             messageApi.error(
                 e?.response?.data?.detail?.message || e?.response?.data?.detail || e?.message || t(`${P}.loadSourceFailed`),
             );
-            resetPullPreview();
             options?.reopenSourceModal?.();
         } finally {
             hideLoading();
-            setPullPreviewLoading(false);
         }
     };
 
@@ -625,16 +627,14 @@ const ReceivableList: React.FC = () => {
         scopeOptions: pullQueryScopeOptions,
         defaultScope: 'pullable',
         isRowDisabled: (record) => !isPullReceivableSelectable(record),
-        loadData: async ({ keyword, page, pageSize, scope }) => {
+        loadData: async (params) => {
             try {
-                const res = await receivableService.listSalesOrderPullCandidates({
-                    skip: 0,
-                    limit: UNI_PULL_QUERY_MAX_FETCH_LIMIT,
-                    keyword: keyword.trim() || undefined,
-                });
-                const rows = res.data || [];
-                const filtered = filterByPullScope(rows, scope, isPullReceivableSelectable);
-                return paginatePullRows(filtered, page, pageSize);
+                return await loadFinancePullCandidatePage(
+                    params,
+                    params.scope,
+                    isPullReceivableSelectable,
+                    (api) => receivableService.listSalesOrderPullCandidates(api),
+                );
             } catch (e: any) {
                 messageApi.error(
                     e?.response?.data?.detail?.message || e?.response?.data?.detail || e?.message || t(`${P}.loadSourceFailed`),
@@ -651,7 +651,7 @@ const ReceivableList: React.FC = () => {
                 messageApi.warning(t(`${P}.selectSource`, { label: pullFromSalesOrderAction.sourceLabel }));
                 return;
             }
-            await openPullPreview('sales_order', [selectedIds[0]], {
+            await openPullPreview('sales_order', selectedIds[0], {
                 closeSourceModal: () => pullFromSalesOrderCloseRef.current?.(),
                 reopenSourceModal: () => pullFromSalesOrderOpenRef.current?.(),
             });
@@ -669,16 +669,14 @@ const ReceivableList: React.FC = () => {
         scopeOptions: pullQueryScopeOptions,
         defaultScope: 'pullable',
         isRowDisabled: (record) => !isPullReceivableSelectable(record),
-        loadData: async ({ keyword, page, pageSize, scope }) => {
+        loadData: async (params) => {
             try {
-                const res = await receivableService.listSalesDeliveryPullCandidates({
-                    skip: 0,
-                    limit: UNI_PULL_QUERY_MAX_FETCH_LIMIT,
-                    keyword: keyword.trim() || undefined,
-                });
-                const rows = res.data || [];
-                const filtered = filterByPullScope(rows, scope, isPullReceivableSelectable);
-                return paginatePullRows(filtered, page, pageSize);
+                return await loadFinancePullCandidatePage(
+                    params,
+                    params.scope,
+                    isPullReceivableSelectable,
+                    (api) => receivableService.listSalesDeliveryPullCandidates(api),
+                );
             } catch (e: any) {
                 messageApi.error(
                     e?.response?.data?.detail?.message || e?.response?.data?.detail || e?.message || t(`${P}.loadSourceFailed`),
@@ -702,7 +700,7 @@ const ReceivableList: React.FC = () => {
                     .filter((id) => id > 0),
             );
             if (customerIds.size > 1) {
-                messageApi.warning(t(`${P}.pull.sameCustomerRequired`));
+                messageApi.warning(t('app.kuaicaiwu.receivable.pull.sameCustomerRequired'));
                 return;
             }
             await openPullPreview('sales_delivery', selectedIds, {
@@ -734,6 +732,10 @@ const ReceivableList: React.FC = () => {
                         0,
                     ),
             ) || 0;
+        if (maxPush <= 0) {
+            messageApi.warning(t(`${P}.pullNoReceivableAmount`));
+            return false;
+        }
         const totalAmount = Number(values.total_amount) || 0;
         if (totalAmount <= 0) {
             messageApi.warning(t(`${P}.amountRequired`));
@@ -743,14 +745,13 @@ const ReceivableList: React.FC = () => {
             messageApi.warning(t(`${P}.pullExceedMax`, { max: formatAmount(maxPush) }));
             return false;
         }
-        const today = formatDateTime(dayjs(), 'YYYY-MM-DD');
         const sourceLabel =
             pullPreviewKind === 'sales_order'
                 ? pullFromSalesOrderAction.sourceLabel
                 : pullFromSalesDeliveryAction.sourceLabel;
         setPullSubmitting(true);
         try {
-            await receivableService.createReceivable({
+            const created = await receivableService.createReceivable({
                 source_type: pullPreviewKind,
                 source_id: pullPreviewSourceIds[0],
                 source_code: pullPreviewData.source_code || '',
@@ -778,8 +779,7 @@ const ReceivableList: React.FC = () => {
                 attachments: normalizeDocumentAttachments(values.attachments),
             });
             messageApi.success(t(`${P}.pullCreateSuccess`, { target: pullFromSalesOrderAction.targetLabel }));
-            resetPullPreview();
-    actionRef.current?.reload();
+            closeFormPageTo(created?.id);
             return true;
         } catch (e: any) {
             messageApi.error(
@@ -791,14 +791,14 @@ const ReceivableList: React.FC = () => {
         }
     };
 
-    const pullPreviewMaxPush = Number(
-        pullPreviewData?.max_push_total ??
-            (pullPreviewData?.items || []).reduce(
-                (sum, row) => sum + Number(row.max_push_quantity ?? 0),
-                0,
-            ),
-    );
-    const pullPreviewTargetLabel = pullFromSalesOrderAction.targetLabel;
+    const pullPreviewMaxPush =
+        Number(
+            pullPreviewData?.max_push_total ??
+                (pullPreviewData?.items || []).reduce(
+                    (sum, row) => sum + Number(row.max_push_quantity ?? 0),
+                    0,
+                ),
+        ) || 0;
 
     const pullFormInitialValues = useMemo(() => {
         if (!pullPreviewData || !pullPreviewKind) return undefined;
@@ -833,33 +833,112 @@ const ReceivableList: React.FC = () => {
         t,
     ]);
 
+    // 取单新建的预览初值每个页签只灌一次：pullFormInitialValues 依赖文案与下拉数据，
+    // 后到的数据若再触发本 effect 会把用户已改的金额冲回预览值
+    const pullFormAppliedRef = useRef<string | null>(null);
     useEffect(() => {
-        if (!pullPreviewOpen || pullPreviewLoading || !pullFormInitialValues) return;
-        pullForm.setFieldsValue(pullFormInitialValues);
-    }, [pullPreviewOpen, pullPreviewLoading, pullFormInitialValues, pullForm]);
+        if (!isPullCreatePage || !pullFormInitialValues) return;
+        if (pullFormAppliedRef.current === location.key) return;
+        pullFormAppliedRef.current = location.key;
+        createFormRef.current?.setFieldsValue(pullFormInitialValues);
+    }, [isPullCreatePage, pullFormInitialValues, location.key]);
 
-    const handlePullPreviewOk = async () => {
-        if (pullPreviewLoading || !pullPreviewData) {
-            messageApi.warning(t(`${P}.pullPreviewIncomplete`));
+    // 页签表单初始化：空白 / 复制新建灌默认值或复制初值，编辑取详情回填（与行内「更正」同一门禁）
+    useEffect(() => {
+        if (!isFormPage) {
+            formPageInitRef.current = null;
+            setEditingForForm(null);
             return;
         }
-        if (pullPreviewData.has_blocking_issues) {
-            messageApi.warning(
-                receivableCapabilityReasonMessage(pullPreviewData.blocking_reason, t)
-                    || t(`${P}.pullPreviewBlocked`),
-            );
+        if (isCreatePage) {
+            const initKey = `create-${location.key}`;
+            if (formPageInitRef.current === initKey) return;
+            formPageInitRef.current = initKey;
+            setEditingForForm(null);
+            createFormRef.current?.resetFields();
+            if (pullDraft) {
+                setPullPreviewKind(pullDraft.kind as PullPreviewKind);
+                setPullPreviewSourceIds(pullDraft.sourceIds);
+                setPullPreviewData(pullDraft.preview);
+                return;
+            }
+            if (copySourceId > 0) {
+                setFormPageLoading(true);
+                void receivableService
+                    .getReceivable(copySourceId)
+                    .then((source) => {
+                        createFormRef.current?.setFieldsValue({
+                            customer_id: source.customer_id,
+                            total_amount: Number(source.total_amount),
+                            business_date: dayjs(),
+                            due_date: source.due_date ? dayjs(source.due_date) : dayjs().add(30, 'day'),
+                            notes: source.notes,
+                        });
+                    })
+                    .catch((error) => {
+                        messageApi.error(error?.message || t('common.loadFailed'));
+                        leaveReceivableFormPage();
+                    })
+                    .finally(() => setFormPageLoading(false));
+            }
             return;
         }
-        if (pullPreviewMaxPush <= 0) {
-            messageApi.warning(t(`${P}.pullNoReceivableAmount`));
-            return;
-        }
+        if (!isEditPage || editRouteId == null) return;
+        const initKey = `edit-${editRouteId}`;
+        if (formPageInitRef.current === initKey) return;
+        formPageInitRef.current = initKey;
+        setFormPageLoading(true);
+        void receivableService
+            .getReceivable(editRouteId)
+            .then((detail) => {
+                if (!canCorrectReceivableRow(detail)) {
+                    messageApi.error(t(`${P}.editNotAllowed`));
+                    leaveReceivableFormPage();
+                    return;
+                }
+                setEditingForForm(detail);
+                createFormRef.current?.setFieldsValue({
+                    customer_id: detail.customer_id,
+                    total_amount: detail.total_amount,
+                    business_date: detail.business_date ? dayjs(detail.business_date) : dayjs(),
+                    due_date: detail.due_date ? dayjs(detail.due_date) : undefined,
+                    notes: detail.notes,
+                });
+            })
+            .catch((error) => {
+                messageApi.error(error?.message || t('common.loadFailed'));
+                leaveReceivableFormPage();
+            })
+            .finally(() => setFormPageLoading(false));
+    }, [
+        copySourceId,
+        editRouteId,
+        isCreatePage,
+        isEditPage,
+        isFormPage,
+        leaveReceivableFormPage,
+        location.key,
+        messageApi,
+        pullDraft,
+        t,
+    ]);
+
+    const handleReceivableFormFinish = async (values: any) => {
+        setFormSubmitting(true);
         try {
-            const values = await pullForm.validateFields();
-            await handlePullCreateSubmit(values);
-        } catch {
-            messageApi.warning(t(`${P}.pullFormValidationFailed`));
+            if (pullDraft) return await handlePullCreateSubmit(values);
+            if (isEditPage) return await handleUpdate(values);
+            return await handleCreate(values);
+        } finally {
+            setFormSubmitting(false);
         }
+    };
+
+    /** 页签顶栏的保存 / 提交：提交中忽略重复点击，避免连点建出两张单 */
+    const submitReceivableForm = (commit: boolean) => {
+        if (formSubmitting || pullSubmitting) return;
+        commitAfterSaveRef.current = commit;
+        void createFormRef.current?.submit?.();
     };
 
     const pullTableColumns: ProColumns<ReceivablePullCandidate>[] = useMemo(
@@ -1053,6 +1132,18 @@ const ReceivableList: React.FC = () => {
             ),
         },
         {
+            title: t('app.kuaicaiwu.receivable.col.paymentMethod'),
+            dataIndex: 'payment_method_code',
+            width: 160,
+            minWidth: 160,
+            uniTableKeepWidth: true,
+            resizable: false,
+            hideInSearch: true,
+            ellipsis: true,
+            render: (_, record) =>
+                renderDocumentPaymentMethodDisplay(t, record as Parameters<typeof renderDocumentPaymentMethodDisplay>[1]),
+        },
+        {
             title: t(`${P}.col.paymentTerms`),
             dataIndex: 'payment_terms',
             width: 140,
@@ -1194,23 +1285,6 @@ const ReceivableList: React.FC = () => {
                         {...rowActionKind('read')}
                         onClick={() => navigate(`/apps/kuaicaiwu/finance-management/receivables/${record.id}`)}
                     />,
-                    <UniWorkflowActions
-                        {...rowActionKind('skip')}
-                        key="wf"
-                        record={record}
-                        apiPrefix="/apps/kuaicaiwu/receivables"
-                        entityType="receivable"
-                        entityName={t(`${P}.entityName`)}
-                        statusField="status"
-                        reviewStatusField="review_status"
-                        draftStatuses={['草稿', 'draft']}
-                        pendingStatuses={['待审核']}
-                        approvedStatuses={['已审核']}
-                        rejectedStatuses={['已驳回', '驳回']}
-                        theme="link"
-                        size="small"
-                        onSuccess={() => actionRef.current?.reload()}
-                    />,
                 ];
                 if (
                     !isSalesReturnOffsetReceivable(record) &&
@@ -1241,7 +1315,7 @@ const ReceivableList: React.FC = () => {
                             key="invoice"
                             {...rowActionIssueInvoice('create')}
                             onClick={() =>
-                                navigate(salesInvoiceListPath, {
+                                navigate('/apps/kuaicaiwu/finance-management/sales-invoices', {
                                     state: { pullReceivableId: record.id },
                                 })
                             }
@@ -1253,31 +1327,14 @@ const ReceivableList: React.FC = () => {
                         <Button
                             key="ed"
                             {...rowActionKind('update')}
-                            onClick={() => openEdit(record)}
+                            onClick={() => navigate(financeEditPath(RECEIVABLE_ROUTE, record.id))}
                         />,
-                    );
-                }
-                if (canCorrectReceivableRow(record) && receivablePerms.canDelete) {
-                    acts.push(
-                        <ActionConfirmPopconfirm
-                            key="del-pc"
-                            title={t(`${P}.deleteTitle`)}
-                            description={t(`${P}.deleteContent`, { code: record.receivable_code })}
-                            okType="danger"
-                            onConfirm={() => executeDeleteOne(record)}
-                        >
-                            <Button
-                                key="del"
-                                {...rowActionKind('delete')}
-                                onClick={(e) => e.stopPropagation()}
-                            />
-                        </ActionConfirmPopconfirm>,
                     );
                 }
                 return acts;
             },
         },
-    ], [t, navigate, customerOptions, receiptPerms, salesInvoicePerms, receivablePerms]);
+    ], [t, navigate, customerOptions, receiptPerms, salesInvoicePerms, receivablePerms, receivableAuditColumn]);
 
     const alignedReceivableColumns = useMemo(
         () => alignProColumns(columns, SALES_DOC_LIST_FIELD_RANK),
@@ -1309,14 +1366,144 @@ const ReceivableList: React.FC = () => {
             buildUniReportSummaryFooter({
                 columns: alignedReceivableColumns,
                 summaryFields: [...RECEIVABLE_LIST_AMOUNT_SUMMARY_FIELDS],
-                fieldMeta: buildFinanceAmountSummaryFieldMeta(RECEIVABLE_LIST_AMOUNT_SUMMARY_FIELDS),
                 pageData: tableRows as Record<string, unknown>[],
                 globalSummary: receivableFilterAmountTotals,
             }),
         [alignedReceivableColumns, tableRows, receivableFilterAmountTotals],
     );
 
+    const formPageBusy = formPageLoading || formSubmitting || pullSubmitting;
+
+    const receivableFormPageHeader = (
+        <>
+            <Space align="center" size={8}>
+                <Button
+                    type="text"
+                    icon={<ArrowLeftOutlined />}
+                    aria-label={t('common.back')}
+                    onClick={leaveReceivableFormPage}
+                />
+                <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+                    {isCreatePage
+                        ? t('app.kuaizhizao.menu.finance-management.receivables.new')
+                        : t('app.kuaizhizao.menu.finance-management.receivables.edit')}
+                </Typography.Title>
+            </Space>
+            <DocumentFormPageHeaderActions
+                onCancel={leaveReceivableFormPage}
+                onSaveDraft={() => submitReceivableForm(false)}
+                onPrimarySubmit={() => submitReceivableForm(true)}
+                isCreatePage={isCreatePage}
+                showSaveDraft
+                saveDraftLabel={t('common.save')}
+                primaryCreateLabel={t('common.submit')}
+                primarySaveLabel={t('common.submit')}
+                primaryLoading={formPageBusy}
+                saveDraftLoading={formPageBusy}
+            />
+        </>
+    );
+
+    if (isFormPage) {
+        return (
+            <DocumentFormPageLayout header={receivableFormPageHeader}>
+                <Spin spinning={formPageBusy}>
+                    <div className="form-modal-content-inner">
+                        {isPullCreatePage && !pullDraft ? (
+                            <Alert type="error" showIcon title={t('app.kuaicaiwu.pullForm.draftMissing')} />
+                        ) : (
+                            <ProForm
+                                formRef={createFormRef}
+                                grid={false}
+                                layout="vertical"
+                                submitter={false}
+                                onFinish={handleReceivableFormFinish}
+                                onFinishFailed={({ errorFields }) => {
+                                    const first = errorFields?.[0];
+                                    const errText = first?.errors?.filter(Boolean)[0];
+                                    messageApi.error(
+                                        errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                                    );
+                                }}
+                                scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+                            >
+                                <Row gutter={16}>
+                                    {pullDraft ? (
+                                        <>
+                                            <Col span={8}>
+                                                <ProFormText
+                                                    name="source_code"
+                                                    label={t(`${P}.pullCol.sourceCode`)}
+                                                    readonly
+                                                />
+                                            </Col>
+                                            <Col span={8}>
+                                                <ProFormText
+                                                    name="customer_name"
+                                                    label={t('app.kuaicaiwu.common.customer')}
+                                                    readonly
+                                                />
+                                            </Col>
+                                        </>
+                                    ) : (
+                                        <Col span={8}>
+                                            <ProFormSelect
+                                                name="customer_id"
+                                                label={t('app.kuaicaiwu.common.customer')}
+                                                options={customerOptions}
+                                                rules={[{ required: true, message: t('app.kuaicaiwu.common.selectCustomer') }]}
+                                                placeholder={t('app.kuaicaiwu.common.selectCustomer')}
+                                            />
+                                        </Col>
+                                    )}
+                                    <Col span={8}>
+                                        <ProFormMoney
+                                            name="total_amount"
+                                            label={t(`${P}.col.amount`)}
+                                            min={0.01}
+                                            {...(pullDraft
+                                                ? {
+                                                      max: pullPreviewMaxPush,
+                                                      rules: [{ required: true, message: t(`${P}.amountRequired`) }],
+                                                  }
+                                                : { rules: [{ required: true }] })}
+                                        />
+                                    </Col>
+                                    <Col span={8}>
+                                        <ProFormDatePicker
+                                            name="business_date"
+                                            label={t('app.kuaicaiwu.common.businessDate')}
+                                            fieldProps={{ style: { width: '100%' } }}
+                                        />
+                                    </Col>
+                                    <Col span={8}>
+                                        <ProFormDatePicker
+                                            name="due_date"
+                                            label={t('app.kuaicaiwu.common.dueDate')}
+                                            rules={[{ required: true }]}
+                                            fieldProps={buildFutureDateShortcutFieldProps({
+                                                getForm: () => createFormRef.current,
+                                                fieldName: 'due_date',
+                                                baseFieldName: 'business_date',
+                                                t,
+                                            })}
+                                        />
+                                    </Col>
+                                    <Col span={24}>
+                                        <ProFormTextArea name="notes" label={t('common.remark')} />
+                                    </Col>
+                                </Row>
+                                <DocumentAttachmentsField category="receivable_attachments" />
+                            </ProForm>
+                        )}
+                    </div>
+                </Spin>
+            </DocumentFormPageLayout>
+        );
+    }
+
     return (
+        <>
         <ListPageTemplate>
             {(urlAgingFilters.aging_bucket || urlAgingFilters.overdue_only) ? (
                 <Alert
@@ -1368,14 +1555,15 @@ const ReceivableList: React.FC = () => {
                 rowKey="id"
                 showCreateButton={false}
                 createButtonText={t(`${P}.createTitle`)}
-                onCreate={() => setCreateModalVisible(true)}
+                onCreate={() => navigate(financeCreatePath(RECEIVABLE_ROUTE))}
                 toolBarRender={() => [
                     <UniPullCreateToolbar
                         key="create-receivable-with-pull"
                         createIcon={<PlusOutlined />}
                         createLabel={t(`${P}.createTitle`)}
-                        onCreate={() => setCreateModalVisible(true)}
-                        menuItems={buildKuaicaiwuPullCreateMenuItems([
+                        onCreate={() => navigate(financeCreatePath(RECEIVABLE_ROUTE))}
+                        menuItems={[
+                            ...buildKuaicaiwuPullCreateMenuItems([
                             {
                                 key: 'pull-from-sales-order',
                                 actionKey: 'receivable.pull_from_sales_order',
@@ -1390,18 +1578,24 @@ const ReceivableList: React.FC = () => {
                                     pullFromSalesDeliveryQuery.openModal();
                                 },
                             },
-                        ])}
+                            ]),
+                            { key: 'copy-divider', type: 'divider' },
+                            {
+                                key: 'copy-selected',
+                                label: t(`${P}.copySelectedCreate`),
+                                disabled:
+                                    selectedRecordsForBatch.length !== 1
+                                    || isSalesReturnOffsetReceivable(selectedRecordsForBatch[0]),
+                                onClick: () => {
+                                    const row = selectedRecordsForBatch[0];
+                                    if (!row || isSalesReturnOffsetReceivable(row)) return;
+                                    // 复制新建带 copy 参数：与已打开的空白新建页签各占一个页签
+                                    navigate(`${financeCreatePath(RECEIVABLE_ROUTE)}?copy=${row.id}`);
+                                },
+                            },
+                        ]}
                     />,
                 ]}
-                enableRowSelection
-                selectedRowKeys={selectedRowKeys}
-                onRowSelectionChange={setSelectedRowKeys}
-                onTableDataChange={setTableRows}
-                showDeleteButton
-                deleteButtonText={t('common.batchDelete')}
-                onDelete={handleBatchDelete}
-                deleteConfirmTitle={t('app.kuaicaiwu.common.confirmBatchDelete')}
-                deleteConfirmDescription={(count) => t(`${P}.deleteConfirm`, { count })}
                 toolBarActions={[
                     <UniBatchMenuButton
                         key="receivable-submit"
@@ -1416,6 +1610,18 @@ const ReceivableList: React.FC = () => {
                         buttonText={t('components.uniAction.audit')}
                     />,
                 ]}
+                enableRowSelection
+                rowSelectionGetCheckboxProps={(record) => ({
+                    disabled: isSalesReturnOffsetReceivable(record),
+                })}
+                selectedRowKeys={selectedRowKeys}
+                onRowSelectionChange={setSelectedRowKeys}
+                onTableDataChange={setTableRows}
+                showDeleteButton
+                deleteButtonText={t('common.delete')}
+                onDelete={handleBatchDelete}
+                deleteConfirmTitle={t('app.kuaicaiwu.common.confirmBatchDelete')}
+                deleteConfirmDescription={(count) => t(`${P}.deleteConfirm`, { count })}
                 toolBarActionsAfterDelete={[
                     <Button
                         key="merge-receipt"
@@ -1583,6 +1789,7 @@ const ReceivableList: React.FC = () => {
                 scopeOptions={pullFromSalesOrderQuery.scopeOptions}
                 scope={pullFromSalesOrderQuery.scope}
                 onScopeChange={pullFromSalesOrderQuery.handleScopeChange}
+                pullQuery={pullFromSalesOrderQuery.pullQuery}
                 okText={pullFromSalesOrderAction.targetLabel}
             />
 
@@ -1616,176 +1823,10 @@ const ReceivableList: React.FC = () => {
                 scopeOptions={pullFromSalesDeliveryQuery.scopeOptions}
                 scope={pullFromSalesDeliveryQuery.scope}
                 onScopeChange={pullFromSalesDeliveryQuery.handleScopeChange}
+                pullQuery={pullFromSalesDeliveryQuery.pullQuery}
                 okText={pullFromSalesDeliveryAction.targetLabel}
             />
 
-            <Modal
-                title={t(`${P}.pullFormTitle`)}
-                open={pullPreviewOpen}
-                destroyOnHidden
-                width={MODAL_CONFIG.STANDARD_WIDTH}
-                zIndex={pullPreviewZIndex}
-                onCancel={resetPullPreview}
-                okText={pullPreviewTargetLabel}
-                cancelText={t('common.cancel')}
-                confirmLoading={pullSubmitting}
-                onOk={() => {
-                    void handlePullPreviewOk();
-                }}
-                okButtonProps={{
-                    disabled: !pullPreviewData || pullPreviewMaxPush <= 0,
-                }}
-            >
-                {pullPreviewData ? (
-                            <ProForm
-                                key={`pull-receivable-${pullPreviewKind}-${pullPreviewSourceIds.join("-")}`}
-                                form={pullForm}
-                                initialValues={pullFormInitialValues}
-                                submitter={false}
-                                onFinish={handlePullCreateSubmit}
-                                layout="vertical"
-                                {...financeFormGridProps}
-                            >
-                                <ProFormText name="source_code" label={t(`${P}.pullCol.sourceCode`)} readonly colProps={financeColHalf} />
-                                <ProFormText name="customer_name" label={t('app.kuaicaiwu.common.customer')} readonly colProps={financeColHalf} />
-                                <ProFormMoney
-                                    name="total_amount"
-                                    label={t(`${P}.col.amount`)}
-                                    min={0.01}
-                                    max={pullPreviewMaxPush}
-                                    rules={[{ required: true, message: t(`${P}.amountRequired`) }]}
-                                    colProps={financeColFull}
-                                />
-                                <ProFormDatePicker
-                                    name="business_date"
-                                    label={t('app.kuaicaiwu.common.businessDate')}
-                                    fieldProps={{ style: { width: '100%' } }}
-                                    colProps={financeColHalf}
-                                />
-                                <ProFormDatePicker
-                                    name="due_date"
-                                    label={t('app.kuaicaiwu.common.dueDate')}
-                                    rules={[{ required: true }]}
-                                    colProps={financeColHalf}
-                                    fieldProps={buildFutureDateShortcutFieldProps({
-                                        getForm: () => pullForm,
-                                        fieldName: 'due_date',
-                                        baseFieldName: 'business_date',
-                                        t,
-                                    })}
-                                />
-                                <ProFormTextArea name="notes" label={t('common.remark')} colProps={financeColFull} />
-                                <DocumentAttachmentsField category="receivable_attachments" />
-                            </ProForm>
-                ) : null}
-            </Modal>
-
-            <ModalForm
-                title={t(`${P}.createTitle`)}
-                open={createModalVisible}
-                onOpenChange={setCreateModalVisible}
-                onFinish={handleCreate}
-                formRef={createFormRef}
-                submitter={{ render: renderReceivableSubmitter }}
-                width={MODAL_CONFIG.STANDARD_WIDTH}
-                {...financeFormGridProps}
-            >
-                <ProFormSelect
-                    name="customer_id"
-                    label={t('app.kuaicaiwu.common.customer')}
-                    options={customerOptions}
-                    rules={[{ required: true, message: t('app.kuaicaiwu.common.selectCustomer') }]}
-                    placeholder={t('app.kuaicaiwu.common.selectCustomer')}
-                    colProps={financeColHalf}
-                />
-                <ProFormMoney
-                    name="total_amount"
-                    label={t(`${P}.col.amount`)}
-                    min={0.01}
-                    rules={[{ required: true }]}
-                    colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                    name="business_date"
-                    label={t('app.kuaicaiwu.common.businessDate')}
-                    fieldProps={{ style: { width: '100%' } }}
-                    colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                    name="due_date"
-                    label={t('app.kuaicaiwu.common.dueDate')}
-                    rules={[{ required: true }]}
-                    colProps={financeColHalf}
-                    fieldProps={buildFutureDateShortcutFieldProps({
-                        getForm: () => createFormRef.current,
-                        fieldName: 'due_date',
-                        baseFieldName: 'business_date',
-                        t,
-                    })}
-                />
-                <ProFormTextArea name="notes" label={t('common.remark')} colProps={financeColFull} />
-                <DocumentAttachmentsField category="receivable_attachments" />
-            </ModalForm>
-
-            <ModalForm
-                key={editingRecord ? `edit-receivable-${editingRecord.id}` : 'edit-receivable'}
-                title={t(`${P}.editTitle`)}
-                open={Boolean(editingRecord)}
-                onOpenChange={(open) => {
-                    if (!open) setEditingRecord(null);
-                }}
-                initialValues={
-                    editingRecord
-                        ? {
-                              customer_id: editingRecord.customer_id,
-                              total_amount: editingRecord.total_amount,
-                              business_date: editingRecord.business_date
-                                  ? dayjs(editingRecord.business_date)
-                                  : dayjs(),
-                              due_date: editingRecord.due_date ? dayjs(editingRecord.due_date) : undefined,
-                              notes: editingRecord.notes,
-                          }
-                        : undefined
-                }
-                onFinish={handleUpdate}
-                formRef={editFormRef}
-                submitter={{ render: renderReceivableSubmitter }}
-                width={MODAL_CONFIG.STANDARD_WIDTH}
-                {...financeFormGridProps}
-            >
-                <ProFormSelect
-                    name="customer_id"
-                    label={t('app.kuaicaiwu.common.customer')}
-                    options={customerOptions}
-                    rules={[{ required: true, message: t('app.kuaicaiwu.common.selectCustomer') }]}
-                    placeholder={t('app.kuaicaiwu.common.selectCustomer')}
-                    colProps={financeColHalf}
-                />
-                <ProFormMoney
-                    name="total_amount"
-                    label={t(`${P}.col.amount`)}
-                    min={0.01}
-                    rules={[{ required: true }]}
-                    colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                    name="business_date"
-                    label={t('app.kuaicaiwu.common.businessDate')}
-                    fieldProps={{ style: { width: '100%' } }}
-                    colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                    name="due_date"
-                    label={t('app.kuaicaiwu.common.dueDate')}
-                    rules={[{ required: true }]}
-                    colProps={financeColHalf}
-                />
-                <ProFormTextArea name="notes" label={t('common.remark')} colProps={financeColFull} />
-                <DocumentAttachmentsField category="receivable_attachments" />
-            </ModalForm>
-
-            {receivableAuditModal}
-            {receivableSaveAndAuditInitiatorModal}
             <MergeFinanceDocsModal
                 open={mergeModalOpen}
                 mode={mergeMode}
@@ -1797,6 +1838,8 @@ const ReceivableList: React.FC = () => {
                 }}
             />
         </ListPageTemplate>
+        {receivableAuditModal}
+        </>
     );
 };
 

@@ -18,6 +18,7 @@ from apps.kuaizhizao.constants import DemandStatus, ReviewStatus
 from apps.kuaizhizao.constants.price_type import DEFAULT_SALES_PRICE_TYPE
 from apps.kuaizhizao.schemas.sales_contract import SalesContractReleaseLine
 from apps.kuaizhizao.schemas.sales_contract_term import SalesContractTermSnapshot
+from apps.kuaizhizao.schemas.document_line_dual_quantity import DocumentLineDualQuantitySchemaMixin
 from apps.kuaizhizao.services.document_action_policy.types import SalesOrderCapabilities
 
 
@@ -52,8 +53,9 @@ class SalesOrderMilestoneResponse(SalesOrderMilestoneCreate):
 
 # === 销售订单明细 ===
 
-class SalesOrderItemBase(BaseSchema):
+class SalesOrderItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """销售订单明细基础schema"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     material_id: Optional[int] = Field(None, description="物料ID")
     material_code: str = Field(..., max_length=100, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
@@ -84,8 +86,9 @@ class SalesOrderItemCreate(SalesOrderItemBase):
     pass
 
 
-class SalesOrderItemUpdate(BaseSchema):
+class SalesOrderItemUpdate(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """更新销售订单明细schema"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     material_id: Optional[int] = None
     material_code: Optional[str] = Field(None, max_length=100)
     material_name: Optional[str] = Field(None, max_length=200)
@@ -367,6 +370,7 @@ class SalesOrderResponse(SalesOrderBase):
     created_by_name: Optional[str] = None
     updated_by: Optional[int] = None
     updated_by_name: Optional[str] = None
+    print_count: int = Field(0, description="打印按钮成功点击次数")
     external_sync_at: Optional[datetime] = Field(
         None, description="最近从外部接口/数据集同步时间", serialization_alias="externalSyncAt"
     )

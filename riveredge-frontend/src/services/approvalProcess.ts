@@ -35,6 +35,8 @@ export interface ApprovalProcessListParams {
   for_audit_config?: boolean;
   category_uuid?: string;
   no_category?: boolean;
+  /** 列表摘要：不返回流程节点与配置 */
+  summary?: boolean;
 }
 
 export interface CreateApprovalProcessData {
@@ -63,6 +65,17 @@ export async function getApprovalProcessList(params?: ApprovalProcessListParams)
   return apiRequest<ApprovalProcess[]>('/core/approval-processes', {
     params,
   });
+}
+
+export type ApprovalProcessCountParams = Omit<
+  ApprovalProcessListParams,
+  'skip' | 'limit' | 'summary' | 'for_audit_config'
+>;
+
+/** 与列表同一套筛选的总数，不要把整表拉下来再数 */
+export async function getApprovalProcessCount(params?: ApprovalProcessCountParams): Promise<number> {
+  const res = await apiRequest<{ total: number }>('/core/approval-processes/count', { params });
+  return res.total;
 }
 
 /**

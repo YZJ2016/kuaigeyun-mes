@@ -2587,15 +2587,9 @@ const SiteSettingsPage: React.FC = () => {
             return { data: [], success: false, total: 0 };
           }
         }}
-        toolBarActions={
-          branchOrgCapability?.can_create_branch_organization
-            ? [
-                <Button key="create-branch-org" type="primary" onClick={openCreateBranchOrgModal}>
-                  {t('pages.system.siteSettings.branchOrgCreateButton')}
-                </Button>,
-              ]
-            : []
-        }
+        showCreateButton={!!branchOrgCapability?.can_create_branch_organization}
+        createButtonText={t('pages.system.siteSettings.branchOrgCreateButton')}
+        onCreate={openCreateBranchOrgModal}
       />
     </Space>
   );

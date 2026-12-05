@@ -6,6 +6,7 @@ import React, { useMemo } from 'react';
 import { Descriptions, Empty, Result, Spin, Table, Tag, Typography } from 'antd';
 import type { ProDescriptionsItemProps } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import {
   DetailDrawerTemplate,
   DRAWER_CONFIG,
@@ -16,6 +17,7 @@ import {
 import { UniLifecycleStepper } from '../../../../../../components/uni-lifecycle';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../../components/document-tracking-panel';
 import { alignDescriptionColumns } from '../../../sales-management/shared/documentFieldAlignment';
+import { buildDocumentLineAuxQuantityDetailColumn } from '../../../../../../components/quantity-with-unit';
 import { formatQuantity } from '../../../../../../utils/format';
 import { getDeliveryNoticeLifecycle } from '../../../../utils/deliveryNoticeLifecycle';
 import {
@@ -35,6 +37,8 @@ export type DeliveryNoticeDetailRecord = {
   customer_contact?: string;
   customer_phone?: string;
   planned_delivery_date?: string;
+  /** 送货日期（单据日期） */
+  notice_date?: string | null;
   carrier?: string;
   tracking_number?: string;
   shipping_address?: string;
@@ -43,12 +47,20 @@ export type DeliveryNoticeDetailRecord = {
   notes?: string;
   items?: Array<{
     id?: number;
+    line_no?: number | null;
     material_code?: string;
     material_name?: string;
+    material_spec?: string | null;
+    material_model?: string | null;
+    partner_material_code?: string | null;
+    partner_material_name?: string | null;
     material_unit?: string;
     notice_quantity?: number;
     unit_price?: number;
     total_amount?: number;
+    aux_quantity?: number | string | null;
+    aux_unit?: string | null;
+    unit_conversion_rate?: number | string | null;
   }>;
 };
 
@@ -57,6 +69,23 @@ const STATUS_MAP: Record<string, { text: string; color: string }> = {
   已发送: { text: '已发送', color: 'processing' },
   已签收: { text: '已签收', color: 'success' },
 };
+
+/** 送货单明细只读列：规格 → 型号 → 客户料号 → 客户品名（沿用来源出库行的快照） */
+function buildDeliveryNoticeLineSnapshotColumns(t: TFunction) {
+  const snapshotColumn = (title: string, dataIndex: string, width: number) => ({
+    title,
+    dataIndex,
+    width,
+    ellipsis: true,
+    render: (value: unknown) => (value == null || value === '' ? '—' : String(value)),
+  });
+  return [
+    snapshotColumn(t('app.kuaizhizao.salesOrder.materialSpec'), 'material_spec', 120),
+    snapshotColumn(t('app.master-data.materials.model'), 'material_model', 120),
+    snapshotColumn(t('app.master-data.priceBook.customerMaterialCode'), 'partner_material_code', 120),
+    snapshotColumn(t('app.master-data.priceBook.customerMaterialName'), 'partner_material_name', 160),
+  ];
+}
 
 export type DeliveryNoticeDetailDrawerProps = {
   open: boolean;
@@ -121,6 +150,11 @@ export const DeliveryNoticeDetailDrawer: React.FC<DeliveryNoticeDetailDrawerProp
         { title: t('app.kuaizhizao.deliveryNote.field.contact'), dataIndex: 'customer_contact' },
         { title: t('app.kuaizhizao.deliveryNote.field.phone'), dataIndex: 'customer_phone' },
         {
+          title: t('app.kuaizhizao.deliveryNote.col.noticeDate'),
+          dataIndex: 'notice_date',
+          valueType: 'date',
+        },
+        {
           title: t('app.kuaizhizao.deliveryNote.col.plannedDelivery'),
           dataIndex: 'planned_delivery_date',
           valueType: 'date',
@@ -144,8 +178,10 @@ export const DeliveryNoticeDetailDrawer: React.FC<DeliveryNoticeDetailDrawerProp
 
   const detailItemColumns = useMemo(
     () => [
+      { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 64 },
       { title: t('app.kuaizhizao.warehouseOutbound.col.materialCode'), dataIndex: 'material_code', width: 120 },
       { title: t('app.kuaizhizao.warehouseOutbound.col.materialName'), dataIndex: 'material_name', width: 150 },
+      ...buildDeliveryNoticeLineSnapshotColumns(t),
       { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
       {
         title: t('common.quantity'),
@@ -154,6 +190,7 @@ export const DeliveryNoticeDetailDrawer: React.FC<DeliveryNoticeDetailDrawerProp
         align: 'right' as const,
         render: formatQuantity,
       },
+      buildDocumentLineAuxQuantityDetailColumn({ t, width: 110 }),
       { title: t('app.kuaizhizao.warehouseOutbound.field.unitPrice'), dataIndex: 'unit_price', width: 90, align: 'right' as const },
       { title: t('app.kuaizhizao.warehouseOutbound.field.amount'), dataIndex: 'total_amount', width: 100, align: 'right' as const },
     ],

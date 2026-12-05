@@ -36,6 +36,7 @@ import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
 import { UniTable } from '../../../../components/uni-table';
+import { toolbarExpandIcon, toolbarLoadPresetIcon } from '../../../../components/uni-table/toolbarActionSpec';
 import {
   pickListSearchKeywordOrFields,
   pickSearchTriStateBoolean,
@@ -399,8 +400,6 @@ const DepartmentListPage: React.FC = () => {
       };
       traverse(response.items);
 
-
-
       const flatDepts: Department[] = [];
       const flatten = (nodes: DepartmentTreeItem[]) => {
         nodes.forEach((node) => {
@@ -413,7 +412,10 @@ const DepartmentListPage: React.FC = () => {
       setAllDepts(flatDepts);
       setDeptTreeData(response.items);
 
-      if (expandedRowKeys.length === 0) {
+      // 与菜单管理一致：默认只展开第一层；有关键词时展开过滤后的整树
+      if (expandedRowKeys.length === 0 && !keyword) {
+        setExpandedRowKeys(response.items.map((node) => node.uuid));
+      } else if (keyword) {
         setExpandedRowKeys(allKeys);
       }
 
@@ -572,26 +574,33 @@ const DepartmentListPage: React.FC = () => {
     {
       title: t('field.department.name'),
       dataIndex: 'name',
-      width: 200,
-      minWidth: 200,
+      width: 240,
+      minWidth: 240,
       uniTableKeepWidth: true,
       resizable: false,
       ellipsis: true,
       render: (_, record) => (
-        <>
-          <span style={{ fontWeight: 500 }}>{resolvePresetDepartmentName(record, t)}</span>
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            verticalAlign: 'middle',
+            minWidth: 0,
+          }}
+        >
+          <span style={{ fontWeight: 500, lineHeight: '22px' }}>{resolvePresetDepartmentName(record, t)}</span>
           {(record.children_count || 0) > 0 && (
             renderSystemTypeMarker(t('field.department.childrenCount', { count: record.children_count }), 'processing')
           )}
-        </>
+        </span>
       ),
     },
     {
       title: t('field.department.code'),
       dataIndex: 'code',
-      // 树形缩进 + 展开钮 + 复制图标：140 不够；加宽以尽量完整展示编码
-      width: 240,
-      minWidth: 240,
+      width: 140,
+      minWidth: 140,
       uniTableKeepWidth: true,
       resizable: false,
       copyable: true,
@@ -693,7 +702,7 @@ const DepartmentListPage: React.FC = () => {
   return (
     <ListPageTemplate>
       <UniTable<Department>
-        columnPersistenceId="pages.system.departments.list-v9"
+        columnPersistenceId="pages.system.departments.list-v10"
         showAdvancedSearch
         permissionResource="system:department"
         viewTypes={['table', 'help']}
@@ -743,12 +752,13 @@ const DepartmentListPage: React.FC = () => {
             ]}
           />,
         ]}
-        toolBarActionsBeforeCreate={
-          trialRunMode
+        toolBarActionsAfterBatch={[
+          ...(trialRunMode
             ? [
                 <Button
                   {...rowActionKind('import')}
                   key="loadPreset"
+                  icon={toolbarLoadPresetIcon()}
                   loading={loadPresetLoading}
                   onClick={async () => {
                     try {
@@ -767,12 +777,11 @@ const DepartmentListPage: React.FC = () => {
                   {t('field.department.loadPreset')}
                 </Button>,
               ]
-            : undefined
-        }
-        toolBarActionsAfterBatch={[
+            : []),
           <Button
             {...rowActionKind('skip')}
             key="toggleExpand"
+            icon={toolbarExpandIcon(expandedRowKeys.length > 0)}
             onClick={() => {
               if (expandedRowKeys.length > 0) {
                 setExpandedRowKeys([]);
@@ -800,6 +809,8 @@ const DepartmentListPage: React.FC = () => {
         expandable={{
           expandedRowKeys,
           onExpandedRowsChange: (keys) => setExpandedRowKeys(keys as React.Key[]),
+          // 树挂在部门名称上，与菜单管理的名称列一致。antd 在有勾选列时会把该下标减 1。
+          expandIconColumnIndex: columns.findIndex((column) => column.dataIndex === 'name') + 2,
         }}
         showQuickJumper={false}
         showDatasetConfigButton

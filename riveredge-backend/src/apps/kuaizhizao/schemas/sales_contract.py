@@ -14,6 +14,7 @@ from apps.kuaizhizao.constants.price_type import DEFAULT_SALES_PRICE_TYPE
 
 
 class SalesContractItemCreate(BaseModel):
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     material_id: int
     material_code: str
     material_name: str
@@ -89,6 +90,7 @@ class SalesContractCreate(BaseModel):
     valid_to: Optional[date] = None
     price_type: str = DEFAULT_SALES_PRICE_TYPE
     currency_code: Optional[str] = "CNY"
+    exchange_rate: Decimal = Field(default=Decimal("1"), gt=0, description="汇率（1 外币 = N 本位币，默认 1）")
     salesman_id: Optional[int] = None
     salesman_name: Optional[str] = None
     shipping_address: Optional[str] = None
@@ -120,6 +122,7 @@ class SalesContractUpdate(BaseModel):
     valid_to: Optional[date] = None
     price_type: Optional[str] = None
     currency_code: Optional[str] = None
+    exchange_rate: Optional[Decimal] = Field(None, gt=0, description="汇率（1 外币 = N 本位币）")
     salesman_id: Optional[int] = None
     salesman_name: Optional[str] = None
     shipping_address: Optional[str] = None
@@ -166,6 +169,7 @@ class SalesContractResponse(BaseSchema):
     remaining_amount: Optional[Decimal] = None
     price_type: str
     currency_code: Optional[str] = None
+    exchange_rate: Optional[Decimal] = Field(None, description="汇率（1 外币 = N 本位币）")
     status: str
     review_status: str
     reviewer_id: Optional[int] = None

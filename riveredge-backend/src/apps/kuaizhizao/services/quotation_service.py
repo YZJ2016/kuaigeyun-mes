@@ -321,6 +321,10 @@ class QuotationService:
         price_type: str,
         line_inclusive_fn,
     ) -> Dict[str, Any]:
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_write_kwargs,
+        )
+
         qty = item_data.quote_quantity
         tax_r = item_data.tax_rate if item_data.tax_rate is not None else Decimal("0")
         is_gift = bool(getattr(item_data, "is_gift", False))
@@ -346,6 +350,7 @@ class QuotationService:
             total_amount=amt,
         )
         return {
+            "line_no": getattr(item_data, "line_no", None),
             "material_id": item_data.material_id,
             "material_code": (item_data.material_code or "")[:50],
             "material_name": (item_data.material_name or "")[:200],
@@ -362,6 +367,8 @@ class QuotationService:
             "attachments": getattr(item_data, "attachments", None),
             "is_gift": is_gift,
             "gift_ref_unit_price": gift_ref,
+            # 行双计量三字段原样落行（表单录了副数量/副单位/行换算率）
+            **document_line_dual_quantity_write_kwargs(item_data),
         }
 
     @staticmethod
@@ -490,6 +497,7 @@ class QuotationService:
             "shipping_method": quotation.shipping_method,
             "payment_terms": quotation.payment_terms,
             "currency_code": quotation.currency_code or "CNY",
+            "exchange_rate": quotation.exchange_rate,
             "sales_order_id": quotation.sales_order_id,
             "sales_order_code": quotation.sales_order_code,
             "contract_id": getattr(quotation, "contract_id", None),
@@ -512,11 +520,18 @@ class QuotationService:
                     uuid=str(it.uuid),
                     tenant_id=it.tenant_id,
                     quotation_id=it.quotation_id,
+                    line_no=getattr(it, "line_no", None),
                     material_id=it.material_id,
                     material_code=it.material_code,
                     material_name=it.material_name,
                     material_spec=it.material_spec,
+                    material_model=getattr(it, "material_model", None),
+                    partner_material_code=getattr(it, "partner_material_code", None),
+                    partner_material_name=getattr(it, "partner_material_name", None),
                     material_unit=it.material_unit,
+                    aux_quantity=getattr(it, "aux_quantity", None),
+                    aux_unit=getattr(it, "aux_unit", None),
+                    unit_conversion_rate=getattr(it, "unit_conversion_rate", None),
                     quote_quantity=it.quote_quantity,
                     unit_price=it.unit_price,
                     tax_rate=getattr(it, "tax_rate", None) or Decimal("0"),
@@ -526,6 +541,7 @@ class QuotationService:
                     variant_attributes=getattr(it, "variant_attributes", None),
                     pricing_snapshot=getattr(it, "pricing_snapshot", None),
                     delivery_date=it.delivery_date,
+                    attachments=getattr(it, "attachments", None),
                     notes=it.notes,
                     created_at=it.created_at,
                     updated_at=it.updated_at,
@@ -772,10 +788,11 @@ class QuotationService:
                 partner_id=int(q_dict.get("customer_id") or 0) or None,
                 lines=item_rows,
             )
-            for row in item_rows:
+            for line_idx, row in enumerate(item_rows, start=1):
                 await QuotationItem.create(
                     tenant_id=tenant_id,
                     quotation_id=quotation.id,
+                    line_no=row.get("line_no") or line_idx,
                     material_id=row["material_id"],
                     material_code=row["material_code"],
                     material_name=row["material_name"],
@@ -793,6 +810,9 @@ class QuotationService:
                     attachments=row.get("attachments"),
                     is_gift=row["is_gift"],
                     gift_ref_unit_price=row["gift_ref_unit_price"],
+                    aux_quantity=row.get("aux_quantity"),
+                    aux_unit=row.get("aux_unit"),
+                    unit_conversion_rate=row.get("unit_conversion_rate"),
                 )
 
             discount = Decimal(str(getattr(quotation_data, "discount_amount", None) or 0))
@@ -1997,6 +2017,8 @@ class QuotationService:
                     tenant_id,
                     [item_data.material_id for item_data in quotation_data.items],
                 )
+                # 与建单同口径：行号按顺序落行，往来料号快照补齐后再写（改单原先会把快照丢掉）
+                item_rows: List[Dict[str, Any]] = []
                 for item_data in quotation_data.items:
                     row = self._process_quotation_item_pricing(
                         item_data,
@@ -2006,14 +2028,29 @@ class QuotationService:
                     )
                     total_qty += row["quote_quantity"]
                     total_amt += row["total_amount"]
+                    item_rows.append(row)
+                from apps.kuaizhizao.utils.document_line_material_snapshot import (
+                    enrich_line_dicts_with_partner_snapshots,
+                    snapshot_kwargs_for_orm,
+                )
+
+                item_rows = await enrich_line_dicts_with_partner_snapshots(
+                    tenant_id,
+                    partner_type="customer",
+                    partner_id=int(getattr(q_row, "customer_id", 0) or 0) or None,
+                    lines=item_rows,
+                )
+                for line_idx, row in enumerate(item_rows, start=1):
                     await QuotationItem.create(
                         tenant_id=tenant_id,
                         quotation_id=quotation_id,
+                        line_no=row.get("line_no") or line_idx,
                         material_id=row["material_id"],
                         material_code=row["material_code"],
                         material_name=row["material_name"],
                         material_spec=row["material_spec"],
                         material_unit=row["material_unit"],
+                        **snapshot_kwargs_for_orm(row),
                         quote_quantity=row["quote_quantity"],
                         unit_price=row["unit_price"],
                         tax_rate=row["tax_rate"],
@@ -2025,6 +2062,9 @@ class QuotationService:
                         attachments=row.get("attachments"),
                         is_gift=row["is_gift"],
                         gift_ref_unit_price=row["gift_ref_unit_price"],
+                        aux_quantity=row.get("aux_quantity"),
+                        aux_unit=row.get("aux_unit"),
+                        unit_conversion_rate=row.get("unit_conversion_rate"),
                     )
                 await self._refresh_quotation_totals(
                     tenant_id,
@@ -2053,6 +2093,13 @@ class QuotationService:
         新建修订版：复制系列当前最新版为新的草稿修订行，旧版标记为非最新。
         source_quotation_id 可为系列内任一行，系统会解析到 is_latest_in_series 行。
         """
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            partner_snapshot_fields_from_source_line,
+        )
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_write_kwargs,
+        )
+
         is_enabled = await self.business_config_service.check_node_enabled(tenant_id, "quotation")
         if not is_enabled:
             raise BusinessLogicError("报价单节点未启用，无法创建修订版")
@@ -2141,6 +2188,8 @@ class QuotationService:
                 shipping_method=overrides.get("shipping_method", latest.shipping_method),
                 payment_terms=overrides.get("payment_terms", latest.payment_terms),
                 currency_code=overrides.get("currency_code", latest.currency_code or "CNY"),
+                # 汇率随上一版带过来（修订不重新取汇率）
+                exchange_rate=overrides.get("exchange_rate", getattr(latest, "exchange_rate", None)),
                 sales_order_id=None,
                 sales_order_code=None,
                 notes=overrides.get("notes", latest.notes),
@@ -2170,7 +2219,7 @@ class QuotationService:
 
             total_qty = Decimal("0")
             total_amt = Decimal("0")
-            for item_data in item_source:
+            for rev_line_no, item_data in enumerate(item_source, start=1):
                 if isinstance(item_data, QuotationItem):
                     qty = item_data.quote_quantity
                     unit_pr = item_data.unit_price or Decimal("0")
@@ -2227,6 +2276,7 @@ class QuotationService:
                 await QuotationItem.create(
                     tenant_id=tenant_id,
                     quotation_id=new_row.id,
+                    line_no=getattr(item_data, "line_no", None) or rev_line_no,
                     material_id=mid,
                     material_code=(mcode or "")[:50],
                     material_name=(mname or "")[:200],
@@ -2243,6 +2293,9 @@ class QuotationService:
                     attachments=getattr(item_data, "attachments", None),
                     is_gift=is_gift,
                     gift_ref_unit_price=gift_ref,
+                    # 修订版沿用源行的往来料号/型号快照与行双计量，不能复制一次就丢
+                    **partner_snapshot_fields_from_source_line(item_data),
+                    **document_line_dual_quantity_write_kwargs(item_data),
                 )
 
             disc = overrides.get(
@@ -2883,6 +2936,9 @@ class QuotationService:
         from apps.kuaizhizao.services.document_action_policy.quotation import (
             _has_live_sales_order_link,
         )
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_for_push,
+        )
 
         if _has_live_sales_order_link(quotation, conv_missing):
             raise BusinessLogicError("该报价单已关联销售订单，无法重复转换")
@@ -2946,6 +3002,7 @@ class QuotationService:
 
         so_items = [
             SalesOrderItemCreate(
+                line_no=it.line_no,
                 material_id=it.material_id,
                 material_code=it.material_code,
                 material_name=it.material_name,
@@ -2960,9 +3017,14 @@ class QuotationService:
                 item_amount=it.total_amount,
                 is_gift=bool(getattr(it, "is_gift", False)),
                 gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
+                # 整单下推：副数量三字段原样带到订单行
+                **document_line_dual_quantity_for_push(
+                    it, source_primary_qty=it.quote_quantity, push_primary_qty=it.quote_quantity
+                ),
                 partner_material_code=getattr(it, "partner_material_code", None),
                 partner_material_name=getattr(it, "partner_material_name", None),
                 notes=it.notes,
+                attachments=getattr(it, "attachments", None),
             )
             for it in items
         ]
@@ -2985,7 +3047,9 @@ class QuotationService:
             shipping_method=quotation.shipping_method,
             payment_terms=quotation.payment_terms,
             currency_code=quotation.currency_code or "CNY",
+            exchange_rate=getattr(quotation, "exchange_rate", None) or Decimal("1"),
             notes=quotation.notes or f"由报价单 {quotation.quotation_code} 转入",
+            attachments=getattr(quotation, "attachments", None),
             items=so_items,
         )
         return quotation, items, so_create
@@ -3306,15 +3370,28 @@ class QuotationService:
             SalesReviewItemCreate,
         )
 
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            partner_snapshot_fields_from_source_line,
+        )
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_for_push,
+        )
+
         review_items = [
             SalesReviewItemCreate(
                 material_id=it.material_id,
                 material_code=it.material_code or "",
                 material_name=it.material_name or "",
                 material_spec=it.material_spec,
+                **partner_snapshot_fields_from_source_line(it),
                 material_unit=it.material_unit,
+                **document_line_dual_quantity_for_push(
+                    it, source_primary_qty=it.quote_quantity, push_primary_qty=it.quote_quantity
+                ),
                 quantity=it.quote_quantity or Decimal("0"),
                 unit_price=it.unit_price or Decimal("0"),
+                tax_rate=getattr(it, "tax_rate", 0) or Decimal("0"),
+                delivery_date=it.delivery_date,
                 notes=it.notes,
             )
             for it in items
@@ -3341,6 +3418,10 @@ class QuotationService:
             quotation_code=quotation.quotation_code,
             salesman_id=quotation.salesman_id,
             salesman_name=quotation.salesman_name,
+            # 价类/币种/汇率沿用报价，评审下推销售订单时不再写死
+            price_type=quotation.price_type,
+            currency_code=quotation.currency_code,
+            exchange_rate=Decimal(str(quotation.exchange_rate)),
             items=review_items,
         )
         return quotation, items, create_data

@@ -1,8 +1,7 @@
 import { rowActionKind, rowActionViewBankFlow } from '../../../../../components/uni-action';
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import type { ActionType, ProColumns, ProFormInstance } from '@ant-design/pro-components';
 import {
-  ProForm,
   ProFormDependency,
   ProFormMoney,
   ProFormSelect,
@@ -19,32 +18,18 @@ import {
   InputNumber,
   Popconfirm,
   Select,
-  Space,
-  Spin,
   Typography,
 } from 'antd';
-import { ArrowLeftOutlined } from '@ant-design/icons';
-import { useLocation, useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import {
-  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DetailDrawerTemplate,
-  DocumentFormPageHeaderActions,
-  DocumentFormPageLayout,
   DRAWER_CONFIG,
   FormModalTemplate,
   ListPageTemplate,
   MODAL_CONFIG,
 } from '../../../../../components/layout-templates';
-import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
-import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
-import {
-  BANK_ACCOUNT_LIST_PATH,
-  bankAccountCreatePath,
-  bankAccountEditPath,
-} from './bankAccountPaths';
 import { UniTable } from '../../../../../components/uni-table';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
 import { UniBatchMenuButton } from '../../../../../components/uni-batch';
@@ -115,24 +100,12 @@ function createEmptyStatementLine(): StatementLine {
 
 const BankAccountsPage: React.FC = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const editRouteMatch = location.pathname.match(/\/bank-accounts\/(\d+)\/edit$/);
-  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
-  const isEditPage =
-    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
-  const isCreatePage = location.pathname.endsWith('/bank-accounts/new');
-  const isFormPage = isCreatePage || isEditPage;
-  const leaveBankAccountFormPage = useLeaveFormTab(BANK_ACCOUNT_LIST_PATH);
-  const formPageInitRef = useRef<string | null>(null);
-  const bankAccountFormRef = useRef<ProFormInstance>();
-  const [formPageLoading, setFormPageLoading] = useState(false);
-  const [formSubmitting, setFormSubmitting] = useState(false);
-  const [editingForForm, setEditingForForm] = useState<BankAccount | null>(null);
   const { message: messageApi } = App.useApp();
   const actionRef = useRef<ActionType>();
   const txRef = useRef<ActionType>();
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
+  const [modalVisible, setModalVisible] = useState(false);
+  const [editing, setEditing] = useState<BankAccount | null>(null);
   const [txDrawerOpen, setTxDrawerOpen] = useState(false);
   const [txAccount, setTxAccount] = useState<BankAccount | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -509,7 +482,8 @@ const BankAccountsPage: React.FC = () => {
             {...rowActionKind('update')}
             onClick={() => {
               if (record?.id == null) return;
-              navigate(bankAccountEditPath(record.id));
+              setEditing(record);
+              setModalVisible(true);
             }}
           />,
           <Popconfirm
@@ -526,7 +500,7 @@ const BankAccountsPage: React.FC = () => {
         ];
       },
     },
-  ], [activeValueEnum, navigate, t]);
+  ], [activeValueEnum, t]);
 
   const txColumns: ProColumns<BankTx>[] = useMemo(() => [
     {
@@ -644,56 +618,6 @@ const BankAccountsPage: React.FC = () => {
     actionRef.current?.reload();
   };
 
-  useEffect(() => {
-    if (!isFormPage) {
-      formPageInitRef.current = null;
-      setEditingForForm(null);
-      return;
-    }
-    if (isCreatePage) {
-      const initKey = 'create';
-      if (formPageInitRef.current === initKey) return;
-      formPageInitRef.current = initKey;
-      setEditingForForm(null);
-      bankAccountFormRef.current?.resetFields();
-      bankAccountFormRef.current?.setFieldsValue({
-        currency: 'CNY',
-        is_active: true,
-        account_type: 'bank',
-      });
-      return;
-    }
-    if (!isEditPage || editRouteId == null) return;
-    const initKey = `edit-${editRouteId}`;
-    if (formPageInitRef.current === initKey) return;
-    formPageInitRef.current = initKey;
-    setFormPageLoading(true);
-    void bankAccountService
-      .get(editRouteId)
-      .then((detail) => {
-        setEditingForForm(detail);
-        bankAccountFormRef.current?.setFieldsValue({
-          ...detail,
-          account_type: detail.account_type || 'bank',
-          attachments: mapAttachmentsToUploadList(detail.attachments),
-        });
-      })
-      .catch((error: unknown) => {
-        const err = error as { message?: string };
-        messageApi.error(err?.message || t('common.loadFailed'));
-        leaveBankAccountFormPage();
-      })
-      .finally(() => setFormPageLoading(false));
-  }, [
-    editRouteId,
-    isCreatePage,
-    isEditPage,
-    isFormPage,
-    leaveBankAccountFormPage,
-    messageApi,
-    t,
-  ]);
-
   const handleBankAccountFormFinish = async (values: Record<string, unknown>) => {
     const isCash = values.account_type === 'cash';
     const payload = {
@@ -703,51 +627,31 @@ const BankAccountsPage: React.FC = () => {
       attachments: normalizeDocumentAttachments(values.attachments),
     };
     try {
-      setFormSubmitting(true);
-      if (isEditPage && editingForForm) {
-        await bankAccountService.update(editingForForm.id, payload);
+      if (editing) {
+        await bankAccountService.update(editing.id, payload as Partial<BankAccount>);
         messageApi.success(t('common.updateSuccess'));
       } else {
         await bankAccountService.create(payload as Partial<BankAccount>);
         messageApi.success(t('common.createSuccess'));
       }
-      leaveBankAccountFormPage();
+      setModalVisible(false);
       actionRef.current?.reload();
     } catch (error: unknown) {
       const err = error as { message?: string };
       messageApi.error(err?.message || t('common.saveFailed'));
-    } finally {
-      setFormSubmitting(false);
     }
   };
 
-  useSubmitShortcut(() => void bankAccountFormRef.current?.submit?.(), isFormPage);
-
-  const bankAccountFormPageHeader = (
-    <>
-      <Space align="center" size={8}>
-        <Button
-          type="text"
-          icon={<ArrowLeftOutlined />}
-          aria-label={t('common.back')}
-          onClick={leaveBankAccountFormPage}
-        />
-        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {isCreatePage
-            ? t('app.kuaizhizao.menu.finance-management.bank-accounts.new')
-            : t('app.kuaizhizao.menu.finance-management.bank-accounts.edit')}
-        </Typography.Title>
-      </Space>
-      <DocumentFormPageHeaderActions
-        onCancel={leaveBankAccountFormPage}
-        onSaveDraft={() => void bankAccountFormRef.current?.submit?.()}
-        onPrimarySubmit={() => void bankAccountFormRef.current?.submit?.()}
-        isCreatePage={isCreatePage}
-        showSaveDraft={false}
-        showCommitSubmit={false}
-        primaryLoading={formSubmitting}
-      />
-    </>
+  const bankAccountModalInitialValues = useMemo(
+    () =>
+      editing
+        ? {
+            ...editing,
+            account_type: editing.account_type || 'bank',
+            attachments: mapAttachmentsToUploadList(editing.attachments),
+          }
+        : { currency: 'CNY', is_active: true, account_type: 'bank' },
+    [editing],
   );
 
   const bankAccountFormFields = (isEdit: boolean) => (
@@ -812,36 +716,6 @@ const BankAccountsPage: React.FC = () => {
     </>
   );
 
-  if (isFormPage) {
-    return (
-      <DocumentFormPageLayout header={bankAccountFormPageHeader}>
-        <Spin spinning={formPageLoading || formSubmitting}>
-          <div className="form-modal-content-inner">
-            <ProForm
-              formRef={bankAccountFormRef}
-              layout="vertical"
-              submitter={false}
-              initialValues={
-                isCreatePage ? { currency: 'CNY', is_active: true, account_type: 'bank' } : undefined
-              }
-              onFinish={handleBankAccountFormFinish}
-              onFinishFailed={({ errorFields }) => {
-                const first = errorFields?.[0];
-                const errText = first?.errors?.filter(Boolean)[0];
-                messageApi.error(
-                  errText || t('components.layoutTemplates.formModal.checkFormHint'),
-                );
-              }}
-              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
-            >
-              {bankAccountFormFields(isEditPage)}
-            </ProForm>
-          </div>
-        </Spin>
-      </DocumentFormPageLayout>
-    );
-  }
-
   return (
     <ListPageTemplate>
       <UniTable<BankAccount>
@@ -876,7 +750,10 @@ const BankAccountsPage: React.FC = () => {
         }}
         showCreateButton
         createButtonText={t(`${BA}.createButton`)}
-        onCreate={() => navigate(bankAccountCreatePath())}
+        onCreate={() => {
+          setEditing(null);
+          setModalVisible(true);
+        }}
         showDeleteButton
         onDelete={handleBatchDelete}
         deleteConfirmTitle={t('app.kuaicaiwu.common.confirmBatchDelete')}
@@ -991,6 +868,19 @@ const BankAccountsPage: React.FC = () => {
           onImport={() => setUniImportOpen(true)}
           importText={t('common.importDetail')}
         />
+      </FormModalTemplate>
+
+      <FormModalTemplate
+        key={editing ? `bank-account-${editing.id}` : 'bank-account-create'}
+        title={editing ? t(`${BA}.editTitle`) : t(`${BA}.createTitle`)}
+        open={modalVisible}
+        onClose={() => setModalVisible(false)}
+        width={MODAL_CONFIG.STANDARD_WIDTH}
+        isEdit={!!editing}
+        initialValues={bankAccountModalInitialValues}
+        onFinish={handleBankAccountFormFinish}
+      >
+        {bankAccountFormFields(!!editing)}
       </FormModalTemplate>
 
       <Suspense fallback={null}>

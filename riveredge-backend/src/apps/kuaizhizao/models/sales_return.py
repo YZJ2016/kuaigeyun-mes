@@ -67,6 +67,9 @@ class SalesReturn(BaseModel):
     exchange_rate = fields.DecimalField(
         max_digits=8, decimal_places=4, default=1, description="汇率（相对本位币）"
     )
+    price_type = fields.CharField(
+        max_length=20, null=True, description="价格类型：含税/不含税（继承销售订单/出库单）"
+    )
 
     # 物流信息
     shipping_method = fields.CharField(max_length=50, null=True, description="退货方式")

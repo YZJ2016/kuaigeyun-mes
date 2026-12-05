@@ -176,6 +176,7 @@ ORM_MODEL_MODULES: list[str] = [
     "apps.kuaizhizao.models.sales_forecast_item",
     "apps.kuaizhizao.models.sales_opportunity",
     "apps.kuaizhizao.models.sales_order",
+    "apps.kuaizhizao.models.document_staff_comment",
     "apps.kuaizhizao.models.sales_order_change_order",
     "apps.kuaizhizao.models.sales_order_item",
     "apps.kuaizhizao.models.sales_order_milestone",

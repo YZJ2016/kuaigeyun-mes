@@ -261,9 +261,9 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
         if (isMaterialSerialEntryEnabled(trackingFlags, meta?.serialManaged)) {
           if (serialList.length !== qty) {
             throw new Error(
-              t('app.kuaizhizao.warehouseOutbound.confirm.serialCountMismatch', {
+              t('app.kuaizhizao.warehouseInbound.msg.serialCountMismatch', {
                 material: it.material_code || it.material_name || '-',
-                expected: qty,
+                required: qty,
                 actual: serialList.length,
               }),
             );
@@ -546,7 +546,7 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
       </div>
       <div style={{ marginBottom: 16 }}>
         <Typography.Text style={{ display: 'block', marginBottom: 4 }}>
-          {t('common.notes')}
+          {t('common.remark')}
         </Typography.Text>
         <Input.TextArea
           value={notes}

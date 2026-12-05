@@ -30,6 +30,8 @@ export interface DocumentTrackingTimelineItem {
   is_repush?: boolean;
   result?: string;
   comment?: string;
+  /** 同一时刻的业务步骤：submit 提交、submit_review 提交审核、approve 审核 */
+  step?: 'submit' | 'submit_review' | 'approve' | string;
   changed_fields?: string[];
   field_changes?: DocumentTrackingFieldChange[];
   target_type?: string;

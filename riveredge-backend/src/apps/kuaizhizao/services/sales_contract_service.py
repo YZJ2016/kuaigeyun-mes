@@ -58,6 +58,9 @@ from apps.kuaizhizao.services.document_action_policy.sales_contract import (
     assert_sales_contract_capability,
 )
 from apps.kuaizhizao.services.sales_contract_term_service import SalesContractTermService
+from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+    document_line_dual_quantity_for_push,
+)
 from core.utils.timezone_utils import resolve_business_datetime, to_api_isoformat
 
 SALES_CONTRACT_SORTABLE_FIELDS = frozenset({
@@ -274,6 +277,7 @@ class SalesContractService(AppBaseService[SalesContract]):
             "remaining_amount": rem_amt,
             "price_type": contract.price_type,
             "currency_code": contract.currency_code,
+            "exchange_rate": contract.exchange_rate,
             "status": contract.status,
             "review_status": contract.review_status,
             "reviewer_id": contract.reviewer_id,
@@ -310,6 +314,7 @@ class SalesContractService(AppBaseService[SalesContract]):
                     uuid=str(it.uuid),
                     tenant_id=it.tenant_id,
                     contract_id=it.contract_id,
+                    line_no=it.line_no,
                     material_id=it.material_id,
                     material_code=it.material_code,
                     material_name=it.material_name,
@@ -318,6 +323,9 @@ class SalesContractService(AppBaseService[SalesContract]):
                     partner_material_code=getattr(it, "partner_material_code", None),
                     partner_material_name=getattr(it, "partner_material_name", None),
                     material_unit=it.material_unit,
+                    aux_quantity=getattr(it, "aux_quantity", None),
+                    aux_unit=getattr(it, "aux_unit", None),
+                    unit_conversion_rate=getattr(it, "unit_conversion_rate", None),
                     contract_quantity=it.contract_quantity,
                     released_quantity=it.released_quantity,
                     unit_price=it.unit_price,
@@ -402,6 +410,9 @@ class SalesContractService(AppBaseService[SalesContract]):
             enrich_line_dicts_with_partner_snapshots,
             snapshot_kwargs_for_orm,
         )
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_write_kwargs,
+        )
 
         rows = [it.model_dump() for it in items]
         rows = await enrich_line_dicts_with_partner_snapshots(
@@ -410,7 +421,7 @@ class SalesContractService(AppBaseService[SalesContract]):
             partner_id=int(customer_id or 0) or None,
             lines=rows,
         )
-        for it, row in zip(items, rows):
+        for line_idx, (it, row) in enumerate(zip(items, rows), start=1):
             spec = row.get("material_spec") if row.get("material_spec") else it.material_spec
             line_amt = SalesContractService._line_release_amount(
                 it, Decimal(str(it.contract_quantity or 0)), price_type
@@ -418,6 +429,7 @@ class SalesContractService(AppBaseService[SalesContract]):
             await SalesContractItem.create(
                 tenant_id=tenant_id,
                 contract_id=contract_id,
+                line_no=getattr(it, "line_no", None) or line_idx,
                 material_id=it.material_id,
                 material_code=it.material_code,
                 material_name=it.material_name,
@@ -430,6 +442,8 @@ class SalesContractService(AppBaseService[SalesContract]):
                 variant_attributes=it.variant_attributes,
                 delivery_date=it.delivery_date,
                 notes=it.notes,
+                # 行双计量：表头明细表录入的副数量三字段要落行，否则保存即丢
+                **document_line_dual_quantity_write_kwargs(it),
                 **snapshot_kwargs_for_orm(row),
             )
 
@@ -635,6 +649,7 @@ class SalesContractService(AppBaseService[SalesContract]):
                 discount_amount=discount,
                 price_type=data.price_type or DEFAULT_SALES_PRICE_TYPE,
                 currency_code=data.currency_code or "CNY",
+                exchange_rate=getattr(data, "exchange_rate", None) or Decimal("1"),
                 status="草稿",
                 review_status=ReviewStatus.PENDING,
                 # 销售员未指定时回填创建人：数据范围/列表「我的」均按销售员口径过滤，
@@ -1854,12 +1869,19 @@ class SalesContractService(AppBaseService[SalesContract]):
             order_qty += qty
             contract_items.append(
                 SalesContractItemCreate(
+                    line_no=getattr(it, "line_no", None),
                     material_id=it.material_id,
                     material_code=it.material_code,
                     material_name=it.material_name,
                     material_spec=it.material_spec,
+                    material_model=getattr(it, "material_model", None),
+                    partner_material_code=getattr(it, "partner_material_code", None),
+                    partner_material_name=getattr(it, "partner_material_name", None),
                     material_unit=it.material_unit,
                     contract_quantity=qty,
+                    **document_line_dual_quantity_for_push(
+                        it, source_primary_qty=qty, push_primary_qty=qty
+                    ),
                     unit_price=it.unit_price,
                     tax_rate=getattr(it, "tax_rate", None) or Decimal("0"),
                     total_amount=it.total_amount,
@@ -1882,6 +1904,7 @@ class SalesContractService(AppBaseService[SalesContract]):
             valid_to=order.delivery_date,
             price_type=getattr(order, "price_type", None) or DEFAULT_SALES_PRICE_TYPE,
             currency_code=getattr(order, "currency_code", None) or "CNY",
+            exchange_rate=getattr(order, "exchange_rate", None) or Decimal("1"),
             salesman_id=order.salesman_id,
             salesman_name=order.salesman_name,
             shipping_address=order.shipping_address,
@@ -1968,6 +1991,10 @@ class SalesContractService(AppBaseService[SalesContract]):
         从销售合同构建 SalesOrderCreate（不写库、不占用释放量）。
         返回 (contract, 全部明细, SalesOrderCreate)。
         """
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_for_push,
+        )
+
         contract = await self._get_contract_checked(
             tenant_id, contract_id, current_user=current_user
         )
@@ -2002,11 +2029,19 @@ class SalesContractService(AppBaseService[SalesContract]):
         delivery_date = min(valid_dates) if valid_dates else contract.contract_date
         so_items = [
             SalesOrderItemCreate(
+                line_no=it.line_no,
                 material_id=it.material_id,
                 material_code=it.material_code,
                 material_name=it.material_name,
                 material_spec=it.material_spec,
+                material_model=getattr(it, "material_model", None),
+                partner_material_code=getattr(it, "partner_material_code", None),
+                partner_material_name=getattr(it, "partner_material_name", None),
                 material_unit=it.material_unit,
+                # 按本次释放数量带副数量（部分释放时按主数量比例缩放），行换算率原样
+                **document_line_dual_quantity_for_push(
+                    it, source_primary_qty=it.contract_quantity, push_primary_qty=qty
+                ),
                 required_quantity=qty,
                 delivery_date=it.delivery_date or delivery_date,
                 unit_price=it.unit_price,
@@ -2049,7 +2084,9 @@ class SalesContractService(AppBaseService[SalesContract]):
             contract_code=contract.contract_code,
             is_release_order=contract.contract_type == self.CONTRACT_TYPE_FRAMEWORK,
             currency_code=contract.currency_code or "CNY",
+            exchange_rate=getattr(contract, "exchange_rate", None) or Decimal("1"),
             notes=contract.notes or f"由框架合同 {contract.contract_code} 释放",
+            attachments=getattr(contract, "attachments", None),
             term_group_id=contract.term_group_id,
             contract_terms=contract.contract_terms,
             items=so_items,

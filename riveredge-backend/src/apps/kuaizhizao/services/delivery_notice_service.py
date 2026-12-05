@@ -7,7 +7,7 @@ Author: RiverEdge Team
 Date: 2026-02-19
 """
 
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Sequence, Tuple
 from datetime import date, datetime
 from decimal import Decimal
 from tortoise.transactions import in_transaction
@@ -29,6 +29,12 @@ from apps.kuaizhizao.schemas.delivery_notice import (
     DeliveryNoticePullCandidate,
     DeliveryNoticePullPreviewLine,
     DeliveryNoticePullPreviewResponse,
+)
+from apps.kuaizhizao.utils.document_line_material_snapshot import (
+    partner_snapshot_fields_from_source_line,
+)
+from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+    document_line_dual_quantity_for_push,
 )
 from infra.exceptions.exceptions import NotFoundError, BusinessLogicError, ValidationError
 from infra.services.business_config_service import BusinessConfigService
@@ -137,16 +143,27 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
         item_ids: List[int],
     ) -> Dict[int, float]:
         """已通知量按销售出库明细归属，不能按送货单头表出库单号。"""
+        noticed, _noticed_aux = await self._noticed_qty_by_sales_delivery_item_ids(
+            tenant_id, item_ids
+        )
+        return noticed
+
+    async def _noticed_qty_by_sales_delivery_item_ids(
+        self,
+        tenant_id: int,
+        item_ids: List[int],
+    ) -> Tuple[Dict[int, float], Dict[int, Decimal]]:
+        """已通知主数量 / 副数量，均按销售出库明细归属（副数量不按主数量比例反推）。"""
         selected = [int(v) for v in item_ids if v is not None]
         if not selected:
-            return {}
+            return {}, {}
         notice_items = await DeliveryNoticeItem.filter(
             tenant_id=tenant_id,
             delivery_item_id__in=selected,
         ).all()
         notice_ids = {int(row.notice_id) for row in notice_items if row.notice_id is not None}
         if not notice_ids:
-            return {}
+            return {}, {}
         active_ids = {
             int(row)
             for row in await DeliveryNotice.filter(
@@ -156,6 +173,7 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
             ).values_list("id", flat=True)
         }
         noticed: Dict[int, float] = {}
+        noticed_aux: Dict[int, Decimal] = {}
         for row in notice_items:
             if int(row.notice_id) not in active_ids:
                 continue
@@ -163,7 +181,10 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
             if item_id <= 0:
                 continue
             noticed[item_id] = noticed.get(item_id, 0.0) + float(row.notice_quantity or 0)
-        return noticed
+            aux = getattr(row, "aux_quantity", None)
+            if aux is not None:
+                noticed_aux[item_id] = noticed_aux.get(item_id, Decimal("0")) + Decimal(str(aux))
+        return noticed, noticed_aux
 
     async def list_delivery_notice_pull_lines(
         self,
@@ -211,10 +232,12 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
             tenant_id=tenant_id,
             delivery_id__in=list(delivery_by_id.keys()),
         ).all()
-        noticed_by_item = await self.noticed_qty_by_sales_delivery_item_ids(
+        noticed_by_item, noticed_aux_by_item = await self._noticed_qty_by_sales_delivery_item_ids(
             tenant_id,
             [int(row.id) for row in items if row.id is not None],
         )
+        from apps.kuaizhizao.utils.pull_open_line_quantity import enrich_pull_line_from_source_item
+
         kw = (keyword or "").strip().lower()
         lines: List[Dict[str, Any]] = []
         for item in items:
@@ -241,23 +264,29 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                 haystack = " ".join([material_code, material_name, material_spec]).lower()
                 if kw not in haystack:
                     continue
+            row: Dict[str, Any] = {
+                "id": int(item.id),
+                "sales_delivery_id": int(item.delivery_id),
+                "delivery_code": delivery.delivery_code,
+                "customer_id": delivery.customer_id,
+                "customer_name": delivery.customer_name,
+                "material_id": item.material_id,
+                "material_code": material_code,
+                "material_name": material_name,
+                "material_spec": material_spec or None,
+                **partner_snapshot_fields_from_source_line(item),
+                "unit": item.material_unit or "个",
+                "required_date": sales_delivery_reference_date_str(delivery),
+            }
             lines.append(
-                {
-                    "id": int(item.id),
-                    "sales_delivery_id": int(item.delivery_id),
-                    "delivery_code": delivery.delivery_code,
-                    "customer_id": delivery.customer_id,
-                    "customer_name": delivery.customer_name,
-                    "material_id": item.material_id,
-                    "material_code": material_code,
-                    "material_name": material_name,
-                    "material_spec": material_spec or None,
-                    "unit": item.material_unit or "个",
-                    "suggested_quantity": qty,
-                    "pushed_quantity": pushed,
-                    "remaining_quantity": remaining,
-                    "required_date": sales_delivery_reference_date_str(delivery),
-                }
+                enrich_pull_line_from_source_item(
+                    row,
+                    item,
+                    suggested_primary=qty,
+                    pushed_primary=pushed,
+                    remaining_primary=remaining,
+                    occupied_aux_pushed=noticed_aux_by_item.get(int(item.id), Decimal("0")),
+                )
             )
         lines.sort(
             key=lambda row: (
@@ -330,20 +359,27 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                 remaining_items.append(item)
                 notice_items.append(
                     DeliveryNoticeItemCreate(
+                        line_no=int(getattr(item, "line_no", 0) or 0) or len(notice_items) + 1,
                         material_id=int(item.material_id),
                         material_code=str(item.material_code or ""),
                         material_name=str(item.material_name or ""),
                         material_spec=item.material_spec or "",
+                        **partner_snapshot_fields_from_source_line(item),
                         material_unit=str(item.material_unit or "个"),
                         notice_quantity=qty,
+                        **document_line_dual_quantity_for_push(
+                            item, source_primary_qty=item.delivery_quantity, push_primary_qty=qty
+                        ),
                         unit_price=float(item.unit_price or 0),
                         delivery_item_id=int(item.id),
+                        notes=getattr(item, "notes", None),
                     )
                 )
             if not notice_items:
                 raise BusinessLogicError("所选明细已全部通知，无法创建送货单")
             primary = delivery_by_id[int(remaining_items[0].delivery_id)]
             planned = sales_delivery_reference_date(primary) or to_site_date(resolve_business_datetime())
+            # 送货日期（单据日期）取来源出库单的出库日期；承运与运单号随出库单带过来
             created = await self.create_delivery_notice(
                 tenant_id,
                 DeliveryNoticeCreate(
@@ -356,6 +392,9 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                     customer_contact=getattr(primary, "customer_contact", None),
                     customer_phone=getattr(primary, "customer_phone", None),
                     planned_delivery_date=planned,
+                    notice_date=planned,
+                    carrier=getattr(primary, "shipping_method", None),
+                    tracking_number=getattr(primary, "tracking_number", None),
                     shipping_address=getattr(primary, "shipping_address", None),
                     items=notice_items,
                 ),
@@ -491,6 +530,10 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                     pushed_quantity=0.0,
                     max_push_quantity=qty,
                     unit_price=float(item.unit_price or 0),
+                    **document_line_dual_quantity_for_push(
+                        item, source_primary_qty=item.delivery_quantity, push_primary_qty=qty
+                    ),
+                    **partner_snapshot_fields_from_source_line(item),
                 )
             )
 
@@ -560,9 +603,20 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
             today = today_site_str()
             code = await self.generate_code(tenant_id, "DELIVERY_NOTICE_CODE", prefix=f"DN{today}")
 
-            dump = notice_data.model_dump(exclude_unset=True, exclude={"items", "notice_code"})
+            dump = notice_data.model_dump(exclude_unset=True, exclude={"items", "notice_code", "notice_date"})
             if notice_data.notice_code:
                 code = notice_data.notice_code
+            # 送货日期（单据日期）：传了用传的；否则取来源出库单的出库日期，没有来源单则取当天
+            if "notice_date" in (getattr(notice_data, "model_fields_set", set()) or set()):
+                dump["notice_date"] = notice_data.notice_date
+            elif source_delivery is not None:
+                from apps.kuaizhizao.utils.sales_delivery_helper import sales_delivery_reference_date
+
+                dump["notice_date"] = sales_delivery_reference_date(source_delivery) or to_site_date(
+                    resolve_business_datetime()
+                )
+            else:
+                dump["notice_date"] = to_site_date(resolve_business_datetime())
 
             user_info = await self.get_user_info(created_by)
             notice = await DeliveryNotice.create(
@@ -576,42 +630,17 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
             )
 
             items = getattr(notice_data, "items", None) or []
-            total_quantity = Decimal(0)
-            total_amount = Decimal(0)
             price_type = None
-            delivery_line_by_id: Dict[int, SalesDeliveryItem] = {}
             if source_delivery is not None:
                 from apps.kuaizhizao.constants.price_type import normalize_price_type
 
                 price_type = normalize_price_type(getattr(source_delivery, "price_type", None))
-            di_ids = {
-                int(getattr(it, "delivery_item_id", 0) or 0)
-                for it in items
-                if int(getattr(it, "delivery_item_id", 0) or 0) > 0
-            }
-            if di_ids:
-                for row in await SalesDeliveryItem.filter(tenant_id=tenant_id, id__in=list(di_ids)):
-                    delivery_line_by_id[int(row.id)] = row
-            for item_data in items:
-                qty = Decimal(str(item_data.notice_quantity))
-                di_id = int(getattr(item_data, "delivery_item_id", 0) or 0)
-                delivery_line = delivery_line_by_id.get(di_id) if di_id > 0 else None
-                amt = self._delivery_notice_line_amount(
-                    qty,
-                    item_data.unit_price,
-                    sales_delivery_item=delivery_line,
-                    price_type=price_type,
-                )
-                await DeliveryNoticeItem.create(
-                    tenant_id=tenant_id,
-                    notice_id=notice.id,
-                    notice_quantity=qty,
-                    unit_price=Decimal(str(item_data.unit_price or 0)),
-                    total_amount=amt,
-                    **item_data.model_dump(exclude_unset=True, exclude={"notice_quantity", "unit_price", "total_amount"})
-                )
-                total_quantity += qty
-                total_amount += amt
+            total_quantity, total_amount = await self._write_notice_items(
+                tenant_id=tenant_id,
+                notice=notice,
+                items=items,
+                price_type=price_type,
+            )
 
             await DeliveryNotice.filter(tenant_id=tenant_id, id=notice.id).update(
                 total_quantity=total_quantity,
@@ -619,6 +648,82 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
             )
             notice = await DeliveryNotice.get(tenant_id=tenant_id, id=notice.id)
             return DeliveryNoticeResponse.model_validate(notice)
+
+    async def _write_notice_items(
+        self,
+        *,
+        tenant_id: int,
+        notice: DeliveryNotice,
+        items: Sequence[DeliveryNoticeItemCreate],
+        price_type: Optional[str],
+    ) -> tuple[Decimal, Decimal]:
+        """重建送货单明细并返回合计数量 / 金额（新建与编辑共用）。
+
+        行快照：规格/型号取物料主数据；客户料号/品名行上没带时按客户映射补全，
+        关联了销售出库行的优先沿用出库行的快照与副数量（下推带入的值保留）。
+        """
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            apply_snapshot_to_line_dict,
+            resolve_line_material_snapshots,
+        )
+
+        snapshots = await resolve_line_material_snapshots(
+            tenant_id,
+            partner_type="customer",
+            partner_id=notice.customer_id,
+            material_ids=[int(it.material_id) for it in items if it.material_id],
+        )
+        delivery_line_by_id: Dict[int, SalesDeliveryItem] = {}
+        di_ids = {
+            int(getattr(it, "delivery_item_id", 0) or 0)
+            for it in items
+            if int(getattr(it, "delivery_item_id", 0) or 0) > 0
+        }
+        if di_ids:
+            for row in await SalesDeliveryItem.filter(tenant_id=tenant_id, id__in=list(di_ids)):
+                delivery_line_by_id[int(row.id)] = row
+
+        await DeliveryNoticeItem.filter(tenant_id=tenant_id, notice_id=notice.id).delete()
+        total_quantity = Decimal(0)
+        total_amount = Decimal(0)
+        for index, item_data in enumerate(items, start=1):
+            qty = Decimal(str(item_data.notice_quantity))
+            di_id = int(getattr(item_data, "delivery_item_id", 0) or 0)
+            delivery_line = delivery_line_by_id.get(di_id) if di_id > 0 else None
+            amt = self._delivery_notice_line_amount(
+                qty,
+                item_data.unit_price,
+                sales_delivery_item=delivery_line,
+                price_type=price_type,
+            )
+            line_values: Dict[str, Any] = dict(
+                item_data.model_dump(
+                    exclude_unset=True,
+                    exclude={"notice_quantity", "unit_price", "total_amount", "line_no"},
+                )
+            )
+            if delivery_line is not None:
+                for key, src_val in partner_snapshot_fields_from_source_line(delivery_line).items():
+                    if not str(line_values.get(key) or "").strip():
+                        line_values[key] = src_val
+                for key in ("aux_quantity", "aux_unit", "unit_conversion_rate"):
+                    if line_values.get(key) is None:
+                        line_values[key] = getattr(delivery_line, key, None)
+            snapshot = snapshots.get(int(item_data.material_id)) if item_data.material_id else None
+            if snapshot is not None:
+                apply_snapshot_to_line_dict(line_values, snapshot)
+            await DeliveryNoticeItem.create(
+                tenant_id=tenant_id,
+                notice_id=notice.id,
+                line_no=getattr(item_data, "line_no", None) or index,
+                notice_quantity=qty,
+                unit_price=Decimal(str(item_data.unit_price or 0)),
+                total_amount=amt,
+                **line_values,
+            )
+            total_quantity += qty
+            total_amount += amt
+        return total_quantity, total_amount
 
     async def get_delivery_notice_by_id(
         self,
@@ -742,17 +847,40 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
         notice_data: DeliveryNoticeUpdate,
         updated_by: int
     ) -> DeliveryNoticeResponse:
-        """更新送货单"""
-        notice = await self.get_delivery_notice_by_id(tenant_id, notice_id)
-        if notice.status != "待发送":
+        """更新送货单（待发送状态）：表头按传入字段更新；传了明细则整单重建并重算合计。"""
+        existing = await self.get_delivery_notice_by_id(tenant_id, notice_id)
+        if existing.status != "待发送":
             raise BusinessLogicError("只能更新待发送状态的送货单")
 
         async with in_transaction():
-            dump = notice_data.model_dump(exclude_unset=True, exclude={"notice_code"})
+            dump = notice_data.model_dump(exclude_unset=True, exclude={"notice_code", "items"})
             user_info = await self.get_user_info(updated_by)
             dump["updated_by"] = updated_by
             dump["updated_by_name"] = user_info["name"]
             await DeliveryNotice.filter(tenant_id=tenant_id, id=notice_id).update(**dump)
+            if notice_data.items is not None:
+                if not notice_data.items:
+                    raise BusinessLogicError("送货单必须至少包含一条明细")
+                notice = await DeliveryNotice.get(tenant_id=tenant_id, id=notice_id)
+                # 行金额口径沿用来源出库单的价格类型（与建单一致）
+                price_type = None
+                if notice.sales_delivery_id:
+                    source_delivery = await SalesDelivery.get_or_none(
+                        tenant_id=tenant_id, id=notice.sales_delivery_id
+                    )
+                    if source_delivery is not None:
+                        from apps.kuaizhizao.constants.price_type import normalize_price_type
+
+                        price_type = normalize_price_type(getattr(source_delivery, "price_type", None))
+                total_quantity, total_amount = await self._write_notice_items(
+                    tenant_id=tenant_id,
+                    notice=notice,
+                    items=notice_data.items,
+                    price_type=price_type,
+                )
+                await DeliveryNotice.filter(tenant_id=tenant_id, id=notice_id).update(
+                    total_quantity=total_quantity, total_amount=total_amount
+                )
             return DeliveryNoticeResponse.model_validate(
                 await DeliveryNotice.get(tenant_id=tenant_id, id=notice_id)
             )

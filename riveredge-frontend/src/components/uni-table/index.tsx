@@ -794,19 +794,27 @@ export interface UniTableProps<T extends Record<string, any> = Record<string, an
    */
   toolBarActionsBeforeCreate?: ReactNode[]
   /**
-   * **3.1 左侧**，紧接在新建（含 uni-pull 入口）之后的节点（典型：`UniPushToolbarButton` / uni-push）。
+   * **3.1 左侧**，紧接在新建之后：下推。加载预设不要放这里。
    */
   toolBarActionsAfterCreate?: ReactNode[]
+  /**
+   * **3.1 左侧**，紧接在删除之后：提交。业务单据再挂按钮。
+   */
+  toolBarActionsSubmit?: ReactNode[]
+  /**
+   * **3.1 左侧**，紧接在提交之后：审核。业务单据再挂按钮。
+   */
+  toolBarActionsAudit?: ReactNode[]
   /**
    * **3.1 左侧**追加的功能节点（与新建、`toolBarRender` 注入、删除、编辑等同一 `Space`）。
    */
   toolBarActions?: ReactNode[]
   /**
-   * **3.1 左侧**，紧接在删除（uni-batch 删除预设）之后的节点（如下推后的说明、与删除无关的按钮）。
+   * **3.1 左侧**，紧接在审核之后：批量操作。与新建、下推、删除、提交、审核挨在一起。
    */
   toolBarActionsAfterDelete?: ReactNode[]
   /**
-   * **3.1 左侧**，批量功能区（uni-batch）后的通用业务动作。
+   * **3.1 左侧**，固定按钮组之后：加载预设、一键展开及其他。
    */
   toolBarActionsAfterBatch?: ReactNode[]
   /**
@@ -1343,6 +1351,8 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   onRowEditDelete,
   toolBarActionsBeforeCreate = [],
   toolBarActionsAfterCreate = [],
+  toolBarActionsSubmit = [],
+  toolBarActionsAudit = [],
   toolBarActions = [],
   toolBarActionsAfterDelete = [],
   toolBarActionsAfterBatch = [],
@@ -3102,6 +3112,14 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       )
     }
 
+    if (toolBarActionsSubmit.length > 0) {
+      actions.push(...withToolbarItemKeys(toolBarActionsSubmit, 'uni-tb-submit'))
+    }
+
+    if (toolBarActionsAudit.length > 0) {
+      actions.push(...withToolbarItemKeys(toolBarActionsAudit, 'uni-tb-audit'))
+    }
+
     if (toolBarActionsAfterDelete.length > 0) {
       actions.push(...withToolbarItemKeys(toolBarActionsAfterDelete, 'uni-tb-after-delete'))
     }
@@ -3321,6 +3339,8 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       headerActions,
       toolBarActionsBeforeCreate,
       toolBarActionsAfterCreate,
+      toolBarActionsSubmit,
+      toolBarActionsAudit,
       toolBarActions,
       toolBarActionsAfterDelete,
       toolBarActionsAfterBatch,

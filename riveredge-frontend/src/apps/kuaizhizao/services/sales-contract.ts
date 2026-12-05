@@ -19,6 +19,9 @@ export interface SalesContractItem {
 
   id?: number;
 
+  /** 行号（后端按明细顺序落行，下推时带到订单行） */
+  line_no?: number;
+
   material_id: number;
 
   material_code: string;
@@ -118,6 +121,9 @@ export interface SalesContract {
   price_type?: string;
 
   currency_code?: string;
+
+  /** 汇率（1 外币 = N 本位币；本位币恒为 1），下推订单时带到订单 */
+  exchange_rate?: number | string;
 
   status?: string;
 

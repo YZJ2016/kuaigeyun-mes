@@ -36,8 +36,28 @@ class MessageTemplateService:
     @staticmethod
     def build_message_template_response(
         message_template: MessageTemplate,
+        *,
+        summary: bool = False,
     ) -> MessageTemplateResponse:
         category_uuid, category_name = read_category_uuid_name(message_template)
+        if summary:
+            payload = {
+                "uuid": message_template.uuid,
+                "tenant_id": message_template.tenant_id,
+                "name": message_template.name,
+                "code": message_template.code,
+                "type": message_template.type,
+                "description": message_template.description,
+                "subject": message_template.subject,
+                "content": "",
+                "variables": None,
+                "is_active": message_template.is_active,
+                "created_at": message_template.created_at,
+                "updated_at": message_template.updated_at,
+                "category_uuid": category_uuid,
+                "category_name": category_name,
+            }
+            return MessageTemplateResponse.model_validate(payload)
         payload = message_template.__dict__.copy()
         if "id" in payload:
             del payload["id"]
@@ -202,6 +222,7 @@ class MessageTemplateService:
         installed_app_codes: Optional[Set[str]] = None,
         category_uuid: Optional[UUID] = None,
         no_category: bool = False,
+        summary: bool = False,
     ) -> List[MessageTemplate]:
         """
         获取消息模板列表
@@ -229,7 +250,23 @@ class MessageTemplateService:
             category_uuid=category_uuid,
             no_category=no_category,
         )
-        return await query.order_by("-created_at").offset(skip).limit(limit).prefetch_related("category").all()
+        listed = query.order_by("-created_at").offset(skip).limit(limit)
+        if summary:
+            listed = listed.only(
+                "id",
+                "uuid",
+                "tenant_id",
+                "name",
+                "code",
+                "type",
+                "description",
+                "subject",
+                "is_active",
+                "created_at",
+                "updated_at",
+                "category_id",
+            )
+        return await listed.prefetch_related("category").all()
 
     @staticmethod
     async def count_message_templates(

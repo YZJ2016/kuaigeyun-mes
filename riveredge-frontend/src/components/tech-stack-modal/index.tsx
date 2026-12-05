@@ -672,6 +672,7 @@ const TechStackModal: React.FC<TechStackModalProps> = ({ open, onCancel }) => {
       align: 'center' as const,
       render: (value: boolean) => (
         <Tag
+          className="tech-stack-commercial-tag"
           color={value ? 'success' : 'error'}
           icon={value ? <CheckCircle2 size={12} strokeWidth={1.75} /> : <XCircle size={12} strokeWidth={1.75} />}
         >

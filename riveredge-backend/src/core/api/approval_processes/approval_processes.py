@@ -15,6 +15,7 @@ from core.schemas.approval_process import (
     ApprovalProcessUpdate,
     ApprovalProcessResponse,
 )
+from core.schemas.base import CountResponse
 from core.schemas.resource_category import (
     ResourceCategoryCreate,
     ResourceCategoryUpdate,
@@ -61,6 +62,7 @@ async def _to_response_model(
     *,
     tenant_id: int | None = None,
     pending_instance_count: int | None = None,
+    summary: bool = False,
 ) -> ApprovalProcessResponse:
     canonical_name = ApprovalProcessService._resolve_canonical_name(
         getattr(approval_process, "code", None),
@@ -72,14 +74,16 @@ async def _to_response_model(
         "name": canonical_name or approval_process.name,
         "code": approval_process.code,
         "description": approval_process.description,
-        "nodes": _normalize_json_object(getattr(approval_process, "nodes", None), "nodes", approval_process.uuid),
-        "config": _normalize_json_object(getattr(approval_process, "config", None), "config", approval_process.uuid),
+        "nodes": {} if summary else _normalize_json_object(getattr(approval_process, "nodes", None), "nodes", approval_process.uuid),
+        "config": {} if summary else _normalize_json_object(getattr(approval_process, "config", None), "config", approval_process.uuid),
         "is_active": approval_process.is_active,
         "version": getattr(approval_process, "version", 1) or 1,
         "published_version": getattr(approval_process, "published_version", 1) or 1,
-        "draft_nodes": _normalize_json_object(
-            getattr(approval_process, "draft_nodes", None), "draft_nodes", approval_process.uuid
-        ) if getattr(approval_process, "draft_nodes", None) else None,
+        "draft_nodes": None if summary else (
+            _normalize_json_object(
+                getattr(approval_process, "draft_nodes", None), "draft_nodes", approval_process.uuid
+            ) if getattr(approval_process, "draft_nodes", None) else None
+        ),
         "created_at": approval_process.created_at,
         "updated_at": approval_process.updated_at,
     }
@@ -138,6 +142,7 @@ async def list_approval_processes(
     for_audit_config: bool = Query(False, description="配置中心审核设置：返回全部审核开关流程"),
     category_uuid: Optional[UUID] = Query(None, description="分类 UUID 筛选"),
     no_category: bool = Query(False, description="仅未分类"),
+    summary: bool = Query(False, description="列表摘要：不读取流程节点与配置"),
     tenant_id: int = Depends(get_current_tenant),
 ):
     """
@@ -170,6 +175,7 @@ async def list_approval_processes(
             for_audit_config=for_audit_config,
             category_uuid=category_uuid,
             no_category=no_category,
+            summary=summary,
         )
     except Exception as e:
         logger.exception(
@@ -197,6 +203,7 @@ async def list_approval_processes(
                     ap,
                     tenant_id=tenant_id,
                     pending_instance_count=int(pending_by_process.get(pid, 0)),
+                    summary=summary,
                 )
             )
         except (PydanticValidationError, Exception) as e:
@@ -207,6 +214,31 @@ async def list_approval_processes(
                 e,
             )
     return result
+
+
+@router.get("/count", response_model=CountResponse)
+async def count_approval_processes(
+    is_active: Optional[bool] = Query(None, description="是否启用（可选）"),
+    keyword: Optional[str] = Query(None, description="模糊搜索（名称、代码、描述）"),
+    category_uuid: Optional[UUID] = Query(None, description="分类 UUID 筛选"),
+    no_category: bool = Query(False, description="仅未分类"),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """与列表同一套筛选的总数。不拉取流程节点。"""
+    if category_uuid and no_category:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="category_uuid 与 no_category 不能同时使用",
+        )
+    total = await ApprovalProcessService.count_approval_processes(
+        tenant_id=tenant_id,
+        is_active=is_active,
+        keyword=keyword,
+        installed_app_codes=await get_installed_application_codes(tenant_id),
+        category_uuid=category_uuid,
+        no_category=no_category,
+    )
+    return CountResponse(total=total)
 
 
 @router.get("/auditable")

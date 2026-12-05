@@ -5,7 +5,8 @@ import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Alert, App, Button, Card, Checkbox, Col, Row, Space, Spin, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Col, Row, Space, Spin, Table, Typography } from 'antd';
+import { renderSystemStatusTag } from '../utils/systemListPresentation';
 import { CloudDownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   getInitConfig,
@@ -218,10 +219,11 @@ export const TenantInitDataPanel: React.FC = () => {
                   dataIndex: 'success',
                   width: 100,
                   render: (ok: boolean) =>
-                    ok ? (
-                      <Tag color="success">{t('pages.system.configCenter.tenantInit.statusSuccess')}</Tag>
-                    ) : (
-                      <Tag color="error">{t('pages.system.configCenter.tenantInit.statusFailed')}</Tag>
+                    renderSystemStatusTag(
+                      ok
+                        ? t('pages.system.configCenter.tenantInit.statusSuccess')
+                        : t('pages.system.configCenter.tenantInit.statusFailed'),
+                      ok ? 'success' : 'error',
                     ),
                 },
                 {

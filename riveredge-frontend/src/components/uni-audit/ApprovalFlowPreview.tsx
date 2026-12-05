@@ -182,9 +182,8 @@ function ApprovalFlowPreviewCanvas({
     return null;
   }
 
-  // 提交/审核动作弹窗父级常无定高：height=100% 会塌成一条；预览区保底高度避免流程图缩成小方块
-  const resolvedMinHeight =
-    typeof height === 'number' ? height : 360;
+  // 数字高度由调用方给定；百分比高度跟着外层盒子走，外层已用视口算出高度
+  const resolvedMinHeight = typeof height === 'number' ? height : 0;
 
   return (
     <div

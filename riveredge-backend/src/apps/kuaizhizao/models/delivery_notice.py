@@ -34,6 +34,7 @@ class DeliveryNotice(BaseModel):
 
     # 物流信息
     planned_delivery_date = fields.DateField(null=True, description="预计送达日期")
+    notice_date = fields.DateField(null=True, description="送货日期（单据日期）")
     carrier = fields.CharField(max_length=100, null=True, description="承运商/物流方式")
     tracking_number = fields.CharField(max_length=100, null=True, description="运单号")
     shipping_address = fields.TextField(null=True, description="收货地址")

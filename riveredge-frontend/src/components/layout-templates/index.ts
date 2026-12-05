@@ -33,6 +33,8 @@ export type { FormModalTemplateProps } from './FormModalTemplate'
 // 独立新建/编辑页布局
 export { DocumentFormPageLayout } from './DocumentFormPageLayout'
 export type { DocumentFormPageLayoutProps } from './DocumentFormPageLayout'
+export { DocumentDetailPageLayout } from './DocumentDetailPageLayout'
+export type { DocumentDetailPageLayoutProps } from './DocumentDetailPageLayout'
 export { DocumentFormPageHeaderActions } from './DocumentFormPageHeaderActions'
 export type { DocumentFormPageHeaderActionsProps } from './DocumentFormPageHeaderActions'
 export { ProjectWorkbenchToolbar } from './ProjectWorkbenchToolbar'

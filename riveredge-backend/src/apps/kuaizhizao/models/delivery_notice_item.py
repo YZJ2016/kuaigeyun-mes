@@ -12,9 +12,16 @@ from core.models.base import BaseModel
 from apps.kuaizhizao.models.mixins.document_line_partner_material import (
     DocumentLinePartnerMaterialSnapshotMixin,
 )
+from apps.kuaizhizao.models.mixins.document_line_dual_quantity import (
+    DocumentLineDualQuantityMixin,
+)
 
 
-class DeliveryNoticeItem(DocumentLinePartnerMaterialSnapshotMixin, BaseModel):
+class DeliveryNoticeItem(
+    DocumentLinePartnerMaterialSnapshotMixin,
+    DocumentLineDualQuantityMixin,
+    BaseModel,
+):
     """
     送货单明细
 
@@ -22,6 +29,7 @@ class DeliveryNoticeItem(DocumentLinePartnerMaterialSnapshotMixin, BaseModel):
     """
     tenant_id = fields.IntField(description="租户ID")
     notice_id = fields.IntField(description="通知单ID")
+    line_no = fields.IntField(null=True, description="行号")
 
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")

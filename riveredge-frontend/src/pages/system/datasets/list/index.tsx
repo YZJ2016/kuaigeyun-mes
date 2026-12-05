@@ -24,6 +24,7 @@ import { renderSystemActiveTag, renderSystemTypeMarker } from '../../utils/syste
 import { EditOutlined, DeleteOutlined, EyeOutlined, PlayCircleOutlined, CopyOutlined, HighlightOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { UniTable } from '../../../../components/uni-table';
+import { toolbarBatchDisableIcon, toolbarBatchEnableIcon } from '../../../../components/uni-table/toolbarActionSpec';
 import { DetailDrawerActions, FormModalTemplate, MODAL_CONFIG, TwoColumnLayout } from '../../../../components/layout-templates';
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
@@ -767,18 +768,12 @@ const DatasetListPage: React.FC = () => {
             onChange: setSelectedRowKeys,
           }}
           showDeleteButton
-        deleteConfirmTitle={t('pages.system.datasets.confirmBatchDelete', { count: selectedRowKeys.length })}
-          
+          deleteConfirmTitle={t('pages.system.datasets.confirmBatchDelete', { count: selectedRowKeys.length })}
           onDelete={handleBatchDelete}
-          deleteButtonText={t('common.batchDelete')}
-          toolBarRender={() =>
-            selectedRowKeys.length > 0
-              ? [
-                  <Button {...rowActionKind('update')} key="batch-enable" onClick={() => handleBatchStatus(true)}>{t('pages.system.datasets.batchEnable')}</Button>,
-                  <Button {...rowActionKind('update')} key="batch-disable" onClick={() => handleBatchStatus(false)}>{t('pages.system.datasets.batchDisable')}</Button>,
-                ]
-              : []
-          }
+          toolBarActionsAfterDelete={[
+            <Button {...rowActionKind('update')} key="batch-enable" icon={toolbarBatchEnableIcon()} disabled={selectedRowKeys.length === 0} onClick={() => handleBatchStatus(true)}>{t('pages.system.datasets.batchEnable')}</Button>,
+            <Button {...rowActionKind('update')} key="batch-disable" icon={toolbarBatchDisableIcon()} disabled={selectedRowKeys.length === 0} onClick={() => handleBatchStatus(false)}>{t('pages.system.datasets.batchDisable')}</Button>,
+          ]}
           showImportButton
           onImport={async (data) => {
             if (!data || data.length < 2) {

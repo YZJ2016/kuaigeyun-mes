@@ -20,6 +20,7 @@ export type ReceiptRefundPullPreview = DocumentPushPreview & {
   source_code?: string;
   source_type?: 'receipt';
   source_ids?: number[];
+  source_code?: string;
   customer_id?: number;
   customer_name?: string;
   max_push_total?: number;

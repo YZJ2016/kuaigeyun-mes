@@ -6,6 +6,7 @@
 
 from tortoise import fields
 from core.models.base import BaseModel
+from apps.kuaizhizao.constants.price_type import DEFAULT_SALES_PRICE_TYPE
 
 
 class SalesReview(BaseModel):
@@ -59,6 +60,15 @@ class SalesReview(BaseModel):
 
     total_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="明细总数量")
     total_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="明细总金额")
+
+    # 价格口径：评审行单价与金额按价类解释，下推销售订单沿用
+    price_type = fields.CharField(
+        max_length=20,
+        default=DEFAULT_SALES_PRICE_TYPE,
+        description="价格类型：含税单价(tax_inclusive)/不含税单价(tax_exclusive)",
+    )
+    currency_code = fields.CharField(max_length=20, null=True, default="CNY", description="币种")
+    exchange_rate = fields.DecimalField(max_digits=8, decimal_places=4, default=1, description="汇率（1 外币 = N 本位币）")
 
     deleted_at = fields.DatetimeField(null=True, description="删除时间")
 

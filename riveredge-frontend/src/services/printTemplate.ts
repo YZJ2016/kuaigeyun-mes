@@ -36,6 +36,8 @@ export interface PrintTemplateListParams {
   keyword?: string;
   category_uuid?: string;
   no_category?: boolean;
+  /** 列表摘要：不返回模板正文与配置 */
+  summary?: boolean;
 }
 
 export type PrintTemplateCountParams = Omit<PrintTemplateListParams, 'skip' | 'limit'>;

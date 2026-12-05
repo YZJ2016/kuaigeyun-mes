@@ -1230,7 +1230,18 @@ export default function UniTabs({ menuConfig, children, isFullscreen = false, on
    */
   useEffect(() => {
     const state = location.state as ({ closeTab?: string } & Record<string, unknown>) | null;
-    if (!state?.closeTab) return;
+    if (!state?.closeTab) {
+      // 剥离 closeTab 的 replace 只变 state，路由同步 effect 不会再跑：已落到别的页面即关闭流程结束，在此清标志。
+      // 否则标志残留到下一次导航，若恰是同一建单页（取消后再新建、取单进 /new?flow=）会被当成「仍在关闭中」而不建页签。
+      const closingKey = closingTabKeyRef.current;
+      if (
+        closingKey &&
+        !isSameTabIdentity(closingKey, resolveRouteTabKey(location.pathname, location.search))
+      ) {
+        closingTabKeyRef.current = null;
+      }
+      return;
+    }
     const { closeTab, ...rest } = state;
     closingTabKeyRef.current = closeTab;
     removeTab(closeTab);

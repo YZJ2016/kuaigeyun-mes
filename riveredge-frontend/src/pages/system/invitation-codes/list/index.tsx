@@ -10,14 +10,14 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { rowActionKind } from '../../../../components/uni-action';
 import { useTranslation } from 'react-i18next';
 import { ActionType, ProColumns, ProDescriptionsItemProps } from '@ant-design/pro-components';
-import { App, Popconfirm, Button, Tag, Space, Modal } from 'antd';
+import { App, Popconfirm, Button, Space, Modal } from 'antd';
 import { EditOutlined, DeleteOutlined, EyeOutlined, CopyOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../components/uni-table';
 import { ListPageTemplate } from '../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
-import { renderSystemActiveTag } from '../../utils/systemListPresentation';
+import { renderSystemActiveTag, renderSystemStatusTag } from '../../utils/systemListPresentation';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { InvitationCodeFormModal } from '../components/InvitationCodeFormModal';
 import {
@@ -184,7 +184,7 @@ const InvitationCodeListPage: React.FC = () => {
           return (
             <Space>
               {renderSystemActiveTag(t, value, 'common.enabled', 'common.disabled')}
-              {!valid && value && <Tag color="error">{t('field.invitationCode.invalid')}</Tag>}
+              {!valid && value ? renderSystemStatusTag(t('field.invitationCode.invalid'), 'error') : null}
             </Space>
           );
         },
@@ -248,12 +248,10 @@ const InvitationCodeListPage: React.FC = () => {
       },
       render: (_, record) => (
         <Space>
-          <Tag color={record.is_active ? 'success' : 'default'}>
-            {record.is_active ? t('common.enabled') : t('common.disabled')}
-          </Tag>
-          {!isCodeValid(record) && record.is_active && (
-            <Tag color="error">{t('field.invitationCode.invalid')}</Tag>
-          )}
+          {renderSystemActiveTag(t, record.is_active, 'common.enabled', 'common.disabled')}
+          {!isCodeValid(record) && record.is_active
+            ? renderSystemStatusTag(t('field.invitationCode.invalid'), 'error')
+            : null}
         </Space>
       ),
     },

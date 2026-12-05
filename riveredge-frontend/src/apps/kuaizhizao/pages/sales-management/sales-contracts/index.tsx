@@ -230,6 +230,12 @@ import {
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
 
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell';
+import {
+  SalesDocumentExchangeRateField,
+  resolveSalesDocumentExchangeRate,
+  useApplySalesDocumentExchangeRate,
+  useSalesDocumentBaseCurrency,
+} from '../shared/salesDocumentExchangeRate';
 import { createListAuditPhaseColumn } from '../shared/listAuditPhaseColumn';
 
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
@@ -461,6 +467,13 @@ const SalesContractsPage: React.FC = () => {
   const dataViewModeRef = useRef<'order' | 'detail'>('order');
 
   const formRef = useRef<ProFormInstance>();
+  const contractBaseCurrency = useSalesDocumentBaseCurrency();
+  const applyContractExchangeRate = useApplySalesDocumentExchangeRate({
+    formRef,
+    baseCurrency: contractBaseCurrency,
+    dateField: 'contract_date',
+    defaultCurrency: 'CNY',
+  });
   const commitAfterSaveRef = useRef(false);
 
   const changeFormRef = useRef<ProFormInstance>();
@@ -1000,6 +1013,15 @@ const SalesContractsPage: React.FC = () => {
 
     const validFrom = toApiDateString(values.valid_from) || contractDate;
     const validTo = toApiDateString(values.valid_to);
+    const exchangeRate = resolveSalesDocumentExchangeRate({
+      currencyCode: values.currency_code || 'CNY',
+      exchangeRate: values.exchange_rate,
+      baseCurrency: contractBaseCurrency,
+    });
+    if (exchangeRate == null) {
+      messageApi.warning(t('app.kuaizhizao.salesOrder.exchangeRateRequired'));
+      throw new Error('contract_exchange_rate_required');
+    }
 
     if (!enterLineItems) {
       if (!validFrom || !validTo) {
@@ -1021,6 +1043,7 @@ const SalesContractsPage: React.FC = () => {
         valid_to: validTo,
         price_type: normalizeSalesPriceType(values.price_type),
         currency_code: values.currency_code || 'CNY',
+        exchange_rate: exchangeRate,
         salesman_id:
           values.salesman_id != null && values.salesman_id !== '' && Number.isFinite(Number(values.salesman_id))
             ? Number(values.salesman_id)
@@ -1061,6 +1084,7 @@ const SalesContractsPage: React.FC = () => {
       valid_to: toApiDateString(values.valid_to),
       price_type: normalizeSalesPriceType(values.price_type),
       currency_code: values.currency_code || 'CNY',
+      exchange_rate: exchangeRate,
       salesman_id:
         values.salesman_id != null && values.salesman_id !== '' && Number.isFinite(Number(values.salesman_id))
           ? Number(values.salesman_id)
@@ -1117,6 +1141,7 @@ const SalesContractsPage: React.FC = () => {
         valid_to: copy?.valid_to ? dayjs(copy.valid_to) : undefined,
         price_type: normalizeSalesPriceType(copy?.price_type) || DEFAULT_SALES_PRICE_TYPE,
         currency_code: copy?.currency_code || 'CNY',
+        exchange_rate: copy ? copy.exchange_rate : 1,
         discount_amount: Number(copy?.discount_amount ?? 0) || 0,
         enter_line_items: copy ? copy.enter_line_items !== false : true,
         customer_id: copy?.customer_id,
@@ -1185,6 +1210,7 @@ const SalesContractsPage: React.FC = () => {
           valid_to: data.valid_to ? dayjs(data.valid_to) : undefined,
           price_type: normalizeSalesPriceType(data.price_type),
           currency_code: data.currency_code || 'CNY',
+          exchange_rate: data.exchange_rate,
           discount_amount: Number(data.discount_amount ?? 0) || 0,
           total_amount: Number(data.total_amount ?? 0) || 0,
           enter_line_items: data.enter_line_items !== false,
@@ -1472,6 +1498,7 @@ const SalesContractsPage: React.FC = () => {
                           asOfField: 'contract_date',
                         });
                       });
+                      void applyContractExchangeRate();
                     },
                   }}
                 />
@@ -1526,7 +1553,13 @@ const SalesContractsPage: React.FC = () => {
                   formRef={formRef}
                   initialValue="CNY"
                   valueEqualsLabel={false}
+                  onChange={(value) => {
+                    void applyContractExchangeRate(value);
+                  }}
                 />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <SalesDocumentExchangeRateField baseCurrency={contractBaseCurrency} />
               </Col>
               <Col flex="1 1 0" style={{ minWidth: 0 }}>
                 <ProFormSwitch
@@ -2094,6 +2127,7 @@ const SalesContractsPage: React.FC = () => {
             valid_to: data.valid_to,
             price_type: data.price_type,
             currency_code: data.currency_code,
+            exchange_rate: data.exchange_rate,
             discount_amount: data.discount_amount,
             enter_line_items: data.enter_line_items,
             salesman_id: data.salesman_id,
@@ -2552,6 +2586,11 @@ const SalesContractsPage: React.FC = () => {
         hideInTable: true,
       },
       {
+        title: t('app.kuaizhizao.salesOrder.lineNo'),
+        dataIndex: 'line_no',
+        width: 64,
+      },
+      {
         title: t('app.kuaizhizao.salesOrder.materialName'),
         key: 'material_display',
         dataIndex: 'material_name',
@@ -2770,6 +2809,8 @@ const SalesContractsPage: React.FC = () => {
       ),
 
     },
+
+    { title: t('app.kuaizhizao.salesOrder.exchangeRate'), dataIndex: 'exchange_rate' },
 
     { title: salesCommonLabels.salesman, dataIndex: 'salesman_name' },
 
@@ -3190,6 +3231,8 @@ const SalesContractsPage: React.FC = () => {
                   dataSource={detail.items}
 
                   columns={[
+
+                    { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 56 },
 
                     { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120 },
 

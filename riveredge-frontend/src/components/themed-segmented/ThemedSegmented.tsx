@@ -14,24 +14,51 @@ import {
   UNI_TOOLBAR_SEGMENTED_CLASS,
   UNI_TOOLBAR_SEGMENTED_TRACK_PADDING,
 } from '../uni-search/toolbarChrome';
+import {
+  uniSegmentStyleClass,
+  type UniSegmentStyleName,
+} from '../uni-segment-style';
 
 export const THEMED_SEGMENTED_CLASS = 'themed-segmented';
 
-export type ThemedSegmentedProps = SegmentedProps & {
+export type { UniSegmentStyleName };
+
+export type ThemedSegmentedProps<ValueType = string | number> = SegmentedProps<ValueType> & {
   /** 轨道使用卡片白底（colorBgContainer），适合灰底工具栏上的分段选择 */
   surfaceBackground?: boolean;
+  /**
+   * 四档之一。不传时：`block` 为标准大小适应容器，`size="small"` 为紧凑大小适应文字，
+   * 带 `form-field-segmented-sm` 为标题专用，其余为标准大小适应文字。
+   */
+  variant?: UniSegmentStyleName;
 };
 
-export function useSegmentedComponentTheme(options?: {
+function resolveUniSegmentStyleName(
+  variant: UniSegmentStyleName | undefined,
+  className: string | undefined,
+  size: SegmentedProps['size'],
+  block: boolean | undefined,
+): UniSegmentStyleName {
+  if (variant) {
+    return variant;
+  }
+  if (className?.includes('form-field-segmented-sm')) {
+    return 'title';
+  }
+  if (size === 'small') {
+    return 'compact-text';
+  }
+  if (block) {
+    return 'standard-container';
+  }
+  return 'standard-text';
+}
+
+export function useSegmentedComponentTheme(_options?: {
   surfaceBackground?: boolean;
 }): ThemeConfig {
   const { token } = theme.useToken();
-  const surfaceBackground = options?.surfaceBackground ?? false;
-  const trackPadding = surfaceBackground
-    ? UNI_TOOLBAR_SEGMENTED_TRACK_PADDING
-    : typeof token.lineWidthBold === 'number'
-      ? token.lineWidthBold
-      : UNI_TOOLBAR_SEGMENTED_TRACK_PADDING;
+  const trackPadding = UNI_TOOLBAR_SEGMENTED_TRACK_PADDING;
   const insetBorderRadius = computeSegmentedInsetBorderRadius(token.borderRadius, trackPadding);
   return useMemo(() => {
     const radiusTokens: ThemeConfig = {
@@ -45,11 +72,11 @@ export function useSegmentedComponentTheme(options?: {
       ...radiusTokens,
       components: {
         Segmented: {
-          trackBg: surfaceBackground ? 'transparent' : token.colorFillSecondary,
-          trackPadding: surfaceBackground ? UNI_TOOLBAR_SEGMENTED_TRACK_PADDING : undefined,
+          trackBg: 'transparent',
+          trackPadding: UNI_TOOLBAR_SEGMENTED_TRACK_PADDING,
           itemColor: token.colorTextSecondary,
           itemHoverColor: token.colorText,
-          itemHoverBg: surfaceBackground ? token.colorFillTertiary : undefined,
+          itemHoverBg: token.colorFillTertiary,
           /** 选中态：实心主题色 + 浅色文字（与 thumb 同源 token，切换不丢样式） */
           itemSelectedBg: token.colorPrimary,
           itemSelectedColor: token.colorTextLightSolid,
@@ -58,9 +85,6 @@ export function useSegmentedComponentTheme(options?: {
     };
   }, [
     insetBorderRadius,
-    surfaceBackground,
-    token.colorBgContainer,
-    token.colorFillSecondary,
     token.colorFillTertiary,
     token.colorTextSecondary,
     token.colorText,
@@ -69,46 +93,40 @@ export function useSegmentedComponentTheme(options?: {
   ]);
 }
 
-export const ThemedSegmented = React.forwardRef<HTMLDivElement, ThemedSegmentedProps>(
-  ({ surfaceBackground, block, style, className, size, ...props }, ref) => {
+function ThemedSegmentedInner<ValueType = string | number>(
+  { surfaceBackground, variant, block, style, className, size, ...props }: ThemedSegmentedProps<ValueType>,
+  ref: React.ForwardedRef<HTMLDivElement>,
+) {
     const { token } = theme.useToken();
     const segmentedTheme = useSegmentedComponentTheme({ surfaceBackground });
-    const shellHeight = (() => {
-      if (!surfaceBackground) {
-        return undefined;
-      }
-      if (size === 'small') {
-        return token.controlHeightSM;
-      }
-      if (size === 'large') {
-        return token.controlHeightLG;
-      }
-      return token.controlHeight ?? UNI_TOOLBAR_CONTROL_HEIGHT;
-    })();
+    const styleName = resolveUniSegmentStyleName(variant, className, size, block);
+    const isStandard = styleName === 'standard-container' || styleName === 'standard-text';
+    const shellHeight = token.controlHeight ?? UNI_TOOLBAR_CONTROL_HEIGHT;
     return (
       <ConfigProvider theme={segmentedTheme}>
-        <Segmented
+        <Segmented<ValueType>
           ref={ref}
-          block={block}
-          size={size}
+          block={styleName === 'standard-container'}
+          size={styleName === 'compact-text' ? 'small' : size === 'small' ? 'medium' : size}
           className={
             [
               THEMED_SEGMENTED_CLASS,
-              surfaceBackground ? UNI_TOOLBAR_SEGMENTED_CLASS : '',
-              surfaceBackground && size === 'large' ? 'uni-toolbar-segmented--lg' : '',
+              uniSegmentStyleClass(styleName),
+              surfaceBackground && isStandard ? UNI_TOOLBAR_SEGMENTED_CLASS : '',
+              surfaceBackground && isStandard && size === 'large' ? 'uni-toolbar-segmented--lg' : '',
               className,
             ]
               .filter(Boolean)
               .join(' ')
           }
           style={
-            surfaceBackground
+            surfaceBackground && isStandard
               ? {
                   ...getUniToolbarControlShellStyle(token),
                   height: shellHeight,
-                  display: block ? 'flex' : 'inline-flex',
+                  display: styleName === 'standard-container' ? 'flex' : 'inline-flex',
                   alignItems: 'center',
-                  width: block ? '100%' : undefined,
+                  width: styleName === 'standard-container' ? '100%' : undefined,
                   padding: UNI_TOOLBAR_SEGMENTED_TRACK_PADDING,
                   ...style,
                 }
@@ -118,7 +136,11 @@ export const ThemedSegmented = React.forwardRef<HTMLDivElement, ThemedSegmentedP
         />
       </ConfigProvider>
     );
-  }
-);
+}
 
-ThemedSegmented.displayName = 'ThemedSegmented';
+const ThemedSegmentedWithRef = React.forwardRef(ThemedSegmentedInner);
+ThemedSegmentedWithRef.displayName = 'ThemedSegmented';
+
+export const ThemedSegmented = ThemedSegmentedWithRef as <ValueType = string | number>(
+  props: ThemedSegmentedProps<ValueType> & React.RefAttributes<HTMLDivElement>,
+) => React.ReactElement;

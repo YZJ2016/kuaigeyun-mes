@@ -1433,6 +1433,7 @@ const FileListPage: React.FC = () => {
           actions: [
             <Button
               key="new-folder"
+              type="primary"
               block
               icon={<PlusOutlined />}
               onClick={() => setCreateFolderVisible(true)}
@@ -1548,19 +1549,18 @@ const FileListPage: React.FC = () => {
                 </Checkbox>
                 <div style={{ width: 1, height: 16, backgroundColor: token.colorSplit, margin: '0 4px' }} />
                 <Button
-                  type="primary"
-                  icon={<UploadOutlined />}
-                  onClick={() => setUploadVisible(true)}
-                >
-                  {t('pages.system.files.uploadButton')}
-                </Button>
-                <Button
                   danger
                   disabled={selectedRowKeys.length === 0}
                   icon={<DeleteOutlined />}
                   onClick={() => handleDelete()}
                 >
                   {t('common.delete')}
+                </Button>
+                <Button
+                  icon={<UploadOutlined />}
+                  onClick={() => setUploadVisible(true)}
+                >
+                  {t('pages.system.files.uploadButton')}
                 </Button>
                 <div style={{ width: 1, height: 16, backgroundColor: token.colorSplit, margin: '0 8px' }} />
                 <Space>

@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { setNavigateRef } from '../utils/navigation';
 import { App as AntdApp, ConfigProvider, Spin } from 'antd';
 import { AntdAppBridge } from '../utils/antdAppApis';
+import { ModalViewportTierHost } from '../components/layout-templates/modalViewportTier';
 import PageSkeleton, { PageSkeletonProps } from '../components/page-skeleton';
 import { PageLoadingFullscreen } from '../components/page-loading-lottie';
 import { GLOBAL_SPIN_INDICATOR } from '../utils/initSpinIndicator';
@@ -925,6 +926,7 @@ export default function App() {
       <AntdApp>
         {/* 无条件挂载：壳层加载阶段的请求错误提示也必须使用带主题的 App 实例 */}
         <AntdAppBridge />
+        <ModalViewportTierHost />
         {appShellReady ? (
           <AppContent touchScreen={touchScreen} />
         ) : (

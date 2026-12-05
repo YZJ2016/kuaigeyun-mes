@@ -23,6 +23,7 @@ import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer'
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import {
   getApprovalProcessList,
+  getApprovalProcessCount,
   getApprovalProcessByUuid,
   createApprovalProcess,
   updateApprovalProcess,
@@ -56,6 +57,7 @@ const ApprovalProcessListPage: React.FC = () => {
   }, []);
 
   const categoryListFilterRef = useRef<ResourceCategoryListFilter>({});
+  const listQueryRef = useRef<ApprovalProcessListParams>({});
 
   const handleCategorySelectionChange = useCallback(
     (nextFilter: ResourceCategoryListFilter) => {
@@ -431,32 +433,20 @@ const ApprovalProcessListPage: React.FC = () => {
             const listParams: ApprovalProcessListParams = {
               skip,
               limit,
+              summary: true,
+              ...filter,
+              ...categoryFilter,
+            };
+            listQueryRef.current = {
+              skip,
+              limit,
               ...filter,
               ...categoryFilter,
             };
 
-            const countTotal = async (): Promise<number> => {
-              const chunkSize = 1000;
-              let total = 0;
-              let offset = 0;
-              for (let i = 0; i < 100; i += 1) {
-                const chunk = await getApprovalProcessList({
-                  skip: offset,
-                  limit: chunkSize,
-                  ...filter,
-                  ...categoryFilter,
-                });
-                total += chunk.length;
-                if (chunk.length < chunkSize) break;
-                offset += chunkSize;
-              }
-              return total;
-            };
-
             const [data, total] = await Promise.all([
               getApprovalProcessList(listParams),
-              // 接口无 total 字段，按后端上限分批统计总量
-              countTotal(),
+              getApprovalProcessCount({ ...filter, ...categoryFilter }),
             ]);
             return {
               data,
@@ -479,15 +469,15 @@ const ApprovalProcessListPage: React.FC = () => {
         onCreate={handleCreate}
         showDeleteButton
         onDelete={handleBatchDelete}
-        deleteButtonText={t('common.batchDelete')}
         enableRowSelection
         selectedRowKeys={selectedRowKeys}
         onRowSelectionChange={setSelectedRowKeys}
-        toolBarRender={() => []}
         showExportButton
-        onExport={async (type, keys, pageData) => {
-          const allData = await getApprovalProcessList({});
-          let items = type === 'currentPage' && pageData?.length ? pageData : allData;
+        onExport={async (type, keys) => {
+          const allData = type === 'currentPage'
+            ? await getApprovalProcessList(listQueryRef.current)
+            : await getApprovalProcessList({});
+          let items = allData;
           if (type === 'selected' && keys?.length) {
             items = allData.filter((d) => keys.includes(d.uuid));
           }

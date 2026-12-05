@@ -23,6 +23,7 @@ import {
   ProDescriptionsItemProps,
 } from '@ant-design/pro-components';
 import { App, Popconfirm, Button, Tag, message, Tabs, Modal } from 'antd';
+import { renderSystemStatusTag } from '../../utils/systemListPresentation';
 import { EditOutlined, DeleteOutlined, EyeOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../components/uni-table';
 import { ListPageTemplate, FormModalTemplate, MODAL_CONFIG } from '../../../../components/layout-templates';
@@ -269,7 +270,7 @@ const EquipmentFaultListPage: React.FC = () => {
             '已关闭': { color: 'error', text: t('pages.system.equipmentFaults.statusClosed') },
           };
           const statusInfo = statusMap[record.status] || { color: 'default', text: record.status };
-          return <Tag color={statusInfo.color}>{statusInfo.text}</Tag>;
+          return renderSystemStatusTag(statusInfo.text, statusInfo.color);
         },
       },
       {
@@ -369,7 +370,7 @@ const EquipmentFaultListPage: React.FC = () => {
           '已关闭': { color: 'error', text: t('pages.system.equipmentFaults.statusClosed') },
         };
         const statusInfo = statusMap[record.status] || { color: 'default', text: record.status };
-        return <Tag color={statusInfo.color}>{statusInfo.text}</Tag>;
+        return renderSystemStatusTag(statusInfo.text, statusInfo.color);
       },
     },
     {

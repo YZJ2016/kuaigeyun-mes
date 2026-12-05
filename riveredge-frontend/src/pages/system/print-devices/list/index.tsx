@@ -13,7 +13,7 @@ import SafeProFormSelect from '../../../../components/safe-pro-form-select';
 import { App, Badge, Button, Card, Form, Modal, Popconfirm, Space, Tag, Tooltip, Typography, theme } from 'antd';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../../apps/kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
-import { renderSystemActiveTag, renderSystemTypeMarker } from '../../utils/systemListPresentation';
+import { renderSystemActiveTag, renderSystemStatusTag, renderSystemTypeMarker } from '../../utils/systemListPresentation';
 import { EditOutlined, DeleteOutlined, EyeOutlined, PrinterOutlined, CheckCircleOutlined, PrinterFilled } from '@ant-design/icons';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { UniTable } from '../../../../components/uni-table';
@@ -577,10 +577,12 @@ const PrintDeviceListPage: React.FC = () => {
     {
       title: t('pages.system.printDevices.columnOnline'),
       dataIndex: 'is_online',
-      ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
+      key: 'lifecycle',
+      fixed: 'right',
+      align: 'center',
       hideInSearch: true,
       render: (_, record) =>
-        renderSystemTypeMarker(
+        renderSystemStatusTag(
           record.is_online ? t('pages.system.printDevices.statusOnline') : t('pages.system.printDevices.statusOffline'),
           record.is_online ? 'success' : 'error',
         ),
@@ -664,11 +666,11 @@ const PrintDeviceListPage: React.FC = () => {
     {
       title: t('pages.system.printDevices.columnOnline'),
       dataIndex: 'is_online',
-      render: (value: boolean) => (
-        <Tag color={value ? 'success' : 'error'}>
-          {value ? t('pages.system.printDevices.statusOnline') : t('pages.system.printDevices.statusOffline')}
-        </Tag>
-      ),
+      render: (value: boolean) =>
+        renderSystemStatusTag(
+          value ? t('pages.system.printDevices.statusOnline') : t('pages.system.printDevices.statusOffline'),
+          value ? 'success' : 'error',
+        ),
     },
     {
       title: t('pages.system.printDevices.columnDefault'),
@@ -699,7 +701,7 @@ const PrintDeviceListPage: React.FC = () => {
     <>
       <ListPageTemplate statCards={statCards}>
         <UniTable<PrintDevice>
-          columnPersistenceId="pages.system.print-devices.list-v3"
+          columnPersistenceId="pages.system.print-devices.list-v4"
           actionRef={actionRef}
           columns={columns}
           request={async (params, sort, _filter, searchFormValues) => {
@@ -749,7 +751,6 @@ const PrintDeviceListPage: React.FC = () => {
           onCreate={handleCreate}
           showDeleteButton
           onDelete={handleBatchDelete}
-          deleteButtonText={t('common.batchDelete')}
           enableRowSelection
           onRowSelectionChange={setSelectedRowKeys}
           rowSelection={{

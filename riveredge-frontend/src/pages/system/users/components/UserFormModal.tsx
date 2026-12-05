@@ -5,15 +5,17 @@
 import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  ProForm,
   ProFormDependency,
   ProFormInstance,
   ProFormSelect,
   ProFormSwitch,
   ProFormText,
 } from '@ant-design/pro-components';
-import { App, Form, theme } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
-import { FormModalTemplate, MODAL_CONFIG } from '../../../../components/layout-templates';
+import { App, Button, Col, Form, Row, Space, Upload, theme } from 'antd';
+import type { UploadProps } from 'antd';
+import { DeleteOutlined, PlusOutlined, UploadOutlined, UserOutlined } from '@ant-design/icons';
+import { FORM_LAYOUT, FormModalTemplate, MODAL_CONFIG } from '../../../../components/layout-templates';
 import { MODAL_NESTED_ABOVE_PARENT_OFFSET } from '../../../../components/layout-templates/constants';
 import {
   getUserByUuid,
@@ -29,6 +31,7 @@ import {
 import type { Department, DepartmentTreeItem } from '../../../../services/department';
 import type { Position } from '../../../../services/position';
 import type { Role } from '../../../../services/role';
+import { FILE_IMAGE_SIZE_MEDIUM, getFilePreview, uploadFile } from '../../../../services/file';
 import {
   getUserFormCoreReferenceOptions,
   getUserFormPartnerOptions,
@@ -164,6 +167,115 @@ const RoleUuidsDraftSync: React.FC<{ onDraftChange: (uuids: string[]) => void }>
   return null;
 };
 
+function UserIdPhotoControl({
+  value,
+  onChange,
+}: {
+  value?: string | null;
+  onChange?: (next: string | null) => void;
+}) {
+  const { t } = useTranslation();
+  const { message } = App.useApp();
+  const { token } = theme.useToken();
+  const [previewUrl, setPreviewUrl] = useState<string | undefined>();
+  const [uploading, setUploading] = useState(false);
+
+  useEffect(() => {
+    const uuid = String(value || '').trim();
+    if (!uuid) {
+      setPreviewUrl(undefined);
+      return;
+    }
+    let cancelled = false;
+    // 表单预览用中等档（512），列表头像仍走 128 缩略图
+    getFilePreview(uuid, { size: FILE_IMAGE_SIZE_MEDIUM })
+      .then((info) => {
+        if (!cancelled) setPreviewUrl(info.preview_url || undefined);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewUrl(undefined);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [value]);
+
+  const customRequest: UploadProps['customRequest'] = async (options) => {
+    const file = options.file as File;
+    if (!file.type?.startsWith('image/')) {
+      message.error(t('field.user.idPhotoImageOnly'));
+      options.onError?.(new Error(t('field.user.idPhotoImageOnly')));
+      return;
+    }
+    setUploading(true);
+    try {
+      const response = await uploadFile(file, { category: 'avatar' });
+      if (!response.uuid) {
+        throw new Error(t('field.user.idPhotoUploadFailed'));
+      }
+      onChange?.(response.uuid);
+      options.onSuccess?.(response);
+    } catch (error: any) {
+      message.error(error?.message || t('field.user.idPhotoUploadFailed'));
+      options.onError?.(error);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <Space orientation="vertical" size={8} style={{ width: '100%', alignItems: 'stretch' }}>
+      <div
+        style={{
+          width: '100%',
+          aspectRatio: '3 / 4',
+          borderRadius: token.borderRadius,
+          overflow: 'hidden',
+          border: `1px solid ${token.colorBorderSecondary}`,
+          background: token.colorFillAlter,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {previewUrl ? (
+          <img src={previewUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        ) : (
+          <UserOutlined style={{ fontSize: 48, color: token.colorTextQuaternary }} />
+        )}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'nowrap', gap: 8, width: '100%' }}>
+        <Upload
+          accept="image/*"
+          maxCount={1}
+          showUploadList={false}
+          customRequest={customRequest}
+          style={value ? { flex: '1 1 0', minWidth: 0 } : undefined}
+        >
+          <Button
+            block={!!value}
+            icon={<UploadOutlined />}
+            loading={uploading}
+            style={value ? { paddingInline: 8 } : undefined}
+          >
+            {t('field.user.idPhotoUpload')}
+          </Button>
+        </Upload>
+        {value ? (
+          <Button
+            danger
+            icon={<DeleteOutlined />}
+            style={{ flex: '1 1 0', minWidth: 0, paddingInline: 8 }}
+            onClick={() => onChange?.(null)}
+          >
+            {t('field.user.idPhotoClear')}
+          </Button>
+        ) : null}
+      </div>
+    </Space>
+  );
+}
+
 export const UserFormModal: React.FC<UserFormModalProps> = ({
   open,
   onClose,
@@ -269,6 +381,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             gender: 'other',
             is_active: true,
             is_tenant_admin: false,
+            avatar: null,
             has_secondary_departments: false,
             secondary_department_uuids: [],
             supplier_scope_codes: [],
@@ -307,6 +420,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           role_uuids: editRoleUuids,
           is_active: detail.is_active,
           is_tenant_admin: detail.is_tenant_admin,
+          avatar: detail.avatar || null,
           supplier_scope_codes: [] as string[],
           customer_scope_codes: [] as string[],
           manufacturer_scope_codes: [] as string[],
@@ -496,6 +610,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         submitData.gender = submitData.gender || null;
         submitData.person_category = submitData.person_category || null;
         submitData.employment_status = submitData.employment_status || null;
+        submitData.avatar = String(submitData.avatar ?? '').trim() || null;
         submitData.secondary_department_uuids = Array.isArray(submitData.secondary_department_uuids)
           ? submitData.secondary_department_uuids.map(String).filter(Boolean)
           : [];
@@ -503,6 +618,9 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         const emp = String(submitData.employee_number ?? '').trim();
         if (emp) submitData.employee_number = emp;
         else delete submitData.employee_number;
+        const photo = String(submitData.avatar ?? '').trim();
+        if (photo) submitData.avatar = photo;
+        else delete submitData.avatar;
       }
 
       const latestRoleValue = formRef.current?.getFieldValue?.('role_uuids');
@@ -587,11 +705,25 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         initialValues={formInitialValues}
         loading={formLoading || detailLoading}
         formRef={formRef}
-        width={MODAL_CONFIG.STANDARD_WIDTH}
+        width={MODAL_CONFIG.LARGE_WIDTH}
         grid={true}
         zIndex={zIndex}
       >
         <RoleUuidsDraftSync onDraftChange={onRoleDraftChange} />
+      <Col span={6}>
+        <ProForm.Item
+          name="avatar"
+          label={t('field.user.idPhoto')}
+          extra={t('field.user.idPhotoHint')}
+        >
+          <UserIdPhotoControl />
+        </ProForm.Item>
+      </Col>
+      <Col
+        span={18}
+        style={{ paddingLeft: FORM_LAYOUT.GRID_GUTTER + FORM_LAYOUT.GRID_GUTTER / 2 }}
+      >
+      <Row gutter={16}>
       <ProFormText
         name="username"
         label={t('field.user.username')}
@@ -620,14 +752,14 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           autoComplete: 'off',
           readOnly: isSystemManagedUsernameEdit,
         }}
-        colProps={{ span: 12 }}
+        colProps={{ span: 8 }}
       />
       <ProFormText
         name="employee_number"
         label={t('field.user.employeeNumber')}
         placeholder={t('field.user.employeeNumberPlaceholder')}
         rules={[{ max: 64, message: t('field.user.employeeNumberMax') }]}
-        colProps={{ span: 12 }}
+        colProps={{ span: 8 }}
       />
       <ProFormText
         name="full_name"
@@ -652,8 +784,10 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           },
         ]}
         placeholder={t('field.user.fullNamePlaceholder')}
-        colProps={{ span: 12 }}
+        colProps={{ span: 8 }}
       />
+      </Row>
+      <Row gutter={16}>
       <ProFormSelect
         name="gender"
         label={t('field.user.gender')}
@@ -664,7 +798,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           { label: t('field.user.genderFemale'), value: 'female' },
           { label: t('field.user.genderOther'), value: 'other' },
         ]}
-        colProps={{ span: 12 }}
+        colProps={{ span: 8 }}
       />
       <ProFormText
         name="phone"
@@ -674,7 +808,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           { pattern: /^1[3-9]\d{9}$/, message: t('field.user.phonePattern') },
         ]}
         placeholder={t('field.user.phonePlaceholder')}
-        colProps={{ span: 12 }}
+        colProps={{ span: 8 }}
       />
       <ProFormText
         name="email"
@@ -684,8 +818,10 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         ]}
         placeholder={t('field.user.emailPlaceholder')}
         fieldProps={{ autoComplete: 'email' }}
-        colProps={{ span: 12 }}
+        colProps={{ span: 8 }}
       />
+      </Row>
+      <Row gutter={16}>
       <ProFormText
         name="password"
         label={t('field.user.password')}
@@ -699,7 +835,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           type: 'password',
           autoComplete: 'new-password',
         }}
-        colProps={{ span: 12 }}
+        colProps={{ span: 8 }}
       />
       <ProFormText
         name="confirmPassword"
@@ -722,8 +858,10 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           type: 'password',
           autoComplete: 'new-password',
         }}
-        colProps={{ span: 12 }}
+        colProps={{ span: 8 }}
       />
+      </Row>
+      <Row gutter={16}>
       <ProFormSelect
         name="department_uuid"
         label={t('field.user.department')}
@@ -761,14 +899,11 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         }}
         colProps={{ span: 8 }}
       />
-      <UniUserSelect
-        name="supervisor_uuid"
-        label={t('field.user.supervisor')}
-        placeholder={t('field.user.supervisorPlaceholder')}
-        showDepartmentInLabel
-        modalZIndex={nestedModalZIndex}
-        colProps={{ span: 8 }}
-      />
+      </Row>
+      {(selectedExternalPartnerTypes.has('supplier')
+        || selectedExternalPartnerTypes.has('customer')
+        || selectedExternalPartnerTypes.has('manufacturer')) && (
+      <Row gutter={16}>
       {selectedExternalPartnerTypes.has('supplier') && (
         <ProFormSelect
           name="supplier_scope_codes"
@@ -814,6 +949,17 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           colProps={{ span: 24 }}
         />
       )}
+      </Row>
+      )}
+      <Row gutter={16}>
+      <UniUserSelect
+        name="supervisor_uuid"
+        label={t('field.user.supervisor')}
+        placeholder={t('field.user.supervisorPlaceholder')}
+        showDepartmentInLabel
+        modalZIndex={nestedModalZIndex}
+        colProps={{ span: 8 }}
+      />
       <DictionarySelect
         name="person_category"
         label={t('field.user.personCategory')}
@@ -828,6 +974,8 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         placeholder={t('field.user.employmentStatusPlaceholder')}
         colProps={{ span: 8 }}
       />
+      </Row>
+      <Row gutter={16}>
       <ProFormDependency name={['has_secondary_departments', 'department_uuid']}>
         {({ has_secondary_departments, department_uuid }) => {
           const primary = String(department_uuid || '').trim();
@@ -840,7 +988,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
               <ProFormSwitch
                 name="has_secondary_departments"
                 label={t('field.user.hasSecondaryDepartments')}
-                colProps={{ span: partTimeOn ? 8 : 24 }}
+                colProps={{ span: 8 }}
                 fieldProps={{
                   onChange: (checked: boolean) => {
                     if (!checked) {
@@ -880,13 +1028,15 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       <ProFormSwitch
         name="is_tenant_admin"
         label={t('field.user.isTenantAdminLabel')}
-        colProps={{ span: 12 }}
+        colProps={{ span: 8 }}
       />
       <ProFormSwitch
         name="is_active"
         label={t('common.enabled')}
-        colProps={{ span: 12 }}
+        colProps={{ span: 8 }}
       />
+      </Row>
+      </Col>
       </FormModalTemplate>
       <DepartmentFormModal
         open={departmentCreateOpen}

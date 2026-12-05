@@ -29,6 +29,7 @@ class SalesReturnItem(
     """
     tenant_id = fields.IntField(description="租户ID")
     return_id = fields.IntField(description="退货单ID")
+    line_no = fields.IntField(null=True, description="行号")
     
     # 关联原销售出库单明细 / 销售订单行（跨单取单按行占用）
     sales_delivery_item_id = fields.IntField(null=True, description="销售出库单明细ID")
@@ -43,7 +44,12 @@ class SalesReturnItem(
     # 退货数量和价格
     return_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="退货数量")
     unit_price = fields.DecimalField(max_digits=12, decimal_places=4, description="单价")
+    tax_rate = fields.DecimalField(max_digits=6, decimal_places=2, default=0, description="税率（%），来源销售出库行")
     total_amount = fields.DecimalField(max_digits=14, decimal_places=4, description="金额")
+
+    # 仓库信息（行退货入库仓，真源在明细；表头仓只作新建行的默认值）
+    warehouse_id = fields.IntField(null=True, description="行退货仓库ID")
+    warehouse_name = fields.CharField(max_length=100, null=True, description="行退货仓库名称")
 
     # 库位信息
     location_id = fields.IntField(null=True, description="库位ID")

@@ -21,6 +21,7 @@ class SalesContractItem(
 
     tenant_id = fields.IntField(description="租户ID")
     contract_id = fields.IntField(description="合同ID")
+    line_no = fields.IntField(null=True, description="行号")
 
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")

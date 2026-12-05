@@ -1091,6 +1091,8 @@ export const GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK = {
   purchase_order_code: 10,
   requisition_code: 10,
   notice_code: 10,
+  /** 行号：行标识，紧排在物料之前 */
+  line_no: 15,
   // 品种 / 物料
   material_display: 20,
   material_name: 20,

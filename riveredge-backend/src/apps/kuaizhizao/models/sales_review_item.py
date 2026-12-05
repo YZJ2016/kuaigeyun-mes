@@ -5,9 +5,16 @@ from core.models.base import BaseModel
 from apps.kuaizhizao.models.mixins.document_line_partner_material import (
     DocumentLinePartnerMaterialSnapshotMixin,
 )
+from apps.kuaizhizao.models.mixins.document_line_dual_quantity import (
+    DocumentLineDualQuantityMixin,
+)
 
 
-class SalesReviewItem(DocumentLinePartnerMaterialSnapshotMixin, BaseModel):
+class SalesReviewItem(
+    DocumentLinePartnerMaterialSnapshotMixin,
+    DocumentLineDualQuantityMixin,
+    BaseModel,
+):
     """订单评审明细行"""
 
     tenant_id = fields.IntField(description="租户ID")
@@ -22,7 +29,9 @@ class SalesReviewItem(DocumentLinePartnerMaterialSnapshotMixin, BaseModel):
 
     quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="数量")
     unit_price = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="单价")
+    tax_rate = fields.DecimalField(max_digits=6, decimal_places=2, default=0, description="税率（%）")
     amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="金额")
+    delivery_date = fields.DateField(null=True, description="行交期")
     tech_requirements = fields.TextField(null=True, description="技术要求")
     notes = fields.TextField(null=True, description="备注")
 

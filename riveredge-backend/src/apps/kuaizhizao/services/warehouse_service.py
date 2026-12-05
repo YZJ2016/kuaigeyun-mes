@@ -40,6 +40,9 @@ from apps.kuaizhizao.utils.material_unit_utils import convert_to_base_quantity
 from apps.kuaizhizao.utils.material_dual_quantity_utils import (
     document_line_dual_quantity_for_push,
 )
+from apps.kuaizhizao.utils.document_line_material_snapshot import (
+    partner_snapshot_fields_from_source_line,
+)
 from apps.kuaizhizao.utils.document_amount_write import (
     line_total_qty_unit_price,
     resolve_simple_line_total,
@@ -406,15 +409,23 @@ def _build_sales_return_item_response(item: Any) -> SalesReturnItemResponse:
         "id": int(getattr(item, "id")),
         "tenant_id": int(getattr(item, "tenant_id")),
         "return_id": int(getattr(item, "return_id")),
+        "line_no": getattr(item, "line_no", None),
         "sales_delivery_item_id": getattr(item, "sales_delivery_item_id", None),
+        "sales_order_item_id": getattr(item, "sales_order_item_id", None),
         "material_id": int(getattr(item, "material_id")),
         "material_code": str(getattr(item, "material_code", "") or ""),
         "material_name": str(getattr(item, "material_name", "") or ""),
         "material_spec": getattr(item, "material_spec", None),
+        "material_model": getattr(item, "material_model", None),
+        "partner_material_code": getattr(item, "partner_material_code", None),
+        "partner_material_name": getattr(item, "partner_material_name", None),
         "material_unit": str(getattr(item, "material_unit", "") or ""),
         "return_quantity": float(getattr(item, "return_quantity", 0) or 0),
         "unit_price": float(getattr(item, "unit_price", 0) or 0),
+        "tax_rate": float(getattr(item, "tax_rate", 0) or 0),
         "total_amount": float(getattr(item, "total_amount", 0) or 0),
+        "warehouse_id": getattr(item, "warehouse_id", None),
+        "warehouse_name": getattr(item, "warehouse_name", None),
         "location_id": getattr(item, "location_id", None),
         "location_code": getattr(item, "location_code", None),
         "batch_number": getattr(item, "batch_number", None),
@@ -737,6 +748,12 @@ def _warehouse_name_from_loaded(
     if not name:
         raise ValidationError(f"仓库名称未配置: {wid}")
     return name
+
+
+async def _load_warehouse_params(tenant_id: int) -> dict:
+    """parameters.warehouse 读一次，传给多行 _validate_batch_serial_policy。"""
+    cfg = await BusinessConfigService().get_business_config(tenant_id)
+    return (cfg.get("parameters") or {}).get("warehouse") or {}
 
 
 def _agent_debug_ndjson(*args: Any, **kwargs: Any) -> None:
@@ -9133,6 +9150,7 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                 tracking_number=delivery_data.tracking_number,
                 shipping_address=getattr(delivery_data, 'shipping_address', None),
                 notes=delivery_data.notes,
+                attachments=getattr(delivery_data, "attachments", None),
                 created_by=user_info.get("id"),
                 created_by_name=user_info.get("name", ""),
                 updated_by=user_info.get("id"),
@@ -9280,14 +9298,13 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                     so_line_id = getattr(item_data, "sales_order_item_id", None)
                     sn_line_id = getattr(item_data, "shipment_notice_item_id", None)
                     line_snap: Dict[str, Optional[str]] = {}
-                    if sn_line_id:
-                        sn_it = sn_by_id.get(int(sn_line_id))
-                        if sn_it:
-                            line_snap = partner_snapshot_fields_from_source_line(sn_it)
-                    elif so_line_id:
-                        so_it = so_by_id.get(int(so_line_id))
-                        if so_it:
-                            line_snap = partner_snapshot_fields_from_source_line(so_it)
+                    if sn_line_id and sn_by_id.get(int(sn_line_id)):
+                        line_snap = partner_snapshot_fields_from_source_line(sn_by_id[int(sn_line_id)])
+                    elif so_line_id and so_by_id.get(int(so_line_id)):
+                        line_snap = partner_snapshot_fields_from_source_line(so_by_id[int(so_line_id)])
+                    else:
+                        # 手工出库行没有来源行可沿用：读写入时行上带的快照（新建时按客户映射带出）
+                        line_snap = partner_snapshot_fields_from_source_line(item_data)
                     line_wh_name = (
                         str(getattr(item_data, "warehouse_name", None) or "").strip()
                         or str(delivery_data.warehouse_name or "").strip()
@@ -9314,6 +9331,7 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                         SalesDeliveryItem(
                             tenant_id=tenant_id,
                             delivery_id=delivery.id,
+                            line_no=getattr(item_data, "line_no", None) or (len(line_rows) + 1),
                             sales_order_item_id=int(so_line_id) if so_line_id else None,
                             shipment_notice_item_id=int(sn_line_id) if sn_line_id else None,
                             customer_order_no=line_customer_order_no,
@@ -9342,6 +9360,7 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                             status=getattr(item_data, "status", "待出库"),
                             delivery_time=getattr(item_data, "delivery_time", None),
                             notes=getattr(item_data, "notes", None),
+                            attachments=getattr(item_data, "attachments", None),
                             is_gift=bool(getattr(item_data, "is_gift", False)),
                             gift_ref_unit_price=getattr(item_data, "gift_ref_unit_price", None),
                         )
@@ -10693,12 +10712,17 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
             
             delivery_items.append(
                 SalesDeliveryItemCreate(
+                    line_no=getattr(item, "line_no", None),
                     sales_order_item_id=item_id,
                     material_id=item.material_id,
                     material_code=item.material_code,
                     material_name=item.material_name,
                     material_spec=item.material_spec,
                     material_unit=item.material_unit,
+                    # 订单行的副数量三字段按本次出库数量带到出库行
+                    **document_line_dual_quantity_for_push(
+                        item, source_primary_qty=item.order_quantity, push_primary_qty=delivery_qty
+                    ),
                     delivery_quantity=float(delivery_qty),
                     unit_price=float(item.unit_price),
                     tax_rate=float(getattr(item, "tax_rate", 0) or 0),
@@ -11062,12 +11086,16 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                 line_tax = getattr(item, "tax_rate", 0) or 0
                 delivery_items.append(
                     SalesDeliveryItemCreate(
+                        line_no=getattr(item, "line_no", None),
                         sales_order_item_id=int(item.id),
                         material_id=item.material_id,
                         material_code=item.material_code,
                         material_name=item.material_name,
                         material_spec=item.material_spec,
                         material_unit=item.material_unit or "件",
+                        **document_line_dual_quantity_for_push(
+                            item, source_primary_qty=item.order_quantity, push_primary_qty=qty
+                        ),
                         delivery_quantity=float(qty),
                         unit_price=float(item.unit_price or 0),
                         tax_rate=float(line_tax),
@@ -11453,6 +11481,7 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                 )
                 delivery_items.append(
                     SalesDeliveryItemCreate(
+                        line_no=getattr(item, "line_no", None),
                         sales_order_item_id=int(so_item_id) if so_item_id else None,
                         shipment_notice_item_id=int(item.id),
                         customer_order_no=line_customer_order_no,
@@ -11461,6 +11490,10 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                         material_name=item.material_name,
                         material_spec=getattr(item, "material_spec", None),
                         material_unit=item.material_unit or "件",
+                        # 通知行的副数量三字段按本次出库数量带到出库行
+                        **document_line_dual_quantity_for_push(
+                            item, source_primary_qty=item.notice_quantity, push_primary_qty=qty
+                        ),
                         delivery_quantity=float(qty),
                         unit_price=float(item.unit_price or 0),
                         tax_rate=float(line_tax),
@@ -11693,6 +11726,9 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                     material_name=item.material_name,
                     material_spec=item.material_spec,
                     material_unit=item.material_unit,
+                    **document_line_dual_quantity_for_push(
+                        item, source_primary_qty=item.forecast_quantity, push_primary_qty=delivery_qty
+                    ),
                     delivery_quantity=float(delivery_qty),
                     unit_price=float(unit_price),
                     tax_rate=0.0,
@@ -12777,10 +12813,14 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                         remain_qty = item.remaining_quantity
                         line_tax = getattr(item, "tax_rate", 0) or 0
                         delivery_items.append(SalesDeliveryItemCreate(
+                            line_no=getattr(item, "line_no", None),
                             material_id=item.material_id,
                             material_code=item.material_code,
                             material_name=item.material_name,
                             material_unit=item.material_unit,
+                            **document_line_dual_quantity_for_push(
+                                item, source_primary_qty=item.order_quantity, push_primary_qty=remain_qty
+                            ),
                             delivery_quantity=remain_qty,
                             unit_price=item.unit_price,
                             tax_rate=float(line_tax or 0),
@@ -16211,7 +16251,14 @@ class SalesReturnService(AppBaseService[SalesReturn]):
         enriched.total_items = item_count
         return enriched
 
-    async def create_sales_return(self, tenant_id: int, return_data: SalesReturnCreate, created_by: int) -> SalesReturnResponse:
+    async def create_sales_return(
+        self,
+        tenant_id: int,
+        return_data: SalesReturnCreate,
+        created_by: int,
+        *,
+        skip_manual_create_auto_submit: bool = False,
+    ) -> SalesReturnResponse:
         """创建销售退货单"""
         async with in_transaction():
             user_info = await self.get_user_info(created_by)
@@ -16307,6 +16354,16 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                 upstream=upstream_rev,
                 provided=provided_ret_rev,
             )
+            # 价格类型：传了用传的，否则从来源出库单/订单带过来落到退货头上
+            from apps.kuaizhizao.constants.price_type import normalize_price_type
+
+            if "price_type" in fields_set and getattr(return_data, "price_type", None):
+                return_price_type = normalize_price_type(return_data.price_type)
+            elif upstream_rev is not None and getattr(upstream_rev, "price_type", None):
+                return_price_type = normalize_price_type(getattr(upstream_rev, "price_type", None))
+            else:
+                return_price_type = normalize_price_type(None)
+            
             return_obj = await SalesReturn.create(
                 tenant_id=tenant_id,
                 uuid=str(uuid.uuid4()),
@@ -16335,10 +16392,12 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                 total_amount=total_amount,
                 currency_code=so_currency["currency_code"],
                 exchange_rate=so_currency["exchange_rate"],
+                price_type=return_price_type,
                 shipping_method=return_data.shipping_method,
                 tracking_number=return_data.tracking_number,
                 shipping_address=getattr(return_data, 'shipping_address', None),
                 notes=return_data.notes,
+                attachments=getattr(return_data, "attachments", None),
                 created_by=user_info.get("id"),
                 created_by_name=user_info.get("name", ""),
                 updated_by=user_info.get("id"),
@@ -16347,13 +16406,48 @@ class SalesReturnService(AppBaseService[SalesReturn]):
             
             # 创建退货单明细
             if items:
-                from apps.master_data.models.material import Material
                 location_required, _ = await _get_warehouse_policy_flags(tenant_id)
-                for item_data in items:
-                    material = await Material.get_or_none(
-                        tenant_id=tenant_id,
-                        id=item_data.material_id
+                warehouse_params = await _load_warehouse_params(tenant_id)
+                material_by_id = await _load_document_line_materials(
+                    tenant_id,
+                    [int(getattr(it, "material_id", 0) or 0) for it in items],
+                )
+                source_line_ids = list({
+                    int(getattr(it, "sales_delivery_item_id"))
+                    for it in items
+                    if getattr(it, "sales_delivery_item_id", None)
+                })
+                source_by_id = {
+                    int(row.id): row
+                    for row in (
+                        await SalesDeliveryItem.filter(
+                            tenant_id=tenant_id,
+                            id__in=source_line_ids,
+                            deleted_at__isnull=True,
+                        ).all()
+                        if source_line_ids
+                        else []
                     )
+                }
+                from apps.kuaizhizao.models.sales_order_item import SalesOrderItem
+
+                order_line_ids = list({
+                    int(getattr(it, "sales_order_item_id"))
+                    for it in items
+                    if getattr(it, "sales_order_item_id", None)
+                })
+                # 行税率没传时从来源行带：优先出库行，其次订单行；一次查出，不在行循环里查
+                order_item_by_id: Dict[int, Any] = {
+                    int(row.id): row
+                    for row in (
+                        await SalesOrderItem.filter(tenant_id=tenant_id, id__in=order_line_ids).all()
+                        if order_line_ids
+                        else []
+                    )
+                }
+                sr_line_rows: List[SalesReturnItem] = []
+                for index, item_data in enumerate(items, start=1):
+                    material = material_by_id.get(int(item_data.material_id))
                     if not material:
                         raise ValidationError(f"物料不存在: {item_data.material_id}")
                     material_code, material_name, material_unit, material_spec = (
@@ -16363,12 +16457,9 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                         raise ValidationError(f"物料 {item_data.material_id} 缺少编码或名称")
                     batch_number = getattr(item_data, 'batch_number', None)
                     sales_delivery_item_id = getattr(item_data, "sales_delivery_item_id", None)
+                    source_item = None
                     if sales_delivery_item_id:
-                        source_item = await SalesDeliveryItem.filter(
-                            tenant_id=tenant_id,
-                            id=sales_delivery_item_id,
-                            deleted_at__isnull=True,
-                        ).first()
+                        source_item = source_by_id.get(int(sales_delivery_item_id))
                         if not source_item:
                             raise ValidationError(
                                 f"销售退货失败：未找到关联的销售出库明细 {sales_delivery_item_id}"
@@ -16378,7 +16469,29 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                             return_batch_number=batch_number,
                             material_label=material_name or material_code or "未知物料",
                         )
-                    # 序列号信息（批号和序列号选择功能增强）
+                    # 行税率：传了用传的，否则从来源出库行/订单行带过来并落在退货行上
+                    if "tax_rate" in (getattr(item_data, "model_fields_set", set()) or set()):
+                        line_tax_rate = Decimal(str(getattr(item_data, "tax_rate", 0) or 0))
+                    elif source_item is not None:
+                        line_tax_rate = Decimal(str(getattr(source_item, "tax_rate", 0) or 0))
+                    else:
+                        order_src = order_item_by_id.get(
+                            int(getattr(item_data, "sales_order_item_id", 0) or 0)
+                        )
+                        line_tax_rate = (
+                            Decimal(str(getattr(order_src, "tax_rate", 0) or 0))
+                            if order_src is not None
+                            else Decimal("0")
+                        )
+                    # 行退货仓：行传了用行的，否则以表头仓作默认；解析后落在行上，确认入库按行仓过账
+                    line_wh_id = getattr(item_data, "warehouse_id", None)
+                    line_wh_name = getattr(item_data, "warehouse_name", None)
+                    if line_wh_id is None or int(line_wh_id) == int(resolved_warehouse_id):
+                        line_wh_id, line_wh_name = resolved_warehouse_id, resolved_warehouse_name
+                    elif not str(line_wh_name or "").strip():
+                        line_wh_id, line_wh_name = await _resolve_warehouse_identity(
+                            tenant_id, warehouse_id=line_wh_id
+                        )
                     serial_numbers = getattr(item_data, 'serial_numbers', None)
                     await _validate_batch_serial_policy(
                         tenant_id=tenant_id,
@@ -16387,14 +16500,11 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                         serial_numbers=serial_numbers,
                         quantity=getattr(item_data, "return_quantity", None),
                         scene="销售退货",
+                        warehouse_params=warehouse_params,
                     )
                     loc_id, loc_code = await _resolve_line_location_pair(
                         tenant_id,
-                        # 工单/订单下推的退货明细不带行级 warehouse_id，须回退表头退货仓；
-                        # 否则解析器因无仓提前返回，库位管理开启时报「须选择库位」且被
-                        # 前端通用文案吞掉（销售订单下推退货单失败）
-                        warehouse_id=getattr(item_data, "warehouse_id", None)
-                        or return_data.warehouse_id,
+                        warehouse_id=line_wh_id,
                         location_id=getattr(item_data, "location_id", None),
                         location_code=getattr(item_data, "location_code", None),
                         material_label=material_name or material_code or "未知物料",
@@ -16416,30 +16526,40 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                     else:
                         serial_numbers_json = None
                     
-                    await SalesReturnItem.create(
-                        tenant_id=tenant_id,
-                        return_id=return_obj.id,
-                        sales_delivery_item_id=getattr(item_data, 'sales_delivery_item_id', None),
-                        sales_order_item_id=_optional_positive_int(
-                            getattr(item_data, "sales_order_item_id", None)
-                        ),
-                        material_id=item_data.material_id,
-                        material_code=material_code,
-                        material_name=material_name,
-                        material_spec=material_spec,
-                        material_unit=material_unit,
-                        return_quantity=item_data.return_quantity,
-                        unit_price=item_data.unit_price,
-                        total_amount=item_data.total_amount,
-                        location_id=loc_id,
-                        location_code=loc_code,
-                        batch_number=getattr(item_data, 'batch_number', None),
-                        expiry_date=getattr(item_data, 'expiry_date', None),
-                        serial_numbers=serial_numbers_json,  # 批号和序列号选择功能增强
-                        status=getattr(item_data, 'status', '待退货'),
-                        return_time=getattr(item_data, 'return_time', None),
-                        notes=getattr(item_data, 'notes', None),
+                    sr_line_rows.append(
+                        SalesReturnItem(
+                            tenant_id=tenant_id,
+                            return_id=return_obj.id,
+                            line_no=getattr(item_data, "line_no", None) or index,
+                            sales_delivery_item_id=getattr(item_data, 'sales_delivery_item_id', None),
+                            sales_order_item_id=_optional_positive_int(
+                                getattr(item_data, "sales_order_item_id", None)
+                            ),
+                            material_id=item_data.material_id,
+                            material_code=material_code,
+                            material_name=material_name,
+                            material_spec=material_spec,
+                            **partner_snapshot_fields_from_source_line(item_data),
+                            material_unit=material_unit,
+                            **_document_line_dual_quantity_write_kwargs(item_data),
+                            return_quantity=item_data.return_quantity,
+                            unit_price=item_data.unit_price,
+                            tax_rate=line_tax_rate,
+                            total_amount=item_data.total_amount,
+                            warehouse_id=line_wh_id,
+                            warehouse_name=line_wh_name,
+                            location_id=loc_id,
+                            location_code=loc_code,
+                            batch_number=getattr(item_data, 'batch_number', None),
+                            expiry_date=getattr(item_data, 'expiry_date', None),
+                            serial_numbers=serial_numbers_json,
+                            status=getattr(item_data, 'status', '待退货'),
+                            return_time=getattr(item_data, 'return_time', None),
+                            notes=getattr(item_data, 'notes', None),
+                        )
                     )
+                if sr_line_rows:
+                    await SalesReturnItem.bulk_create(sr_line_rows)
 
             # 建立销售出库→销售退货 的 DocumentRelation
             if sales_delivery_id:
@@ -16469,7 +16589,20 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                         )
                 except Exception as e:
                     logger.warning("建立销售出库→销售退货 单据关联失败: %s", e)
-            
+
+            if not skip_manual_create_auto_submit:
+                from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
+                    apply_manual_create_auto_submit,
+                )
+
+                await apply_manual_create_auto_submit(
+                    tenant_id=tenant_id,
+                    node_key="sales_return",
+                    entity_id=int(return_obj.id),
+                    operator_id=created_by,
+                )
+                return_obj = await SalesReturn.get(tenant_id=tenant_id, id=return_obj.id)
+
             return await self._enrich_return_response(
                 tenant_id,
                 return_obj,
@@ -16623,11 +16756,20 @@ class SalesReturnService(AppBaseService[SalesReturn]):
             if batch_numbers and int(item.id) in batch_numbers:
                 batch_number = str(batch_numbers[int(item.id)] or "").strip() or None
             if not batch_number and outbound_batches:
-                for row in outbound_batches:
-                    candidate = str(row.get("batch_number") or "").strip()
-                    if candidate:
-                        batch_number = candidate
-                        break
+                # 该订单行有多个出库批号时不能替用户猜：退货批号决定回链哪条出库行、库存进哪个批次
+                distinct_batches = [
+                    b
+                    for b in dict.fromkeys(
+                        str(row.get("batch_number") or "").strip() for row in outbound_batches
+                    )
+                    if b
+                ]
+                if len(distinct_batches) > 1:
+                    raise ValidationError(
+                        f"物料 {item.material_code or item.material_name} 有多个出库批号"
+                        f"（{'、'.join(distinct_batches)}），请选择本次退货的批号"
+                    )
+                batch_number = distinct_batches[0] if distinct_batches else None
             outbound_link = _resolve_outbound_link_for_batch(outbound_batches, batch_number)
             sales_delivery_item_id = (
                 int(outbound_link["sales_delivery_item_id"])
@@ -16649,9 +16791,14 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                     material_code=item.material_code,
                     material_name=item.material_name,
                     material_spec=item.material_spec,
+                    **partner_snapshot_fields_from_source_line(item),
                     material_unit=item.material_unit,
+                    **document_line_dual_quantity_for_push(
+                        item, source_primary_qty=item.order_quantity, push_primary_qty=selected_qty
+                    ),
                     return_quantity=float(selected_qty),
                     unit_price=float(unit_price),
+                    tax_rate=float(getattr(item, "tax_rate", 0) or 0),
                     total_amount=float(total_amount),
                     batch_number=batch_number,
                     sales_delivery_item_id=sales_delivery_item_id,
@@ -16862,9 +17009,23 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                     material_code=line.material_code,
                     material_name=line.material_name,
                     material_spec=line.material_spec,
+                    # 副数量/往来料号读原出库行（退货回链的就是这条出库行）
+                    **(
+                        {
+                            **partner_snapshot_fields_from_source_line(delivery_item),
+                            **document_line_dual_quantity_for_push(
+                                delivery_item,
+                                source_primary_qty=delivery_item.delivery_quantity,
+                                push_primary_qty=selected_qty,
+                            ),
+                        }
+                        if delivery_item
+                        else {}
+                    ),
                     material_unit=line.material_unit,
                     return_quantity=float(selected_qty),
                     unit_price=float(unit_price),
+                    tax_rate=float(getattr(delivery_item, "tax_rate", 0) or 0) if delivery_item else 0.0,
                     total_amount=float(total_amount),
                     batch_number=batch_number,
                     status="待退货",
@@ -17129,11 +17290,20 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                     material_id=int(item.material_id),
                 )
                 batch_number: Optional[str] = None
-                for row in outbound_batches:
-                    candidate = str(row.get("batch_number") or "").strip()
-                    if candidate:
-                        batch_number = candidate
-                        break
+                # 取单接口收不到批号选择：订单行只有一个出库批号时直接用它，多个时不猜，走带批号选择的下推
+                distinct_batches = [
+                    b
+                    for b in dict.fromkeys(
+                        str(row.get("batch_number") or "").strip() for row in outbound_batches
+                    )
+                    if b
+                ]
+                if len(distinct_batches) > 1:
+                    raise ValidationError(
+                        f"物料 {item.material_code or item.material_name} 有多个出库批号"
+                        f"（{'、'.join(distinct_batches)}），请从销售订单下推退货并选择批号"
+                    )
+                batch_number = distinct_batches[0] if distinct_batches else None
                 outbound_link = _resolve_outbound_link_for_batch(outbound_batches, batch_number)
                 sales_delivery_item_id = _optional_positive_int(
                     outbound_link.get("sales_delivery_item_id") if outbound_link else None
@@ -17151,11 +17321,18 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                         material_code=item.material_code,
                         material_name=item.material_name,
                         material_spec=item.material_spec,
+                        **partner_snapshot_fields_from_source_line(item),
                         material_unit=item.material_unit or "个",
+                        **document_line_dual_quantity_for_push(
+                            item, source_primary_qty=item.order_quantity, push_primary_qty=qty
+                        ),
                         return_quantity=qty,
                         unit_price=unit_price,
+                        tax_rate=float(getattr(item, "tax_rate", 0) or 0),
                         total_amount=line_total_qty_unit_price(qty, unit_price),
                         batch_number=batch_number,
+                        warehouse_id=int(line_wh_id),
+                        warehouse_name=line_wh_name,
                         status="待退货",
                     )
                 )
@@ -17414,11 +17591,18 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                         material_code=item.material_code,
                         material_name=item.material_name,
                         material_spec=item.material_spec,
+                        **partner_snapshot_fields_from_source_line(item),
                         material_unit=item.material_unit or "个",
+                        **document_line_dual_quantity_for_push(
+                            item, source_primary_qty=item.delivery_quantity, push_primary_qty=qty
+                        ),
                         return_quantity=qty,
                         unit_price=unit_price,
+                        tax_rate=float(getattr(item, "tax_rate", 0) or 0),
                         total_amount=line_total_qty_unit_price(qty, unit_price),
                         batch_number=str(getattr(item, "batch_number", None) or "").strip() or None,
+                        warehouse_id=int(line_wh_id),
+                        warehouse_name=line_wh_name,
                         status="待退货",
                     )
                 )
@@ -17550,11 +17734,14 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                     "material_id": int(item.material_id),
                     "material_code": item.material_code or "",
                     "material_name": item.material_name or "",
-                    "delivery_quantity": delivered,
-                    "returned_quantity": returned,
-                    "returnable_quantity": returnable,
-                }
-            )
+                        "delivery_quantity": delivered,
+                        "returned_quantity": returned,
+                        "returnable_quantity": returnable,
+                        # 手工建退货选中出库行时，单价与税率随出库行带到退货行
+                        "unit_price": float(getattr(item, "unit_price", 0) or 0),
+                        "tax_rate": float(getattr(item, "tax_rate", 0) or 0),
+                    }
+                )
         return result
 
     async def submit_sales_return(
@@ -18023,11 +18210,23 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                 if update_dict:
                     await SalesReturn.filter(tenant_id=tenant_id, id=return_id).update(**update_dict)
                     return_obj = await SalesReturn.get(tenant_id=tenant_id, id=return_id)
+                    if confirmation_data.warehouse_id:
+                        # 确认时改的是整单退货仓：明细行一并改到该仓（其后再按行覆盖）
+                        await SalesReturnItem.filter(tenant_id=tenant_id, return_id=return_id).update(
+                            warehouse_id=confirmation_data.warehouse_id,
+                            warehouse_name=update_dict["warehouse_name"],
+                        )
 
                 if confirmation_data.items:
                     for item_data in confirmation_data.items:
                         item_update = {}
-                        # SalesReturnItem has no warehouse_id; the warehouse is stored on the header.
+                        if item_data.warehouse_id:
+                            item_update["warehouse_id"] = item_data.warehouse_id
+                            item_update["warehouse_name"] = await _resolve_warehouse_name_by_id(
+                                tenant_id,
+                                item_data.warehouse_id,
+                                item_data.warehouse_name,
+                            )
                         if item_data.location_id:
                             item_update["location_id"] = item_data.location_id
                             item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
@@ -18116,17 +18315,16 @@ class SalesReturnService(AppBaseService[SalesReturn]):
             # 确认前用明细重算头表金额（并回填单价），保证红字应收与冲减金额非 0
             await self._sync_sales_return_header_totals(tenant_id, return_id, persist=True)
 
-            # 4. 更新库存（增加）
+            # 4. 更新库存（增加）：按行退货仓过账；行仓在建单时已落库（存量行由迁移 1108 用表头仓回填）
             try:
                 from apps.kuaizhizao.services.inventory_service import InventoryService
                 # 重新加载明细
                 reload_items = await SalesReturnItem.filter(tenant_id=tenant_id, return_id=return_id).all()
-                header = await SalesReturn.get(tenant_id=tenant_id, id=return_id)
                 for item in reload_items:
                     qty = item.return_quantity or Decimal(0)
                     if qty <= 0:
                         continue
-                    wh_id = header.warehouse_id
+                    wh_id = item.warehouse_id
                     if wh_id is None:
                         raise BusinessLogicError(
                             f"无法确定入库仓库：物料 "
@@ -18356,12 +18554,25 @@ class SalesReturnService(AppBaseService[SalesReturn]):
 
             items = getattr(return_data, "items", None)
             if items is not None:
+                # 全量替换明细：按行 id 记住旧行，客户端没传的行税率沿用旧值（移动端等旧调用不带税率）
+                old_rows_by_id = {
+                    int(row.id): row
+                    for row in await SalesReturnItem.filter(
+                        tenant_id=tenant_id, return_id=return_id
+                    ).all()
+                }
                 await SalesReturnItem.filter(tenant_id=tenant_id, return_id=return_id).delete()
                 total_quantity = Decimal(0)
                 total_amount = Decimal(0)
                 location_required, _ = await _get_warehouse_policy_flags(tenant_id)
-                for item_data in items:
-                    material = await Material.get_or_none(tenant_id=tenant_id, id=item_data.material_id)
+                warehouse_params = await _load_warehouse_params(tenant_id)
+                material_by_id = await _load_document_line_materials(
+                    tenant_id,
+                    [int(getattr(it, "material_id", 0) or 0) for it in items],
+                )
+                sr_line_rows: List[SalesReturnItem] = []
+                for index, item_data in enumerate(items, start=1):
+                    material = material_by_id.get(int(item_data.material_id))
                     if not material:
                         raise ValidationError(f"物料不存在: {item_data.material_id}")
                     material_code, material_name, material_unit, material_spec = (
@@ -18378,11 +18589,38 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                         serial_numbers=serial_numbers,
                         quantity=getattr(item_data, "return_quantity", None),
                         scene="销售退货",
+                        warehouse_params=warehouse_params,
+                    )
+                    if "tax_rate" in (getattr(item_data, "model_fields_set", set()) or set()):
+                        line_tax_rate = Decimal(str(getattr(item_data, "tax_rate", 0) or 0))
+                    else:
+                        old_row = old_rows_by_id.get(int(getattr(item_data, "id", 0) or 0))
+                        line_tax_rate = (
+                            Decimal(str(getattr(old_row, "tax_rate", 0) or 0))
+                            if old_row is not None
+                            else Decimal("0")
+                        )
+                    # 行退货仓：行传了用行的，否则沿用表头仓（表头刚被改过时行跟着改）；落在行上
+                    line_wh_id = getattr(item_data, "warehouse_id", None)
+                    line_wh_name = getattr(item_data, "warehouse_name", None)
+                    if line_wh_id is None or int(line_wh_id) == int(return_obj.warehouse_id):
+                        line_wh_id, line_wh_name = return_obj.warehouse_id, return_obj.warehouse_name
+                    elif not str(line_wh_name or "").strip():
+                        line_wh_id, line_wh_name = await _resolve_warehouse_identity(
+                            tenant_id, warehouse_id=line_wh_id
+                        )
+                    loc_id, loc_code = await _resolve_line_location_pair(
+                        tenant_id,
+                        warehouse_id=line_wh_id,
+                        location_id=getattr(item_data, "location_id", None),
+                        location_code=getattr(item_data, "location_code", None),
+                        material_label=material_name or material_code or "未知物料",
+                        direction_label="入库",
                     )
                     _validate_location_if_required(
                         location_required=location_required,
-                        location_id=getattr(item_data, "location_id", None),
-                        location_code=getattr(item_data, "location_code", None),
+                        location_id=loc_id,
+                        location_code=loc_code,
                         scene="销售退货",
                         material_label=material_name or material_code or "未知物料",
                     )
@@ -18393,32 +18631,42 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                     else:
                         serial_numbers_json = None
 
-                    await SalesReturnItem.create(
-                        tenant_id=tenant_id,
-                        return_id=return_obj.id,
-                        sales_delivery_item_id=getattr(item_data, "sales_delivery_item_id", None),
-                        sales_order_item_id=_optional_positive_int(
-                            getattr(item_data, "sales_order_item_id", None)
-                        ),
-                        material_id=item_data.material_id,
-                        material_code=material_code,
-                        material_name=material_name,
-                        material_spec=material_spec,
-                        material_unit=material_unit,
-                        return_quantity=item_data.return_quantity,
-                        unit_price=item_data.unit_price,
-                        total_amount=item_data.total_amount,
-                        location_id=getattr(item_data, "location_id", None),
-                        location_code=getattr(item_data, "location_code", None),
-                        batch_number=batch_number,
-                        expiry_date=getattr(item_data, "expiry_date", None),
-                        serial_numbers=serial_numbers_json,
-                        status=getattr(item_data, "status", "待退货"),
-                        return_time=getattr(item_data, "return_time", None),
-                        notes=getattr(item_data, "notes", None),
+                    sr_line_rows.append(
+                        SalesReturnItem(
+                            tenant_id=tenant_id,
+                            return_id=return_obj.id,
+                            line_no=getattr(item_data, "line_no", None) or index,
+                            sales_delivery_item_id=getattr(item_data, "sales_delivery_item_id", None),
+                            sales_order_item_id=_optional_positive_int(
+                                getattr(item_data, "sales_order_item_id", None)
+                            ),
+                            material_id=item_data.material_id,
+                            material_code=material_code,
+                            material_name=material_name,
+                            material_spec=material_spec,
+                            **partner_snapshot_fields_from_source_line(item_data),
+                            material_unit=material_unit,
+                            **_document_line_dual_quantity_write_kwargs(item_data),
+                            return_quantity=item_data.return_quantity,
+                            unit_price=item_data.unit_price,
+                            tax_rate=line_tax_rate,
+                            total_amount=item_data.total_amount,
+                            warehouse_id=line_wh_id,
+                            warehouse_name=line_wh_name,
+                            location_id=loc_id,
+                            location_code=loc_code,
+                            batch_number=batch_number,
+                            expiry_date=getattr(item_data, "expiry_date", None),
+                            serial_numbers=serial_numbers_json,
+                            status=getattr(item_data, "status", "待退货"),
+                            return_time=getattr(item_data, "return_time", None),
+                            notes=getattr(item_data, "notes", None),
+                        )
                     )
                     total_quantity += Decimal(str(item_data.return_quantity or 0))
                     total_amount += Decimal(str(item_data.total_amount or 0))
+                if sr_line_rows:
+                    await SalesReturnItem.bulk_create(sr_line_rows)
                 return_obj.total_quantity = total_quantity
                 return_obj.total_amount = total_amount
 
@@ -18484,12 +18732,13 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                 qty = item.return_quantity or Decimal(0)
                 if qty <= 0:
                     continue
+                # 从哪一行的仓加进去的，就从那一行的仓冲回来
                 serial_nos = _parse_serial_numbers(getattr(item, "serial_numbers", None))
                 await InventoryService._decrease_stock_no_atomic(
                     tenant_id=tenant_id,
                     material_id=item.material_id,
                     quantity=qty,
-                    warehouse_id=return_obj.warehouse_id if return_obj.warehouse_id else None,
+                    warehouse_id=item.warehouse_id,
                     batch_no=item.batch_number or None,
                     serial_nos=serial_nos or None,
                     source_type="sales_return_withdraw",

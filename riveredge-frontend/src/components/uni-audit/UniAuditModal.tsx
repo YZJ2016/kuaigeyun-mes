@@ -63,6 +63,7 @@ import { DOCUMENT_STATUS_SEMANTIC_COLOR } from '../../constants/documentStatusCo
 import { MarkerTag, StatusTag } from '../../constants/statusBadges';
 import { resolveAuditFlowExecutePermission } from '../../utils/auditFlowViewerGate';
 import { MODAL_ISOLATE_POINTER_PROPS } from '../../utils/modalEventIsolation';
+import { MODAL_CONFIG } from '../layout-templates/constants';
 import ApprovalFlowPreview from './ApprovalFlowPreview';
 import { formatApprovalExecutionComment } from './formatApprovalExecutionComment';
 import UniAuditAdvancedActionModal, { type AdvancedActionState } from './UniAuditAdvancedActionModal';
@@ -404,6 +405,8 @@ function AuditHubDetailPanel({
   /** Modal zoom 动画结束后再挂载 React Flow，避免父级 transform 导致连线偏移 */
   flowCanvasReady = false,
 
+  hideDocumentHeading = false,
+
 }: {
 
   entityName: string;
@@ -415,6 +418,8 @@ function AuditHubDetailPanel({
   flowLoading: boolean;
 
   flowCanvasReady?: boolean;
+
+  hideDocumentHeading?: boolean;
 
 }) {
 
@@ -453,14 +458,14 @@ function AuditHubDetailPanel({
       gutter={16}
       wrap={false}
       align="stretch"
-      style={{ height: '100%', minHeight: 360, overflow: 'hidden' }}
+      style={{ height: '100%', minHeight: 0, overflow: 'hidden' }}
     >
 
       <Col
         flex="0 0 44%"
         style={{
           minWidth: 0,
-          minHeight: 360,
+          minHeight: 0,
           display: 'flex',
           flexDirection: 'column',
           alignSelf: 'stretch',
@@ -489,7 +494,7 @@ function AuditHubDetailPanel({
 
           </div>
 
-          <div style={{ flex: 1, minHeight: 360, overflow: 'hidden' }}>
+          <div style={{ height: 'min(360px, calc(100vh - 240px))', minHeight: 160, overflow: 'hidden' }}>
             {flowCanvasReady ? (
               <ApprovalFlowPreview
                 graph={process?.nodes}
@@ -526,17 +531,11 @@ function AuditHubDetailPanel({
 
         <div style={{ flex: '0 0 auto' }}>
 
-          <div>
-
+          {hideDocumentHeading ? null : (
             <Title level={5} style={{ margin: 0 }}>
-
               {resolvedDocumentCode ? `${entityName} ${resolvedDocumentCode}` : entityName}
-
             </Title>
-
-          </div>
-
-
+          )}
 
           <Descriptions
             column={2}
@@ -1395,13 +1394,20 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
 
         open={open}
 
-        title={hubTitle}
+        title={
+          [
+            hubTitle,
+            [entityName, String(documentCode || '').trim() || documentCodeFromInstanceTitle(flowStatus?.instance?.title)]
+              .filter(Boolean)
+              .join(' '),
+          ].filter(Boolean).join('  ')
+        }
 
         onCancel={onCancel}
 
         footer={null}
 
-        width={1120}
+        width={MODAL_CONFIG.XL}
 
         destroyOnHidden
 
@@ -1416,14 +1422,10 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
 
         styles={{
           body: {
-            paddingTop: 12,
-            paddingBottom: 0,
-            // 定高才能让 flex 子项收缩；仅 maxHeight 时内容会撑开并把底栏按钮裁掉
-            height: 'min(720px, calc(100vh - 120px))',
-            maxHeight: 'calc(100vh - 120px)',
             display: 'flex',
             flexDirection: 'column',
-            overflow: 'hidden',
+            paddingTop: 12,
+            paddingBottom: 0,
           },
         }}
 
@@ -1445,6 +1447,8 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
 
             flowCanvasReady={flowCanvasReady}
 
+            hideDocumentHeading
+
           />
 
           </div>
@@ -1464,20 +1468,14 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
         <div
           className="uni-audit-hub-actions"
           style={{
-            // 可填字段/分支决策变高时允许收缩并滚动，避免底栏被定高 body 裁死
-            flex: '0 1 auto',
-            minHeight: 0,
-            maxHeight: 'min(420px, 52%)',
-            overflowY: 'auto',
-            overflowX: 'hidden',
+            flex: '0 0 auto',
             marginTop: 12,
             paddingTop: 12,
-            paddingBottom: 16,
             borderTop: '1px solid rgba(0, 0, 0, 0.06)',
             background: '#fff',
-            WebkitOverflowScrolling: 'touch',
           }}
         >
+          <div style={{ maxHeight: 220, overflowY: 'auto', overflowX: 'hidden' }}>
 
           {flowAssigneeBlockHint ? (
 
@@ -1549,9 +1547,10 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
             </div>
           ) : null}
 
+          </div>
           {visibleHubActions.length > 0 ? (
 
-            <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+            <Flex justify="space-between" align="center" wrap="wrap" gap={8} style={{ flex: '0 0 auto', paddingTop: 12, paddingBottom: 16 }}>
 
               <Space wrap>
 
@@ -1724,7 +1723,7 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
 
       confirmLoading={confirming}
 
-      width={1120}
+      width={MODAL_CONFIG.XL}
 
       destroyOnHidden
 
@@ -1739,11 +1738,6 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
       styles={{
         body: {
           paddingTop: 12,
-          // 提交/驳回等动作弹窗无定高时，流程图 height:100% 会塌缩；给流程区保底高度
-          minHeight: 'min(560px, calc(100vh - 160px))',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
         },
       }}
 
@@ -1811,7 +1805,7 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
           </>
         )}
 
-        <div style={{ flex: 1, minHeight: 360, overflow: 'hidden' }}>
+        <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
           <AuditHubDetailPanel
 
             entityName={entityName}

@@ -15,6 +15,7 @@ import React from 'react';
 import { App, Button, Dropdown, Popconfirm, Space } from 'antd';
 import type { ButtonProps, MenuProps, PopconfirmProps } from 'antd';
 import { DeleteOutlined, DownOutlined } from '@ant-design/icons';
+import { toolbarBatchMenuIcon } from '../uni-table/toolbarActionSpec';
 import { useTranslation } from 'react-i18next';
 import { ActionConfirmPopconfirm } from '../action-confirm';
 import {
@@ -300,9 +301,16 @@ export const UniBatchMenuButton = <T extends { id?: number } = { id?: number }>(
       ? pendingConfirm.confirmDescription(count)
       : pendingConfirm?.confirmDescription;
 
+  const genericBatchLabel = t('components.uniBatch.batchActions');
+  const triggerLabel = buttonText ?? genericBatchLabel;
   const triggerButton = (
-    <Button type="default" disabled={disabled} size={toolBarButtonSize}>
-      {buttonText ?? t('components.uniBatch.batchActions')}
+    <Button
+      type="default"
+      disabled={disabled}
+      size={toolBarButtonSize}
+      icon={triggerLabel === genericBatchLabel ? toolbarBatchMenuIcon() : undefined}
+    >
+      {triggerLabel}
       <DownOutlined style={{ fontSize: 10, marginLeft: 4, opacity: 0.75 }} />
     </Button>
   );

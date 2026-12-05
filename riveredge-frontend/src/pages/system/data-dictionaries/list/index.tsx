@@ -25,7 +25,8 @@ import { App, Popconfirm, Button, Tag, Drawer, Modal, Table, Tooltip, theme, Spa
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../../apps/kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { renderSystemActiveTag, renderSystemYesNoTag } from '../../utils/systemListPresentation';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
-import { SettingOutlined, PlusOutlined } from '@ant-design/icons';
+import { PlusOutlined } from '@ant-design/icons';
+import { toolbarLoadPresetIcon } from '../../../../components/uni-table/toolbarActionSpec';
 import { UniTable } from '../../../../components/uni-table';
 import {
   ListPageTemplate,
@@ -620,12 +621,21 @@ const DataDictionaryListPage: React.FC = () => {
         onCreate={handleCreate}
         enableRowSelection
         onRowSelectionChange={setSelectedRowKeys}
+        toolBarActionsAfterBatch={[
+          <Button
+            {...rowActionKind('update')}
+            key="initialize"
+            icon={toolbarLoadPresetIcon()}
+            onClick={handleInitializeSystemDictionaries}
+            loading={initializing}
+          >
+            {t('field.dataDictionary.loadSystemDictionaries')}
+          </Button>,
+        ]}
         showDeleteButton
         deleteConfirmTitle={t('common.confirm')}
-          deleteConfirmDescription={(count) => t('field.dataDictionary.batchDeleteConfirm', { count: count })}
-          
+        deleteConfirmDescription={(count) => t('field.dataDictionary.batchDeleteConfirm', { count })}
         onDelete={handleBatchDelete}
-        deleteButtonText={t('common.batchDelete')}
         showImportButton={false}
         showExportButton={true}
         onExport={async (type, keys, pageData) => {
@@ -654,16 +664,6 @@ const DataDictionaryListPage: React.FC = () => {
           defaultPageSize: 20,
           showSizeChanger: true,
         }}
-        toolBarRender={() => [
-          <Button {...rowActionKind('update')}
-            key="initialize"
-            icon={<SettingOutlined />}
-            onClick={handleInitializeSystemDictionaries}
-            loading={initializing}
-          >
-            {t('field.dataDictionary.loadSystemDictionaries')}
-          </Button>,
-        ]}
       />
       </ListPageTemplate>
 

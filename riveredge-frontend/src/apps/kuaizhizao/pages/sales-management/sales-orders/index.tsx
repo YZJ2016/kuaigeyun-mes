@@ -13,7 +13,7 @@ import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidate
 import { LIST_PAGE_REFRESH_KEYS, useListPageRefreshStore } from '../../../../../stores/listPageRefreshStore';
 import { ActionType, ProColumns, ProForm, ProFormText, ProFormDatePicker, ProFormTextArea, ProFormSelect, ProFormDigit, ProFormDependency } from '@ant-design/pro-components';
 import { App, Button, Space, Modal, Table, Input, InputNumber, Row, Col, Form as AntForm, DatePicker, Spin, Switch, Tooltip, Dropdown, Select, Segmented, Tag, Alert, Typography, theme as AntdTheme } from 'antd';
-import { EyeOutlined, EditOutlined, ArrowDownOutlined, ArrowLeftOutlined, PlusOutlined, DeleteOutlined, RollbackOutlined, FileTextOutlined, SendOutlined, CopyOutlined, BellOutlined, AppstoreAddOutlined, CommentOutlined, StopOutlined, ImportOutlined, PrinterOutlined } from '@ant-design/icons';
+import { EyeOutlined, EditOutlined, ArrowDownOutlined, ArrowLeftOutlined, PlusOutlined, DeleteOutlined, RollbackOutlined, FileTextOutlined, SendOutlined, CopyOutlined, AppstoreAddOutlined, CommentOutlined, StopOutlined, ImportOutlined, PrinterOutlined } from '@ant-design/icons';
 import {
   UniTable,
   readPersistedUniTableViewType,
@@ -41,6 +41,7 @@ const LazyUniImport = lazy(() =>
 );
 import { MaterialUnitSelect } from '../../../../../components/material-unit-select';
 import { buildDocumentLineDualQuantityPairColumns } from '../../../../../components/quantity-with-unit';
+import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
 import { resolveMaterialScenarioUnit } from '../../../../../utils/materialScenarioUnit';
 import { DictionarySelect } from '../../../../../components/dictionary-select';
 import { MaterialUnitLabel } from '../../../../../components/material-unit-label';
@@ -65,7 +66,11 @@ import { MaterialBomIndicator } from '../../../components/MaterialBomIndicator';
 import { SalesOrderIndicatorsProvider } from '../../../components/SalesOrderIndicatorsProvider';
 import { SalesOrderAiCreateTrigger } from './components/SalesOrderAiCreateDrawer';
 import { useKuaiaiEntryAvailable } from '../../../../../hooks/useKuaiaiEntryAvailable';
-import { SalesOrderDetailDrawer } from './components/SalesOrderDetailDrawer';
+import {
+  salesOrderEditPath,
+  SALES_ORDER_LIST_PATH,
+  salesOrderDetailPath,
+} from '../../../../../components/linked-document-detail/documentDetailTab';
 import {
   alignProColumns,
   getSalesCommonFormLabels,
@@ -167,7 +172,6 @@ import {
 import { SyncFreshnessBadge } from '../../../../../components/sync-from-source-modal/SyncFreshnessBadge';
 import { SyncPushHubButton } from '../../../../../components/sync-push-hub';
 import { useToolbarSyncPushFlags } from '../../../../../hooks/useToolbarSyncPushFlags';
-import { UniUserSelect } from '../../../../../components/uni-user-select';
 import { strokeColorWithAlpha } from '../../../../../components/common/StatCardTrendArea';
 import { useCustomFields } from '../../../../../hooks/useCustomFields';
 import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
@@ -283,13 +287,13 @@ import {
   pushSalesOrderToPrepayment,
   pushSalesOrderToSalesReturn,
   withdrawSalesOrderFromComputation,
-  createSalesOrderReminder,
   bulkCloseSalesOrders,
   bulkReopenSalesOrders,
   deleteSalesOrder,
   getSalesOrderStatistics,
   listSalesOrderSalesmen,
   getSalesOrderSyncBinding,
+  recordSalesOrderPrint,
   SalesOrder,
   SalesOrderItem,
   resolveDefaultPushQuantity,
@@ -323,7 +327,6 @@ import { formatApiErrorDetail } from '../../../../../services/api';
 import {
   quotationCapabilityAllowed,
   quotationCapabilityReasonMessage,
-  useSalesOrderCapabilities,
   salesOrderBatchCloseAllowed,
   salesOrderBatchReopenAllowed,
   salesOrderCapabilityReasonMessage,
@@ -582,12 +585,10 @@ function getDefaultShippingMethodOptions(t: (key: string) => string) {
 
 const SALES_ORDER_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_sales_orders';
 
-const SALES_ORDER_LIST_PATH = '/apps/kuaizhizao/sales-management/sales-orders';
 const SALES_ORDER_RESOURCE = 'kuaizhizao:sales-order';
 const SALES_ORDER_TABLE_CACHE_ID = 'apps.kuaizhizao.pages.sales-management.sales-orders';
 const SALES_CONTRACT_RESOURCE = 'kuaizhizao:sales-contract';
 const SALES_ORDER_CREATE_PATH = `${SALES_ORDER_LIST_PATH}/new`;
-const salesOrderEditPath = (id: number) => `${SALES_ORDER_LIST_PATH}/${id}/edit`;
 
 /** 归属业务员：与报价单一致，无匹配选项时用 salesman_name 回显 */
 const SalesOrderSalesmanField: React.FC<{ userList: User[]; loading: boolean }> = ({ userList, loading }) => {
@@ -673,7 +674,20 @@ const SalesOrdersPage: React.FC = () => {
     () => buildRevenueLedgerRecognitionOptions(t),
     [t],
   );
-  const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
+  const recordListPrint = useCallback(
+    async (target: { documentType: string; documentId: number }) => {
+      if (target.documentType !== 'sales_order' || !target.documentId) return;
+      try {
+        await recordSalesOrderPrint(target.documentId);
+      } catch (error: unknown) {
+        messageApi.error(
+          salesOrderCatchMessage(error, t('app.kuaizhizao.salesOrder.detailPage.printRecordFailed')),
+        );
+      }
+    },
+    [messageApi, t],
+  );
+  const { openPrint, PrintModal } = useKuaizhizaoPrintModal({ onPrinted: recordListPrint });
   const pullFromQuotationAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_quotation');
   const pullFromSalesForecastAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_sales_forecast');
   const pullFromSalesContractAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_sales_contract');
@@ -890,7 +904,6 @@ const SalesOrdersPage: React.FC = () => {
   });
 
   const { token } = AntdTheme.useToken();
-  const salesOrderDetailDrawerZIndex = token.zIndexPopupBase;
   const elevatedModalZIndex = token.zIndexPopupBase + MODAL_ABOVE_DETAIL_SIDECHAIN_OFFSET;
   const nestedElevatedPopupZIndex = elevatedModalZIndex + MODAL_NESTED_ABOVE_PARENT_OFFSET;
   const [feeTypeOptions, setFeeTypeOptions] = useState<any[]>([]);
@@ -982,24 +995,9 @@ const SalesOrdersPage: React.FC = () => {
     }
   }, [isFormPage, termsManageOpen, loadTermGroupOptions]);
 
-  // Drawer 相关状态（详情查看）
   const [drawerVisible, setDrawerVisible] = useState(false);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const pendingDetailIdRef = useRef<number | null>(null);
   const [currentSalesOrder, setCurrentSalesOrder] = useState<SalesOrder | null>(null);
-  const detailCapabilityGates = useSalesOrderCapabilities(
-    currentSalesOrder,
-    salesOrderPerms,
-    t,
-    permDeniedTitle,
-  );
   const [trackingRefreshKey, setTrackingRefreshKey] = useState(0);
-
-  // 提醒弹窗状态
-  const [reminderModalOpen, setReminderModalOpen] = useState(false);
-  const [reminderSubmitting, setReminderSubmitting] = useState(false);
-  const [reminderForm] = AntForm.useForm();
 
   // 产品列表（用于产品选择器）
   const [materials, setMaterials] = useState<Material[]>([]);
@@ -1680,29 +1678,11 @@ const SalesOrdersPage: React.FC = () => {
   /**
    * 处理详情查看
    */
-  const handleDetail = async (keys: React.Key[]) => {
+  const handleDetail = (keys: React.Key[]) => {
     if (keys.length !== 1) return;
     const id = Number(keys[0]);
     if (!Number.isFinite(id) || id <= 0) return;
-    pendingDetailIdRef.current = id;
-    setDrawerVisible(true);
-    setDetailLoading(true);
-    setDetailError(null);
-    resetSalesOrderDetailFieldValues();
-    setCurrentSalesOrder(null);
-    try {
-      const [data] = await Promise.all([
-        getSalesOrder(id, true, false),
-        loadSalesOrderFieldValuesForDetail(id),
-      ]);
-      setCurrentSalesOrder(data);
-    } catch (error: any) {
-      const msg = error?.message || t('app.kuaizhizao.salesOrder.detailFailed');
-      setDetailError(msg);
-      messageApi.error(msg);
-    } finally {
-      setDetailLoading(false);
-    }
+    navigate(salesOrderDetailPath(id));
   };
 
   const handlePriceTypeChange = useCallback((nextChecked: boolean) => {
@@ -2211,6 +2191,8 @@ const SalesOrdersPage: React.FC = () => {
               : undefined,
           attachments: normalizeDocumentAttachments((it as any).attachments),
           customer_order_no: headerCustomerOrderNo || undefined,
+          // 明细表录了副数量/副单位/行换算率，提交要带上，否则保存即丢
+          ...pickDocumentLineDualQuantityFields(it as unknown as Record<string, unknown>),
         };
       });
 
@@ -3748,34 +3730,6 @@ const SalesOrdersPage: React.FC = () => {
     pullFromSalesReviewQuery.openModal();
   };
 
-  /** 打开提醒弹窗 */
-  const handleOpenReminder = () => {
-    reminderForm.resetFields();
-    setReminderModalOpen(true);
-  };
-
-
-  /** 提交提醒 */
-  const handleReminderSubmit = async () => {
-    if (!currentSalesOrder?.id) return;
-    try {
-      const values = await reminderForm.validateFields();
-      setReminderSubmitting(true);
-      await createSalesOrderReminder(currentSalesOrder.id, {
-        recipient_user_uuid: values.recipient_user_uuid,
-        action_type: values.action_type,
-        remarks: values.remarks,
-      });
-      messageApi.success(t('app.kuaizhizao.salesOrder.reminderSent'));
-      setReminderModalOpen(false);
-    } catch (error: any) {
-      if (error?.errorFields) return;
-      messageApi.error(salesOrderCatchMessage(error, t('app.kuaizhizao.salesOrder.sendFailed')));
-    } finally {
-      setReminderSubmitting(false);
-    }
-  };
-
   /**
    * 处理撤回需求计算
    * 仅当需求计算尚未下推工单/采购单等下游单据时允许撤回
@@ -5138,6 +5092,12 @@ const SalesOrdersPage: React.FC = () => {
       },
     },
     {
+      title: t('app.kuaizhizao.salesOrder.lineNo'),
+      dataIndex: 'line_no',
+      width: 64,
+      hideInSearch: true,
+    },
+    {
       title: t('app.kuaizhizao.salesOrder.material'),
       key: 'material_display',
       dataIndex: 'material_name',
@@ -5831,6 +5791,14 @@ const SalesOrdersPage: React.FC = () => {
                 ),
               };
               const orderDetailColumns = [
+                    /* 行标识 */
+                    {
+                      title: t('app.kuaizhizao.salesOrder.lineNo'),
+                      dataIndex: 'line_no',
+                      width: 56,
+                      ...DOCUMENT_DETAIL_TEXT_COL,
+                      render: (_: unknown, __: unknown, index: number) => index + 1,
+                    },
                     /* 物料组 */
                     {
                       title: productColumnTitle,
@@ -6948,117 +6916,6 @@ const SalesOrdersPage: React.FC = () => {
         </SalesOrderIndicatorsProvider>
       </ListPageTemplate>
 
-      <SalesOrderDetailDrawer
-        open={drawerVisible}
-        loading={detailLoading}
-        error={detailError}
-        onRetry={
-          pendingDetailIdRef.current != null
-            ? () => {
-                void handleDetail([pendingDetailIdRef.current!]);
-              }
-            : undefined
-        }
-        order={currentSalesOrder}
-        auditRequired={auditEnabled}
-        trackingRefreshKey={trackingRefreshKey}
-        shippingMethodOptions={shippingMethodOptions}
-        feeTypeOptions={feeTypeOptions}
-        customFields={salesOrderListCustomFields}
-        customFieldValues={salesOrderDetailCustomFieldValues}
-        zIndex={salesOrderDetailDrawerZIndex}
-        onClose={() => {
-          setDrawerVisible(false);
-          setDetailLoading(false);
-          setDetailError(null);
-          pendingDetailIdRef.current = null;
-          resetSalesOrderDetailFieldValues();
-        }}
-        onWorkflowSuccess={() => {
-          invalidateMenuBadge();
-          invalidateStatistics();
-          refreshDrawerOrder(currentSalesOrder?.id);
-        }}
-        onAttachmentsUpdated={(updated) => {
-          setCurrentSalesOrder(updated);
-          void actionRef.current?.reload?.();
-        }}
-        extra={
-          currentSalesOrder ? (
-            <Space size="small">
-              <Button icon={<BellOutlined />} onClick={handleOpenReminder}>
-                {t('app.kuaizhizao.salesOrder.reminder')}
-              </Button>
-              {!detailCapabilityGates.update.disabled && (
-                <Button
-                  icon={<EditOutlined />}
-                  onClick={() => {
-                    setDrawerVisible(false);
-                    handleEdit([currentSalesOrder.id!]);
-                  }}
-                >
-                  {t('common.edit')}
-                </Button>
-              )}
-              {!detailCapabilityGates.delete.disabled && (
-                <ActionConfirmPopconfirm
-                  title={t('app.kuaizhizao.salesOrder.confirmDelete')}
-                  description={t('app.kuaizhizao.salesOrder.deleteConfirm', { count: 1 })}
-                  okType="danger"
-                  onConfirm={() => executeDeleteSingle(currentSalesOrder.id!)}
-                >
-                  <Button danger icon={<DeleteOutlined />} onClick={(e) => e.stopPropagation()}>
-                    {t('common.delete')}
-                  </Button>
-                </ActionConfirmPopconfirm>
-              )}
-              <UniWorkflowActions
-                {...rowActionKind('skip')}
-                record={currentSalesOrder}
-                entityName={t('app.kuaizhizao.salesOrder.entityName')}
-                entityType="sales_order"
-                unifiedAudit
-                resourcePrefix="kuaizhizao:sales-order"
-                theme="default"
-                onSuccess={() => {
-                  invalidateMenuBadge();
-                  invalidateStatistics();
-                  refreshDrawerOrder(currentSalesOrder?.id);
-                }}
-                confirmMessages={{
-                  submit: isManualAuditEnabled(currentSalesOrder.audit)
-                    ? t('app.kuaizhizao.salesOrder.submitConfirmAudit')
-                    : t('app.kuaizhizao.salesOrder.submitConfirmAuto'),
-                }}
-              />
-              {currentSalesOrder.id != null && (
-                <Tooltip
-                  title={
-                    detailCapabilityGates.print.disabled
-                      ? detailCapabilityGates.print.title || t('components.uniAction.print')
-                      : t('components.uniAction.print')
-                  }
-                >
-                  <Button
-                    icon={<PrinterOutlined />}
-                    disabled={detailCapabilityGates.print.disabled}
-                    onClick={() =>
-                      !detailCapabilityGates.print.disabled &&
-                      openPrint({
-                        documentType: 'sales_order',
-                        documentId: currentSalesOrder.id!,
-                      })
-                    }
-                  >
-                    {t('components.uniAction.print')}
-                  </Button>
-                </Tooltip>
-              )}
-            </Space>
-          ) : null
-        }
-      />
-
       <UniPullQueryModal<SalesForecastPushCandidate>
         title={pullFromSalesForecastAction.label}
         open={pullFromSalesForecastQuery.open}
@@ -7259,50 +7116,6 @@ const SalesOrdersPage: React.FC = () => {
         onClose={() => setSyncModalVisible(false)}
         onComplete={handleSyncComplete}
       />
-
-      {/* 提醒弹窗 */}
-      <Modal
-        title={t('app.kuaizhizao.salesOrder.reminderModalTitle')}
-        open={reminderModalOpen}
-        zIndex={elevatedModalZIndex}
-        onCancel={() => setReminderModalOpen(false)}
-        onOk={handleReminderSubmit}
-        okText={t('app.kuaizhizao.salesOrder.reminderSend')}
-        cancelText={t('common.cancel')}
-        confirmLoading={reminderSubmitting}
-        destroyOnHidden
-      >
-        <AntForm form={reminderForm} layout="vertical" style={{ marginTop: 16 }}>
-          <UniUserSelect
-            name="recipient_user_uuid"
-            label={t('app.kuaizhizao.salesOrder.reminderRecipient')}
-            placeholder={t('app.kuaizhizao.salesOrder.reminderRecipientPlaceholder')}
-            required
-            rules={[
-              { required: true, message: t('app.kuaizhizao.salesOrder.reminderRecipientRequired') },
-            ]}
-          />
-          <AntForm.Item
-            name="action_type"
-            label={t('app.kuaizhizao.salesOrder.reminderAction')}
-            rules={[{ required: true, message: t('app.kuaizhizao.salesOrder.reminderActionRequired') }]}
-          >
-            <Select
-              placeholder={t('app.kuaizhizao.salesOrder.reminderActionPlaceholder')}
-              options={[
-                { value: 'review', label: t('app.kuaizhizao.salesOrder.reminderActionReview') },
-                { value: 'delivery', label: t('app.kuaizhizao.salesOrder.reminderActionDelivery') },
-                { value: 'invoice', label: t('app.kuaizhizao.salesOrder.reminderActionInvoice') },
-                { value: 'follow_up', label: t('app.kuaizhizao.salesOrder.reminderActionFollowUp') },
-                { value: 'other', label: t('app.kuaizhizao.salesOrder.reminderActionOther') },
-              ]}
-            />
-          </AntForm.Item>
-          <AntForm.Item name="remarks" label={t('common.remark')}>
-            <Input.TextArea rows={3} placeholder={t('app.kuaizhizao.salesOrder.remarksPlaceholder')} maxLength={500} showCount />
-          </AntForm.Item>
-        </AntForm>
-      </Modal>
 
       {/* 下推预览弹窗 */}
       <Modal

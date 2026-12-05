@@ -95,7 +95,7 @@ export function UniPullQueryModal<T extends object>({
   cancelText,
   okButtonProps,
   footer,
-  width = MODAL_CONFIG.EXTRA_LARGE_WIDTH,
+  width = MODAL_CONFIG.XXL,
   zIndex,
   destroyOnHidden = true,
   afterOpenChange,

@@ -40,6 +40,9 @@ class ShipmentNoticeBase(BaseSchema):
     status: str = Field("待发货", max_length=20, description="通知状态")
     currency_code: Optional[str] = Field("CNY", max_length=20, description="币种代码")
     exchange_rate: Decimal = Field(default=Decimal("1"), gt=0, description="汇率（相对本位币）")
+    price_type: Optional[str] = Field(
+        None, max_length=20, description="价格类型：含税(tax_inclusive)/不含税(tax_exclusive)，继承销售订单"
+    )
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
@@ -65,6 +68,7 @@ class ShipmentNoticeUpdate(BaseSchema):
     status: Optional[str] = Field(None, max_length=20, description="通知状态")
     currency_code: Optional[str] = Field(None, max_length=20, description="币种代码")
     exchange_rate: Optional[Decimal] = Field(None, gt=0, description="汇率（相对本位币）")
+    price_type: Optional[str] = Field(None, max_length=20, description="价格类型：含税/不含税")
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
     items: Optional[List["ShipmentNoticeItemCreate"]] = Field(None, description="通知明细列表")
@@ -165,8 +169,10 @@ class ShipmentNoticeItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     partner_material_code: Optional[str] = Field(None, max_length=100, description="客户料号")
     partner_material_name: Optional[str] = Field(None, max_length=200, description="客户品名")
     material_unit: str = Field(..., max_length=20, description="物料单位")
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     notice_quantity: float = Field(..., gt=0, description="通知数量")
     unit_price: float = Field(0, ge=0, description="单价")
+    tax_rate: float = Field(0, ge=0, le=100, description="税率（%），来源销售订单行")
     total_amount: Optional[float] = Field(None, ge=0, description="金额")
     is_gift: bool = Field(False, description="是否赠品")
     gift_ref_unit_price: Optional[float] = Field(None, ge=0, description="赠品参考单价")

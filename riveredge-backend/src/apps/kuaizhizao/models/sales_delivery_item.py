@@ -29,6 +29,7 @@ class SalesDeliveryItem(
     """
     tenant_id = fields.IntField(description="租户ID")
     delivery_id = fields.IntField(description="出库单ID")
+    line_no = fields.IntField(null=True, description="行号")
     sales_order_item_id = fields.IntField(null=True, description="销售订单明细ID（关联）")
     customer_order_no = fields.CharField(max_length=100, null=True, description="客户订单号（来源销售订单行）")
     shipment_notice_item_id = fields.IntField(null=True, description="发货通知明细ID")

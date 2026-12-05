@@ -1958,6 +1958,45 @@ export default function SalesForecastsPage() {
         }
       ];
 
+  const fillForecastNameFromItems = useCallback(() => {
+    const raw = formRef.current?.getFieldValue('items')
+    const rows = (Array.isArray(raw) ? raw : []).flatMap((row) => {
+      const direct = String(row?.material_name ?? '').trim()
+      const materialId = Number(row?.material_id)
+      const cached = materialList.find((item) => Number(item.id) === materialId)
+      const name = direct || String(cached?.name ?? '').trim()
+      if (!name) return []
+      const quantity = Number(row?.forecast_quantity)
+      const quantityText = Number.isFinite(quantity)
+        ? quantity.toFixed(Math.max(0, quantityDecimals)).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+        : '0'
+      const unit = String(row?.material_unit ?? '').trim() || String(cached?.baseUnit ?? '').trim() || defaultUnit
+      const spec = String(row?.material_spec ?? '').trim() || String(cached?.specification ?? '').trim()
+      const title = spec
+        ? t('app.kuaizhizao.salesForecast.nameSpec', { name, spec })
+        : name
+      return [{
+        segment: t('app.kuaizhizao.salesForecast.nameFromLine', {
+          title,
+          quantity: quantityText,
+          unit,
+        }),
+      }]
+    })
+    if (rows.length === 0) {
+      messageApi.warning(t('app.kuaizhizao.salesForecast.fillNameNeedItems'))
+      return
+    }
+    const joined = rows.map((row) => row.segment).join('、')
+    const next = joined.length <= 200
+      ? joined
+      : t('app.kuaizhizao.salesForecast.nameFromManyLines', {
+          lead: rows[0].segment,
+          count: rows.length,
+        })
+    formRef.current?.setFieldValue('forecast_name', next)
+  }, [defaultUnit, materialList, messageApi, quantityDecimals, t])
+
   const renderForecastForm = () => (
     <>
       <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
@@ -1980,7 +2019,25 @@ export default function SalesForecastsPage() {
               <Col flex="1 1 0" style={{ minWidth: 0 }}>
                 <ProFormText
                   name="forecast_name"
-                  label={t('app.kuaizhizao.salesForecast.forecastName')}
+                  label={(
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8 }}>
+                      <span>{t('app.kuaizhizao.salesForecast.forecastName')}</span>
+                      <Button
+                        htmlType="button"
+                        type="link"
+                        size="small"
+                        style={{ padding: 0, height: 'auto', fontWeight: 400 }}
+                        onClick={(event) => {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          fillForecastNameFromItems()
+                        }}
+                      >
+                        {t('app.kuaizhizao.salesForecast.fillNameFromItems')}
+                      </Button>
+                    </span>
+                  )}
+                  formItemProps={{ className: 'sales-forecast-name-item' }}
                   placeholder={t('app.kuaizhizao.salesForecast.enterForecastName')}
                   required
                   rules={[{ required: true, message: t('app.kuaizhizao.salesForecast.enterForecastName') }]}

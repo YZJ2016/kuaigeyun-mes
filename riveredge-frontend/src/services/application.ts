@@ -156,8 +156,8 @@ export async function getInstalledApplicationList(params?: {
 
   const pending = apiRequest<Application[]>('/core/applications/installed', {
     params,
-    // 壳层启动接口：后端 reload 时快速失败并出「重试」，避免空白转圈数分钟
-    timeoutMs: 15_000,
+    // 壳层启动接口。15 秒在库稍忙时会整页失败；放宽到 30 秒，超时仍不自动连打。
+    timeoutMs: 30_000,
     maxRetries: 1,
   }).finally(() => {
     if (_installedListInflight.get(inflightKey) === pending) {

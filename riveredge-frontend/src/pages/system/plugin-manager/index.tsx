@@ -10,7 +10,8 @@ import {
   ProColumns,
   ActionType,
 } from '@ant-design/pro-components';
-import { Button, message, Tag, Space, Popconfirm, Card, Tooltip } from 'antd';
+import { Button, message, Space, Popconfirm, Card, Tooltip } from 'antd';
+import { StatusTag } from '../../../constants/statusBadges';
 import { UniTable } from '../../../components/uni-table';
 import { ListPageTemplate } from '../../../components/layout-templates';
 import {
@@ -172,31 +173,31 @@ const PluginManagerPage: React.FC = () => {
         <Space orientation="vertical" size={4}>
           <div>
             {record.is_valid ? (
-              <Tag color="green" icon={<CheckCircleOutlined />}>
+              <StatusTag color="success" icon={<CheckCircleOutlined />}>
                 {t('pages.system.pluginManager.valid')}
-              </Tag>
+              </StatusTag>
             ) : (
-              <Tag color="red" icon={<CloseCircleOutlined />}>
+              <StatusTag color="error" icon={<CloseCircleOutlined />}>
                 {t('pages.system.pluginManager.invalid')}
-              </Tag>
+              </StatusTag>
             )}
           </div>
           <div>
             {record.is_registered ? (
-              <Tag color="blue">{t('pages.system.pluginManager.registered')}</Tag>
+              <StatusTag color="processing">{t('pages.system.pluginManager.registered')}</StatusTag>
             ) : (
-              <Tag color="orange">{t('pages.system.pluginManager.unregistered')}</Tag>
+              <StatusTag color="warning">{t('pages.system.pluginManager.unregistered')}</StatusTag>
             )}
           </div>
           <div>
             {record.is_active ? (
-              <Tag color="green" icon={<CheckCircleOutlined />}>
+              <StatusTag color="success" icon={<CheckCircleOutlined />}>
                 {t('pages.system.pluginManager.enabled')}
-              </Tag>
+              </StatusTag>
             ) : (
-              <Tag color="default" icon={<CloseCircleOutlined />}>
+              <StatusTag color="default" icon={<CloseCircleOutlined />}>
                 {t('pages.system.pluginManager.disabled')}
-              </Tag>
+              </StatusTag>
             )}
           </div>
         </Space>

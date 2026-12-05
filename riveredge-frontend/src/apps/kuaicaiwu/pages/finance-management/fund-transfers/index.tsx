@@ -431,6 +431,7 @@ const FundTransfersPage: React.FC = () => {
     }
     navigate(fundTransferCreatePath(), {
       state: {
+        // 只放原始值：history.state 会被结构化克隆，dayjs 进去会丢原型（转账日期由新建页取当天）
         fundTransferCopySeed: {
           transfer_type: row.transfer_type || 'internal',
           amount: row.amount,
@@ -441,7 +442,6 @@ const FundTransfersPage: React.FC = () => {
           external_account_number: row.external_account_number,
           payment_method: (row.payment_method as FundTransferPaymentMethod) || '转账',
           notes: row.notes,
-          transfer_date: dayjs(),
         },
       } satisfies FundTransferCopySeedState,
     });

@@ -9,7 +9,8 @@ import type { DescriptionsProps } from 'antd';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { DictionaryLabel } from '../../../../../components/dictionary-label';
-import { formatBusinessDateOnly } from '../../../../../utils/format';
+import { formatBusinessDateOnly, formatQuantity } from '../../../../../utils/format';
+import { normalizeSalesPriceType } from '../shared/salesPriceType';
 import { KUAIZHIZAO_SALES_REVIEW_FIELD_RESOURCE as SALES_REVIEW_FIELD } from '../../../../../constants/fieldPermissionResources';
 import {
   renderDocumentAmountDisplay,
@@ -29,7 +30,7 @@ export type SalesReviewBasicInfoVariant = 'modal' | 'drawer';
 
 /**
  * 订单评审基本信息段位（3 列栅格按类型成块，勿用全局 rank 打散客户/商务/状态）。
- * 10 单据 | 20 客户联系 | 30 交期与结算 | 40 状态标识 | 50 关联单 | 80 备注
+ * 10 单据 | 20 客户联系 | 30 交期与结算（含价格口径） | 40 状态标识 | 50 关联单 | 80 备注
  */
 export const SALES_REVIEW_BASIC_FIELD_RANK = {
   review_code: 10,
@@ -43,7 +44,10 @@ export const SALES_REVIEW_BASIC_FIELD_RANK = {
   delivery_date: 30,
   settlement_method: 31,
   payment_cycle: 32,
-  total_amount: 33,
+  price_type: 33,
+  currency_code: 34,
+  exchange_rate: 35,
+  total_amount: 36,
   urgency: 40,
   risk_level: 41,
   status: 42,
@@ -56,6 +60,23 @@ const dash = (value: unknown) => {
   if (value == null || value === '') return '—';
   return String(value);
 };
+
+/** 评审明细只读列：规格 → 型号 → 客户料号 → 客户品名（与报价、合同明细列序一致，下推销售订单沿用） */
+export function buildSalesReviewLineSnapshotColumns(t: TFunction) {
+  const snapshotColumn = (title: string, dataIndex: string, width: number) => ({
+    title,
+    dataIndex,
+    width,
+    ellipsis: true,
+    render: (value: unknown) => dash(value),
+  });
+  return [
+    snapshotColumn(t('app.kuaizhizao.salesOrder.materialSpec'), 'material_spec', 120),
+    snapshotColumn(t('app.master-data.materials.model'), 'material_model', 120),
+    snapshotColumn(t('app.master-data.priceBook.customerMaterialCode'), 'partner_material_code', 120),
+    snapshotColumn(t('app.master-data.priceBook.customerMaterialName'), 'partner_material_name', 160),
+  ];
+}
 
 export function buildSalesReviewBasicColumns(
   t: TFunction,
@@ -113,10 +134,35 @@ export function buildSalesReviewBasicColumns(
       },
     },
     {
+      title: t('app.kuaizhizao.salesOrder.priceType'),
+      dataIndex: 'price_type',
+      render: (_, row) =>
+        normalizeSalesPriceType(row.price_type) === 'tax_inclusive'
+          ? t('app.kuaizhizao.salesContract.priceTypeTaxInclusive')
+          : t('app.kuaizhizao.salesContract.priceTypeTaxExclusive'),
+    },
+    {
+      title: t('app.kuaizhizao.quotation.form.currency'),
+      dataIndex: 'currency_code',
+      render: (_, row) => {
+        const code = String(row.currency_code ?? '').trim();
+        return code ? (
+          <DictionaryLabel dictionaryCode="CURRENCY" value={code} notFoundPlaceholder={code} />
+        ) : (
+          '—'
+        );
+      },
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.exchangeRate'),
+      dataIndex: 'exchange_rate',
+      render: (_, row) => (row.exchange_rate != null ? formatQuantity(row.exchange_rate) : '—'),
+    },
+    {
       title: t('app.kuaizhizao.salesReview.colTotalAmount'),
       dataIndex: 'total_amount',
       render: (_, row) =>
-        renderDocumentAmountDisplay(row.total_amount, SALES_REVIEW_FIELD, 'total_amount'),
+        renderDocumentAmountDisplay(row.total_amount, SALES_REVIEW_FIELD, 'total_amount', row.currency_code),
     },
     {
       title: t('app.kuaizhizao.salesReview.fieldUrgency'),

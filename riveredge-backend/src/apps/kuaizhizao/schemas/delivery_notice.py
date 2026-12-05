@@ -15,6 +15,9 @@ from apps.kuaizhizao.services.document_action_policy.types import (
     DeliveryNoticeCapabilities,
     SalesDeliveryPullCapabilities,
 )
+from apps.kuaizhizao.schemas.document_line_dual_quantity import (
+    DocumentLineDualQuantitySchemaMixin,
+)
 from apps.kuaizhizao.schemas.warehouse import DocumentLineMaterialPreview
 
 
@@ -32,6 +35,7 @@ class DeliveryNoticeBase(BaseSchema):
     customer_contact: Optional[str] = Field(None, max_length=100, description="客户联系人")
     customer_phone: Optional[str] = Field(None, max_length=50, description="客户电话")
     planned_delivery_date: Optional[date] = Field(None, description="预计送达日期")
+    notice_date: Optional[date] = Field(None, description="送货日期（单据日期，不填取出库日期/当天）")
     carrier: Optional[str] = Field(None, max_length=100, description="承运商/物流方式")
     tracking_number: Optional[str] = Field(None, max_length=100, description="运单号")
     shipping_address: Optional[str] = Field(None, description="收货地址")
@@ -92,13 +96,17 @@ class DeliveryNoticeListResponse(DeliveryNoticeResponse):
 
 # === 送货单明细 ===
 
-class DeliveryNoticeItemBase(BaseSchema):
+class DeliveryNoticeItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """送货单明细基础schema"""
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
     material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
+    material_model: Optional[str] = Field(None, max_length=200, description="物料型号")
+    partner_material_code: Optional[str] = Field(None, max_length=100, description="客户料号")
+    partner_material_name: Optional[str] = Field(None, max_length=200, description="客户品名")
     material_unit: str = Field(..., max_length=20, description="物料单位")
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     notice_quantity: float = Field(..., gt=0, description="通知数量")
     unit_price: float = Field(0, ge=0, description="单价")
     total_amount: Optional[float] = Field(None, ge=0, description="金额")
@@ -134,12 +142,16 @@ class DeliveryNoticeWithItemsResponse(DeliveryNoticeResponse):
     items: List[DeliveryNoticeItemResponse] = Field(default_factory=list, description="通知明细列表")
 
 
-class DeliveryNoticePullPreviewLine(BaseSchema):
+class DeliveryNoticePullPreviewLine(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """送货单加载 — 预览明细行"""
     item_id: int = Field(..., description="销售出库明细ID")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
+    material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
+    material_model: Optional[str] = Field(None, max_length=200, description="物料型号")
+    partner_material_code: Optional[str] = Field(None, max_length=100, description="客户料号")
+    partner_material_name: Optional[str] = Field(None, max_length=200, description="客户品名")
     material_unit: str = Field(default="个", max_length=20, description="物料单位")
     quantity: float = Field(..., description="出库数量")
     pushed_quantity: float = Field(0, description="已通知数量")

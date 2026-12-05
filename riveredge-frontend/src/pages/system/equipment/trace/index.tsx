@@ -11,6 +11,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { App, Card, Table, Tag, Tabs, Descriptions, Spin, message, Button } from 'antd';
+import { renderSystemStatusTag } from '../../utils/systemListPresentation';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { getEquipmentTrace, EquipmentTrace } from '../../../../services/equipmentTrace';
 import { getEquipmentByUuid, Equipment } from '../../../../services/equipment';
@@ -129,7 +130,7 @@ const EquipmentTracePage: React.FC = () => {
       render: (status: string) => {
         const colorMap: Record<string, string> = { '待执行': 'default', '执行中': 'processing', '已完成': 'success', '已取消': 'error' };
         const text = planStatusTextKey[status] ? t(planStatusTextKey[status]) : status;
-        return <Tag color={colorMap[status] || 'default'}>{text}</Tag>;
+        return renderSystemStatusTag(text, colorMap[status] || 'default');
       },
     },
     {
@@ -193,7 +194,7 @@ const EquipmentTracePage: React.FC = () => {
       render: (status: string) => {
         const colorMap: Record<string, string> = { '待执行': 'default', '执行中': 'processing', '已完成': 'success', '已取消': 'error' };
         const text = planStatusTextKey[status] ? t(planStatusTextKey[status]) : status;
-        return <Tag color={colorMap[status] || 'default'}>{text}</Tag>;
+        return renderSystemStatusTag(text, colorMap[status] || 'default');
       },
     },
     {
@@ -247,7 +248,7 @@ const EquipmentTracePage: React.FC = () => {
       render: (status: string) => {
         const colorMap: Record<string, string> = { '待处理': 'default', '处理中': 'processing', '已修复': 'success', '已关闭': 'error' };
         const text = faultStatusTextKey[status] ? t(faultStatusTextKey[status]) : status;
-        return <Tag color={colorMap[status] || 'default'}>{text}</Tag>;
+        return renderSystemStatusTag(text, colorMap[status] || 'default');
       },
     },
     {
@@ -297,7 +298,7 @@ const EquipmentTracePage: React.FC = () => {
       render: (status: string) => {
         const colorMap: Record<string, string> = { '待维修': 'default', '维修中': 'processing', '已完成': 'success', '已取消': 'error' };
         const text = repairStatusTextKey[status] ? t(repairStatusTextKey[status]) : status;
-        return <Tag color={colorMap[status] || 'default'}>{text}</Tag>;
+        return renderSystemStatusTag(text, colorMap[status] || 'default');
       },
     },
     {
@@ -340,9 +341,10 @@ const EquipmentTracePage: React.FC = () => {
             <Descriptions.Item label={t('pages.system.equipment.columnCode')}>{equipment.code}</Descriptions.Item>
             <Descriptions.Item label={t('pages.system.equipment.columnName')}>{equipment.name}</Descriptions.Item>
             <Descriptions.Item label={t('pages.system.equipment.columnStatus')}>
-              <Tag color={equipment.status === '正常' ? 'success' : 'warning'}>
-                {equipmentStatusTextKey[equipment.status] ? t(equipmentStatusTextKey[equipment.status]) : equipment.status}
-              </Tag>
+              {renderSystemStatusTag(
+                equipmentStatusTextKey[equipment.status] ? t(equipmentStatusTextKey[equipment.status]) : equipment.status,
+                equipment.status === '正常' ? 'success' : 'warning',
+              )}
             </Descriptions.Item>
             <Descriptions.Item label={t('pages.system.equipment.columnType')}>{equipment.type || '-'}</Descriptions.Item>
             <Descriptions.Item label={t('pages.system.equipment.columnCategory')}>{equipment.category || '-'}</Descriptions.Item>

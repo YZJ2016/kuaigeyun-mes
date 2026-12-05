@@ -11,6 +11,7 @@ import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { Card, Tabs, Progress, Statistic, Table, Tag, Space, Button, Typography, Alert, List, Divider, Spin } from 'antd';
+import { StatusTag } from '../../../constants/statusBadges';
 import { CheckCircleOutlined, ClockCircleOutlined, ExclamationCircleOutlined, FileTextOutlined, ReloadOutlined } from '@ant-design/icons';
 import { App } from 'antd';
 import { getProgressTracking, generateProgressReport, ProgressTracking, ProgressReport } from '../../../services/launchProgress';
@@ -136,11 +137,11 @@ const LaunchProgressPage: React.FC = () => {
       key: 'status',
       render: (status: string, record: any) => {
         if (record.completed) {
-          return <Tag color="success" icon={<CheckCircleOutlined />}>{t('pages.system.launchProgress.completed')}</Tag>;
+          return <StatusTag color="success" icon={<CheckCircleOutlined />}>{t('pages.system.launchProgress.completed')}</StatusTag>;
         } else if (status === 'in_progress') {
-          return <Tag color="processing" icon={<ClockCircleOutlined />}>{t('pages.system.launchProgress.inProgress')}</Tag>;
+          return <StatusTag color="processing" icon={<ClockCircleOutlined />}>{t('pages.system.launchProgress.inProgress')}</StatusTag>;
         } else {
-          return <Tag color="default" icon={<ClockCircleOutlined />}>{t('pages.system.launchProgress.pending')}</Tag>;
+          return <StatusTag color="default" icon={<ClockCircleOutlined />}>{t('pages.system.launchProgress.pending')}</StatusTag>;
         }
       },
     },
@@ -167,11 +168,11 @@ const LaunchProgressPage: React.FC = () => {
       key: 'status',
       render: (status: string) => {
         if (status === 'completed') {
-          return <Tag color="success" icon={<CheckCircleOutlined />}>{t('pages.system.launchProgress.completed')}</Tag>;
+          return <StatusTag color="success" icon={<CheckCircleOutlined />}>{t('pages.system.launchProgress.completed')}</StatusTag>;
         } else if (status === 'in_progress') {
-          return <Tag color="processing" icon={<ClockCircleOutlined />}>{t('pages.system.launchProgress.inProgress')}</Tag>;
+          return <StatusTag color="processing" icon={<ClockCircleOutlined />}>{t('pages.system.launchProgress.inProgress')}</StatusTag>;
         } else {
-          return <Tag color="default" icon={<ClockCircleOutlined />}>{t('pages.system.launchProgress.pending')}</Tag>;
+          return <StatusTag color="default" icon={<ClockCircleOutlined />}>{t('pages.system.launchProgress.pending')}</StatusTag>;
         }
       },
     },
@@ -209,11 +210,11 @@ const LaunchProgressPage: React.FC = () => {
       key: 'check_status',
       render: (status: string, record: ChecklistItem) => {
         if (status === 'passed') {
-          return <Tag color="success" icon={<CheckCircleOutlined />}>{t('pages.system.launchProgress.passed')}</Tag>;
+          return <StatusTag color="success" icon={<CheckCircleOutlined />}>{t('pages.system.launchProgress.passed')}</StatusTag>;
         } else if (status === 'failed') {
-          return <Tag color="error" icon={<ExclamationCircleOutlined />}>{t('pages.system.launchProgress.failed')}</Tag>;
+          return <StatusTag color="error" icon={<ExclamationCircleOutlined />}>{t('pages.system.launchProgress.failed')}</StatusTag>;
         } else {
-          return <Tag color="default">{t('pages.system.launchProgress.toCheck')}</Tag>;
+          return <StatusTag color="default">{t('pages.system.launchProgress.toCheck')}</StatusTag>;
         }
       },
     },

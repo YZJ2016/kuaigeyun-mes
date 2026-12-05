@@ -4,31 +4,22 @@
 import { rowActionKind } from '../../../../../components/uni-action';
 import { UniBatchDeleteButton, UniBatchMenuButton } from '../../../../../components/uni-batch';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ActionType, ProColumns, ProFormInstance } from '@ant-design/pro-components';
-import { ProForm, ProFormDatePicker, ProFormDigit, ProFormTextArea } from '@ant-design/pro-components';
-import { App, Button, Dropdown, Popconfirm, Row, Col, Space, Spin, Typography } from 'antd';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import type { ActionType, ProColumns } from '@ant-design/pro-components';
+import { ProFormDatePicker, ProFormDigit, ProFormTextArea } from '@ant-design/pro-components';
+import { App, Button, Dropdown, Popconfirm, Row, Col } from 'antd';
 import type { MenuProps } from 'antd';
-import { ArrowLeftOutlined, DownOutlined } from '@ant-design/icons';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { DownOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
-import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
-import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { useQuery } from '@tanstack/react-query';
 import { DictionarySelect } from '../../../../../components/dictionary-select';
 import { DictionaryLabel } from '../../../../../components/dictionary-label';
 import {
-  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
-  DocumentFormPageHeaderActions,
-  DocumentFormPageLayout,
+  FormModalTemplate,
   ListPageTemplate,
+  MODAL_CONFIG,
 } from '../../../../../components/layout-templates';
-import {
-  EXCHANGE_RATE_LIST_PATH,
-  exchangeRateCreatePath,
-  exchangeRateEditPath,
-} from './exchangeRatePaths';
 import { UniTable } from '../../../../../components/uni-table';
 import { pickSearchString } from '../../../../../utils/tableQueryKey';
 import {
@@ -45,20 +36,8 @@ const NS = 'app.kuaicaiwu.gl.exchangeRate';
 
 const GlExchangeRatesPage: React.FC = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const editRouteMatch = location.pathname.match(/\/exchange-rates\/(\d+)\/edit$/);
-  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
-  const isEditPage =
-    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
-  const isCreatePage = location.pathname.endsWith('/exchange-rates/new');
-  const isFormPage = isCreatePage || isEditPage;
-  const leaveExchangeRateFormPage = useLeaveFormTab(EXCHANGE_RATE_LIST_PATH);
-  const formPageInitRef = useRef<string | null>(null);
-  const exchangeRateFormRef = useRef<ProFormInstance>();
-  const [formPageLoading, setFormPageLoading] = useState(false);
-  const [formSubmitting, setFormSubmitting] = useState(false);
-  const [editingForForm, setEditingForForm] = useState<GlExchangeRate | null>(null);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [editing, setEditing] = useState<GlExchangeRate | null>(null);
   const { message: messageApi, modal } = App.useApp();
   const { canDelete } = useResourcePermissions('kuaicaiwu:gl');
   const actionRef = useRef<ActionType>();
@@ -85,61 +64,28 @@ const GlExchangeRatesPage: React.FC = () => {
   const defaultSource = sourceCatalog?.default || 'cfets';
 
   const openCreate = useCallback(() => {
-    navigate(exchangeRateCreatePath());
-  }, [navigate]);
+    setEditing(null);
+    setModalVisible(true);
+  }, []);
 
-  const openEdit = useCallback(
-    (record: GlExchangeRate) => {
-      if (record?.id == null) return;
-      navigate(exchangeRateEditPath(record.id));
-    },
-    [navigate],
+  const openEdit = useCallback((record: GlExchangeRate) => {
+    if (record?.id == null) return;
+    setEditing(record);
+    setModalVisible(true);
+  }, []);
+
+  const modalInitialValues = useMemo(
+    () =>
+      editing
+        ? {
+            currency_code: editing.currency_code,
+            effective_date: editing.effective_date ? dayjs(editing.effective_date) : undefined,
+            rate: Number(editing.rate),
+            notes: editing.notes ?? undefined,
+          }
+        : {},
+    [editing],
   );
-
-  useEffect(() => {
-    if (!isFormPage) {
-      formPageInitRef.current = null;
-      setEditingForForm(null);
-      return;
-    }
-    if (isCreatePage) {
-      const initKey = 'create';
-      if (formPageInitRef.current === initKey) return;
-      formPageInitRef.current = initKey;
-      setEditingForForm(null);
-      exchangeRateFormRef.current?.resetFields();
-      return;
-    }
-    if (!isEditPage || editRouteId == null) return;
-    const initKey = `edit-${editRouteId}`;
-    if (formPageInitRef.current === initKey) return;
-    formPageInitRef.current = initKey;
-    setFormPageLoading(true);
-    void exchangeRateService
-      .get(editRouteId)
-      .then((detail) => {
-        setEditingForForm(detail);
-        exchangeRateFormRef.current?.setFieldsValue({
-          currency_code: detail.currency_code,
-          effective_date: detail.effective_date ? dayjs(detail.effective_date) : undefined,
-          rate: Number(detail.rate),
-          notes: detail.notes ?? undefined,
-        });
-      })
-      .catch((err: { message?: string }) => {
-        messageApi.error(err?.message || t('common.loadFailed'));
-        leaveExchangeRateFormPage();
-      })
-      .finally(() => setFormPageLoading(false));
-  }, [
-    editRouteId,
-    isCreatePage,
-    isEditPage,
-    isFormPage,
-    leaveExchangeRateFormPage,
-    messageApi,
-    t,
-  ]);
 
   const handleFormFinish = async (values: Record<string, unknown>) => {
     const currency = String(values.currency_code).trim().toUpperCase();
@@ -154,28 +100,22 @@ const GlExchangeRatesPage: React.FC = () => {
       notes: values.notes as string | undefined,
     };
     try {
-      setFormSubmitting(true);
-      if (isEditPage && editingForForm?.id != null) {
-        await exchangeRateService.update(editingForForm.id, payload);
+      if (editing?.id != null) {
+        await exchangeRateService.update(editing.id, payload);
         messageApi.success(t('common.updateSuccess'));
       } else {
         await exchangeRateService.create(payload);
         messageApi.success(t('common.createSuccess'));
       }
-      leaveExchangeRateFormPage();
+      setModalVisible(false);
       actionRef.current?.reload();
     } catch (error: unknown) {
       const err = error as { message?: string };
       messageApi.error(
-        err?.message ||
-          (isEditPage ? t('common.updateFailed') : t('common.createFailed')),
+        err?.message || (editing ? t('common.updateFailed') : t('common.createFailed')),
       );
-    } finally {
-      setFormSubmitting(false);
     }
   };
-
-  useSubmitShortcut(() => void exchangeRateFormRef.current?.submit?.(), isFormPage);
 
   const exchangeRateFormFields = (
     <Row gutter={16}>
@@ -210,33 +150,6 @@ const GlExchangeRatesPage: React.FC = () => {
         <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 3 }} />
       </Col>
     </Row>
-  );
-
-  const exchangeRateFormPageHeader = (
-    <>
-      <Space align="center" size={8}>
-        <Button
-          type="text"
-          icon={<ArrowLeftOutlined />}
-          aria-label={t('common.back')}
-          onClick={leaveExchangeRateFormPage}
-        />
-        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {isCreatePage
-            ? t('app.kuaicaiwu.gl.exchangeRate.createTitle')
-            : t('app.kuaicaiwu.gl.exchangeRate.editTitle')}
-        </Typography.Title>
-      </Space>
-      <DocumentFormPageHeaderActions
-        onCancel={leaveExchangeRateFormPage}
-        onSaveDraft={() => void exchangeRateFormRef.current?.submit?.()}
-        onPrimarySubmit={() => void exchangeRateFormRef.current?.submit?.()}
-        isCreatePage={isCreatePage}
-        showSaveDraft={false}
-        showCommitSubmit={false}
-        primaryLoading={formSubmitting}
-      />
-    </>
   );
 
   const sourceLabel = useCallback(
@@ -464,34 +377,6 @@ const GlExchangeRatesPage: React.FC = () => {
     [openEdit, t],
   );
 
-  if (isFormPage) {
-    return (
-      <DocumentFormPageLayout header={exchangeRateFormPageHeader}>
-        <Spin spinning={formPageLoading || formSubmitting}>
-          <div className="form-modal-content-inner">
-            <ProForm
-              formRef={exchangeRateFormRef}
-              grid={false}
-              layout="vertical"
-              submitter={false}
-              onFinish={handleFormFinish}
-              onFinishFailed={({ errorFields }) => {
-                const first = errorFields?.[0];
-                const errText = first?.errors?.filter(Boolean)[0];
-                messageApi.error(
-                  errText || t('components.layoutTemplates.formModal.checkFormHint'),
-                );
-              }}
-              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
-            >
-              {exchangeRateFormFields}
-            </ProForm>
-          </div>
-        </Spin>
-      </DocumentFormPageLayout>
-    );
-  }
-
   return (
     <ListPageTemplate>
       <UniTable<GlExchangeRate>
@@ -570,6 +455,19 @@ const GlExchangeRatesPage: React.FC = () => {
           </span>,
         ]}
       />
+
+      <FormModalTemplate
+        title={editing ? t(`${NS}.editTitle`) : t(`${NS}.createTitle`)}
+        open={modalVisible}
+        onClose={() => setModalVisible(false)}
+        isEdit={Boolean(editing)}
+        width={MODAL_CONFIG.STANDARD_WIDTH}
+        grid={false}
+        initialValues={modalInitialValues}
+        onFinish={handleFormFinish}
+      >
+        {exchangeRateFormFields}
+      </FormModalTemplate>
     </ListPageTemplate>
   );
 };

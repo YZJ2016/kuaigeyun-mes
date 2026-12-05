@@ -94,6 +94,15 @@ export function ReceiptVoucherFormBody({
               readonly
             />
           </Col>
+          <Col span={8}>
+            <ProFormDigit
+              name="total_amount"
+              label={t(`${R}.col.amount`)}
+              min={0.01}
+              rules={[{ required: true, message: t(`${R}.col.amount`) }]}
+              fieldProps={financeAmountDigitFieldProps}
+            />
+          </Col>
         </Row>
       ) : (
         <Row gutter={16}>
@@ -127,7 +136,34 @@ export function ReceiptVoucherFormBody({
         </Row>
       )}
 
-      {mode === 'pull' ? null : (
+      {mode === 'pull' ? (
+        <Row gutter={16}>
+          <Col span={8}>
+            <ProFormDatePicker
+              name="receipt_date"
+              label={t(`${R}.col.receiptDate`)}
+              rules={[{ required: true }]}
+              fieldProps={{ style: { width: '100%' } }}
+            />
+          </Col>
+          <Col span={8}>
+            <ProFormSelect
+              name="payment_method"
+              label={t(`${R}.col.paymentMethod`)}
+              options={paymentMethodOptions}
+              rules={[{ required: true, message: t(`${R}.selectPaymentMethod`) }]}
+            />
+          </Col>
+          <Col span={8}>
+            <ProFormSelect
+              name="settlement_type"
+              label={t(`${R}.settlementType.label`)}
+              options={settlementTypeOptions}
+              initialValue="normal"
+            />
+          </Col>
+        </Row>
+      ) : (
         <Row gutter={16}>
           <Col span={8}>
             <ProFormDigit

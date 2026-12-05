@@ -38,6 +38,8 @@ export interface QuotationItem {
   uuid?: string;
   tenant_id?: number;
   quotation_id?: number;
+  /** 行号（后端按明细顺序落行，下推时带到订单行） */
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
@@ -46,6 +48,10 @@ export interface QuotationItem {
   partner_material_code?: string;
   partner_material_name?: string;
   material_unit?: string;
+  /** 行双计量：副数量 / 副单位 / 行换算率（1 副单位 = N 主单位） */
+  aux_quantity?: number | string | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | string | null;
   quote_quantity?: number;
   unit_price?: number;
   /** 税率（%），含税模式下录入 */
@@ -91,6 +97,8 @@ export interface Quotation {
   payment_terms?: string;
   /** 币种（数据字典 CURRENCY，默认 CNY 人民币） */
   currency_code?: string;
+  /** 汇率（1 外币 = N 本位币；本位币恒为 1），下推订单时带到订单 */
+  exchange_rate?: number | string;
   sales_order_id?: number;
   sales_order_code?: string;
   contract_id?: number;

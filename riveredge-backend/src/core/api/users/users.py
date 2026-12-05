@@ -428,6 +428,13 @@ async def create_user(
             department_uuid=data.department_uuid,
             position_uuid=data.position_uuid,
             role_uuids=data.role_uuids,
+            employee_number=data.employee_number,
+            gender=data.gender,
+            supervisor_uuid=data.supervisor_uuid,
+            person_category=data.person_category,
+            employment_status=data.employment_status,
+            secondary_department_uuids=data.secondary_department_uuids,
+            avatar=data.avatar,
             is_active=data.is_active if data.is_active is not None else True,
             is_tenant_admin=data.is_tenant_admin if data.is_tenant_admin is not None else False,
         )

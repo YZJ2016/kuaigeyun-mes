@@ -48,10 +48,21 @@ import {
   DocumentDetailTableStyles,
 } from '../../../components/document-detail-table/documentDetailTable';
 import { buildDocumentLineDualQuantityPairColumns } from '../../../../../components/quantity-with-unit';
+import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
+import { DictionarySelect } from '../../../../../components/dictionary-select';
+import PriceTypeSwitch from '../../../../../components/price-type-switch/PriceTypeSwitch';
 import {
+  buildDocumentDetailPartnerMaterialFormColumns,
   buildDocumentDetailSpecModelFormColumns,
   withMaterialLineFillMapping,
 } from '../shared/materialLineFormDetail';
+import { DEFAULT_SALES_PRICE_TYPE, normalizeSalesPriceType, salesFormPriceType } from '../shared/salesPriceType';
+import {
+  resolveSalesDocumentExchangeRate,
+  SalesDocumentExchangeRateField,
+  useApplySalesDocumentExchangeRate,
+  useSalesDocumentBaseCurrency,
+} from '../shared/salesDocumentExchangeRate';
 import {
   KUAIZHIZAO_DOC_HOST,
   loadCustomerFormReferenceList,
@@ -89,6 +100,8 @@ import {
 } from './ReviewDeptPlanFields';
 
 const SALES_REVIEW_PAGE_CODE = 'kuaizhizao-sales-review';
+/** 评审单表头币种默认值（与报价 / 合同建单一致） */
+const DEFAULT_SALES_REVIEW_CURRENCY = 'CNY';
 
 /** 每格固定 24 栅格五等分（未满五行时禁止 flex 均分撑宽） */
 const SALES_REVIEW_FIFTH_SPANS = salesFormEqualColSpans(5);
@@ -198,12 +211,32 @@ type LineFormRow = {
   material_code?: string;
   material_name?: string;
   material_spec?: string;
+  material_model?: string | null;
+  partner_material_code?: string | null;
+  partner_material_name?: string | null;
   material_unit?: string;
   quantity?: number;
   unit_price?: number;
+  /** 税率（%）；下推销售订单时原样带到订单行 */
+  tax_rate?: number;
+  /** 行交期；不填时后端取评审头交期落在行上 */
+  delivery_date?: string | dayjs.Dayjs;
   amount?: number;
   notes?: string;
+  aux_quantity?: number | string | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | string | null;
 };
+
+/** 评审行回填到表单：物料快照 + 双计量（提交时原样带回，下推销售订单沿用） */
+function reviewLineToFormRow(row: Record<string, unknown>) {
+  return {
+    material_model: (row.material_model as string | null) ?? undefined,
+    partner_material_code: (row.partner_material_code as string | null) ?? undefined,
+    partner_material_name: (row.partner_material_name as string | null) ?? undefined,
+    ...pickDocumentLineDualQuantityFields(row),
+  };
+}
 
 function LineAmountCell({ index }: { index: number }) {
   const row = Form.useWatch(['items', index]) as LineFormRow | undefined;
@@ -238,6 +271,13 @@ function applyCreateSeedToForm(
     delivery_location: seed.delivery_location,
     transport_method: seed.transport_method,
     remarks: seed.remarks,
+    // 价格口径沿用来源报价；没带即按销售默认（含税 / CNY / 1）
+    price_type: normalizeSalesPriceType(seed.price_type),
+    currency_code: (seed.currency_code as string | undefined) ?? DEFAULT_SALES_REVIEW_CURRENCY,
+    exchange_rate:
+      seed.exchange_rate != null && Number(seed.exchange_rate) > 0
+        ? Number(seed.exchange_rate)
+        : 1,
     items: Array.isArray(items)
       ? items.map((it) => {
           const row = it as Record<string, unknown>;
@@ -246,9 +286,12 @@ function applyCreateSeedToForm(
             material_code: row.material_code,
             material_name: row.material_name,
             material_spec: row.material_spec ?? undefined,
+            ...reviewLineToFormRow(row),
             material_unit: row.material_unit ?? undefined,
             quantity: Number(row.quantity) || 1,
             unit_price: Number(row.unit_price) || 0,
+            tax_rate: Number(row.tax_rate) || 0,
+            delivery_date: row.delivery_date ? dayjs(String(row.delivery_date)) : undefined,
             notes: row.notes ?? undefined,
           };
         })
@@ -284,6 +327,14 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
     resolveName: resolveDepartmentName,
   } = usePurchaseDepartmentOptions();
   const isEdit = Boolean(editing);
+  const reviewBaseCurrency = useSalesDocumentBaseCurrency();
+  const watchedPriceType = Form.useWatch('price_type', form);
+  const applyReviewExchangeRate = useApplySalesDocumentExchangeRate({
+    formRef,
+    baseCurrency: reviewBaseCurrency,
+    dateField: 'review_date',
+    defaultCurrency: DEFAULT_SALES_REVIEW_CURRENCY,
+  });
 
   const customerOptions = useMemo(
     () =>
@@ -370,6 +421,12 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
         risk_level: editing.risk_level || 'medium',
         settlement_terms_code: salesReviewSettlementToForm(editing.settlement_method),
         payment_terms_days: salesReviewPaymentCycleToFormDays(editing.payment_cycle),
+        price_type: normalizeSalesPriceType(editing.price_type),
+        currency_code: editing.currency_code ?? DEFAULT_SALES_REVIEW_CURRENCY,
+        exchange_rate:
+          editing.exchange_rate != null && Number(editing.exchange_rate) > 0
+            ? Number(editing.exchange_rate)
+            : 1,
         remarks: editing.remarks,
         attachments: mapAttachmentsToUploadList(editing.attachments),
         review_dept_plan_rows: planRows,
@@ -382,9 +439,15 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
           material_code: it.material_code,
           material_name: it.material_name,
           material_spec: it.material_spec ?? undefined,
+          material_model: it.material_model ?? undefined,
+          partner_material_code: it.partner_material_code ?? undefined,
+          partner_material_name: it.partner_material_name ?? undefined,
+          ...pickDocumentLineDualQuantityFields(it as unknown as Record<string, unknown>),
           material_unit: it.material_unit ?? undefined,
           quantity: Number(it.quantity) || 1,
           unit_price: Number(it.unit_price) || 0,
+          tax_rate: Number(it.tax_rate) || 0,
+          delivery_date: it.delivery_date ? dayjs(String(it.delivery_date)) : undefined,
           notes: it.notes ?? undefined,
         })),
       });
@@ -423,6 +486,9 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
       urgency: 'normal',
       risk_level: 'medium',
       review_date: dayjs(),
+      price_type: DEFAULT_SALES_PRICE_TYPE,
+      currency_code: DEFAULT_SALES_REVIEW_CURRENCY,
+      exchange_rate: 1,
       review_dept_plan_rows: [],
       initiator_uuid: currentUser?.uuid,
       salesman_id: Number.isFinite(initiatorId) && initiatorId > 0 ? initiatorId : undefined,
@@ -434,6 +500,7 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
           material_name: '',
           quantity: 1,
           unit_price: 0,
+          tax_rate: 0,
         },
       ],
     });
@@ -499,10 +566,16 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
           material_code,
           material_name,
           material_spec: it.material_spec || null,
+          material_model: it.material_model || null,
+          partner_material_code: it.partner_material_code || null,
+          partner_material_name: it.partner_material_name || null,
           material_unit: it.material_unit || null,
           quantity,
           unit_price: Number.isFinite(unit_price) && unit_price >= 0 ? unit_price : 0,
+          tax_rate: Number(it.tax_rate ?? 0) || 0,
+          delivery_date: toApiDateString(it.delivery_date) || null,
           notes: it.notes || null,
+          ...pickDocumentLineDualQuantityFields(it as unknown as Record<string, unknown>),
         } as SalesReviewItemInput;
       })
       .filter(Boolean) as SalesReviewItemInput[];
@@ -554,6 +627,16 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
     }
 
     const customerOpt = customerOptions.find((o) => o.value === Number(values.customer_id));
+    // 汇率：本位币恒为 1；外币必须是正数
+    const exchangeRate = resolveSalesDocumentExchangeRate({
+      currencyCode: values.currency_code,
+      exchangeRate: values.exchange_rate,
+      baseCurrency: reviewBaseCurrency,
+    });
+    if (exchangeRate == null) {
+      message.error(t('app.kuaizhizao.salesOrder.exchangeRateRequired'));
+      return;
+    }
     const flowExtras = documentFlowSubmitExtrasRef?.current;
     const seed = createSeed;
     const payload: SalesReviewCreatePayload = {
@@ -570,6 +653,9 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
       risk_level: values.risk_level || 'medium',
       settlement_method: salesReviewFormSettlementToApi(values.settlement_terms_code),
       payment_cycle: salesReviewFormDaysToPaymentCycle(values.payment_terms_days),
+      price_type: salesFormPriceType(values.price_type),
+      currency_code: String(values.currency_code ?? '').trim() || DEFAULT_SALES_REVIEW_CURRENCY,
+      exchange_rate: exchangeRate,
       delivery_location: values.delivery_location || (seed?.delivery_location as string | undefined) || null,
       transport_method: values.transport_method || (seed?.transport_method as string | undefined) || null,
       remarks: values.remarks || null,
@@ -736,7 +822,12 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
               </Col>
               <Col {...salesReviewFifthCol(2)}>
                 <Form.Item name="review_date" label={t('app.kuaizhizao.salesReview.fieldReviewDate')}>
-                  <DatePicker style={{ width: '100%' }} />
+                  <DatePicker
+                    style={{ width: '100%' }}
+                    onChange={() => {
+                      void applyReviewExchangeRate();
+                    }}
+                  />
                 </Form.Item>
               </Col>
               <Col {...salesReviewFifthCol(3)}>
@@ -799,6 +890,28 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
                 slotIndex={editing?.quotation_code ? 3 : 2}
               />
             </Row>
+            {/* 价格口径：币种 / 汇率（价类开关在明细表标题左侧）；下推销售订单沿用 */}
+            <Form.Item name="price_type" hidden>
+              <Input />
+            </Form.Item>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col {...salesReviewFifthCol(0)}>
+                <DictionarySelect
+                  dictionaryCode="CURRENCY"
+                  name="currency_code"
+                  label={t('app.kuaizhizao.quotation.form.currency')}
+                  placeholder={t('app.kuaizhizao.quotation.form.selectCurrency')}
+                  formRef={formRef}
+                  valueEqualsLabel={false}
+                  onChange={(value) => {
+                    void applyReviewExchangeRate(value);
+                  }}
+                />
+              </Col>
+              <Col {...salesReviewFifthCol(1)}>
+                <SalesDocumentExchangeRateField baseCurrency={reviewBaseCurrency} />
+              </Col>
+            </Row>
           </div>
           <div className="document-form-untitled-group">
             <ReviewDeptPlanFormItem />
@@ -813,6 +926,14 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
         title={t('app.kuaizhizao.salesReview.itemsTitle')}
         required
         requiredMessage={t('app.kuaizhizao.salesReview.itemsRequired')}
+        leftExtra={
+          <PriceTypeSwitch
+            checked={salesFormPriceType(watchedPriceType) === 'tax_inclusive'}
+            onChange={(next) => {
+              form.setFieldValue('price_type', next ? 'tax_inclusive' : 'tax_exclusive');
+            }}
+          />
+        }
         headerExtra={
           <Space size={8}>
             <Button
@@ -826,6 +947,7 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
                   material_name: '',
                   quantity: 1,
                   unit_price: 0,
+                  tax_rate: 0,
                 });
                 form.setFieldsValue({ items });
               }}
@@ -842,6 +964,7 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
           material_name: '',
           quantity: 1,
           unit_price: 0,
+          tax_rate: 0,
         }}
         tableProps={DOCUMENT_DETAIL_TABLE_PROPS}
         columns={[
@@ -886,6 +1009,10 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
             includeTotalStock: true,
             textCol: DOCUMENT_DETAIL_TEXT_COL,
           }),
+          /* 物料组：客户料号 / 品名（报价带入或保存时按客户映射补全，下推销售订单沿用） */
+          ...buildDocumentDetailPartnerMaterialFormColumns(t, 'customer', {
+            textCol: DOCUMENT_DETAIL_TEXT_COL,
+          }),
           /* 数量组 */
           ...buildDocumentLineDualQuantityPairColumns({
             t,
@@ -907,11 +1034,40 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
               </Form.Item>
             ),
           },
+          /* 价格组：行税率随行下推到销售订单，不再由下游写死 */
+          {
+            title: t('app.kuaizhizao.salesOrder.taxRate'),
+            dataIndex: 'tax_rate',
+            width: 104,
+            render: (_: unknown, __: unknown, index: number) => (
+              <Form.Item name={[index, 'tax_rate']} style={{ margin: 0 }}>
+                <InputNumber
+                  min={0}
+                  max={100}
+                  precision={2}
+                  addonAfter="%"
+                  style={{ width: '100%' }}
+                  size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                />
+              </Form.Item>
+            ),
+          },
           {
             title: t('app.kuaizhizao.salesReview.colAmount'),
             dataIndex: 'amount',
             width: 110,
             render: (_: unknown, __: unknown, index: number) => <LineAmountCell index={index} />,
+          },
+          /* 时效组：行交期，不填取评审头交期 */
+          {
+            title: t('app.kuaizhizao.salesOrder.lineDeliveryDate'),
+            dataIndex: 'delivery_date',
+            width: 150,
+            render: (_: unknown, __: unknown, index: number) => (
+              <Form.Item name={[index, 'delivery_date']} style={{ margin: 0 }}>
+                <DatePicker style={{ width: '100%' }} size={DOCUMENT_DETAIL_CONTROL_SIZE} />
+              </Form.Item>
+            ),
           },
         ]}
       />

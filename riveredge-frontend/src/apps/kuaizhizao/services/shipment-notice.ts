@@ -68,6 +68,8 @@ export interface ShipmentNotice {
   total_amount?: number;
   currency_code?: string;
   exchange_rate?: number;
+  /** 价格类型：含税 tax_inclusive / 不含税 tax_exclusive，建单时从销售订单带来 */
+  price_type?: string | null;
   notes?: string;
   attachments?: Array<{ uid?: string; name?: string; url?: string }>;
   created_at?: string;
@@ -78,6 +80,7 @@ export interface ShipmentNotice {
 
 export interface ShipmentNoticeItem {
   id?: number;
+  line_no?: number | null;
   material_id?: number;
   material_code?: string;
   material_name?: string;
@@ -85,6 +88,8 @@ export interface ShipmentNoticeItem {
   material_unit?: string;
   notice_quantity?: number;
   unit_price?: number;
+  /** 税率（%），建单时从销售订单行带来；通知仓库生成出库时只读行上这个值 */
+  tax_rate?: number | string | null;
   total_amount?: number;
   sales_order_item_id?: number;
   notes?: string;

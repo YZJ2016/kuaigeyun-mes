@@ -31,8 +31,6 @@ import {
   CheckCircleOutlined,
   HomeOutlined,
   UndoOutlined,
-  NodeCollapseOutlined,
-  NodeExpandOutlined,
   ArrowUpOutlined,
   ArrowDownOutlined,
 } from '@ant-design/icons';
@@ -45,7 +43,7 @@ import { SystemMasterDetailDrawer } from '../shared/systemMasterDetailDrawer';
 import { getApiErrorMessage } from '../../../utils/errorHandler';
 import { isVirtualMenuGroupHomePath } from '../../../utils/menuHomePathOptions';
 import { UniTable } from '../../../components/uni-table';
-import { UniBatchDeleteButton } from '../../../components/uni-batch';
+import { toolbarExpandIcon } from '../../../components/uni-table/toolbarActionSpec';
 import {
   pickListSearchKeywordOrFields,
   pickSearchTriStateBoolean,
@@ -79,6 +77,8 @@ import {
   mapMenuTreeWithTranslatedLabels,
   translateAppMenuItemName,
   getMenuDisplayNameOverride,
+  getAppDisplayName,
+  extractAppCodeFromPath,
   isSyncedI18nMenuName,
 } from '../../../utils/menuTranslation';
 import CustomMenuLayoutEditor, {
@@ -394,8 +394,16 @@ const MenuListPage: React.FC = () => {
     const isManifestMenu =
       !!formInitialValues?.application_uuid && isManifestSyncedAppMenuName(structuralName) && !isAppRoot;
     const useDisplayOverride = isEdit && !isAppRoot && isSyncedI18nMenuName(structuralName);
-    return { isAppRoot, isManifestMenu, useDisplayOverride, structuralName };
-  }, [formInitialValues, isEdit]);
+    const appCode = extractAppCodeFromPath(path);
+    const defaultLabel = !isEdit
+      ? ''
+      : isAppRoot
+        ? (appCode ? getAppDisplayName(appCode, t).trim() : '')
+        : isSyncedI18nMenuName(structuralName)
+          ? translateAppMenuItemName(structuralName, path, t).trim()
+          : '';
+    return { isAppRoot, isManifestMenu, useDisplayOverride, structuralName, defaultLabel };
+  }, [formInitialValues, isEdit, t]);
   
   // 菜单树数据缓存（用于父菜单选择）
   const [menuTreeData, setMenuTreeData] = useState<MenuTree[]>([]);
@@ -818,23 +826,6 @@ const MenuListPage: React.FC = () => {
       actionRef.current?.reload();
     }
   }, [menuTreeData, messageApi, refreshNavigationMenus, t]);
-
-  const toolBarActionsAfterCreate = useMemo(
-    () =>
-      canDeleteMenuBatch
-        ? [
-            <UniBatchDeleteButton
-              key="delete"
-              selectedRowKeys={selectedRowKeys}
-              onConfirm={(keys) => handleBatchDelete(keys)}
-              buttonText={t('common.delete')}
-              confirmTitle={t('pages.system.menus.batchDeleteTitle')}
-              confirmDescription={(c) => t('pages.system.menus.batchDeleteDescription', { count: c })}
-            />,
-          ]
-        : [],
-    [canDeleteMenuBatch, handleBatchDelete, selectedRowKeys, t],
-  );
 
   const setBackendHomeToolbarButton = useMemo(() => {
     const selected =
@@ -1283,7 +1274,10 @@ const MenuListPage: React.FC = () => {
             showCreateButton
             createButtonText={t('pages.system.menus.createMenu')}
             onCreate={() => handleCreate()}
-            toolBarActionsAfterCreate={toolBarActionsAfterCreate}
+            showDeleteButton={canDeleteMenuBatch}
+            onDelete={handleBatchDelete}
+            deleteConfirmTitle={t('pages.system.menus.batchDeleteTitle')}
+            deleteConfirmDescription={(c) => t('pages.system.menus.batchDeleteDescription', { count: c })}
             enableRowSelection
             selectedRowKeys={selectedRowKeys}
             onRowSelectionChange={setSelectedRowKeys}
@@ -1313,7 +1307,21 @@ const MenuListPage: React.FC = () => {
               );
               messageApi.success(t('pages.system.menus.exportedCount', { count: items.length }));
             }}
-            toolBarRender={() => [
+            toolBarActionsAfterBatch={[
+              <Button
+                {...rowActionKind('skip')}
+                key="toggleExpand"
+                icon={toolbarExpandIcon(expandedRowKeys.length > 0)}
+                onClick={() => {
+                  if (expandedRowKeys.length > 0) {
+                    setExpandedRowKeys([]);
+                  } else {
+                    setExpandedRowKeys(getAllKeys(menuTreeData));
+                  }
+                }}
+              >
+                {expandedRowKeys.length > 0 ? t('pages.system.menus.collapseAll') : t('pages.system.menus.expandAll')}
+              </Button>,
               <Button
                 key="customLayout"
                 icon={<AppstoreOutlined />}
@@ -1332,25 +1340,6 @@ const MenuListPage: React.FC = () => {
                     </Popconfirm>,
                   ]
                 : []),
-                 <Button {...rowActionKind('skip')}
-                    key="toggleExpand"
-                    icon={
-                      expandedRowKeys.length > 0 ? (
-                        <NodeCollapseOutlined />
-                      ) : (
-                        <NodeExpandOutlined />
-                      )
-                    }
-                    onClick={() => {
-                    if (expandedRowKeys.length > 0) {
-                        setExpandedRowKeys([]);
-                    } else {
-                        setExpandedRowKeys(getAllKeys(menuTreeData));
-                    }
-                    }}
-                >
-                    {expandedRowKeys.length > 0 ? t('pages.system.menus.collapseAll') : t('pages.system.menus.expandAll')}
-                </Button>,
               setBackendHomeToolbarButton,
               <Popconfirm
                 {...rowActionKind('update')}
@@ -1401,25 +1390,6 @@ const MenuListPage: React.FC = () => {
                 parent?.application_uuid ?? undefined,
               );
             }}
-            extraFooter={
-              isEdit && editingMenuMeta.useDisplayOverride ? (
-                <Tooltip title={t('pages.system.menus.resetDisplayNameHint')}>
-                  <Button
-                    icon={<UndoOutlined />}
-                    onClick={() => {
-                      const defaultLabel = translateAppMenuItemName(
-                        editingMenuMeta.structuralName,
-                        formInitialValues?.path,
-                        t,
-                      );
-                      menuFormRef.current?.setFieldsValue({ name: defaultLabel });
-                    }}
-                  >
-                    {t('common.reset')}
-                  </Button>
-                </Tooltip>
-              ) : undefined
-            }
         >
              <ProFormText
                name="name"
@@ -1433,7 +1403,27 @@ const MenuListPage: React.FC = () => {
                      ? t('pages.system.menus.menuNameDisplayHint')
                      : undefined
                }
-               fieldProps={{ maxLength: 100 }}
+               fieldProps={{
+                 maxLength: 100,
+                 addonAfter: editingMenuMeta.defaultLabel ? (
+                   <Tooltip title={t('pages.system.menus.resetDisplayNameHint')}>
+                     <Button
+                       type="link"
+                       size="small"
+                       htmlType="button"
+                       onClick={(event) => {
+                         event.preventDefault();
+                         event.stopPropagation();
+                         menuFormRef.current?.setFieldsValue({
+                           name: editingMenuMeta.defaultLabel,
+                         });
+                       }}
+                     >
+                       {t('pages.system.menus.restoreDefault')}
+                     </Button>
+                   </Tooltip>
+                 ) : undefined,
+               }}
                colProps={{ span: 12 }}
              />
              <ProFormText name="path" label={t('pages.system.menus.path')} placeholder={t('pages.system.menus.pathPlaceholder')} colProps={{ span: 12 }} />
@@ -1466,7 +1456,7 @@ const MenuListPage: React.FC = () => {
                     treeDefaultExpandAll: true,
                     variant: 'outlined',
                 }}
-                colProps={{ span: 24 }}
+                colProps={{ span: 12 }}
              />
              <ProFormSelect
                 name="application_uuid"
@@ -1509,7 +1499,6 @@ const MenuListPage: React.FC = () => {
                disabled={isEdit && editingMenuMeta.isManifestMenu}
                colProps={{ span: 12 }}
              />
-             <ProFormSwitch name="is_active" label={t('common.enabled')} colProps={{ span: 12 }} />
              <ProFormSwitch name="is_external" label={t('pages.system.menus.externalLink')} colProps={{ span: 12 }} />
              <ProFormText
                name="external_url"
@@ -1527,6 +1516,7 @@ const MenuListPage: React.FC = () => {
                ]}
                colProps={{ span: 12 }}
              />
+             <ProFormSwitch name="is_active" label={t('common.enabled')} colProps={{ span: 12 }} />
         </FormModalTemplate>
 
         <SystemMasterDetailDrawer

@@ -1,0 +1,591 @@
+# 单据字段规范登记表：族矩阵（必填 ● / 建议 ○）+ 逐单据登记（表头模型、表身模型、页面）。
+# 与 field_dictionary.yaml 配合：词典回答「字段属于哪个概念」，这里回答「这张单据应该有哪些概念」。
+# scan_document_fields.py 按此表输出 模型 / 接口 / 页面 三层缺口；流转（F 类）缺口人工在 flows 段登记。
+#
+# 矩阵里的 token：
+#   - 概念键（词典 concepts.header / concepts.line 的键，如 doc_code、total_amount、qty）
+#   - 实体键（词典 entities 的键，如 customer、salesman、warehouse、material）
+#   - 别名（下面 aliases 展开，如 party = 客户/供应商/往来方）
+# 单据字段：
+#   header        表头模型类名；lines 表身模型类名列表（有 lines 即明细级）；children 子表（不参与表身矩阵，仅列出）
+#   pages         页面目录，相对 riveredge-frontend/src/apps/<应用>/pages/，如 kuaizhizao/sales-management/sales-orders
+#   family        所属族；kind document（默认）| master（按主数据层比对）| config（配置，只比标识/状态/说明）| log（系统记录，不比对）
+#   not_applicable 人工判定不适用的 header/line token（登记后不再计入缺口）
+#   accepted_gaps   已知且暂不处理的缺口，写明原因
+
+aliases:
+  # party = 客户 / 供应商 / 往来方任一实体；source = 显式 source_* 列或任意「来源单据_ id/code」引用列
+  party: [customer, supplier, partner]
+  source: [source_ref, doc_ref]
+  line_source: [source_line_ref, source_ref, doc_ref]
+  line_person: [department, salesman, buyer, applicant, operator, borrower, owner, staff, inspector, verifier]
+
+families:
+  sales_trade:
+    title: 销售交易（报价 / 合同 / 订单 / 变更 / 评审）
+    header:
+      required: [doc_code, doc_status, customer, doc_date, currency, exchange_rate, price_type, total_quantity, total_amount, notes, attachments]
+      recommended: [review, salesman, department, required_date, net_amount, tax_amount, discount_amount, fee_amount, payment_method, settlement_terms, payment_terms_days, party_contact, party_order_no, ship_address, ship_method, source, contract, project, priority, doc_type]
+    line:
+      required: [line_no, material, unit, qty, unit_price, tax_rate, amount, line_date, notes]
+      recommended: [material_spec, partner_material, aux_quantity, executed_qty, remaining_qty, is_gift, variant, line_source,warehouse, attachments]
+  sales_logistics:
+    title: 销售物流（发货通知 / 销售出库 / 送货单 / 销售退货）
+    header:
+      required: [doc_code, doc_status, customer, doc_date, warehouse, total_quantity, total_amount, currency, exchange_rate, price_type, source,notes, attachments]
+      recommended: [review, salesman, department, operator, net_amount, tax_amount, discount_amount, required_date, ship_address, ship_method, carrier, tracking_no, consignee, party_contact, party_order_no, contract,work_order, doc_type]
+    line:
+      required: [line_no, material, unit, qty, unit_price, tax_rate, amount, warehouse, location, line_source,notes]
+      recommended: [batch_no, serial_no, expiry_date, production_date, aux_quantity, partner_material, variant, line_date, executed_qty, remaining_qty, quality_result, attachments]
+  purchase_trade:
+    title: 采购交易（请购 / 询价 / 采购订单 / 变更）
+    header:
+      required: [doc_code, doc_status, supplier, doc_date, currency, exchange_rate, price_type, total_quantity, total_amount, notes, attachments]
+      recommended: [review, buyer, department, applicant, required_date, net_amount, tax_amount, discount_amount, fee_amount, payment_method, settlement_terms, payment_terms_days, party_contact, party_order_no, ship_address, source, contract, project, priority, doc_type]
+    line:
+      required: [line_no, material, unit, qty, unit_price, tax_rate, amount, line_date, notes]
+      recommended: [material_spec, partner_material, aux_quantity, executed_qty, remaining_qty, line_source,warehouse, inspection_required, quality_standard, line_person, department, attachments]
+  purchase_logistics:
+    title: 采购物流（收货通知 / 采购入库 / 采购退货）
+    header:
+      required: [doc_code, doc_status, supplier, doc_date, warehouse, total_quantity, total_amount, currency, exchange_rate, price_type, source,notes, attachments]
+      recommended: [review, buyer, department, operator, net_amount, tax_amount, discount_amount, required_date, party_contact, party_order_no, inspection_required, inspection_standard, doc_type]
+    line:
+      required: [line_no, material, unit, qty, unit_price, tax_rate, amount, warehouse, location, line_source,notes]
+      recommended: [batch_no, serial_no, expiry_date, production_date, quality_result, executed_qty, remaining_qty, aux_quantity, partner_material, line_date, inspection_required, quality_standard, attachments]
+  warehouse_move:
+    title: 仓储作业（其他出入库 / 调拨 / 盘点 / 借还料 / 组装拆卸 / 配料 / 来料登记 / 叫料）
+    header:
+      required: [doc_code, doc_status, doc_date, warehouse, department, operator, total_quantity, notes, attachments]
+      recommended: [review, source,work_order, party, applicant, doc_type, reason, total_amount, required_date, actual_date, project]
+    line:
+      required: [line_no, material, unit, qty, warehouse, location, notes]
+      recommended: [batch_no, serial_no, expiry_date, production_date, unit_price, amount, aux_quantity, line_source,work_order, quality_result, line_date, line_person, attachments]
+  production_doc:
+    title: 生产单据（领料 / 退料 / 入库通知 / 完工入库 / 半成品入库 / 装箱）
+    header:
+      required: [doc_code, doc_status, doc_date, work_order, warehouse, total_quantity, notes, attachments]
+      recommended: [review, department, operator, org_production, source,required_date, actual_date, total_amount, doc_type]
+    line:
+      required: [line_no, material, unit, qty, warehouse, location, notes]
+      recommended: [batch_no, serial_no, aux_quantity, work_order, line_source,executed_qty, remaining_qty, quality_result, expiry_date, production_date, line_date, attachments]
+  work_order:
+    title: 工单（单一对象 + 工序行）
+    header:
+      required: [doc_code, doc_status, doc_type, doc_date, material, qty, required_date, planned_date, org_production, notes, attachments, source]
+      recommended: [review, priority, department, owner, operator, customer, warehouse, actual_date, process_route, bom, org_production, line_status, contract, project, material_spec, unit]
+    line:
+      required: [line_no, operation, work_center, labor]
+      recommended: [line_status, staff, equipment, line_actual_date, org_production]
+  production_summary:
+    title: 生产汇总级单据（报工 / 报废 / 返工）
+    header:
+      required: [doc_code, doc_status, doc_date, work_order, material, qty, operator, notes]
+      recommended: [review, department, org_production, operation, labor, equipment, actual_date, good_qty, defect_qty, reason, attachments, source, customer, unit, required_date, planned_date, defect_detail]
+    line: {required: [], recommended: []}
+  outsourcing:
+    title: 委外（工单委外 / 工序委外 / 发料 / 收货 / 退料 / 退货）
+    header:
+      required: [doc_code, doc_status, doc_date, supplier, material, qty, notes]
+      recommended: [review, department, operator, owner, work_order, operation, warehouse, location, batch_no, unit, unit_price, tax_rate, amount, currency, total_amount, required_date, planned_date, actual_date, process_route, source,attachments, executed_qty, remaining_qty, line_status]
+    line: {required: [], recommended: []}
+  outsourcing_settlement:
+    title: 委外结算
+    header:
+      required: [doc_code, doc_status, doc_date, supplier, currency, total_amount, notes, attachments]
+      recommended: [review, department, operator, net_amount, tax_amount, exchange_rate, price_type, required_date, source,party_contact]
+    line:
+      required: [line_no, material, qty, unit_price, tax_rate, amount, line_source,work_order]
+      recommended: [notes, batch_no, line_date]
+  plan_doc:
+    title: 计划（需求 / 预测 / 生产计划 / 滚动计划）
+    header:
+      required: [doc_code, doc_status, doc_type, doc_date, notes]
+      recommended: [review, department, salesman, operator, customer, warehouse, required_date, planned_date, valid_period, source,total_quantity, priority, attachments]
+    line:
+      required: [line_no, material, qty, line_date]
+      recommended: [unit, warehouse, customer, executed_qty, remaining_qty, line_status, work_order, line_source,notes, department]
+  exception_record:
+    title: 异常记录（缺料 / 延期 / 异常处理）
+    header:
+      required: [doc_code, doc_status, doc_type, doc_date, reason, operator, notes]
+      recommended: [review, department, work_order, material, doc_ref, customer, supplier, required_date, actual_date, attachments, source, qty]
+    line: {required: [], recommended: []}
+  finance_receivable:
+    title: 应收 / 应付
+    header:
+      required: [doc_code, doc_status, doc_date, party, total_amount, currency, settled_amount, source,notes]
+      recommended: [review, department, salesman, buyer, contract,required_date, bank_account, net_amount, tax_amount, exchange_rate, party_contact, attachments, invoice_type, settlement_terms, payment_terms_days]
+    line: {required: [], recommended: []}
+  finance_receipt:
+    title: 收款 / 付款 / 预付款
+    header:
+      required: [doc_code, doc_status, doc_date, party, total_amount, currency, bank_account, operator, notes, attachments]
+      recommended: [review, department, settlement_terms, payee, counterparty_bank, source,required_date, actual_date, exchange_rate, salesman, buyer]
+    line:
+      required: [line_source, amount]
+      recommended: [line_no, notes, settled_amount]
+  finance_invoice:
+    title: 发票（销售 / 采购）
+    header:
+      required: [doc_code, doc_status, doc_date, party, invoice_type, total_amount, net_amount, tax_amount, currency, notes, attachments]
+      recommended: [review, department, salesman, buyer, source,bank_account, exchange_rate, required_date, party_contact, party_order_no]
+    line:
+      required: [line_no, material, qty, unit_price, tax_rate, amount, notes]
+      recommended: [line_source, net_amount, tax_amount, line_date, warehouse]
+  finance_misc:
+    title: 其他收支 / 资金调拨
+    header:
+      required: [doc_code, doc_status, doc_date, doc_type, total_amount, currency, operator, notes, attachments]
+      recommended: [review, department, bank_account, party, source,required_date, actual_date, exchange_rate]
+    line:
+      required: [line_no, amount, notes]
+      recommended: [line_source, party, tax_rate, net_amount, tax_amount]
+  finance_note:
+    title: 应收 / 应付票据
+    header:
+      required: [doc_code, doc_status, doc_type, doc_date, party, total_amount, currency, notes, attachments]
+      recommended: [review, department, bank_account, required_date, actual_date, source,invoice_type, salesman, buyer]
+    line: {required: [], recommended: []}
+  finance_settlement:
+    title: 往来核销
+    header:
+      required: [doc_code, doc_status, doc_date, party, total_amount, currency, operator, notes]
+      recommended: [review, department, source,actual_date]
+    line: {required: [], recommended: []}
+  finance_statement:
+    title: 对账单 / 价格结算
+    header:
+      required: [doc_code, doc_status, doc_date, party, valid_period, total_amount, notes, attachments]
+      recommended: [review, department, operator, salesman, buyer, currency, actual_date]
+    line:
+      required: [line_no, line_source,amount]
+      recommended: [material, qty, unit_price, tax_rate, notes, line_date, doc_ref]
+  quality_inspection:
+    title: 检验单（来料 / 委外 / 工序 / 成品 / 出货 / 巡检 / 首件）
+    header:
+      required: [doc_code, doc_status, doc_type, doc_date, quality_standard, inspector, quality_result, qty, notes, attachments]
+      recommended: [review, department, supplier, customer, work_order, operation, material, source,warehouse, batch_no, good_qty, defect_qty, required_date, actual_date, equipment, scheme, unit, defect_detail]
+    line:
+      required: [line_no, quality_result, notes]
+      recommended: [material, qty, unit, quality_standard, defect_detail, attachments]
+  quality_action:
+    title: 质量处置（不合格品 / 8D / 投诉 / 异常 / 不符合 / 纠正预防）
+    header:
+      required: [doc_code, doc_status, doc_type, doc_date, reason, operator, department, notes, attachments]
+      recommended: [review, inspector, source,supplier, customer, work_order, material, qty, defect_qty, defect_detail, required_date, actual_date, line_person, disposition, unit]
+    line: {required: [], recommended: []}
+  quality_system:
+    title: 质量体系（内审 / 外审 / 管理评审 / 质量目标 / 体系文件 / 年度计划 / 证书）
+    header:
+      required: [doc_code, doc_status, doc_date, notes, attachments]
+      recommended: [review, department, staff, owner, valid_period, required_date, actual_date, source,doc_type, line_person]
+    line: {required: [], recommended: []}
+  supplier_eval:
+    title: 供应商评价
+    header:
+      required: [doc_code, doc_status, doc_date, supplier, notes]
+      recommended: [review, department, operator, staff, actual_date, doc_type, attachments]
+    line:
+      required: [line_no, notes]
+      recommended: [line_source]
+  equipment_doc:
+    title: 设备单据（点检 / 巡检 / 保养 / 维修 / 校准 / 借还 / 试模 / 报废 / 调拨 / 验收 / 换线）
+    header:
+      required: [doc_code, doc_status, doc_date, equipment, operator, notes, attachments]
+      recommended: [review, department, staff, required_date, actual_date, source, fee_amount]
+    line:
+      required: []
+      recommended: [line_no, notes, quality_result, quality_standard, staff, attachments, defect_detail]
+  equipment_master:
+    title: 设备 / 模具 / 工装 / 量具 / 备件台账
+    master:
+      required: [code, name, status, department, staff, notes]
+      recommended: [category, spec, finance, defaults, contact, address]
+  master_partner:
+    title: 客户 / 供应商
+    master:
+      required: [code, name, status, contact, address, finance, notes]
+      recommended: [category, department, salesman, buyer, short_name, defaults, owner]
+  master_material:
+    title: 物料 / 分组 / BOM / 工序 / 工艺路线
+    master:
+      required: [code, name, status, category, notes]
+      recommended: [spec, unit, finance, defaults, department, staff, attachments]
+  master_org:
+    title: 工厂 / 车间 / 产线 / 工作中心 / 工位 / 工作组
+    master:
+      required: [code, name, status]
+      recommended: [category, staff, notes, address, department, defaults]
+  master_warehouse:
+    title: 仓库 / 库区 / 库位
+    master:
+      required: [code, name, status]
+      recommended: [category, staff, department, notes, defaults]
+  master_doc:
+    title: 文档型主数据（图纸 / SOP / 法规 / 证书）
+    master:
+      required: [code, name, status, notes]
+      recommended: [category, staff, attachments, defaults, valid_period]
+  finance_master:
+    title: 财务主数据（银行账户）
+    master:
+      required: [name, status, finance, notes]
+      recommended: [department, staff, code]
+  config:
+    title: 配置类（检验项 / 方案 / 保养项 / 路线 / 班次 / 假期 / 规则 / 类别 / 汇率 / 条款）
+    master:
+      required: [code, name, status]
+      recommended: [category, spec, notes]
+  light_record:
+    title: 轻记录（客户跟进）
+    header:
+      required: [doc_date, customer, operator, notes]
+      recommended: [doc_type, department, salesman, required_date, attachments, source]
+    line: {required: [], recommended: []}
+
+documents:
+  # ───────── 销售 ─────────
+  quotation:              {title: 报价单, family: sales_trade, header: Quotation, lines: [QuotationItem], accepted_gaps: {header.doc_status: 状态由列表执行状态列与详情生命周期条展示，不出独立状态字段}, pages: [kuaizhizao/sales-management/quotations]}
+  sales_contract:         {title: 销售合同, family: sales_trade, header: SalesContract, lines: [SalesContractItem], children: [SalesContractMilestone, SalesContractTermGroup, SalesContractTermGroupItem, SalesContractTermItem, SalesContractChange], pages: [kuaizhizao/sales-management/sales-contracts]}
+  sales_review:           {title: 订单评审单, family: sales_trade, header: SalesReview, lines: [SalesReviewItem], children: [SalesReviewDeptOpinion], self_prefixes: [review], accepted_gaps: {header.total_quantity: 表头合计由明细派生，表单汇总条与详情金额区展示, line.line_no: 行号由后端按明细顺序落行，客户端不传}, pages: [kuaizhizao/sales-management/sales-reviews]}
+  sales_forecast:         {title: 销售预测, family: plan_doc, header: SalesForecast, lines: [SalesForecastItem], not_applicable: [header.doc_date], pages: [kuaizhizao/sales-management/sales-forecasts]}
+  sales_order:            {title: 销售订单, family: sales_trade, header: SalesOrder, lines: [SalesOrderItem], children: [SalesOrderMilestone], page_field_aliases: {order_quantity: [required_quantity]}, pages: [kuaizhizao/sales-management/sales-orders]}
+  sales_order_change:     {title: 销售订单变更单, family: sales_trade, header: SalesOrderChangeOrder, lines: [SalesOrderChangeItem], schemas: [OrderChange, SalesOrderChange], not_applicable: [header.customer, header.currency, header.exchange_rate, header.price_type], extra_page_dirs: [kuaizhizao/components/order-change], accepted_gaps: {line.material: 物料由共用明细表组件 OrderChangeItemsTable 的物料选择格录入与展示，不是 antd Form 字段, line.aux_quantity: 变更行的副数量以 before_aux_quantity / after_aux_quantity 两列表示（与采购变更行对称），不用 aux_quantity 三列；新增行表格不录副数量}, pages: [kuaizhizao/sales-management/sales-order-changes]}
+  shipment_notice:        {title: 发货通知单, family: sales_logistics, header: ShipmentNotice, lines: [ShipmentNoticeItem], not_applicable: [line.location], accepted_gaps: {header.doc_status: 状态由列表执行状态列与详情生命周期条展示, header.doc_date: 通知单没有独立业务日期列，以创建时间为单据日期，notified_at 是通知仓库的动作时间戳, header.total_quantity: 表头合计由明细派生，表单汇总条展示}, pages: [kuaizhizao/sales-management/shipment-notices]}
+  sales_delivery:         {title: 销售出库单, family: sales_logistics, header: SalesDelivery, lines: [SalesDeliveryItem], accepted_gaps: {header.source: 来源订单号由出库列表的关联单号列 LinkedDocumentCodesFromFields 展示, line.line_source: 行回链 sales_order_item_id 只用于追溯与订单行进度回写，不在页面展示}, pages: [kuaizhizao/sales-management/outbound, kuaizhizao/warehouse-management/outbound]}
+  sales_return:           {title: 销售退货单, family: sales_logistics, header: SalesReturn, lines: [SalesReturnItem], pages: [kuaizhizao/sales-management/sales-returns, kuaizhizao/sales-management/inbound, kuaizhizao/warehouse-management/inbound]}
+  delivery_notice:        {title: 送货单, family: sales_logistics, header: DeliveryNotice, lines: [DeliveryNoticeItem], not_applicable: [header.currency, header.exchange_rate, header.price_type, header.warehouse, line.tax_rate, line.warehouse, line.location], accepted_gaps: {line.line_source: 来源行回链 delivery_item_id 只用于追溯与已送数量校验，不在页面展示, line.partner_material: 详情抽屉的客户料号 / 品名列由页面内 snapshotColumn 构造（dataIndex 以参数传入，扫描器不识别）；取单下推带入、表单提交回传、落库均已接通}, pages: [kuaizhizao/warehouse-management/delivery-notes]}
+  customer_follow_up:     {title: 客户跟进记录, family: light_record, header: CustomerFollowUp, not_applicable: [header.operator], pages: [kuaizhizao/sales-management/customer-follow-ups]}
+  customer_pool_rule:     {title: 客户池规则, family: config, kind: config, header: CustomerPoolRule, pages: [kuaizhizao/sales-management/customer-pool]}
+  # ───────── 计划 ─────────
+  demand:                 {title: 需求, family: plan_doc, header: Demand, lines: [DemandItem], pages: [kuaizhizao/plan-management/demand-management]}
+  production_plan:        {title: 生产计划, family: plan_doc, header: ProductionPlan, lines: [ProductionPlanItem], not_applicable: [header.doc_date], pages: [kuaizhizao/plan-management/production-plans]}
+  rolling_schedule_plan:  {title: 滚动计划, family: plan_doc, header: RollingSchedulePlan, lines: [RollingSchedulePlanLine], schemas: [RollingSchedule], not_applicable: [line.material, line.line_date], pages: [kuaizhizao/plan-management/rolling-scheduling]}
+  demand_computation:     {title: 需求计算, family: plan_doc, kind: log, header: DemandComputation, lines: [DemandComputationItem], pages: [kuaizhizao/plan-management/demand-computation]}
+  demand_change_event:    {title: 需求变更事件, family: plan_doc, kind: log, header: DemandChangeEvent, pages: []}
+  # ───────── 采购 ─────────
+  purchase_requisition:   {title: 采购申请, family: purchase_trade, header: PurchaseRequisition, lines: [PurchaseRequisitionItem], pages: [kuaizhizao/purchase-management/purchase-requisitions]}
+  purchase_inquiry:       {title: 采购询价单, family: purchase_trade, header: PurchaseInquiry, lines: [PurchaseInquiryItem], children: [PurchaseInquiryVendor, PurchaseSupplierQuote, PurchaseSupplierQuoteItem, PurchaseDemandParty], not_applicable: [header.supplier, header.total_amount, line.unit_price, line.tax_rate, line.amount], pages: [kuaizhizao/purchase-management/purchase-inquiries]}
+  purchase_order:         {title: 采购订单, family: purchase_trade, header: PurchaseOrder, lines: [PurchaseOrderItem], children: [PurchaseOrderMilestone, PurchaseOrderChange], pages: [kuaizhizao/purchase-management/purchase-orders]}
+  purchase_order_change:  {title: 采购订单变更单, family: purchase_trade, header: PurchaseOrderChangeOrder, lines: [PurchaseOrderChangeItem], schemas: [OrderChange], not_applicable: [header.supplier, header.currency, header.exchange_rate, header.price_type], accepted_gaps: {line.aux_quantity: 变更行的副数量以 before_aux_quantity / after_aux_quantity 两列表示，不用 aux_quantity 三列}, pages: [kuaizhizao/purchase-management/purchase-order-changes]}
+  receipt_notice:         {title: 收货通知单, family: purchase_logistics, header: ReceiptNotice, lines: [ReceiptNoticeItem], not_applicable: [line.location], pages: [kuaizhizao/purchase-management/receipt-notices]}
+  purchase_receipt:       {title: 采购入库单, family: purchase_logistics, header: PurchaseReceipt, lines: [PurchaseReceiptItem], pages: [kuaizhizao/purchase-management/inbound, kuaizhizao/warehouse-management/inbound]}
+  purchase_return:        {title: 采购退货单, family: purchase_logistics, header: PurchaseReturn, lines: [PurchaseReturnItem], pages: [kuaizhizao/purchase-management/purchase-returns, kuaizhizao/purchase-management/outbound, kuaizhizao/warehouse-management/outbound]}
+  payment_application:    {title: 付款申请, family: finance_receipt, header: PaymentApplication, lines: [PaymentApplicationLine], not_applicable: [header.operator], pages: [kuaizhizao/purchase-management/payment-applications]}
+  purchase_arrival_delay_report: {title: 采购行延期填报, family: exception_record, header: PurchaseArrivalDelayReport, schemas: [DeliveryDelayReport], not_applicable: [header.doc_type], pages: [kuaizhizao/purchase-management/arrival-warnings]}
+  # ───────── 生产 ─────────
+  work_order:             {title: 工单, family: work_order, header: WorkOrder, lines: [WorkOrderOperation], children: [WorkOrderBomLine], pages: [kuaizhizao/production-execution/work-orders, kuaizhizao/plan-management/scheduling]}
+  production_picking:     {title: 生产领料单, family: production_doc, header: ProductionPicking, lines: [ProductionPickingItem], not_applicable: [header.warehouse], pages: [kuaizhizao/production-execution/outbound, kuaizhizao/warehouse-management/outbound]}
+  production_return:      {title: 生产退料单, family: production_doc, header: ProductionReturn, lines: [ProductionReturnItem], pages: [kuaizhizao/warehouse-management/material-returns, kuaizhizao/warehouse-management/inbound]}
+  reporting_record:       {title: 报工记录, family: production_summary, header: ReportingRecord, pages: [kuaizhizao/production-execution/reporting]}
+  scrap_record:           {title: 报废记录, family: production_summary, header: ScrapRecord, pages: [kuaizhizao/production-execution/reporting]}
+  production_inbound_notice: {title: 生产入库通知单, family: production_doc, header: ProductionInboundNotice, lines: [ProductionInboundNoticeItem], pages: [kuaizhizao/production-execution/production-inbound-notices]}
+  finished_goods_receipt: {title: 成品入库单, family: production_doc, header: FinishedGoodsReceipt, lines: [FinishedGoodsReceiptItem], pages: [kuaizhizao/production-execution/inbound, kuaizhizao/warehouse-management/inbound]}
+  semi_finished_goods_receipt: {title: 半成品入库单, family: production_doc, header: SemiFinishedGoodsReceipt, lines: [SemiFinishedGoodsReceiptItem], skip_page_check: true, pages: [kuaizhizao/production-execution/inbound]}
+  rework_order:           {title: 返工单, family: production_summary, header: ReworkOrder, lines: [ReworkOrderOperation], children: [ReworkOrderSignoff, ReworkOrderMaterialReq, ReworkOrderScrapLine, ReworkOrderPositionPlan], pages: [kuaizhizao/production-execution/rework-orders]}
+  packing_binding:        {title: 装箱绑定, family: production_doc, header: PackingBinding, lines: [PackingBindingLine], pages: [kuaizhizao/production-execution/packing-binding]}
+  material_shortage_exception: {title: 缺料异常, family: exception_record, header: MaterialShortageException, not_applicable: [header.doc_type], pages: [kuaizhizao/production-execution/material-shortage-exceptions]}
+  delivery_delay_exception: {title: 交期延期异常, family: exception_record, header: DeliveryDelayException, not_applicable: [header.doc_type], pages: [kuaizhizao/production-execution/delivery-delay-exceptions]}
+  exception_process_record: {title: 异常处理记录, family: exception_record, header: ExceptionProcessRecord, children: [ExceptionProcessHistory], pages: [kuaizhizao/production-execution/exception-process]}
+  # ───────── 委外 ─────────
+  outsource_work_order:   {title: 工单委外, family: outsourcing, header: OutsourceWorkOrder, pages: [kuaizhizao/outsource-management/outsource-work-orders]}
+  outsource_order:        {title: 工序委外, family: outsourcing, header: OutsourceOrder, pages: [kuaizhizao/outsource-management/outsource-orders]}
+  outsource_material_issue: {title: 委外发料, family: outsourcing, header: OutsourceMaterialIssue, pages: [kuaizhizao/outsource-management/outsource-issue]}
+  outsource_material_receipt: {title: 委外收货, family: outsourcing, header: OutsourceMaterialReceipt, children: [OutsourceOrderReceipt], pages: [kuaizhizao/outsource-management/outsource-receipt]}
+  outsource_material_return: {title: 委外退料, family: outsourcing, header: OutsourceMaterialReturn, pages: [kuaizhizao/outsource-management/outsource-material-return]}
+  outsource_product_return: {title: 委外退货, family: outsourcing, header: OutsourceProductReturn, pages: [kuaizhizao/outsource-management/outsource-product-return]}
+  outsource_settlement:   {title: 委外结算单, family: outsourcing_settlement, header: OutsourceSettlement, lines: [OutsourceSettlementItem], pages: [kuaizhizao/outsource-management/settlements]}
+  # ───────── 仓储 ─────────
+  batching_order:         {title: 配料单, family: warehouse_move, header: BatchingOrder, lines: [BatchingOrderItem], pages: [kuaizhizao/warehouse-management/batching-center]}
+  other_inbound:          {title: 其他入库单, family: warehouse_move, header: OtherInbound, lines: [OtherInboundItem], pages: [kuaizhizao/warehouse-management/other-inbound, kuaizhizao/warehouse-management/inbound]}
+  other_outbound:         {title: 其他出库单, family: warehouse_move, header: OtherOutbound, lines: [OtherOutboundItem], pages: [kuaizhizao/warehouse-management/other-outbound]}
+  inventory_transfer:     {title: 库存调拨单, family: warehouse_move, header: InventoryTransfer, lines: [InventoryTransferItem], pages: [kuaizhizao/warehouse-management/inventory-transfer]}
+  stocktaking:            {title: 库存盘点单, family: warehouse_move, header: Stocktaking, lines: [StocktakingItem], pages: [kuaizhizao/warehouse-management/stocktaking]}
+  material_borrow:        {title: 借料单, family: warehouse_move, header: MaterialBorrow, lines: [MaterialBorrowItem], pages: [kuaizhizao/warehouse-management/material-borrows]}
+  material_return:        {title: 还料单, family: warehouse_move, header: MaterialReturn, lines: [MaterialReturnItem], pages: [kuaizhizao/warehouse-management/material-returns]}
+  assembly_order:         {title: 组装单, family: warehouse_move, header: AssemblyOrder, lines: [AssemblyOrderItem], pages: [kuaizhizao/warehouse-management/assembly-orders]}
+  disassembly_order:      {title: 拆卸单, family: warehouse_move, header: DisassemblyOrder, lines: [DisassemblyOrderItem], pages: [kuaizhizao/warehouse-management/disassembly-orders]}
+  customer_material_registration: {title: 客户来料登记, family: warehouse_move, header: CustomerMaterialRegistration, lines: [CustomerMaterialRegistrationItem], pages: [kuaizhizao/warehouse-management/customer-material-registration]}
+  material_call_request:  {title: 叫料单（不在开源菜单，汇总转明细遗留实例）, family: warehouse_move, header: MaterialCallRequest, lines: [MaterialCallRequestItem], skip_page_check: true, pages: []}
+  barcode_mapping_rule:   {title: 条码映射规则, family: config, kind: config, header: BarcodeMappingRule, pages: [kuaizhizao/warehouse-management/barcode-mapping-rules]}
+  inventory_alert_rule:   {title: 库存预警规则, family: config, kind: config, header: InventoryAlertRule, children: [InventoryAlert], pages: [kuaizhizao/warehouse-management/inventory-alert]}
+  backflush_record:       {title: 倒冲记录, family: config, kind: log, header: BackflushRecord, pages: [kuaizhizao/warehouse-management/backflush-records]}
+  replenishment_suggestion: {title: 补货建议, family: config, kind: log, header: ReplenishmentSuggestion, pages: [kuaizhizao/warehouse-management/replenishment-suggestions]}
+  line_side_inventory:    {title: 线边仓库存, family: config, kind: log, header: LineSideInventory, pages: [kuaizhizao/warehouse-management/line-side-warehouse]}
+  # ───────── 财务 ─────────
+  receivable:             {title: 应收单, family: finance_receivable, header: Receivable, pages: [kuaizhizao/finance-management/receivables]}
+  payable:                {title: 应付单, family: finance_receivable, header: Payable, pages: [kuaizhizao/finance-management/payables]}
+  receipt:                {title: 收款单（含退款）, family: finance_receipt, header: Receipt, lines: [ReceiptPullLine], schemas: [ReceiptVoucher, ReceiptRecord], pages: [kuaizhizao/finance-management/receipts, kuaizhizao/finance-management/receipt-refunds]}
+  payment:                {title: 付款单（含退款）, family: finance_receipt, header: Payment, lines: [PaymentPullLine, PaymentOffsetPrepaymentLine], schemas: [PaymentVoucher, PaymentRecord], pages: [kuaizhizao/finance-management/payments, kuaizhizao/finance-management/payment-refunds]}
+  payment_advance_record: {title: 预付款记录, family: finance_receipt, kind: log, header: PaymentAdvanceRecord, pages: [kuaizhizao/finance-management/prepayments]}
+  sales_invoice:          {title: 销售发票, family: finance_invoice, header: Invoice, lines: [InvoiceItem], schemas: [SalesInvoice], pages: [kuaizhizao/finance-management/sales-invoices, kuaizhizao/finance-management/sales-detail-invoices]}
+  purchase_invoice:       {title: 采购发票, family: finance_invoice, header: PurchaseInvoice, lines: [PurchaseInvoiceItem], pages: [kuaizhizao/finance-management/purchase-invoices, kuaizhizao/finance-management/purchase-detail-invoices]}
+  other_income:           {title: 其他收入单, family: finance_misc, header: OtherIncome, lines: [OtherIncomeLine], not_applicable: [header.doc_type], schemas: [OtherVoucher], pages: [kuaizhizao/finance-management/other-incomes]}
+  other_expense:          {title: 其他支出单, family: finance_misc, header: OtherExpense, lines: [OtherExpenseLine], children: [OtherExpenseApplication, OtherExpenseApplicationLine], not_applicable: [header.doc_type], schemas: [OtherVoucher], pages: [kuaizhizao/finance-management/other-expenses]}
+  finance_note_receivable: {title: 应收票据, family: finance_note, header: FinanceNote, pages: [kuaizhizao/finance-management/notes-receivable]}
+  finance_note_payable:   {title: 应付票据, family: finance_note, header: FinanceNote, pages: [kuaizhizao/finance-management/notes-payable]}
+  settlement_record:      {title: 往来核销记录, family: finance_settlement, header: SettlementRecord, pages: [kuaizhizao/finance-management/settlement]}
+  partner_statement:      {title: 往来对账单, family: finance_statement, header: PartnerStatement, lines: [PartnerStatementLine], not_applicable: [header.doc_date, header.total_amount], pages: [kuaizhizao/finance-management/partner-statements]}
+  price_settlement:       {title: 价格结算, family: finance_statement, header: PriceSettlementBatch, lines: [PriceSettlementLine], pages: [kuaizhizao/finance-management/price-settlement]}
+  fund_transfer:          {title: 资金调拨单, family: finance_misc, header: FundTransfer, not_applicable: [line.line_no], pages: [kuaizhizao/finance-management/fund-transfers]}
+  bank_account:           {title: 银行账户, family: finance_master, kind: master, header: BankAccount, pages: [kuaizhizao/finance-management/bank-accounts]}
+  gl_exchange_rate:       {title: 汇率, family: config, kind: config, header: GlExchangeRate, pages: [kuaizhizao/finance-management/exchange-rates]}
+  finance_misc_category:  {title: 收支类别, family: config, kind: config, header: FinanceMiscIncomeCategory, schemas: [MiscCategory], pages: [kuaizhizao/finance-management/finance-misc-categories]}
+  finance_misc_expense_category: {title: 支出类别, family: config, kind: config, header: FinanceMiscExpenseCategory, schemas: [MiscCategory], pages: [kuaizhizao/finance-management/finance-misc-categories]}
+  # ───────── 质量 ─────────
+  incoming_inspection:    {title: 来料检验单, family: quality_inspection, header: IncomingInspection, not_applicable: [header.doc_type, line.line_no, line.quality_result], pages: [kuaizhizao/quality-management/incoming-inspection]}
+  outsource_inspection:   {title: 委外检验单, family: quality_inspection, header: OutsourceInspection, not_applicable: [header.doc_type, line.line_no, line.quality_result], pages: [kuaizhizao/quality-management/outsource-inspection]}
+  process_inspection:     {title: 过程检验单, family: quality_inspection, header: ProcessInspection, not_applicable: [header.doc_type, line.line_no, line.quality_result], pages: [kuaizhizao/quality-management/process-inspection]}
+  finished_goods_inspection: {title: 成品检验单, family: quality_inspection, header: FinishedGoodsInspection, not_applicable: [header.doc_type, line.line_no, line.quality_result], pages: [kuaizhizao/quality-management/finished-goods-inspection]}
+  oqc_inspection:         {title: 出货检验单, family: quality_inspection, header: OQCInspection, not_applicable: [header.doc_type, line.line_no, line.quality_result], pages: [kuaizhizao/quality-management/oqc-inspection]}
+  fai_order:              {title: 首件检验单, family: quality_inspection, header: FaiOrder, lines: [FaiCharacteristic], not_applicable: [header.doc_type], self_prefixes: [fai], pages: [kuaizhizao/quality-management/fai-orders]}
+  quality_patrol:         {title: 质量巡检, family: quality_inspection, header: QualityPatrol, not_applicable: [header.doc_type, line.line_no, line.quality_result], pages: [kuaizhizao/quality-management/quality-patrol]}
+  defect_record:          {title: 不合格品记录, family: quality_action, header: DefectRecord, not_applicable: [header.doc_type], pages: [kuaizhizao/quality-management/nonconforming-ledger]}
+  quality_8d_report:      {title: 8D 报告, family: quality_action, header: Quality8DReport, lines: [Quality8DActionItem], schemas: [Quality8D], children: [Quality8DStageAssignment, Quality8DStageRevision], not_applicable: [header.doc_type], pages: [kuaizhizao/quality-management/eight-d-reports]}
+  quality_complaint:      {title: 质量投诉单, family: quality_action, header: QualityComplaint, pages: [kuaizhizao/quality-management/quality-complaints]}
+  quality_exception:      {title: 质量异常记录, family: quality_action, header: QualityException, pages: [kuaizhizao/production-execution/quality-exceptions]}
+  supplier_evaluation:    {title: 供应商评价单, family: supplier_eval, header: SupplierEvaluation, lines: [SupplierEvaluationLine], children: [SupplierEvalTemplate, SupplierEvalTemplateClause, SupplierEvalPlan, SupplierEvalPlanLine], pages: [kuaizhizao/quality-management/supplier-evaluations]}
+  qms_internal_audit:     {title: 内部审核, family: quality_system, header: QmsInternalAudit, lines: [QmsInternalAuditChecklistItem], pages: [kuaizhizao/quality-management/internal-audits]}
+  qms_internal_audit_annual_plan: {title: 内审年度计划, family: quality_system, header: QmsInternalAuditAnnualPlan, not_applicable: [header.doc_code, header.doc_status, header.doc_date], pages: [kuaizhizao/quality-management/internal-audit-annual-plans]}
+  qms_external_audit:     {title: 外部审核, family: quality_system, header: QmsExternalAudit, pages: [kuaizhizao/quality-management/external-audits]}
+  qms_certificate:        {title: 证书, family: quality_system, header: QmsCertificate, pages: [kuaizhizao/quality-management/external-audits]}
+  qms_nonconformity_report: {title: 不符合报告, family: quality_action, header: QmsNonconformityReport, schemas: [NonconformingDisposition], pages: [kuaizhizao/quality-management/nonconformity-reports]}
+  qms_corrective_action:  {title: 纠正预防措施, family: quality_action, header: QmsCorrectiveAction, pages: [kuaizhizao/quality-management/corrective-actions]}
+  qms_management_review:  {title: 管理评审, family: quality_system, header: QmsManagementReview, lines: [QmsManagementReviewResolution], self_prefixes: [review], pages: [kuaizhizao/quality-management/management-reviews]}
+  qms_quality_objective:  {title: 质量目标, family: quality_system, header: QmsQualityObjective, lines: [QmsQualityObjectiveLine], pages: [kuaizhizao/quality-management/quality-objectives]}
+  qms_legal_regulation:   {title: 法规, family: master_doc, kind: master, header: QmsLegalRegulation, pages: [kuaizhizao/quality-management/legal-regulations]}
+  qms_system_document:    {title: 体系文件, family: quality_system, header: QmsSystemDocument, lines: [QmsSystemDocumentVersion, QmsSystemDocumentCirculation], pages: [kuaizhizao/quality-management/system-documents]}
+  qms_iso_clause:         {title: 体系条款, family: config, kind: config, header: QmsIsoClause, pages: [kuaizhizao/quality-management/clause-management]}
+  qms_audit_clause:       {title: 审核条款, family: config, kind: config, header: QmsAuditClause, pages: [kuaizhizao/quality-management/clause-management]}
+  qms_document_clause:    {title: 文件条款, family: config, kind: config, header: QmsDocumentClause, pages: [kuaizhizao/quality-management/clause-management]}
+  qms_standard:           {title: 体系标准, family: config, kind: config, header: QmsStandard, pages: [kuaizhizao/quality-management/clause-management]}
+  qms_review_standard:    {title: 评审标准, family: config, kind: config, header: QmsReviewStandard, pages: [kuaizhizao/quality-management/clause-management]}
+  quality_inspection_item: {title: 质检项, family: config, kind: config, header: QualityInspectionItem, pages: [kuaizhizao/quality-management/inspection-items]}
+  inspection_plan:        {title: 质检方案, family: config, kind: config, header: InspectionPlan, lines: [InspectionPlanStep], pages: [kuaizhizao/quality-management/inspection-plans]}
+  quality_standard:       {title: 质检标准, family: config, kind: config, header: QualityStandard, pages: [kuaizhizao/quality-management/qc-sop]}
+  spc_sample:             {title: SPC 样本, family: config, kind: log, header: SPCSample, pages: [kuaizhizao/quality-management/spc-monitor]}
+  # ───────── 设备 ─────────
+  equipment:              {title: 设备台账, family: equipment_master, kind: master, header: Equipment, pages: [kuaizhizao/equipment-management/equipment, kuaizhizao/equipment-management/measuring-instruments]}
+  equipment_inspection_item: {title: 点检项, family: config, kind: config, header: EquipmentInspectionItem, schemas: [InspectionItem], pages: [kuaizhizao/equipment-management/inspection-items]}
+  equipment_inspection_scheme: {title: 点检方案, family: config, kind: config, header: EquipmentInspectionScheme, lines: [EquipmentInspectionSchemeLine], children: [EquipmentSchemeBinding], schemas: [InspectionScheme], pages: [kuaizhizao/equipment-management/inspection-schemes]}
+  equipment_patrol_route: {title: 巡检路线, family: config, kind: config, header: EquipmentPatrolRoute, lines: [EquipmentPatrolRouteStep], schemas: [PatrolRoute], pages: [kuaizhizao/equipment-management/patrol-routes]}
+  equipment_maintenance_item: {title: 保养项, family: config, kind: config, header: EquipmentMaintenanceItem, schemas: [MaintenanceItem], pages: [kuaizhizao/equipment-management/maintenance-items]}
+  equipment_maintenance_scheme: {title: 保养方案, family: config, kind: config, header: EquipmentMaintenanceScheme, lines: [EquipmentMaintenanceSchemeLine], schemas: [MaintenanceScheme], pages: [kuaizhizao/equipment-management/maintenance-schemes]}
+  equipment_spot_check:   {title: 设备点检单, family: equipment_doc, header: EquipmentSpotCheck, lines: [EquipmentSpotCheckLine], schemas: [SpotCheck], pages: [kuaizhizao/equipment-management/spot-checks]}
+  equipment_route_patrol: {title: 设备巡检单, family: equipment_doc, header: EquipmentRoutePatrol, lines: [EquipmentRoutePatrolLine], schemas: [RoutePatrol], not_applicable: [header.equipment], pages: [kuaizhizao/equipment-management/route-patrols]}
+  maintenance_plan:       {title: 保养计划, family: equipment_doc, header: MaintenancePlan, pages: [kuaizhizao/equipment-management/maintenance-plans, kuaizhizao/equipment-management/maintenance-plan-calendar]}
+  maintenance_execution:  {title: 保养执行记录, family: equipment_doc, header: MaintenanceExecution, pages: [kuaizhizao/equipment-management/maintenance-executions]}
+  maintenance_reminder:   {title: 保养提醒, family: equipment_doc, kind: log, header: MaintenanceReminder, pages: [kuaizhizao/equipment-management/maintenance-reminders, kuaizhizao/equipment-management/mold-maintenance-reminders, kuaizhizao/equipment-management/tool-maintenance-reminders]}
+  equipment_fault:        {title: 设备故障记录, family: equipment_doc, header: EquipmentFault, pages: [kuaizhizao/equipment-management/equipment-faults]}
+  equipment_repair:       {title: 设备维修记录, family: equipment_doc, header: EquipmentRepair, lines: [EquipmentRepairParticipant], pages: [kuaizhizao/equipment-management/equipment-repairs]}
+  spare_part:             {title: 备品备件, family: equipment_master, kind: master, header: SparePart, children: [SparePartInventory, SparePartStockRecord], pages: [kuaizhizao/equipment-management/spare-parts]}
+  spare_part_requisition: {title: 备件领用单, family: equipment_doc, header: SparePartRequisition, lines: [SparePartRequisitionLine], pages: [kuaizhizao/equipment-management/spare-part-requisitions]}
+  equipment_transfer:     {title: 设备调拨单, family: equipment_doc, header: EquipmentTransferApplication, schemas: [TransferApplication], pages: [kuaizhizao/equipment-management/equipment-transfers]}
+  equipment_scrap:        {title: 设备报废申请, family: equipment_doc, header: EquipmentScrapApplication, schemas: [ScrapApplication], pages: [kuaizhizao/equipment-management/equipment-scrap]}
+  equipment_calibration:  {title: 设备校验记录, family: equipment_doc, header: EquipmentCalibration, pages: [kuaizhizao/equipment-management/equipment-calibrations, kuaizhizao/equipment-management/measuring-instruments/calibrations, kuaizhizao/equipment-management/measuring-instruments/calibration-reminders]}
+  equipment_acceptance:   {title: 设备验收, family: equipment_doc, header: EquipmentAcceptance, pages: [kuaizhizao/equipment-management/equipment-acceptances]}
+  equipment_line_rebind:  {title: 换线绑定单, family: equipment_doc, header: EquipmentLineRebind, lines: [EquipmentLineRebindItem], not_applicable: [header.equipment, line.notes], pages: [kuaizhizao/equipment-management/equipment-line-rebinds]}
+  equipment_status_history: {title: 设备状态记录, family: equipment_doc, kind: log, header: EquipmentStatusHistory, pages: [kuaizhizao/equipment-management/equipment-status]}
+  mold:                   {title: 模具台账, family: equipment_master, kind: master, header: Mold, children: [MoldSignback], pages: [kuaizhizao/equipment-management/molds]}
+  mold_maintenance_item:  {title: 模具保养项, family: config, kind: config, header: MoldMaintenanceItem, pages: [kuaizhizao/equipment-management/mold-maintenance-items]}
+  mold_repair_item:       {title: 模具维修项, family: config, kind: config, header: MoldRepairItem, pages: [kuaizhizao/equipment-management/mold-repair-items]}
+  mold_maintenance_scheme: {title: 模具保养方案, family: config, kind: config, header: MoldMaintenanceScheme, lines: [MoldMaintenanceSchemeLine], children: [MoldSchemeBinding], schemas: [MaintenanceScheme], pages: [kuaizhizao/equipment-management/mold-maintenance-schemes]}
+  mold_repair_scheme:     {title: 模具维修方案, family: config, kind: config, header: MoldRepairScheme, lines: [MoldRepairSchemeLine], schemas: [MaintenanceScheme], pages: [kuaizhizao/equipment-management/mold-repair-schemes]}
+  mold_trial:             {title: 模具试模单, family: equipment_doc, header: MoldTrial, pages: [kuaizhizao/equipment-management/mold-trials]}
+  mold_borrow:            {title: 模具领用单, family: equipment_doc, header: MoldBorrow, pages: [kuaizhizao/equipment-management/mold-borrows]}
+  mold_return:            {title: 模具归还单, family: equipment_doc, header: MoldReturn, pages: [kuaizhizao/equipment-management/mold-returns]}
+  mold_maintenance:       {title: 模具保养单, family: equipment_doc, header: MoldMaintenance, lines: [MoldMaintenanceLine], pages: [kuaizhizao/equipment-management/mold-maintenances]}
+  mold_repair:            {title: 模具维修单, family: equipment_doc, header: MoldRepair, lines: [MoldRepairLine], pages: [kuaizhizao/equipment-management/mold-repairs]}
+  mold_calibration:       {title: 模具校验记录, family: equipment_doc, header: MoldCalibration, pages: [kuaizhizao/equipment-management/mold-calibrations]}
+  mold_scrap:             {title: 模具报废申请, family: equipment_doc, header: MoldScrapApplication, schemas: [ScrapApplication], pages: [kuaizhizao/equipment-management/mold-scrap-applications]}
+  mold_usage:             {title: 模具使用记录, family: equipment_doc, kind: log, header: MoldUsage, pages: []}
+  tool:                   {title: 工装台账, family: equipment_master, kind: master, header: Tool, children: [ToolCalibration], pages: [kuaizhizao/equipment-management/tool-ledger]}
+  tool_maintenance_item:  {title: 工装保养项, family: config, kind: config, header: ToolMaintenanceItem, pages: [kuaizhizao/equipment-management/tool-maintenance-items]}
+  tool_repair_item:       {title: 工装维修项, family: config, kind: config, header: ToolRepairItem, pages: [kuaizhizao/equipment-management/tool-repair-items]}
+  tool_maintenance_scheme: {title: 工装保养方案, family: config, kind: config, header: ToolMaintenanceScheme, lines: [ToolMaintenanceSchemeLine], children: [ToolSchemeBinding], schemas: [MaintenanceScheme], pages: [kuaizhizao/equipment-management/tool-maintenance-schemes]}
+  tool_repair_scheme:     {title: 工装维修方案, family: config, kind: config, header: ToolRepairScheme, lines: [ToolRepairSchemeLine], schemas: [MaintenanceScheme], pages: [kuaizhizao/equipment-management/tool-repair-schemes]}
+  tool_borrow:            {title: 工装领用单, family: equipment_doc, header: ToolBorrow, pages: [kuaizhizao/equipment-management/tool-borrows]}
+  tool_return:            {title: 工装归还单, family: equipment_doc, header: ToolReturn, pages: [kuaizhizao/equipment-management/tool-returns]}
+  tool_maintenance:       {title: 工装保养单, family: equipment_doc, header: ToolMaintenance, lines: [ToolMaintenanceLine], pages: [kuaizhizao/equipment-management/tool-maintenances]}
+  tool_repair:            {title: 工装维修单, family: equipment_doc, header: ToolRepair, lines: [ToolRepairLine], pages: [kuaizhizao/equipment-management/tool-repairs]}
+  tool_calibration:       {title: 工装校验单, family: equipment_doc, header: ToolOpsCalibration, pages: [kuaizhizao/equipment-management/tool-calibrations]}
+  tool_scrap:             {title: 工装报废申请, family: equipment_doc, header: ToolScrapApplication, schemas: [ScrapApplication], pages: [kuaizhizao/equipment-management/tool-scrap-applications]}
+  tool_usage:             {title: 工装领用归还记录, family: equipment_doc, kind: log, header: ToolUsage, pages: []}
+  # ───────── 基础数据 ─────────
+  customer:               {title: 客户, family: master_partner, kind: master, header: Customer, pages: [master-data/supply-chain/customers, kuaizhizao/sales-management/customer-pool]}
+  supplier:               {title: 供应商, family: master_partner, kind: master, header: Supplier, pages: [master-data/supply-chain/suppliers]}
+  partner_price_book:     {title: 往来价格本, family: config, kind: config, header: PartnerPriceBook, pages: [master-data/supply-chain/customer-price-books, master-data/supply-chain/supplier-price-books]}
+  material:               {title: 物料, family: master_material, kind: master, header: Material, pages: [master-data/materials]}
+  material_group:         {title: 物料分组, family: master_org, kind: master, header: MaterialGroup, pages: [master-data/materials]}
+  bom:                    {title: BOM, family: master_material, kind: master, header: BOM, children: [BOMChange], not_applicable: [master.code, master.name], pages: [master-data/materials/bom]}
+  operation:              {title: 工序, family: master_material, kind: master, header: Operation, children: [OperationDefectType], pages: [master-data/process/operations]}
+  process_route:          {title: 工艺路线, family: master_material, kind: master, header: ProcessRoute, children: [ProcessRouteTemplate, ProcessRouteChange], pages: [master-data/process/routes]}
+  product_process:        {title: 产品工艺配置, family: config, kind: config, header: MaterialProductProcess, pages: [master-data/process/product-process]}
+  product_process_group:  {title: 分组产品工艺配置, family: config, kind: config, header: MaterialGroupProductProcess, pages: [master-data/process/product-process]}
+  defect_type:            {title: 不良品类型, family: config, kind: config, header: DefectType, pages: [master-data/process/defect-types]}
+  drawing:                {title: 工程图纸, family: master_doc, kind: master, header: EngineeringDrawing, children: [DrawingFolder, DrawingChange, DrawingDistribution, DrawingDistributionLine, DrawingDistributionPolicy, DrawingLoan, DrawingLoanLine, DrawingUserClearance], pages: [master-data/process/drawings]}
+  sop:                    {title: SOP, family: master_doc, kind: master, header: SOP, children: [SopRevision, SopControlledCopy, SOPExecution], pages: [master-data/process/sop]}
+  plant:                  {title: 厂区, family: master_org, kind: master, header: Plant, pages: [master-data/factory/plants]}
+  workshop:               {title: 车间, family: master_org, kind: master, header: Workshop, pages: [master-data/factory/workshops]}
+  production_line:        {title: 产线, family: master_org, kind: master, header: ProductionLine, pages: [master-data/factory/production-lines]}
+  work_center:            {title: 工作中心, family: master_org, kind: master, header: WorkCenter, pages: [master-data/factory/work-centers]}
+  workstation:            {title: 工位, family: master_org, kind: master, header: Workstation, pages: [master-data/factory/workstations]}
+  work_group:             {title: 工作小组, family: master_org, kind: master, header: WorkGroup, children: [WorkGroupMember], pages: [master-data/factory/work-groups]}
+  warehouse:              {title: 仓库, family: master_warehouse, kind: master, header: Warehouse, pages: [master-data/warehouse/warehouses]}
+  storage_area:           {title: 库区, family: master_warehouse, kind: master, header: StorageArea, pages: [master-data/warehouse/storage-areas]}
+  storage_location:       {title: 库位, family: master_warehouse, kind: master, header: StorageLocation, pages: [master-data/warehouse/storage-locations]}
+  material_unit:          {title: 物料单位, family: config, kind: config, header: MaterialUnit, children: [MaterialUnitConversion], pages: [master-data/materials/units]}
+  material_batch:         {title: 物料批号台账, family: config, kind: log, header: MaterialBatch, pages: [master-data/materials/batches]}
+  material_serial:        {title: 物料序列号台账, family: config, kind: log, header: MaterialSerial, pages: [master-data/materials/serials]}
+  material_market_price:  {title: 原料行情, family: config, kind: config, header: MaterialMarketPrice, pages: [master-data/materials/market-prices]}
+  material_code_alias:    {title: 物料编码别名, family: config, kind: config, header: MaterialCodeAlias, pages: [master-data/materials]}
+  material_code_mapping:  {title: 物料编码映射, family: config, kind: config, header: MaterialCodeMapping, pages: [master-data/materials]}
+  holiday:                {title: 假期, family: config, kind: config, header: Holiday, pages: [kuaizhizao/performance/holidays]}
+  shift:                  {title: 班次, family: config, kind: config, header: Shift, pages: [kuaizhizao/performance/shifts]}
+  shift_roster:           {title: 排班, family: config, kind: config, header: ShiftRoster, children: [ShiftAssignment, RosterTimeAdjustment], pages: [kuaizhizao/performance/shift-rosters]}
+
+# 范围外（不在四个开源应用菜单内的模型模块前缀）：扫描报告里单独列出，不计入缺口
+out_of_scope_modules:
+  # 系统流水 / 关系 / 快照 / 任务（不面向用户录入）
+  - apps.kuaizhizao.models.demand_computation_recalc_history
+  - apps.kuaizhizao.models.demand_computation_snapshot
+  - apps.kuaizhizao.models.demand_impact_record
+  - apps.kuaizhizao.models.demand_recalc_history
+  - apps.kuaizhizao.models.demand_replan_task
+  - apps.kuaizhizao.models.demand_snapshot
+  - apps.kuaizhizao.models.document_node_timing
+  - apps.kuaizhizao.models.document_relation
+  - apps.kuaizhizao.models.launch_countdown
+  - apps.kuaizhizao.models.production_daily
+  - apps.master_data.models.product
+  - apps.master_data.models.performance
+  # 专业应用 / 定制应用页面在用（不在开源菜单）
+  - apps.kuaizhizao.models.after_sales_
+  - apps.kuaizhizao.models.delivery_project
+  - apps.kuaizhizao.models.delivery_node
+  - apps.kuaizhizao.models.delivery_issue
+  - apps.kuaizhizao.models.install_execution_
+  - apps.kuaizhizao.models.logistics
+  - apps.kuaizhizao.models.label_station
+  - apps.kuaizhizao.models.station_
+  - apps.kuaizhizao.models.sales_opportunity
+  - apps.kuaizhizao.models.customer_collaborator
+  - apps.kuaizhizao.models.customer_pool_log
+  - apps.kuaizhizao.models.rework_position_plan_template
+  - apps.kuaizhizao.models.employee_performance
+  - apps.master_data.models.employee_performance
+  - apps.master_data.models.drawing_watermark
+  - apps.master_data.models.drawing_distribution_policy
+  - apps.kuaizhizao.models.operator_skill
+  - apps.kuaizhizao.models.work_calendar
+  - apps.kuaizhizao.models.scheduling_config
+  - apps.kuaizhizao.models.state_transition
+  - apps.kuaizhizao.models.work_order_group
+  - apps.kuaizhizao.models.work_order_score
+  - apps.kuaizhizao.models.equipment_point_inspection
+  - apps.kuaizhizao.models.equipment_status_monitor
+  - apps.kuaizhizao.models.equipment_board_visit
+  - apps.kuaizhizao.models.drawing_balloon_sheet
+  - apps.kuaizhizao.models.inspection_sampling_transfer
+  - apps.kuaizhizao.models.material_binding
+  - apps.kuaizhizao.models.material_stock_movement
+  - apps.kuaizhizao.models.mrp_result
+  - apps.kuaizhizao.models.lrp_result
+  - apps.kuaizhizao.models.packing_profile
+  - apps.kuaizhizao.models.assembly_material_binding
+  - apps.kuaizhizao.models.assembly_template
+  - apps.kuaizhizao.models.mold_signback
+  - apps.kuaizhizao.models.quality_complaint_batch_month
+  - apps.kuaizhizao.models.supplier_evaluation
+  - apps.kuaizhizao.finance.models.accounting_event
+  - apps.kuaizhizao.finance.models.bank_
+  - apps.kuaizhizao.finance.models.cost_calculation
+  - apps.kuaizhizao.finance.models.gl_tax_settings
+  - apps.kuaizhizao.finance.models.sales_delivery_line_finance_occupancy
+  - apps.kuaizhizao.finance.models.purchase_receipt_line_finance_occupancy
+  - apps.master_data.models.master_data_sync_binding
+  - apps.master_data.models.shift_scheduling
+  - apps.master_data.models.work_calendar
+# 所有 *SyncBinding 模型是外部集成配置，按后缀排除
+out_of_scope_suffixes: [SyncBinding]
+
+# 范围外或不做字段规范的菜单页面（报表 / 看板 / 查询 / 工作台）
+pages_without_fields:
+  - kuaizhizao/sales-management/dashboard
+  - kuaizhizao/sales-management/reports
+  - kuaizhizao/plan-management/dashboard
+  - kuaizhizao/plan-management/reports
+  - kuaizhizao/purchase-management/dashboard
+  - kuaizhizao/purchase-management/reports
+  - kuaizhizao/production-execution/dashboard
+  - kuaizhizao/production-execution/reporting/statistics
+  - kuaizhizao/production-execution/exception-statistics
+  - kuaizhizao/production-execution/reports
+  - kuaizhizao/outsource-management/dashboard
+  - kuaizhizao/outsource-management/reports
+  - kuaizhizao/warehouse-management/dashboard
+  - kuaizhizao/warehouse-management/inventory
+  - kuaizhizao/warehouse-management/batch-inventory-query
+  - kuaizhizao/warehouse-management/reports
+  - kuaizhizao/finance-management/document-reconciliation
+  - kuaizhizao/quality-management/dashboard
+  - kuaizhizao/quality-management/traceability
+  - kuaizhizao/quality-management/reports
+  - kuaizhizao/equipment-management/dashboard
+  - kuaizhizao/equipment-management/equipment-board
+  - kuaizhizao/equipment-management/reports
+  - kuaizhizao/equipment-management/measuring-instruments/detail
+  - kuaizhizao/equipment-management/measuring-instruments/reports
+
+# 流转（F 类）缺口：逐个读过下推 / 取单 builder 后的人工登记。
+# impl 相对 riveredge-backend/src/apps/kuaizhizao/；missing = 源单有、目标模型也有列（或应有）但 builder 没带；
+# fallbacks = 「行缺就回退表头 / 回查上游 / 写死默认值」的补丁位置。
+flows:
+  # ───────── 销售 ─────────
+  # fixed = 已改成行上真源或已携带（批次 1 必填项：迁移 1108/1109；批次 1 建议项①②：迁移 1110）；missing / fallbacks 只列仍未处理的
+  - {key: quotation_to_sales_order, title: 报价单→销售订单, impl: services/quotation_service.py build_sales_order_create_from_quotation, missing: [], fallbacks: [整单折扣为 0 时按报价明细合计减表头合计回算（推送时派生并落到订单）], fixed: [批次1 表头与行 attachments、行 line_no、表头 exchange_rate, 建议项 行副数量三字段（报价明细可填并落库、返回、下推）]}
+  - {key: contract_to_sales_order, title: 销售合同→销售订单；销售订单→补签销售合同, impl: services/sales_contract_service.py build_sales_order_create_from_sales_contract 与 convert_from_sales_order, missing: [], fallbacks: [订单日期口径待统一（报价下推沿用报价日期、合同下推取当天）], fixed: [批次1 表头 attachments、行 line_no 与型号与往来料号快照、表头 exchange_rate, 建议项 合同行副数量落库与返回（此前只采集不落库）、下推与补签两向都带行副数量]}
+  - {key: review_to_sales_order, title: 报价单→订单评审→销售订单, impl: services/quotation_service.py build_sales_review_create_from_quotation；services/sales_review_service.py build_sales_order_create_from_sales_review, missing: [], fallbacks: [整单折扣在推送时取关联报价单并落到订单（写时间继承）], fixed: [批次1 评审行税率与行交期落列并带入订单行、行 line_no、表头 attachments, 建议项 评审单表头价类 / 币种 / 汇率（迁移 1110，存量由报价回填）、评审行副数量与往来料号落库、报价→评审带入价格口径与行副数量、评审→订单沿用表头价格口径（不再写死 CNY 含税）]}
+  - {key: sales_order_to_shipment_notice, title: 销售订单→发货通知, impl: services/sales_order_service.py push_sales_order_to_shipment_notice 与 create_shipment_notices_from_sales_order_items, missing: [], fallbacks: [通知表头仓取首行仓（只作新建行默认值，通知仓库只读行仓）], fixed: [批次1 行 notes 与 line_no 与税率、表头 attachments 与价格类型, 建议项 行副数量]}
+  - {key: sales_order_to_sales_delivery, title: 销售订单 / 发货通知 / 销售预测→销售出库, impl: services/sales_order_service.py push_sales_order_to_shipment_notice 与 create_shipment_notices_from_sales_order_items；services/shipment_notice_service.py notify_warehouse；services/warehouse_service.py 六处 SalesDeliveryItemCreate 构造（含 Excel 导入与预测出库）, missing: [], fallbacks: [], fixed: [批次1 通知行税率落列、价格类型落通知头，出库只读通知行税率与行仓，不再回查订单行或回退表头仓, 建议项 订单行 / 通知行 / 预测行的副数量按本次出库量缩放带入出库行]}
+  - {key: sales_delivery_to_delivery_notice, title: 销售出库→送货单, impl: services/delivery_notice_service.py create_delivery_notices_from_sales_delivery_items 与 _write_notice_items, missing: [表头 notes, 跨单合并只留第一张订单号], fallbacks: [已送数量上限回查], fixed: [批次1 送货日期、承运商与运单号、行 line_no 与 notes, 建议项 行副数量与往来料号 / 型号快照（下推带入、编辑回传保留、未带时沿用来源出库行）、取单开口行按副数量占用汇总显示可通知副数量、编辑接口重建明细并重算合计（此前传明细即 FieldError 500）]}
+  - {key: sales_order_to_sales_return, title: 销售订单 / 销售出库→销售退货, impl: services/warehouse_service.py create_sales_return 与四个 pull builder, missing: [币种与汇率, 收发货地址与运输方式与运单号, 立账策略, 行 notes], fallbacks: [确认时单价为 0 回查出库行再回查订单行并落行（赠品行会被带上订单价），待改为建单必带单价加存量一次性回填 _backfill_sales_return_item_unit_price], fixed: [批次1 退货行税率与行仓库落列并按行仓过账、退货头价格类型、多批号时要求选择而非取第一个, 建议项 退货行副数量（按退货量缩放）与往来料号快照随 builder 带入并落库]}
+  - {key: sales_order_to_purchase, title: 销售订单→采购申请 / 采购订单（按单外购）, impl: services/sales_order_purchase_push.py build_purchase_requisition_create_from_sales_order 与 plan_purchase_orders_from_sales_order, missing: [], fallbacks: [], fixed: [建议项 销售行副数量按本次下推量缩放带到请购行 / 采购订单行]}
+  - {key: sales_order_change_apply, title: 销售订单变更单生成与应用, impl: services/sales_order_change_service.py create_from_order 与 apply 与 update_change_order；services/order_change/helpers.py diff_sales_item, missing: [变更行无变体与赠品列（新增行一律非赠品）, 回写订单不带折扣与费用, 新增行表格不录副数量（接口接受 after_aux_quantity 与 after_aux_unit 并落到订单行）], fallbacks: [], fixed: [批次1 变更行税率落列（新增行必填、改行回写订单行）、改行金额按订单价格类型与赠品标记重算、表头合计走明细汇总入口、申请日期与计划生效日期可录入, 建议项 变更行副数量 before / after 两列（迁移 1110，未生效变更单回填）、仅副数量变化也算实质变更、生效时按变更后副数量回写订单行、新增行与改行带型号与客户料号快照落到订单行]}
+  - {key: forecast_push, title: 销售预测→销售订单 / 采购申请 / 采购订单, impl: services/sales_forecast_push.py:655 :730 :795, missing: [], fallbacks: [单价写 0 与税率取物料默认税率属建单默认值（预测无客户与价格，判定非缺口）], fixed: []}
+  - {key: sales_known_issues, title: 销售链已知问题（未改，待定）, impl: services/sales_order_service.py create 与 update；pages/sales-management/sales-orders 明细表；services/delivery_notice_service.py create_delivery_notice 与 _write_notice_items, missing: [], fallbacks: [销售订单 create 用合计减优惠而 update 与明细汇总入口直接对明细求和（整单优惠在改单路径丢失）, 订单明细表「客户订单号」列显示时行空回退表头, 已出库明细 140 行税率为 0 而订单行非 0（旧流程丢失，涉及已过账存量未回填）, 送货单手工建单与编辑只做表头级 has_remaining 校验，不逐行校验通知量是否超过出库行剩余可通知量（服务端下推 builder 有按行上限）], fixed: []}
+  # ───────── 采购 ─────────
+  - {key: requisition_to_purchase, title: 采购申请→询价单 / 采购订单, impl: services/purchase_inquiry_service.py:866 ; services/purchase_requisition_service.py:2708, missing: [申请人未映射为采购员, 申请日期与表头附件, 多供应商行差异, 询价行无双计量], fallbacks: [行税率回查 价本→物料默认→13% purchase_requisition_service.py:1918-1956, 交期行空回退申请头 :2844-2847]}
+  - {key: inquiry_to_purchase_order, title: 询价 / 报价→采购订单, impl: services/purchase_inquiry_service.py:1777, missing: [申请行上的工单与需求计算与预测回链全部断, 行双计量与往来料号与附件, 表头供应商联系人与电话, 订单类型写死标准采购], fallbacks: [税率回查询价头否则默认 :1878-1883, 交期回查 报价行→询价行→整单 :1876 :1851 :1906]}
+  - {key: purchase_order_to_receipt_notice, title: 采购订单→收货通知, impl: services/purchase_service.py:4339, missing: [表头 attachments, 行 notes, 行级交期差异], fallbacks: [行仓库为空回查物料默认仓 :3187-3209]}
+  - {key: receipt_notice_to_purchase_receipt, title: 收货通知→采购入库, impl: services/receipt_notice_service.py:944, missing: [表头部门（两边都有列）, 立账策略与采购员与订单类型与币种（入库头有列未取）, 行 notes], fallbacks: [行单价与税率回查订单行 :1040-1056, 仓库三级回退 行→头→首个启用仓库 :971-984, 库位取仓库首个库位 :988-996]}
+  - {key: purchase_to_return, title: 采购订单 / 采购入库→采购退货, impl: services/warehouse_service.py:19990 :20257, missing: [立账策略, 退货类型落默认, 入库路径行库位与效期与序列号与 notes], fallbacks: [批号回查入库行 :20027 :20075-20090]}
+  - {key: to_payment_application, title: 采购订单 / 入库 / 对账→付款申请→付款单, impl: services/payment_application_pull_service.py:439 :603 :773 ; services/payment_application_push_service.py:38, missing: [供应商开户信息, 结算方式与账期, 预付款账户与垫付人, 申请→付款单不带垫付人与对方账户与期望付款日与附件], fallbacks: [行税率回查订单行→头 payment_application_po_header.py:50-67, 入库→申请先回查应付单 :553-601]}
+  - {key: purchase_order_change_apply, title: 采购订单变更单生成与应用, impl: services/purchase_order_change_service.py:497 :1286, missing: [变更行只覆盖数量与价格与交期, 新增行不带往来料号与附件与质量字段], fallbacks: [新增行走表头税率 :1358, 表头变更逐字段回写无白名单 :1302-1317（兼风险点）]}
+  # ───────── 生产 / 委外 / 仓储 ─────────
+  - {key: demand_to_work_order, title: 需求计算 / 销售订单 / 合同→工单, impl: services/demand_computation_service.py:7182 ; services/sales_order_service.py:5428 ; services/sales_contract_service.py:2664, missing: [需求行回链 demand_item_id, 仓库与车间与工作中心与制造部门与优先级, 合同直推不带客户与交期], fallbacks: [客户字段未传时回查销售订单 services/work_order_service.py:2099-2108]}
+  - {key: work_order_to_picking, title: 工单→生产领料, impl: services/warehouse_service.py:5212, missing: [行规格与效期与 notes, 表头 attachments], fallbacks: [行仓库为空回退表头仓 services/warehouse_service.py:5465-5470]}
+  - {key: reporting_to_receipt, title: 报工→生产入库通知→完工 / 半成品入库, impl: services/production_inbound_notice_service.py:312 :395 :721, missing: [通知表头部门与计划入库日与附件, 入库单表头销售订单链, 行批次与序列号与效期与单位成本与 notes], fallbacks: [表头无仓库时取第一行再取首个启用仓库 :783-798]}
+  - {key: work_order_to_rework, title: 工单→返工单；报工 / 不良→报废, impl: services/rework_order_service.py:1230 ; services/reporting_service.py:3701, missing: [返工单无销售与客户列, 报废仓库不带报工入库仓], fallbacks: [工作中心回退原工单 rework_order_service.py:1383]}
+  - {key: plan_to_work_order, title: 生产计划→工单, impl: 未实现, missing: [模型存在但无生成工单代码，production_plan_item.work_order_id 恒为空], fallbacks: []}
+  - {key: work_order_to_outsource, title: 工单 / 需求计算→工单委外 / 工序委外, impl: services/demand_computation_service.py:7353 ; services/outsource_service.py:791, missing: [需求行回链, attachments, 计划时间不回填工序], fallbacks: [反向清空本厂派工并回写工序计划窗 :875-931]}
+  - {key: outsource_chain, title: 委外发料→收货→退料 / 退货→结算（整族汇总级，一单一物料）, impl: services/outsource_material_issue_service.py:76 ; outsource_material_receipt_service.py:252 ; outsource_material_return_service.py:215 ; outsource_product_return_service.py:287 ; outsource_settlement_service.py:570, missing: [经工序委外发料不写 outsource_work_order_id, 收货行批次与库位, 退货模型无物料与仓库与批次列, 结算行无仓库与批次, 全族无税率与币种], fallbacks: [收货金额回查委外工单单价 outsource_material_receipt_service.py:369, 退货扣库存回查收货单 outsource_product_return_service.py:330-334, 仓库回查物料默认仓 services/warehouse_wo_outsource_pull_service.py:92]}
+  - {key: work_order_to_batching, title: 工单→配料单, impl: services/batching_order_service.py:405, missing: [行库位与批号, production_plan_id 恒为空], fallbacks: [表头仓与线边仓回查工单与配置 :457-461]}
+  - {key: borrow_to_return, title: 借料→还料, impl: services/warehouse_service.py:24886, missing: [借料行回链靠物料反查（同物料多行取第一条）], fallbacks: [行仓库为空回退表头仓再回退借料表头 :24997-25013]}
+  - {key: manual_stock_docs, title: 调拨 / 其他出入库 / 盘点, impl: 无取单入口, missing: [三个模型均无 source_type / source_id 列], fallbacks: [行仓库为空回退表头仓 services/warehouse_service.py:22290 :23235]}
+  - {key: material_call_header, title: 叫料单表头兼容列, impl: services/material_call_service.py:171, missing: [多行时表头物料与数量置空], fallbacks: [备料看板仍读表头 services/batching_center_service.py:630-635]}
+  # ───────── 财务 ─────────
+  - {key: delivery_to_receivable_invoice, title: 销售出库→应收 / 销售发票, impl: services/warehouse_service.py:13118 ; finance/api/finance/sales_invoices.py:311, missing: [应收与发票模型无币种与部门与业务员列, 合并开票缺税号与开户行与地址与部门, 发票行无 material_id, 汇总模式行级全丢], fallbacks: [付款方式回查订单 services/warehouse_service.py:13105-13117, 到期日回查客户账期 finance/services/finance_due_date.py:14-31, 开票资料回查客户主数据 :90-121]}
+  - {key: receipt_to_payable_invoice, title: 采购入库→应付 / 采购发票, impl: services/warehouse_service.py:15895 ; finance/services/finance_service.py:814, missing: [应付有列未赋值的付款条件, 采购发票模型无供应商税号与开户行与地址列, 发票行无 material_id, 汇总模式行级全丢], fallbacks: [税率与属期回读税务参数 finance/services/purchase_invoice_create_tax_fields.py:48-59]}
+  - {key: receivable_to_receipt, title: 应收 / 应付→收款 / 付款（含预付抵扣）, impl: finance/api/finance/receipts.py:99 ; payments.py:106, missing: [取单行只有金额与回链（无税率与部门与物料）, 对方账户不自动带], fallbacks: [凭证要求回查付款申请 payments.py:198-205, 订单号回查付款申请 finance/services/payment_pull_service.py:1159-1238]}
+  - {key: to_statement, title: 应收应付与收付款→往来对账单, impl: finance/services/partner_statement_service.py:1667, missing: [对账行无税率与未税税额拆分, 无部门与业务员与合同列], fallbacks: [旧数据迁移依赖 transaction_details.lines scripts/migrate_partner_statements_to_line_level.py:44-60]}
+  - {key: settlement_and_price, title: 往来核销 / 价格结算, impl: finance/services/finance_service.py:2271 ; price_settlement_service.py:283, missing: [核销币种固定 CNY, 核销无部门与业务员列, 定价行无税率口径], fallbacks: []}
+  - {key: expense_application_and_refund, title: 其他支出申请→支出单；收付款退款, impl: services/other_expense_service.py:388 ; finance/services/receipt_refund_service.py:137, missing: [申请行已下推金额不落支出行, 退款单头不带对方账户与票据], fallbacks: []}
+  - {key: invoice_granularity_switch, title: 发票粒度 明细↔汇总切换, impl: finance/services/invoice_settlement_mode_migration_service.py:80, missing: [明细→汇总时行上的来源回链批量置空], fallbacks: [汇总→明细按单据均摊重建占用 :203-213 :259-283]}
+  # ───────── 质量 ─────────
+  - {key: receipt_to_incoming_inspection, title: 采购入库→来料检验, impl: services/incoming_inspection_service.py:1256, missing: [采购订单回链有列未赋, 模型无批次与序列号与来源行回链], fallbacks: []}
+  - {key: notice_to_oqc, title: 发货通知 / 销售出库→出货检验, impl: services/oqc_inspection_service.py:1125 :1276, missing: [通知路径不带批次, 模型无销售出库列], fallbacks: []}
+  - {key: inspection_to_defect, title: 检验→不合格品记录→8D / 纠正预防 / 不符合报告, impl: services/defect_record_service.py:2555 ; quality_improvement_service.py:490 ; qms_corrective_action_service.py:221, missing: [不合格品记录无供应商与客户与批次列, 8D 无物料与供应商列, 纠正预防与不符合报告的责任人为纯文本], fallbacks: [回查检验单补编码显示 services/defect_record_service.py:436]}
+  - {key: inspection_to_exception, title: 检验→质量异常；质量投诉, impl: services/exception_service.py:1000 ; quality_complaint_service.py:186, missing: [异常模型无供应商与客户列, 投诉不回填检验上下文], fallbacks: [按来源类型逐一回查 8 类检验单取物料与批次 exception_service.py:1030-1110]}
+  - {key: plan_to_supplier_evaluation, title: 评价计划→供应商评价, impl: services/supplier_eval_plan_service.py:429, missing: [供应商编码与名称不从计划行快照], fallbacks: [回查主数据 supplier_evaluation_service.py:366]}

@@ -16,6 +16,7 @@ import { renderSystemActiveTag } from '../../utils/systemListPresentation';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { masterCrudCreatedUpdatedSnakeColumns } from '../../../../apps/master-data/utils/materialListCore';
 import { UniTable } from '../../../../components/uni-table';
+import { toolbarLoadPresetIcon } from '../../../../components/uni-table/toolbarActionSpec';
 import { ListPageTemplate } from '../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
@@ -363,10 +364,12 @@ const PositionListPage: React.FC = () => {
           showCreateButton
           createButtonText={t('field.position.createTitle')}
           onCreate={handleCreate}
-          toolBarRender={() => [
-            trialRunMode && (
+          toolBarActionsAfterBatch={
+            trialRunMode
+              ? [
             <Button {...rowActionKind('import')}
               key="loadPreset"
+              icon={toolbarLoadPresetIcon()}
               loading={loadPresetLoading}
               onClick={async () => {
                 try {
@@ -383,12 +386,12 @@ const PositionListPage: React.FC = () => {
               }}
             >
               {t('field.position.loadPreset')}
-            </Button>
-            ),
-          ]}
+            </Button>,
+              ]
+              : undefined
+          }
           showDeleteButton
           onDelete={handleBatchDelete}
-          deleteButtonText={t('common.batchDelete')}
           deleteConfirmTitle={t('field.position.batchDeleteTitle')}
           deleteConfirmDescription={(c) => t('field.position.batchDeleteDescription', { count: c })}
           enableRowSelection

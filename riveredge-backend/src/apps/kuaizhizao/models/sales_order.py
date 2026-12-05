@@ -118,6 +118,7 @@ class SalesOrder(BaseModel):
     )
 
     is_active = fields.BooleanField(default=True, description="是否有效")
+    print_count = fields.IntField(default=0, description="打印按钮成功点击次数")
     external_sync_at = fields.DatetimeField(null=True, description="最近从外部接口/数据集同步时间")
     deleted_at = fields.DatetimeField(null=True, description="删除时间")
 

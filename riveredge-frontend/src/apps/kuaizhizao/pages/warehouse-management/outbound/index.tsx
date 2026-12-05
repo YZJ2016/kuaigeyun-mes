@@ -85,7 +85,6 @@ import OutboundQuickPullModals, {
   type OutboundQuickPullModalsRef,
   type OutboundQuickPullSuccessDetail,
 } from './OutboundQuickPullModals';
-import OutboundHubEditModal from './OutboundHubEditModal';
 import { runOutboundHubConfirmFromRecord, formatOutboundConfirmError } from './outboundHubRunConfirm';
 import { SalesDeliveryOqcReviewModal } from './SalesDeliveryOqcReviewModal';
 import {
@@ -103,6 +102,8 @@ import {
   salesDeliveryCreatePath,
   salesDeliveryEditPath,
 } from './outboundPaths';
+import { otherOutboundEditPath } from '../other-outbound/otherOutboundPaths';
+import { materialBorrowEditPath } from '../material-borrows/materialBorrowPaths';
 import { formatBusinessDateOnly, formatQuantity, todaySiteDateString } from '../../../../../utils/format';
 import {
   enrichOutboundHubOrdersForExport,
@@ -338,7 +339,6 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
   const [currentOrder, setCurrentOrder] = useState<OutboundOrder | null>(null);
   const [outboundTrackingRefreshKey, setOutboundTrackingRefreshKey] = useState(0);
   const detailRetryRecordRef = useRef<OutboundOrder | null>(null);
-  const [editModalRecord, setEditModalRecord] = useState<OutboundOrder | null>(null);
   const outboundFormListPath = useMemo(
     () => resolveOutboundListPath(location.pathname),
     [location.pathname],
@@ -423,7 +423,17 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       navigate(productionPickingEditPath(Number(record.id), outboundFormListPath));
       return;
     }
-    setEditModalRecord(record);
+    if (
+      (record.outbound_type === 'other_outbound' || record.outbound_type === 'material_borrow') &&
+      record.id != null &&
+      Number(record.id) > 0
+    ) {
+      const editPath =
+        record.outbound_type === 'material_borrow'
+          ? materialBorrowEditPath(Number(record.id))
+          : otherOutboundEditPath(Number(record.id));
+      navigate(editPath);
+    }
   }, [navigate, outboundFormListPath]);
 
   const handleOutboundEdit = useCallback(
@@ -896,19 +906,6 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       actionRef.current?.reload();
     })();
   }, [searchParams, handleOutboundTypeFilterChange, messageApi, t]);
-
-  const handleEditModalClose = useCallback(() => {
-    setEditModalRecord(null);
-  }, []);
-
-  const handleEditModalSuccess = useCallback(() => {
-    invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-    const editing = editModalRecord;
-    if (editing && currentOrder?.id === editing.id) {
-      void handleDetail(editing);
-    }
-  }, [currentOrder?.id, editModalRecord, invalidateMenuBadgeCounts]);
 
   const refreshOrderAfterConfirm = async (record: OutboundOrder) => {
     actionRef.current?.reload();
@@ -3047,12 +3044,6 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
         />
       </Suspense>
 
-      <OutboundHubEditModal
-        open={editModalRecord != null}
-        record={editModalRecord}
-        onClose={handleEditModalClose}
-        onSuccess={handleEditModalSuccess}
-      />
       <SalesDeliveryOqcReviewModal
         open={oqcReviewOpen}
         loading={oqcReviewLoading}

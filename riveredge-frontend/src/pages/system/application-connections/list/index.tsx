@@ -51,6 +51,11 @@ import {
 } from '@ant-design/icons';
 import { UniTable } from '../../../../components/uni-table';
 import {
+  toolbarBatchDisableIcon,
+  toolbarBatchEnableIcon,
+  toolbarBatchTestIcon,
+} from '../../../../components/uni-table/toolbarActionSpec';
+import {
   DetailDrawerActions,
   ListPageTemplate,
   FormModalTemplate,
@@ -1960,18 +1965,13 @@ const ApplicationConnectionsListPage: React.FC = () => {
           rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
           showDeleteButton
           onDelete={handleBatchDelete}
-          deleteButtonText={t('common.batchDelete')}
           deleteConfirmTitle={t('pages.system.applicationConnections.batchDeleteTitle')}
           deleteConfirmDescription={(c) => t('pages.system.applicationConnections.batchDeleteDescription', { count: c })}
-          toolBarRender={() =>
-            selectedRowKeys.length > 0
-              ? [
-                  <Button {...rowActionKind('read')} key="batch-test" onClick={handleBatchTest}>{t('pages.system.applicationConnections.batchTestButton')}</Button>,
-                  <Button {...rowActionKind('update')} key="batch-enable" onClick={() => handleBatchStatus(true)}>{t('pages.system.applicationConnections.batchEnableButton')}</Button>,
-                  <Button {...rowActionKind('update')} key="batch-disable" onClick={() => handleBatchStatus(false)}>{t('pages.system.applicationConnections.batchDisableButton')}</Button>,
-                ]
-              : []
-          }
+          toolBarActionsAfterDelete={[
+            <Button {...rowActionKind('read')} key="batch-test" icon={toolbarBatchTestIcon()} disabled={selectedRowKeys.length === 0} onClick={handleBatchTest}>{t('pages.system.applicationConnections.batchTestButton')}</Button>,
+            <Button {...rowActionKind('update')} key="batch-enable" icon={toolbarBatchEnableIcon()} disabled={selectedRowKeys.length === 0} onClick={() => handleBatchStatus(true)}>{t('pages.system.applicationConnections.batchEnableButton')}</Button>,
+            <Button {...rowActionKind('update')} key="batch-disable" icon={toolbarBatchDisableIcon()} disabled={selectedRowKeys.length === 0} onClick={() => handleBatchStatus(false)}>{t('pages.system.applicationConnections.batchDisableButton')}</Button>,
+          ]}
           showImportButton
           onImport={async (data) => {
             if (!data || data.length < 2) {

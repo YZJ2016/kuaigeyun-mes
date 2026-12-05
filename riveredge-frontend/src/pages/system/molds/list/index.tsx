@@ -22,14 +22,14 @@ import {
   ProFormDigit,
   ProDescriptionsItemProps,
 } from '@ant-design/pro-components';
-import { App, Popconfirm, Button, Tag, message, Modal } from 'antd';
+import { App, Popconfirm, Button, message, Modal } from 'antd';
 import { EditOutlined, DeleteOutlined, EyeOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../components/uni-table';
 import { ListPageTemplate, FormModalTemplate, MODAL_CONFIG } from '../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../apps/kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
-import { renderSystemActiveTag } from '../../utils/systemListPresentation';
+import { renderSystemActiveTag, renderSystemStatusTag } from '../../utils/systemListPresentation';
 import {
   pickListSearchKeyword,
   pickSearchString,
@@ -242,7 +242,7 @@ const MoldListPage: React.FC = () => {
             '停用': 'default',
             '报废': 'error',
           };
-          return <Tag color={colorMap[record.status] || 'default'}>{text}</Tag>;
+          return renderSystemStatusTag(text, colorMap[record.status] || 'default');
         },
       },
       {
@@ -333,7 +333,7 @@ const MoldListPage: React.FC = () => {
           '停用': 'default',
           '报废': 'error',
         };
-        return <Tag color={colorMap[record.status] || 'default'}>{text}</Tag>;
+        return renderSystemStatusTag(text, colorMap[record.status] || 'default');
       },
     },
     {
@@ -345,11 +345,8 @@ const MoldListPage: React.FC = () => {
         true: { text: t('common.enabled'), status: 'Success' },
         false: { text: t('common.disabled'), status: 'Default' },
       },
-      render: (_, record) => (
-        <Tag color={record.is_active ? 'success' : 'default'}>
-          {record.is_active ? t('common.enabled') : t('common.disabled')}
-        </Tag>
-      ),
+      render: (_, record) =>
+        renderSystemActiveTag(t, record.is_active, 'common.enabled', 'common.disabled'),
     },
     {
       title: t('common.createdAt'),

@@ -1,18 +1,31 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionType,
   ProColumns,
+  ProForm,
   ProFormDatePicker,
+  ProFormInstance,
   ProFormSelect,
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Col, Empty, Row } from 'antd';
+import { App, Button, Col, Empty, Row, Space, Spin, Typography } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { useLocation, useNavigate } from 'react-router-dom';
 import CodeField from '../../../../../components/code-field';
 import { UniTable } from '../../../../../components/uni-table';
 import { rowActionKind } from '../../../../../components/uni-action';
-import { FormModalTemplate, ListPageTemplate, MODAL_CONFIG } from '../../../../../components/layout-templates';
+import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
+  FormModalTemplate,
+  ListPageTemplate,
+  MODAL_CONFIG,
+} from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import PermissionGuard from '../../../../../components/permission/PermissionGuard';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
@@ -30,8 +43,13 @@ import {
 import {
   QMS_CERTIFICATE_STATUS_OPTIONS,
   QMS_EXTERNAL_AUDIT_TYPE_OPTIONS,
-  QMS_NC_SEVERITY_OPTIONS,
 } from '../qms/qmsMeta';
+import { nonconformityReportCreatePath } from '../nonconformity-reports/nonconformityReportPaths';
+import {
+  EXTERNAL_AUDIT_LIST_PATH,
+  externalAuditCreatePath,
+  externalAuditEditPath,
+} from './externalAuditPaths';
 
 const RESOURCE = 'kuaizhizao:quality-management-external-audits';
 const NC_RESOURCE = 'kuaizhizao:quality-management-nonconformity-reports';
@@ -41,20 +59,28 @@ type ViewMode = 'audits' | 'certificates';
 const ExternalAuditsPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const editRouteMatch = location.pathname.match(/\/external-audits\/(\d+)\/edit$/);
+  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
+  const isEditPage =
+    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
+  const isCreatePage = location.pathname.endsWith('/external-audits/new');
+  const isFormPage = isCreatePage || isEditPage;
+  const leaveAuditFormPage = useLeaveFormTab(EXTERNAL_AUDIT_LIST_PATH);
+  const formPageInitRef = useRef<string | null>(null);
   const auditActionRef = useRef<ActionType>(null);
   const certActionRef = useRef<ActionType>(null);
-  const auditFormRef = useRef<any>(null);
+  const formRef = useRef<ProFormInstance>();
   const certFormRef = useRef<any>(null);
-  const ncFormRef = useRef<any>(null);
   const auditRowsRef = useRef<QmsExternalAudit[]>([]);
   const certRowsRef = useRef<QmsCertificate[]>([]);
   const [viewMode, setViewMode] = useState<ViewMode>('audits');
-  const [auditOpen, setAuditOpen] = useState(false);
   const [certOpen, setCertOpen] = useState(false);
-  const [ncOpen, setNcOpen] = useState(false);
-  const [editingAudit, setEditingAudit] = useState<QmsExternalAudit | null>(null);
   const [editingCert, setEditingCert] = useState<QmsCertificate | null>(null);
-  const [ncSource, setNcSource] = useState<QmsExternalAudit | null>(null);
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [editingForForm, setEditingForForm] = useState<QmsExternalAudit | null>(null);
   const { canCreate, canUpdate, canDelete } = useResourcePermissions(RESOURCE);
   const { canCreate: canCreateNc } = useResourcePermissions(NC_RESOURCE);
 
@@ -71,14 +97,6 @@ const ExternalAuditsPage: React.FC = () => {
     [t],
   );
 
-  const openCreateAudit = useCallback(() => {
-    setEditingAudit(null);
-    setAuditOpen(true);
-    setTimeout(() => {
-      auditFormRef.current?.resetFields();
-      auditFormRef.current?.setFieldsValue({ audit_type: 'surveillance' });
-    }, 0);
-  }, []);
   const openCreateCert = useCallback(() => {
     setEditingCert(null);
     setCertOpen(true);
@@ -86,11 +104,107 @@ const ExternalAuditsPage: React.FC = () => {
       certFormRef.current?.resetFields();
     }, 0);
   }, []);
-  useNewShortcut(() => {
-    if (!canCreate) return;
-    if (viewMode === 'audits') openCreateAudit();
-    else openCreateCert();
-  });
+
+  // 外审是单据，开页签；证书是纯表头轻表单，仍在列表里弹窗快速新建
+  const handleCreate = useCallback(() => {
+    if (viewMode === 'certificates') {
+      openCreateCert();
+      return;
+    }
+    navigate(externalAuditCreatePath());
+  }, [navigate, openCreateCert, viewMode]);
+
+  // 页签表单初始化：新建灌默认值，编辑取详情回填
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      setEditingForForm(null);
+      return;
+    }
+    if (isCreatePage) {
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setEditingForForm(null);
+      formRef.current?.resetFields();
+      formRef.current?.setFieldsValue({ audit_type: 'surveillance' });
+      return;
+    }
+    if (!isEditPage || editRouteId == null) return;
+    const initKey = `edit-${editRouteId}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void qualityQmsApi.externalAudits
+      .get(editRouteId)
+      .then((row) => {
+        setEditingForForm(row);
+        formRef.current?.setFieldsValue(row);
+      })
+      .catch((e: { message?: string }) => {
+        messageApi.error(e?.message || t('common.loadFailed'));
+        leaveAuditFormPage();
+      })
+      .finally(() => setFormPageLoading(false));
+  }, [
+    editRouteId,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    leaveAuditFormPage,
+    location.key,
+    messageApi,
+    t,
+  ]);
+
+  const handleSubmit = async (values: Record<string, unknown>) => {
+    setFormSubmitting(true);
+    try {
+      if (editingForForm?.id) {
+        await qualityQmsApi.externalAudits.update(editingForForm.id, values);
+      } else {
+        await qualityQmsApi.externalAudits.create(values);
+      }
+      messageApi.success(t('common.saveSuccess'));
+      leaveAuditFormPage();
+      auditActionRef.current?.reload();
+    } catch (e: any) {
+      messageApi.error(e?.message || t('common.saveFailed'));
+    } finally {
+      setFormSubmitting(false);
+    }
+  };
+
+  useNewShortcut(isFormPage || !canCreate ? undefined : handleCreate);
+  useSubmitShortcut(() => void formRef.current?.submit?.(), isFormPage);
+
+  const auditFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveAuditFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {isCreatePage
+            ? t('app.kuaizhizao.menu.quality-management.external-audits.new')
+            : t('app.kuaizhizao.menu.quality-management.external-audits.edit')}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveAuditFormPage}
+        onSaveDraft={() => void formRef.current?.submit?.()}
+        onPrimarySubmit={() => void formRef.current?.submit?.()}
+        isCreatePage={isCreatePage}
+        showSaveDraft={false}
+        showCommitSubmit={false}
+        canSubmitAfterSave={false}
+        primaryLoading={formPageLoading || formSubmitting}
+      />
+    </>
+  );
 
   const auditColumns: ProColumns<QmsExternalAudit>[] = useMemo(
     () =>
@@ -174,11 +288,7 @@ const ExternalAuditsPage: React.FC = () => {
                 <Button
                   key="edit"
                   {...rowActionKind('update')}
-                  onClick={() => {
-                    setEditingAudit(row);
-                    setAuditOpen(true);
-                    setTimeout(() => auditFormRef.current?.setFieldsValue(row), 0);
-                  }}
+                  onClick={() => navigate(externalAuditEditPath(row.id as number))}
                 />
               ) : null,
               canCreateNc ? (
@@ -186,19 +296,15 @@ const ExternalAuditsPage: React.FC = () => {
                   key="nc"
                   type="link"
                   size="small"
-                  onClick={() => {
-                    setNcSource(row);
-                    setNcOpen(true);
-                    setTimeout(() => {
-                      ncFormRef.current?.resetFields();
-                      ncFormRef.current?.setFieldsValue({
-                        severity: 'general',
-                        source_type: 'external_audit',
-                        source_id: row.id,
-                        source_code: row.audit_code,
-                      });
-                    }, 0);
-                  }}
+                  onClick={() =>
+                    navigate(
+                      nonconformityReportCreatePath({
+                        sourceType: 'external_audit',
+                        sourceId: row.id as number,
+                        sourceCode: row.audit_code as string | undefined,
+                      }),
+                    )
+                  }
                 >
                   {t('app.kuaizhizao.quality.qms.actions.createExternalNc')}
                 </Button>
@@ -208,7 +314,7 @@ const ExternalAuditsPage: React.FC = () => {
         ],
         GLOBAL_DOC_LIST_FIELD_RANK,
       ),
-    [auditTypeEnum, canCreateNc, canUpdate, t],
+    [auditTypeEnum, canCreateNc, canUpdate, navigate, t],
   );
 
   const certColumns: ProColumns<QmsCertificate>[] = useMemo(
@@ -325,6 +431,89 @@ const ExternalAuditsPage: React.FC = () => {
     />
   );
 
+  if (isFormPage) {
+    return (
+      <PermissionGuard
+        permission="kuaizhizao:quality-management-external-audits:read"
+        fallback={<Empty description={t('app.kuaizhizao.quality.qms.noPermission')} style={{ marginTop: 120 }} />}
+      >
+        <DocumentFormPageLayout header={auditFormPageHeader}>
+          <Spin spinning={formPageLoading || formSubmitting}>
+            <div className="form-modal-content-inner">
+              <ProForm
+                formRef={formRef}
+                grid={false}
+                layout="vertical"
+                submitter={false}
+                onFinish={handleSubmit}
+                onFinishFailed={({ errorFields }) => {
+                  const first = errorFields?.[0];
+                  const errText = first?.errors?.filter(Boolean)[0];
+                  messageApi.error(
+                    errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                  );
+                }}
+                scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+              >
+                <Row gutter={16}>
+                  <Col span={8}>
+                    <CodeField
+                      name="audit_code"
+                      label={t('app.kuaizhizao.quality.qms.externalAuditCode')}
+                      pageCode="kuaizhizao-quality-external-audit"
+                      documentId={editingForForm?.id}
+                      autoGenerateOnCreate={isCreatePage}
+                    />
+                  </Col>
+                  <Col span={8}>
+                    <ProFormText
+                      name="body_name"
+                      label={t('app.kuaizhizao.quality.qms.externalBodyName')}
+                      rules={[{ required: true }]}
+                    />
+                  </Col>
+                  <Col span={8}>
+                    <ProFormSelect
+                      name="audit_type"
+                      label={t('app.kuaizhizao.quality.qms.externalAuditType.label')}
+                      options={QMS_EXTERNAL_AUDIT_TYPE_OPTIONS.map((o) => ({
+                        value: o.value,
+                        label: t(o.labelKey),
+                      }))}
+                      rules={[{ required: true }]}
+                    />
+                  </Col>
+                  <Col span={8}>
+                    <ProFormDatePicker
+                      name="planned_on"
+                      label={t('app.kuaizhizao.quality.qms.externalPlannedOn')}
+                    />
+                  </Col>
+                  <Col span={8}>
+                    <ProFormDatePicker
+                      name="actual_on"
+                      label={t('app.kuaizhizao.quality.qms.externalActualOn')}
+                    />
+                  </Col>
+                  <Col span={24}>
+                    <ProFormTextArea
+                      name="audit_scope"
+                      label={t('app.kuaizhizao.quality.qms.externalAuditScope')}
+                      fieldProps={{ rows: 2 }}
+                    />
+                  </Col>
+                  <Col span={24}>
+                    <ProFormTextArea name="remarks" label={t('common.remark')} fieldProps={{ rows: 2 }} />
+                  </Col>
+                </Row>
+              </ProForm>
+            </div>
+          </Spin>
+        </DocumentFormPageLayout>
+      </PermissionGuard>
+    );
+  }
+
   return (
     <PermissionGuard
       permission="kuaizhizao:quality-management-external-audits:read"
@@ -344,7 +533,7 @@ const ExternalAuditsPage: React.FC = () => {
             toolBarRender={() =>
               canCreate
                 ? [
-                    <Button key="add" type="primary" onClick={openCreateAudit}>
+                    <Button key="add" type="primary" onClick={handleCreate}>
                       {withSingleNewShortcutHint(t('app.kuaizhizao.quality.qms.createExternalAudit'))}
                     </Button>,
                   ]
@@ -416,89 +605,6 @@ const ExternalAuditsPage: React.FC = () => {
             }}
           />
         )}
-
-        <FormModalTemplate
-          title={
-            editingAudit
-              ? t('app.kuaizhizao.quality.qms.editExternalAudit')
-              : t('app.kuaizhizao.quality.qms.createExternalAudit')
-          }
-          open={auditOpen}
-          width={MODAL_CONFIG.LARGE_WIDTH}
-          grid={false}
-          formRef={auditFormRef}
-          onClose={() => {
-            setAuditOpen(false);
-            setEditingAudit(null);
-          }}
-          onFinish={async (values) => {
-            try {
-              if (editingAudit?.id) {
-                await qualityQmsApi.externalAudits.update(editingAudit.id, values);
-              } else {
-                await qualityQmsApi.externalAudits.create(values);
-              }
-              messageApi.success(t('common.saveSuccess'));
-              setAuditOpen(false);
-              auditActionRef.current?.reload();
-              return true;
-            } catch (e: any) {
-              messageApi.error(e?.message || t('common.saveFailed'));
-              return false;
-            }
-          }}
-        >
-          <Row gutter={16}>
-            <Col span={8}>
-              <CodeField
-                name="audit_code"
-                label={t('app.kuaizhizao.quality.qms.externalAuditCode')}
-                pageCode="kuaizhizao-quality-external-audit"
-                documentId={editingAudit?.id}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormText
-                name="body_name"
-                label={t('app.kuaizhizao.quality.qms.externalBodyName')}
-                rules={[{ required: true }]}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormSelect
-                name="audit_type"
-                label={t('app.kuaizhizao.quality.qms.externalAuditType.label')}
-                options={QMS_EXTERNAL_AUDIT_TYPE_OPTIONS.map((o) => ({
-                  value: o.value,
-                  label: t(o.labelKey),
-                }))}
-                rules={[{ required: true }]}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormDatePicker
-                name="planned_on"
-                label={t('app.kuaizhizao.quality.qms.externalPlannedOn')}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormDatePicker
-                name="actual_on"
-                label={t('app.kuaizhizao.quality.qms.externalActualOn')}
-              />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea
-                name="audit_scope"
-                label={t('app.kuaizhizao.quality.qms.externalAuditScope')}
-                fieldProps={{ rows: 2 }}
-              />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea name="remarks" label={t('common.remark')} fieldProps={{ rows: 2 }} />
-            </Col>
-          </Row>
-        </FormModalTemplate>
 
         <FormModalTemplate
           title={
@@ -574,70 +680,6 @@ const ExternalAuditsPage: React.FC = () => {
           </Row>
         </FormModalTemplate>
 
-        <FormModalTemplate
-          title={t('app.kuaizhizao.quality.qms.createExternalNcTitle', {
-            code: ncSource?.audit_code || '',
-          })}
-          open={ncOpen}
-          width={MODAL_CONFIG.LARGE_WIDTH}
-          grid={false}
-          formRef={ncFormRef}
-          onClose={() => {
-            setNcOpen(false);
-            setNcSource(null);
-          }}
-          onFinish={async (values) => {
-            try {
-              if (!ncSource) return false;
-              await qualityQmsApi.nonconformityReports.create({
-                ...values,
-                source_type: 'external_audit',
-                source_id: ncSource.id,
-                source_code: ncSource.audit_code,
-                status: 'open',
-              });
-              messageApi.success(t('app.kuaizhizao.quality.qms.messages.externalNcCreated'));
-              setNcOpen(false);
-              setNcSource(null);
-              auditActionRef.current?.reload();
-              return true;
-            } catch (e: any) {
-              messageApi.error(e?.message || t('common.saveFailed'));
-              return false;
-            }
-          }}
-        >
-          <Row gutter={16}>
-            <Col span={12}>
-              <ProFormSelect
-                name="severity"
-                label={t('app.kuaizhizao.quality.qms.ncSeverity.label')}
-                options={QMS_NC_SEVERITY_OPTIONS.map((o) => ({
-                  value: o.value,
-                  label: t(o.labelKey),
-                }))}
-                rules={[{ required: true }]}
-              />
-            </Col>
-            <Col span={12}>
-              <ProFormText
-                name="responsible_dept"
-                label={t('app.kuaizhizao.quality.qms.ncResponsibleDept')}
-              />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea
-                name="fact"
-                label={t('app.kuaizhizao.quality.qms.ncFact')}
-                rules={[{ required: true }]}
-                fieldProps={{ rows: 4 }}
-              />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea name="remarks" label={t('common.remark')} fieldProps={{ rows: 2 }} />
-            </Col>
-          </Row>
-        </FormModalTemplate>
       </ListPageTemplate>
     </PermissionGuard>
   );

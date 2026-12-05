@@ -27,14 +27,6 @@ TENANT = 1
 D = Decimal
 
 
-@pytest_asyncio.fixture(autouse=True)
-async def _tenant_scope():
-    """本地租户隔离失败关闭：测试查询统一在显式组织上下文内执行。"""
-    from infra.domain.tenant_context import with_tenant
-
-    async with with_tenant(TENANT, reason="perf 测试组织上下文"):
-        yield
-
 
 # ---------------------------------------------------------------- 改造前的逐单算法（对照答案）
 async def _reference_snapshot(tenant_id, order_id, order_gross, *, prepayment_unsettled=None):

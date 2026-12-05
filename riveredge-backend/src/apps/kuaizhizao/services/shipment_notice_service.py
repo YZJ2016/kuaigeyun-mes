@@ -539,22 +539,31 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
         *,
         explicit_total: Any = None,
         sales_order_item: Any = None,
+        tax_rate: Any = None,
         price_type: Optional[str] = None,
+        is_gift: bool = False,
     ) -> Decimal:
+        """行金额按通知行自己的税率算：含税存价税合计，不含税存未税金额，赠品为 0。"""
         if explicit_total is not None:
             from apps.kuaizhizao.utils.document_amount_write import resolve_simple_line_total
 
             return resolve_simple_line_total(qty, unit_price, explicit_total)
-        if sales_order_item is not None and price_type is not None:
+        if price_type is not None:
             from apps.kuaizhizao.constants.price_type import normalize_price_type
             from apps.kuaizhizao.utils.sales_price_amount import stored_sales_line_amount
 
+            line_tax = tax_rate
+            if line_tax is None and sales_order_item is not None:
+                line_tax = getattr(sales_order_item, "tax_rate", 0) or 0
+            gift = bool(is_gift) or (
+                sales_order_item is not None and bool(getattr(sales_order_item, "is_gift", False))
+            )
             return stored_sales_line_amount(
                 qty,
                 unit_price,
-                getattr(sales_order_item, "tax_rate", 0) or 0,
+                line_tax or 0,
                 normalize_price_type(price_type),
-                is_gift=bool(getattr(sales_order_item, "is_gift", False)),
+                is_gift=gift,
             )
         from apps.kuaizhizao.utils.document_amount_write import line_total_qty_unit_price
 
@@ -602,13 +611,25 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 else None
             ),
         )
+        # 价格类型：传了用传的，否则从来源销售订单带过来落到通知头上（下游出库只读通知单）
+        from apps.kuaizhizao.constants.price_type import normalize_price_type
+
+        notice_price_type = normalize_price_type(
+            getattr(notice_data, "price_type", None)
+            if "price_type" in fields_set
+            else getattr(source_order, "price_type", None)
+        )
         async with in_transaction():
             code = notice_data.notice_code
             if not code:
                 code = await self.generate_code(tenant_id, "SHIPMENT_NOTICE_CODE", prefix="SN")
 
-            dump = notice_data.model_dump(exclude_unset=True, exclude={"items", "notice_code"})
+            dump = notice_data.model_dump(
+                exclude_unset=True,
+                exclude={"items", "notice_code", "review_status", "price_type"},
+            )
             dump.update(so_currency)
+            dump["price_type"] = notice_price_type
             audit_required = await self.business_config_service.check_audit_required(
                 tenant_id, "shipment_notice"
             )
@@ -645,44 +666,60 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 partner_id=int(getattr(notice, "customer_id", 0) or 0) or None,
                 lines=item_rows,
             )
-            price_type = None
             so_item_by_id: Dict[int, SalesOrderItem] = {}
-            so_id = int(getattr(notice_data, "sales_order_id", 0) or getattr(notice, "sales_order_id", 0) or 0)
-            if so_id > 0:
-                sales_order = await SalesOrder.get_or_none(tenant_id=tenant_id, id=so_id)
-                if sales_order is not None:
-                    from apps.kuaizhizao.constants.price_type import normalize_price_type
-
-                    price_type = normalize_price_type(getattr(sales_order, "price_type", None))
-                so_ids = {
-                    int(getattr(it, "sales_order_item_id", 0) or 0)
-                    for it in items
-                    if int(getattr(it, "sales_order_item_id", 0) or 0) > 0
-                }
-                if so_ids:
-                    for soi in await SalesOrderItem.filter(tenant_id=tenant_id, id__in=list(so_ids)):
-                        so_item_by_id[int(soi.id)] = soi
-            for item_data, row in zip(items, item_rows):
+            so_ids = {
+                int(getattr(it, "sales_order_item_id", 0) or 0)
+                for it in items
+                if int(getattr(it, "sales_order_item_id", 0) or 0) > 0
+            }
+            if so_ids:
+                for soi in await SalesOrderItem.filter(tenant_id=tenant_id, id__in=list(so_ids)):
+                    so_item_by_id[int(soi.id)] = soi
+            for index, (item_data, row) in enumerate(zip(items, item_rows), start=1):
                 qty = Decimal(str(item_data.notice_quantity))
                 so_line_id = int(getattr(item_data, "sales_order_item_id", 0) or 0)
                 so_item = so_item_by_id.get(so_line_id) if so_line_id > 0 else None
+                # 行税率：传了用传的，否则从来源订单行带过来并落在通知行上；
+                # 通知仓库生成出库时只读通知行，不再回查订单行
+                if "tax_rate" in (getattr(item_data, "model_fields_set", set()) or set()):
+                    line_tax_rate = Decimal(str(item_data.tax_rate or 0))
+                else:
+                    line_tax_rate = (
+                        Decimal(str(so_item.tax_rate or 0)) if so_item is not None else Decimal("0")
+                    )
+                is_gift = bool(getattr(item_data, "is_gift", False))
                 amt = self._shipment_notice_line_amount(
                     qty,
                     item_data.unit_price,
                     explicit_total=item_data.total_amount,
                     sales_order_item=so_item,
-                    price_type=price_type,
+                    tax_rate=line_tax_rate,
+                    price_type=notice_price_type,
+                    is_gift=is_gift,
                 )
                 dump = item_data.model_dump(
                     exclude_unset=True,
-                    exclude={"notice_quantity", "unit_price", "total_amount"},
+                    exclude={
+                        "notice_quantity",
+                        "unit_price",
+                        "tax_rate",
+                        "total_amount",
+                        # 下方显式写入，避免与 **dump 关键字重复
+                        "line_no",
+                        "material_spec",
+                        "partner_material_code",
+                        "partner_material_name",
+                        "material_model",
+                    },
                 )
                 spec = row.get("material_spec") or dump.get("material_spec")
                 await ShipmentNoticeItem.create(
                     tenant_id=tenant_id,
                     notice_id=notice.id,
+                    line_no=getattr(item_data, "line_no", None) or index,
                     notice_quantity=qty,
                     unit_price=Decimal(str(item_data.unit_price or 0)),
+                    tax_rate=line_tax_rate,
                     total_amount=amt,
                     **dump,
                     material_spec=spec,
@@ -1179,14 +1216,14 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
             if wh_id is None or int(wh_id) <= 0:
                 raise ValidationError(f"请为物料 {label} 指定出库仓库")
             wh_id = int(wh_id)
+            # 名称只能取自同一个仓：行覆盖名 / 行上已有名 / 表头默认仓的名（仅当本行用的就是表头仓）
+            preferred_name = line_wh_names.get(item_id) or getattr(item, "warehouse_name", None)
+            if preferred_name is None and fallback_wh is not None and wh_id == int(fallback_wh):
+                preferred_name = fallback_wh_name
             wh_name = await _resolve_warehouse_name_by_id(
                 tenant_id=tenant_id,
                 warehouse_id=wh_id,
-                preferred_name=(
-                    line_wh_names.get(item_id)
-                    or getattr(item, "warehouse_name", None)
-                    or fallback_wh_name
-                ),
+                preferred_name=preferred_name,
             )
             if int(getattr(item, "warehouse_id", 0) or 0) != wh_id or (
                 str(getattr(item, "warehouse_name", None) or "").strip() != wh_name
@@ -1515,26 +1552,13 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
             occupied_sales_delivery_qty_by_notice_item_ids,
         )
 
-        price_type = None
-        so_item_by_id: Dict[int, SalesOrderItem] = {}
-        if notice.sales_order_id:
-            sales_order = await SalesOrder.get_or_none(tenant_id=tenant_id, id=int(notice.sales_order_id))
-            if sales_order is not None:
-                from apps.kuaizhizao.constants.price_type import normalize_price_type
-
-                price_type = normalize_price_type(getattr(sales_order, "price_type", None))
-            so_ids = {
-                int(getattr(item, "sales_order_item_id", 0) or 0)
-                for item in notice_items
-                if int(getattr(item, "sales_order_item_id", 0) or 0) > 0
-            }
-            if so_ids:
-                for soi in await SalesOrderItem.filter(tenant_id=tenant_id, id__in=list(so_ids)):
-                    so_item_by_id[int(soi.id)] = soi
-
         occupied_by_notice_item = await occupied_sales_delivery_qty_by_notice_item_ids(
             tenant_id, [int(item.id) for item in notice_items]
         )
+        # 价格类型与行税率都读通知单自己：创建时已从销售订单带过来并落在头/行上
+        from apps.kuaizhizao.constants.price_type import normalize_price_type
+
+        price_type = normalize_price_type(getattr(notice, "price_type", None))
         groups: dict[int, list] = defaultdict(list)
         for item in notice_items:
             qty = Decimal(str(getattr(item, "notice_quantity", 0) or 0)) - occupied_by_notice_item.get(
@@ -1542,7 +1566,8 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
             )
             if qty <= Decimal("0"):
                 continue
-            wh_id = getattr(item, "warehouse_id", None) or getattr(notice, "warehouse_id", None)
+            # 行仓已在 _apply_notify_line_warehouses 逐行落库，这里只认行，不回退表头仓
+            wh_id = getattr(item, "warehouse_id", None)
             if wh_id is None:
                 label = getattr(item, "material_code", None) or getattr(item, "material_name", None) or str(item.id)
                 raise ValidationError(f"请为物料 {label} 指定出库仓库")
@@ -1559,7 +1584,7 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 warehouse_id=wh_id,
                 preferred_name=next(
                     (getattr(item, "warehouse_name", None) for item, _qty in group_items if getattr(item, "warehouse_name", None)),
-                    getattr(notice, "warehouse_name", None),
+                    None,
                 ),
             )
             delivery_items = []
@@ -1576,17 +1601,16 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 for mat in await Material.filter(tenant_id=tenant_id, id__in=list(material_ids)):
                     material_by_id[int(mat.id)] = mat
 
-            for item, qty in group_items:
+            for line_no, (item, qty) in enumerate(group_items, start=1):
                 unit_price = getattr(item, "unit_price", None)
                 so_item_id = getattr(item, "sales_order_item_id", None)
-                so_line_id = int(so_item_id) if so_item_id else 0
-                so_item = so_item_by_id.get(so_line_id) if so_line_id > 0 else None
-                line_tax = getattr(so_item, "tax_rate", 0) or 0 if so_item else 0
+                line_tax = Decimal(str(getattr(item, "tax_rate", 0) or 0))
                 total_amount = self._shipment_notice_line_amount(
                     qty,
                     unit_price,
-                    sales_order_item=so_item,
+                    tax_rate=line_tax,
                     price_type=price_type,
+                    is_gift=bool(getattr(item, "is_gift", False)),
                 )
                 material_unit = str(getattr(item, "material_unit", None) or "").strip() or None
                 aux_quantity = getattr(item, "aux_quantity", None)
@@ -1608,6 +1632,7 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 loc_id, loc_code = location_by_item.get(int(item.id), (None, None))
                 delivery_items.append(
                     SalesDeliveryItemCreate(
+                        line_no=int(getattr(item, "line_no", 0) or 0) or line_no,
                         sales_order_item_id=int(so_item_id) if so_item_id else None,
                         shipment_notice_item_id=int(item.id),
                         material_id=item.material_id,
@@ -1656,6 +1681,7 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 currency_code=getattr(notice, "currency_code", None) or "CNY",
                 exchange_rate=getattr(notice, "exchange_rate", None) or Decimal("1"),
                 price_type=price_type,
+                attachments=getattr(notice, "attachments", None),
                 items=delivery_items,
                 status="待出库",
             )

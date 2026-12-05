@@ -83,6 +83,7 @@ async def list_print_templates(
     keyword: Optional[str] = Query(None, description="模糊搜索（名称、代码、描述）"),
     category_uuid: Optional[UUID] = Query(None, description="分类 UUID 筛选"),
     no_category: bool = Query(False, description="仅未分类"),
+    summary: bool = Query(False, description="列表摘要：不读取模板正文与配置"),
     tenant_id: int = Depends(get_current_tenant),
 ):
     """
@@ -116,9 +117,10 @@ async def list_print_templates(
         installed_app_codes=await get_installed_application_codes(tenant_id),
         category_uuid=category_uuid,
         no_category=no_category,
+        summary=summary,
     )
     return [
-        PrintTemplateService.build_print_template_response(pt) for pt in print_templates
+        PrintTemplateService.build_print_template_response(pt, summary=summary) for pt in print_templates
     ]
 
 

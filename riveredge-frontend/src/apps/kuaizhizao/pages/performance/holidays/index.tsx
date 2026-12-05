@@ -7,24 +7,11 @@ import { rowActionKind } from '../../../../../components/uni-action';
 
 import React, { useRef, useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { ActionType, ProColumns, ProDescriptionsItemProps, type ProFormInstance } from '@ant-design/pro-components';
-import { App, Popconfirm, Button, Space, Spin, Typography, theme as AntdTheme } from 'antd';
-import { ArrowLeftOutlined, CalendarOutlined } from '@ant-design/icons';
+import { ActionType, ProColumns, ProDescriptionsItemProps } from '@ant-design/pro-components';
+import { App, Popconfirm, Button, theme as AntdTheme } from 'antd';
+import { CalendarOutlined } from '@ant-design/icons';
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
-import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
-import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
-import {
-  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
-  DocumentFormPageHeaderActions,
-  DocumentFormPageLayout,
-  ListPageTemplate,
-} from '../../../../../components/layout-templates';
-import {
-  HOLIDAY_LIST_PATH,
-  holidayCreatePath,
-  holidayEditPath,
-} from './holidayPaths';
+import { ListPageTemplate } from '../../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../equipment-management/shared/equipmentMasterDataDetail';
 import { PerformanceConfigDetailDrawer } from '../shared/performanceConfigDetailDrawer';
@@ -53,16 +40,6 @@ const HOLIDAY_RESOURCE = 'kuaizhizao:performance-holidays';
 
 const HolidaysPage: React.FC = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const editRouteMatch = location.pathname.match(/\/holidays\/([^/]+)\/edit$/);
-  const editRouteUuid = editRouteMatch ? decodeURIComponent(editRouteMatch[1]) : null;
-  const isEditPage = Boolean(editRouteUuid);
-  const isCreatePage = location.pathname.endsWith('/holidays/new');
-  const isFormPage = isCreatePage || isEditPage;
-  const leaveHolidayFormPage = useLeaveFormTab(HOLIDAY_LIST_PATH);
-  const holidayFormRef = useRef<ProFormInstance>();
-  const [formSubmitting, setFormSubmitting] = useState(false);
   const { token } = AntdTheme.useToken();
   const holidayDetailDrawerZIndex = token.zIndexPopupBase;
   const { message: messageApi } = App.useApp();
@@ -75,6 +52,8 @@ const HolidaysPage: React.FC = () => {
   const [detailError, setDetailError] = useState<string | null>(null);
   const detailRetryUuidRef = useRef<string | null>(null);
   const [importModalVisible, setImportModalVisible] = useState(false);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [editUuid, setEditUuid] = useState<string | null>(null);
 
   const {
     customFields,
@@ -105,10 +84,14 @@ const HolidaysPage: React.FC = () => {
     [t],
   );
 
-  const handleCreate = () => navigate(holidayCreatePath());
+  const handleCreate = () => {
+    setEditUuid(null);
+    setModalVisible(true);
+  };
   const handleEdit = (record: Holiday) => {
     if (!record?.uuid) return;
-    navigate(holidayEditPath(record.uuid));
+    setEditUuid(record.uuid);
+    setModalVisible(true);
   };
   const handleDelete = async (record: Holiday) => {
     try {
@@ -172,39 +155,12 @@ const HolidaysPage: React.FC = () => {
     void loadDetail(record.uuid);
   };
 
-  const handleFormSuccess = () => {
-    leaveHolidayFormPage();
+  const handleModalSuccess = () => {
+    setModalVisible(false);
+    setEditUuid(null);
     actionRef.current?.reload();
   };
 
-  useSubmitShortcut(() => void holidayFormRef.current?.submit?.(), isFormPage);
-
-  const holidayFormPageHeader = (
-    <>
-      <Space align="center" size={8}>
-        <Button
-          type="text"
-          icon={<ArrowLeftOutlined />}
-          aria-label={t('common.back')}
-          onClick={leaveHolidayFormPage}
-        />
-        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {isCreatePage
-            ? t('app.kuaizhizao.menu.performance-management.holidays.new')
-            : t('app.kuaizhizao.menu.performance-management.holidays.edit')}
-        </Typography.Title>
-      </Space>
-      <DocumentFormPageHeaderActions
-        onCancel={leaveHolidayFormPage}
-        onSaveDraft={() => void holidayFormRef.current?.submit?.()}
-        onPrimarySubmit={() => void holidayFormRef.current?.submit?.()}
-        isCreatePage={isCreatePage}
-        showSaveDraft={false}
-        showCommitSubmit={false}
-        primaryLoading={formSubmitting}
-      />
-    </>
-  );
   const handleCloseDetail = () => {
     setDrawerVisible(false);
     setHolidayDetail(null);
@@ -305,26 +261,6 @@ const HolidaysPage: React.FC = () => {
     ], SALES_DOC_LIST_FIELD_RANK);
   }, [t, customFields, holidayPerms]);
 
-  if (isFormPage) {
-    return (
-      <DocumentFormPageLayout header={holidayFormPageHeader}>
-        <Spin spinning={formSubmitting}>
-          <div className="form-modal-content-inner">
-            <HolidayFormModal
-              embedded
-              open
-              formRef={holidayFormRef}
-              editUuid={isCreatePage ? null : editRouteUuid}
-              onSubmittingChange={setFormSubmitting}
-              onClose={leaveHolidayFormPage}
-              onSuccess={handleFormSuccess}
-            />
-          </div>
-        </Spin>
-      </DocumentFormPageLayout>
-    );
-  }
-
   return (
     <>
       <ListPageTemplate>
@@ -400,6 +336,15 @@ const HolidaysPage: React.FC = () => {
           if (!holidayDetail) return;
           handleEdit(holidayDetail);
         })}
+      />
+      <HolidayFormModal
+        open={modalVisible}
+        onClose={() => {
+          setModalVisible(false);
+          setEditUuid(null);
+        }}
+        editUuid={editUuid}
+        onSuccess={handleModalSuccess}
       />
       <HolidayCnImportModal
         open={importModalVisible}

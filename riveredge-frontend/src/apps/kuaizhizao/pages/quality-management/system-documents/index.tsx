@@ -1,17 +1,21 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionType,
   ProColumns,
+  ProForm,
   ProFormDateTimePicker,
   ProFormDependency,
+  ProFormInstance,
   ProFormItem,
   ProFormSelect,
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Breadcrumb, Button, Col, Empty, Row, Table, Alert, Modal } from 'antd';
+import { App, Breadcrumb, Button, Col, Empty, Row, Space, Spin, Table, Alert, Modal, Typography } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { useLocation, useNavigate } from 'react-router-dom';
 import CodeField from '../../../../../components/code-field';
 import { UniTable } from '../../../../../components/uni-table';
 import {
@@ -21,7 +25,16 @@ import {
   rowActionLabelKeep,
   rowActionViewHistory,
 } from '../../../../../components/uni-action';
-import { FormModalTemplate, MODAL_CONFIG, TwoColumnLayout } from '../../../../../components/layout-templates';
+import {
+  DetailDrawerSection,
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
+  MODAL_CONFIG,
+  TwoColumnLayout,
+} from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import PermissionGuard from '../../../../../components/permission/PermissionGuard';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
@@ -68,6 +81,11 @@ import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import { useCustomFields } from '../../../../../hooks/useCustomFields';
 import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
 import { CustomFieldsFormSection } from '../../../../../components/custom-fields';
+import {
+  SYSTEM_DOCUMENT_LIST_PATH,
+  systemDocumentCreatePath,
+  systemDocumentEditPath,
+} from './systemDocumentPaths';
 
 const RESOURCE = 'kuaizhizao:quality-management-system-documents';
 const SYSTEM_DOCUMENT_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_qms_system_documents';
@@ -75,11 +93,22 @@ const SYSTEM_DOCUMENT_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_qms_system_documents
 const SystemDocumentsPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const editRouteMatch = location.pathname.match(/\/system-documents\/(\d+)\/edit$/);
+  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
+  const isEditPage =
+    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
+  const isCreatePage = location.pathname.endsWith('/system-documents/new');
+  const isFormPage = isCreatePage || isEditPage;
+  const leaveSystemDocumentFormPage = useLeaveFormTab(SYSTEM_DOCUMENT_LIST_PATH);
+  const formPageInitRef = useRef<string | null>(null);
   const actionRef = useRef<ActionType>(null);
-  const formRef = useRef<any>(null);
+  const formRef = useRef<ProFormInstance>();
   const tableRowsRef = useRef<QmsSystemDocument[]>([]);
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<QmsSystemDocument | null>(null);
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [editingForForm, setEditingForForm] = useState<QmsSystemDocument | null>(null);
   const [nav, setNav] = useState<StoredSystemDocumentNav>(() => loadStoredSystemDocumentNav());
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyDoc, setHistoryDoc] = useState<QmsSystemDocument | null>(null);
@@ -110,7 +139,7 @@ const SystemDocumentsPage: React.FC = () => {
   } = useCustomFields({
     tableName: SYSTEM_DOCUMENT_CUSTOM_FIELD_TABLE,
     loadWhenOpen: true,
-    open,
+    open: isFormPage,
   });
 
   const {
@@ -136,11 +165,22 @@ const SystemDocumentsPage: React.FC = () => {
     [t],
   );
 
-  const openCreate = useCallback(() => {
-    setEditing(null);
-    resetSystemDocFormFieldValues();
-    setOpen(true);
-    setTimeout(() => {
+  const handleCreate = useCallback(() => {
+    navigate(systemDocumentCreatePath());
+  }, [navigate]);
+
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      setEditingForForm(null);
+      return;
+    }
+    if (isCreatePage) {
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setEditingForForm(null);
+      resetSystemDocFormFieldValues();
       formRef.current?.resetFields();
       formRef.current?.setFieldsValue({
         doc_type: 'procedure',
@@ -150,26 +190,44 @@ const SystemDocumentsPage: React.FC = () => {
         training_refs_text: '[]',
         attachments: [],
       });
-    }, 0);
-  }, [resetSystemDocFormFieldValues]);
-
-  const fillEditForm = useCallback(
-    async (row: QmsSystemDocument) => {
-      const customFormValues =
-        row.id != null ? await loadSystemDocFormFieldValues(row.id) : {};
-      formRef.current?.setFieldsValue({
-        ...row,
-        evidence_links_text: stringifyEvidenceLinks(row.evidence_links),
-        training_refs_text: stringifyEvidenceLinks(row.training_refs),
-        attachments: mapAttachmentsToUploadList(row.attachments as any),
-        ...customFormValues,
-      });
-    },
-    [loadSystemDocFormFieldValues],
-  );
-  useNewShortcut(() => {
-    if (canCreate) openCreate();
-  });
+      return;
+    }
+    if (!isEditPage || editRouteId == null) return;
+    const initKey = `edit-${editRouteId}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void qualityQmsApi.systemDocuments
+      .get(editRouteId)
+      .then(async (doc) => {
+        const customFormValues = await loadSystemDocFormFieldValues(doc.id);
+        setEditingForForm(doc);
+        formRef.current?.setFieldsValue({
+          ...doc,
+          evidence_links_text: stringifyEvidenceLinks(doc.evidence_links),
+          training_refs_text: stringifyEvidenceLinks(doc.training_refs),
+          attachments: mapAttachmentsToUploadList(doc.attachments as any),
+          ...customFormValues,
+        });
+      })
+      .catch((e: { message?: string }) => {
+        messageApi.error(e?.message || t('common.loadFailed'));
+        leaveSystemDocumentFormPage();
+      })
+      .finally(() => setFormPageLoading(false));
+  }, [
+    editRouteId,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    leaveSystemDocumentFormPage,
+    loadSystemDocFormFieldValues,
+    location.key,
+    messageApi,
+    resetSystemDocFormFieldValues,
+    t,
+  ]);
+  useNewShortcut(isFormPage || !canCreate ? undefined : handleCreate);
 
   const { data: reviewDueSummary } = useQuery({
     queryKey: ['qms-system-documents-review-due'],
@@ -270,12 +328,8 @@ const SystemDocumentsPage: React.FC = () => {
 
   const openEditFromDetail = useCallback((row: QmsSystemDocument) => {
     setDetailOpen(false);
-    setEditing(row);
-    setOpen(true);
-    setTimeout(() => {
-      void fillEditForm(row);
-    }, 0);
-  }, [fillEditForm]);
+    navigate(systemDocumentEditPath(row.id));
+  }, [navigate]);
 
   const columns: ProColumns<QmsSystemDocument>[] = useMemo(() => {
     const customFieldColumns = generateSystemDocCustomFieldColumns();
@@ -424,13 +478,7 @@ const SystemDocumentsPage: React.FC = () => {
                 <Button
                   key="edit"
                   {...rowActionKind('update')}
-                  onClick={() => {
-                    setEditing(row);
-                    setOpen(true);
-                    setTimeout(() => {
-                      void fillEditForm(row);
-                    }, 0);
-                  }}
+                  onClick={() => navigate(systemDocumentEditPath(row.id))}
                 />
               ) : null,
               canUpdate && row.status === 'effective' ? (
@@ -501,16 +549,16 @@ const SystemDocumentsPage: React.FC = () => {
         GLOBAL_DOC_LIST_FIELD_RANK,
       );
   }, [
-      canObsolete,
-      canPublish,
-      canSubmit,
-      canReject,
-      canUpdate,
-      fillEditForm,
-      generateSystemDocCustomFieldColumns,
-      messageApi,
-      openDetail,
-      openVersionHistory,
+    canObsolete,
+    canPublish,
+    canSubmit,
+    canReject,
+    canUpdate,
+    generateSystemDocCustomFieldColumns,
+    messageApi,
+    navigate,
+    openDetail,
+    openVersionHistory,
       statusEnum,
       systemDocListCustomFields,
       t,
@@ -520,6 +568,199 @@ const SystemDocumentsPage: React.FC = () => {
       focusLifecycle,
       standardValueEnum,
     ]);
+
+  const handleSubmit = async (values: Record<string, unknown>) => {
+    try {
+      setFormSubmitting(true);
+      const { customData, standardValues } = extractSystemDocFormValues(values);
+      const payload = {
+        ...standardValues,
+        evidence_links: parseEvidenceLinksText(standardValues.evidence_links_text),
+        training_refs: parseEvidenceLinksText(standardValues.training_refs_text),
+        attachments: normalizeDocumentAttachments(standardValues.attachments),
+      };
+      delete (payload as any).evidence_links_text;
+      delete (payload as any).training_refs_text;
+      if (isEditPage && editingForForm?.id) {
+        await qualityQmsApi.systemDocuments.update(editingForForm.id, payload);
+        await saveSystemDocCustomFieldValues(editingForForm.id, customData);
+      } else {
+        const created = await qualityQmsApi.systemDocuments.create(payload);
+        if (created?.id != null) {
+          await saveSystemDocCustomFieldValues(created.id, customData);
+        }
+        focusLifecycle('pending');
+      }
+      messageApi.success(t('common.saveSuccess'));
+      resetSystemDocFormFieldValues();
+      leaveSystemDocumentFormPage();
+      actionRef.current?.reload();
+    } catch (e: any) {
+      if (e?.message === EVIDENCE_LINKS_PARSE_INVALID_JSON) {
+        messageApi.error(t('app.kuaizhizao.quality.qms.evidenceLinksInvalidJson'));
+      } else {
+        messageApi.error(e?.message || t('common.saveFailed'));
+      }
+    } finally {
+      setFormSubmitting(false);
+    }
+  };
+
+  useSubmitShortcut(() => void formRef.current?.submit?.(), isFormPage);
+
+  const systemDocumentFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveSystemDocumentFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {isCreatePage
+            ? t('app.kuaizhizao.menu.quality-management.system-documents.new')
+            : t('app.kuaizhizao.menu.quality-management.system-documents.edit')}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveSystemDocumentFormPage}
+        onSaveDraft={() => void formRef.current?.submit?.()}
+        onPrimarySubmit={() => void formRef.current?.submit?.()}
+        isCreatePage={isCreatePage}
+        showSaveDraft={false}
+        showCommitSubmit={false}
+        canSubmitAfterSave={false}
+        primaryLoading={formPageLoading || formSubmitting}
+      />
+    </>
+  );
+
+  if (isFormPage) {
+    return (
+      <PermissionGuard
+        permission="kuaizhizao:quality-management-system-documents:read"
+        fallback={<Empty description={t('app.kuaizhizao.quality.qms.noPermission')} style={{ marginTop: 120 }} />}
+      >
+        <DocumentFormPageLayout header={systemDocumentFormPageHeader}>
+          <Spin spinning={formPageLoading || formSubmitting}>
+            <div className="form-modal-content-inner">
+              <ProForm
+                formRef={formRef}
+                grid={false}
+                layout="vertical"
+                submitter={false}
+                onFinish={handleSubmit}
+                onFinishFailed={({ errorFields }) => {
+                  const first = errorFields?.[0];
+                  const errText = first?.errors?.filter(Boolean)[0];
+                  messageApi.error(
+                    errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                  );
+                }}
+                scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+              >
+                <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionBasic')}>
+                  <Row gutter={16}>
+                    <Col span={8}>
+                      <CodeField
+                        name="document_code"
+                        label={t('app.kuaizhizao.quality.qms.documentCode')}
+                        pageCode="kuaizhizao-quality-system-document"
+                        documentId={editingForForm?.id}
+                        autoGenerateOnCreate={isCreatePage}
+                      />
+                    </Col>
+                    <Col span={8}>
+                      <ProFormText name="title" label={t('app.kuaizhizao.quality.qms.title')} rules={[{ required: true }]} />
+                    </Col>
+                    <Col span={8}>
+                      <ProFormSelect
+                        name="doc_type"
+                        label={t('app.kuaizhizao.quality.qms.docTypeLabel')}
+                        options={QMS_DOC_TYPE_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
+                        rules={[{ required: true }]}
+                      />
+                    </Col>
+                    <Col span={8}>
+                      <ProFormText name="version" label={t('app.kuaizhizao.quality.qms.version')} rules={[{ required: true }]} />
+                    </Col>
+                    <Col span={8}>
+                      <ProFormSelect
+                        name="standard_id"
+                        label={t('app.kuaizhizao.quality.qms.applicableStandard')}
+                        options={(standardsEnvelope?.items ?? []).map((s) => ({
+                          value: s.id,
+                          label: `${s.code} ${s.name}`,
+                        }))}
+                      />
+                    </Col>
+                    <Col span={16}>
+                      <ProFormDependency name={['standard_id']}>
+                        {({ standard_id }) => (
+                          <ProFormItem name="clause_ids" label={t('app.kuaizhizao.quality.qms.clauseLabel')}>
+                            <QmsClauseSelect
+                              standardId={standard_id as number | undefined}
+                              multiple
+                              disabled={!standard_id}
+                            />
+                          </ProFormItem>
+                        )}
+                      </ProFormDependency>
+                    </Col>
+                    <Col span={8}>
+                      <ProFormText name="owner_name" label={t('app.kuaizhizao.quality.qms.ownerName')} />
+                    </Col>
+                    <Col span={8}>
+                      <ProFormDateTimePicker name="next_review_at" label={t('app.kuaizhizao.quality.qms.nextReviewAt')} />
+                    </Col>
+                    <Col span={8}>
+                      <ProFormText name="file_url" label={t('app.kuaizhizao.quality.qms.fileUrl')} />
+                    </Col>
+                    <Col span={24}>
+                      <ProFormTextArea name="content" label={t('app.kuaizhizao.quality.qms.content')} fieldProps={{ rows: 3 }} />
+                    </Col>
+                    <Col span={24}>
+                      <ProFormTextArea
+                        name="evidence_links_text"
+                        label={t('app.kuaizhizao.quality.qms.evidenceLinks')}
+                        tooltip={t('app.kuaizhizao.quality.qms.evidenceLinksHint')}
+                        fieldProps={{ rows: 3 }}
+                      />
+                    </Col>
+                    <Col span={24}>
+                      <ProFormTextArea
+                        name="training_refs_text"
+                        label={t('app.kuaizhizao.quality.qms.trainingRefs')}
+                        tooltip={t('app.kuaizhizao.quality.qms.crossAppRefsHint')}
+                        fieldProps={{ rows: 2 }}
+                      />
+                    </Col>
+                    <CustomFieldsFormSection
+                      customFields={systemDocFormCustomFields}
+                      customFieldValues={systemDocFormCustomFieldValues}
+                      gridColumns={3}
+                      embedInParentRow
+                    />
+                    <Col span={24}>
+                      <ProFormTextArea name="remarks" label={t('common.remark')} fieldProps={{ rows: 2 }} />
+                    </Col>
+                  </Row>
+                </DetailDrawerSection>
+                <DetailDrawerSection
+                  titleAccent
+                  title={t('app.uniDetail.sectionAttachments')}
+                  marginBottom={0}
+                >
+                  <DocumentAttachmentsField category="qms_system_document_attachments" label={false} />
+                </DetailDrawerSection>
+              </ProForm>
+            </div>
+          </Spin>
+        </DocumentFormPageLayout>
+      </PermissionGuard>
+    );
+  }
 
   return (
     <PermissionGuard
@@ -577,7 +818,7 @@ const SystemDocumentsPage: React.FC = () => {
           toolBarRender={() =>
             canCreate
               ? [
-                  <Button key="add" type="primary" onClick={openCreate}>
+                  <Button key="add" type="primary" onClick={handleCreate}>
                     {withSingleNewShortcutHint(t('app.kuaizhizao.quality.qms.createDocument'))}
                   </Button>,
                 ]
@@ -740,146 +981,6 @@ const SystemDocumentsPage: React.FC = () => {
           onClose={() => setCirculationDoc(null)}
           onChanged={() => actionRef.current?.reload()}
         />
-
-        <FormModalTemplate
-          title={
-            editing
-              ? t('app.kuaizhizao.quality.qms.editDocument')
-              : t('app.kuaizhizao.quality.qms.createDocument')
-          }
-          open={open}
-          width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
-          grid={false}
-          formRef={formRef}
-          onClose={() => {
-            setOpen(false);
-            setEditing(null);
-            resetSystemDocFormFieldValues();
-          }}
-          onFinish={async (values) => {
-            try {
-              const { customData, standardValues } = extractSystemDocFormValues(values);
-              const payload = {
-                ...standardValues,
-                evidence_links: parseEvidenceLinksText(standardValues.evidence_links_text),
-                training_refs: parseEvidenceLinksText(standardValues.training_refs_text),
-                attachments: normalizeDocumentAttachments(standardValues.attachments),
-              };
-              delete (payload as any).evidence_links_text;
-              delete (payload as any).training_refs_text;
-              if (editing?.id) {
-                await qualityQmsApi.systemDocuments.update(editing.id, payload);
-                await saveSystemDocCustomFieldValues(editing.id, customData);
-              } else {
-                const created = await qualityQmsApi.systemDocuments.create(payload);
-                if (created?.id != null) {
-                  await saveSystemDocCustomFieldValues(created.id, customData);
-                }
-                focusLifecycle('pending');
-              }
-              messageApi.success(t('common.saveSuccess'));
-              setOpen(false);
-              resetSystemDocFormFieldValues();
-              actionRef.current?.reload();
-              return true;
-            } catch (e: any) {
-              if (e?.message === EVIDENCE_LINKS_PARSE_INVALID_JSON) {
-                messageApi.error(t('app.kuaizhizao.quality.qms.evidenceLinksInvalidJson'));
-              } else {
-                messageApi.error(e?.message || t('common.saveFailed'));
-              }
-              return false;
-            }
-          }}
-        >
-          <Row gutter={16}>
-            <Col span={8}>
-              <CodeField
-                name="document_code"
-                label={t('app.kuaizhizao.quality.qms.documentCode')}
-                pageCode="kuaizhizao-quality-system-document"
-                documentId={editing?.id}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormText name="title" label={t('app.kuaizhizao.quality.qms.title')} rules={[{ required: true }]} />
-            </Col>
-            <Col span={8}>
-              <ProFormSelect
-                name="doc_type"
-                label={t('app.kuaizhizao.quality.qms.docTypeLabel')}
-                options={QMS_DOC_TYPE_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
-                rules={[{ required: true }]}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormText name="version" label={t('app.kuaizhizao.quality.qms.version')} rules={[{ required: true }]} />
-            </Col>
-            <Col span={8}>
-              <ProFormSelect
-                name="standard_id"
-                label={t('app.kuaizhizao.quality.qms.applicableStandard')}
-                options={(standardsEnvelope?.items ?? []).map((s) => ({
-                  value: s.id,
-                  label: `${s.code} ${s.name}`,
-                }))}
-              />
-            </Col>
-            <Col span={16}>
-              <ProFormDependency name={['standard_id']}>
-                {({ standard_id }) => (
-                  <ProFormItem name="clause_ids" label={t('app.kuaizhizao.quality.qms.clauseLabel')}>
-                    <QmsClauseSelect
-                      standardId={standard_id as number | undefined}
-                      multiple
-                      disabled={!standard_id}
-                    />
-                  </ProFormItem>
-                )}
-              </ProFormDependency>
-            </Col>
-            <Col span={8}>
-              <ProFormText name="owner_name" label={t('app.kuaizhizao.quality.qms.ownerName')} />
-            </Col>
-            <Col span={8}>
-              <ProFormDateTimePicker name="next_review_at" label={t('app.kuaizhizao.quality.qms.nextReviewAt')} />
-            </Col>
-            <Col span={8}>
-              <ProFormText name="file_url" label={t('app.kuaizhizao.quality.qms.fileUrl')} />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea name="content" label={t('app.kuaizhizao.quality.qms.content')} fieldProps={{ rows: 3 }} />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea
-                name="evidence_links_text"
-                label={t('app.kuaizhizao.quality.qms.evidenceLinks')}
-                tooltip={t('app.kuaizhizao.quality.qms.evidenceLinksHint')}
-                fieldProps={{ rows: 3 }}
-              />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea
-                name="training_refs_text"
-                label={t('app.kuaizhizao.quality.qms.trainingRefs')}
-                tooltip={t('app.kuaizhizao.quality.qms.crossAppRefsHint')}
-                fieldProps={{ rows: 2 }}
-              />
-            </Col>
-            <CustomFieldsFormSection
-              customFields={systemDocFormCustomFields}
-              customFieldValues={systemDocFormCustomFieldValues}
-              gridColumns={3}
-              embedInParentRow
-            />
-            <Col span={24}>
-              <ProFormTextArea name="remarks" label={t('common.remark')} fieldProps={{ rows: 2 }} />
-            </Col>
-            <Col span={24}>
-              <DocumentAttachmentsField category="qms_system_document_attachments" />
-            </Col>
-          </Row>
-        </FormModalTemplate>
     </PermissionGuard>
   );
 };

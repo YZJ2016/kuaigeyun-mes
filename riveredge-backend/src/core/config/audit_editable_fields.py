@@ -37,6 +37,8 @@ _FIELD_META: Dict[str, EditableFieldMeta] = {
     "end_date": {"label": "结束日期", "type": "string"},
     "change_reason": {"label": "变更原因", "type": "text"},
     "effective_date": {"label": "生效日期", "type": "string"},
+    "change_date": {"label": "变更申请日期", "type": "string"},
+    "exchange_rate": {"label": "汇率", "type": "number"},
     "header_changes": {"label": "表头变更", "type": "json"},
     "change_category": {"label": "变更分类", "type": "string"},
     "vendors": {"label": "供应商", "type": "json"},
@@ -74,7 +76,15 @@ _EDITABLE_CATALOG: Dict[str, List[EditableFieldMeta]] = {
     ),
     "purchase_order": _catalog(["delivery_date", "total_amount", "notes", "items"]),
     "quotation": _catalog(
-        ["notes", "items", "total_amount", "total_quantity", "delivery_date", "discount_amount"]
+        [
+            "notes",
+            "items",
+            "total_amount",
+            "total_quantity",
+            "delivery_date",
+            "discount_amount",
+            "exchange_rate",
+        ]
     ),
     "demand": _catalog(["priority", "notes", "delivery_date", "demand_date", "items"]),
     "sales_contract": _catalog(
@@ -91,6 +101,7 @@ _EDITABLE_CATALOG: Dict[str, List[EditableFieldMeta]] = {
             "valid_to",
             "attachments",
             "discount_amount",
+            "exchange_rate",
         ]
     ),
     "purchase_request": _catalog(
@@ -107,10 +118,28 @@ _EDITABLE_CATALOG: Dict[str, List[EditableFieldMeta]] = {
     ),
     "sales_forecast": _catalog(["notes", "items", "forecast_name", "start_date", "end_date", "attachments"]),
     "sales_order_change": _catalog(
-        ["change_reason", "items", "effective_date", "header_changes", "notes", "attachments", "change_category"]
+        [
+            "change_reason",
+            "items",
+            "change_date",
+            "effective_date",
+            "header_changes",
+            "notes",
+            "attachments",
+            "change_category",
+        ]
     ),
     "purchase_order_change": _catalog(
-        ["change_reason", "items", "effective_date", "header_changes", "notes", "attachments", "change_category"]
+        [
+            "change_reason",
+            "items",
+            "change_date",
+            "effective_date",
+            "header_changes",
+            "notes",
+            "attachments",
+            "change_category",
+        ]
     ),
     "purchase_inquiry": _catalog(
         ["notes", "items", "vendors", "inquiry_name", "inquiry_date", "quote_deadline"]

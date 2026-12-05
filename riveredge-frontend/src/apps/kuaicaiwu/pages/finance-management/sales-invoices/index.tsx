@@ -38,7 +38,6 @@ import {
   isSalesInvoiceAudited,
   salesInvoiceReviewRaw,
 } from '../../../utils/salesInvoiceUi';
-import dayjs from 'dayjs';
 import { buildKuaicaiwuPullCreateMenuItems } from '../../../constants/documentActionRegistry';
 import {
   salesInvoiceService,
@@ -90,33 +89,32 @@ const LazySalesInvoicePullSuite = lazy(() =>
 const SalesInvoicesPage: React.FC = () => {
   const actionRef = useRef<ActionType>();
   const pullHandleRef = useRef<SalesInvoicePullHandle | null>(null);
-  const pendingPullOpenRef = useRef<(() => void) | null>(null);
   const [pullSuiteMounted, setPullSuiteMounted] = useState(false);
   const ensurePullSuite = useCallback(() => {
     if (!pullSuiteMounted) setPullSuiteMounted(true);
   }, [pullSuiteMounted]);
-  const bindPullHandle = useCallback((handle: SalesInvoicePullHandle | null) => {
-    pullHandleRef.current = handle;
-    if (!handle) return;
-    const pending = pendingPullOpenRef.current;
-    pendingPullOpenRef.current = null;
-    pending?.();
+  /** 首次点登记/取单时套件还在懒加载，句柄要等它挂载后由 ref 回调送达：先记下动作，挂载后补开 */
+  const pendingPullActionRef = useRef<{
+    method: keyof SalesInvoicePullHandle;
+    copySourceId?: number;
+  } | null>(null);
+  const runPendingPullAction = useCallback(() => {
+    const pending = pendingPullActionRef.current;
+    const handle = pullHandleRef.current;
+    if (!pending || !handle) return;
+    pendingPullActionRef.current = null;
+    if (pending.method === 'openCreate') handle.openCreate(pending.copySourceId);
+    else handle[pending.method]();
   }, []);
-
-  const openPull = useCallback((method: keyof SalesInvoicePullHandle, seed?: Record<string, unknown>) => {
-    const invoke = () => {
-      const handle = pullHandleRef.current;
-      if (!handle) return;
-      if (method === 'openCreate') handle.openCreate(seed);
-      else handle[method]();
-    };
-    if (pullHandleRef.current) {
-      invoke();
-      return;
-    }
-    pendingPullOpenRef.current = invoke;
+  const setPullSuiteHandle = useCallback((handle: SalesInvoicePullHandle | null) => {
+    pullHandleRef.current = handle;
+    if (handle) runPendingPullAction();
+  }, [runPendingPullAction]);
+  const openPull = useCallback((method: keyof SalesInvoicePullHandle, copySourceId?: number) => {
+    pendingPullActionRef.current = { method, copySourceId };
     ensurePullSuite();
-  }, [ensurePullSuite]);
+    queueMicrotask(runPendingPullAction);
+  }, [ensurePullSuite, runPendingPullAction]);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const [tableRows, setTableRows] = useState<SalesInvoice[]>([]);
   const [editVisible, setEditVisible] = useState(false);
@@ -185,7 +183,7 @@ const SalesInvoicesPage: React.FC = () => {
   const handleBatchDelete = async (keys: React.Key[]) => {
     try {
       for (const id of keys) {
-        await apiRequest(`/apps/kuaicaiwu/sales-invoices/${id}`, { method: 'DELETE' });
+        await apiRequest(`/apps/kuaizhizao/sales-invoices/${id}`, { method: 'DELETE' });
       }
       messageApi.success(t(`${P}.batchDeleteSuccess`, { count: keys.length }));
       setSelectedRowKeys([]);
@@ -349,7 +347,7 @@ const SalesInvoicesPage: React.FC = () => {
     if (!editingRecord) return false;
     setEditSubmitting(true);
     try {
-      await apiRequest(`/apps/kuaicaiwu/sales-invoices/${editingRecord.id}`, {
+      await apiRequest(`/apps/kuaizhizao/sales-invoices/${editingRecord.id}`, {
         method: 'PUT',
         data: payload,
       });
@@ -614,7 +612,7 @@ const SalesInvoicesPage: React.FC = () => {
   );
 
   const listRequest = useCallback(
-    async (params: Record<string, any>, sort: Record<string, any> | undefined, _filter: unknown, searchFormValues: Record<string, unknown> = {}) => {
+    async (params: Record<string, any>, sort: Record<string, any> | undefined, _filter: unknown, searchFormValues: Record<string, unknown>) => {
       const listParams = resolveSalesInvoiceListParams(searchFormValues, sort);
       lastListParamsRef.current = listParams;
       const apiParams: SalesInvoiceListParams = {
@@ -722,17 +720,8 @@ const SalesInvoicesPage: React.FC = () => {
                 onClick: () => {
                   const row = tableRows.find((item) => selectedRowKeys.includes(item.id));
                   if (!row) return;
-                  openPull('openCreate', {
-                    customer_id: row.customer_id,
-                    invoice_type: row.invoice_type,
-                    tax_rate: row.tax_rate,
-                    invoice_amount: row.invoice_amount,
-                    invoice_date: dayjs(),
-                    notes: row.notes,
-                    partner_tax_no: row.partner_tax_no,
-                    partner_bank_info: row.partner_bank_info,
-                    partner_address_phone: row.partner_address_phone,
-                  });
+                  // 复制新建带 copy=<源票 id>：新建页签按 id 取源票回填
+                  openPull('openCreate', row.id);
                 },
               },
             ]}
@@ -760,7 +749,7 @@ const SalesInvoicesPage: React.FC = () => {
     {pullSuiteMounted ? (
       <Suspense fallback={null}>
         <LazySalesInvoicePullSuite
-          ref={bindPullHandle}
+          ref={setPullSuiteHandle}
           listActionRef={actionRef}
           inboundNavState={inboundNavStateRef.current}
         />

@@ -61,6 +61,8 @@ export interface SalesOrder {
   review_time?: string;
   review_status?: string;
   review_remarks?: string;
+  /** 打印弹窗里打印按钮的成功点击次数 */
+  print_count?: number;
   salesman_id?: number;
   salesman_name?: string;
   shipping_address?: string;
@@ -181,6 +183,8 @@ export interface SalesOrderItem {
   uuid?: string;
   tenant_id?: number;
   sales_order_id?: number;
+  /** 行号（后端按明细顺序落行，下推时带到下游单据行） */
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
@@ -191,6 +195,10 @@ export interface SalesOrderItem {
   material_unit?: string;
   /** 单位换算因子（业务单位 -> 基础单位） */
   conversion_factor?: number;
+  /** 行双计量：副数量 / 副单位 / 行换算率（1 副单位 = N 主单位） */
+  aux_quantity?: number | string | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | string | null;
   /** 响应字段：与 order_quantity 同源（后端 schema 名 required_quantity） */
   required_quantity?: number;
   /** 订单数量（ORM 字段 order_quantity） */
@@ -355,6 +363,12 @@ export async function getSalesOrder(
       include_duration: includeDuration,
       ...(options.view ? { view: options.view } : {}),
     },
+  });
+}
+
+export async function recordSalesOrderPrint(id: number): Promise<{ print_count: number }> {
+  return apiRequest<{ print_count: number }>(`/apps/kuaizhizao/sales-orders/${id}/print-count`, {
+    method: 'POST',
   });
 }
 

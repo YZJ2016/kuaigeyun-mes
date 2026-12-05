@@ -12,31 +12,46 @@ import type { CSSProperties } from 'react';
 /**
  * Modal 标准配置
  *
- * 新建/编辑类 FormModalTemplate 必须显式传 width，且仅使用以下常量：
- * - SMALL_WIDTH (600)：单栏表单（无 grid 或仅 span:24）
- * - STANDARD_WIDTH (800)：双栏表单（grid + colProps span:12 等）
- * - LARGE_WIDTH (1000)：复杂表单（多块 Row/Col、多步骤、大量字段）
- * - PULL_QUERY_WIDTH (1400)：取单弹窗（与 EXTRA_LARGE_WIDTH 同值）
- * - CONNECTOR_MARKET_WIDTH (1080)：数据源 / 应用连接器选择器（分类标签单行展示）
- * - EXTRA_LARGE_WIDTH (1400)：宽表格预览、多列确认（如 MRP 结果预览）；小屏由 maxWidth 收窄
+ * 宽度：S 单栏、M 双栏、L 三栏、XL 四栏、XXL 取单。
+ * 垂直间距：S / M / L，由 modalViewportTier 写入，不在这里写 top。
+ * SMALL_WIDTH 等旧名与对应档位同值，已有页面继续可用。
+ * 窄屏由全局 max-width: calc(100vw - 32px) 收窄。
  */
 export const MODAL_CONFIG = {
-  /** 标准宽度（双栏） */
+  /** 单栏 */
+  S: 600,
+  /** 双栏 */
+  M: 800,
+  /** 三栏 */
+  L: 1000,
+  /** 四栏 */
+  XL: 1200,
+  /** 取单 */
+  XXL: 1400,
+  /** 垂直间距 S：上下各 24px，不够则压缩正文 */
+  V_S: 24,
+  /** 垂直间距 M：上下各 48px */
+  V_M: 48,
+  /** 垂直间距 L：顶距 96px，底部留视口余量 */
+  V_L: 96,
+  /** L 档至少留出的底边，不够则降到 M */
+  V_L_MIN_BOTTOM: 24,
+  /** 旧名：单栏，同 S */
+  SMALL_WIDTH: 600,
+  /** 旧名：双栏，同 M */
   STANDARD_WIDTH: 800,
-  /** 大宽度（复杂表单） */
+  /** 旧名：三栏，同 L */
   LARGE_WIDTH: 1000,
-  /** 取单弹窗（UniPullQueryModal，大宽表档，同 EXTRA_LARGE_WIDTH） */
+  /** 旧名：取单，同 XXL */
   PULL_QUERY_WIDTH: 1400,
   /** 连接器市场（数据源 / 应用连接器卡片选择，分类 Tab 不换行） */
   CONNECTOR_MARKET_WIDTH: 1080,
-  /** 超大宽度（宽表、多列表格确认） */
+  /** 旧名：宽表，同 XXL */
   EXTRA_LARGE_WIDTH: 1400,
-  /** 小宽度（单栏） */
-  SMALL_WIDTH: 600,
   /** 极小宽度（用于字段极少的表单） */
   TINY_WIDTH: 520,
-  /** Modal body 限高：预留标题+底部+边距约 280px，避免整页出现滚动条 */
-  BODY_MAX_HEIGHT: 'calc(100vh - 280px)',
+  /** 少数页面仍写在 body 上的上限；常规弹窗由垂直分档压缩正文 */
+  BODY_MAX_HEIGHT: 'calc(100vh - 160px)',
 } as const;
 
 /**

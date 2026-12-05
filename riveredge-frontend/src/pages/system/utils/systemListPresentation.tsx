@@ -1,5 +1,6 @@
 /**
- * 系统配置列表展示：启用/类型/标识 → MarkerTag；流程/登录/备份等状态 → StatusTag。
+ * 系统配置列表展示：启用状态走 StatusTag（uni-badge-style）；类型/标识仍用 MarkerTag。
+ * 流程/登录/备份等状态同样走 StatusTag。
  * 系统级多为配置主数据：业务列不堆叠（与主数据 plants 一致）；审计叠列另议。
  */
 import { useEffect, useState } from 'react';
@@ -169,9 +170,9 @@ export function renderSystemActiveTag(
   disabledKey = 'common.disabled',
 ) {
   return (
-    <MarkerTag color={isActive ? 'success' : 'default'}>
+    <StatusTag color={isActive ? 'success' : 'default'}>
       {isActive ? t(enabledKey) : t(disabledKey)}
-    </MarkerTag>
+    </StatusTag>
   );
 }
 

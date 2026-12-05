@@ -290,7 +290,12 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
           size="small"
           rowKey={(r, idx) => String(r.id ?? r.material_id ?? idx)}
           pagination={false}
-          scroll={{ x: showLineWorkOrder ? 940 : 800 }}
+          scroll={{
+            // 销售出库行多：行号 56 + 规格 / 型号 / 客户料号 / 客户品名 500
+            x:
+              (showLineWorkOrder ? 1180 : 1040) +
+              (effective.outbound_type === 'sales_delivery' ? 556 : 0),
+          }}
           dataSource={items}
           columns={[
             ...(showLineWorkOrder

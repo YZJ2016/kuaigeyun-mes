@@ -861,8 +861,7 @@ const UserListPage: React.FC = () => {
         enableRowSelection
         selectedRowKeys={selectedRowKeys}
         onRowSelectionChange={setSelectedRowKeys}
-        showDeleteButton={true}
-        deleteButtonText={t('common.batchDelete')}
+        showDeleteButton
         deleteConfirmTitle={t('field.user.batchDeleteConfirmTitle')}
         deleteConfirmDescription={(c) => t('field.user.batchDeleteConfirmDescription', { count: c })}
         onDelete={handleBatchDelete}

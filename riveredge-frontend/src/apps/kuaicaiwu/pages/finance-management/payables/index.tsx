@@ -5,10 +5,9 @@ import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react'
 import { rowActionKind, rowActionMakePayment, rowActionIssueInvoice } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { ActionType, ProColumns } from '@ant-design/pro-components';
-import { App, Button, Empty, Typography, Modal, Table, Form, InputNumber, theme } from 'antd';
-import { ModalForm, ProForm, ProFormDatePicker, ProFormMoney, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
-import type { ProFormInstance } from '@ant-design/pro-components';
-import { PlusOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Col, Empty, Form, InputNumber, Row, Space, Spin, Table, Typography } from 'antd';
+import { ProForm, ProFormDatePicker, ProFormMoney, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
+import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { apiRequest } from '../../../../../services/api';
 import {
     PAYABLE_LIST_MAX_LIMIT,
@@ -24,7 +23,7 @@ import {
   buildFactoryImportTemplate,
   resolveFactoryImportHeaderIndexMap,
 } from '../../../../../utils/spreadsheetImportTemplate';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { UniTable } from '../../../../../components/uni-table';
 import {
   UniBatchMenuButton,
@@ -39,18 +38,22 @@ import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { isPendingReviewStatus } from '../../../../kuaizhizao/constants/documentStatus';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
 import {
+    DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+    DocumentFormPageHeaderActions,
+    DocumentFormPageLayout,
     ListPageTemplate,
-    MODAL_CONFIG,
-    MODAL_NESTED_ABOVE_PARENT_OFFSET,
 } from '../../../../../components/layout-templates';
-import { financeColFull, financeColHalf, financeFormGridProps } from '../../../utils/financeFormLayout';
 import {
-  FINANCE_PULL_PREVIEW_DETAIL_CLASS,
-  FINANCE_PULL_PREVIEW_DETAIL_TABLE_CLASS,
-  FINANCE_PULL_PREVIEW_DETAIL_TITLE_CLASS,
-  FINANCE_PULL_PREVIEW_FORM_CLASS,
+    uniTabKey,
+    useLeaveFormTab,
+} from '../../../../../components/uni-tabs/navigateClosingTab';
+import {
+    FINANCE_PULL_PREVIEW_DETAIL_CLASS,
+    FINANCE_PULL_PREVIEW_DETAIL_TABLE_CLASS,
+    FINANCE_PULL_PREVIEW_DETAIL_TITLE_CLASS,
 } from '../shared/financePullPreviewLayout';
 import '../shared/financePullPreview.less';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { renderDocumentPaymentMethodDisplay } from '../../../../kuaizhizao/components/PaymentMethodWithMixFormItems';
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import {
@@ -78,7 +81,6 @@ import {
 } from '../../../../kuaizhizao/utils/documentFieldDisplay';
 import {
   FINANCE_DOC_PINNED_STATUS_FIELD,
-  buildFinanceAmountSummaryFieldMeta,
   financeDocCodePartnerSearchColumns,
   financeDocCreatedUpdatedColumns,
   parseFinanceAgingUrlFilters,
@@ -113,13 +115,24 @@ import {
   pullReceiptSelectedIdsAsRowKeys,
   sumPullReceiptLineAmounts,
   reconcilePullReceiptLinesForHeaderAmount,
-  type PullReceiptFinanceDetailLine,
+    type PullReceiptFinanceDetailLine,
 } from '../../../../kuaizhizao/utils/pullReceiptFinanceLines';
+import {
+    financeCreatePath,
+    financeDetailPath,
+    financeEditPath,
+    financeListPath,
+    matchFinanceFormRoute,
+    openFinancePullFormPage,
+    readFinancePullDraft,
+    replaceFinanceFormTabWith,
+} from '../shared/financeFormTab';
 
 const P = 'app.kuaicaiwu.payable';
 const PAYABLE_RESOURCE = 'kuaicaiwu:payable';
 const PAYMENT_RESOURCE = 'kuaicaiwu:payment';
 const PURCHASE_INVOICE_RESOURCE = 'kuaicaiwu:purchase-invoice';
+const PAYABLE_ROUTE = 'payables';
 
 type PullPreviewKind = 'purchase_order' | 'purchase_receipt';
 
@@ -142,13 +155,11 @@ function canCorrectPayableRow(record: Payable): boolean {
 const PayableList: React.FC = () => {
     const actionRef = useRef<ActionType>();
     const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
-    const createFormRef = useRef<ProFormInstance>(null);
-    const [pullForm] = Form.useForm();
-    const [createModalVisible, setCreateModalVisible] = useState(false);
-    const [createSeed, setCreateSeed] = useState<Record<string, unknown> | undefined>(undefined);
-    const [editingRecord, setEditingRecord] = useState<Payable | null>(null);
-    const [pullPreviewOpen, setPullPreviewOpen] = useState(false);
-    const [pullPreviewLoading, setPullPreviewLoading] = useState(false);
+    /** 页签表单的受控 form：取单明细与表头金额联动要用 useWatch / setFieldsValue */
+    const [createForm] = Form.useForm();
+    const [formPageLoading, setFormPageLoading] = useState(false);
+    const [formSubmitting, setFormSubmitting] = useState(false);
+    const [editingForForm, setEditingForForm] = useState<Payable | null>(null);
     const [pullSubmitting, setPullSubmitting] = useState(false);
     const [pullPreviewData, setPullPreviewData] = useState<PayablePullPreview | null>(null);
     const [pullPreviewSourceIds, setPullPreviewSourceIds] = useState<number[]>([]);
@@ -159,8 +170,6 @@ const PayableList: React.FC = () => {
     const pullFromPurchaseOrderOpenRef = useRef<(() => void) | null>(null);
     const pullFromPurchaseReceiptCloseRef = useRef<(() => void) | null>(null);
     const pullFromPurchaseReceiptOpenRef = useRef<(() => void) | null>(null);
-    const { token } = theme.useToken();
-    const pullPreviewZIndex = token.zIndexPopupBase + MODAL_NESTED_ABOVE_PARENT_OFFSET * 2;
     const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
     const [tableRows, setTableRows] = useState<Payable[]>([]);
     const [payableFilterAmountTotals, setPayableFilterAmountTotals] = useState<
@@ -171,6 +180,23 @@ const PayableList: React.FC = () => {
     const { message: messageApi } = App.useApp();
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
+    const location = useLocation();
+    const { isCreatePage, isEditPage, editRouteId, isFormPage } = matchFinanceFormRoute(
+        location.pathname,
+        PAYABLE_ROUTE,
+    );
+    const listPath = financeListPath(PAYABLE_ROUTE);
+    const leavePayableFormPage = useLeaveFormTab(listPath);
+    const formPageSearch = new URLSearchParams(location.search);
+    /** 取单新建页签：地址栏带 flow，预览结果由取单弹窗经 location.state 交过来 */
+    const isPullCreatePage = isCreatePage && formPageSearch.has('flow');
+    const pullDraft = isPullCreatePage
+        ? readFinancePullDraft<PayablePullPreview>(location.state)
+        : null;
+    /** 复制新建页签只认地址栏 copy=<源单 id>：dayjs 进 location.state 会被克隆掉原型，初值按 id 取源单回填 */
+    const copySourceId = isCreatePage ? Number(formPageSearch.get('copy') || 0) : 0;
+    const formPageInitRef = useRef<string | null>(null);
+    const commitAfterSaveRef = useRef(false);
     const [searchParams, setSearchParams] = useSearchParams();
     const urlAgingFilters = useMemo(() => parseFinanceAgingUrlFilters(searchParams), [searchParams]);
     const pullFromPurchaseOrderAction = getKuaicaiwuDocumentAction('payable.pull_from_purchase_order');
@@ -448,6 +474,20 @@ const PayableList: React.FC = () => {
         load();
     }, []);
 
+    /** 表单页签保存后离开：有记录就转详情页签，否则回列表 */
+    const closeFormPageTo = (recordId?: number | null) => {
+        void actionRef.current?.reload();
+        if (recordId != null) {
+            replaceFinanceFormTabWith(
+                navigate,
+                financeDetailPath(PAYABLE_ROUTE, recordId),
+                uniTabKey(location.pathname, location.search),
+            );
+            return;
+        }
+        leavePayableFormPage();
+    };
+
     const handleCreate = async (values: any) => {
         const today = formatDateTime(dayjs(), 'YYYY-MM-DD');
         const data: PayableCreateData = {
@@ -466,18 +506,29 @@ const PayableList: React.FC = () => {
             notes: values.notes,
             attachments: normalizeDocumentAttachments(values.attachments),
         };
-        const created = await payableService.createPayable(data);
-        messageApi.success(t('common.createSuccess'));
-        setCreateModalVisible(false);
-    actionRef.current?.reload();
-        if (created?.id) {
-            navigate(`/apps/kuaicaiwu/finance-management/payables/${created.id}`);
+        const commit = commitAfterSaveRef.current;
+        commitAfterSaveRef.current = false;
+        try {
+            const created = await payableService.createPayable(data);
+            if (commit && created?.id) {
+                try {
+                    await payableService.commitPayable(created.id);
+                } catch (error: any) {
+                    messageApi.error(error?.message || t('common.operationFailed'));
+                    // 单已建出、只是提交失败：同样转到详情页签处理
+                    closeFormPageTo(created.id);
+                    return false;
+                }
+                messageApi.success(t(`${P}.toolbar.submitted`));
+            } else {
+                messageApi.success(t('common.createSuccess'));
+            }
+            closeFormPageTo(created?.id);
+            return true;
+        } catch (error: any) {
+            messageApi.error(error?.message || t('common.operationFailed'));
+            return false;
         }
-        return true;
-    };
-
-    const openEdit = (record: Payable) => {
-        setEditingRecord(record);
     };
 
     const executeDeleteOne = async (record: Payable) => {
@@ -491,38 +542,34 @@ const PayableList: React.FC = () => {
     };
 
     const handleUpdate = async (values: any) => {
-        if (!editingRecord) return false;
+        if (!editingForForm) return false;
         const today = formatDateTime(dayjs(), 'YYYY-MM-DD');
         try {
-            await payableService.updatePayable(editingRecord.id, {
+            const commit = commitAfterSaveRef.current;
+            commitAfterSaveRef.current = false;
+            await payableService.updatePayable(editingForForm.id, {
                 supplier_id: values.supplier_id,
                 supplier_name:
                     supplierOptions.find((o) => o.value === values.supplier_id)?.label ||
-                    editingRecord.supplier_name,
+                    editingForForm.supplier_name,
                 total_amount: values.total_amount,
                 due_date: values.due_date || today,
                 business_date: values.business_date || today,
                 notes: values.notes,
                 attachments: normalizeDocumentAttachments(values.attachments),
             });
-            messageApi.success(t('common.updateSuccess'));
-            setEditingRecord(null);
-            actionRef.current?.reload();
+            if (commit) {
+                await payableService.commitPayable(editingForForm.id);
+                messageApi.success(t(`${P}.toolbar.submitted`));
+            } else {
+                messageApi.success(t('common.updateSuccess'));
+            }
+            closeFormPageTo(editingForForm.id);
             return true;
         } catch (error: any) {
             messageApi.error(error?.message || t('common.updateFailed'));
             return false;
         }
-    };
-
-    const resetPullPreview = () => {
-        setPullPreviewOpen(false);
-        setPullPreviewSourceIds([]);
-        setPullPreviewData(null);
-        setPullPreviewKind(null);
-        setPullReceiptSelectedIds([]);
-        setPullReceiptLineAmounts({});
-        pullForm.resetFields();
     };
 
     const openPullPreview = async (
@@ -535,11 +582,6 @@ const PayableList: React.FC = () => {
             .filter((id) => Number.isFinite(id) && id > 0);
         if (!sourceIds.length) return;
         options?.closeSourceModal?.();
-        setPullPreviewKind(kind);
-        setPullPreviewOpen(false);
-        setPullPreviewLoading(true);
-        setPullPreviewData(null);
-        setPullPreviewSourceIds(sourceIds);
         const hideLoading = messageApi.loading(t(`${P}.pullPreviewLoading`), 0);
         try {
             const data =
@@ -553,7 +595,6 @@ const PayableList: React.FC = () => {
                     payableCapabilityReasonMessage(data.blocking_reason, t)
                         || t(`${P}.pullPreviewBlocked`),
                 );
-                resetPullPreview();
                 options?.reopenSourceModal?.();
                 return;
             }
@@ -567,21 +608,22 @@ const PayableList: React.FC = () => {
                 ) || 0;
             if (maxPush <= 0) {
                 messageApi.warning(t(`${P}.pullNoPayableAmount`));
-                resetPullPreview();
                 options?.reopenSourceModal?.();
                 return;
             }
-            setPullPreviewData(data);
-            setPullPreviewOpen(true);
+            // 预览结果交给新建页签填写，列表上不再开填写弹窗
+            openFinancePullFormPage(navigate, PAYABLE_ROUTE, {
+                kind,
+                sourceIds,
+                preview: data,
+            });
         } catch (e: any) {
             messageApi.error(
                 e?.response?.data?.detail?.message || e?.response?.data?.detail || e?.message || t(`${P}.loadSourceFailed`),
             );
-            resetPullPreview();
             options?.reopenSourceModal?.();
         } finally {
             hideLoading();
-            setPullPreviewLoading(false);
         }
     };
 
@@ -759,7 +801,7 @@ const PayableList: React.FC = () => {
                 : pullFromPurchaseReceiptAction.sourceLabel;
         setPullSubmitting(true);
         try {
-            await payableService.createPayable({
+            const created = await payableService.createPayable({
                 source_type: pullPreviewKind,
                 source_id: pullPreviewSourceIds[0],
                 source_code: pullPreviewData.source_code || '',
@@ -788,8 +830,7 @@ const PayableList: React.FC = () => {
                 pull_receipt_lines: pullReceiptLines,
             });
             messageApi.success(t(`${P}.pullCreateSuccess`, { target: pullFromPurchaseOrderAction.targetLabel }));
-            resetPullPreview();
-    actionRef.current?.reload();
+            closeFormPageTo(created?.id);
             return true;
         } catch (e: any) {
             messageApi.error(
@@ -809,7 +850,6 @@ const PayableList: React.FC = () => {
                     0,
                 ),
         ) || 0;
-    const pullPreviewTargetLabel = pullFromPurchaseOrderAction.targetLabel;
 
     const pullFormInitialValues = useMemo(() => {
         if (!pullPreviewData || !pullPreviewKind) return undefined;
@@ -844,32 +884,115 @@ const PayableList: React.FC = () => {
         t,
     ]);
 
+    // 取单预览的初值与明细行默认勾选每个页签只灌一次：后到的数据若再触发本 effect，
+    // 会把用户已改的金额、已调整的行勾选冲回预览值
+    const pullFormAppliedRef = useRef<string | null>(null);
     useEffect(() => {
-        if (!pullPreviewOpen || pullPreviewLoading || !pullFormInitialValues) return;
-        pullForm.setFieldsValue(pullFormInitialValues);
-    }, [pullPreviewOpen, pullPreviewLoading, pullFormInitialValues, pullForm]);
+        if (!isPullCreatePage || !pullFormInitialValues) return;
+        if (pullFormAppliedRef.current === location.key) return;
+        pullFormAppliedRef.current = location.key;
+        const lines =
+            pullPreviewKind === 'purchase_receipt'
+                ? ((pullPreviewData?.detail_lines ?? []) as PullReceiptFinanceDetailLine[])
+                : [];
+        if (lines.length) {
+            const { selectedItemIds, amounts } = initPullReceiptLineSelection(lines);
+            setPullReceiptSelectedIds(selectedItemIds);
+            setPullReceiptLineAmounts(amounts);
+            const sum = sumPullReceiptLineAmounts(selectedItemIds, amounts);
+            if (sum > 0) {
+                createForm.setFieldsValue({ ...pullFormInitialValues, total_amount: sum });
+                return;
+            }
+        }
+        createForm.setFieldsValue(pullFormInitialValues);
+    }, [isPullCreatePage, pullFormInitialValues, pullPreviewKind, pullPreviewData, createForm, location.key]);
 
+    // 页签表单初始化：空白 / 复制新建灌默认值或源单初值，编辑取详情回填（与行内「更正」同一门禁）
     useEffect(() => {
-        if (!pullPreviewOpen || pullPreviewKind !== 'purchase_receipt' || !pullPreviewData) return;
-        const lines = (pullPreviewData.detail_lines ?? []) as PullReceiptFinanceDetailLine[];
-        if (!lines.length) {
-            setPullReceiptSelectedIds([]);
-            setPullReceiptLineAmounts({});
+        if (!isFormPage) {
+            formPageInitRef.current = null;
+            setEditingForForm(null);
             return;
         }
-        const { selectedItemIds, amounts } = initPullReceiptLineSelection(lines);
-        setPullReceiptSelectedIds(selectedItemIds);
-        setPullReceiptLineAmounts(amounts);
-        const sum = sumPullReceiptLineAmounts(selectedItemIds, amounts);
-        if (sum > 0) {
-            pullForm.setFieldsValue({ total_amount: sum });
+        if (isCreatePage) {
+            const initKey = `create-${location.key}`;
+            if (formPageInitRef.current === initKey) return;
+            formPageInitRef.current = initKey;
+            setEditingForForm(null);
+            createForm.resetFields();
+            if (pullDraft) {
+                setPullPreviewKind(pullDraft.kind as PullPreviewKind);
+                setPullPreviewSourceIds(pullDraft.sourceIds);
+                setPullPreviewData(pullDraft.preview);
+                return;
+            }
+            if (copySourceId > 0) {
+                setFormPageLoading(true);
+                void payableService
+                    .getPayable(copySourceId)
+                    .then((source) => {
+                        createForm.setFieldsValue({
+                            supplier_id: source.supplier_id,
+                            total_amount: Number(source.total_amount),
+                            business_date: dayjs(),
+                            due_date: source.due_date ? dayjs(source.due_date) : dayjs().add(30, 'day'),
+                            notes: source.notes,
+                        });
+                    })
+                    .catch((error) => {
+                        messageApi.error(error?.message || t('common.loadFailed'));
+                        leavePayableFormPage();
+                    })
+                    .finally(() => setFormPageLoading(false));
+            }
+            return;
         }
-    }, [pullPreviewOpen, pullPreviewKind, pullPreviewData, pullForm]);
+        if (!isEditPage || editRouteId == null) return;
+        const initKey = `edit-${editRouteId}`;
+        if (formPageInitRef.current === initKey) return;
+        formPageInitRef.current = initKey;
+        setFormPageLoading(true);
+        void payableService
+            .getPayable(editRouteId)
+            .then((detail) => {
+                if (!canCorrectPayableRow(detail)) {
+                    messageApi.error(t(`${P}.editNotAllowed`));
+                    leavePayableFormPage();
+                    return;
+                }
+                setEditingForForm(detail);
+                createForm.setFieldsValue({
+                    supplier_id: detail.supplier_id,
+                    total_amount: detail.total_amount,
+                    business_date: detail.business_date ? dayjs(detail.business_date) : dayjs(),
+                    due_date: detail.due_date ? dayjs(detail.due_date) : undefined,
+                    notes: detail.notes,
+                });
+            })
+            .catch((error) => {
+                messageApi.error(error?.message || t('common.loadFailed'));
+                leavePayableFormPage();
+            })
+            .finally(() => setFormPageLoading(false));
+    }, [
+        copySourceId,
+        createForm,
+        editRouteId,
+        isCreatePage,
+        isEditPage,
+        isFormPage,
+        leavePayableFormPage,
+        location.key,
+        messageApi,
+        pullDraft,
+        t,
+    ]);
 
-    const pullTotalAmountWatch = Form.useWatch('total_amount', pullForm);
+    const pullTotalAmountWatch = Form.useWatch('total_amount', createForm);
 
     useEffect(() => {
-        if (!pullPreviewOpen || pullPreviewKind !== 'purchase_receipt' || !pullPreviewData) return;
+        if (!isPullCreatePage || pullPreviewKind !== 'purchase_receipt' || !pullPreviewData) return;
         if (pullReceiptSelectedIds.length === 0) return;
         const target = Number(pullTotalAmountWatch || 0);
         if (!(target > 0)) return;
@@ -886,7 +1009,7 @@ const PayableList: React.FC = () => {
             setPullReceiptSelectedIds(reconciled.selectedItemIds);
         }
     }, [
-        pullPreviewOpen,
+        isPullCreatePage,
         pullPreviewKind,
         pullPreviewData,
         pullReceiptSelectedIds,
@@ -894,29 +1017,28 @@ const PayableList: React.FC = () => {
         pullTotalAmountWatch,
     ]);
 
-    const handlePullPreviewOk = async () => {
-        if (pullPreviewLoading || !pullPreviewData) {
-            messageApi.warning(t(`${P}.pullPreviewIncomplete`));
-            return;
-        }
-        if (pullPreviewData.has_blocking_issues) {
-            messageApi.warning(
-                payableCapabilityReasonMessage(pullPreviewData.blocking_reason, t)
-                    || t(`${P}.pullPreviewBlocked`),
-            );
-            return;
-        }
-        if (pullPreviewMaxPush <= 0) {
-            messageApi.warning(t(`${P}.pullNoPayableAmount`));
-            return;
-        }
+    const handlePayableFormFinish = async (values: any) => {
+        setFormSubmitting(true);
         try {
-            const values = await pullForm.validateFields();
-            await handlePullCreateSubmit(values);
-        } catch {
-            messageApi.warning(t(`${P}.pullFormValidationFailed`));
+            if (pullDraft) return await handlePullCreateSubmit(values);
+            if (isEditPage) return await handleUpdate(values);
+            return await handleCreate(values);
+        } finally {
+            setFormSubmitting(false);
         }
     };
+
+    /** 页签顶栏的保存 / 提交：提交中忽略重复点击，避免连点建出两张单 */
+    const submitPayableForm = (commit: boolean) => {
+        if (formSubmitting || pullSubmitting) return;
+        commitAfterSaveRef.current = commit;
+        createForm.submit?.();
+    };
+
+    useSubmitShortcut(() => {
+        commitAfterSaveRef.current = false;
+        createForm.submit?.();
+    }, isFormPage);
 
     const pullTableColumns: ProColumns<PayablePullCandidate>[] = useMemo(
         () => [
@@ -1307,7 +1429,7 @@ const PayableList: React.FC = () => {
                         <Button
                             key="ed"
                             {...rowActionKind('update')}
-                            onClick={() => openEdit(record)}
+                            onClick={() => navigate(financeEditPath(PAYABLE_ROUTE, record.id))}
                         />,
                     );
                 }
@@ -1346,12 +1468,254 @@ const PayableList: React.FC = () => {
             buildUniReportSummaryFooter({
                 columns: alignedPayableColumns,
                 summaryFields: [...PAYABLE_LIST_AMOUNT_SUMMARY_FIELDS],
-                fieldMeta: buildFinanceAmountSummaryFieldMeta(PAYABLE_LIST_AMOUNT_SUMMARY_FIELDS),
                 pageData: tableRows as Record<string, unknown>[],
                 globalSummary: payableFilterAmountTotals,
             }),
         [alignedPayableColumns, tableRows, payableFilterAmountTotals],
     );
+
+    const formPageBusy = formPageLoading || formSubmitting || pullSubmitting;
+    const pullDetailLines =
+        pullPreviewKind === 'purchase_receipt'
+            ? ((pullPreviewData?.detail_lines ?? []) as PullReceiptFinanceDetailLine[])
+            : [];
+
+    const payableFormPageHeader = (
+        <>
+            <Space align="center" size={8}>
+                <Button
+                    type="text"
+                    icon={<ArrowLeftOutlined />}
+                    aria-label={t('common.back')}
+                    onClick={leavePayableFormPage}
+                />
+                <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+                    {isCreatePage
+                        ? t('app.kuaizhizao.menu.finance-management.payables.new')
+                        : t('app.kuaizhizao.menu.finance-management.payables.edit')}
+                </Typography.Title>
+            </Space>
+            <DocumentFormPageHeaderActions
+                onCancel={leavePayableFormPage}
+                onSaveDraft={() => submitPayableForm(false)}
+                onPrimarySubmit={() => submitPayableForm(true)}
+                isCreatePage={isCreatePage}
+                showSaveDraft
+                saveDraftLabel={t('common.save')}
+                primaryCreateLabel={t('common.submit')}
+                primarySaveLabel={t('common.submit')}
+                primaryLoading={formPageBusy}
+                saveDraftLoading={formPageBusy}
+            />
+        </>
+    );
+
+    if (isFormPage) {
+        return (
+            <DocumentFormPageLayout header={payableFormPageHeader}>
+                <Spin spinning={formPageBusy}>
+                    <div className="form-modal-content-inner">
+                        {isPullCreatePage && !pullDraft ? (
+                            <Alert type="error" showIcon title={t('app.kuaicaiwu.pullForm.draftMissing')} />
+                        ) : (
+                            <ProForm
+                                form={createForm}
+                                grid={false}
+                                layout="vertical"
+                                submitter={false}
+                                onFinish={handlePayableFormFinish}
+                                onFinishFailed={({ errorFields }) => {
+                                    const first = errorFields?.[0];
+                                    const errText = first?.errors?.filter(Boolean)[0];
+                                    messageApi.error(
+                                        errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                                    );
+                                }}
+                                scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+                            >
+                                <Row gutter={16}>
+                                    {pullDraft ? (
+                                        <>
+                                            <Col span={8}>
+                                                <ProFormText
+                                                    name="source_code"
+                                                    label={t(`${P}.pullCol.sourceCode`)}
+                                                    readonly
+                                                />
+                                            </Col>
+                                            <Col span={8}>
+                                                <ProFormText
+                                                    name="supplier_name"
+                                                    label={t('app.kuaicaiwu.common.supplier')}
+                                                    readonly
+                                                />
+                                            </Col>
+                                        </>
+                                    ) : (
+                                        <Col span={8}>
+                                            <ProFormSelect
+                                                name="supplier_id"
+                                                label={t('app.kuaicaiwu.common.supplier')}
+                                                options={supplierOptions}
+                                                rules={[{ required: true, message: t('app.kuaicaiwu.common.selectSupplier') }]}
+                                                placeholder={t('app.kuaicaiwu.common.selectSupplier')}
+                                            />
+                                        </Col>
+                                    )}
+                                    <Col span={8}>
+                                        <ProFormMoney
+                                            name="total_amount"
+                                            label={t(`${P}.col.amount`)}
+                                            min={0.01}
+                                            {...(pullDraft
+                                                ? {
+                                                      max: pullPreviewMaxPush,
+                                                      rules: [{ required: true, message: t(`${P}.amountRequired`) }],
+                                                  }
+                                                : { rules: [{ required: true }] })}
+                                        />
+                                    </Col>
+                                    <Col span={8}>
+                                        <ProFormDatePicker
+                                            name="business_date"
+                                            label={t('app.kuaicaiwu.common.businessDate')}
+                                            fieldProps={{ style: { width: '100%' } }}
+                                        />
+                                    </Col>
+                                    <Col span={8}>
+                                        <ProFormDatePicker
+                                            name="due_date"
+                                            label={t('app.kuaicaiwu.common.dueDate')}
+                                            rules={[{ required: true }]}
+                                            fieldProps={buildFutureDateShortcutFieldProps({
+                                                getForm: () => createForm,
+                                                fieldName: 'due_date',
+                                                baseFieldName: 'business_date',
+                                                t,
+                                            })}
+                                        />
+                                    </Col>
+                                    <Col span={24}>
+                                        <ProFormTextArea name="notes" label={t('common.remark')} />
+                                    </Col>
+                                </Row>
+                                {pullDraft && pullPreviewKind === 'purchase_receipt' ? (
+                                    <div className={FINANCE_PULL_PREVIEW_DETAIL_CLASS}>
+                                        <Typography.Paragraph strong className={FINANCE_PULL_PREVIEW_DETAIL_TITLE_CLASS}>
+                                            {t(`${P}.pull.detailTitle`)}
+                                        </Typography.Paragraph>
+                                        {pullDetailLines.length > 0 ? (
+                                            <div className={FINANCE_PULL_PREVIEW_DETAIL_TABLE_CLASS}>
+                                                <Table<PullReceiptFinanceDetailLine>
+                                                    size="small"
+                                                    dataSource={pullDetailLines}
+                                                    rowKey={pullReceiptDetailLineRowKey}
+                                                    pagination={false}
+                                                    scroll={{ x: 980 }}
+                                                    rowSelection={{
+                                                        selectedRowKeys: pullReceiptSelectedIdsAsRowKeys(pullReceiptSelectedIds),
+                                                        onChange: (keys) => {
+                                                            const ids = keys.map((k) => Number(k)).filter((id) => id > 0);
+                                                            setPullReceiptSelectedIds(ids);
+                                                            const sum = sumPullReceiptLineAmounts(ids, pullReceiptLineAmounts);
+                                                            if (sum > 0) {
+                                                                createForm.setFieldsValue({ total_amount: sum });
+                                                            }
+                                                        },
+                                                        getCheckboxProps: (row) => ({
+                                                            disabled: Number(row.max_push_amount ?? 0) <= 0,
+                                                        }),
+                                                    }}
+                                                    columns={[
+                                                        {
+                                                            title: t(`${P}.pull.col.lineNo`),
+                                                            dataIndex: 'line_no',
+                                                            width: 56,
+                                                            align: 'center',
+                                                        },
+                                                        {
+                                                            title: t(`${P}.pull.col.materialCode`),
+                                                            dataIndex: 'material_code',
+                                                            width: 120,
+                                                            ellipsis: true,
+                                                        },
+                                                        {
+                                                            title: t(`${P}.pull.col.materialName`),
+                                                            dataIndex: 'material_name',
+                                                            width: 140,
+                                                            ellipsis: true,
+                                                        },
+                                                        {
+                                                            title: t(`${P}.pull.col.lineAmount`),
+                                                            dataIndex: 'amount',
+                                                            width: 100,
+                                                            align: 'right',
+                                                            render: (v: number) => formatPullMoney(v),
+                                                        },
+                                                        {
+                                                            title: t(`${P}.pull.col.occupiedAmount`),
+                                                            dataIndex: 'occupied_amount',
+                                                            width: 100,
+                                                            align: 'right',
+                                                            render: (v: number) => formatPullMoney(v),
+                                                        },
+                                                        {
+                                                            title: t(`${P}.pull.col.payableableAmount`),
+                                                            dataIndex: 'max_push_amount',
+                                                            width: 100,
+                                                            align: 'right',
+                                                            render: (v: number) => formatPullMoney(v),
+                                                        },
+                                                        {
+                                                            title: t(`${P}.pull.col.thisPayableAmount`),
+                                                            width: 130,
+                                                            align: 'right',
+                                                            render: (_, row) => {
+                                                                const id = row.purchase_receipt_item_id;
+                                                                const selected = pullReceiptSelectedIds.includes(id);
+                                                                const cap = Number(row.max_push_amount ?? 0);
+                                                                return (
+                                                                    <InputNumber
+                                                                        size="small"
+                                                                        min={0}
+                                                                        max={cap}
+                                                                        precision={2}
+                                                                        disabled={!selected || cap <= 0}
+                                                                        value={pullReceiptLineAmounts[id]}
+                                                                        onChange={(val) => {
+                                                                            const next = Number(val ?? 0);
+                                                                            const merged = { ...pullReceiptLineAmounts, [id]: next };
+                                                                            setPullReceiptLineAmounts(merged);
+                                                                            const sum = sumPullReceiptLineAmounts(
+                                                                                pullReceiptSelectedIds,
+                                                                                merged,
+                                                                            );
+                                                                            createForm.setFieldsValue({ total_amount: sum });
+                                                                        }}
+                                                                        style={{ width: '100%' }}
+                                                                    />
+                                                                );
+                                                            },
+                                                        },
+                                                    ]}
+                                                />
+                                            </div>
+                                        ) : (
+                                            <Empty
+                                                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                                                description={t(`${P}.pull.detailEmpty`)}
+                                            />
+                                        )}
+                                    </div>
+                                ) : null}
+                                <DocumentAttachmentsField category="payable_attachments" />
+                            </ProForm>
+                        )}
+                    </div>
+                </Spin>
+            </DocumentFormPageLayout>
+        );
+    }
 
     return (
         <>
@@ -1406,16 +1770,13 @@ const PayableList: React.FC = () => {
                 rowKey="id"
                 showCreateButton={false}
                 createButtonText={t(`${P}.createTitle`)}
-                onCreate={() => setCreateModalVisible(true)}
+                onCreate={() => navigate(financeCreatePath(PAYABLE_ROUTE))}
                 toolBarRender={() => [
                     <UniPullCreateToolbar
-                        key="create-payable-with-pull"
-                        createIcon={<PlusOutlined />}
-                        createLabel={t(`${P}.createTitle`)}
-                        onCreate={() => {
-                            setCreateSeed(undefined);
-                            setCreateModalVisible(true);
-                        }}
+                    key="create-payable-with-pull"
+                    createIcon={<PlusOutlined />}
+                    createLabel={t(`${P}.createTitle`)}
+                    onCreate={() => navigate(financeCreatePath(PAYABLE_ROUTE))}
                         menuItems={[
                             ...buildKuaicaiwuPullCreateMenuItems([
                                 {
@@ -1443,14 +1804,8 @@ const PayableList: React.FC = () => {
                                 onClick: () => {
                                     const row = selectedRecordsForBatch[0];
                                     if (!row || isPurchaseReturnOffsetPayable(row)) return;
-                                    setCreateSeed({
-                                        supplier_id: row.supplier_id,
-                                        total_amount: row.total_amount,
-                                        business_date: dayjs(),
-                                        due_date: row.due_date ? dayjs(row.due_date) : dayjs().add(30, 'day'),
-                                        notes: row.notes,
-                                    });
-                                    setCreateModalVisible(true);
+                                    // 复制新建带 copy 参数：与已打开的空白新建页签各占一个页签
+                                    navigate(`${financeCreatePath(PAYABLE_ROUTE)}?copy=${row.id}`);
                                 },
                             },
                         ]}
@@ -1686,295 +2041,6 @@ const PayableList: React.FC = () => {
                 pullQuery={pullFromPurchaseReceiptQuery.pullQuery}
                 okText={pullFromPurchaseReceiptAction.targetLabel}
             />
-
-            <Modal
-                title={t(`${P}.pullFormTitle`)}
-                open={pullPreviewOpen}
-                destroyOnHidden
-                width={
-                    pullPreviewKind === 'purchase_receipt' && (pullPreviewData?.detail_lines?.length ?? 0) > 0
-                    ? MODAL_CONFIG.EXTRA_LARGE_WIDTH
-                    : MODAL_CONFIG.STANDARD_WIDTH
-                }
-                zIndex={pullPreviewZIndex}
-                onCancel={resetPullPreview}
-                okText={pullPreviewTargetLabel}
-                cancelText={t('common.cancel')}
-                confirmLoading={pullSubmitting}
-                onOk={() => {
-                    void handlePullPreviewOk();
-                }}
-                okButtonProps={{
-                    disabled: !pullPreviewData || pullPreviewMaxPush <= 0,
-                }}
-            >
-                {pullPreviewData ? (
-                    <div>
-                        {pullPreviewKind === 'purchase_receipt' ? (
-                            <div className={FINANCE_PULL_PREVIEW_DETAIL_CLASS}>
-                                <Typography.Paragraph strong className={FINANCE_PULL_PREVIEW_DETAIL_TITLE_CLASS}>
-                                    {t(`${P}.pull.detailTitle`)}
-                                </Typography.Paragraph>
-                                {(pullPreviewData.detail_lines?.length ?? 0) > 0 ? (
-                                    <div className={FINANCE_PULL_PREVIEW_DETAIL_TABLE_CLASS}>
-                                    <Table<PullReceiptFinanceDetailLine>
-                                        size="small"
-                                        dataSource={pullPreviewData.detail_lines as PullReceiptFinanceDetailLine[]}
-                                        rowKey={pullReceiptDetailLineRowKey}
-                                        pagination={false}
-                                        scroll={{ x: 980, y: 240 }}
-                                        rowSelection={{
-                                            selectedRowKeys: pullReceiptSelectedIdsAsRowKeys(pullReceiptSelectedIds),
-                                            onChange: (keys) => {
-                                                const ids = keys.map((k) => Number(k)).filter((id) => id > 0);
-                                                setPullReceiptSelectedIds(ids);
-                                                const sum = sumPullReceiptLineAmounts(ids, pullReceiptLineAmounts);
-                                                if (sum > 0) {
-                                                    pullForm.setFieldsValue({ total_amount: sum });
-                                                }
-                                            },
-                                            getCheckboxProps: (row) => ({
-                                                disabled: Number(row.max_push_amount ?? 0) <= 0,
-                                            }),
-                                        }}
-                                        columns={[
-                                            {
-                                                title: t(`${P}.pull.col.lineNo`),
-                                                dataIndex: 'line_no',
-                                                width: 56,
-                                                align: 'center',
-                                            },
-                                            {
-                                                title: t(`${P}.pull.col.materialCode`),
-                                                dataIndex: 'material_code',
-                                                width: 120,
-                                                ellipsis: true,
-                                            },
-                                            {
-                                                title: t(`${P}.pull.col.materialName`),
-                                                dataIndex: 'material_name',
-                                                width: 140,
-                                                ellipsis: true,
-                                            },
-                                            {
-                                                title: t(`${P}.pull.col.lineAmount`),
-                                                dataIndex: 'amount',
-                                                width: 100,
-                                                align: 'right',
-                                                render: (v: number) => formatPullMoney(v),
-                                            },
-                                            {
-                                                title: t(`${P}.pull.col.occupiedAmount`),
-                                                dataIndex: 'occupied_amount',
-                                                width: 100,
-                                                align: 'right',
-                                                render: (v: number) => formatPullMoney(v),
-                                            },
-                                            {
-                                                title: t(`${P}.pull.col.payableableAmount`),
-                                                dataIndex: 'max_push_amount',
-                                                width: 100,
-                                                align: 'right',
-                                                render: (v: number) => formatPullMoney(v),
-                                            },
-                                            {
-                                                title: t(`${P}.pull.col.thisPayableAmount`),
-                                                width: 130,
-                                                align: 'right',
-                                                render: (_, row) => {
-                                                    const id = row.purchase_receipt_item_id;
-                                                    const selected = pullReceiptSelectedIds.includes(id);
-                                                    const cap = Number(row.max_push_amount ?? 0);
-                                                    return (
-                                                        <InputNumber
-                                                            size="small"
-                                                            min={0}
-                                                            max={cap}
-                                                            precision={2}
-                                                            disabled={!selected || cap <= 0}
-                                                            value={pullReceiptLineAmounts[id]}
-                                                            onChange={(val) => {
-                                                                const next = Number(val ?? 0);
-                                                                setPullReceiptLineAmounts((prev) => {
-                                                                    const merged = { ...prev, [id]: next };
-                                                                    const sum = sumPullReceiptLineAmounts(
-                                                                        pullReceiptSelectedIds,
-                                                                        merged,
-                                                                    );
-                                                                    pullForm.setFieldsValue({ total_amount: sum });
-                                                                    return merged;
-                                                                });
-                                                            }}
-                                                            style={{ width: '100%' }}
-                                                        />
-                                                    );
-                                                },
-                                            },
-                                        ]}
-                                    />
-                                    </div>
-                                ) : (
-                                    <Empty
-                                        image={Empty.PRESENTED_IMAGE_SIMPLE}
-                                        description={t(`${P}.pull.detailEmpty`)}
-                                    />
-                                )}
-                            </div>
-                        ) : null}
-                            <ProForm
-                                key={`pull-payable-${pullPreviewKind}-${pullPreviewSourceIds.join('-')}`}
-                                className={
-                                    pullPreviewKind === 'purchase_receipt'
-                                        ? FINANCE_PULL_PREVIEW_FORM_CLASS
-                                        : undefined
-                                }
-                                form={pullForm}
-                                initialValues={pullFormInitialValues}
-                                submitter={false}
-                                onFinish={handlePullCreateSubmit}
-                                layout="vertical"
-                                {...financeFormGridProps}
-                            >
-                                <ProFormText name="source_code" label={t(`${P}.pullCol.sourceCode`)} readonly colProps={financeColHalf} />
-                                <ProFormText name="supplier_name" label={t('app.kuaicaiwu.common.supplier')} readonly colProps={financeColHalf} />
-                                <ProFormMoney
-                                    name="total_amount"
-                                    label={t(`${P}.col.amount`)}
-                                    min={0.01}
-                                    max={pullPreviewMaxPush}
-                                    rules={[{ required: true, message: t(`${P}.amountRequired`) }]}
-                                    colProps={financeColFull}
-                                />
-                                <ProFormDatePicker
-                                    name="business_date"
-                                    label={t('app.kuaicaiwu.common.businessDate')}
-                                    fieldProps={{ style: { width: '100%' } }}
-                                    colProps={financeColHalf}
-                                />
-                                <ProFormDatePicker
-                                    name="due_date"
-                                    label={t('app.kuaicaiwu.common.dueDate')}
-                                    rules={[{ required: true }]}
-                                    colProps={financeColHalf}
-                                    fieldProps={buildFutureDateShortcutFieldProps({
-                                        getForm: () => pullForm,
-                                        fieldName: 'due_date',
-                                        baseFieldName: 'business_date',
-                                        t,
-                                    })}
-                                />
-                                <ProFormTextArea name="notes" label={t('common.remark')} colProps={financeColFull} />
-                                <DocumentAttachmentsField category="payable_attachments" />
-                            </ProForm>
-                    </div>
-                ) : null}
-            </Modal>
-
-            <ModalForm
-                key={createSeed ? 'create-payable-copy' : 'create-payable'}
-                title={t(`${P}.createTitle`)}
-                open={createModalVisible}
-                onOpenChange={(open) => {
-                    setCreateModalVisible(open);
-                    if (!open) setCreateSeed(undefined);
-                }}
-                initialValues={createSeed}
-                onFinish={handleCreate}
-                formRef={createFormRef}
-                width={MODAL_CONFIG.STANDARD_WIDTH}
-                {...financeFormGridProps}
-            >
-                <ProFormSelect
-                    name="supplier_id"
-                    label={t('app.kuaicaiwu.common.supplier')}
-                    options={supplierOptions}
-                    rules={[{ required: true, message: t('app.kuaicaiwu.common.selectSupplier') }]}
-                    placeholder={t('app.kuaicaiwu.common.selectSupplier')}
-                    colProps={financeColHalf}
-                />
-                <ProFormMoney
-                    name="total_amount"
-                    label={t(`${P}.col.amount`)}
-                    min={0.01}
-                    rules={[{ required: true }]}
-                    colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                    name="business_date"
-                    label={t('app.kuaicaiwu.common.businessDate')}
-                    fieldProps={{ style: { width: '100%' } }}
-                    colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                    name="due_date"
-                    label={t('app.kuaicaiwu.common.dueDate')}
-                    rules={[{ required: true }]}
-                    colProps={financeColHalf}
-                    fieldProps={buildFutureDateShortcutFieldProps({
-                        getForm: () => createFormRef.current,
-                        fieldName: 'due_date',
-                        baseFieldName: 'business_date',
-                        t,
-                    })}
-                />
-                <ProFormTextArea name="notes" label={t('common.remark')} colProps={financeColFull} />
-                <DocumentAttachmentsField category="payable_attachments" />
-            </ModalForm>
-
-            <ModalForm
-                key={editingRecord ? `edit-payable-${editingRecord.id}` : 'edit-payable'}
-                title={t(`${P}.editTitle`)}
-                open={Boolean(editingRecord)}
-                onOpenChange={(open) => {
-                    if (!open) setEditingRecord(null);
-                }}
-                initialValues={
-                    editingRecord
-                        ? {
-                              supplier_id: editingRecord.supplier_id,
-                              total_amount: editingRecord.total_amount,
-                              business_date: editingRecord.business_date
-                                  ? dayjs(editingRecord.business_date)
-                                  : dayjs(),
-                              due_date: editingRecord.due_date ? dayjs(editingRecord.due_date) : undefined,
-                              notes: editingRecord.notes,
-                          }
-                        : undefined
-                }
-                onFinish={handleUpdate}
-                width={MODAL_CONFIG.STANDARD_WIDTH}
-                {...financeFormGridProps}
-            >
-                <ProFormSelect
-                    name="supplier_id"
-                    label={t('app.kuaicaiwu.common.supplier')}
-                    options={supplierOptions}
-                    rules={[{ required: true, message: t('app.kuaicaiwu.common.selectSupplier') }]}
-                    placeholder={t('app.kuaicaiwu.common.selectSupplier')}
-                    colProps={financeColHalf}
-                />
-                <ProFormMoney
-                    name="total_amount"
-                    label={t(`${P}.col.amount`)}
-                    min={0.01}
-                    rules={[{ required: true }]}
-                    colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                    name="business_date"
-                    label={t('app.kuaicaiwu.common.businessDate')}
-                    fieldProps={{ style: { width: '100%' } }}
-                    colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                    name="due_date"
-                    label={t('app.kuaicaiwu.common.dueDate')}
-                    rules={[{ required: true }]}
-                    colProps={financeColHalf}
-                />
-                <ProFormTextArea name="notes" label={t('common.remark')} colProps={financeColFull} />
-                <DocumentAttachmentsField category="payable_attachments" />
-            </ModalForm>
 
             <MergeFinanceDocsModal
                 open={mergeModalOpen}

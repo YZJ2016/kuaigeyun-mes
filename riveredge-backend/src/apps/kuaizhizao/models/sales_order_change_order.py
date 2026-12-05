@@ -22,6 +22,7 @@ class SalesOrderChangeOrder(BaseModel):
     change_reason = fields.TextField(description="变更原因")
     change_category = fields.CharField(max_length=30, default="MIXED", description="变更类别")
     effective_date = fields.DateField(null=True, description="计划生效日期")
+    change_date = fields.DateField(null=True, description="变更申请日期")
 
     status = fields.CharField(max_length=20, default=DocumentStatus.DRAFT.value, description="状态")
     review_status = fields.CharField(max_length=20, default=ReviewStatus.PENDING.value, description="审核状态")
@@ -71,9 +72,15 @@ class SalesOrderChangeItem(DocumentLinePartnerMaterialSnapshotMixin, BaseModel):
     material_name = fields.CharField(max_length=200, null=True)
     material_spec = fields.CharField(max_length=200, null=True)
     material_unit = fields.CharField(max_length=20, null=True)
+    tax_rate = fields.DecimalField(max_digits=6, decimal_places=2, default=0, null=True, description="税率（%）")
 
     before_quantity = fields.DecimalField(max_digits=14, decimal_places=4, null=True)
     after_quantity = fields.DecimalField(max_digits=14, decimal_places=4, null=True)
+    # 副数量变更前后（与采购变更行对称）：原订单行启用了双计量时才有值；
+    # after_aux_unit 供新增行生效时落到订单行（原有行的副单位不变，沿用订单行）
+    before_aux_quantity = fields.DecimalField(max_digits=18, decimal_places=4, null=True)
+    after_aux_quantity = fields.DecimalField(max_digits=18, decimal_places=4, null=True)
+    after_aux_unit = fields.CharField(max_length=20, null=True, description="变更后副单位（新增行用）")
     before_unit_price = fields.DecimalField(max_digits=12, decimal_places=4, null=True)
     after_unit_price = fields.DecimalField(max_digits=12, decimal_places=4, null=True)
     before_delivery_date = fields.DateField(null=True)

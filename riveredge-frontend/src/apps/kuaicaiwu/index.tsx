@@ -19,25 +19,49 @@ const withPageSuspense = (LazyComponent: React.LazyExoticComponent<React.Compone
 
 // 财务管理页面
 const ReceivableListPage = lazy(() => import('./pages/finance-management/receivables'));
+const ReceivableFormPage = lazy(
+  () => import('./pages/finance-management/receivables/ReceivableFormPage'),
+);
 const ReceivableDetailPage = lazy(() => import('./pages/finance-management/receivables/detail'));
 const PayableListPage = lazy(() => import('./pages/finance-management/payables'));
+const PayableFormPage = lazy(
+  () => import('./pages/finance-management/payables/PayableFormPage'),
+);
 const PayableDetailPage = lazy(() => import('./pages/finance-management/payables/detail'));
 const PurchaseInvoiceListPage = lazy(() => import('./pages/finance-management/purchase-invoices'));
+const PurchaseInvoiceFormPage = lazy(
+  () => import('./pages/finance-management/purchase-invoices/PurchaseInvoiceFormPage'),
+);
 const PurchaseInvoiceDetailPage = lazy(() => import('./pages/finance-management/purchase-invoices/detail'));
 const PurchaseDetailInvoiceListPage = lazy(
   () => import('./pages/finance-management/purchase-detail-invoices'),
 );
+const PurchaseDetailInvoiceFormPage = lazy(
+  () => import('./pages/finance-management/purchase-detail-invoices/PurchaseDetailInvoiceFormPage'),
+);
 const SalesInvoicesPage = lazy(() => import('./pages/finance-management/sales-invoices'));
+const SalesInvoiceFormPage = lazy(
+  () => import('./pages/finance-management/sales-invoices/SalesInvoiceFormPage'),
+);
 const SalesInvoiceDetailPage = lazy(() => import('./pages/finance-management/sales-invoices/detail'));
 const SalesDetailInvoiceListPage = lazy(
   () => import('./pages/finance-management/sales-detail-invoices'),
 );
+const SalesDetailInvoiceFormPage = lazy(
+  () => import('./pages/finance-management/sales-detail-invoices/SalesDetailInvoiceFormPage'),
+);
 const ReceiptsPage = lazy(() => import('./pages/finance-management/receipts'));
 const ReceiptFormPage = lazy(() => import('./pages/finance-management/receipts/ReceiptFormPage'));
 const ReceiptRefundsPage = lazy(() => import('./pages/finance-management/receipt-refunds'));
+const ReceiptRefundFormPage = lazy(
+  () => import('./pages/finance-management/receipt-refunds/ReceiptRefundFormPage'),
+);
 const PaymentsPage = lazy(() => import('./pages/finance-management/payments'));
 const PaymentFormPage = lazy(() => import('./pages/finance-management/payments/PaymentFormPage'));
 const PaymentRefundsPage = lazy(() => import('./pages/finance-management/payment-refunds'));
+const PaymentRefundFormPage = lazy(
+  () => import('./pages/finance-management/payment-refunds/PaymentRefundFormPage'),
+);
 
 // 成本管理页面
 const CostRulesPage = lazy(() => import('./pages/cost-management/cost-rules'));
@@ -56,11 +80,16 @@ const PartnerStatementDetailPage = lazy(() => import('./pages/finance-management
 const PriceSettlementPage = lazy(() => import('./pages/finance-management/price-settlement'));
 const DocumentReconciliationPage = lazy(() => import('./pages/finance-management/document-reconciliation'));
 const BankAccountsPage = lazy(() => import('./pages/finance-management/bank-accounts'));
-const BankAccountFormPage = lazy(() => import('./pages/finance-management/bank-accounts/BankAccountFormPage'));
 const FundTransfersPage = lazy(() => import('./pages/finance-management/fund-transfers'));
 const FundTransferFormPage = lazy(() => import('./pages/finance-management/fund-transfers/FundTransferFormPage'));
 const NotesReceivablePage = lazy(() => import('./pages/finance-management/notes-receivable'));
+const NotesReceivableFormPage = lazy(
+  () => import('./pages/finance-management/notes-receivable/NotesReceivableFormPage'),
+);
 const NotesPayablePage = lazy(() => import('./pages/finance-management/notes-payable'));
+const NotesPayableFormPage = lazy(
+  () => import('./pages/finance-management/notes-payable/NotesPayableFormPage'),
+);
 const PrepaymentsPage = lazy(() => import('./pages/finance-management/prepayments'));
 const OtherIncomeFormPage = lazy(() => import('./pages/finance-management/other-incomes/OtherIncomeFormPage'));
 const OtherIncomesPage = lazy(() => import('./pages/finance-management/other-incomes'));
@@ -69,9 +98,6 @@ const OtherExpensesPage = lazy(() => import('./pages/finance-management/other-ex
 const OtherExpenseApplicationFormPage = lazy(() => import('./pages/finance-management/other-expense-applications/OtherExpenseApplicationFormPage'));
 const OtherExpenseApplicationsPage = lazy(
   () => import('./pages/finance-management/other-expense-applications'),
-);
-const FinanceMiscCategoryFormPage = lazy(
-  () => import('./pages/finance-management/finance-misc-categories/FinanceMiscCategoryFormPage'),
 );
 const FinanceMiscCategoriesPage = lazy(
   () => import('./pages/finance-management/finance-misc-categories'),
@@ -110,25 +136,41 @@ const KuaicaiwuApp: React.FC = () => {
       <Routes>
       {/* 财务管理路由 */}
       <Route path="finance-management/dashboard" element={withPageSuspense(FinanceCenterDashboard)} />
+      <Route path="finance-management/receivables/new" element={withPageSuspense(ReceivableFormPage)} />
+      <Route path="finance-management/receivables/:id/edit" element={withPageSuspense(ReceivableFormPage)} />
       <Route path="finance-management/receivables" element={withPageSuspense(ReceivableListPage)} />
       <Route path="finance-management/receivables/:id" element={withPageSuspense(ReceivableDetailPage)} />
+      <Route path="finance-management/payables/new" element={withPageSuspense(PayableFormPage)} />
+      <Route path="finance-management/payables/:id/edit" element={withPageSuspense(PayableFormPage)} />
       <Route path="finance-management/payables" element={withPageSuspense(PayableListPage)} />
       <Route path="finance-management/payables/:id" element={withPageSuspense(PayableDetailPage)} />
+      <Route path="finance-management/purchase-invoices/new" element={withPageSuspense(PurchaseInvoiceFormPage)} />
+      <Route path="finance-management/purchase-invoices/:id/edit" element={withPageSuspense(PurchaseInvoiceFormPage)} />
       <Route path="finance-management/purchase-invoices" element={withPageSuspense(PurchaseInvoiceListPage)} />
       <Route path="finance-management/purchase-invoices/:id" element={withPageSuspense(PurchaseInvoiceDetailPage)} />
+      <Route path="finance-management/purchase-detail-invoices/new" element={withPageSuspense(PurchaseDetailInvoiceFormPage)} />
+      <Route path="finance-management/purchase-detail-invoices/:id/edit" element={withPageSuspense(PurchaseDetailInvoiceFormPage)} />
       <Route path="finance-management/purchase-detail-invoices" element={withPageSuspense(PurchaseDetailInvoiceListPage)} />
       <Route path="finance-management/purchase-detail-invoices/:id" element={withPageSuspense(PurchaseInvoiceDetailPage)} />
+      <Route path="finance-management/sales-invoices/new" element={withPageSuspense(SalesInvoiceFormPage)} />
+      <Route path="finance-management/sales-invoices/:id/edit" element={withPageSuspense(SalesInvoiceFormPage)} />
       <Route path="finance-management/sales-invoices" element={withPageSuspense(SalesInvoicesPage)} />
       <Route path="finance-management/sales-invoices/:id" element={withPageSuspense(SalesInvoiceDetailPage)} />
+      <Route path="finance-management/sales-detail-invoices/new" element={withPageSuspense(SalesDetailInvoiceFormPage)} />
+      <Route path="finance-management/sales-detail-invoices/:id/edit" element={withPageSuspense(SalesDetailInvoiceFormPage)} />
       <Route path="finance-management/sales-detail-invoices" element={withPageSuspense(SalesDetailInvoiceListPage)} />
       <Route path="finance-management/sales-detail-invoices/:id" element={withPageSuspense(SalesInvoiceDetailPage)} />
       <Route path="finance-management/receipts/new" element={withPageSuspense(ReceiptFormPage)} />
       <Route path="finance-management/receipts/:id/edit" element={withPageSuspense(ReceiptFormPage)} />
       <Route path="finance-management/receipts" element={withPageSuspense(ReceiptsPage)} />
+      <Route path="finance-management/receipt-refunds/new" element={withPageSuspense(ReceiptRefundFormPage)} />
+      <Route path="finance-management/receipt-refunds/:id/edit" element={withPageSuspense(ReceiptRefundFormPage)} />
       <Route path="finance-management/receipt-refunds" element={withPageSuspense(ReceiptRefundsPage)} />
       <Route path="finance-management/payments/new" element={withPageSuspense(PaymentFormPage)} />
       <Route path="finance-management/payments/:id/edit" element={withPageSuspense(PaymentFormPage)} />
       <Route path="finance-management/payments" element={withPageSuspense(PaymentsPage)} />
+      <Route path="finance-management/payment-refunds/new" element={withPageSuspense(PaymentRefundFormPage)} />
+      <Route path="finance-management/payment-refunds/:id/edit" element={withPageSuspense(PaymentRefundFormPage)} />
       <Route path="finance-management/payment-refunds" element={withPageSuspense(PaymentRefundsPage)} />
       <Route path="finance-management/settlement" element={withPageSuspense(SettlementPage)} />
       <Route path="finance-management/partner-statements" element={withPageSuspense(PartnerStatementsPage)} />
@@ -139,13 +181,15 @@ const KuaicaiwuApp: React.FC = () => {
         element={<Navigate to="/apps/kuaicaiwu/finance-management/dashboard" replace />}
       />
       <Route path="finance-management/document-reconciliation" element={withPageSuspense(DocumentReconciliationPage)} />
-      <Route path="finance-management/bank-accounts/new" element={withPageSuspense(BankAccountFormPage)} />
-      <Route path="finance-management/bank-accounts/:id/edit" element={withPageSuspense(BankAccountFormPage)} />
       <Route path="finance-management/bank-accounts" element={withPageSuspense(BankAccountsPage)} />
       <Route path="finance-management/fund-transfers/new" element={withPageSuspense(FundTransferFormPage)} />
       <Route path="finance-management/fund-transfers/:id/edit" element={withPageSuspense(FundTransferFormPage)} />
       <Route path="finance-management/fund-transfers" element={withPageSuspense(FundTransfersPage)} />
+      <Route path="finance-management/notes-receivable/new" element={withPageSuspense(NotesReceivableFormPage)} />
+      <Route path="finance-management/notes-receivable/:id/edit" element={withPageSuspense(NotesReceivableFormPage)} />
       <Route path="finance-management/notes-receivable" element={withPageSuspense(NotesReceivablePage)} />
+      <Route path="finance-management/notes-payable/new" element={withPageSuspense(NotesPayableFormPage)} />
+      <Route path="finance-management/notes-payable/:id/edit" element={withPageSuspense(NotesPayableFormPage)} />
       <Route path="finance-management/notes-payable" element={withPageSuspense(NotesPayablePage)} />
       <Route path="finance-management/prepayments" element={withPageSuspense(PrepaymentsPage)} />
       <Route path="finance-management/other-incomes/new" element={withPageSuspense(OtherIncomeFormPage)} />
@@ -160,8 +204,6 @@ const KuaicaiwuApp: React.FC = () => {
         path="finance-management/other-expense-applications"
         element={withPageSuspense(OtherExpenseApplicationsPage)}
       />
-      <Route path="finance-management/finance-misc-categories/new" element={withPageSuspense(FinanceMiscCategoryFormPage)} />
-      <Route path="finance-management/finance-misc-categories/:id/edit" element={withPageSuspense(FinanceMiscCategoryFormPage)} />
       <Route
         path="finance-management/finance-misc-categories"
         element={withPageSuspense(FinanceMiscCategoriesPage)}
@@ -208,8 +250,6 @@ const KuaicaiwuApp: React.FC = () => {
       {/* 总账管理路由 */}
       <Route path="gl-management/chart-of-accounts" element={withPageSuspense(GlChartOfAccountsPage)} />
       <Route path="gl-management/settings" element={withPageSuspense(GlSettingsPage)} />
-      <Route path="gl-management/exchange-rates/new" element={withPageSuspense(GlExchangeRatesPage)} />
-      <Route path="gl-management/exchange-rates/:id/edit" element={withPageSuspense(GlExchangeRatesPage)} />
       <Route path="gl-management/exchange-rates" element={withPageSuspense(GlExchangeRatesPage)} />
       <Route path="gl-management/opening-balances" element={withPageSuspense(GlOpeningBalancesPage)} />
       <Route path="gl-management/vouchers" element={withPageSuspense(GlVouchersPage)} />

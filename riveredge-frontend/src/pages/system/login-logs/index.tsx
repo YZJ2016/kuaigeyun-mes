@@ -434,11 +434,15 @@ const LoginLogsPage: React.FC = () => {
             }
           }}
           toolBarRender={() => [
-            <Button key="refresh" onClick={() => {
-              loadStats();
-    actionRef.current?.reload();
-            }}>
-              <BarChartOutlined /> {t('pages.system.loginLogs.refreshStats')}
+            <Button
+              key="refresh"
+              icon={<BarChartOutlined />}
+              onClick={() => {
+                loadStats();
+                actionRef.current?.reload();
+              }}
+            >
+              {t('pages.system.loginLogs.refreshStats')}
             </Button>,
           ]}
           headerTitle={t('pages.system.loginLogs.headerTitle')}

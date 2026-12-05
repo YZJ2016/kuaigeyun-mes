@@ -173,7 +173,6 @@ import {
 import { fetchPurchaseReceiptIqcEnsure } from './inboundPurchaseIqcGate';
 import { pullPaymentApplicationFromPurchaseReceipt } from '../../../services/payment-application';
 import { PurchaseReceiptIqcReviewModal } from './PurchaseReceiptIqcReviewModal';
-import OtherInboundEditModal from './OtherInboundEditModal';
 import { ROUTES } from '../../../constants/routes';
 import {
   productionReceiptCreatePath,
@@ -184,6 +183,7 @@ import {
   resolveInboundListPath,
 } from './inboundPaths';
 import { materialReturnEditPath } from '../material-returns/materialReturnPaths';
+import { otherInboundEditPath } from '../other-inbound/otherInboundPaths';
 import { fetchCustomerMaterialIqcEnsure } from './inboundCustomerMaterialIqcGate';
 import { CustomerMaterialIqcReviewModal } from './CustomerMaterialIqcReviewModal';
 import {
@@ -848,7 +848,6 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
   const [inboundTrackingRefreshKey, setInboundTrackingRefreshKey] = useState(0);
   const detailRetryRecordRef = useRef<InboundOrder | null>(null);
   const inboundDetailLoadSeqRef = useRef(0);
-  const [editModalRecord, setEditModalRecord] = useState<InboundOrder | null>(null);
   const [purchaseReceiptAttachments, setPurchaseReceiptAttachments] = useState<any[]>([]);
 
   const [iqcReviewOpen, setIqcReviewOpen] = useState(false);
@@ -1010,6 +1009,10 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
       navigate(materialReturnEditPath(Number(record.id)));
       return;
     }
+    if (record.receipt_type === 'other_inbound' && record.id != null) {
+      navigate(otherInboundEditPath(Number(record.id)));
+      return;
+    }
     if (record.receipt_type === 'purchase' && record.id != null) {
       navigate(purchaseReceiptEditPath(Number(record.id), inboundFormListPath));
       return;
@@ -1022,28 +1025,8 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
       navigate(
         productionReceiptEditPath(record.receipt_type, Number(record.id), inboundFormListPath),
       );
-      return;
     }
-    inboundDetailLoadSeqRef.current += 1;
-    setDetailDrawerVisible(false);
-    setDetailLoading(false);
-    setDetailError(null);
-    setCurrentOrder(null);
-    setEditModalRecord(record);
   }, [inboundFormListPath, navigate]);
-
-  const handleEditModalClose = useCallback(() => {
-    setEditModalRecord(null);
-  }, []);
-
-  const handleEditModalSuccess = useCallback(() => {
-    invalidateMenuBadgeCounts();
-    actionRef.current?.reload();
-    const editing = editModalRecord;
-    if (editing && currentOrder?.id === editing.id) {
-      void handleDetail(editing);
-    }
-  }, [currentOrder?.id, editModalRecord, invalidateMenuBadgeCounts]);
 
   const executeStoredInboundConfirm = useCallback(
     async (record: InboundOrder) => {
@@ -3161,12 +3144,6 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
         navigate={navigate}
         onCancel={handleFqcReviewCancel}
         onContinue={() => void handleFqcReviewContinue()}
-      />
-      <OtherInboundEditModal
-        open={editModalRecord?.receipt_type === 'other_inbound'}
-        record={editModalRecord?.receipt_type === 'other_inbound' ? editModalRecord : null}
-        onClose={handleEditModalClose}
-        onSuccess={handleEditModalSuccess}
       />
       {PrintModal}
     </ListPageTemplate>

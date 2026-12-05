@@ -1443,7 +1443,6 @@ const CustomFieldListPage: React.FC = () => {
                     onRowSelectionChange={setSelectedRowKeys}
                     showDeleteButton
                     onDelete={handleBatchDelete}
-                    deleteButtonText={t('common.batchDelete')}
                     deleteConfirmTitle={t('field.customField.batchDeleteConfirmTitle')}
                     deleteConfirmDescription={(c) => t('field.customField.batchDeleteConfirmDescription', { count: c })}
                     showImportButton={false}

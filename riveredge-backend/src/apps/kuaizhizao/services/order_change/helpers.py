@@ -80,7 +80,30 @@ def item_has_change_content(item: Any) -> bool:
         getattr(item, "before_delivery_date", None)
     ):
         return True
+    if optional_decimals_differ(
+        getattr(item, "after_aux_quantity", None), getattr(item, "before_aux_quantity", None)
+    ):
+        return True
     return False
+
+
+def _resolve_changed_aux_quantity(
+    source_item: Any,
+    after_aux_quantity: Any,
+) -> Optional[Decimal]:
+    """变更后副数量：原单行未启用副数量时不允许变更；启用后没传沿用原值。"""
+    before_aux = read_source_aux_quantity(source_item)
+    if before_aux is None:
+        if after_aux_quantity is not None and after_aux_quantity != "":
+            raise BusinessLogicError(
+                f"物料 {getattr(source_item, 'material_code', '')} 原单未启用副数量，不能变更副数量"
+            )
+        return None
+    if after_aux_quantity is None:
+        return before_aux
+    if after_aux_quantity == "":
+        return None
+    return Decimal(str(after_aux_quantity))
 
 
 def diff_sales_item(
@@ -89,11 +112,13 @@ def diff_sales_item(
     after_unit_price: Optional[Decimal],
     after_delivery_date: Optional[Any],
     line_cancel: bool = False,
+    after_aux_quantity: Any = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """比较单行，返回 change_type 与 before/after 字段"""
     before_qty = Decimal(str(getattr(source_item, "order_quantity", 0) or 0))
     before_price = Decimal(str(getattr(source_item, "unit_price", 0) or 0))
     before_date = getattr(source_item, "delivery_date", None)
+    before_aux = read_source_aux_quantity(source_item)
     delivered = Decimal(str(getattr(source_item, "delivered_quantity", 0) or 0))
 
     if line_cancel:
@@ -102,6 +127,8 @@ def diff_sales_item(
         return OrderChangeLineType.LINE_CANCEL.value, {
             "before_quantity": before_qty,
             "after_quantity": Decimal("0"),
+            "before_aux_quantity": before_aux,
+            "after_aux_quantity": before_aux,
             "before_unit_price": before_price,
             "after_unit_price": before_price,
             "before_delivery_date": before_date,
@@ -111,6 +138,7 @@ def diff_sales_item(
     new_qty = before_qty if after_quantity is None else Decimal(str(after_quantity))
     new_price = before_price if after_unit_price is None else Decimal(str(after_unit_price))
     new_date = before_date if after_delivery_date is None else after_delivery_date
+    new_aux = _resolve_changed_aux_quantity(source_item, after_aux_quantity)
 
     if new_qty < delivered:
         raise BusinessLogicError(
@@ -120,6 +148,8 @@ def diff_sales_item(
     changes: List[str] = []
     if new_qty != before_qty:
         changes.append(OrderChangeLineType.QUANTITY.value)
+    if optional_decimals_differ(new_aux, before_aux):
+        changes.append(OrderChangeLineType.AUX_QUANTITY.value)
     if new_price != before_price:
         changes.append(OrderChangeLineType.UNIT_PRICE.value)
     if str(new_date) != str(before_date):
@@ -132,6 +162,8 @@ def diff_sales_item(
     return change_type, {
         "before_quantity": before_qty,
         "after_quantity": new_qty,
+        "before_aux_quantity": before_aux,
+        "after_aux_quantity": new_aux,
         "before_unit_price": before_price,
         "after_unit_price": new_price,
         "before_delivery_date": before_date,
@@ -144,9 +176,12 @@ def snapshot_sales_item(source_item: Any) -> Tuple[str, Dict[str, Any]]:
     before_qty = Decimal(str(getattr(source_item, "order_quantity", 0) or 0))
     before_price = Decimal(str(getattr(source_item, "unit_price", 0) or 0))
     before_date = getattr(source_item, "delivery_date", None)
+    before_aux = read_source_aux_quantity(source_item)
     return OrderChangeLineType.QUANTITY.value, {
         "before_quantity": before_qty,
         "after_quantity": before_qty,
+        "before_aux_quantity": before_aux,
+        "after_aux_quantity": before_aux,
         "before_unit_price": before_price,
         "after_unit_price": before_price,
         "before_delivery_date": before_date,
@@ -244,6 +279,7 @@ def resolve_sales_line_change(
             payload.after_unit_price,
             payload.after_delivery_date,
             line_cancel=cancel,
+            after_aux_quantity=getattr(payload, "after_aux_quantity", None),
         )
     except BusinessLogicError as exc:
         if cancel or "无有效变更" not in str(exc):

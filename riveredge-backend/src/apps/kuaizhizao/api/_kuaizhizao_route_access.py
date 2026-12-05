@@ -66,6 +66,8 @@ def resolve_kuaizhizao_module_action(
     p = (path or "").lower()
     if resolve_print and "/print" in p:
         return "print"
+    if module_code == "sales-order" and "/staff-comments" in p:
+        return "read"
     if module_code == "work-order" and "/operations/" in p and "/dispatch" in p:
         return "assign"
     if module_code == "work-order" and "/unsplit" in p:

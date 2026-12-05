@@ -92,7 +92,7 @@ class ApprovalProcessService:
             tenant_id=tenant_id,
             code__in=codes,
             deleted_at__isnull=True,
-        ).all()
+        ).only("id", "code", "name", "description")
         fixed = 0
         for row in rows:
             if await ApprovalProcessService._normalize_process_name_if_needed(row):
@@ -371,42 +371,22 @@ class ApprovalProcessService:
         return query.filter(cond)
 
     @staticmethod
-    async def list_approval_processes(
+    async def _build_list_query(
         tenant_id: int,
-        skip: int = 0,
-        limit: int = 100,
         is_active: Optional[bool] = None,
         keyword: Optional[str] = None,
         installed_app_codes: Optional[Set[str]] = None,
-        for_audit_config: bool = False,
         category_uuid: Optional[UUID] = None,
         no_category: bool = False,
-    ) -> List[ApprovalProcess]:
-        """
-        获取审批流程列表
-        
-        Args:
-            tenant_id: 组织ID
-            skip: 跳过数量
-            limit: 限制数量
-            is_active: 是否启用筛选
-            installed_app_codes: 已安装应用代码；未含快制造时隐藏其域内预设流程代码
-            
-        Returns:
-            List[ApprovalProcess]: 审批流程列表
-        """
-        await ApprovalProcessService.normalize_registry_process_names(tenant_id)
-
+    ):
+        """列表与计数共用的筛选。不在这里读节点 JSON。"""
         query = ApprovalProcess.filter(
             tenant_id=tenant_id,
-            deleted_at__isnull=True
+            deleted_at__isnull=True,
         )
-        
         if is_active is not None:
             query = query.filter(is_active=is_active)
-
         query = ApprovalProcessService._apply_approval_process_keyword(query, keyword)
-
         if no_category:
             query = query.filter(category_id__isnull=True)
         elif category_uuid:
@@ -416,7 +396,6 @@ class ApprovalProcessService:
                 category_uuid,
             )
             query = query.filter(category_id=category_id)
-
         if installed_app_codes is not None:
             from core.config.audit_registry import all_entries
             from core.services.system.installed_feature_scope import (
@@ -433,9 +412,79 @@ class ApprovalProcessService:
             ]
             if hidden_codes:
                 query = query.filter(~Q(code__in=hidden_codes))
+        return query
+
+    async def list_approval_processes(
+        tenant_id: int,
+        skip: int = 0,
+        limit: int = 100,
+        is_active: Optional[bool] = None,
+        keyword: Optional[str] = None,
+        installed_app_codes: Optional[Set[str]] = None,
+        for_audit_config: bool = False,
+        category_uuid: Optional[UUID] = None,
+        no_category: bool = False,
+        summary: bool = False,
+    ) -> List[ApprovalProcess]:
+        """
+        获取审批流程列表
         
-        rows = await query.order_by("-created_at").offset(skip).limit(limit).prefetch_related("category").all()
-        return rows
+        Args:
+            tenant_id: 组织ID
+            skip: 跳过数量
+            limit: 限制数量
+            is_active: 是否启用筛选
+            installed_app_codes: 已安装应用代码；未含快制造时隐藏其域内预设流程代码
+            summary: 为真时不读取节点与配置 JSON
+            
+        Returns:
+            List[ApprovalProcess]: 审批流程列表
+        """
+        await ApprovalProcessService.normalize_registry_process_names(tenant_id)
+        query = await ApprovalProcessService._build_list_query(
+            tenant_id,
+            is_active=is_active,
+            keyword=keyword,
+            installed_app_codes=installed_app_codes,
+            category_uuid=category_uuid,
+            no_category=no_category,
+        )
+        listed = query.order_by("-created_at").offset(skip).limit(limit)
+        if summary:
+            listed = listed.only(
+                "id",
+                "uuid",
+                "tenant_id",
+                "name",
+                "code",
+                "description",
+                "is_active",
+                "version",
+                "published_version",
+                "created_at",
+                "updated_at",
+                "category_id",
+            )
+        return await listed.prefetch_related("category").all()
+
+    async def count_approval_processes(
+        tenant_id: int,
+        is_active: Optional[bool] = None,
+        keyword: Optional[str] = None,
+        installed_app_codes: Optional[Set[str]] = None,
+        category_uuid: Optional[UUID] = None,
+        no_category: bool = False,
+    ) -> int:
+        """与列表同一套筛选的总数。不拉节点 JSON，也不做名称回写。"""
+        query = await ApprovalProcessService._build_list_query(
+            tenant_id,
+            is_active=is_active,
+            keyword=keyword,
+            installed_app_codes=installed_app_codes,
+            category_uuid=category_uuid,
+            no_category=no_category,
+        )
+        return await query.count()
     
     @staticmethod
     async def update_approval_process(

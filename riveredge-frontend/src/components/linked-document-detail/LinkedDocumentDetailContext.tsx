@@ -1,5 +1,5 @@
 /**
- * 关联单据详情抽屉（当前页嵌套打开，不跳转列表）。
+ * 关联单据详情。已登记详情页签的类型直接打开页签，其余在当前页嵌套抽屉。
  * 唯一入口：openLinkedDocumentDetail(type, id, options?)。
  * 内容：各单据原版 DetailDrawerTemplate 插槽壳（禁止 Brief / plainBody 另写）。
  */
@@ -12,11 +12,9 @@ import {
   canOpenLinkedDocumentDetail,
   normalizeLinkedDocumentType,
 } from '../../apps/kuaizhizao/utils/linkedDocumentDetail';
+import { documentDetailTabPath } from './documentDetailTab';
 import { DetailDrawerChromeProvider } from '../layout-templates';
 
-const SalesOrderLinkedDetailDrawer = lazy(() =>
-  import('./drawers/SalesOrderLinkedDetailDrawer').then((m) => ({ default: m.SalesOrderLinkedDetailDrawer })),
-);
 const PurchaseOrderLinkedDetailDrawer = lazy(() =>
   import('./drawers/PurchaseOrderLinkedDetailDrawer').then((m) => ({ default: m.PurchaseOrderLinkedDetailDrawer })),
 );
@@ -164,16 +162,6 @@ function LinkedDocumentDetailHost({
 
   let drawer: React.ReactNode = null;
   switch (documentType) {
-    case 'sales_order':
-      drawer = (
-        <SalesOrderLinkedDetailDrawer
-          open
-          documentId={documentId}
-          onClose={onClose}
-          zIndex={zIndex}
-        />
-      );
-      break;
     case 'purchase_order':
       drawer = (
         <PurchaseOrderLinkedDetailDrawer
@@ -453,6 +441,11 @@ export function LinkedDocumentDetailProvider({ children }: { children: React.Rea
       if (!canOpenLinkedDocumentDetail(type) || !Number.isFinite(id) || id <= 0) return false;
       if (type === 'delivery_project') {
         navigate(`/apps/kuaizhizao/delivery-project/projects/${id}`);
+        return true;
+      }
+      const detailTabPath = documentDetailTabPath(type, id);
+      if (detailTabPath) {
+        navigate(detailTabPath);
         return true;
       }
       setTarget({

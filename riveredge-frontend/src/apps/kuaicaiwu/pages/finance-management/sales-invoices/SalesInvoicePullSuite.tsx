@@ -1,12 +1,14 @@
 /**
  * 销售发票（汇总）取单套件：与列表 UniTable 隔离，点登记后才挂载。
+ * 列表形态只负责取单来源弹窗，预览成功后跳 /new 新建页签；页签形态（pageMode）由
+ * SalesInvoiceFormPage 渲染，出取单填写 / 空白登记表单。
  */
 import React, { useRef, useState, useEffect, useMemo, useCallback, forwardRef, useImperativeHandle, memo } from 'react';
 import { ActionType, type ProFormInstance } from '@ant-design/pro-components';
-import { App, Form, Input, Modal, theme } from 'antd';
+import { Alert, App, Button, Form, Input, Modal, Space, Spin, Typography, theme } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
-  ModalForm,
   ProForm,
   ProFormDatePicker,
   ProFormDigit,
@@ -30,9 +32,21 @@ import {
   getChineseInvoiceTypeOptions,
 } from '../../../utils/financeSharedOptions';
 import {
-  MODAL_CONFIG,
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
   MODAL_NESTED_ABOVE_PARENT_OFFSET,
 } from '../../../../../components/layout-templates';
+import { uniTabKey, useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import {
+  financeCreatePath,
+  financeDetailPath,
+  financeListPath,
+  openFinancePullFormPage,
+  readFinancePullDraft,
+  replaceFinanceFormTabWith,
+} from '../shared/financeFormTab';
 import {
   financeColFifth,
   financeColFull,
@@ -100,6 +114,7 @@ const TAX_RATE_OPTIONS = [
 
 const P = 'app.kuaicaiwu.salesInvoice';
 const SALES_INVOICE_RESOURCE = 'kuaicaiwu:sales-invoice';
+const SALES_INVOICE_ROUTE = 'sales-invoices';
 
 function resolveApiErrorMessage(error: unknown, fallback: string): string {
   const err = error as { response?: { data?: { detail?: unknown } }; message?: string };
@@ -115,7 +130,8 @@ export type SalesInvoicePullHandle = {
   openFromSalesDelivery: () => void;
   openFromReceivable: () => void;
   openFromPartnerStatement: () => void;
-  openCreate: (seed?: Record<string, unknown>) => void;
+  /** 空白登记；带 copySourceId 为「复制选中单据新建」，新建页签按它取源票回填 */
+  openCreate: (copySourceId?: number) => void;
 };
 
 export type SalesInvoiceInboundNavState = {
@@ -125,26 +141,41 @@ export type SalesInvoiceInboundNavState = {
 };
 
 export type SalesInvoicePullSuiteProps = {
-  listActionRef: React.RefObject<ActionType | undefined>;
+  listActionRef?: React.RefObject<ActionType | undefined>;
   inboundNavState?: SalesInvoiceInboundNavState | null;
+  /** 页签表单形态：由 /new 路由的 SalesInvoiceFormPage 渲染，只出表单页，不出取单来源弹窗 */
+  pageMode?: boolean;
 };
 
 const SalesInvoicePullSuiteInner = forwardRef<SalesInvoicePullHandle, SalesInvoicePullSuiteProps>(
-function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
+function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref) {
   const actionRef = listActionRef;
   const createFormRef = useRef<ProFormInstance>();
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
   const invoiceTypeOptions = useMemo(() => getChineseInvoiceTypeOptions(t), [t]);
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [createSeed, setCreateSeed] = useState<Record<string, unknown> | undefined>();
   const [pullSubmitting, setPullSubmitting] = useState(false);
-  const [pullPreviewOpen, setPullPreviewOpen] = useState(false);
-  const [pullPreviewLoading, setPullPreviewLoading] = useState(false);
   const [pullPreviewData, setPullPreviewData] = useState<SalesInvoicePullPreview | null>(null);
   const [pullPreviewSourceId, setPullPreviewSourceId] = useState<number | null>(null);
   const [pullPreviewKind, setPullPreviewKind] = useState<PullPreviewKind | null>(null);
+  /** 页签表单形态：/new 为空白登记，/new?flow= 为取单新建（预览结果由取单弹窗经 location.state 交过来） */
+  const isCreateRoute = Boolean(pageMode)
+    && location.pathname === financeCreatePath(SALES_INVOICE_ROUTE);
+  const formPageSearch = new URLSearchParams(location.search);
+  const isPullCreateRoute = isCreateRoute && formPageSearch.has('flow');
+  const pullDraft = isPullCreateRoute
+    ? readFinancePullDraft<SalesInvoicePullPreview>(location.state)
+    : null;
+  /** 复制新建只认地址栏 copy=<源票 id>：按 id 取源票回填，不把含 dayjs 的种子塞进 location.state */
+  const copySourceId = isCreateRoute && !isPullCreateRoute
+    ? Number(formPageSearch.get('copy') || 0)
+    : 0;
+  /** 取单填写表单在场：列表形态恒为 false（取单后跳新建页签），页签形态由是否拿到预览结果决定 */
+  const pullPreviewOpen = Boolean(pullDraft);
+  const registerFormActive = isCreateRoute && !isPullCreateRoute;
+  const leaveInvoiceFormPage = useLeaveFormTab(financeListPath(SALES_INVOICE_ROUTE));
+  const formPageInitRef = useRef<string | null>(null);
   const [pullForm] = Form.useForm();
   const pullAmountModeRef = useRef<InvoiceAmountInputMode>('tax_inclusive');
   const pullTaxRateRef = useRef<number>(13);
@@ -161,7 +192,6 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
   const pullApplicantDepartmentUuidRef = useRef<string | undefined>(undefined);
   const { token } = theme.useToken();
   const pullQueryModalZIndex = token.zIndexPopupBase + MODAL_NESTED_ABOVE_PARENT_OFFSET;
-  const pullPreviewZIndex = pullQueryModalZIndex + MODAL_NESTED_ABOVE_PARENT_OFFSET;
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const bankAccountsLoadedRef = useRef(false);
   const { message: messageApi } = App.useApp();
@@ -194,7 +224,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
     options: departmentOptions,
     loading: departmentOptionsLoading,
     resolveName: resolveDepartmentName,
-  } = usePurchaseDepartmentOptions(pullPreviewOpen || createModalVisible);
+  } = usePurchaseDepartmentOptions(pullPreviewOpen || registerFormActive);
   const ledgerPostingModeOptions = useMemo(
     () => [
       {
@@ -228,6 +258,20 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
       .catch(() => setBankAccounts([]));
   }, [pullPreviewOpen]);
 
+  /** 页签表单保存后离开：有记录就转详情页签，否则回列表 */
+  const goDetailAfterSave = (recordId?: number | null) => {
+    void actionRef?.current?.reload();
+    if (recordId != null) {
+      replaceFinanceFormTabWith(
+        navigate,
+        financeDetailPath(SALES_INVOICE_ROUTE, recordId),
+        uniTabKey(location.pathname, location.search),
+      );
+      return;
+    }
+    leaveInvoiceFormPage();
+  };
+
   const handleCreate = async (values: any) => {
     const invoiceAmount = Number(values.invoice_amount) || 0;
     const taxRate = resolveInvoiceFormTaxRatePercent(values.tax_rate);
@@ -250,27 +294,17 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
       attachments: normalizeDocumentAttachments(values.attachments),
     };
     try {
-      await apiRequest('/apps/kuaicaiwu/sales-invoices', {
+      const created = await apiRequest<{ id?: number }>('/apps/kuaizhizao/sales-invoices', {
         method: 'POST',
         data: { ...data, settlement_mode: 'summary' },
       });
       messageApi.success(t(`${P}.createSuccess`));
-      setCreateModalVisible(false);
-      setCreateSeed(undefined);
-      actionRef.current?.reload();
+      goDetailAfterSave(created?.id);
       return true;
     } catch (e: unknown) {
       messageApi.error(resolveApiErrorMessage(e, t('common.createFailed')));
       return false;
     }
-  };
-
-  const resetPullPreview = () => {
-    setPullPreviewOpen(false);
-    setPullPreviewSourceId(null);
-    setPullPreviewData(null);
-    setPullPreviewKind(null);
-    pullForm.resetFields();
   };
 
   const openPullPreview = async (
@@ -302,17 +336,10 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
       showPullFlowNotice('warning', t(`${P}.selectSource`, { label: sourceLabel }));
       return;
     }
-    const sourceId = sourceIds[0];
-    setPullPreviewKind(kind);
-    setPullPreviewOpen(false);
-    setPullPreviewLoading(true);
-    setPullPreviewData(null);
-    setPullPreviewSourceId(sourceId);
     const hideLoading = messageApi.loading(t(`${P}.pullPreviewLoading`), 0);
     try {
       if (kind === 'sales_order' && sourceIds.length > 1) {
         showPullFlowNotice('warning', t(`${P}.pull.sameCustomerRequired`));
-        resetPullPreview();
         return;
       }
       const data = await fetchSalesInvoicePullPreview(
@@ -326,7 +353,6 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
           || (data.summary ? String(data.summary) : '')
           || t(`${P}.pullPreviewBlocked`);
         showPullFlowNotice('warning', blockedText, t(`${P}.pullPreviewBlocked`));
-        resetPullPreview();
         return;
       }
       const maxPush =
@@ -340,18 +366,21 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
       if (maxPush <= 0) {
         const noAmtText = (data.summary ? String(data.summary) : '') || t(`${P}.pullNoInvoiceableAmount`);
         showPullFlowNotice('warning', noAmtText, t(`${P}.pullNoInvoiceableAmount`));
-        resetPullPreview();
         return;
       }
       options?.closeSourceModal?.();
-      setPullPreviewData(data);
-      setPullPreviewOpen(true);
+      // 预览结果交给新建页签填写，列表上不再开填写弹窗
+      openFinancePullFormPage<SalesInvoicePullPreview>(navigate, SALES_INVOICE_ROUTE, {
+        kind,
+        sourceIds,
+        preview: data,
+        partnerStatementIds: pullPartnerStatementIdsRef.current,
+        partnerStatementCodes: pullPartnerStatementCodesRef.current,
+      });
     } catch (e: unknown) {
       showPullFlowNotice('error', resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
-      resetPullPreview();
     } finally {
       hideLoading();
-      setPullPreviewLoading(false);
     }
   };
 
@@ -761,7 +790,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
       pullPreviewData.ledger_posting_mode === 'by_invoice' ? 'by_invoice' : 'immediate';
     setPullSubmitting(true);
     try {
-      await apiRequest('/apps/kuaicaiwu/sales-invoices', {
+      const created = await apiRequest<{ id?: number }>('/apps/kuaizhizao/sales-invoices', {
         method: 'POST',
         data: {
           settlement_mode: 'summary',
@@ -825,8 +854,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
           ? t(`${P}.pullCreateWithReceiptSuccess`, { target: pullFromReceivableAction.targetLabel })
           : t(`${P}.pullCreateSuccess`, { target: pullFromSalesOrderAction.targetLabel }),
       );
-      resetPullPreview();
-      actionRef.current?.reload();
+      goDetailAfterSave(created?.id);
       return true;
     } catch (e: unknown) {
       messageApi.error(resolveApiErrorMessage(e, t('common.createFailed')));
@@ -1132,12 +1160,61 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
     void openPullPreview('receivable', pullReceivableId);
   }, [inboundNavState, location.state, location.pathname, navigate]);
 
+  // 页签表单的取单预览每个页签只灌一次状态：预览结果来自取单弹窗经 location.state 交过来的草稿
   useEffect(() => {
-    if (!pullPreviewOpen || pullPreviewLoading || !pullFormInitialValues) return;
+    if (!pullDraft) return;
+    if (formPageInitRef.current === location.key) return;
+    formPageInitRef.current = location.key;
+    setPullPreviewKind(pullDraft.kind as PullPreviewKind);
+    setPullPreviewSourceId(pullDraft.sourceIds[0]);
+    setPullPreviewData(pullDraft.preview);
+    const partnerStatementIds = pullDraft.partnerStatementIds;
+    const partnerStatementCodes = pullDraft.partnerStatementCodes;
+    pullPartnerStatementIdsRef.current = Array.isArray(partnerStatementIds)
+      ? partnerStatementIds.map(Number).filter((id) => id > 0)
+      : [];
+    pullPartnerStatementCodesRef.current = Array.isArray(partnerStatementCodes)
+      ? partnerStatementCodes.map(String)
+      : [];
+  }, [pullDraft, location.key]);
+
+  // 复制新建：按地址栏 copy=<源票 id> 取源票回填（每个页签只灌一次）
+  useEffect(() => {
+    if (!registerFormActive || !copySourceId) return;
+    if (formPageInitRef.current === location.key) return;
+    formPageInitRef.current = location.key;
+    void apiRequest<Record<string, unknown>>(`/apps/kuaizhizao/sales-invoices/${copySourceId}`)
+      .then((source) => {
+        createFormRef.current?.setFieldsValue({
+          customer_id: source.customer_id,
+          invoice_type: source.invoice_type,
+          tax_rate: source.tax_rate,
+          invoice_amount: Number(source.invoice_amount),
+          invoice_date: dayjs(),
+          notes: source.notes,
+          partner_tax_no: source.partner_tax_no,
+          partner_bank_info: source.partner_bank_info,
+          partner_address_phone: source.partner_address_phone,
+        });
+      })
+      .catch((e: unknown) => {
+        messageApi.error(resolveApiErrorMessage(e, t('common.loadFailed')));
+        leaveInvoiceFormPage();
+      });
+  }, [registerFormActive, copySourceId, location.key, messageApi, t, leaveInvoiceFormPage]);
+
+  // 初值每次预览会话只灌一次：pullFormInitialValues 依赖 departmentOptions 等异步数据，
+  // 加载完成后会产出新对象；若此时再 setFieldsValue 会把用户已改的税率（如 0%）冲回默认 13%
+  const pullFormSyncedKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pullPreviewOpen || !pullFormInitialValues) return;
+    const previewKey = `${pullPreviewKind ?? ''}:${pullPreviewSourceId ?? ''}`;
+    if (pullFormSyncedKeyRef.current === previewKey) return;
+    pullFormSyncedKeyRef.current = previewKey;
     pullAmountModeRef.current = 'tax_inclusive';
     pullTaxRateRef.current = resolveInvoiceFormTaxRatePercent(pullFormInitialValues.tax_rate);
     pullForm.setFieldsValue(pullFormInitialValues);
-  }, [pullPreviewOpen, pullPreviewLoading, pullFormInitialValues, pullForm]);
+  }, [pullPreviewOpen, pullFormInitialValues, pullForm, pullPreviewKind, pullPreviewSourceId]);
 
   const pullAmountInputMode = Form.useWatch('amount_input_mode', pullForm) as InvoiceAmountInputMode | undefined;
   const pullTaxRateWatch = Form.useWatch('tax_rate', pullForm);
@@ -1158,28 +1235,48 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
     });
   }, [pullAmountInputMode, pullInvoiceAmountWatch, pullTaxRateWatch, pullPreviewMaxPush, t]);
 
-  const handlePullPreviewOk = async () => {
-    if (pullPreviewLoading || !pullPreviewData) {
-      messageApi.warning(t(`${P}.pullPreviewIncomplete`));
+  /** 页签顶栏与 Ctrl+S：取单新建走取单表单，空白登记走登记表单；提交中忽略重复点击 */
+  const submitFormPage = () => {
+    if (pullSubmitting) return;
+    if (pullDraft) {
+      void pullForm.submit();
       return;
     }
-    if (pullPreviewData.has_blocking_issues) {
-      messageApi.warning(
-        salesInvoiceCapabilityReasonMessage(pullPreviewData.blocking_reason, t)
-          || t(`${P}.pullPreviewBlocked`),
-      );
-      return;
-    }
-    if (pullPreviewMaxPush <= 0) {
-      messageApi.warning(t(`${P}.pullNoInvoiceableAmount`));
-      return;
-    }
-    try {
-      const values = await pullForm.validateFields();
-      await handlePullCreateSubmit(values);
-    } catch {
-      messageApi.warning(t(`${P}.pullFormValidationFailed`));
-    }
+    createFormRef.current?.submit?.();
+  };
+
+  useSubmitShortcut(submitFormPage, isCreateRoute);
+
+  const salesInvoiceFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveInvoiceFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {t('app.kuaizhizao.menu.finance-management.sales-invoices.new')}
+        </Typography.Title>
+      </Space>
+      {/* 发票登记 / 取单一步建成草稿，没有「先存草稿」：只留主按钮 */}
+      <DocumentFormPageHeaderActions
+        onCancel={leaveInvoiceFormPage}
+        onSaveDraft={submitFormPage}
+        onPrimarySubmit={submitFormPage}
+        isCreatePage
+        showSaveDraft={false}
+        primaryCreateLabel={pullDraft ? pullPreviewTargetLabel : t(`${P}.createTitle`)}
+        primaryLoading={pullSubmitting}
+      />
+    </>
+  );
+
+  const reportFormFinishFailed = ({ errorFields }: { errorFields?: { errors?: string[] }[] }) => {
+    const first = errorFields?.[0];
+    const errText = first?.errors?.filter(Boolean)[0];
+    messageApi.error(errText || t('components.layoutTemplates.formModal.checkFormHint'));
   };
 
   useImperativeHandle(ref, () => ({
@@ -1187,178 +1284,31 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
     openFromSalesDelivery: () => pullFromSalesDeliveryQuery.openModal(),
     openFromReceivable: () => pullFromReceivableQuery.openModal(),
     openFromPartnerStatement: () => pullFromPartnerStatementQuery.openModal(),
-    openCreate: (seed) => {
-      setCreateSeed(seed);
-      setCreateModalVisible(true);
-    },
+    openCreate: (copySourceId) =>
+      navigate(
+        copySourceId
+          ? `${financeCreatePath(SALES_INVOICE_ROUTE)}?copy=${copySourceId}`
+          : financeCreatePath(SALES_INVOICE_ROUTE),
+      ),
   }));
 
-  return (
-    <>
-      {pullFromSalesOrderQuery.open ? (
-      <UniPullQueryModal<SalesInvoicePullCandidate>
-        open={pullFromSalesOrderQuery.open}
-        title={pullFromSalesOrderAction.label}
-        onCancel={pullFromSalesOrderQuery.closeModal}
-        onOk={pullFromSalesOrderQuery.handleConfirm}
-        zIndex={pullQueryModalZIndex}
-        rowKey="id"
-        columns={pullTableColumns}
-        dataSource={pullFromSalesOrderQuery.dataSource}
-        loading={pullFromSalesOrderQuery.loading}
-        confirmLoading={pullFromSalesOrderQuery.confirmLoading}
-        selectionType={pullFromSalesOrderQuery.selectionType}
-        selectedRowKeys={pullFromSalesOrderQuery.selectedRowKeys}
-        selectedRows={pullFromSalesOrderQuery.selectedRows}
-        onSelectedRowKeysChange={pullFromSalesOrderQuery.handleSelectedRowKeysChange}
-        isRowDisabled={orderPullRowDisabled}
-        searchDraft={pullFromSalesOrderQuery.searchDraft}
-        onSearchDraftChange={pullFromSalesOrderQuery.setSearchDraft}
-        onSearchApply={pullFromSalesOrderQuery.handleSearchApply}
-        onSearchClear={pullFromSalesOrderQuery.handleSearchClear}
-        appliedKeyword={pullFromSalesOrderQuery.appliedKeyword}
-        searchPlaceholder={t(`${P}.pull.searchPlaceholder`)}
-        page={pullFromSalesOrderQuery.page}
-        pageSize={pullFromSalesOrderQuery.pageSize}
-        total={pullFromSalesOrderQuery.total}
-        onPageChange={pullFromSalesOrderQuery.handlePageChange}
-        scopeOptions={pullFromSalesOrderQuery.scopeOptions}
-        scope={pullFromSalesOrderQuery.scope}
-        onScopeChange={pullFromSalesOrderQuery.handleScopeChange}
-        pullQuery={pullFromSalesOrderQuery.pullQuery}
-        okText={pullFromSalesOrderAction.targetLabel}
-      />
-      ) : null}
-
-      {pullFromSalesDeliveryQuery.open ? (
-      <UniPullQueryModal<SalesInvoicePullCandidate>
-        open={pullFromSalesDeliveryQuery.open}
-        title={pullFromSalesDeliveryAction.label}
-        onCancel={pullFromSalesDeliveryQuery.closeModal}
-        onOk={pullFromSalesDeliveryQuery.handleConfirm}
-        zIndex={pullQueryModalZIndex}
-        rowKey="id"
-        columns={pullDeliveryColumns}
-        dataSource={pullFromSalesDeliveryQuery.dataSource}
-        loading={pullFromSalesDeliveryQuery.loading}
-        confirmLoading={pullFromSalesDeliveryQuery.confirmLoading}
-        selectionType={pullFromSalesDeliveryQuery.selectionType}
-        selectedRowKeys={pullFromSalesDeliveryQuery.selectedRowKeys}
-        selectedRows={pullFromSalesDeliveryQuery.selectedRows}
-        onSelectedRowKeysChange={pullFromSalesDeliveryQuery.handleSelectedRowKeysChange}
-        isRowDisabled={deliveryPullRowDisabled}
-        searchDraft={pullFromSalesDeliveryQuery.searchDraft}
-        onSearchDraftChange={pullFromSalesDeliveryQuery.setSearchDraft}
-        onSearchApply={pullFromSalesDeliveryQuery.handleSearchApply}
-        onSearchClear={pullFromSalesDeliveryQuery.handleSearchClear}
-        appliedKeyword={pullFromSalesDeliveryQuery.appliedKeyword}
-        searchPlaceholder={t(`${P}.pull.searchPlaceholder`)}
-        page={pullFromSalesDeliveryQuery.page}
-        pageSize={pullFromSalesDeliveryQuery.pageSize}
-        total={pullFromSalesDeliveryQuery.total}
-        onPageChange={pullFromSalesDeliveryQuery.handlePageChange}
-        scopeOptions={pullFromSalesDeliveryQuery.scopeOptions}
-        scope={pullFromSalesDeliveryQuery.scope}
-        onScopeChange={pullFromSalesDeliveryQuery.handleScopeChange}
-        pullQuery={pullFromSalesDeliveryQuery.pullQuery}
-        okText={pullFromSalesDeliveryAction.targetLabel}
-      />
-      ) : null}
-
-      {pullFromReceivableQuery.open ? (
-      <UniPullQueryModal<SalesInvoicePullCandidate>
-        open={pullFromReceivableQuery.open}
-        title={pullFromReceivableAction.label}
-        onCancel={pullFromReceivableQuery.closeModal}
-        onOk={pullFromReceivableQuery.handleConfirm}
-        zIndex={pullQueryModalZIndex}
-        rowKey="id"
-        columns={pullReceivableColumns}
-        dataSource={pullFromReceivableQuery.dataSource}
-        loading={pullFromReceivableQuery.loading}
-        confirmLoading={pullFromReceivableQuery.confirmLoading}
-        selectionType={pullFromReceivableQuery.selectionType}
-        selectedRowKeys={pullFromReceivableQuery.selectedRowKeys}
-        selectedRows={pullFromReceivableQuery.selectedRows}
-        onSelectedRowKeysChange={pullFromReceivableQuery.handleSelectedRowKeysChange}
-        isRowDisabled={receivablePullRowDisabled}
-        searchDraft={pullFromReceivableQuery.searchDraft}
-        onSearchDraftChange={pullFromReceivableQuery.setSearchDraft}
-        onSearchApply={pullFromReceivableQuery.handleSearchApply}
-        onSearchClear={pullFromReceivableQuery.handleSearchClear}
-        appliedKeyword={pullFromReceivableQuery.appliedKeyword}
-        searchPlaceholder={t(`${P}.pull.searchPlaceholder`)}
-        page={pullFromReceivableQuery.page}
-        pageSize={pullFromReceivableQuery.pageSize}
-        total={pullFromReceivableQuery.total}
-        onPageChange={pullFromReceivableQuery.handlePageChange}
-        scopeOptions={pullFromReceivableQuery.scopeOptions}
-        scope={pullFromReceivableQuery.scope}
-        onScopeChange={pullFromReceivableQuery.handleScopeChange}
-        pullQuery={pullFromReceivableQuery.pullQuery}
-        okText={pullFromReceivableAction.targetLabel}
-      />
-      ) : null}
-
-      {pullFromPartnerStatementQuery.open ? (
-      <UniPullQueryModal<SalesInvoicePullCandidate>
-        open={pullFromPartnerStatementQuery.open}
-        title={pullFromPartnerStatementAction.label}
-        onCancel={pullFromPartnerStatementQuery.closeModal}
-        onOk={pullFromPartnerStatementQuery.handleConfirm}
-        zIndex={pullQueryModalZIndex}
-        rowKey="id"
-        columns={pullStatementColumns}
-        dataSource={pullFromPartnerStatementQuery.dataSource}
-        loading={pullFromPartnerStatementQuery.loading}
-        confirmLoading={pullFromPartnerStatementQuery.confirmLoading}
-        selectionType={pullFromPartnerStatementQuery.selectionType}
-        selectedRowKeys={pullFromPartnerStatementQuery.selectedRowKeys}
-        selectedRows={pullFromPartnerStatementQuery.selectedRows}
-        onSelectedRowKeysChange={pullFromPartnerStatementQuery.handleSelectedRowKeysChange}
-        isRowDisabled={pullFromPartnerStatementQuery.isRowDisabled}
-        searchDraft={pullFromPartnerStatementQuery.searchDraft}
-        onSearchDraftChange={pullFromPartnerStatementQuery.setSearchDraft}
-        onSearchApply={pullFromPartnerStatementQuery.handleSearchApply}
-        onSearchClear={pullFromPartnerStatementQuery.handleSearchClear}
-        appliedKeyword={pullFromPartnerStatementQuery.appliedKeyword}
-        searchPlaceholder={t(`${P}.pull.searchPlaceholder`)}
-        page={pullFromPartnerStatementQuery.page}
-        pageSize={pullFromPartnerStatementQuery.pageSize}
-        total={pullFromPartnerStatementQuery.total}
-        onPageChange={pullFromPartnerStatementQuery.handlePageChange}
-        scopeOptions={pullFromPartnerStatementQuery.scopeOptions}
-        scope={pullFromPartnerStatementQuery.scope}
-        onScopeChange={pullFromPartnerStatementQuery.handleScopeChange}
-        pullQuery={pullFromPartnerStatementQuery.pullQuery}
-        okText={pullFromPartnerStatementAction.targetLabel}
-      />
-      ) : null}
-
-      <Modal
-        title={t(`${P}.pullFormTitle`)}
-        open={pullPreviewOpen}
-        destroyOnHidden
-        width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
-        zIndex={pullPreviewZIndex}
-        onCancel={resetPullPreview}
-        okText={pullPreviewTargetLabel}
-        cancelText={t('common.cancel')}
-        confirmLoading={pullSubmitting}
-        onOk={() => {
-          void handlePullPreviewOk();
-        }}
-        okButtonProps={{
-          disabled: !pullPreviewData || pullPreviewMaxPush <= 0,
-        }}
-      >
-        {pullPreviewData ? (
+  // 页签形态只出表单页；列表形态只出取单来源弹窗（预览成功后已跳到新建页签）
+  if (pageMode) {
+    return (
+      <DocumentFormPageLayout header={salesInvoiceFormPageHeader}>
+        <Spin spinning={pullSubmitting}>
+          <div className="form-modal-content-inner">
+            {isPullCreateRoute && !pullDraft ? (
+              <Alert type="error" showIcon title={t('app.kuaicaiwu.pullForm.draftMissing')} />
+            ) : pullPreviewData ? (
               <ProForm
                 key={`pull-sales-invoice-${pullPreviewKind}-${pullPreviewSourceId}`}
                 form={pullForm}
                 initialValues={pullFormInitialValues}
                 submitter={false}
                 onFinish={handlePullCreateSubmit}
+                onFinishFailed={reportFormFinishFailed}
+                scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
                 layout="vertical"
                 {...financeFormGridProps}
               >
@@ -1524,24 +1474,15 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
                 ) : null}
                 <DocumentAttachmentsField category="sales_invoice_attachments" />
               </ProForm>
-        ) : null}
-      </Modal>
-
-      <ModalForm
-        key={createSeed ? 'create-sales-invoice-copy' : 'create-sales-invoice'}
-        title={t(`${P}.createTitle`)}
-        open={createModalVisible}
-        onOpenChange={(open) => {
-          setCreateModalVisible(open);
-          if (!open) setCreateSeed(undefined);
-        }}
-        onFinish={handleCreate}
-        formRef={createFormRef}
-        width={MODAL_CONFIG.STANDARD_WIDTH}
-        modalProps={{ destroyOnHidden: true }}
-        initialValues={createSeed}
-        {...financeFormGridProps}
-      >
+            ) : (
+            <ProForm
+              formRef={createFormRef}
+              submitter={false}
+              onFinish={handleCreate}
+              onFinishFailed={reportFormFinishFailed}
+              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+              {...financeFormGridProps}
+            >
         <ProFormSelect
           name="customer_id"
           label={t('app.kuaicaiwu.common.customer')}
@@ -1627,7 +1568,155 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState }, ref) {
         />
         <ProFormTextArea name="notes" label={t('common.remark')} colProps={financeColFull} />
         <DocumentAttachmentsField category="sales_invoice_attachments" />
-      </ModalForm>
+            </ProForm>
+            )}
+          </div>
+        </Spin>
+      </DocumentFormPageLayout>
+    );
+  }
+
+  return (
+    <>
+      {pullFromSalesOrderQuery.open ? (
+        <UniPullQueryModal<SalesInvoicePullCandidate>
+        open={pullFromSalesOrderQuery.open}
+        title={pullFromSalesOrderAction.label}
+        onCancel={pullFromSalesOrderQuery.closeModal}
+        onOk={pullFromSalesOrderQuery.handleConfirm}
+        zIndex={pullQueryModalZIndex}
+        rowKey="id"
+        columns={pullTableColumns}
+        dataSource={pullFromSalesOrderQuery.dataSource}
+        loading={pullFromSalesOrderQuery.loading}
+        confirmLoading={pullFromSalesOrderQuery.confirmLoading}
+        selectionType={pullFromSalesOrderQuery.selectionType}
+        selectedRowKeys={pullFromSalesOrderQuery.selectedRowKeys}
+        selectedRows={pullFromSalesOrderQuery.selectedRows}
+        onSelectedRowKeysChange={pullFromSalesOrderQuery.handleSelectedRowKeysChange}
+        isRowDisabled={orderPullRowDisabled}
+        searchDraft={pullFromSalesOrderQuery.searchDraft}
+        onSearchDraftChange={pullFromSalesOrderQuery.setSearchDraft}
+        onSearchApply={pullFromSalesOrderQuery.handleSearchApply}
+        onSearchClear={pullFromSalesOrderQuery.handleSearchClear}
+        appliedKeyword={pullFromSalesOrderQuery.appliedKeyword}
+        searchPlaceholder={t(`${P}.pull.searchPlaceholder`)}
+        page={pullFromSalesOrderQuery.page}
+        pageSize={pullFromSalesOrderQuery.pageSize}
+        total={pullFromSalesOrderQuery.total}
+        onPageChange={pullFromSalesOrderQuery.handlePageChange}
+        scopeOptions={pullFromSalesOrderQuery.scopeOptions}
+        scope={pullFromSalesOrderQuery.scope}
+        onScopeChange={pullFromSalesOrderQuery.handleScopeChange}
+        pullQuery={pullFromSalesOrderQuery.pullQuery}
+        okText={pullFromSalesOrderAction.targetLabel}
+      />
+      ) : null}
+
+      {pullFromSalesDeliveryQuery.open ? (
+        <UniPullQueryModal<SalesInvoicePullCandidate>
+        open={pullFromSalesDeliveryQuery.open}
+        title={pullFromSalesDeliveryAction.label}
+        onCancel={pullFromSalesDeliveryQuery.closeModal}
+        onOk={pullFromSalesDeliveryQuery.handleConfirm}
+        zIndex={pullQueryModalZIndex}
+        rowKey="id"
+        columns={pullDeliveryColumns}
+        dataSource={pullFromSalesDeliveryQuery.dataSource}
+        loading={pullFromSalesDeliveryQuery.loading}
+        confirmLoading={pullFromSalesDeliveryQuery.confirmLoading}
+        selectionType={pullFromSalesDeliveryQuery.selectionType}
+        selectedRowKeys={pullFromSalesDeliveryQuery.selectedRowKeys}
+        selectedRows={pullFromSalesDeliveryQuery.selectedRows}
+        onSelectedRowKeysChange={pullFromSalesDeliveryQuery.handleSelectedRowKeysChange}
+        isRowDisabled={deliveryPullRowDisabled}
+        searchDraft={pullFromSalesDeliveryQuery.searchDraft}
+        onSearchDraftChange={pullFromSalesDeliveryQuery.setSearchDraft}
+        onSearchApply={pullFromSalesDeliveryQuery.handleSearchApply}
+        onSearchClear={pullFromSalesDeliveryQuery.handleSearchClear}
+        appliedKeyword={pullFromSalesDeliveryQuery.appliedKeyword}
+        searchPlaceholder={t(`${P}.pull.searchPlaceholder`)}
+        page={pullFromSalesDeliveryQuery.page}
+        pageSize={pullFromSalesDeliveryQuery.pageSize}
+        total={pullFromSalesDeliveryQuery.total}
+        onPageChange={pullFromSalesDeliveryQuery.handlePageChange}
+        scopeOptions={pullFromSalesDeliveryQuery.scopeOptions}
+        scope={pullFromSalesDeliveryQuery.scope}
+        onScopeChange={pullFromSalesDeliveryQuery.handleScopeChange}
+        pullQuery={pullFromSalesDeliveryQuery.pullQuery}
+        okText={pullFromSalesDeliveryAction.targetLabel}
+      />
+      ) : null}
+
+      {pullFromReceivableQuery.open ? (
+        <UniPullQueryModal<SalesInvoicePullCandidate>
+        open={pullFromReceivableQuery.open}
+        title={pullFromReceivableAction.label}
+        onCancel={pullFromReceivableQuery.closeModal}
+        onOk={pullFromReceivableQuery.handleConfirm}
+        zIndex={pullQueryModalZIndex}
+        rowKey="id"
+        columns={pullReceivableColumns}
+        dataSource={pullFromReceivableQuery.dataSource}
+        loading={pullFromReceivableQuery.loading}
+        confirmLoading={pullFromReceivableQuery.confirmLoading}
+        selectionType={pullFromReceivableQuery.selectionType}
+        selectedRowKeys={pullFromReceivableQuery.selectedRowKeys}
+        selectedRows={pullFromReceivableQuery.selectedRows}
+        onSelectedRowKeysChange={pullFromReceivableQuery.handleSelectedRowKeysChange}
+        isRowDisabled={receivablePullRowDisabled}
+        searchDraft={pullFromReceivableQuery.searchDraft}
+        onSearchDraftChange={pullFromReceivableQuery.setSearchDraft}
+        onSearchApply={pullFromReceivableQuery.handleSearchApply}
+        onSearchClear={pullFromReceivableQuery.handleSearchClear}
+        appliedKeyword={pullFromReceivableQuery.appliedKeyword}
+        searchPlaceholder={t(`${P}.pull.searchPlaceholder`)}
+        page={pullFromReceivableQuery.page}
+        pageSize={pullFromReceivableQuery.pageSize}
+        total={pullFromReceivableQuery.total}
+        onPageChange={pullFromReceivableQuery.handlePageChange}
+        scopeOptions={pullFromReceivableQuery.scopeOptions}
+        scope={pullFromReceivableQuery.scope}
+        onScopeChange={pullFromReceivableQuery.handleScopeChange}
+        pullQuery={pullFromReceivableQuery.pullQuery}
+        okText={pullFromReceivableAction.targetLabel}
+      />
+      ) : null}
+
+      {pullFromPartnerStatementQuery.open ? (
+        <UniPullQueryModal<SalesInvoicePullCandidate>
+        open={pullFromPartnerStatementQuery.open}
+        title={pullFromPartnerStatementAction.label}
+        onCancel={pullFromPartnerStatementQuery.closeModal}
+        onOk={pullFromPartnerStatementQuery.handleConfirm}
+        zIndex={pullQueryModalZIndex}
+        rowKey="id"
+        columns={pullStatementColumns}
+        dataSource={pullFromPartnerStatementQuery.dataSource}
+        loading={pullFromPartnerStatementQuery.loading}
+        confirmLoading={pullFromPartnerStatementQuery.confirmLoading}
+        selectionType={pullFromPartnerStatementQuery.selectionType}
+        selectedRowKeys={pullFromPartnerStatementQuery.selectedRowKeys}
+        selectedRows={pullFromPartnerStatementQuery.selectedRows}
+        onSelectedRowKeysChange={pullFromPartnerStatementQuery.handleSelectedRowKeysChange}
+        isRowDisabled={pullFromPartnerStatementQuery.isRowDisabled}
+        searchDraft={pullFromPartnerStatementQuery.searchDraft}
+        onSearchDraftChange={pullFromPartnerStatementQuery.setSearchDraft}
+        onSearchApply={pullFromPartnerStatementQuery.handleSearchApply}
+        onSearchClear={pullFromPartnerStatementQuery.handleSearchClear}
+        appliedKeyword={pullFromPartnerStatementQuery.appliedKeyword}
+        searchPlaceholder={t(`${P}.pull.searchPlaceholder`)}
+        page={pullFromPartnerStatementQuery.page}
+        pageSize={pullFromPartnerStatementQuery.pageSize}
+        total={pullFromPartnerStatementQuery.total}
+        onPageChange={pullFromPartnerStatementQuery.handlePageChange}
+        scopeOptions={pullFromPartnerStatementQuery.scopeOptions}
+        scope={pullFromPartnerStatementQuery.scope}
+        onScopeChange={pullFromPartnerStatementQuery.handleScopeChange}
+        pullQuery={pullFromPartnerStatementQuery.pullQuery}
+        okText={pullFromPartnerStatementAction.targetLabel}
+      />
+      ) : null}
     </>
   );
 });

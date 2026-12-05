@@ -431,8 +431,33 @@ class PrintTemplateService:
     _LIST_ORDERING = ("-created_at", "-id")
     
     @staticmethod
-    def build_print_template_response(print_template: PrintTemplate) -> PrintTemplateResponse:
+    def build_print_template_response(
+        print_template: PrintTemplate,
+        *,
+        summary: bool = False,
+    ) -> PrintTemplateResponse:
         category_uuid, category_name = read_category_uuid_name(print_template)
+        if summary:
+            payload = {
+                "uuid": print_template.uuid,
+                "tenant_id": print_template.tenant_id,
+                "name": print_template.name,
+                "code": print_template.code,
+                "type": print_template.type,
+                "description": print_template.description,
+                "content": "",
+                "config": None,
+                "is_active": print_template.is_active,
+                "is_default": print_template.is_default,
+                "inngest_function_id": print_template.inngest_function_id,
+                "usage_count": print_template.usage_count,
+                "last_used_at": print_template.last_used_at,
+                "created_at": print_template.created_at,
+                "updated_at": print_template.updated_at,
+                "category_uuid": category_uuid,
+                "category_name": category_name,
+            }
+            return PrintTemplateResponse.model_validate(payload)
         payload = print_template.__dict__.copy()
         if "id" in payload:
             del payload["id"]
@@ -635,6 +660,7 @@ class PrintTemplateService:
         installed_app_codes: Optional[Set[str]] = None,
         category_uuid: Optional[UUID] = None,
         no_category: bool = False,
+        summary: bool = False,
     ) -> List[PrintTemplate]:
         """
         获取打印模板列表
@@ -667,13 +693,26 @@ class PrintTemplateService:
         )
         if installed_app_codes is not None:
             query = query.filter(print_template_list_visibility_q(installed_app_codes))
-        return (
-            await query.order_by(*PrintTemplateService._LIST_ORDERING)
-            .offset(skip)
-            .limit(limit)
-            .prefetch_related("category")
-            .all()
-        )
+        listed = query.order_by(*PrintTemplateService._LIST_ORDERING).offset(skip).limit(limit)
+        if summary:
+            listed = listed.only(
+                "id",
+                "uuid",
+                "tenant_id",
+                "name",
+                "code",
+                "type",
+                "description",
+                "is_active",
+                "is_default",
+                "inngest_function_id",
+                "usage_count",
+                "last_used_at",
+                "created_at",
+                "updated_at",
+                "category_id",
+            )
+        return await listed.prefetch_related("category").all()
 
     @staticmethod
     async def count_print_templates(

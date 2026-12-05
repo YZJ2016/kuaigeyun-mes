@@ -116,6 +116,7 @@ export interface CreateUserData {
   person_category?: string;
   employment_status?: string;
   secondary_department_uuids?: string[];
+  avatar?: string | null;
   is_active?: boolean;
   is_tenant_admin?: boolean;
 }
@@ -140,6 +141,8 @@ export interface UpdateUserData {
   person_category?: string | null;
   employment_status?: string | null;
   secondary_department_uuids?: string[];
+  /** 证件照，即用户头像文件 UUID；传 null 清除 */
+  avatar?: string | null;
   is_active?: boolean;
   is_tenant_admin?: boolean;
 }

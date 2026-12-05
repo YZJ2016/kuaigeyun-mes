@@ -16,13 +16,20 @@ class OrderChangeItemBase(BaseModel):
     material_code: Optional[str] = None
     material_name: Optional[str] = None
     material_spec: Optional[str] = None
+    material_model: Optional[str] = Field(None, max_length=200, description="物料型号")
+    partner_material_code: Optional[str] = Field(None, max_length=100, description="客户/供应商料号")
+    partner_material_name: Optional[str] = Field(None, max_length=200, description="客户/供应商品名")
     material_unit: Optional[str] = None
     before_quantity: Optional[Decimal] = None
     after_quantity: Optional[Decimal] = None
     before_aux_quantity: Optional[Decimal] = None
     after_aux_quantity: Optional[Decimal] = None
+    after_aux_unit: Optional[str] = Field(
+        None, max_length=20, description="变更后副单位（新增行生效时落到订单行）"
+    )
     before_unit_price: Optional[Decimal] = None
     after_unit_price: Optional[Decimal] = None
+    tax_rate: Optional[Decimal] = Field(None, ge=0, le=100, description="税率（%），默认取原订单行")
     before_delivery_date: Optional[date] = None
     after_delivery_date: Optional[date] = None
     before_amount: Optional[Decimal] = None
@@ -61,6 +68,8 @@ class OrderChangeListLinePreview(BaseSchema):
 class OrderChangeOrderBase(BaseModel):
     change_reason: str = Field(..., min_length=1)
     change_category: Optional[str] = "MIXED"
+    # 变更申请日期：销售变更单落库（不传取当天）；采购变更单暂无此列，批次 2 补
+    change_date: Optional[date] = None
     effective_date: Optional[date] = None
     header_changes: Optional[Dict[str, Any]] = None
     attachments: Optional[List[Any]] = None
@@ -146,6 +155,8 @@ class PurchaseOrderChangeResponse(PurchaseOrderChangeListResponse):
 
 class OrderChangeWithItemsResponse(OrderChangeListResponse):
     items: List[OrderChangeItemResponse] = Field(default_factory=list)
+    change_date: Optional[date] = None
+    effective_date: Optional[date] = None
     header_changes: Optional[Dict[str, Any]] = None
     attachments: Optional[List[Any]] = None
     notes: Optional[str] = None

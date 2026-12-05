@@ -1,23 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  ActionType,
-  ProColumns,
-  ProDescriptionsItemProps,
-  ProForm,
-} from '@ant-design/pro-components';
-import { App, Button, Form, Space, Spin, Typography } from 'antd';
-import { ArrowLeftOutlined } from '@ant-design/icons';
+import type { ActionType, ProColumns, ProDescriptionsItemProps } from '@ant-design/pro-components';
+import { App } from 'antd';
 import { UniTable } from '../../../../../components/uni-table';
-import {
-  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
-  DocumentFormPageHeaderActions,
-  DocumentFormPageLayout,
-  ListPageTemplate,
-} from '../../../../../components/layout-templates';
-import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
-import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import { ListPageTemplate } from '../../../../../components/layout-templates';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
@@ -39,54 +25,25 @@ import {
   renderIsActiveTag,
 } from '../../equipment-management/shared/equipmentMasterDataDetail';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
-import {
-  QUALITY_INSPECTION_ITEM_LIST_PATH,
-  qualityInspectionItemCreatePath,
-  qualityInspectionItemEditPath,
-} from './qualityInspectionItemPaths';
-import {
-  buildQualityInspectionItemPayloadFromForm,
-  qualityInspectionItemToFormValues,
-  type QualityInspectionItemRecord,
-} from '../../../utils/qualityInspectionItemSnapshot';
-import {
-  defaultValueSpec,
-  normalizeSamplingSpec,
-  normalizeValueType,
-} from '../../../types/inspectionStepSpec';
+import type { QualityInspectionItemRecord } from '../../../utils/qualityInspectionItemSnapshot';
+import { normalizeValueType } from '../../../types/inspectionStepSpec';
 import { valueTypeOptions } from '../../../components/InspectionStepValueSpecFields';
 import { InspectionSamplingTypeTag, InspectionValueTypeTag } from '../../../components/inspectionStepTableBadges';
-import { QualityInspectionItemFormFields } from './QualityInspectionItemFormFields';
+import { QualityInspectionItemFormModal } from './QualityInspectionItemFormModal';
 
 const P = 'app.kuaizhizao.quality.inspectionItem';
 const RESOURCE = 'kuaizhizao:quality-management-inspection-items';
 
 const QualityInspectionItemsPage: React.FC = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const editRouteMatch = location.pathname.match(/\/inspection-items\/(\d+)\/edit$/);
-  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
-  const isEditPage = editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
-  const isCreatePage = location.pathname.endsWith('/inspection-items/new');
-  const isFormPage = isCreatePage || isEditPage;
-  const leaveFormPage = useLeaveFormTab(QUALITY_INSPECTION_ITEM_LIST_PATH);
-  const formPageInitRef = useRef<string | null>(null);
-  const [formPageLoading, setFormPageLoading] = useState(false);
-  const [formSubmitting, setFormSubmitting] = useState(false);
   const { message: messageApi } = App.useApp();
   const perms = useResourcePermissions(RESOURCE);
   const actionRef = useRef<ActionType>(null);
-  const formRef = useRef<any>(null);
-  const [form] = Form.useForm();
-  useSubmitShortcut(() => {
-    void formRef.current?.submit?.();
-  }, isFormPage);
-  const [current, setCurrent] = useState<QualityInspectionItemRecord | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<QualityInspectionItemRecord | null>(null);
   const [detailVisible, setDetailVisible] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detail, setDetail] = useState<QualityInspectionItemRecord | null>(null);
-  const [createCodeSessionKey, setCreateCodeSessionKey] = useState(0);
 
   const typeLabelMap = useMemo(() => {
     const opts = valueTypeOptions(t);
@@ -94,75 +51,21 @@ const QualityInspectionItemsPage: React.FC = () => {
   }, [t]);
 
   const handleCreate = useCallback(() => {
-    navigate(qualityInspectionItemCreatePath());
-  }, [navigate]);
+    setEditingItem(null);
+    setModalOpen(true);
+  }, []);
 
-  useNewShortcut(
-    isFormPage
-      ? undefined
-      : () => {
-          if (perms.canCreate) handleCreate();
-        },
-  );
+  useNewShortcut(() => {
+    if (perms.canCreate) handleCreate();
+  });
 
-  const handleEdit = useCallback(
-    (record: QualityInspectionItemRecord) => {
-      if (!record.id) return;
-      navigate(qualityInspectionItemEditPath(record.id));
-    },
-    [navigate],
-  );
+  const handleEdit = useCallback((record: QualityInspectionItemRecord) => {
+    if (!record.id) return;
+    setEditingItem(record);
+    setModalOpen(true);
+  }, []);
 
-  useEffect(() => {
-    if (!isFormPage) {
-      formPageInitRef.current = null;
-      return;
-    }
-    if (isCreatePage) {
-      const initKey = `create-${location.key}`;
-      if (formPageInitRef.current === initKey) return;
-      formPageInitRef.current = initKey;
-      setCurrent(null);
-      setCreateCodeSessionKey((k) => k + 1);
-      form.resetFields();
-      form.setFieldsValue({
-        value_type: 'boolean',
-        value_spec: defaultValueSpec('boolean', t),
-        sampling_type: 'full',
-        sampling_spec: normalizeSamplingSpec(undefined),
-        is_active: true,
-      });
-      return;
-    }
-    if (!isEditPage || editRouteId == null) return;
-    const initKey = `edit-${editRouteId}`;
-    if (formPageInitRef.current === initKey) return;
-    formPageInitRef.current = initKey;
-    setFormPageLoading(true);
-    void (async () => {
-      try {
-        const loaded = (await qualityInspectionItemsApi.get(editRouteId)) as QualityInspectionItemRecord;
-        setCurrent(loaded);
-        form.resetFields();
-        form.setFieldsValue(qualityInspectionItemToFormValues(loaded, t));
-      } catch (error: unknown) {
-        messageApi.error(error instanceof Error ? error.message : t('common.loadFailed'));
-        leaveFormPage();
-      } finally {
-        setFormPageLoading(false);
-      }
-    })();
-  }, [
-    editRouteId,
-    form,
-    isCreatePage,
-    isEditPage,
-    isFormPage,
-    leaveFormPage,
-    location.key,
-    messageApi,
-    t,
-  ]);
+  const closeFormModal = useCallback(() => setModalOpen(false), []);
 
   const handleDetail = useCallback(async (record: QualityInspectionItemRecord) => {
     if (!record.id) return;
@@ -193,55 +96,7 @@ const QualityInspectionItemsPage: React.FC = () => {
     actionRef.current?.reload();
   };
 
-  const handleSubmit = async (values: Record<string, unknown>) => {
-    setFormSubmitting(true);
-    try {
-      const payload = buildQualityInspectionItemPayloadFromForm(values, t);
-      if (isEditPage && editRouteId) {
-        await qualityInspectionItemsApi.update(editRouteId, payload);
-        messageApi.success(t('common.updateSuccess'));
-      } else {
-        await qualityInspectionItemsApi.create(payload);
-        messageApi.success(t('common.createSuccess'));
-      }
-      actionRef.current?.reload();
-      if (detailVisible && detail?.id === editRouteId && editRouteId) {
-        void handleDetail({ id: editRouteId } as QualityInspectionItemRecord);
-      }
-      leaveFormPage();
-    } finally {
-      setFormSubmitting(false);
-    }
-  };
-
   const activeStatusValueEnum = useMemo(() => buildActiveStatusValueEnum(t), [t]);
-
-  const formPageTitle = isCreatePage ? t(`${P}.create`) : t(`${P}.edit`);
-
-  const formPageHeader = (
-    <>
-      <Space align="center" size={8}>
-        <Button
-          type="text"
-          icon={<ArrowLeftOutlined />}
-          aria-label={t('common.back')}
-          onClick={leaveFormPage}
-        />
-        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {formPageTitle}
-        </Typography.Title>
-      </Space>
-      <DocumentFormPageHeaderActions
-        onCancel={leaveFormPage}
-        onSaveDraft={() => void formRef.current?.submit?.()}
-        onPrimarySubmit={() => void formRef.current?.submit?.()}
-        isCreatePage={isCreatePage}
-        showSaveDraft={false}
-        showCommitSubmit={false}
-        primaryLoading={formSubmitting}
-      />
-    </>
-  );
 
   const detailBasicColumns = useMemo<ProDescriptionsItemProps<QualityInspectionItemRecord>[]>(
     () => [
@@ -374,40 +229,6 @@ const QualityInspectionItemsPage: React.FC = () => {
     [t, perms, activeStatusValueEnum, typeLabelMap, handleDetail, handleEdit],
   );
 
-  if (isFormPage) {
-    return (
-      <DocumentFormPageLayout header={formPageHeader}>
-        <Spin spinning={formPageLoading || formSubmitting}>
-          <div className="form-modal-content-inner">
-            <ProForm
-              formRef={formRef}
-              form={form}
-              grid={false}
-              layout="vertical"
-              submitter={false}
-              onFinish={handleSubmit}
-              onFinishFailed={({ errorFields }) => {
-                const first = errorFields?.[0];
-                const errText = first?.errors?.filter(Boolean)[0];
-                messageApi.error(errText || t('components.layoutTemplates.formModal.checkFormHint'));
-              }}
-              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
-            >
-              <QualityInspectionItemFormFields
-                form={form}
-                formRef={formRef}
-                isCreate={isCreatePage}
-                editingId={editRouteId}
-                current={current}
-                createCodeSessionKey={createCodeSessionKey}
-              />
-            </ProForm>
-          </div>
-        </Spin>
-      </DocumentFormPageLayout>
-    );
-  }
-
   return (
     <>
       <ListPageTemplate>
@@ -454,10 +275,17 @@ const QualityInspectionItemsPage: React.FC = () => {
         onClose={closeDetail}
         basicColumns={detailBasicColumns}
         extra={buildDetailDrawerEditExtra(t, Boolean(detail && perms.canUpdate), () => {
-          if (!detail?.id) return;
+          if (!detail) return;
           closeDetail();
           handleEdit(detail);
         })}
+      />
+
+      <QualityInspectionItemFormModal
+        open={modalOpen}
+        editingItem={editingItem}
+        onClose={closeFormModal}
+        onSaved={() => actionRef.current?.reload()}
       />
     </>
   );

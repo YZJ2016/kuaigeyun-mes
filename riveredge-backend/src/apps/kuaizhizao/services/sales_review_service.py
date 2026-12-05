@@ -43,6 +43,15 @@ from apps.kuaizhizao.services.kuaizhizao_data_scope import (
     apply_kuaizhizao_list_scope,
     assert_kuaizhizao_row_visible,
 )
+from apps.kuaizhizao.utils.document_line_material_snapshot import (
+    partner_snapshot_fields_from_source_line,
+    snapshot_kwargs_for_orm,
+)
+from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+    document_line_dual_quantity_for_push,
+    document_line_dual_quantity_write_kwargs,
+)
+from apps.kuaizhizao.utils.sales_price_amount import stored_sales_line_amount
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 
@@ -172,10 +181,6 @@ class SalesReviewService(AppBaseService):
             context=context or None,
         )
 
-    @staticmethod
-    def _line_amount(qty: Decimal, price: Decimal) -> Decimal:
-        return (qty * price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-
     async def _replace_items(
         self,
         tenant_id: int,
@@ -183,16 +188,46 @@ class SalesReviewService(AppBaseService):
         items: List[SalesReviewItemCreate],
         *,
         created_by: Optional[int],
+        header_delivery_date: Optional[date] = None,
+        price_type: Optional[str] = None,
     ) -> tuple[Decimal, Decimal]:
         await SalesReviewItem.filter(tenant_id=tenant_id, sales_review_id=review_id).delete()
+
+        # 物料行快照：规格/型号取物料主数据；客户料号/品名行上没带时按客户映射补全，下推带入的保留
+        review = await SalesReview.get_or_none(id=review_id)
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            apply_snapshot_to_line_dict,
+            resolve_line_material_snapshots,
+        )
+
+        snaps = await resolve_line_material_snapshots(
+            tenant_id,
+            partner_type="customer",
+            partner_id=getattr(review, "customer_id", None) if review else None,
+            material_ids=[int(it.material_id) for it in items if it.material_id],
+        )
+
         total_qty = Decimal("0")
         total_amt = Decimal("0")
         for idx, it in enumerate(items, start=1):
             qty = Decimal(str(it.quantity or 0))
             price = Decimal(str(it.unit_price or 0))
-            amt = self._line_amount(qty, price)
+            line_tax = Decimal(str(getattr(it, "tax_rate", 0) or 0))
+            # 行金额按表头价类落库（含税存价税合计、不含税存未税金额），下推订单口径一致
+            amt = stored_sales_line_amount(qty, price, line_tax, price_type).quantize(
+                Decimal("0.0001"), rounding=ROUND_HALF_UP
+            )
             total_qty += qty
             total_amt += amt
+            line_snapshot = {
+                "material_spec": it.material_spec,
+                "material_model": getattr(it, "material_model", None),
+                "partner_material_code": getattr(it, "partner_material_code", None),
+                "partner_material_name": getattr(it, "partner_material_name", None),
+            }
+            mid = int(it.material_id or 0)
+            if mid > 0 and mid in snaps:
+                apply_snapshot_to_line_dict(line_snapshot, snaps[mid])
             await SalesReviewItem.create(
                 tenant_id=tenant_id,
                 sales_review_id=review_id,
@@ -201,10 +236,15 @@ class SalesReviewService(AppBaseService):
                 material_code=it.material_code,
                 material_name=it.material_name,
                 material_spec=it.material_spec,
+                **snapshot_kwargs_for_orm(line_snapshot),
                 material_unit=it.material_unit,
+                **document_line_dual_quantity_write_kwargs(it),
                 quantity=qty,
                 unit_price=price,
+                tax_rate=line_tax,
                 amount=amt,
+                # 行交期：行没填时以表头交期作默认值并落在行上，下推销售订单只读行
+                delivery_date=it.delivery_date or header_delivery_date,
                 tech_requirements=it.tech_requirements,
                 notes=it.notes,
                 created_by=created_by,
@@ -224,10 +264,16 @@ class SalesReviewService(AppBaseService):
                 material_code=r.material_code,
                 material_name=r.material_name,
                 material_spec=r.material_spec,
+                material_model=getattr(r, "material_model", None),
+                partner_material_code=getattr(r, "partner_material_code", None),
+                partner_material_name=getattr(r, "partner_material_name", None),
                 material_unit=r.material_unit,
+                **document_line_dual_quantity_write_kwargs(r),
                 quantity=r.quantity,
                 unit_price=r.unit_price,
+                tax_rate=r.tax_rate,
                 amount=r.amount,
+                delivery_date=r.delivery_date,
                 tech_requirements=r.tech_requirements,
                 notes=r.notes,
             )
@@ -303,6 +349,9 @@ class SalesReviewService(AppBaseService):
             salesman_name=row.salesman_name,
             department_id=row.department_id,
             department_name=row.department_name,
+            price_type=row.price_type,
+            currency_code=row.currency_code,
+            exchange_rate=row.exchange_rate,
             status=row.status,
             review_round=row.review_round or 0,
             sales_order_id=row.sales_order_id,
@@ -419,6 +468,7 @@ class SalesReviewService(AppBaseService):
                 review_date=r.review_date,
                 total_quantity=r.total_quantity or Decimal("0"),
                 total_amount=r.total_amount or Decimal("0"),
+                currency_code=r.currency_code,
                 salesman_name=r.salesman_name,
                 department_id=r.department_id,
                 department_name=r.department_name,
@@ -487,6 +537,9 @@ class SalesReviewService(AppBaseService):
                 salesman_name=salesman_name,
                 department_id=data.department_id,
                 department_name=(data.department_name or "").strip() or None,
+                price_type=data.price_type,
+                currency_code=(data.currency_code or "").strip() or None,
+                exchange_rate=Decimal(str(data.exchange_rate)),
                 status="draft",
                 review_round=0,
                 review_dept_plan=dept_plan or None,
@@ -494,7 +547,12 @@ class SalesReviewService(AppBaseService):
             apply_create_audit(create_payload, current_user)
             row = await SalesReview.create(**create_payload)
             total_qty, total_amt = await self._replace_items(
-                tenant_id, row.id, data.items, created_by=current_user.id
+                tenant_id,
+                row.id,
+                data.items,
+                created_by=current_user.id,
+                header_delivery_date=row.delivery_date,
+                price_type=data.price_type,
             )
             await SalesReview.filter(id=row.id).update(
                 total_quantity=total_qty, total_amount=total_amt
@@ -557,6 +615,7 @@ class SalesReviewService(AppBaseService):
         payload = data.model_dump(exclude_unset=True)
         items = payload.pop("items", None)
         dept_plan_raw = payload.pop("review_dept_plan", None)
+        price_type_changed = "price_type" in payload
         for k, v in payload.items():
             setattr(row, k, v)
         if dept_plan_raw is not None:
@@ -573,12 +632,40 @@ class SalesReviewService(AppBaseService):
                 if not item_models:
                     raise BusinessLogicError("评审单必须至少包含一条明细")
                 total_qty, total_amt = await self._replace_items(
-                    tenant_id, review_id, item_models, created_by=current_user.id
+                    tenant_id,
+                    review_id,
+                    item_models,
+                    created_by=current_user.id,
+                    header_delivery_date=row.delivery_date,
+                    price_type=row.price_type,
                 )
                 row.total_quantity = total_qty
                 row.total_amount = total_amt
+            elif price_type_changed:
+                # 只改价类、未重传明细：存量行金额按新价类重算，表头合计随之更新
+                row.total_quantity, row.total_amount = await self._restate_item_amounts(
+                    tenant_id, review_id, row.price_type
+                )
             await row.save()
         return await self.get(tenant_id, review_id, current_user=current_user)
+
+    async def _restate_item_amounts(
+        self, tenant_id: int, review_id: int, price_type: str
+    ) -> tuple[Decimal, Decimal]:
+        """按价类重算存量行金额（数量、单价、税率不变），返回重算后的合计数量与金额。"""
+        rows = await SalesReviewItem.filter(tenant_id=tenant_id, sales_review_id=review_id).all()
+        total_qty = Decimal("0")
+        total_amt = Decimal("0")
+        for r in rows:
+            qty = Decimal(str(r.quantity or 0))
+            amt = stored_sales_line_amount(
+                qty, r.unit_price, r.tax_rate or Decimal("0"), price_type
+            ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+            total_qty += qty
+            total_amt += amt
+            if amt != (r.amount or Decimal("0")):
+                await SalesReviewItem.filter(id=r.id).update(amount=amt)
+        return total_qty, total_amt
 
     async def delete(self, tenant_id: int, review_id: int, current_user: User) -> None:
         row = await SalesReview.get_or_none(
@@ -1031,7 +1118,6 @@ class SalesReviewService(AppBaseService):
         返回 (review_row, 明细行, SalesOrderCreate)。
         """
         from apps.kuaizhizao.constants import DemandStatus, ReviewStatus
-        from apps.kuaizhizao.constants.price_type import DEFAULT_SALES_PRICE_TYPE
         from apps.kuaizhizao.schemas.sales_order import SalesOrderCreate, SalesOrderItemCreate
 
         preview = await self.preview_push_to_sales_order(tenant_id, review_id)
@@ -1072,15 +1158,22 @@ class SalesReviewService(AppBaseService):
 
         so_items = [
             SalesOrderItemCreate(
+                line_no=it.line_no,
                 material_id=it.material_id,
                 material_code=it.material_code,
                 material_name=it.material_name,
                 material_spec=it.material_spec,
                 material_unit=it.material_unit or "",
+                **partner_snapshot_fields_from_source_line(it),
+                **document_line_dual_quantity_for_push(
+                    it, source_primary_qty=it.quantity, push_primary_qty=it.quantity
+                ),
                 required_quantity=it.quantity,
-                delivery_date=delivery_date,
+                # 行交期读评审行；评审单整单没填交期时用订单交期（建单必填的默认值）
+                delivery_date=it.delivery_date or delivery_date,
                 unit_price=it.unit_price,
-                tax_rate=Decimal("0"),
+                # 税率读评审行自己（评审行没填即 0），不再写死
+                tax_rate=Decimal(str(getattr(it, "tax_rate", 0) or 0)),
                 item_amount=it.amount,
                 notes=it.tech_requirements or it.notes,
             )
@@ -1095,7 +1188,8 @@ class SalesReviewService(AppBaseService):
             customer_phone=(row.customer_phone or "")[:20] or None,
             total_quantity=row.total_quantity or Decimal("0"),
             discount_amount=header_discount,
-            price_type=DEFAULT_SALES_PRICE_TYPE,
+            # 价类/币种/汇率读评审单表头（评审由报价带入或建单时填写）
+            price_type=row.price_type,
             status=DemandStatus.DRAFT,
             review_status=ReviewStatus.PENDING,
             salesman_id=row.salesman_id,
@@ -1103,8 +1197,10 @@ class SalesReviewService(AppBaseService):
             shipping_address=row.delivery_location,
             shipping_method=row.transport_method,
             payment_terms=row.payment_cycle or row.settlement_method,
-            currency_code="CNY",
+            currency_code=row.currency_code,
+            exchange_rate=row.exchange_rate,
             notes=row.remarks or f"由订单评审 {row.review_code} 下推",
+            attachments=row.attachments,
             items=so_items,
         )
         return row, items, so_create

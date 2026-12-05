@@ -35,6 +35,7 @@ class UserCreateRequest(BaseModel):
     secondary_department_uuids: Optional[List[str]] = Field(
         None, description="兼职部门UUID列表（不含主部门）"
     )
+    avatar: Optional[str] = Field(None, max_length=36, description="证件照，用户头像文件UUID")
 
     @field_validator('email')
     @classmethod
@@ -76,6 +77,16 @@ class UserCreate(SoilUserCreate):
     secondary_department_uuids: Optional[List[str]] = Field(
         None, description="兼职部门UUID列表（不含主部门）"
     )
+    avatar: Optional[str] = Field(None, max_length=36, description="证件照，用户头像文件UUID")
+
+    @field_validator("avatar", mode="before")
+    @classmethod
+    def blank_avatar_to_none(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str) and not v.strip():
+            return None
+        return str(v).strip() if isinstance(v, str) else v
 
 
 class UserUpdate(SoilUserUpdate):
@@ -100,6 +111,16 @@ class UserUpdate(SoilUserUpdate):
     secondary_department_uuids: Optional[List[str]] = Field(
         None, description="兼职部门UUID列表（不含主部门）"
     )
+    avatar: Optional[str] = Field(None, max_length=36, description="证件照，用户头像文件UUID")
+
+    @field_validator("avatar", mode="before")
+    @classmethod
+    def blank_avatar_to_none(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str) and not v.strip():
+            return None
+        return str(v).strip() if isinstance(v, str) else v
 
 
 class UserUpdateRequest(UserUpdate):

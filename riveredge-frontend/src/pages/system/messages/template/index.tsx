@@ -26,6 +26,7 @@ import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTab
 import { renderSystemActiveTag, renderSystemTypeMarker } from '../../utils/systemListPresentation';
 import { EditOutlined, DeleteOutlined, EyeOutlined, PlusOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../components/uni-table';
+import { toolbarLoadPresetIcon } from '../../../../components/uni-table/toolbarActionSpec';
 import { FormModalTemplate, MODAL_CONFIG, TwoColumnLayout } from '../../../../components/layout-templates';
 import { useResourceCategoryPanel } from '../../shared/useResourceCategoryPanel';
 import { type ResourceCategoryListFilter } from '../../../../services/resourceCategory';
@@ -41,6 +42,7 @@ import {
   deleteMessageTemplate,
   loadPresetMessageTemplates,
   MessageTemplate,
+  MessageTemplateListParams,
   CreateMessageTemplateData,
   UpdateMessageTemplateData,
 } from '../../../../services/messageTemplate';
@@ -72,6 +74,7 @@ const MessageTemplateListPage: React.FC = () => {
   }, []);
 
   const categoryListFilterRef = useRef<ResourceCategoryListFilter>({});
+  const listQueryRef = useRef<MessageTemplateListParams>({});
 
   const handleCategorySelectionChange = useCallback(
     (nextFilter: ResourceCategoryListFilter) => {
@@ -510,9 +513,14 @@ const MessageTemplateListPage: React.FC = () => {
           }
 
           Object.assign(apiParams, categoryListFilterRef.current);
+          listQueryRef.current = { ...apiParams };
+          apiParams.summary = true;
           
           try {
-            const { skip, limit, ...filterParams } = apiParams;
+            const filterParams = { ...apiParams };
+            delete filterParams.skip;
+            delete filterParams.limit;
+            delete filterParams.summary;
             const [result, total] = await Promise.all([
               getMessageTemplateList(apiParams),
               getMessageTemplateCount(filterParams),
@@ -541,12 +549,12 @@ const MessageTemplateListPage: React.FC = () => {
         onRowSelectionChange={setSelectedRowKeys}
         showDeleteButton
         onDelete={handleBatchDelete}
-        deleteButtonText={t('common.batchDelete')}
         deleteConfirmTitle={t('pages.system.messageConfig.batchDeleteTitle')}
         deleteConfirmDescription={(c) => t('pages.system.messageConfig.batchDeleteDescription', { count: c })}
-        toolBarRender={() => [
+        toolBarActionsAfterBatch={[
           <Button {...rowActionKind('import')}
             key="loadPreset"
+            icon={toolbarLoadPresetIcon()}
             loading={loadPresetLoading}
             onClick={async () => {
               try {
@@ -562,16 +570,16 @@ const MessageTemplateListPage: React.FC = () => {
             }}
           >
             {t('field.messageTemplate.loadPreset')}
-          </Button>
+          </Button>,
         ]}
         showImportButton={false}
         showExportButton={true}
-        onExport={async (type, keys, pageData) => {
+        onExport={async (type, keys) => {
           try {
-            let items = (type === 'currentPage' ? (pageData ?? []) : await fetchAllListItems((p) => getMessageTemplateList(p)));
-            if (type === 'currentPage' && pageData?.length) {
-              items = pageData;
-            } else if (type === 'selected' && keys?.length) {
+            let items = type === 'currentPage'
+              ? await getMessageTemplateList(listQueryRef.current)
+              : await fetchAllListItems((p) => getMessageTemplateList(p));
+            if (type === 'selected' && keys?.length) {
               items = items.filter((d: any) => keys.includes(d.uuid));
             }
             if (items.length === 0) {

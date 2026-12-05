@@ -1,20 +1,31 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActionType,
   ProColumns,
+  ProForm,
   ProFormDatePicker,
   ProFormDigit,
+  ProFormInstance,
   ProFormSelect,
   ProFormSwitch,
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Col, Empty, Row } from 'antd';
+import { App, Button, Col, Empty, Row, Space, Spin, Typography } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { useLocation, useNavigate } from 'react-router-dom';
 import CodeField from '../../../../../components/code-field';
 import { UniTable } from '../../../../../components/uni-table';
 import { rowActionKind } from '../../../../../components/uni-action';
-import { FormModalTemplate, ListPageTemplate, MODAL_CONFIG } from '../../../../../components/layout-templates';
+import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
+  ListPageTemplate,
+} from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import PermissionGuard from '../../../../../components/permission/PermissionGuard';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
@@ -25,17 +36,33 @@ import { renderDocumentStatusTag } from '../../../../../utils/documentLifecycleS
 import { pickListSearchKeyword, pickSearchString } from '../../../../../utils/tableQueryKey';
 import { qualityQmsApi, QmsCorrectiveAction } from '../../../services/quality-qms';
 import { QMS_CA_SOURCE_OPTIONS, QMS_CA_STATUS_OPTIONS } from '../qms/qmsMeta';
+import {
+  CORRECTIVE_ACTION_LIST_PATH,
+  correctiveActionCreatePath,
+  correctiveActionEditPath,
+} from './correctiveActionPaths';
 
 const RESOURCE = 'kuaizhizao:quality-management-corrective-actions';
 
 const CorrectiveActionsPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const editRouteMatch = location.pathname.match(/\/corrective-actions\/(\d+)\/edit$/);
+  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
+  const isEditPage =
+    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
+  const isCreatePage = location.pathname.endsWith('/corrective-actions/new');
+  const isFormPage = isCreatePage || isEditPage;
+  const leaveCorrectiveActionFormPage = useLeaveFormTab(CORRECTIVE_ACTION_LIST_PATH);
+  const formPageInitRef = useRef<string | null>(null);
   const actionRef = useRef<ActionType>(null);
-  const formRef = useRef<any>(null);
+  const formRef = useRef<ProFormInstance>();
   const tableRowsRef = useRef<QmsCorrectiveAction[]>([]);
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<QmsCorrectiveAction | null>(null);
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [editingForForm, setEditingForForm] = useState<QmsCorrectiveAction | null>(null);
   const { canCreate, canUpdate, canDelete, canAction } = useResourcePermissions(RESOURCE);
   const canClose = !!canAction?.('close');
 
@@ -48,21 +75,56 @@ const CorrectiveActionsPage: React.FC = () => {
     [t],
   );
 
-  const openCreate = useCallback(() => {
-    setEditing(null);
-    setOpen(true);
-    setTimeout(() => {
+  const handleCreate = useCallback(() => {
+    navigate(correctiveActionCreatePath());
+  }, [navigate]);
+  useNewShortcut(isFormPage || !canCreate ? undefined : handleCreate);
+
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      setEditingForForm(null);
+      return;
+    }
+    if (isCreatePage) {
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setEditingForForm(null);
       formRef.current?.resetFields();
       formRef.current?.setFieldsValue({
         status: 'registered',
         source_type: 'nonconformity_report',
         need_eight_d: false,
       });
-    }, 0);
-  }, []);
-  useNewShortcut(() => {
-    if (canCreate) openCreate();
-  });
+      return;
+    }
+    if (!isEditPage || editRouteId == null) return;
+    const initKey = `edit-${editRouteId}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void qualityQmsApi.correctiveActions
+      .get(editRouteId)
+      .then((detail) => {
+        setEditingForForm(detail);
+        formRef.current?.setFieldsValue(detail);
+      })
+      .catch((e: { message?: string }) => {
+        messageApi.error(e?.message || t('common.loadFailed'));
+        leaveCorrectiveActionFormPage();
+      })
+      .finally(() => setFormPageLoading(false));
+  }, [
+    editRouteId,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    leaveCorrectiveActionFormPage,
+    location.key,
+    messageApi,
+    t,
+  ]);
 
   const columns: ProColumns<QmsCorrectiveAction>[] = useMemo(
     () =>
@@ -163,11 +225,7 @@ const CorrectiveActionsPage: React.FC = () => {
                 <Button
                   key="edit"
                   {...rowActionKind('update')}
-                  onClick={() => {
-                    setEditing(row);
-                    setOpen(true);
-                    setTimeout(() => formRef.current?.setFieldsValue(row), 0);
-                  }}
+                  onClick={() => navigate(correctiveActionEditPath(row.id))}
                 />
               ) : null,
               canClose && row.status !== 'closed' ? (
@@ -177,9 +235,7 @@ const CorrectiveActionsPage: React.FC = () => {
                   onClick={async () => {
                     if (!row.verification_conclusion) {
                       messageApi.warning(t('app.kuaizhizao.quality.qms.messages.caCloseNeedVerify'));
-                      setEditing(row);
-                      setOpen(true);
-                      setTimeout(() => formRef.current?.setFieldsValue(row), 0);
+                      navigate(correctiveActionEditPath(row.id));
                       return;
                     }
                     await qualityQmsApi.correctiveActions.close(row.id, {
@@ -199,8 +255,203 @@ const CorrectiveActionsPage: React.FC = () => {
         ],
         GLOBAL_DOC_LIST_FIELD_RANK,
       ),
-    [canClose, canUpdate, messageApi, sourceEnum, statusEnum, t],
+    [canClose, canUpdate, messageApi, navigate, sourceEnum, statusEnum, t],
   );
+
+  const handleSubmit = async (values: Record<string, unknown>) => {
+    try {
+      setFormSubmitting(true);
+      const payload = { ...values };
+      if (isEditPage && editingForForm?.id) {
+        if (payload.status === 'closed') {
+          await qualityQmsApi.correctiveActions.close(editingForForm.id, payload);
+        } else {
+          await qualityQmsApi.correctiveActions.update(editingForForm.id, payload);
+        }
+      } else {
+        await qualityQmsApi.correctiveActions.create(payload);
+      }
+      messageApi.success(t('common.saveSuccess'));
+      leaveCorrectiveActionFormPage();
+      actionRef.current?.reload();
+    } catch (e: any) {
+      messageApi.error(e?.message || t('common.saveFailed'));
+    } finally {
+      setFormSubmitting(false);
+    }
+  };
+
+  useSubmitShortcut(() => void formRef.current?.submit?.(), isFormPage);
+
+  const correctiveActionFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveCorrectiveActionFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {isCreatePage
+            ? t('app.kuaizhizao.menu.quality-management.corrective-actions.new')
+            : t('app.kuaizhizao.menu.quality-management.corrective-actions.edit')}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveCorrectiveActionFormPage}
+        onSaveDraft={() => void formRef.current?.submit?.()}
+        onPrimarySubmit={() => void formRef.current?.submit?.()}
+        isCreatePage={isCreatePage}
+        showSaveDraft={false}
+        showCommitSubmit={false}
+        canSubmitAfterSave={false}
+        primaryLoading={formPageLoading || formSubmitting}
+      />
+    </>
+  );
+
+  const correctiveActionFormFields = (
+    <Row gutter={16}>
+      <Col span={8}>
+        <CodeField
+          name="action_code"
+          label={t('app.kuaizhizao.quality.qms.caActionCode')}
+          pageCode="kuaizhizao-quality-corrective-action"
+          documentId={editingForForm?.id}
+          autoGenerateOnCreate={isCreatePage}
+        />
+      </Col>
+      <Col span={8}>
+        <ProFormSelect
+          name="source_type"
+          label={t('app.kuaizhizao.quality.qms.caSource.label')}
+          options={QMS_CA_SOURCE_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
+          rules={[{ required: true }]}
+          disabled={!!editingForForm}
+        />
+      </Col>
+      <Col span={8}>
+        <ProFormDigit
+          name="source_id"
+          label={t('app.kuaizhizao.quality.qms.caSource.id')}
+          rules={editingForForm ? undefined : [{ required: true }]}
+          disabled={!!editingForForm}
+          fieldProps={{ precision: 0, min: 1 }}
+        />
+      </Col>
+      {editingForForm ? (
+        <Col span={8}>
+          <ProFormText
+            name="source_code"
+            label={t('app.kuaizhizao.quality.qms.caSource.code')}
+            disabled
+          />
+        </Col>
+      ) : null}
+      <Col span={8}>
+        <ProFormSelect
+          name="status"
+          label={t('common.status')}
+          options={QMS_CA_STATUS_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
+          rules={[{ required: true }]}
+        />
+      </Col>
+      <Col span={8}>
+        <ProFormText
+          name="responsible_person"
+          label={t('app.kuaizhizao.quality.qms.caResponsiblePerson')}
+        />
+      </Col>
+      <Col span={8}>
+        <ProFormDatePicker name="due_on" label={t('app.kuaizhizao.quality.qms.caDueOn')} />
+      </Col>
+      <Col span={24}>
+        <ProFormTextArea
+          name="problem_summary"
+          label={t('app.kuaizhizao.quality.qms.caProblemSummary')}
+          rules={[{ required: true }]}
+          fieldProps={{ rows: 3 }}
+        />
+      </Col>
+      <Col span={24}>
+        <ProFormTextArea
+          name="cause"
+          label={t('app.kuaizhizao.quality.qms.caCause')}
+          fieldProps={{ rows: 2 }}
+        />
+      </Col>
+      <Col span={24}>
+        <ProFormTextArea
+          name="correction"
+          label={t('app.kuaizhizao.quality.qms.caCorrection')}
+          fieldProps={{ rows: 2 }}
+        />
+      </Col>
+      <Col span={24}>
+        <ProFormTextArea
+          name="prevention"
+          label={t('app.kuaizhizao.quality.qms.caPrevention')}
+          fieldProps={{ rows: 2 }}
+        />
+      </Col>
+      <Col span={8}>
+        <ProFormSwitch name="need_eight_d" label={t('app.kuaizhizao.quality.qms.caNeedEightD')} />
+      </Col>
+      <Col span={8}>
+        <ProFormText name="eight_d_code" label={t('app.kuaizhizao.quality.qms.caEightDCode')} />
+      </Col>
+      <Col span={8}>
+        <ProFormText name="verifier_name" label={t('app.kuaizhizao.quality.qms.caVerifier')} />
+      </Col>
+      <Col span={8}>
+        <ProFormDatePicker name="verified_on" label={t('app.kuaizhizao.quality.qms.caVerifiedOn')} />
+      </Col>
+      <Col span={24}>
+        <ProFormTextArea
+          name="verification_conclusion"
+          label={t('app.kuaizhizao.quality.qms.caVerificationConclusion')}
+          fieldProps={{ rows: 2 }}
+        />
+      </Col>
+      <Col span={24}>
+        <ProFormTextArea name="remarks" label={t('common.remark')} fieldProps={{ rows: 2 }} />
+      </Col>
+    </Row>
+  );
+
+  if (isFormPage) {
+    return (
+      <PermissionGuard
+        permission="kuaizhizao:quality-management-corrective-actions:read"
+        fallback={<Empty description={t('app.kuaizhizao.quality.qms.noPermission')} style={{ marginTop: 120 }} />}
+      >
+        <DocumentFormPageLayout header={correctiveActionFormPageHeader}>
+          <Spin spinning={formPageLoading || formSubmitting}>
+            <div className="form-modal-content-inner">
+              <ProForm
+                formRef={formRef}
+                grid={false}
+                layout="vertical"
+                submitter={false}
+                onFinish={handleSubmit}
+                onFinishFailed={({ errorFields }) => {
+                  const first = errorFields?.[0];
+                  const errText = first?.errors?.filter(Boolean)[0];
+                  messageApi.error(
+                    errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                  );
+                }}
+                scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+              >
+                {correctiveActionFormFields}
+              </ProForm>
+            </div>
+          </Spin>
+        </DocumentFormPageLayout>
+      </PermissionGuard>
+    );
+  }
 
   return (
     <PermissionGuard
@@ -219,7 +470,7 @@ const CorrectiveActionsPage: React.FC = () => {
           toolBarRender={() =>
             canCreate
               ? [
-                  <Button key="add" type="primary" onClick={openCreate}>
+                  <Button key="add" type="primary" onClick={handleCreate}>
                     {withSingleNewShortcutHint(t('app.kuaizhizao.quality.qms.createCorrectiveAction'))}
                   </Button>,
                 ]
@@ -251,149 +502,6 @@ const CorrectiveActionsPage: React.FC = () => {
             return { success: true, data: res.items || [], total: res.total || 0 };
           }}
         />
-
-        <FormModalTemplate
-          title={
-            editing
-              ? t('app.kuaizhizao.quality.qms.editCorrectiveAction')
-              : t('app.kuaizhizao.quality.qms.createCorrectiveAction')
-          }
-          open={open}
-          width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
-          grid={false}
-          formRef={formRef}
-          onClose={() => {
-            setOpen(false);
-            setEditing(null);
-          }}
-          onFinish={async (values) => {
-            try {
-              const payload = { ...values };
-              if (editing?.id) {
-                if (payload.status === 'closed') {
-                  await qualityQmsApi.correctiveActions.close(editing.id, payload);
-                } else {
-                  await qualityQmsApi.correctiveActions.update(editing.id, payload);
-                }
-              } else {
-                await qualityQmsApi.correctiveActions.create(payload);
-              }
-              messageApi.success(t('common.saveSuccess'));
-              setOpen(false);
-              actionRef.current?.reload();
-              return true;
-            } catch (e: any) {
-              messageApi.error(e?.message || t('common.saveFailed'));
-              return false;
-            }
-          }}
-        >
-          <Row gutter={16}>
-            <Col span={8}>
-              <CodeField
-                name="action_code"
-                label={t('app.kuaizhizao.quality.qms.caActionCode')}
-                pageCode="kuaizhizao-quality-corrective-action"
-                documentId={editing?.id}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormSelect
-                name="source_type"
-                label={t('app.kuaizhizao.quality.qms.caSource.label')}
-                options={QMS_CA_SOURCE_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
-                rules={[{ required: true }]}
-                disabled={!!editing}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormDigit
-                name="source_id"
-                label={t('app.kuaizhizao.quality.qms.caSource.id')}
-                rules={editing ? undefined : [{ required: true }]}
-                disabled={!!editing}
-                fieldProps={{ precision: 0, min: 1 }}
-              />
-            </Col>
-            {editing ? (
-              <Col span={8}>
-                <ProFormText
-                  name="source_code"
-                  label={t('app.kuaizhizao.quality.qms.caSource.code')}
-                  disabled
-                />
-              </Col>
-            ) : null}
-            <Col span={8}>
-              <ProFormSelect
-                name="status"
-                label={t('common.status')}
-                options={QMS_CA_STATUS_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
-                rules={[{ required: true }]}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormText
-                name="responsible_person"
-                label={t('app.kuaizhizao.quality.qms.caResponsiblePerson')}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormDatePicker name="due_on" label={t('app.kuaizhizao.quality.qms.caDueOn')} />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea
-                name="problem_summary"
-                label={t('app.kuaizhizao.quality.qms.caProblemSummary')}
-                rules={[{ required: true }]}
-                fieldProps={{ rows: 3 }}
-              />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea
-                name="cause"
-                label={t('app.kuaizhizao.quality.qms.caCause')}
-                fieldProps={{ rows: 2 }}
-              />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea
-                name="correction"
-                label={t('app.kuaizhizao.quality.qms.caCorrection')}
-                fieldProps={{ rows: 2 }}
-              />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea
-                name="prevention"
-                label={t('app.kuaizhizao.quality.qms.caPrevention')}
-                fieldProps={{ rows: 2 }}
-              />
-            </Col>
-            <Col span={8}>
-              <ProFormSwitch name="need_eight_d" label={t('app.kuaizhizao.quality.qms.caNeedEightD')} />
-            </Col>
-            <Col span={8}>
-              <ProFormText name="eight_d_code" label={t('app.kuaizhizao.quality.qms.caEightDCode')} />
-            </Col>
-            <Col span={8}>
-              <ProFormText name="verifier_name" label={t('app.kuaizhizao.quality.qms.caVerifier')} />
-            </Col>
-            <Col span={8}>
-              <ProFormDatePicker name="verified_on" label={t('app.kuaizhizao.quality.qms.caVerifiedOn')} />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea
-                name="verification_conclusion"
-                label={t('app.kuaizhizao.quality.qms.caVerificationConclusion')}
-                fieldProps={{ rows: 2 }}
-              />
-            </Col>
-            <Col span={24}>
-              <ProFormTextArea name="remarks" label={t('common.remark')} fieldProps={{ rows: 2 }} />
-            </Col>
-          </Row>
-        </FormModalTemplate>
       </ListPageTemplate>
     </PermissionGuard>
   );

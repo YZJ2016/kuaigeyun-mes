@@ -77,11 +77,23 @@ const LazyPurchaseDetailInvoicePullSuite = lazy(() =>
 const PurchaseInvoiceList: React.FC = () => {
   const actionRef = useRef<ActionType>();
   const pullHandleRef = useRef<PurchaseDetailInvoicePullHandle | null>(null);
-  const pendingPullOpenRef = useRef<(() => void) | null>(null);
   const [pullSuiteMounted, setPullSuiteMounted] = useState(false);
   const ensurePullSuite = useCallback(() => {
     if (!pullSuiteMounted) setPullSuiteMounted(true);
   }, [pullSuiteMounted]);
+  /** 首次点登记/取单时套件还在懒加载，句柄要等它挂载后由 ref 回调送达：先记下动作，挂载后补开 */
+  const pendingPullActionRef = useRef<keyof PurchaseDetailInvoicePullHandle | null>(null);
+  const runPendingPullAction = useCallback(() => {
+    const method = pendingPullActionRef.current;
+    const handle = pullHandleRef.current;
+    if (!method || !handle) return;
+    pendingPullActionRef.current = null;
+    handle[method]();
+  }, []);
+  const setPullSuiteHandle = useCallback((handle: PurchaseDetailInvoicePullHandle | null) => {
+    pullHandleRef.current = handle;
+    if (handle) runPendingPullAction();
+  }, [runPendingPullAction]);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const [editVisible, setEditVisible] = useState(false);
   const [editingRecord, setEditingRecord] = useState<PurchaseInvoice | null>(null);
@@ -552,7 +564,7 @@ const PurchaseInvoiceList: React.FC = () => {
   );
 
   const listRequest = useCallback(
-    async (params: Record<string, any>, sort: Record<string, any> | undefined, _filter: unknown, searchFormValues: Record<string, unknown> = {}) => {
+    async (params: Record<string, any>, sort: Record<string, any> | undefined, _filter: unknown, searchFormValues: Record<string, unknown>) => {
       const listParams = resolvePurchaseInvoiceListParams(searchFormValues, sort);
       lastListParamsRef.current = listParams;
       const apiParams: PurchaseInvoiceListParams = {
@@ -576,23 +588,11 @@ const PurchaseInvoiceList: React.FC = () => {
     [messageApi, t],
   );
 
-  const bindPullHandle = useCallback((handle: PurchaseDetailInvoicePullHandle | null) => {
-    pullHandleRef.current = handle;
-    if (!handle) return;
-    const pending = pendingPullOpenRef.current;
-    pendingPullOpenRef.current = null;
-    pending?.();
-  }, []);
-
   const openPull = useCallback((method: keyof PurchaseDetailInvoicePullHandle) => {
-    const invoke = () => pullHandleRef.current?.[method]?.();
-    if (pullHandleRef.current) {
-      invoke();
-      return;
-    }
-    pendingPullOpenRef.current = invoke;
+    pendingPullActionRef.current = method;
     ensurePullSuite();
-  }, [ensurePullSuite]);
+    queueMicrotask(runPendingPullAction);
+  }, [ensurePullSuite, runPendingPullAction]);
 
   return (
     <>
@@ -690,7 +690,7 @@ const PurchaseInvoiceList: React.FC = () => {
     </FinanceInvoiceSettlementModeAlert>
     {pullSuiteMounted ? (
       <Suspense fallback={null}>
-        <LazyPurchaseDetailInvoicePullSuite ref={bindPullHandle} listActionRef={actionRef} />
+        <LazyPurchaseDetailInvoicePullSuite ref={setPullSuiteHandle} listActionRef={actionRef} />
       </Suspense>
     ) : null}
     {purchaseInvoiceAuditModal}

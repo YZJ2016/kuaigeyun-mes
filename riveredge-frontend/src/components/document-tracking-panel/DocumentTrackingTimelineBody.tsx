@@ -2,10 +2,15 @@
  * 单据操作时间线（无外层 Card）
  */
 
-import React, { useMemo } from 'react';
-import { Timeline, Empty, Tag, Typography } from 'antd';
+import React, { useCallback, useMemo } from 'react';
+import { Timeline, Empty, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
+import { useOptionalLinkedDocumentDetail } from '../linked-document-detail';
+import {
+  canOpenLinkedDocumentDetail,
+  normalizeLinkedDocumentType,
+} from '../../apps/kuaizhizao/utils/linkedDocumentDetail';
 import {
   SwapOutlined,
   CheckCircleOutlined,
@@ -20,7 +25,9 @@ import type {
   DocumentTrackingTimelineItem,
   DocumentTrackingFieldChange,
 } from '../../services/documentTracking';
-import { getDocumentLifecycleStageTagProps } from '../../utils/documentLifecycleStatusTag';
+import { DOCUMENT_STATUS_SEMANTIC_COLOR, type DocumentStatusSemantic } from '../../constants/documentStatusColors';
+import { StatusTag } from '../../constants/statusBadges';
+import { renderDocumentStatusTag } from '../../utils/documentLifecycleStatusTag';
 import { formatDateTimeBySiteSetting } from '../../utils/format';
 
 /**
@@ -34,8 +41,8 @@ const STATUS_TO_LIFECYCLE_I18N: Record<string, string> = {
   PENDING_REVIEW: 'documentStatus.pending_review',
   待审核: 'documentStatus.pending_review',
   PENDING: 'documentStatus.pending_review',
-  已提交: 'documentStatus.pending_review',
-  SUBMITTED: 'documentStatus.pending_review',
+  已提交: 'documentStatus.submitted',
+  SUBMITTED: 'documentStatus.submitted',
   AUDITED: 'documentStatus.audited',
   已审核: 'documentStatus.audited',
   APPROVED: 'documentStatus.audited',
@@ -61,13 +68,57 @@ const STATUS_TO_LIFECYCLE_I18N: Record<string, string> = {
 
 const STATUS_TO_I18N = STATUS_TO_LIFECYCLE_I18N;
 
+const APPROVAL_ACTION_KEYS = new Set([
+  'approve',
+  'approved',
+  'reject',
+  'rejected',
+  'submit',
+  'submitted',
+  'submit_review',
+  'cancel',
+  'cancelled',
+  'canceled',
+  'withdraw',
+  'withdrawn',
+  'revoke',
+  'revoked',
+  'revoke_noop',
+  'recall_own',
+  'transfer',
+  'transferred',
+  'condition_route',
+  'document_edit',
+  'timeout_escalate',
+]);
+
+function approvalActionText(t: TFunction, result?: string): string {
+  const code = (result || '').trim();
+  if (!code) return '';
+  if (!APPROVAL_ACTION_KEYS.has(code)) return code;
+  return t(`components.documentTrackingPanel.approvalAction.${code}`);
+}
+
+function TrackingMarker({
+  semantic,
+  children,
+}: {
+  semantic: DocumentStatusSemantic;
+  children: React.ReactNode;
+}) {
+  return (
+    <StatusTag color={DOCUMENT_STATUS_SEMANTIC_COLOR[semantic]} style={{ marginInlineEnd: 0 }}>
+      {children}
+    </StatusTag>
+  );
+}
+
 function useTrackingStatusRender(t: TFunction) {
   const renderStatusBadge = (raw: string) => {
     if (!raw || raw === '空') return raw || '—';
     const i18nKey = STATUS_TO_I18N[raw] || STATUS_TO_I18N[raw.trim()];
     const text = i18nKey ? t(i18nKey) : raw;
-    const tagProps = getDocumentLifecycleStageTagProps(raw);
-    return <Tag {...tagProps}>{text}</Tag>;
+    return renderDocumentStatusTag(text, raw);
   };
 
   const renderFieldChangeValue = (val: string, field: string) => {
@@ -85,12 +136,58 @@ function useTrackingStatusRender(t: TFunction) {
   return { renderStatusBadge, renderFieldChangeValue };
 }
 
+function RelationCodeLink({
+  code,
+  documentType,
+  documentId,
+  linkable,
+  onOpen,
+}: {
+  code: string;
+  documentType: string;
+  documentId: number;
+  linkable: boolean;
+  onOpen: (type: string, id: number) => void;
+}) {
+  const normType = normalizeLinkedDocumentType(documentType);
+  const id = Number(documentId);
+  if (!code) return <span>—</span>;
+  if (!(id > 0) || !canOpenLinkedDocumentDetail(normType) || !linkable) {
+    return <span>{code}</span>;
+  }
+  return (
+    <Typography.Link
+      onClick={(e) => {
+        e.preventDefault();
+        onOpen(normType, id);
+      }}
+    >
+      {code}
+    </Typography.Link>
+  );
+}
+
 export const DocumentTrackingTimelineBody: React.FC<{
   data: DocumentTrackingResponse;
-}> = ({ data }) => {
+  onDocumentClick?: (type: string, id: number) => void;
+}> = ({ data, onDocumentClick }) => {
   const { t } = useTranslation();
+  const linked = useOptionalLinkedDocumentDetail();
   const { renderStatusBadge, renderFieldChangeValue } = useTrackingStatusRender(t);
   const timeline = Array.isArray(data.timeline) ? data.timeline : [];
+
+  const openLinkedDocument = useCallback(
+    (documentType: string, documentId: number) => {
+      if (onDocumentClick) {
+        onDocumentClick(documentType, documentId);
+        return;
+      }
+      linked?.openLinkedDocumentDetail(documentType, documentId);
+    },
+    [linked, onDocumentClick],
+  );
+
+  const canOpenRelationLink = Boolean(onDocumentClick || linked);
 
   const typeLabel: Record<string, string> = useMemo(
     () => ({
@@ -123,10 +220,15 @@ export const DocumentTrackingTimelineBody: React.FC<{
       ) : (
         <LinkOutlined />
       );
-    const label = typeLabel[item.type] || item.type;
+    const label = item.step === 'submit'
+      ? t('components.documentTrackingPanel.approvalAction.submit')
+      : item.step === 'submit_review'
+        ? t('components.documentTrackingPanel.approvalAction.submit_review')
+        : item.step === 'approve'
+          ? t('components.documentTrackingPanel.typeApprove')
+          : typeLabel[item.type] || item.type;
     const time = item.at ? formatDateTimeBySiteSetting(item.at) : '';
     const fieldChanges = item.type === 'edit' && item.field_changes && item.field_changes.length > 0;
-    const metaStr = [item.by, time].filter(Boolean).join(' - ');
 
     const isStateTransition =
       item.type === 'state_transition' && item.from_state != null && item.to_state != null;
@@ -137,127 +239,109 @@ export const DocumentTrackingTimelineBody: React.FC<{
         defaultValue: documentType,
       });
 
-    let relationDetailText = item.detail;
-    if (
+    let relationDetailNode: React.ReactNode = item.detail;
+    if (item.type === 'create') {
+      relationDetailNode = t('components.documentTrackingPanel.detailCreate', {
+        type: resolveDocTypeLabel(data.document_type),
+      });
+    } else if (item.type === 'approve') {
+      if (item.step === 'submit' || item.step === 'submit_review') {
+        relationDetailNode = item.comment || '';
+      } else {
+        const actionText = approvalActionText(t, item.result);
+        relationDetailNode = [actionText, item.comment].filter(Boolean).join(' ');
+      }
+    } else if (
       (item.type === 'from' || item.type === 'pull') &&
       item.source_type
     ) {
       const code = (item.source_code || '').trim() || String(item.source_id ?? '');
-      relationDetailText = t('components.documentTrackingPanel.detailFrom', {
-        type: resolveDocTypeLabel(item.source_type),
-        code,
-      });
+      const typeLbl = resolveDocTypeLabel(item.source_type);
+      relationDetailNode = (
+        <span>
+          {t('components.documentTrackingPanel.relationActionFrom', { type: typeLbl })}
+          <span>（</span>
+          <RelationCodeLink
+            code={code}
+            documentType={item.source_type}
+            documentId={Number(item.source_id)}
+            linkable={canOpenRelationLink}
+            onOpen={openLinkedDocument}
+          />
+          <span>）</span>
+        </span>
+      );
     } else if (item.type === 'push' && item.target_type) {
       const code = (item.target_code || '').trim() || String(item.target_id ?? '');
-      relationDetailText = t('components.documentTrackingPanel.detailPush', {
-        type: resolveDocTypeLabel(item.target_type),
-        code,
-      });
+      const typeLbl = resolveDocTypeLabel(item.target_type);
+      relationDetailNode = (
+        <span>
+          {t('components.documentTrackingPanel.relationActionPush', { type: typeLbl })}
+          <span>（</span>
+          <RelationCodeLink
+            code={code}
+            documentType={item.target_type}
+            documentId={Number(item.target_id)}
+            linkable={canOpenRelationLink}
+            onOpen={openLinkedDocument}
+          />
+          <span>）</span>
+        </span>
+      );
     }
 
     const detailContent =
       isStateTransition && !isSameStateWithReason ? (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span className="document-tracking-record-event">
           {renderStatusBadge(item.from_state!)}
-          <span style={{ color: 'var(--ant-color-primary)' }}>→</span>
+          <span className="document-tracking-record-arrow">→</span>
           {renderStatusBadge(item.to_state!)}
-          {item.is_auto_approve && (
-            <Tag color="blue" style={{ marginInlineStart: 0 }}>
-              {t('components.documentTrackingPanel.autoApprove')}
-            </Tag>
-          )}
+          {item.is_auto_approve ? (
+            <TrackingMarker semantic="success">{t('components.documentTrackingPanel.autoApprove')}</TrackingMarker>
+          ) : null}
         </span>
       ) : (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span>{relationDetailText}</span>
+        <span className="document-tracking-record-event">
+          <span>{relationDetailNode}</span>
           {item.type === 'push' && (item.target_code || item.target_id) ? (
-            <Tag color="success" style={{ marginInlineStart: 0 }}>
-              success
-            </Tag>
+            <TrackingMarker semantic="success">{t('components.documentTrackingPanel.pushSuccess')}</TrackingMarker>
           ) : null}
           {item.type === 'push' && item.is_repush ? (
-            <Tag color="orange" style={{ marginInlineStart: 0 }}>
-              {t('components.documentTrackingPanel.repush')}
-            </Tag>
+            <TrackingMarker semantic="active">{t('components.documentTrackingPanel.repush')}</TrackingMarker>
           ) : null}
-          {item.is_auto_created && (
-            <Tag color="blue" style={{ marginInlineStart: 0 }}>
-              {t('components.documentTrackingPanel.autoGenerated')}
-            </Tag>
-          )}
+          {item.is_auto_created ? (
+            <TrackingMarker semantic="active">{t('components.documentTrackingPanel.autoGenerated')}</TrackingMarker>
+          ) : null}
         </span>
       );
-
-    const mainRow = (
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          columnGap: 10,
-          rowGap: 4,
-          minWidth: 0,
-        }}
-      >
-        <Typography.Text strong style={{ flexShrink: 0 }}>
-          {label}
-        </Typography.Text>
-        <span
-          style={{
-            flex: '1 1 140px',
-            minWidth: 0,
-            display: 'inline-flex',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 8,
-          }}
-        >
-          {detailContent}
-        </span>
-        {metaStr ? (
-          <Typography.Text type="secondary" style={{ fontSize: 12, flexShrink: 0 }}>
-            {metaStr}
-          </Typography.Text>
-        ) : null}
-      </div>
-    );
 
     return {
       icon,
       content: (
-        <div>
-          {mainRow}
-          {fieldChanges ? (
-            <div style={{ marginTop: 6, fontSize: 12, paddingLeft: 0 }}>
-              {item.field_changes!.map((c: DocumentTrackingFieldChange, i: number) => (
-                <div
-                  key={i}
-                  style={{
-                    color: 'var(--ant-color-text-secondary)',
-                    marginBottom: 2,
-                    display: 'flex',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: 4,
-                  }}
-                >
-                  <span style={{ color: 'var(--ant-color-text)' }}>{c.label}</span>
-                  <span style={{ margin: '0 2px' }}>：</span>
-                  <span
-                    style={{
-                      color: 'var(--ant-color-text-tertiary)',
-                      textDecoration: 'line-through',
-                    }}
-                  >
-                    {typeof (c.from || '空') === 'string' &&
-                    (c.field === 'status' || c.field === 'review_status')
+        <div className="document-tracking-record">
+          <div className="document-tracking-record-line document-tracking-record-action">{label}</div>
+          {item.step === 'submit' || (item.step === 'submit_review' && !item.comment) ? null : (
+            <div className="document-tracking-record-line">{detailContent}</div>
+          )}
+          {fieldChanges
+            ? item.field_changes!.map((c: DocumentTrackingFieldChange, i: number) => (
+                <div className="document-tracking-record-line document-tracking-record-change" key={i}>
+                  <span>{c.label}</span>
+                  <span>：</span>
+                  <span className="document-tracking-record-change-from">
+                    {c.field === 'status' || c.field === 'review_status'
                       ? renderStatusBadge(c.from || '')
                       : c.from || '空'}
                   </span>
-                  <span style={{ margin: '0 4px', color: 'var(--ant-color-primary)' }}>→</span>
+                  <span className="document-tracking-record-arrow">→</span>
                   <span>{renderFieldChangeValue(c.to || '', c.field)}</span>
                 </div>
-              ))}
+              ))
+            : null}
+          {item.by || time ? (
+            <div className="document-tracking-record-line document-tracking-record-audit">
+              {item.by ? <span>{item.by}</span> : null}
+              {time ? <span>{time}</span> : null}
             </div>
           ) : null}
         </div>

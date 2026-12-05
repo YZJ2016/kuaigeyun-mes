@@ -12,6 +12,69 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional
 from core.utils.timezone_utils import to_api_isoformat
 
+_SUBMIT_REASONS = frozenset({"提交"})
+_SUBMIT_REVIEW_REASONS = frozenset({"提交审核"})
+_APPROVE_REASONS = frozenset({"审核通过", "自动审核"})
+
+
+def _timeline_phase(item: Dict[str, Any]) -> int:
+    """同一时刻的业务顺序：创建、提交、状态变更、提交审核、状态变更、审核、状态变更。"""
+    step = item.get("step")
+    typ = item.get("type")
+    reason = str(item.get("reason") or "").strip()
+    if typ == "create":
+        return 0
+    if step == "submit":
+        return 10
+    if typ == "state_transition" and reason in _SUBMIT_REASONS:
+        return 20
+    if step == "submit_review":
+        return 30
+    if typ == "state_transition" and reason in _SUBMIT_REVIEW_REASONS:
+        return 40
+    if step == "approve":
+        return 50
+    if typ == "state_transition" and reason in _APPROVE_REASONS:
+        return 60
+    if typ == "state_transition":
+        return 80
+    if typ == "approve":
+        return 85
+    return 90
+
+
+def _order_document_timeline(timeline: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """同一时间戳内按业务步骤排，动作在它所引起的状态变更前面。"""
+    has_commit = any(
+        item.get("type") == "state_transition" and str(item.get("reason") or "").strip() in _SUBMIT_REASONS
+        for item in timeline
+    )
+    prepared: List[Dict[str, Any]] = []
+    for item in timeline:
+        current = item
+        if item.get("type") == "approve":
+            result = str(item.get("result") or "").strip()
+            if result in ("submit", "submitted", "submit_review"):
+                step = "submit_review" if has_commit or result == "submit_review" else "submit"
+                current = {**item, "step": step}
+            elif result in ("approve", "approved"):
+                current = {**item, "step": "approve"}
+        prepared.append(current)
+        if (
+            current.get("type") == "state_transition"
+            and str(current.get("reason") or "").strip() in _SUBMIT_REASONS
+        ):
+            prepared.append({
+                "type": "approve",
+                "step": "submit",
+                "at": current.get("at"),
+                "by": current.get("by"),
+                "by_id": current.get("by_id"),
+            })
+    ordered = list(enumerate(prepared))
+    ordered.sort(key=lambda pair: (pair[1].get("at") or "", _timeline_phase(pair[1]), pair[0]))
+    return [item for _, item in ordered]
+
 # document_type -> (model, code_field) 用于解析 document_code，延迟导入避免循环依赖
 def _get_model_registry() -> Dict[str, tuple]:
     from apps.kuaizhizao.models.demand import Demand
@@ -742,12 +805,7 @@ class DocumentTrackingService:
             except Exception:
                 pass
 
-        # 按时间排序 timeline
-        def sort_key(t):
-            s = t.get("at") or ""
-            return s
-
-        timeline.sort(key=sort_key)
+        timeline = _order_document_timeline(timeline)
 
         relations_graph = self._build_relations_graph(
             document_type, document_id, document_code, relations

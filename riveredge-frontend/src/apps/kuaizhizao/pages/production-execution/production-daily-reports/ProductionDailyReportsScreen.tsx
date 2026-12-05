@@ -1,10 +1,12 @@
 /**
- * 生产日报录入（R-13）
+ * 生产日报录入（R-13）：列表与新建/编辑（已提交为只读详情）页签共用同一实现
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ActionType, ProColumns } from '@ant-design/pro-components';
+import { useLocation, useNavigate } from 'react-router-dom';
+import type { ActionType, ProColumns, ProFormInstance } from '@ant-design/pro-components';
 import {
+  ProForm,
   ProFormDatePicker,
   ProFormDependency,
   ProFormSelect,
@@ -12,7 +14,8 @@ import {
   ProFormTextArea,
   ProFormDigit,
 } from '@ant-design/pro-components';
-import { App, Button } from 'antd';
+import { App, Button, Space, Spin, Typography } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
 import {
@@ -21,10 +24,13 @@ import {
 } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { rowActionKind } from '../../../../../components/uni-action';
 import {
-  FormModalTemplate,
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
   ListPageTemplate,
-  MODAL_CONFIG,
 } from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { pickListSearchKeyword, pickSearchString } from '../../../../../utils/tableQueryKey';
@@ -41,19 +47,38 @@ import {
   type ProductionDailyReport,
   type ProductionDailyTemplate,
 } from '../../../services/production-daily';
+import {
+  PRODUCTION_DAILY_REPORT_LIST_PATH,
+  productionDailyReportCreatePath,
+  productionDailyReportEditPath,
+} from './productionDailyReportPaths';
 
 const RESOURCE = 'kuaizhizao:production-daily';
 
 const ProductionDailyReportsPage: React.FC = () => {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const editRouteMatch = location.pathname.match(/\/production-daily-reports\/(\d+)\/edit$/);
+  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
+  const isEditPage =
+    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
+  const isCreatePage = location.pathname.endsWith('/production-daily-reports/new');
+  const isFormPage = isCreatePage || isEditPage;
+  const leaveReportFormPage = useLeaveFormTab(PRODUCTION_DAILY_REPORT_LIST_PATH);
+  const formPageInitRef = useRef<string | null>(null);
   const perms = useResourcePermissions(RESOURCE);
   const actionRef = useRef<ActionType>();
+  const formRef = useRef<ProFormInstance>();
   const tableRowsRef = useRef<ProductionDailyReport[]>([]);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<ProductionDailyReport | null>(null);
   const [templates, setTemplates] = useState<ProductionDailyTemplate[]>([]);
-  const [activeSchema, setActiveSchema] = useState<ProductionDailyFieldDef[]>([]);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  // 动态字段按所选模板派生：模板晚于日报到达时字段不会丢
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | undefined>();
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [editingForForm, setEditingForForm] = useState<ProductionDailyReport | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -63,6 +88,8 @@ const ProductionDailyReportsPage: React.FC = () => {
       } catch (error) {
         setTemplates([]);
         message.error(getApiErrorMessage(error, t('common.loadFailed')));
+      } finally {
+        setTemplatesLoaded(true);
       }
     })();
   }, [message, t]);
@@ -72,24 +99,71 @@ const ProductionDailyReportsPage: React.FC = () => {
     [templates],
   );
 
-  const openCreate = () => {
-    setEditing(null);
-    const first = templates[0];
-    setActiveSchema(first?.field_schema || []);
-    setModalOpen(true);
-  };
+  const activeSchema = useMemo<ProductionDailyFieldDef[]>(
+    () => templates.find((x) => x.id === selectedTemplateId)?.field_schema ?? [],
+    [selectedTemplateId, templates],
+  );
 
-  const openEdit = async (record: ProductionDailyReport) => {
-    try {
-      const row = await productionDailyReportApi.get(record.id);
-      setEditing(row);
-      const tpl = templates.find((x) => x.id === row.template_id);
-      setActiveSchema(tpl?.field_schema || []);
-      setModalOpen(true);
-    } catch (error) {
-      message.error(getApiErrorMessage(error, t('common.loadFailed')));
+  const handleCreate = useCallback(() => {
+    navigate(productionDailyReportCreatePath());
+  }, [navigate]);
+
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      setEditingForForm(null);
+      return;
     }
-  };
+    if (isCreatePage) {
+      // 默认日报类型取第一个启用模板，须等模板加载完再灌初值
+      if (!templatesLoaded) return;
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setEditingForForm(null);
+      const first = templates[0];
+      setSelectedTemplateId(first?.id);
+      formRef.current?.resetFields();
+      formRef.current?.setFieldsValue({
+        template_id: first?.id,
+        report_date: dayjs(),
+        field_values: {},
+      });
+      return;
+    }
+    if (!isEditPage || editRouteId == null) return;
+    const initKey = `edit-${editRouteId}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void productionDailyReportApi
+      .get(editRouteId)
+      .then((row) => {
+        setEditingForForm(row);
+        setSelectedTemplateId(row.template_id);
+        formRef.current?.setFieldsValue({
+          ...row,
+          report_date: row.report_date ? dayjs(row.report_date) : undefined,
+          field_values: row.field_values || {},
+        });
+      })
+      .catch((error: unknown) => {
+        message.error(getApiErrorMessage(error, t('common.loadFailed')));
+        leaveReportFormPage();
+      })
+      .finally(() => setFormPageLoading(false));
+  }, [
+    editRouteId,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    leaveReportFormPage,
+    location.key,
+    message,
+    t,
+    templates,
+    templatesLoaded,
+  ]);
 
   const columns = useMemo<ProColumns<ProductionDailyReport>[]>(
     () =>
@@ -146,21 +220,14 @@ const ProductionDailyReportsPage: React.FC = () => {
             valueType: 'option',
             fixed: 'right',
             render: (_, record) => {
+              const openPage = () => navigate(productionDailyReportEditPath(record.id));
               const actions =
                 record.status === 'draft' && perms.canUpdate
                   ? [
-                      <Button
-                        key="edit"
-                        {...rowActionKind('update')}
-                        onClick={() => void openEdit(record)}
-                      />,
+                      <Button key="edit" {...rowActionKind('update')} onClick={openPage} />,
                     ]
                   : [
-                      <Button
-                        key="read"
-                        {...rowActionKind('read')}
-                        onClick={() => void openEdit(record)}
-                      />,
+                      <Button key="read" {...rowActionKind('read')} onClick={openPage} />,
                     ];
               if (record.status === 'draft' && perms.canUpdate) {
                 actions.push(
@@ -185,10 +252,46 @@ const ProductionDailyReportsPage: React.FC = () => {
         ],
         GLOBAL_DOC_LIST_FIELD_RANK,
       ),
-    [perms.canUpdate, t],
+    [navigate, perms.canUpdate, t],
   );
 
-  const submittedLocked = editing?.status === 'submitted';
+  const submittedLocked = editingForForm?.status === 'submitted';
+
+  const handleSubmit = async (values: Record<string, unknown>) => {
+    const payload = {
+      template_id: values.template_id,
+      report_date: values.report_date
+        ? dayjs(values.report_date as string).format('YYYY-MM-DD')
+        : undefined,
+      team_name: values.team_name,
+      shift_name: values.shift_name,
+      workshop_name: values.workshop_name,
+      plant_name: values.plant_name,
+      field_values: values.field_values || {},
+      remarks: values.remarks,
+      submit: false,
+    };
+    try {
+      setFormSubmitting(true);
+      if (isEditPage && editingForForm) {
+        await productionDailyReportApi.update(editingForForm.id, payload);
+      } else {
+        await productionDailyReportApi.create(payload);
+      }
+      message.success(t('common.saveSuccess'));
+      leaveReportFormPage();
+      actionRef.current?.reload();
+    } catch (error) {
+      message.error(getApiErrorMessage(error, t('common.saveFailed')));
+    } finally {
+      setFormSubmitting(false);
+    }
+  };
+
+  useSubmitShortcut(
+    () => void formRef.current?.submit?.(),
+    isFormPage && !submittedLocked,
+  );
 
   const renderDynamicFields = () =>
     activeSchema.map((field) => {
@@ -244,6 +347,118 @@ const ProductionDailyReportsPage: React.FC = () => {
       );
     });
 
+  if (isFormPage) {
+    return (
+      <DocumentFormPageLayout
+        header={
+          <>
+            <Space align="center" size={8}>
+              <Button
+                type="text"
+                icon={<ArrowLeftOutlined />}
+                aria-label={t('common.back')}
+                onClick={leaveReportFormPage}
+              />
+              <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+                {isCreatePage
+                  ? t('app.kuaizhizao.menu.production-execution.production-daily-reports.new')
+                  : submittedLocked
+                    ? t('app.kuaizhizao.productionDaily.detailTitle')
+                    : t('app.kuaizhizao.menu.production-execution.production-daily-reports.edit')}
+              </Typography.Title>
+            </Space>
+            {submittedLocked ? null : (
+              <DocumentFormPageHeaderActions
+                onCancel={leaveReportFormPage}
+                onSaveDraft={() => void formRef.current?.submit?.()}
+                onPrimarySubmit={() => void formRef.current?.submit?.()}
+                isCreatePage={isCreatePage}
+                showSaveDraft={false}
+                showCommitSubmit={false}
+                canSubmitAfterSave={false}
+                primaryLoading={formPageLoading || formSubmitting}
+              />
+            )}
+          </>
+        }
+      >
+        <Spin spinning={formPageLoading || formSubmitting}>
+          <div className="form-modal-content-inner">
+            <ProForm
+              formRef={formRef}
+              grid
+              layout="vertical"
+              submitter={false}
+              onFinish={handleSubmit}
+              onFinishFailed={({ errorFields }) => {
+                const first = errorFields?.[0];
+                const errText = first?.errors?.filter(Boolean)[0];
+                message.error(
+                  errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                );
+              }}
+              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+            >
+              <ProFormSelect
+                name="template_id"
+                label={t('app.kuaizhizao.productionDaily.templateName')}
+                options={templateOptions}
+                rules={[{ required: true }]}
+                disabled={!!editingForForm}
+                colProps={{ span: 12 }}
+                fieldProps={{
+                  onChange: (value: number) => {
+                    setSelectedTemplateId(value);
+                  },
+                }}
+              />
+              <ProFormDatePicker
+                name="report_date"
+                label={t('app.kuaizhizao.productionDaily.reportDate')}
+                rules={[{ required: true }]}
+                colProps={{ span: 12 }}
+                disabled={submittedLocked}
+              />
+              <ProFormText
+                name="team_name"
+                label={t('app.kuaizhizao.productionDaily.teamName')}
+                colProps={{ span: 12 }}
+                disabled={submittedLocked}
+              />
+              <ProFormText
+                name="shift_name"
+                label={t('app.kuaizhizao.productionDaily.shiftName')}
+                colProps={{ span: 12 }}
+                disabled={submittedLocked}
+              />
+              <ProFormText
+                name="workshop_name"
+                label={t('app.kuaizhizao.productionDaily.workshopName')}
+                colProps={{ span: 12 }}
+                disabled={submittedLocked}
+              />
+              <ProFormText
+                name="plant_name"
+                label={t('app.kuaizhizao.productionDaily.plantName')}
+                colProps={{ span: 12 }}
+                disabled={submittedLocked}
+              />
+              <ProFormDependency name={['template_id']}>
+                {() => <>{renderDynamicFields()}</>}
+              </ProFormDependency>
+              <ProFormTextArea
+                name="remarks"
+                label={t('common.remark')}
+                colProps={{ span: 24 }}
+                disabled={submittedLocked}
+              />
+            </ProForm>
+          </div>
+        </Spin>
+      </DocumentFormPageLayout>
+    );
+  }
+
   return (
     <ListPageTemplate>
       <UniTable<ProductionDailyReport>
@@ -259,7 +474,7 @@ const ProductionDailyReportsPage: React.FC = () => {
         }}
         toolBarRender={() => [
           perms.canCreate ? (
-            <Button key="create" type="primary" onClick={openCreate}>
+            <Button key="create" type="primary" onClick={handleCreate}>
               {t('app.kuaizhizao.productionDaily.createReportButton')}
             </Button>
           ) : null,
@@ -277,122 +492,6 @@ const ProductionDailyReportsPage: React.FC = () => {
         }}
         rowActionKind={rowActionKind}
       />
-
-      <FormModalTemplate
-        open={modalOpen}
-        title={
-          editing?.status === 'submitted'
-            ? t('common.detail')
-            : editing
-              ? t('app.kuaizhizao.productionDaily.editReportTitle')
-              : t('app.kuaizhizao.productionDaily.createReportButton')
-        }
-        readOnly={editing?.status === 'submitted'}
-        submitHidden={editing?.status === 'submitted'}
-        width={MODAL_CONFIG.STANDARD_WIDTH}
-        grid
-        onOpenChange={(open) => {
-          setModalOpen(open);
-          if (!open) setEditing(null);
-        }}
-        initialValues={
-          editing
-            ? {
-                ...editing,
-                report_date: editing.report_date ? dayjs(editing.report_date) : undefined,
-                field_values: editing.field_values || {},
-              }
-            : {
-                template_id: templates[0]?.id,
-                report_date: dayjs(),
-                field_values: {},
-              }
-        }
-        onFinish={async (values) => {
-          const payload = {
-            template_id: values.template_id,
-            report_date: values.report_date
-              ? dayjs(values.report_date).format('YYYY-MM-DD')
-              : undefined,
-            team_name: values.team_name,
-            shift_name: values.shift_name,
-            workshop_name: values.workshop_name,
-            plant_name: values.plant_name,
-            field_values: values.field_values || {},
-            remarks: values.remarks,
-            submit: false,
-          };
-          try {
-            if (editing) {
-              await productionDailyReportApi.update(editing.id, payload);
-            } else {
-              await productionDailyReportApi.create(payload);
-            }
-            message.success(t('common.saveSuccess'));
-            setModalOpen(false);
-            actionRef.current?.reload();
-            return true;
-          } catch (error) {
-            message.error(getApiErrorMessage(error, t('common.saveFailed')));
-            return false;
-          }
-        }}
-      >
-        <ProFormSelect
-          name="template_id"
-          label={t('app.kuaizhizao.productionDaily.templateName')}
-          options={templateOptions}
-          rules={[{ required: true }]}
-          disabled={!!editing}
-          colProps={{ span: 12 }}
-          fieldProps={{
-            onChange: (value: number) => {
-              const tpl = templates.find((x) => x.id === value);
-              setActiveSchema(tpl?.field_schema || []);
-            },
-          }}
-        />
-        <ProFormDatePicker
-          name="report_date"
-          label={t('app.kuaizhizao.productionDaily.reportDate')}
-          rules={[{ required: true }]}
-          colProps={{ span: 12 }}
-          disabled={submittedLocked}
-        />
-        <ProFormText
-          name="team_name"
-          label={t('app.kuaizhizao.productionDaily.teamName')}
-          colProps={{ span: 12 }}
-          disabled={submittedLocked}
-        />
-        <ProFormText
-          name="shift_name"
-          label={t('app.kuaizhizao.productionDaily.shiftName')}
-          colProps={{ span: 12 }}
-          disabled={submittedLocked}
-        />
-        <ProFormText
-          name="workshop_name"
-          label={t('app.kuaizhizao.productionDaily.workshopName')}
-          colProps={{ span: 12 }}
-          disabled={submittedLocked}
-        />
-        <ProFormText
-          name="plant_name"
-          label={t('app.kuaizhizao.productionDaily.plantName')}
-          colProps={{ span: 12 }}
-          disabled={submittedLocked}
-        />
-        <ProFormDependency name={['template_id']}>
-          {() => <>{renderDynamicFields()}</>}
-        </ProFormDependency>
-        <ProFormTextArea
-          name="remarks"
-          label={t('common.remark')}
-          colProps={{ span: 24 }}
-          disabled={submittedLocked}
-        />
-      </FormModalTemplate>
     </ListPageTemplate>
   );
 };

@@ -14,6 +14,7 @@ import { Routes, Route, Navigate, useLocation, useParams } from 'react-router-do
 import PageSkeleton from '../../components/page-skeleton';
 import { LinkedDocumentDetailProvider } from '../../components/linked-document-detail';
 import StationLayout from '../../layouts/StationLayout';
+import NotFoundPage from '../../pages/404';
 
 /** 页面懒加载包装：Suspense + Spin fallback */
 const withPageSuspense = (LazyComponent: React.LazyExoticComponent<React.ComponentType<any>>) => (
@@ -121,6 +122,7 @@ const SalesForecastsPage = lazy(() => import('./pages/sales-management/sales-for
 const QuotationsPage = lazy(() => import('./pages/sales-management/quotations'));
 const SalesContractsPage = lazy(() => import('./pages/sales-management/sales-contracts'));
 const SalesOrdersPage = lazy(() => import('./pages/sales-management/sales-orders'));
+const SalesOrderDetailPage = lazy(() => import('./pages/sales-management/sales-orders/SalesOrderDetailPage'));
 const SalesOrderChangesPage = lazy(() => import('./pages/sales-management/sales-order-changes'));
 const DeliveryNotesPage = lazy(() => import('./pages/warehouse-management/delivery-notes'));
 const DeliveryNoteFormPage = lazy(
@@ -170,9 +172,6 @@ const FinishedGoodsInspectionPage = lazy(() => import('./pages/quality-managemen
 const TraceabilityPage = lazy(() => import('./pages/quality-management/traceability'));
 const InspectionPlanFormPage = lazy(() => import('./pages/quality-management/inspection-plans/InspectionPlanFormPage'));
 const InspectionPlansPage = lazy(() => import('./pages/quality-management/inspection-plans'));
-const QualityInspectionItemFormPage = lazy(
-  () => import('./pages/quality-management/inspection-items/QualityInspectionItemFormPage'),
-);
 const QualityInspectionItemsPage = lazy(() => import('./pages/quality-management/inspection-items'));
 const NonconformingLedgerPage = lazy(() => import('./pages/quality-management/nonconforming-ledger'));
 const EightDReportFormPage = lazy(() => import('./pages/quality-management/eight-d-reports/EightDReportFormPage'));
@@ -198,19 +197,37 @@ const QualityPatrolFormPage = lazy(
 const QualityPatrolPage = lazy(() => import('./pages/quality-management/quality-patrol'));
 const SPCMonitorPage = lazy(() => import('./pages/quality-management/spc-monitor'));
 const SystemDocumentsPage = lazy(() => import('./pages/quality-management/system-documents'));
+const SystemDocumentFormPage = lazy(
+  () => import('./pages/quality-management/system-documents/SystemDocumentFormPage'),
+);
 const QcSopPage = lazy(() => import('./pages/quality-management/qc-sop'));
 const InternalAuditsPage = lazy(() => import('./pages/quality-management/internal-audits'));
+const InternalAuditFormPage = lazy(
+  () => import('./pages/quality-management/internal-audits/InternalAuditFormPage'),
+);
 const InternalAuditAnnualPlansPage = lazy(
   () => import('./pages/quality-management/internal-audit-annual-plans'),
 );
 const NonconformityReportsPage = lazy(
   () => import('./pages/quality-management/nonconformity-reports'),
 );
+const NonconformityReportFormPage = lazy(
+  () =>
+    import(
+      './pages/quality-management/nonconformity-reports/NonconformityReportFormPage'
+    ),
+);
 const CorrectiveActionsPage = lazy(
   () => import('./pages/quality-management/corrective-actions'),
 );
+const CorrectiveActionFormPage = lazy(
+  () => import('./pages/quality-management/corrective-actions/CorrectiveActionFormPage'),
+);
 const QualityObjectivesPage = lazy(
   () => import('./pages/quality-management/quality-objectives'),
+);
+const QualityObjectiveFormPage = lazy(
+  () => import('./pages/quality-management/quality-objectives/QualityObjectiveFormPage'),
 );
 const LegalRegulationsPage = lazy(
   () => import('./pages/quality-management/legal-regulations'),
@@ -218,7 +235,13 @@ const LegalRegulationsPage = lazy(
 const ExternalAuditsPage = lazy(
   () => import('./pages/quality-management/external-audits'),
 );
+const ExternalAuditFormPage = lazy(
+  () => import('./pages/quality-management/external-audits/ExternalAuditFormPage'),
+);
 const ManagementReviewsPage = lazy(() => import('./pages/quality-management/management-reviews'));
+const ManagementReviewFormPage = lazy(
+  () => import('./pages/quality-management/management-reviews/ManagementReviewFormPage'),
+);
 const ClauseManagementPage = lazy(() => import('./pages/quality-management/clause-management'));
 const FaiOrderFormPage = lazy(() => import('./pages/quality-management/fai-orders/FaiOrderFormPage'));
 const FaiOrdersPage = lazy(() => import('./pages/quality-management/fai-orders'));
@@ -272,12 +295,6 @@ const MeasuringInstrumentCalibrationDetailReportPage = lazy(
   () => import('./pages/equipment-management/measuring-instruments/reports/calibration-detail'),
 );
 const EquipmentStatusPage = lazy(() => import('./pages/equipment-management/equipment-status'));
-const EquipmentStatusFormPage = lazy(
-  () => import('./pages/equipment-management/equipment-status/EquipmentStatusFormPage'),
-);
-const MaintenanceReminderFormPage = lazy(
-  () => import('./pages/equipment-management/maintenance-reminders/MaintenanceReminderFormPage'),
-);
 const MaintenanceRemindersPage = lazy(() => import('./pages/equipment-management/maintenance-reminders'));
 const MoldCalibrationFormPage = lazy(
   () => import('./pages/equipment-management/mold-calibrations/MoldCalibrationFormPage'),
@@ -289,17 +306,11 @@ const MoldScrapApplicationFormPage = lazy(
     import('./pages/equipment-management/mold-scrap-applications/MoldScrapApplicationFormPage'),
 );
 const MoldScrapApplicationsPage = lazy(() => import('./pages/equipment-management/mold-scrap-applications'));
-const MoldMaintenanceItemFormPage = lazy(
-  () => import('./pages/equipment-management/mold-maintenance-items/MoldMaintenanceItemFormPage'),
-);
 const MoldMaintenanceItemsPage = lazy(() => import('./pages/equipment-management/mold-maintenance-items'));
 const MoldMaintenanceSchemeFormPage = lazy(
   () => import('./pages/equipment-management/mold-maintenance-schemes/MoldMaintenanceSchemeFormPage'),
 );
 const MoldMaintenanceSchemesPage = lazy(() => import('./pages/equipment-management/mold-maintenance-schemes'));
-const MoldRepairItemFormPage = lazy(
-  () => import('./pages/equipment-management/mold-repair-items/MoldRepairItemFormPage'),
-);
 const MoldRepairItemsPage = lazy(() => import('./pages/equipment-management/mold-repair-items'));
 const MoldRepairSchemeFormPage = lazy(
   () => import('./pages/equipment-management/mold-repair-schemes/MoldRepairSchemeFormPage'),
@@ -325,17 +336,11 @@ const MoldRepairFormPage = lazy(
   () => import('./pages/equipment-management/mold-repairs/MoldRepairFormPage'),
 );
 const MoldRepairsPage = lazy(() => import('./pages/equipment-management/mold-repairs'));
-const ToolMaintenanceItemFormPage = lazy(
-  () => import('./pages/equipment-management/tool-maintenance-items/ToolMaintenanceItemFormPage'),
-);
 const ToolMaintenanceItemsPage = lazy(() => import('./pages/equipment-management/tool-maintenance-items'));
 const ToolMaintenanceSchemeFormPage = lazy(
   () => import('./pages/equipment-management/tool-maintenance-schemes/ToolMaintenanceSchemeFormPage'),
 );
 const ToolMaintenanceSchemesPage = lazy(() => import('./pages/equipment-management/tool-maintenance-schemes'));
-const ToolRepairItemFormPage = lazy(
-  () => import('./pages/equipment-management/tool-repair-items/ToolRepairItemFormPage'),
-);
 const ToolRepairItemsPage = lazy(() => import('./pages/equipment-management/tool-repair-items'));
 const ToolRepairSchemeFormPage = lazy(
   () => import('./pages/equipment-management/tool-repair-schemes/ToolRepairSchemeFormPage'),
@@ -368,9 +373,6 @@ const ToolCalibrationsPage = lazy(() => import('./pages/equipment-management/too
 const ToolMaintenanceRemindersPage = lazy(() => import('./pages/equipment-management/tool-maintenance-reminders'));
 
 // 设备运营与备件
-const InspectionItemFormPage = lazy(
-  () => import('./pages/equipment-management/inspection-items/InspectionItemFormPage'),
-);
 const InspectionItemsPage = lazy(() => import('./pages/equipment-management/inspection-items'));
 const InspectionSchemeFormPage = lazy(
   () => import('./pages/equipment-management/inspection-schemes/InspectionSchemeFormPage'),
@@ -380,9 +382,6 @@ const PatrolRouteFormPage = lazy(
   () => import('./pages/equipment-management/patrol-routes/PatrolRouteFormPage'),
 );
 const PatrolRoutesPage = lazy(() => import('./pages/equipment-management/patrol-routes'));
-const MaintenanceItemFormPage = lazy(
-  () => import('./pages/equipment-management/maintenance-items/MaintenanceItemFormPage'),
-);
 const MaintenanceItemsPage = lazy(() => import('./pages/equipment-management/maintenance-items'));
 const MaintenanceSchemeFormPage = lazy(
   () => import('./pages/equipment-management/maintenance-schemes/MaintenanceSchemeFormPage'),
@@ -400,9 +399,6 @@ const EquipmentScrapFormPage = lazy(
   () => import('./pages/equipment-management/equipment-scrap/EquipmentScrapFormPage'),
 );
 const EquipmentScrapPage = lazy(() => import('./pages/equipment-management/equipment-scrap'));
-const SparePartFormPage = lazy(
-  () => import('./pages/equipment-management/spare-parts/SparePartFormPage'),
-);
 const SparePartsPage = lazy(() => import('./pages/equipment-management/spare-parts'));
 const SparePartRequisitionFormPage = lazy(
   () => import('./pages/equipment-management/spare-part-requisitions/SparePartRequisitionFormPage'),
@@ -528,9 +524,7 @@ const AfterSalesReturnVisitsPage = lazy(() => import('./pages/after-sales-servic
 
 // 绩效管理页面
 const HolidaysPage = lazy(() => import('./pages/performance/holidays'));
-const HolidayFormPage = lazy(() => import('./pages/performance/holidays/HolidayFormPage'));
 const ShiftsPage = lazy(() => import('./pages/performance/shifts'));
-const ShiftFormPage = lazy(() => import('./pages/performance/shifts/ShiftFormPage'));
 const ShiftRostersPage = lazy(() => import('./pages/performance/shift-rosters'));
 const WorkCalendarPage = lazy(() => import('./pages/performance/work-calendar'));
 
@@ -602,6 +596,9 @@ const FirstPassYieldAnalysisPage = lazy(() => import('./pages/production-executi
 const ProductionDelayWarningPage = lazy(() => import('./pages/production-execution/reports/ProductionDelayWarning'));
 const ProductionDailySummaryPage = lazy(() => import('./pages/production-execution/reports/ProductionDaily'));
 const ProductionDailyReportsPage = lazy(() => import('./pages/production-execution/production-daily-reports/index'));
+const ProductionDailyReportFormPage = lazy(
+  () => import('./pages/production-execution/production-daily-reports/ProductionDailyReportFormPage'),
+);
 const ProductionDailyTemplatesPage = lazy(() => import('./pages/production-execution/production-daily-templates/index'));
 
 // 质量管理报表
@@ -870,6 +867,7 @@ const KuaizhizaoApp: React.FC = () => {
       <Route path="sales-management/sales-contracts" element={withPageSuspense(SalesContractsPage)} />
       <Route path="sales-management/sales-orders/new" element={withPageSuspense(SalesOrdersPage)} />
       <Route path="sales-management/sales-orders/:id/edit" element={withPageSuspense(SalesOrdersPage)} />
+      <Route path="sales-management/sales-orders/:id" element={withPageSuspense(SalesOrderDetailPage)} />
       <Route path="sales-management/sales-orders" element={withPageSuspense(SalesOrdersPage)} />
       <Route path="sales-management/sales-order-changes/new" element={withPageSuspense(SalesOrderChangesPage)} />
       <Route path="sales-management/sales-order-changes/:id/edit" element={withPageSuspense(SalesOrderChangesPage)} />
@@ -916,8 +914,6 @@ const KuaizhizaoApp: React.FC = () => {
       />
       <Route path="quality-management/finished-goods-inspection" element={withPageSuspense(FinishedGoodsInspectionPage)} />
       <Route path="quality-management/traceability" element={withPageSuspense(TraceabilityPage)} />
-      <Route path="quality-management/inspection-items/new" element={withPageSuspense(QualityInspectionItemFormPage)} />
-      <Route path="quality-management/inspection-items/:id/edit" element={withPageSuspense(QualityInspectionItemFormPage)} />
       <Route path="quality-management/inspection-items" element={withPageSuspense(QualityInspectionItemsPage)} />
       <Route path="quality-management/inspection-plans/new" element={withPageSuspense(InspectionPlanFormPage)} />
       <Route path="quality-management/inspection-plans/:id/edit" element={withPageSuspense(InspectionPlanFormPage)} />
@@ -982,20 +978,60 @@ const KuaizhizaoApp: React.FC = () => {
       <Route path="quality-management/spc-monitor" element={withPageSuspense(SPCMonitorPage)} />
       <Route path="quality-management/clause-management" element={withPageSuspense(ClauseManagementPage)} />
       <Route path="quality-management/iso-clauses" element={<Navigate to="/apps/kuaizhizao/quality-management/clause-management" replace />} />
+      <Route
+        path="quality-management/system-documents/new"
+        element={withPageSuspense(SystemDocumentFormPage)}
+      />
+      <Route
+        path="quality-management/system-documents/:id/edit"
+        element={withPageSuspense(SystemDocumentFormPage)}
+      />
       <Route path="quality-management/system-documents" element={withPageSuspense(SystemDocumentsPage)} />
       <Route path="quality-management/qc-sop" element={withPageSuspense(QcSopPage)} />
+      <Route
+        path="quality-management/internal-audits/new"
+        element={withPageSuspense(InternalAuditFormPage)}
+      />
+      <Route
+        path="quality-management/internal-audits/:id/edit"
+        element={withPageSuspense(InternalAuditFormPage)}
+      />
       <Route path="quality-management/internal-audits" element={withPageSuspense(InternalAuditsPage)} />
       <Route
         path="quality-management/internal-audit-annual-plans"
         element={withPageSuspense(InternalAuditAnnualPlansPage)}
       />
       <Route
+        path="quality-management/nonconformity-reports/new"
+        element={withPageSuspense(NonconformityReportFormPage)}
+      />
+      <Route
+        path="quality-management/nonconformity-reports/:id/edit"
+        element={withPageSuspense(NonconformityReportFormPage)}
+      />
+      <Route
         path="quality-management/nonconformity-reports"
         element={withPageSuspense(NonconformityReportsPage)}
       />
       <Route
+        path="quality-management/corrective-actions/new"
+        element={withPageSuspense(CorrectiveActionFormPage)}
+      />
+      <Route
+        path="quality-management/corrective-actions/:id/edit"
+        element={withPageSuspense(CorrectiveActionFormPage)}
+      />
+      <Route
         path="quality-management/corrective-actions"
         element={withPageSuspense(CorrectiveActionsPage)}
+      />
+      <Route
+        path="quality-management/quality-objectives/new"
+        element={withPageSuspense(QualityObjectiveFormPage)}
+      />
+      <Route
+        path="quality-management/quality-objectives/:id/edit"
+        element={withPageSuspense(QualityObjectiveFormPage)}
       />
       <Route
         path="quality-management/quality-objectives"
@@ -1006,8 +1042,24 @@ const KuaizhizaoApp: React.FC = () => {
         element={withPageSuspense(LegalRegulationsPage)}
       />
       <Route
+        path="quality-management/external-audits/new"
+        element={withPageSuspense(ExternalAuditFormPage)}
+      />
+      <Route
+        path="quality-management/external-audits/:id/edit"
+        element={withPageSuspense(ExternalAuditFormPage)}
+      />
+      <Route
         path="quality-management/external-audits"
         element={withPageSuspense(ExternalAuditsPage)}
+      />
+      <Route
+        path="quality-management/management-reviews/new"
+        element={withPageSuspense(ManagementReviewFormPage)}
+      />
+      <Route
+        path="quality-management/management-reviews/:id/edit"
+        element={withPageSuspense(ManagementReviewFormPage)}
       />
       <Route path="quality-management/management-reviews" element={withPageSuspense(ManagementReviewsPage)} />
       <Route
@@ -1129,15 +1181,7 @@ const KuaizhizaoApp: React.FC = () => {
       />
       <Route path="equipment-management/measuring-instruments/:uuid" element={withPageSuspense(MeasuringInstrumentDetailPage)} />
       <Route path="equipment-management/measuring-instruments" element={withPageSuspense(MeasuringInstrumentsPage)} />
-      <Route
-        path="equipment-management/equipment-status/:uuid/update"
-        element={withPageSuspense(EquipmentStatusFormPage)}
-      />
       <Route path="equipment-management/equipment-status" element={withPageSuspense(EquipmentStatusPage)} />
-      <Route
-        path="equipment-management/maintenance-reminders/:uuid/handle"
-        element={withPageSuspense(MaintenanceReminderFormPage)}
-      />
       <Route path="equipment-management/maintenance-reminders" element={withPageSuspense(MaintenanceRemindersPage)} />
       <Route path="equipment-management/mold-usages" element={<Navigate to="/apps/kuaizhizao/equipment-management/mold-borrows" replace />} />
       <Route
@@ -1155,14 +1199,6 @@ const KuaizhizaoApp: React.FC = () => {
         element={withPageSuspense(MoldScrapApplicationFormPage)}
       />
       <Route path="equipment-management/mold-scrap-applications" element={withPageSuspense(MoldScrapApplicationsPage)} />
-      <Route
-        path="equipment-management/mold-maintenance-items/new"
-        element={withPageSuspense(MoldMaintenanceItemFormPage)}
-      />
-      <Route
-        path="equipment-management/mold-maintenance-items/:id/edit"
-        element={withPageSuspense(MoldMaintenanceItemFormPage)}
-      />
       <Route path="equipment-management/mold-maintenance-items" element={withPageSuspense(MoldMaintenanceItemsPage)} />
       <Route
         path="equipment-management/mold-maintenance-schemes/new"
@@ -1173,14 +1209,6 @@ const KuaizhizaoApp: React.FC = () => {
         element={withPageSuspense(MoldMaintenanceSchemeFormPage)}
       />
       <Route path="equipment-management/mold-maintenance-schemes" element={withPageSuspense(MoldMaintenanceSchemesPage)} />
-      <Route
-        path="equipment-management/mold-repair-items/new"
-        element={withPageSuspense(MoldRepairItemFormPage)}
-      />
-      <Route
-        path="equipment-management/mold-repair-items/:id/edit"
-        element={withPageSuspense(MoldRepairItemFormPage)}
-      />
       <Route path="equipment-management/mold-repair-items" element={withPageSuspense(MoldRepairItemsPage)} />
       <Route
         path="equipment-management/mold-repair-schemes/new"
@@ -1224,14 +1252,6 @@ const KuaizhizaoApp: React.FC = () => {
         element={withPageSuspense(MoldRepairFormPage)}
       />
       <Route path="equipment-management/mold-repairs" element={withPageSuspense(MoldRepairsPage)} />
-      <Route
-        path="equipment-management/tool-maintenance-items/new"
-        element={withPageSuspense(ToolMaintenanceItemFormPage)}
-      />
-      <Route
-        path="equipment-management/tool-maintenance-items/:id/edit"
-        element={withPageSuspense(ToolMaintenanceItemFormPage)}
-      />
       <Route path="equipment-management/tool-maintenance-items" element={withPageSuspense(ToolMaintenanceItemsPage)} />
       <Route
         path="equipment-management/tool-maintenance-schemes/new"
@@ -1242,14 +1262,6 @@ const KuaizhizaoApp: React.FC = () => {
         element={withPageSuspense(ToolMaintenanceSchemeFormPage)}
       />
       <Route path="equipment-management/tool-maintenance-schemes" element={withPageSuspense(ToolMaintenanceSchemesPage)} />
-      <Route
-        path="equipment-management/tool-repair-items/new"
-        element={withPageSuspense(ToolRepairItemFormPage)}
-      />
-      <Route
-        path="equipment-management/tool-repair-items/:id/edit"
-        element={withPageSuspense(ToolRepairItemFormPage)}
-      />
       <Route path="equipment-management/tool-repair-items" element={withPageSuspense(ToolRepairItemsPage)} />
       <Route
         path="equipment-management/tool-repair-schemes/new"
@@ -1303,14 +1315,6 @@ const KuaizhizaoApp: React.FC = () => {
       <Route path="equipment-management/tool-calibrations" element={withPageSuspense(ToolCalibrationsPage)} />
       <Route path="equipment-management/tool-maintenance-reminders" element={withPageSuspense(ToolMaintenanceRemindersPage)} />
       <Route path="equipment-management/inspection" element={<Navigate to="/apps/kuaizhizao/equipment-management/spot-checks" replace />} />
-      <Route
-        path="equipment-management/inspection-items/new"
-        element={withPageSuspense(InspectionItemFormPage)}
-      />
-      <Route
-        path="equipment-management/inspection-items/:id/edit"
-        element={withPageSuspense(InspectionItemFormPage)}
-      />
       <Route path="equipment-management/inspection-items" element={withPageSuspense(InspectionItemsPage)} />
       <Route
         path="equipment-management/inspection-schemes/new"
@@ -1330,14 +1334,6 @@ const KuaizhizaoApp: React.FC = () => {
         element={withPageSuspense(PatrolRouteFormPage)}
       />
       <Route path="equipment-management/patrol-routes" element={withPageSuspense(PatrolRoutesPage)} />
-      <Route
-        path="equipment-management/maintenance-items/new"
-        element={withPageSuspense(MaintenanceItemFormPage)}
-      />
-      <Route
-        path="equipment-management/maintenance-items/:id/edit"
-        element={withPageSuspense(MaintenanceItemFormPage)}
-      />
       <Route path="equipment-management/maintenance-items" element={withPageSuspense(MaintenanceItemsPage)} />
       <Route
         path="equipment-management/maintenance-schemes/new"
@@ -1375,8 +1371,6 @@ const KuaizhizaoApp: React.FC = () => {
         element={withPageSuspense(EquipmentScrapFormPage)}
       />
       <Route path="equipment-management/equipment-scrap" element={withPageSuspense(EquipmentScrapPage)} />
-      <Route path="equipment-management/spare-parts/new" element={withPageSuspense(SparePartFormPage)} />
-      <Route path="equipment-management/spare-parts/:id/edit" element={withPageSuspense(SparePartFormPage)} />
       <Route path="equipment-management/spare-parts" element={withPageSuspense(SparePartsPage)} />
       <Route
         path="equipment-management/spare-part-requisitions/new"
@@ -1402,11 +1396,7 @@ const KuaizhizaoApp: React.FC = () => {
         path="performance/dashboard"
         element={<Navigate to="/apps/kuaizhizao/performance/holidays" replace />}
       />
-      <Route path="performance/holidays/new" element={withPageSuspense(HolidayFormPage)} />
-      <Route path="performance/holidays/:uuid/edit" element={withPageSuspense(HolidayFormPage)} />
       <Route path="performance/holidays" element={withPageSuspense(HolidaysPage)} />
-      <Route path="performance/shifts/new" element={withPageSuspense(ShiftFormPage)} />
-      <Route path="performance/shifts/:uuid/edit" element={withPageSuspense(ShiftFormPage)} />
       <Route path="performance/shifts" element={withPageSuspense(ShiftsPage)} />
       <Route path="performance/shift-rosters" element={withPageSuspense(ShiftRostersPage)} />
       <Route path="performance/work-calendar" element={withPageSuspense(WorkCalendarPage)} />
@@ -1647,6 +1637,14 @@ const KuaizhizaoApp: React.FC = () => {
       <Route path="production-execution/reports/first-pass-yield" element={withPageSuspense(FirstPassYieldAnalysisPage)} />
       <Route path="production-execution/reports/production-delay-warning" element={withPageSuspense(ProductionDelayWarningPage)} />
       <Route path="production-execution/reports/production-daily" element={withPageSuspense(ProductionDailySummaryPage)} />
+      <Route
+        path="production-execution/production-daily-reports/new"
+        element={withPageSuspense(ProductionDailyReportFormPage)}
+      />
+      <Route
+        path="production-execution/production-daily-reports/:id/edit"
+        element={withPageSuspense(ProductionDailyReportFormPage)}
+      />
       <Route path="production-execution/production-daily-reports" element={withPageSuspense(ProductionDailyReportsPage)} />
       <Route path="production-execution/production-daily-templates" element={withPageSuspense(ProductionDailyTemplatesPage)} />
 
@@ -1702,6 +1700,8 @@ const KuaizhizaoApp: React.FC = () => {
       ) : null}
       {/* 默认路由 - 应用首页 */}
       <Route path="" element={withPageSuspense(MESDashboard)} />
+      {/* 未注册路径（含已下线的表单页地址）给出 404，不再留空白页 */}
+      <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </LinkedDocumentDetailProvider>
   );

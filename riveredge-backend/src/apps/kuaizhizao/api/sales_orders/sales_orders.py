@@ -24,6 +24,7 @@ from core.utils.interactive_client_guard import (
     sales_order_create_has_upstream,
 )
 from apps.kuaizhizao.api._kuaizhizao_route_access import require_kuaizhizao_sales_order_access
+from apps.kuaizhizao.api.sales_orders.staff_comments import router as staff_comments_router
 from core.services.authorization.permission_policy_service import PermissionPolicyService
 from infra.models.user import User
 from infra.exceptions.exceptions import (
@@ -79,6 +80,8 @@ router = APIRouter(
     tags=["App - Kuaige Zhizao - Sales Order Management"],
     dependencies=[Depends(require_kuaizhizao_sales_order_access())],
 )
+
+router.include_router(staff_comments_router)
 
 
 async def _mask_sales_order_payload(
@@ -751,6 +754,22 @@ async def sync_sales_orders_from_source(
         )
     except ValidationError as e:
         raise _http_exception_with_trace(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e), "/sales-orders/sync-from-source", tenant_id)
+
+
+@router.post("/{sales_order_id}/print-count", summary="Record a sales order print click")
+async def record_sales_order_print(
+    sales_order_id: int = Path(..., description="销售订单ID"),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """打印弹窗里的打印按钮成功唤起浏览器打印后，次数加一。"""
+    try:
+        count = await sales_order_service.record_print_click(tenant_id, sales_order_id)
+    except NotFoundError as e:
+        raise _http_exception_with_trace(
+            http_status.HTTP_404_NOT_FOUND, str(e), "/sales-orders/{sales_order_id}/print-count", tenant_id
+        )
+    return {"print_count": count}
 
 
 @router.get("/{sales_order_id}/print", summary="Print sales order")

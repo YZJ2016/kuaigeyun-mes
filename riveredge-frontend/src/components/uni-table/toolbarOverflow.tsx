@@ -1,6 +1,6 @@
 /**
  * UniTable 列表工具栏宽度溢出：左侧功能区收纳进「更多」、右侧数据能力极端窄时进下拉。
- * 主流程动作（新建/下推/提交/审核/删除）优先直出；其余动作按宽度折行。
+ * 主流程动作（新建/下推/删除/提交/审核/批量操作）优先直出；其余动作按宽度折行。
  */
 
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -44,7 +44,7 @@ function readToolbarItemKey(node: React.ReactNode): string | undefined {
   return undefined
 }
 
-/** 单据列表主流程：新建/下推/提交/审核/删除，优先占用工具栏宽度 */
+/** 单据列表主流程：新建/下推/删除/提交/审核/批量操作，优先占用工具栏宽度 */
 export function isToolbarDocumentCoreAction(node: React.ReactNode): boolean {
   if (!React.isValidElement(node)) return false
   const name = getElementDisplayName(node)

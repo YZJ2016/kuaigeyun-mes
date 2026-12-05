@@ -14,6 +14,7 @@ from typing import List, Optional, Dict, Any, Sequence
 from datetime import datetime, date
 from decimal import Decimal, ROUND_HALF_UP
 from tortoise.exceptions import IntegrityError
+from tortoise.expressions import F
 from tortoise.transactions import in_transaction
 from loguru import logger
 
@@ -35,6 +36,9 @@ from apps.kuaizhizao.utils.document_line_material_snapshot import (
     enrich_line_dicts_with_partner_snapshots,
     partner_snapshot_fields_from_source_line,
     snapshot_kwargs_for_orm,
+)
+from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+    document_line_dual_quantity_for_push,
 )
 from apps.kuaizhizao.models.work_order import WorkOrder
 from apps.kuaizhizao.models.demand import Demand
@@ -293,6 +297,9 @@ class SalesOrderService:
         partner_settlement_method: Optional[str] = None,
         price_type: Optional[str] = None,
     ) -> Dict[str, Any]:
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_write_kwargs,
+        )
         from apps.kuaizhizao.utils.price_settlement_helpers import (
             derive_price_settlement_status,
             derive_provisional_unit_price,
@@ -350,6 +357,7 @@ class SalesOrderService:
             provisional_unit_price=provisional_price,
         )
         return {
+            "line_no": getattr(item_data, "line_no", None),
             "material_id": item_data.material_id or 0,
             "material_code": mat_code,
             "material_name": mat_name,
@@ -372,6 +380,8 @@ class SalesOrderService:
             "price_settlement_status": settlement_status,
             "provisional_unit_price": provisional_price,
             "_item_amount": item_amt,
+            # 行双计量三字段原样落行（表单录了副数量/副单位/行换算率）
+            **document_line_dual_quantity_write_kwargs(item_data),
         }
 
     @staticmethod
@@ -1175,6 +1185,7 @@ class SalesOrderService:
             "created_by_name": getattr(order, "created_by_name", None),
             "updated_by": getattr(order, "updated_by", None),
             "updated_by_name": getattr(order, "updated_by_name", None),
+            "print_count": int(getattr(order, "print_count", 0) or 0),
             "external_sync_at": getattr(order, "external_sync_at", None),
             "created_at": order.created_at,
             "updated_at": order.updated_at,
@@ -1270,6 +1281,7 @@ class SalesOrderService:
                     uuid=str(it.uuid),
                     tenant_id=it.tenant_id,
                     sales_order_id=it.sales_order_id,
+                    line_no=getattr(it, "line_no", None),
                     material_id=it.material_id,
                     material_code=_material_val(it, "material_code", "code"),
                     material_name=_material_val(it, "material_name", "name", 200),
@@ -1290,6 +1302,10 @@ class SalesOrderService:
                     price_settled_at=getattr(it, "price_settled_at", None),
                     price_settled_by=getattr(it, "price_settled_by", None),
                     notes=it.notes,
+                    attachments=getattr(it, "attachments", None),
+                    aux_quantity=getattr(it, "aux_quantity", None),
+                    aux_unit=getattr(it, "aux_unit", None),
+                    unit_conversion_rate=getattr(it, "unit_conversion_rate", None),
                     variant_attributes=getattr(it, "variant_attributes", None),
                     configurable_selections=getattr(it, "configurable_selections", None),
                     delivered_quantity=it.delivered_quantity if getattr(it, "delivered_quantity", None) is not None else Decimal("0"),
@@ -2274,6 +2290,7 @@ class SalesOrderService:
                     SalesOrderItem(
                         tenant_id=tenant_id,
                         sales_order_id=order.id,
+                        line_no=row.get("line_no") or (idx + 1),
                         material_id=row["material_id"],
                         material_code=row["material_code"],
                         material_name=row["material_name"],
@@ -2297,6 +2314,9 @@ class SalesOrderService:
                         gift_ref_unit_price=row["gift_ref_unit_price"],
                         price_settlement_status=row["price_settlement_status"],
                         provisional_unit_price=row["provisional_unit_price"],
+                        aux_quantity=row.get("aux_quantity"),
+                        aux_unit=row.get("aux_unit"),
+                        unit_conversion_rate=row.get("unit_conversion_rate"),
                         customer_order_no=line_customer_order_no,
                     )
                     for idx, row in enumerate(item_rows)
@@ -2359,6 +2379,19 @@ class SalesOrderService:
             sales_order_id=sales_order_id,
             submitted_by=created_by,
         )
+
+    async def record_print_click(self, tenant_id: int, sales_order_id: int) -> int:
+        """打印弹窗的打印按钮成功唤起浏览器打印后，次数加一。"""
+        exists = await SalesOrder.filter(
+            tenant_id=tenant_id, id=sales_order_id, deleted_at__isnull=True
+        ).exists()
+        if not exists:
+            raise NotFoundError(f"销售订单不存在: {sales_order_id}")
+        await SalesOrder.filter(
+            tenant_id=tenant_id, id=sales_order_id, deleted_at__isnull=True
+        ).update(print_count=F("print_count") + 1)
+        fresh = await SalesOrder.get(tenant_id=tenant_id, id=sales_order_id)
+        return int(fresh.print_count or 0)
 
     async def get_sales_order_by_id(
         self,
@@ -3658,6 +3691,7 @@ class SalesOrderService:
                         SalesOrderItem(
                             tenant_id=tenant_id,
                             sales_order_id=sales_order_id,
+                            line_no=row.get("line_no") or (idx + 1),
                             material_id=row["material_id"],
                             material_code=row["material_code"],
                             material_name=row["material_name"],
@@ -3680,6 +3714,9 @@ class SalesOrderService:
                             gift_ref_unit_price=row["gift_ref_unit_price"],
                             price_settlement_status=row.get("price_settlement_status"),
                             provisional_unit_price=row.get("provisional_unit_price"),
+                            aux_quantity=row.get("aux_quantity"),
+                            aux_unit=row.get("aux_unit"),
+                            unit_conversion_rate=row.get("unit_conversion_rate"),
                             customer_order_no=line_customer_order_no,
                         )
                         for idx, row in enumerate(item_rows)
@@ -6528,9 +6565,12 @@ class SalesOrderService:
         header_wh_name: Optional[str] = None
 
         async with in_transaction():
+            from apps.kuaizhizao.constants.price_type import normalize_price_type
             from apps.kuaizhizao.utils.sales_order_currency_carry import currency_fields_for_sales_doc
 
             so_currency = currency_fields_for_sales_doc(order)
+            # 价格类型随单带到通知头，行税率落到通知行；通知仓库时出库单只读通知单
+            notice_price_type = normalize_price_type(getattr(order, "price_type", None))
             notice = await ShipmentNotice.create(
                 tenant_id=tenant_id,
                 notice_code=code,
@@ -6546,11 +6586,14 @@ class SalesOrderService:
                 notes=order.notes,
                 currency_code=so_currency["currency_code"],
                 exchange_rate=so_currency["exchange_rate"],
+                price_type=notice_price_type,
+                attachments=getattr(order, "attachments", None),
                 created_by=created_by,
                 updated_by=created_by,
             )
             total_qty = Decimal("0")
             total_amt = Decimal("0")
+            pushed_line_no = 0
             for it in items:
                 item_id = int(getattr(it, "id", 0) or 0)
                 base_push = pushable_by_item.get(item_id, Decimal("0"))
@@ -6591,26 +6634,34 @@ class SalesOrderService:
                 amt = ShipmentNoticeService._shipment_notice_line_amount(
                     qty,
                     it.unit_price or Decimal("0"),
-                    sales_order_item=it,
-                    price_type=getattr(order, "price_type", None),
+                    tax_rate=getattr(it, "tax_rate", 0),
+                    price_type=notice_price_type,
+                    is_gift=bool(getattr(it, "is_gift", False)),
                 )
+                pushed_line_no += 1
                 await ShipmentNoticeItem.create(
                     tenant_id=tenant_id,
                     notice_id=notice.id,
+                    line_no=pushed_line_no,
                     material_id=it.material_id,
                     material_code=it.material_code or "",
                     material_name=it.material_name or "",
                     material_spec=it.material_spec,
                     material_unit=it.material_unit or "",
                     **partner_snapshot_fields_from_source_line(it),
+                    **document_line_dual_quantity_for_push(
+                        it, source_primary_qty=it.order_quantity, push_primary_qty=qty
+                    ),
                     notice_quantity=qty,
                     unit_price=it.unit_price or Decimal("0"),
+                    tax_rate=getattr(it, "tax_rate", 0) or 0,
                     total_amount=amt,
                     is_gift=bool(getattr(it, "is_gift", False)),
                     gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
                     sales_order_item_id=it.id,
                     warehouse_id=line_wh_id,
                     warehouse_name=line_wh_name,
+                    notes=getattr(it, "notes", None),
                 )
                 total_qty += qty
                 total_amt += amt
@@ -7049,14 +7100,27 @@ class SalesOrderService:
                 tenant_id, order, "push_shipment_notice", items=order_items
             )
         pushable = await batch_pushable_qty_by_order_item(tenant_id, items)
-        groups: Dict[int, List[SalesOrderItem]] = {}
+        from apps.kuaizhizao.constants.price_type import normalize_price_type
+
+        # 价格类型随通知头走：同客户但价格类型不同的订单行不合并，避免一行含税一行不含税
+        price_type_by_order = {
+            int(o.id): normalize_price_type(getattr(o, "price_type", None)) for o in orders
+        }
+        groups: Dict[tuple, List[SalesOrderItem]] = {}
         for item in items:
-            groups.setdefault(int(order_by_id[int(item.sales_order_id)].customer_id or 0), []).append(item)
+            src_order_id = int(item.sales_order_id)
+            groups.setdefault(
+                (
+                    int(order_by_id[src_order_id].customer_id or 0),
+                    price_type_by_order[src_order_id],
+                ),
+                [],
+            ).append(item)
 
         notice_service = ShipmentNoticeService()
         today = today_site_str()
         notices_out: List[Dict[str, Any]] = []
-        for _cid, group_items in groups.items():
+        for (_cid, notice_price_type), group_items in groups.items():
             source_order_ids = sorted({int(i.sales_order_id) for i in group_items})
             primary = order_by_id[source_order_ids[0]]
             code = await notice_service.generate_code(
@@ -7084,11 +7148,14 @@ class SalesOrderService:
                     notes=primary.notes,
                     currency_code=so_currency["currency_code"],
                     exchange_rate=so_currency["exchange_rate"],
+                    price_type=notice_price_type,
+                    attachments=getattr(primary, "attachments", None),
                     created_by=created_by,
                     updated_by=created_by,
                 )
                 total_qty = Decimal("0")
                 total_amt = Decimal("0")
+                pushed_line_no = 0
                 for it in group_items:
                     item_id = int(it.id)
                     remaining_qty = pushable.get(int(it.sales_order_id), {}).get(item_id, Decimal("0"))
@@ -7109,30 +7176,37 @@ class SalesOrderService:
                     if header_wh_id is None:
                         header_wh_id = line_wh_id
                         header_wh_name = line_wh_name
-                    order = order_by_id[int(it.sales_order_id)]
                     amt = ShipmentNoticeService._shipment_notice_line_amount(
                         qty,
                         it.unit_price or Decimal("0"),
-                        sales_order_item=it,
-                        price_type=getattr(order, "price_type", None),
+                        tax_rate=getattr(it, "tax_rate", 0),
+                        price_type=notice_price_type,
+                        is_gift=bool(getattr(it, "is_gift", False)),
                     )
+                    pushed_line_no += 1
                     await ShipmentNoticeItem.create(
                         tenant_id=tenant_id,
                         notice_id=notice.id,
+                        line_no=pushed_line_no,
                         material_id=it.material_id,
                         material_code=it.material_code or "",
                         material_name=it.material_name or "",
                         material_spec=it.material_spec,
                         material_unit=it.material_unit or "",
                         **partner_snapshot_fields_from_source_line(it),
+                        **document_line_dual_quantity_for_push(
+                            it, source_primary_qty=it.order_quantity, push_primary_qty=qty
+                        ),
                         notice_quantity=qty,
                         unit_price=it.unit_price or Decimal("0"),
+                        tax_rate=getattr(it, "tax_rate", 0) or 0,
                         total_amount=amt,
                         is_gift=bool(getattr(it, "is_gift", False)),
                         gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
                         sales_order_item_id=it.id,
                         warehouse_id=line_wh_id,
                         warehouse_name=line_wh_name,
+                        notes=getattr(it, "notes", None),
                     )
                     total_qty += qty
                     total_amt += amt

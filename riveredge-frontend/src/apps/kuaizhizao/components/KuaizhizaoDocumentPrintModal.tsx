@@ -73,6 +73,8 @@ interface KuaizhizaoDocumentPrintModalProps {
   pdfDownloadFilename?: string;
   /** 成功触发浏览器打印后回调（如报价单 record-print） */
   onAfterPrint?: () => void | Promise<void>;
+  /** 仅打印按钮，不含保存 PDF */
+  onPrinted?: () => void | Promise<void>;
   /** 显式 zIndex；默认按详情抽屉 chrome / 侧链抬层 */
   zIndex?: number;
 }
@@ -88,6 +90,7 @@ const KuaizhizaoDocumentPrintModal: React.FC<KuaizhizaoDocumentPrintModalProps> 
   title = '打印预览',
   pdfDownloadFilename,
   onAfterPrint,
+  onPrinted,
   zIndex: zIndexProp,
 }) => {
   const { message: messageApi } = App.useApp();
@@ -287,6 +290,9 @@ const KuaizhizaoDocumentPrintModal: React.FC<KuaizhizaoDocumentPrintModalProps> 
       }
       iframeWin.focus();
       iframeWin.print();
+      if (onPrinted) {
+        await onPrinted();
+      }
       if (onAfterPrint) {
         await onAfterPrint();
       }

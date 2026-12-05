@@ -5,7 +5,7 @@
  * SalesOrderDetailBody（plainBody 分区卡片）仅保留兼容，关联入口禁止使用。
  */
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { App, Button, Space, Table, Tooltip, Typography, Descriptions, Tag, Divider } from 'antd';
 import { CopyOutlined, PrinterOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -63,6 +63,9 @@ import {
 } from '../../../../../../components/custom-fields';
 import type { CustomField } from '../../../../../../services/customField';
 import { getSalesOrderLifecycle } from '../../../../utils/salesOrderLifecycle';
+import { getApiErrorMessage } from '../../../../../../utils/errorHandler';
+import { recordSalesOrderPrint } from '../../../../services/sales-order';
+import { SalesOrderBasicStamps } from './SalesOrderBasicStamps';
 import { formatOrderChangeStatusLabel } from '../../../../utils/orderChangeLifecycle';
 import { getDataDictionaryByCode, getDictionaryItemList } from '../../../../../../services/dataDictionary';
 import type { SalesOrder, SalesOrderItem } from '../../../../services/sales-order';
@@ -91,18 +94,27 @@ interface SalesOrderDetailContextValue {
   handlePrintSalesOrder: () => Promise<void>;
   customFields: CustomField[];
   customFieldValues: Record<string, any>;
+  /** 详情页把收款计划放到资金标签；抽屉基本信息仍展示 */
+  showPaymentPlan: boolean;
+  showBasicStamps: boolean;
 }
 
 const SalesOrderDetailContext = createContext<SalesOrderDetailContextValue | null>(null);
 
-function useSalesOrderDetailContext(): SalesOrderDetailContextValue {
+export function useSalesOrderDetailContext(): SalesOrderDetailContextValue {
   const v = useContext(SalesOrderDetailContext);
   if (!v) throw new Error('SalesOrderDetailProvider required');
   return v;
 }
 
 export const SalesOrderDetailProvider: React.FC<
-  SalesOrderDetailBodyProps & { auditRequired: boolean; children: React.ReactNode }
+  SalesOrderDetailBodyProps & {
+    auditRequired: boolean;
+    showPaymentPlan?: boolean;
+    showBasicStamps?: boolean;
+    onPrintCountChange?: (count: number) => void;
+    children: React.ReactNode;
+  }
 > = ({
   order,
   auditRequired,
@@ -111,11 +123,23 @@ export const SalesOrderDetailProvider: React.FC<
   feeTypeOptions: feeProp,
   customFields: customFieldsProp = [],
   customFieldValues: customFieldValuesProp = {},
+  showPaymentPlan = true,
+  showBasicStamps = false,
+  onPrintCountChange,
   children,
 }) => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
-  const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
+  const handlePrinted = useCallback(async () => {
+    if (order.id == null) return;
+    try {
+      const res = await recordSalesOrderPrint(order.id);
+      onPrintCountChange?.(res.print_count);
+    } catch (error: unknown) {
+      messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.salesOrder.detailPage.printRecordFailed')));
+    }
+  }, [messageApi, onPrintCountChange, order.id, t]);
+  const { openPrint, PrintModal } = useKuaizhizaoPrintModal({ onPrinted: handlePrinted });
 
   const [internalFee, setInternalFee] = useState<any[]>([]);
   const [internalShipping, setInternalShipping] = useState<Array<{ label: string; value: string }>>([]);
@@ -185,6 +209,8 @@ export const SalesOrderDetailProvider: React.FC<
       handlePrintSalesOrder,
       customFields: customFieldsProp,
       customFieldValues: customFieldValuesProp,
+      showPaymentPlan,
+      showBasicStamps,
     }),
     [
       order,
@@ -195,6 +221,8 @@ export const SalesOrderDetailProvider: React.FC<
       handlePrintSalesOrder,
       customFieldsProp,
       customFieldValuesProp,
+      showPaymentPlan,
+      showBasicStamps,
     ],
   );
 
@@ -275,9 +303,10 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
   const {
     order,
     shippingMethodOptions,
-    handlePrintSalesOrder,
     customFields,
     customFieldValues,
+    showPaymentPlan,
+    showBasicStamps,
   } = useSalesOrderDetailContext();
   const showCustomFields = hasCustomFieldsDetailContent(customFields, customFieldValues);
   const orderMoneyPrefix = resolveDocumentCurrencyInputPrefix(order.currency_code);
@@ -291,14 +320,6 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
           render: (_, record) => (
             <Space size={4}>
               <span>{record.order_code ?? '-'}</span>
-              <Tooltip title={t('common.print')}>
-                <Button
-                  type="link"
-                  size="small"
-                  icon={<PrinterOutlined style={{ fontSize: 12 }} />}
-                  onClick={handlePrintSalesOrder}
-                />
-              </Tooltip>
               <Tooltip title={t('field.invitationCode.copy')}>
                 <Button
                   type="link"
@@ -333,10 +354,8 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
           title: t('app.kuaizhizao.salesContract.linkedContract'),
           dataIndex: 'contract_code',
           key: 'linked_contract_code',
-          span: 3,
         },
-        { title: t('app.kuaizhizao.salesOrder.shippingAddress'), dataIndex: 'shipping_address', span: 3 },
-        { title: t('app.kuaizhizao.salesOrder.salesman'), dataIndex: 'salesman_name' },
+        { title: t('app.kuaizhizao.salesOrder.shippingAddress'), dataIndex: 'shipping_address', span: 2 },
         {
           title: t('app.kuaizhizao.salesOrder.shippingMethod'),
           dataIndex: 'shipping_method',
@@ -437,7 +456,6 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
         {
           title: t('app.kuaizhizao.salesOrder.totalFeeAmount'),
           dataIndex: 'total_fee_amount',
-          span: 3,
           render: (_, record) => (
             <AmountDisplay
               resource={SO}
@@ -448,28 +466,67 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
           ),
         },
       ] as ProDescriptionsItemProps<SalesOrder>[]),
-    [t, shippingMethodOptions, handlePrintSalesOrder, messageApi, orderMoneyPrefix],
+    [t, shippingMethodOptions, messageApi, orderMoneyPrefix],
+  );
+
+  const groupedColumns = useMemo(
+    () => ({
+      document: pickSalesOrderBasicColumns(columns, [
+        'order_code',
+        'order_date',
+        'delivery_date',
+        'customer_order_no',
+        'contract_code',
+      ]),
+      customer: pickSalesOrderBasicColumns(columns, [
+        'customer_name',
+        'customer_contact',
+        'customer_phone',
+        'shipping_address',
+        'shipping_method',
+      ]),
+      settlement: pickSalesOrderBasicColumns(columns, [
+        'payment_method_code',
+        'settlement_terms_code',
+        'payment_terms_days',
+        'revenue_recognition',
+      ]),
+      amount: pickSalesOrderBasicColumns(columns, [
+        'currency_code',
+        'exchange_rate',
+        'price_type',
+        'discount_amount',
+        'total_amount',
+        'total_fee_amount',
+      ]),
+    }),
+    [columns],
   );
 
   const noteColumns = useMemo(
     () =>
       alignDescriptionColumns<SalesOrder>([
-        { title: t('common.remark'), dataIndex: 'notes', span: 3 },
+        { title: '', dataIndex: 'notes', span: 3 },
       ] as ProDescriptionsItemProps<SalesOrder>[]),
-    [t],
+    [],
   );
-  const basicItems = useDetailDrawerDescriptionItems(columns, order, 'sales_order');
+  const documentItems = useDetailDrawerDescriptionItems(groupedColumns.document, order, 'sales_order');
+  const customerItems = useDetailDrawerDescriptionItems(groupedColumns.customer, order, 'sales_order');
+  const settlementItems = useDetailDrawerDescriptionItems(groupedColumns.settlement, order, 'sales_order');
+  const amountItems = useDetailDrawerDescriptionItems(groupedColumns.amount, order, 'sales_order');
   const noteItems = useDetailDrawerDescriptionItems(noteColumns, order, 'sales_order');
 
   return (
-    <>
-      <Descriptions column={3} size="small" items={basicItems} />
+    <div className="sales-order-basic-groups">
+      {showBasicStamps ? <SalesOrderBasicStamps order={order} /> : null}
+      <SalesOrderBasicInfoGroup title={t('app.kuaizhizao.salesOrder.detailPage.groupDocument')} items={documentItems} />
+      <SalesOrderBasicInfoGroup title={t('app.kuaizhizao.salesOrder.detailPage.groupCustomer')} items={customerItems} />
+      <SalesOrderBasicInfoGroup title={t('app.kuaizhizao.salesOrder.detailPage.groupAmount')} items={amountItems} />
+      <SalesOrderBasicInfoGroup title={t('app.kuaizhizao.salesOrder.detailPage.groupSettlement')} items={settlementItems} />
       {showCustomFields ? (
-        <div style={{ marginTop: 16 }}>
-          <CustomFieldsDetailSection customFields={customFields} customFieldValues={customFieldValues} />
-        </div>
+        <CustomFieldsDetailSection customFields={customFields} customFieldValues={customFieldValues} />
       ) : null}
-      {order.payment_milestones && order.payment_milestones.length > 0 ? (
+      {showPaymentPlan && order.payment_milestones && order.payment_milestones.length > 0 ? (
         <>
           <Divider style={{ margin: '16px 0' }} />
           <Typography.Title level={5} style={{ margin: '0 0 8px' }}>
@@ -482,15 +539,79 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
           />
         </>
       ) : null}
-      <Descriptions
-        column={3}
-        size="small"
-        style={{ marginTop: 16 }}
-        items={noteItems}
-      />
-    </>
+      <SalesOrderBasicInfoGroup title={t('common.remark')} items={noteItems} colon={false} />
+    </div>
   );
 };
+
+function pickSalesOrderBasicColumns(
+  columns: ProDescriptionsItemProps<SalesOrder>[],
+  keys: string[],
+): ProDescriptionsItemProps<SalesOrder>[] {
+  const map = new Map(columns.map((col) => [String(col.dataIndex ?? col.key ?? ''), col]));
+  return keys.flatMap((key) => {
+    const col = map.get(key);
+    return col ? [col] : [];
+  });
+}
+
+function salesOrderPersonName(name?: string | null): string {
+  const who = String(name ?? '').trim();
+  return who || '-';
+}
+
+export const SalesOrderDetailPeoplePane: React.FC = () => {
+  const { t } = useTranslation();
+  const { order } = useSalesOrderDetailContext();
+  const items = [
+    {
+      key: 'salesman_name',
+      label: t('app.kuaizhizao.salesOrder.salesman'),
+      children: salesOrderPersonName(order.salesman_name),
+    },
+    {
+      key: 'created_by_name',
+      label: t('app.kuaizhizao.salesOrder.detailPage.peopleCreator'),
+      children: salesOrderPersonName(order.created_by_name),
+    },
+    {
+      key: 'reviewer_name',
+      label: t('app.kuaizhizao.salesOrder.detailPage.peopleReviewer'),
+      children: salesOrderPersonName(order.reviewer_name),
+    },
+    {
+      key: 'updated_by_name',
+      label: t('app.kuaizhizao.salesOrder.detailPage.peopleUpdater'),
+      children: salesOrderPersonName(order.updated_by_name),
+    },
+  ];
+  return (
+    <SalesOrderBasicInfoGroup
+      title={t('app.kuaizhizao.salesOrder.detailPage.groupPeople')}
+      items={items}
+      column={4}
+    />
+  );
+};
+
+function SalesOrderBasicInfoGroup({
+  title,
+  items,
+  colon = true,
+  column = 3,
+}: {
+  title: string;
+  items: React.ComponentProps<typeof Descriptions>['items'];
+  colon?: boolean;
+  column?: number;
+}) {
+  return (
+    <div className="sales-order-basic-group">
+      <div className="sales-order-basic-group-title">{title}</div>
+      <Descriptions column={column} size="small" colon={colon} items={items} />
+    </div>
+  );
+}
 
 /** 销售订单全链路节点简易操作（供 DetailDrawerTemplate.traceDocument 使用） */
 export function renderSalesOrderTraceBriefActions(
@@ -617,6 +738,13 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
   const { t } = useTranslation();
   const { order, feeTypeOptions } = useSalesOrderDetailContext();
   const orderMoneyPrefix = resolveDocumentCurrencyInputPrefix(order.currency_code);
+  const lineAnchorRef = useRef<HTMLDivElement>(null);
+  const [lineScrollParent, setLineScrollParent] = useState<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    const pane = lineAnchorRef.current?.closest('.ant-tabs-tabpane');
+    setLineScrollParent(pane instanceof HTMLElement ? pane : null);
+  }, [order.items?.length]);
 
   return (
     <>
@@ -662,10 +790,16 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
       )}
 
       {order.items && order.items.length > 0 ? (
+          <div ref={lineAnchorRef}>
           <Table<SalesOrderItem>
+            className="document-detail-line-table"
             size="small"
-            tableLayout="fixed"
-            style={{ minWidth: 1968 }}
+            scroll={{ x: 'max-content' }}
+            sticky={
+              lineScrollParent
+                ? { offsetHeader: 0, getContainer: () => lineScrollParent }
+                : false
+            }
             columns={(() => {
               const pt = normalizeSalesPriceType(order.price_type);
               const currencyVars = documentCurrencyTitleVars(order.currency_code, t);
@@ -698,8 +832,6 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
               const salesOrderItemCustomerOrderNoColumn = {
                 title: t('app.kuaizhizao.salesOrder.customerOrderNo'),
                 dataIndex: 'customer_order_no',
-                width: 128,
-                ellipsis: true,
                 render: (_: unknown, record: SalesOrderItem) => {
                   const lineNo = String(record.customer_order_no ?? '').trim();
                   const headerNo = String(order.customer_order_no ?? '').trim();
@@ -708,11 +840,22 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
                 },
               };
               return [
-                { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120 },
+                {
+                  title: t('app.kuaizhizao.salesOrder.lineNo'),
+                  dataIndex: 'line_no',
+                  width: 56,
+                  fixed: 'left' as const,
+                  render: (_: unknown, __: SalesOrderItem, index: number) => index + 1,
+                },
+                {
+                  title: t('app.kuaizhizao.salesOrder.materialCode'),
+                  dataIndex: 'material_code',
+                  fixed: 'left' as const,
+                },
                 {
                   title: t('app.kuaizhizao.salesOrder.materialName'),
                   dataIndex: 'material_name',
-                  width: 200,
+                  fixed: 'left' as const,
                   render: (val: string, record: SalesOrderItem) => (
                     <span>
                       {val}
@@ -727,8 +870,6 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
                 ...buildDocumentMaterialLineExtensionColumns(t, 'customer').map((col) => ({
                   title: col.title,
                   dataIndex: col.dataIndex as string,
-                  width: col.width,
-                  ellipsis: true,
                 })),
                 {
                   title: t('app.kuaizhizao.salesOrder.bomCheck'),
@@ -856,10 +997,8 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
                 ...buildPartnerMaterialLineColumns(t, 'customer').map((col) => ({
                   title: col.title,
                   dataIndex: col.dataIndex as string,
-                  width: col.width,
-                  ellipsis: true,
                 })),
-                { title: t('common.remark'), dataIndex: 'notes', width: 120, ellipsis: true },
+                { title: t('common.remark'), dataIndex: 'notes' },
                 buildDocumentLineAttachmentsDrawerColumn(
                   t,
                   DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.salesOrder,
@@ -870,6 +1009,7 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
             rowKey="id"
             pagination={false}
           />
+          </div>
       ) : (
         <Typography.Text type="secondary">{t('app.kuaizhizao.salesOrder.emptyItems')}</Typography.Text>
       )}

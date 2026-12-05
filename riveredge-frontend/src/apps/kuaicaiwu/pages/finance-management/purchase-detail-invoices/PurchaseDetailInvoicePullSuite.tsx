@@ -1,9 +1,12 @@
 /**
  * 采购明细收票取单套件：与列表 UniTable 隔离，点登记后才挂载。
+ * 列表形态只负责取单来源弹窗，预览成功后跳 /new 取单新建页签；页签形态（pageMode）由
+ * PurchaseDetailInvoiceFormPage 渲染，出取单填写表单。
  */
 import React, { useRef, useState, useEffect, useMemo, useCallback, forwardRef, useImperativeHandle, memo } from 'react';
 import type { ActionType } from '@ant-design/pro-components';
-import { App, Empty, Modal, Form, Row, Col, Input, Table, theme, Typography } from 'antd';
+import { Alert, App, Button, Empty, Modal, Form, Row, Col, Input, Space, Spin, Table, theme, Typography } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { formatApiErrorDetail } from '../../../../../services/api';
 import {
@@ -16,11 +19,23 @@ import { type PurchaseInvoiceCreateData } from '../../../types/finance/purchase-
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import {
-  MODAL_CONFIG,
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
   MODAL_NESTED_ABOVE_PARENT_OFFSET,
   FormModalGridBlock,
   FORM_LAYOUT,
 } from '../../../../../components/layout-templates';
+import { uniTabKey, useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
+import {
+  financeCreatePath,
+  financeDetailPath,
+  financeListPath,
+  openFinancePullFormPage,
+  readFinancePullDraft,
+  replaceFinanceFormTabWith,
+} from '../shared/financeFormTab';
 import {
   financeColFifth,
   financeColFull,
@@ -127,6 +142,7 @@ import { loadFinancePullCandidatePage } from '../shared/loadFinancePullCandidate
 
 const P = 'app.kuaicaiwu.purchaseInvoice';
 const PAGE = 'app.kuaicaiwu.purchaseDetailInvoice';
+const PURCHASE_DETAIL_INVOICE_ROUTE = 'purchase-detail-invoices';
 
 const formatPullMoney = (value: number) => formatCurrencyAmount(value || 0);
 
@@ -155,12 +171,14 @@ export type PurchaseDetailInvoicePullHandle = {
   openFromPayable: () => void;
 };
 
-export type PurchaseDetailInvoicePullSuiteProps = { listActionRef: React.RefObject<ActionType | undefined> };
+export type PurchaseDetailInvoicePullSuiteProps = {
+  listActionRef?: React.RefObject<ActionType | undefined>;
+  /** 页签表单形态：由 /new 路由的 PurchaseDetailInvoiceFormPage 渲染，只出取单填写表单，不出取单来源弹窗 */
+  pageMode?: boolean;
+};
 
 const PurchaseDetailInvoicePullSuiteInner = forwardRef<PurchaseDetailInvoicePullHandle, PurchaseDetailInvoicePullSuiteProps>(
-function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
-  const [pullPreviewOpen, setPullPreviewOpen] = useState(false);
-  const [pullPreviewLoading, setPullPreviewLoading] = useState(false);
+function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
   const [pullPreviewData, setPullPreviewData] = useState<PurchaseInvoicePullPreview | null>(null);
   const [pullPreviewSourceIds, setPullPreviewSourceIds] = useState<number[]>([]);
   const [pullPreviewKind, setPullPreviewKind] = useState<PullPreviewKind | null>(null);
@@ -195,7 +213,6 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
   const { token } = theme.useToken();
   const { t } = useTranslation();
   const pullQueryModalZIndex = token.zIndexPopupBase + MODAL_NESTED_ABOVE_PARENT_OFFSET;
-  const pullPreviewZIndex = pullQueryModalZIndex + MODAL_NESTED_ABOVE_PARENT_OFFSET;
 
   const showPullFlowNotice = useCallback(
     (kind: 'warning' | 'error', content: string, title?: string) => {
@@ -218,6 +235,14 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
   );
   const navigate = useNavigate();
   const location = useLocation();
+  /** 页签表单形态：/new 即取单新建（预览结果由取单弹窗经 location.state 交过来），本套件没有空白登记 */
+  const pullDraft = pageMode && location.pathname === financeCreatePath(PURCHASE_DETAIL_INVOICE_ROUTE)
+    ? readFinancePullDraft<PurchaseInvoicePullPreview>(location.state)
+    : null;
+  /** 取单填写表单在场：列表形态恒为 false（取单后跳新建页签），页签形态由是否拿到预览结果决定 */
+  const pullPreviewOpen = Boolean(pullDraft);
+  const leaveInvoiceFormPage = useLeaveFormTab(financeListPath(PURCHASE_DETAIL_INVOICE_ROUTE));
+  const formPageInitRef = useRef<string | null>(null);
   const invoiceTypeOptions = useMemo(
     () => getChineseInvoiceTypeOptions(t, { includeOther: true, includeReceipt: false }),
     [t],
@@ -295,19 +320,6 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
       .catch(() => setBankAccounts([]));
   }, [pullPreviewOpen]);
 
-  const resetPullPreview = () => {
-    setPullPreviewOpen(false);
-    setPullPreviewSourceIds([]);
-    setPullPreviewData(null);
-    setPullPreviewKind(null);
-    setPullReceiptSelectedIds([]);
-    setPullReceiptLineAmounts({});
-    setPullReceiptLineQuantities({});
-    setPullReceiptLineInvoiceNumbers({});
-    pullHeaderInvoiceNumberRef.current = '';
-    pullForm.resetFields();
-  };
-
   const syncPullReceiptSumToInvoiceForm = useCallback(
     (sumIncl: number) => {
       if (sumIncl <= 0) return;
@@ -356,11 +368,6 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
       return;
     }
     // 预览成功后再关取单窗；失败时保留取单窗并提示，避免关窗后又重开像「按钮无反应」
-    setPullPreviewKind(kind);
-    setPullPreviewOpen(false);
-    setPullPreviewLoading(true);
-    setPullPreviewData(null);
-    setPullPreviewSourceIds(sourceIds);
     const hideLoading = messageApi.loading(t(`${P}.pullPreviewLoading`), 0);
     const preselectedItemIds = pullPreselectedReceiptItemIdsRef.current;
     pullPreselectedReceiptItemIdsRef.current = null;
@@ -377,25 +384,27 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
           || (data.summary ? String(data.summary) : '')
           || t(`${P}.pullPreviewBlocked`);
         showPullFlowNotice('warning', blockedText, t(`${P}.pullPreviewBlocked`));
-        resetPullPreview();
         return;
       }
       const maxPush = resolvePurchaseInvoicePullPreviewCap(data);
       if (maxPush <= 0) {
         const noAmtText = (data.summary ? String(data.summary) : '') || t(`${P}.pullNoInvoiceableAmount`);
         showPullFlowNotice('warning', noAmtText, t(`${P}.pullNoInvoiceableAmount`));
-        resetPullPreview();
         return;
       }
       options?.closeSourceModal?.();
-      setPullPreviewData(data);
-      setPullPreviewOpen(true);
+      // 预览结果交给新建页签填写，列表上不再开填写弹窗
+      openFinancePullFormPage<PurchaseInvoicePullPreview>(navigate, PURCHASE_DETAIL_INVOICE_ROUTE, {
+        kind,
+        sourceIds,
+        preview: data,
+        partnerStatementIds: pullPartnerStatementIdsRef.current,
+        partnerStatementCodes: pullPartnerStatementCodesRef.current,
+      });
     } catch (e: unknown) {
       showPullFlowNotice('error', resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
-      resetPullPreview();
     } finally {
       hideLoading();
-      setPullPreviewLoading(false);
     }
   };
 
@@ -638,48 +647,45 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
       };
       if (receiptIds.length || outsourceReceiptIds.length) {
         if (receiptIds.length && outsourceReceiptIds.length) {
-          setPullPreviewKind('purchase_receipt');
-          setPullPreviewOpen(false);
-          setPullPreviewLoading(true);
-          setPullPreviewData(null);
-          const allIds = [...receiptIds, ...outsourceReceiptIds];
-          setPullPreviewSourceIds(allIds);
-          pullPartnerStatementIdsRef.current = [...selectedIds];
-          pullPartnerStatementCodesRef.current = partnerStatementCodes;
-          const hideLoading = messageApi.loading(t(`${P}.pullPreviewLoading`), 0);
-          try {
-            const data = await fetchPurchaseInvoicePartnerStatementPullPreview({
-              receiptIds,
-              outsourceOrderReceiptIds: outsourceReceiptIds,
-              partnerStatementIds: selectedIds,
-            });
-            if (data.has_blocking_issues) {
-              const blockedText =
-                purchaseInvoiceCapabilityReasonMessage(data.blocking_reason, t)
-                || (data.summary ? String(data.summary) : '')
-                || t(`${P}.pullPreviewBlocked`);
-              showPullFlowNotice('warning', blockedText, t(`${P}.pullPreviewBlocked`));
-              resetPullPreview();
-              return;
-            }
-            const maxPush = resolvePurchaseInvoicePullPreviewCap(data);
-            if (maxPush <= 0) {
-              showPullFlowNotice('warning', t(`${P}.pullNoInvoiceableAmount`));
-              resetPullPreview();
-              return;
-            }
-            openOpts.closeSourceModal?.();
-            setPullPreviewData(data);
-            setPullPreviewOpen(true);
-          } catch (e: unknown) {
-            showPullFlowNotice('error', resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
-            resetPullPreview();
-          } finally {
-            hideLoading();
-            setPullPreviewLoading(false);
+        const allIds = [...receiptIds, ...outsourceReceiptIds];
+        pullPartnerStatementIdsRef.current = [...selectedIds];
+        pullPartnerStatementCodesRef.current = partnerStatementCodes;
+        const hideLoading = messageApi.loading(t(`${P}.pullPreviewLoading`), 0);
+        try {
+          const data = await fetchPurchaseInvoicePartnerStatementPullPreview({
+            receiptIds,
+            outsourceOrderReceiptIds: outsourceReceiptIds,
+            partnerStatementIds: selectedIds,
+          });
+          if (data.has_blocking_issues) {
+            const blockedText =
+              purchaseInvoiceCapabilityReasonMessage(data.blocking_reason, t)
+              || (data.summary ? String(data.summary) : '')
+              || t(`${P}.pullPreviewBlocked`);
+            showPullFlowNotice('warning', blockedText, t(`${P}.pullPreviewBlocked`));
+            return;
           }
-          return;
+          const maxPush = resolvePurchaseInvoicePullPreviewCap(data);
+          if (maxPush <= 0) {
+            showPullFlowNotice('warning', t(`${P}.pullNoInvoiceableAmount`));
+            return;
+          }
+          openOpts.closeSourceModal?.();
+          // 预览结果交给新建页签填写，列表上不再开填写弹窗
+          openFinancePullFormPage<PurchaseInvoicePullPreview>(navigate, PURCHASE_DETAIL_INVOICE_ROUTE, {
+            kind: 'purchase_receipt',
+            sourceIds: allIds,
+            preview: data,
+            partnerStatementIds: [...selectedIds],
+            partnerStatementCodes,
+          });
+        } catch (e: unknown) {
+          showPullFlowNotice('error', resolveApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
+        } finally {
+          hideLoading();
         }
+        return;
+      }
         if (outsourceReceiptIds.length) {
           await openPullPreview('outsource_order_receipt', outsourceReceiptIds, openOpts);
           return;
@@ -752,6 +758,20 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
   });
   pullFromPayableCloseRef.current = pullFromPayableQuery.closeModal;
   pullFromPayableOpenRef.current = pullFromPayableQuery.openModal;
+
+  /** 页签表单保存后离开：有记录就转详情页签，否则回列表（按发票号码拆开多张时进最后一张） */
+  const goDetailAfterSave = (recordId?: number | null) => {
+    void listActionRef?.current?.reload();
+    if (recordId != null) {
+      replaceFinanceFormTabWith(
+        navigate,
+        financeDetailPath(PURCHASE_DETAIL_INVOICE_ROUTE, recordId),
+        uniTabKey(location.pathname, location.search),
+      );
+      return;
+    }
+    leaveInvoiceFormPage();
+  };
 
   const handlePullCreateSubmit = async (values: any) => {
     if (!pullPreviewData || !pullPreviewSourceIds.length || !pullPreviewKind) {
@@ -967,6 +987,7 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
           }));
     setPullSubmitting(true);
     let createdCount = 0;
+    let lastCreatedId: number | null | undefined = null;
     try {
       for (const group of creates) {
         const groupSourceIds = Array.from(
@@ -980,7 +1001,7 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
           pullPreviewKind === 'purchase_receipt' || pullPreviewKind === 'outsource_order_receipt';
         const createSourceIds =
           canScopeToGroupDocs && groupSourceIds.length ? groupSourceIds : pullPreviewSourceIds;
-        await purchaseInvoiceService.create({
+        const created = await purchaseInvoiceService.create({
           settlement_mode: 'detail',
           purchase_order_id: pullPreviewData.purchase_order_id ?? undefined,
           purchase_order_code: pullPreviewData.purchase_order_code ?? undefined,
@@ -1049,6 +1070,7 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
               }
             : {}),
         });
+        lastCreatedId = created?.id;
         createdCount += 1;
       }
       messageApi.success(
@@ -1061,14 +1083,13 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
             ? t(`${P}.pullCreateWithPaymentSuccess`, { target: targetLabel })
             : t(`${P}.pullCreateSuccess`, { target: targetLabel }),
       );
-      resetPullPreview();
-      listActionRef.current?.reload();
+      goDetailAfterSave(lastCreatedId);
       return true;
     } catch (e: unknown) {
       const raw = resolveApiErrorMessage(e, t('common.createFailed'));
       const reason = purchaseInvoiceCapabilityReasonMessage(raw, t) || raw;
       if (createdCount > 0) {
-        listActionRef.current?.reload();
+        void listActionRef?.current?.reload();
         messageApi.error(
           t(`${P}.pullCreateSplitPartialFailed`, { count: createdCount, reason }),
         );
@@ -1400,13 +1421,37 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
     navigate(location.pathname, { replace: true, state: null });
   }, [location.state, location.pathname, navigate]);
 
+  // 页签表单的取单预览每个页签只灌一次状态：预览结果来自取单弹窗经 location.state 交过来的草稿
   useEffect(() => {
-    if (!pullPreviewOpen || pullPreviewLoading || !pullFormInitialValues) return;
+    if (!pullDraft) return;
+    if (formPageInitRef.current === location.key) return;
+    formPageInitRef.current = location.key;
+    setPullPreviewKind(pullDraft.kind as PullPreviewKind);
+    setPullPreviewSourceIds(pullDraft.sourceIds);
+    setPullPreviewData(pullDraft.preview);
+    const partnerStatementIds = pullDraft.partnerStatementIds;
+    const partnerStatementCodes = pullDraft.partnerStatementCodes;
+    pullPartnerStatementIdsRef.current = Array.isArray(partnerStatementIds)
+      ? partnerStatementIds.map(Number).filter((id) => id > 0)
+      : [];
+    pullPartnerStatementCodesRef.current = Array.isArray(partnerStatementCodes)
+      ? partnerStatementCodes.map(String)
+      : [];
+  }, [pullDraft, location.key]);
+
+  // 初值每个预览只灌一次：本 effect 依赖 pullFormInitialValues，部门选项晚到会重算它；
+  // 若此时再 setFieldsValue，会把用户已改的税率（如 0%）冲回预览默认 13%。
+  const pullFormSyncedPreviewKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pullPreviewOpen || !pullFormInitialValues) return;
+    const previewKey = `${pullPreviewKind ?? ''}:${pullPreviewSourceIds.join(',')}`;
+    if (pullFormSyncedPreviewKeyRef.current === previewKey) return;
+    pullFormSyncedPreviewKeyRef.current = previewKey;
     pullAmountModeRef.current = 'tax_inclusive';
     pullTaxRateRef.current = resolveInvoiceFormTaxRatePercent(pullFormInitialValues.tax_rate);
     pullBroughtAmountRef.current = Number(pullFormInitialValues.invoice_amount) || 0;
     pullForm.setFieldsValue(pullFormInitialValues);
-  }, [pullPreviewOpen, pullPreviewLoading, pullFormInitialValues, pullForm]);
+  }, [pullPreviewOpen, pullFormInitialValues, pullForm, pullPreviewKind, pullPreviewSourceIds]);
 
   useEffect(() => {
     if (!pullPreviewOpen || !pullPreviewData) return;
@@ -1670,32 +1715,45 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
     return t(`${PAGE}.form.totalInclFromLines`, { total: formatAmount(total) });
   }, [pullReceiptLineSelectEnabled, pullDetailLineSumIncl, pullDiscountWatch, t]);
 
-  const handlePullPreviewOk = async () => {
-    if (pullPreviewLoading || !pullPreviewData) {
-      messageApi.warning(t(`${P}.pullPreviewIncomplete`));
-      return;
-    }
-    if (pullPreviewData.has_blocking_issues) {
-      messageApi.warning(
-        purchaseInvoiceCapabilityReasonMessage(pullPreviewData.blocking_reason, t)
-          || t(`${P}.pullPreviewBlocked`),
-      );
-      return;
-    }
-    if (pullPreviewMaxPush <= 0) {
-      messageApi.warning(t(`${P}.pullNoInvoiceableAmount`));
-      return;
-    }
-    let values: Record<string, unknown>;
-    try {
-      values = await pullForm.validateFields();
-    } catch {
-      messageApi.warning(t(`${P}.pullFormValidationFailed`));
-      return;
-    }
-    await handlePullCreateSubmit(values);
+  /** 页签顶栏与 Ctrl+S：走表单校验后提交取单新建；提交中忽略重复点击 */
+  const submitFormPage = () => {
+    if (pullSubmitting) return;
+    void pullForm.submit();
   };
 
+  useSubmitShortcut(submitFormPage, Boolean(pullDraft));
+
+  const purchaseDetailInvoiceFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveInvoiceFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {t('app.kuaizhizao.menu.finance-management.purchase-detail-invoices.new')}
+        </Typography.Title>
+      </Space>
+      {/* 取单一步建成草稿，没有「先存草稿」：只留主按钮 */}
+      <DocumentFormPageHeaderActions
+        onCancel={leaveInvoiceFormPage}
+        onSaveDraft={submitFormPage}
+        onPrimarySubmit={submitFormPage}
+        isCreatePage
+        showSaveDraft={false}
+        primaryCreateLabel={pullPreviewTargetLabel}
+        primaryLoading={pullSubmitting}
+      />
+    </>
+  );
+
+  const reportFormFinishFailed = ({ errorFields }: { errorFields?: { errors?: string[] }[] }) => {
+    const first = errorFields?.[0];
+    const errText = first?.errors?.filter(Boolean)[0];
+    messageApi.error(errText || t('components.layoutTemplates.formModal.checkFormHint'));
+  };
 
   useImperativeHandle(ref, () => ({
     openFromPurchaseReceipt: () => pullFromPurchaseReceiptQuery.openModal(),
@@ -1703,7 +1761,8 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
     openFromPayable: () => pullFromPayableQuery.openModal(),
   }));
 
-  return (
+  // 列表形态只出取单来源弹窗（预览成功后已跳到新建页签）；页签形态只出取单填写表单
+  const purchaseDetailInvoicePullQueryModals = pageMode ? null : (
     <>
       {pullFromPurchaseOrderQuery.open ? (
       <UniPullQueryModal<PurchaseInvoicePullCandidate>
@@ -1851,30 +1910,17 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
         okText={pullFromPartnerStatementAction.targetLabel}
       />
       ) : null}
+    </>
+  );
 
-      <Modal
-        title={t(`${P}.pullFormTitle`)}
-        open={pullPreviewOpen}
-        destroyOnHidden
-        width={
-          pullReceiptLineSelectEnabled
-            ? MODAL_CONFIG.EXTRA_LARGE_WIDTH
-            : MODAL_CONFIG.STANDARD_WIDTH
-        }
-        zIndex={pullPreviewZIndex}
-        onCancel={resetPullPreview}
-        okText={pullPreviewTargetLabel}
-        cancelText={t('common.cancel')}
-        confirmLoading={pullSubmitting}
-        onOk={() => {
-          void handlePullPreviewOk();
-        }}
-        okButtonProps={{
-          disabled: !pullPreviewData || pullPreviewMaxPush <= 0,
-        }}
-      >
-        {pullPreviewData ? (
-          <div>
+  if (pageMode) {
+    return (
+      <DocumentFormPageLayout header={purchaseDetailInvoiceFormPageHeader}>
+        <Spin spinning={pullSubmitting}>
+          <div className="form-modal-content-inner">
+            {!pullDraft ? (
+              <Alert type="error" showIcon title={t('app.kuaicaiwu.pullForm.draftMissing')} />
+            ) : pullPreviewData ? (
             <ProForm
             key={`pull-purchase-invoice-${pullPreviewKind}-${pullPreviewSourceIds.join('-')}`}
             className={FINANCE_PULL_PREVIEW_FORM_CLASS}
@@ -1882,6 +1928,8 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
             initialValues={pullFormInitialValues}
             submitter={false}
             onFinish={handlePullCreateSubmit}
+            onFinishFailed={reportFormFinishFailed}
+            scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
             layout="vertical"
             {...financeFormGridProps}
           >
@@ -2152,12 +2200,14 @@ function PurchaseDetailInvoicePullSuite({ listActionRef }, ref) {
             ) : null}
             <DocumentAttachmentsField category="purchase_invoice_attachments" />
           </ProForm>
+            ) : null}
           </div>
-        ) : null}
-      </Modal>
+        </Spin>
+      </DocumentFormPageLayout>
+    );
+  }
 
-    </>
-  );
+  return purchaseDetailInvoicePullQueryModals;
 });
 
 export const PurchaseDetailInvoicePullSuite = memo(PurchaseDetailInvoicePullSuiteInner);

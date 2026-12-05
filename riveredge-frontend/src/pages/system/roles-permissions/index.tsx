@@ -8,7 +8,7 @@
  * 布局壳与自定义字段 / 编号规则一致：外层 height 100%，内层 width 100% + border；水平留白仅 UniTabs 16px。
  */
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Button,
@@ -37,6 +37,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useNewShortcut } from '../../../hooks/useNewShortcut';
 import { useSubmitShortcut } from '../../../hooks/useSubmitShortcut';
+import { toolbarCreateIcon, toolbarLoadPresetIcon } from '../../../components/uni-table/toolbarActionSpec';
 import { NEW_SHORTCUT_HINT } from '../../../utils/globalNewShortcut';
 import { SUBMIT_SHORTCUT_HINT } from '../../../utils/globalSubmitShortcut';
 import {
@@ -87,10 +88,7 @@ import { useGlobalStore } from '../../../stores';
 import { MarkerTag } from '../../../constants/statusBadges';
 import { RoleFormModal } from '../roles/components/RoleFormModal';
 import { UserFormModal } from '../users/components/UserFormModal';
-import {
-  PERMISSION_TEMPLATES,
-  filterPermissionCodesByTemplate,
-} from '../../../config/permission-modules';
+import { filterPermissionCodesByTemplate } from '../../../config/permission-modules';
 import { ThemedSegmented } from '../../../components/themed-segmented';
 import { getNavigationMenuTree, type MenuTree } from '../../../services/menu';
 import { useTrialRunMode } from '../../../hooks/useTrialRunMode';
@@ -139,10 +137,7 @@ import {
   isGenericPolicyResourceCode,
   normalizeResourceKey,
 } from './components/roleGrantedResourceScope';
-import {
-  FIELD_PERMISSION_KIND_OPTIONS,
-  resolveFieldPermissionLabel,
-} from '../../../utils/fieldPermissionI18n';
+import { resolveFieldPermissionLabel } from '../../../utils/fieldPermissionI18n';
 import {
   isBaselinePermissionCode,
   mergeBaselinePermissionCodes,
@@ -208,27 +203,6 @@ function permissionLeafDisplayLabel(
   return resolvePermissionLabel(code, actionSeg, permission.name, t);
 }
 
-const FieldKindSelect: React.FC<{
-  item: FieldPermissionPolicy;
-  onChange: (val: string) => void;
-  t: (key: string, opts?: { defaultValue?: string }) => string;
-}> = ({ item, onChange, t }) => {
-  const options = FIELD_PERMISSION_KIND_OPTIONS.map((opt) => ({
-    value: opt.value,
-    label: t(opt.labelKey, { defaultValue: opt.defaultLabel }),
-  }));
-  return (
-    <Select
-      style={{ width: 240 }}
-      value={item.field_name || undefined}
-      placeholder={t('pages.system.roles.fieldKindPlaceholder', {
-        defaultValue: '选择字段类别',
-      })}
-      options={options}
-      onChange={(val) => onChange(String(val))}
-    />
-  );
-};
 const normCache = new Map<string, string>();
 /** 功能权限 code 比较用规范化（与后端 manifest / 同步一致） */
 function normalizeFunctionPermissionCode(code: string): string {
@@ -589,14 +563,50 @@ const RolesPermissionsPage: React.FC = () => {
   const [permissionSearchKeyword, setPermissionSearchKeyword] = useState('');
   const [functionFilterMode, setFunctionFilterMode] = useState<FunctionGrantFilterMode>('all');
   const [functionFilterMenuUuid, setFunctionFilterMenuUuid] = useState<string>('');
+  const [functionTemplateKey, setFunctionTemplateKey] = useState<'viewer' | 'editor' | 'manager'>('viewer');
   const [permissionTreeExpandedKeys, setPermissionTreeExpandedKeys] = useState<React.Key[]>([]);
+  const centerToolbarRef = useRef<HTMLDivElement>(null);
+  const [centerToolbarIconOnly, setCenterToolbarIconOnly] = useState(false);
+
+  useLayoutEffect(() => {
+    const toolbar = centerToolbarRef.current;
+    const host = toolbar?.parentElement;
+    if (!toolbar || !host) return;
+
+    const fit = () => {
+      const clone = toolbar.cloneNode(true) as HTMLElement;
+      clone.classList.remove('is-icon-only');
+      clone.style.position = 'absolute';
+      clone.style.visibility = 'hidden';
+      clone.style.pointerEvents = 'none';
+      clone.style.width = 'max-content';
+      clone.style.height = 'auto';
+      clone.style.overflow = 'visible';
+      host.appendChild(clone);
+      const needed = clone.getBoundingClientRect().width;
+      clone.remove();
+      const next = needed > toolbar.clientWidth + 1;
+      setCenterToolbarIconOnly((prev) => (prev === next ? prev : next));
+    };
+
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, [
+    selectedRole?.uuid,
+    selectedRole?.code,
+    selectedRole?.name,
+    selectedRole?.is_system,
+    permissionTreeExpandedKeys.length,
+  ]);
   const [dataPolicies, setDataPolicies] = useState<DataPermissionPolicy[]>([]);
   const [fieldPolicies, setFieldPolicies] = useState<FieldPermissionPolicy[]>([]);
-  const [selectedDataResources, setSelectedDataResources] = useState<string[]>([]);
   const [dataBatchScope, setDataBatchScope] = useState<DataPermissionPolicy['scope_type']>('scope_all');
   const [dataFilterMode, setDataFilterMode] = useState<DataPermissionFilterMode>('all');
   const [dataFilterTarget, setDataFilterTarget] = useState<string>('');
   const [dataSearchKeyword, setDataSearchKeyword] = useState('');
+  const [selectedDataResources, setSelectedDataResources] = useState<string[]>([]);
   const [selectedFieldIndexes, setSelectedFieldIndexes] = useState<number[]>([]);
   const [fieldBatchMaskLevel, setFieldBatchMaskLevel] = useState<FieldPermissionPolicy['mask_level']>('full');
   const [fieldFilterMode, setFieldFilterMode] = useState<DataPermissionFilterMode>('all');
@@ -940,17 +950,17 @@ const RolesPermissionsPage: React.FC = () => {
     [functionGrantBaseTree, persistedGrantedCodes]
   );
 
+  useEffect(() => {
+    setSelectedDataResources((prev) =>
+      prev.filter((r) => grantedDataResourceKeys.has(normalizeResourceKey(r))),
+    );
+  }, [grantedDataResourceKeys]);
+
   const grantedFieldResourceKeys = useMemo(
     () =>
       collectGrantedResourceKeysExcludingDisplayOnly(functionGrantBaseTree, persistedGrantedCodes),
     [functionGrantBaseTree, persistedGrantedCodes]
   );
-
-  useEffect(() => {
-    setSelectedDataResources((prev) =>
-      prev.filter((r) => grantedDataResourceKeys.has(normalizeResourceKey(r)))
-    );
-  }, [grantedDataResourceKeys]);
 
   const dataFilterPickOptions = useMemo(() => {
     if (dataFilterMode === 'app') {
@@ -995,8 +1005,53 @@ const RolesPermissionsPage: React.FC = () => {
     { value: 'scope_all', label: t('permission.scope.all', { defaultValue: '全部' }) },
     { value: 'scope_department', label: t('permission.scope.department', { defaultValue: '本部门' }) },
     { value: 'scope_self', label: t('permission.scope.self', { defaultValue: '本人' }) },
-    { value: 'scope_custom', label: t('permission.scope.custom', { defaultValue: '自定义' }) },
   ];
+
+  const dataScopeResultLabel = (policy?: DataPermissionPolicy) => {
+    const scopeType = policy?.scope_type ?? 'scope_all';
+    if (scopeType !== 'scope_custom') {
+      return DATA_SCOPE_OPTIONS.find((item) => item.value === scopeType)?.label ?? scopeType;
+    }
+    const payload = policy?.scope_payload ?? {};
+    const resolver = String(payload.resolver ?? '');
+    const dimension = String(payload.dimension ?? '');
+    if (resolver === 'outsourced_unit') {
+      return t('pages.system.roles.dataScopeOutsourcedUnit', { defaultValue: '按外协单位' });
+    }
+    if (resolver === 'partner' && dimension === 'supplier') {
+      return t('pages.system.roles.dataScopeBoundSupplier', { defaultValue: '按绑定供应商' });
+    }
+    if (resolver === 'partner' && dimension === 'manufacturer') {
+      return t('pages.system.roles.dataScopeBoundManufacturer', { defaultValue: '按绑定制造商' });
+    }
+    if (resolver === 'partner' && dimension === 'customer') {
+      return t('pages.system.roles.dataScopeBoundCustomer', { defaultValue: '按绑定客户' });
+    }
+    if (resolver === 'partner') {
+      return t('pages.system.roles.dataScopeBoundPartner', { defaultValue: '按绑定合作方' });
+    }
+    if (resolver === 'customer_salesman_pool' || resolver === 'customer_followable_via_customer_id') {
+      return t('pages.system.roles.dataScopeCustomerPool', { defaultValue: '本人负责与公海' });
+    }
+    if (resolver === 'customer_owned_only' || resolver === 'customer_owned_via_customer_id') {
+      return t('pages.system.roles.dataScopeCustomerOwned', { defaultValue: '本人负责与协作' });
+    }
+    return t('pages.system.roles.dataScopeSystemRule', { defaultValue: '按系统规则' });
+  };
+
+  const dataScopeMarkerColor = (policy?: DataPermissionPolicy) => {
+    const scopeType = policy?.scope_type ?? 'scope_all';
+    if (scopeType === 'scope_department') return 'cyan';
+    if (scopeType === 'scope_self') return 'orange';
+    if (scopeType === 'scope_custom') return 'purple';
+    return 'blue';
+  };
+
+  const fieldMaskMarkerColor = (level: FieldPermissionPolicy['mask_level']) => {
+    if (level === 'masked') return 'orange';
+    if (level === 'hidden') return 'red';
+    return 'green';
+  };
 
   const FIELD_MASK_OPTIONS: Array<{ value: FieldPermissionPolicy['mask_level']; label: string }> = [
     { value: 'full', label: t('permission.field.full', { defaultValue: '明文' }) },
@@ -1061,47 +1116,6 @@ const RolesPermissionsPage: React.FC = () => {
       .then(setFieldPolicies)
       .catch(() => {});
   }, [permissionLayer, selectedRole?.uuid, grantedCodes.length]);
-
-  const upsertDataPolicyScope = useCallback(
-    (resource: string, scopeType: DataPermissionPolicy['scope_type']) => {
-      const nk = normalizeResourceKey(resource);
-      setDataPolicies((prev) => {
-        const idx = prev.findIndex((p) => normalizeResourceKey(p.resource) === nk);
-        if (idx >= 0) {
-          return prev.map((p, i) => {
-            if (i !== idx) return p;
-            return {
-              ...p,
-              resource: nk,
-              scope_type: scopeType,
-              scope_payload:
-                scopeType === 'scope_custom'
-                  ? p.scope_payload ?? defaultCustomPayloadForResource(nk)
-                  : undefined,
-            };
-          });
-        }
-        return [
-          ...prev,
-          {
-            uuid: `tmp-data-${Date.now()}-${nk}`,
-            role_uuid: selectedRole?.uuid || '',
-            resource: nk,
-            scope_type: scopeType,
-            scope_payload:
-              scopeType === 'scope_custom' ? defaultCustomPayloadForResource(nk) : undefined,
-          },
-        ].sort((a, b) => a.resource.localeCompare(b.resource));
-      });
-    },
-    [selectedRole?.uuid]
-  );
-
-  const removeDataPolicy = useCallback((resource: string) => {
-    const nk = normalizeResourceKey(resource);
-    setDataPolicies((prev) => prev.filter((p) => normalizeResourceKey(p.resource) !== nk));
-    setSelectedDataResources((prev) => prev.filter((r) => normalizeResourceKey(r) !== nk));
-  }, []);
 
   const applyScopeToResources = useCallback(
     (resources: string[], scope: DataPermissionPolicy['scope_type']) => {
@@ -1283,24 +1297,23 @@ const RolesPermissionsPage: React.FC = () => {
     });
   }, [visibleDataResourceKeys]);
 
-  const applyDataScopeToVisibleSelection = useCallback(
-    (scope: DataPermissionPolicy['scope_type']) => {
-      const visible = new Set(visibleDataResourceKeys);
-      const targets = selectedDataResources.filter((r) => visible.has(r));
-      if (targets.length === 0) {
-        messageApi.warning(t('pages.system.roles.selectScopeFirst', { defaultValue: '请先选择筛选范围' }));
-        return;
-      }
-      const n = applyScopeToResources(targets, scope);
-      messageApi.success(
-        t('pages.system.roles.dataScopeApplied', {
-          defaultValue: '已对 {{count}} 条资源应用数据范围',
-          count: n,
-        })
+  const applyDataScopeToSelected = useCallback(() => {
+    const visible = new Set(visibleDataResourceKeys);
+    const targets = selectedDataResources.filter((r) => visible.has(r));
+    if (targets.length === 0) {
+      messageApi.warning(
+        t('pages.system.roles.dataSelectFirst', { defaultValue: '请先勾选资源' }),
       );
-    },
-    [applyScopeToResources, messageApi, selectedDataResources, t, visibleDataResourceKeys]
-  );
+      return;
+    }
+    const n = applyScopeToResources(targets, dataBatchScope);
+    messageApi.success(
+      t('pages.system.roles.dataScopeApplied', {
+        defaultValue: '已对 {{count}} 条资源应用数据范围',
+        count: n,
+      }),
+    );
+  }, [applyScopeToResources, dataBatchScope, messageApi, selectedDataResources, t, visibleDataResourceKeys]);
 
   const applyRoleUsersResult = useCallback((roleUuid: string, res: { items?: RoleUserListItem[]; total?: number }) => {
     const items = res.items || [];
@@ -1450,23 +1463,18 @@ const RolesPermissionsPage: React.FC = () => {
       } else if (permissionLayer === 'data') {
         const payload = buildDataPolicySavePayload({
           dataPolicies,
-          selectedResources: selectedDataResources,
-          visibleResources: visibleDataResourceKeys,
-          batchScope: dataBatchScope,
           grantedKeys: grantedDataResourceKeys,
         });
         if (payload.length === 0) {
           messageApi.warning(
             t('pages.system.roles.dataSaveEmpty', {
-              defaultValue:
-                '请先勾选资源、将批量范围设为「全部/本部门/自定义」后保存，或修改单行范围后再保存',
+              defaultValue: '请先勾选资源，选择数据范围并点「应用到已选」，再保存',
             })
           );
           return;
         }
         const saved = await saveRoleDataPolicies(selectedRole.uuid, payload);
         setDataPolicies(saved);
-        setSelectedDataResources([]);
         messageApi.success(
           t('pages.system.roles.dataGrantSuccess', {
             count: saved.length,
@@ -1753,11 +1761,12 @@ const RolesPermissionsPage: React.FC = () => {
         });
         return mergeBaselinePermissionCodes(next);
       });
-      const template = PERMISSION_TEMPLATES.find((item) => item.key === templateKey);
       const name =
         templateKey === 'manager'
-          ? t('pages.system.roles.templateManager', { defaultValue: '管理者' })
-          : template?.name || templateKey;
+          ? t('pages.system.roles.templateManager', { defaultValue: '管理权限' })
+          : templateKey === 'editor'
+            ? t('pages.system.roles.templateEditor', { defaultValue: '编辑权限' })
+            : t('pages.system.roles.templateViewer', { defaultValue: '查看权限' });
       messageApi.success(
         t('pages.system.roles.templateAppliedToVisible', {
           defaultValue: '已对当前范围应用「{{name}}」模板',
@@ -1850,13 +1859,13 @@ const RolesPermissionsPage: React.FC = () => {
           </div>
           <div className="roles-permissions-column-header-row roles-permissions-column-header-row--secondary roles-permissions-column-header-row--left">
             <div style={{ display: 'flex', gap: 8, width: '100%' }}>
-                <Button type="primary" block onClick={handleCreateRole}>
+                <Button type="primary" block icon={toolbarCreateIcon()} onClick={handleCreateRole}>
                   {t('pages.system.roles.createRole')}
                 </Button>
                 {trialRunMode && (
                 <Button
-                  type="primary"
                   block
+                  icon={toolbarLoadPresetIcon()}
                   loading={loadPresetLoading}
                   onClick={async () => {
                     try {
@@ -1906,8 +1915,19 @@ const RolesPermissionsPage: React.FC = () => {
                 )}
               </div>
           </div>
-          {/* 角色列表 */}
-          <div className="scrollbar-like-modal" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '8px' }}>
+          {/* 角色列表：滚动条在白底列表容器上，灰边留在容器外 */}
+          <div
+            className="scrollbar-like-modal"
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflow: 'auto',
+              margin: 8,
+              border: `1px solid ${token.colorBorderSecondary}`,
+              borderRadius: token.borderRadiusLG,
+              background: token.colorBgContainer,
+            }}
+          >
             {rolesLoading ? (
               <div style={{ textAlign: 'center', padding: '40px' }}>
                 <Spin size="large" />
@@ -1967,7 +1987,10 @@ const RolesPermissionsPage: React.FC = () => {
         >
         {/* 顶部工具栏：首行与左/右栏首行同高 */}
         <div className="roles-permissions-column-header-row roles-permissions-column-header-row--primary roles-permissions-column-header-row--center">
-          <div className="roles-permissions-center-toolbar">
+          <div
+            ref={centerToolbarRef}
+            className={`roles-permissions-center-toolbar${centerToolbarIconOnly ? ' is-icon-only' : ''}`}
+          >
             <div className="roles-permissions-center-toolbar__meta">
               <Space size="small" style={{ minWidth: 0, flex: 1 }} wrap={false}>
                 <span className="roles-permissions-center-toolbar__role-name">
@@ -1976,44 +1999,67 @@ const RolesPermissionsPage: React.FC = () => {
                 <Tag color="blue" variant="filled" style={{ margin: 0 }}>{selectedRole.code}</Tag>
                 {selectedRole.is_system && <Tag color="default" variant="filled">{t('pages.system.roles.systemRole')}</Tag>}
               </Space>
-              <Divider orientation="vertical" style={{ height: 24, margin: '0 8px' }} />
-              <Space size="small">
-                <Button
-                  icon={<ReloadOutlined />}
-                  onClick={() => {
-                    loadRoles();
-                    if (selectedRole) {
-                      handleSelectRole(selectedRole);
-                    }
-                  }}
-                >
-                  {t('common.refresh')}
-                </Button>
-                <Button
-                  icon={permissionTreeExpandedKeys.length > 0 ? <NodeCollapseOutlined /> : <NodeExpandOutlined />}
-                  onClick={togglePermissionTreeExpand}
-                >
-                  {permissionTreeExpandedKeys.length > 0
-                    ? t('pages.system.roles.collapseAll')
-                    : t('pages.system.roles.expandAll')}
-                </Button>
-              </Space>
             </div>
             <div className="roles-permissions-center-toolbar__actions">
-                <Button
-                  icon={<CopyOutlined />}
-                  onClick={() => setCopyModalVisible(true)}
+                <Tooltip title={centerToolbarIconOnly ? t('common.refresh') : undefined}>
+                  <Button
+                    aria-label={t('common.refresh')}
+                    icon={<ReloadOutlined />}
+                    onClick={() => {
+                      loadRoles();
+                      if (selectedRole) {
+                        handleSelectRole(selectedRole);
+                      }
+                    }}
+                  >
+                    <span className="roles-permissions-toolbar-btn-label">{t('common.refresh')}</span>
+                  </Button>
+                </Tooltip>
+                <Tooltip
+                  title={
+                    centerToolbarIconOnly
+                      ? permissionTreeExpandedKeys.length > 0
+                        ? t('pages.system.roles.collapseAll')
+                        : t('pages.system.roles.expandAll')
+                      : undefined
+                  }
                 >
-                  {t('pages.system.roles.copyFromRole')}
-                </Button>
-                <Button
-                  type="primary"
-                  icon={<SaveOutlined />}
-                  onClick={handleSavePermissions}
-                  loading={savingPermissions}
-                >
-                  {t('pages.system.roles.savePermissions')}
-                </Button>
+                  <Button
+                    aria-label={
+                      permissionTreeExpandedKeys.length > 0
+                        ? t('pages.system.roles.collapseAll')
+                        : t('pages.system.roles.expandAll')
+                    }
+                    icon={permissionTreeExpandedKeys.length > 0 ? <NodeCollapseOutlined /> : <NodeExpandOutlined />}
+                    onClick={togglePermissionTreeExpand}
+                  >
+                    <span className="roles-permissions-toolbar-btn-label">
+                      {permissionTreeExpandedKeys.length > 0
+                        ? t('pages.system.roles.collapseAll')
+                        : t('pages.system.roles.expandAll')}
+                    </span>
+                  </Button>
+                </Tooltip>
+                <Tooltip title={centerToolbarIconOnly ? t('pages.system.roles.copyFromRole') : undefined}>
+                  <Button
+                    aria-label={t('pages.system.roles.copyFromRole')}
+                    icon={<CopyOutlined />}
+                    onClick={() => setCopyModalVisible(true)}
+                  >
+                    <span className="roles-permissions-toolbar-btn-label">{t('pages.system.roles.copyFromRole')}</span>
+                  </Button>
+                </Tooltip>
+                <Tooltip title={centerToolbarIconOnly ? t('pages.system.roles.savePermissions') : undefined}>
+                  <Button
+                    type="primary"
+                    aria-label={t('pages.system.roles.savePermissions')}
+                    icon={<SaveOutlined />}
+                    onClick={handleSavePermissions}
+                    loading={savingPermissions}
+                  >
+                    <span className="roles-permissions-toolbar-btn-label">{t('pages.system.roles.savePermissions')}</span>
+                  </Button>
+                </Tooltip>
             </div>
           </div>
         </div>
@@ -2030,29 +2076,22 @@ const RolesPermissionsPage: React.FC = () => {
             />
           </div>
 
-        {/* 权限编辑区域：功能权限占满可滚动；数据/字段随内容高度，避免列表下方大块空白 */}
-        <div
-          className="scrollbar-like-modal"
-          style={
-            permissionLayer === 'function'
-              ? { flex: 1, minHeight: 0, overflow: 'auto', padding: '24px' }
-              : {
-                  flex: '0 1 auto',
-                  alignSelf: 'stretch',
-                  maxHeight: '100%',
-                  minHeight: 0,
-                  overflow: 'auto',
-                  padding: '24px',
-                }
-          }
-        >
-            <Spin spinning={selectedRoleLoading || (permissionLayer !== 'function' && menuTreeLoading)}>
+        {/* 标签与筛选操作区固定，权限树/列表在剩余高度内滚动 */}
+        <div className="roles-permissions-grant-body">
+            <Spin
+              classNames={{
+                root: 'roles-permissions-grant-spin',
+                container: 'roles-permissions-grant-spin-container',
+              }}
+              spinning={selectedRoleLoading || (permissionLayer !== 'function' && menuTreeLoading)}
+            >
               {permissionLayer === 'function' && (
-                <Space orientation="vertical" style={{ width: '100%' }} size={12}>
-                  <div style={{ color: token.colorTextSecondary, fontSize: 12 }}>
+                <div className="roles-permissions-grant-layer">
+                  <div className="roles-permissions-grant-ops">
+                  <div className="roles-permissions-grant-hint">
                     {t('pages.system.roles.functionGrantHint', {
                       defaultValue:
-                        '功能权限控制可访问的菜单与操作。可选全部、按 APP（一级）、模块（二级）或搜索（三级及以上）筛选；快捷操作仅作用于当前可见范围。',
+                        '勾选能打开的菜单和能做的操作，改完保存。',
                     })}
                   </div>
                   <Flex gap={8} wrap="wrap" align="center">
@@ -2066,7 +2105,7 @@ const RolesPermissionsPage: React.FC = () => {
                           value: 'all',
                         },
                         {
-                          label: t('pages.system.roles.filterByApp', { defaultValue: '按 APP' }),
+                          label: t('pages.system.roles.filterByApp', { defaultValue: '按应用' }),
                           value: 'app',
                         },
                         {
@@ -2092,8 +2131,8 @@ const RolesPermissionsPage: React.FC = () => {
                         optionFilterProp="label"
                         placeholder={
                           functionFilterMode === 'app'
-                            ? t('pages.system.roles.pickAppPlaceholder', { defaultValue: '选择应用（一级）' })
-                            : t('pages.system.roles.pickModulePlaceholder', { defaultValue: '选择模块（二级）' })
+                            ? t('pages.system.roles.pickAppPlaceholder', { defaultValue: '选择应用' })
+                            : t('pages.system.roles.pickModulePlaceholder', { defaultValue: '选择模块' })
                         }
                         options={functionFilterPickOptions}
                         onChange={(val) => setFunctionFilterMenuUuid(val)}
@@ -2109,32 +2148,40 @@ const RolesPermissionsPage: React.FC = () => {
                       />
                     ) : null}
                     <Divider orientation="vertical" style={{ margin: 0, height: 32 }} />
-                    <Button type="primary" onClick={selectAllVisibleFunctionPermissions}>
-                      {t('pages.system.roles.selectAllVisible', { defaultValue: '全选' })}
-                    </Button>
-                    <Button onClick={clearVisibleFunctionPermissions}>
-                      {t('pages.system.roles.clearAllVisible', { defaultValue: '全不选' })}
-                    </Button>
-                    <Button onClick={invertVisibleFunctionPermissions}>
-                      {t('pages.system.roles.invertVisible', { defaultValue: '反选' })}
-                    </Button>
-                    <Button variant="outlined" onClick={() => applyFunctionTemplateToVisible('viewer')}>
-                      {t('pages.system.roles.templateViewer', { defaultValue: '查看者' })}
-                    </Button>
-                    <Button variant="outlined" onClick={() => applyFunctionTemplateToVisible('editor')}>
-                      {t('pages.system.roles.templateEditor', { defaultValue: '编辑者' })}
-                    </Button>
-                    <Button
-                      color="primary"
-                      variant="outlined"
-                      onClick={() => applyFunctionTemplateToVisible('manager')}
+                    <Space
+                      className="roles-permissions-text-actions"
+                      size={4}
+                      separator={<Divider orientation="vertical" style={{ margin: 0, height: 14 }} />}
                     >
-                      {t('pages.system.roles.templateManager', { defaultValue: '管理者' })}
+                      <Typography.Link onClick={selectAllVisibleFunctionPermissions}>
+                        {t('pages.system.roles.selectAllVisible', { defaultValue: '全选' })}
+                      </Typography.Link>
+                      <Typography.Link onClick={clearVisibleFunctionPermissions}>
+                        {t('pages.system.roles.clearAllVisible', { defaultValue: '全不选' })}
+                      </Typography.Link>
+                      <Typography.Link onClick={invertVisibleFunctionPermissions}>
+                        {t('pages.system.roles.invertVisible', { defaultValue: '反选' })}
+                      </Typography.Link>
+                    </Space>
+                    <Select
+                      style={{ width: 120, flex: '0 0 auto' }}
+                      value={functionTemplateKey}
+                      options={[
+                        { value: 'viewer', label: t('pages.system.roles.templateViewer', { defaultValue: '查看权限' }) },
+                        { value: 'editor', label: t('pages.system.roles.templateEditor', { defaultValue: '编辑权限' }) },
+                        { value: 'manager', label: t('pages.system.roles.templateManager', { defaultValue: '管理权限' }) },
+                      ]}
+                      onChange={(val) => setFunctionTemplateKey(val)}
+                    />
+                    <Button type="primary" onClick={() => applyFunctionTemplateToVisible(functionTemplateKey)}>
+                      {t('pages.system.roles.applyScopeToSelected', { defaultValue: '应用到已选' })}
                     </Button>
                     <Button variant="outlined" onClick={grantAllVisibleDisplayPermissions}>
                       {t('pages.system.roles.grantAllDisplayVisible', { defaultValue: '一键回显' })}
                     </Button>
                   </Flex>
+                  </div>
+                  <div className="scrollbar-like-modal roles-permissions-grant-scroll">
                   {functionGrants?.tree?.length ? (
                     filteredFunctionGrantTree.length > 0 ? (
                       <FunctionGrantTree
@@ -2150,7 +2197,7 @@ const RolesPermissionsPage: React.FC = () => {
                         description={
                           functionFilterMode === 'search' && !permissionSearchKeyword.trim()
                             ? t('pages.system.roles.searchPermissionNeedKeyword', {
-                                defaultValue: '请输入关键词搜索三级菜单及操作权限',
+                                defaultValue: '请输入关键词搜索菜单或操作',
                               })
                             : t('pages.system.roles.searchPermissionEmpty', {
                                 defaultValue: '未找到匹配的权限，请尝试其他关键词',
@@ -2161,10 +2208,12 @@ const RolesPermissionsPage: React.FC = () => {
                   ) : (
                     <Empty description={t('pages.system.roles.noFunctionTree')} />
                   )}
-                </Space>
+                  </div>
+                </div>
               )}
               {permissionLayer === 'data' && (
-                <Space orientation="vertical" style={{ width: '100%' }} size={12}>
+                <div className="roles-permissions-grant-layer">
+                  <div className="roles-permissions-grant-ops">
                   {hasUnsavedFunctionGrants ? (
                     <Alert
                       type="warning"
@@ -2174,20 +2223,14 @@ const RolesPermissionsPage: React.FC = () => {
                       })}
                       description={t('pages.system.roles.dataGrantUnsavedFunctionDesc', {
                         defaultValue:
-                          '数据范围仅按已保存的功能权限生效。请先在「功能权限」页签点击「保存权限」，再配置并保存数据权限。',
+                          '能看到哪些单据，要等功能权限保存后才会生效。请先在「功能权限」里点「保存权限」，再回来设置。',
                       })}
                     />
                   ) : null}
-                  <div style={{ color: token.colorTextSecondary, fontSize: 12 }}>
+                  <div className="roles-permissions-grant-hint">
                     {t('pages.system.roles.dataGrantHint', {
                       defaultValue:
-                        '仅展示已在「功能权限」中勾选的业务资源。批量范围选「全部/本部门/自定义」后点保存，会对当前列表内资源生效（勾选时仅作用于已选）；也可勾选后点「应用到已选」预览再保存。',
-                    })}
-                  </div>
-                  <div style={{ color: token.colorTextSecondary, fontSize: 12 }}>
-                    {t('pages.system.roles.dataGrantDepartmentScopeNote', {
-                      defaultValue:
-                        '「本部门」按任职部门成员经办的单据过滤；配置后须保存；多角色合并已保存的数据策略，未配置策略的角色不会把范围放宽为全部。',
+                        '勾选单据，选择全部、本部门或本人，点「应用到已选」后保存。',
                     })}
                   </div>
                   <Flex gap={8} wrap="wrap" align="center">
@@ -2201,7 +2244,7 @@ const RolesPermissionsPage: React.FC = () => {
                           value: 'all',
                         },
                         {
-                          label: t('pages.system.roles.filterByApp', { defaultValue: '按 APP' }),
+                          label: t('pages.system.roles.filterByApp', { defaultValue: '按应用' }),
                           value: 'app',
                         },
                         {
@@ -2227,8 +2270,8 @@ const RolesPermissionsPage: React.FC = () => {
                         optionFilterProp="label"
                         placeholder={
                           dataFilterMode === 'app'
-                            ? t('pages.system.roles.pickAppPlaceholder', { defaultValue: '选择应用（一级）' })
-                            : t('pages.system.roles.pickModulePlaceholder', { defaultValue: '选择模块（二级）' })
+                            ? t('pages.system.roles.pickAppPlaceholder', { defaultValue: '选择应用' })
+                            : t('pages.system.roles.pickModulePlaceholder', { defaultValue: '选择模块' })
                         }
                         options={dataFilterPickOptions}
                         onChange={(val) => setDataFilterTarget(val)}
@@ -2246,70 +2289,54 @@ const RolesPermissionsPage: React.FC = () => {
                       />
                     ) : null}
                     <Divider orientation="vertical" style={{ margin: 0, height: 32 }} />
-                    <Button type="primary" onClick={selectAllVisibleDataResources}>
-                      {t('pages.system.roles.selectAllVisible', { defaultValue: '全选' })}
-                    </Button>
-                    <Button onClick={clearVisibleDataResources}>
-                      {t('pages.system.roles.clearAllVisible', { defaultValue: '全不选' })}
-                    </Button>
-                    <Button onClick={invertVisibleDataResources}>
-                      {t('pages.system.roles.invertVisible', { defaultValue: '反选' })}
-                    </Button>
+                    <Space
+                      className="roles-permissions-text-actions"
+                      size={4}
+                      separator={<Divider orientation="vertical" style={{ margin: 0, height: 14 }} />}
+                    >
+                      <Typography.Link onClick={selectAllVisibleDataResources}>
+                        {t('pages.system.roles.selectAllVisible', { defaultValue: '全选' })}
+                      </Typography.Link>
+                      <Typography.Link onClick={clearVisibleDataResources}>
+                        {t('pages.system.roles.clearAllVisible', { defaultValue: '全不选' })}
+                      </Typography.Link>
+                      <Typography.Link onClick={invertVisibleDataResources}>
+                        {t('pages.system.roles.invertVisible', { defaultValue: '反选' })}
+                      </Typography.Link>
+                    </Space>
                     <Select
                       style={{ width: 120, flex: '0 0 auto' }}
                       value={dataBatchScope}
                       options={DATA_SCOPE_OPTIONS}
                       onChange={(val) => setDataBatchScope(val as DataPermissionPolicy['scope_type'])}
                     />
-                    <Button type="primary" onClick={() => applyDataScopeToVisibleSelection(dataBatchScope)}>
+                    <Button type="primary" onClick={applyDataScopeToSelected}>
                       {t('pages.system.roles.applyScopeToSelected', { defaultValue: '应用到已选' })}
                     </Button>
                   </Flex>
+                  </div>
+                  <div className="scrollbar-like-modal roles-permissions-grant-scroll">
                   {visibleDataResourceOptions.length > 0 ? (
                       <Space orientation="vertical" style={{ width: '100%' }} size={8}>
                         {visibleDataResourceOptions.map((opt) => {
                           const policy = dataPolicyByResource.get(normalizeResourceKey(opt.value));
-                          const scopeType = policy?.scope_type ?? 'scope_all';
-                          const configured = Boolean(policy);
+                          const scopeLabel = dataScopeResultLabel(policy);
                           return (
-                            <Flex key={opt.value} gap={8} align="center" style={{ width: '100%' }}>
+                            <Flex key={opt.value} gap={8} align="center" style={{ width: '100%', minHeight: 32 }}>
                               <Checkbox
                                 checked={selectedDataResources.includes(opt.value)}
                                 onChange={(e) =>
                                   setSelectedDataResources((prev) =>
                                     e.target.checked
                                       ? Array.from(new Set([...prev, opt.value]))
-                                      : prev.filter((x) => x !== opt.value)
+                                      : prev.filter((x) => x !== opt.value),
                                   )
                                 }
                               />
-                              <span
-                                style={{
-                                  flex: 1,
-                                  minWidth: 0,
-                                  color: configured ? token.colorText : token.colorTextSecondary,
-                                }}
-                              >
-                                {opt.label}
-                                {!configured && (
-                                  <span style={{ marginLeft: 6, fontSize: 12, color: token.colorTextQuaternary }}>
-                                    ({t('pages.system.roles.dataNotConfigured', { defaultValue: '默认：全部' })})
-                                  </span>
-                                )}
+                              <span style={{ flex: 1, minWidth: 0 }}>{opt.label}</span>
+                              <span className="roles-permissions-data-scope-result">
+                                <MarkerTag color={dataScopeMarkerColor(policy)}>{scopeLabel}</MarkerTag>
                               </span>
-                              <Select
-                                style={{ width: 140, flexShrink: 0 }}
-                                value={scopeType}
-                                options={DATA_SCOPE_OPTIONS}
-                                onChange={(val) =>
-                                  upsertDataPolicyScope(opt.value, val as DataPermissionPolicy['scope_type'])
-                                }
-                              />
-                              {configured && (
-                                <Button danger type="text" onClick={() => removeDataPolicy(opt.value)}>
-                                  {t('common.delete', { defaultValue: '删除' })}
-                                </Button>
-                              )}
                             </Flex>
                           );
                         })}
@@ -2331,10 +2358,12 @@ const RolesPermissionsPage: React.FC = () => {
                       }
                     />
                   )}
-                </Space>
+                  </div>
+                </div>
               )}
               {permissionLayer === 'field' && (
-                <Space orientation="vertical" style={{ width: '100%' }} size={12}>
+                <div className="roles-permissions-grant-layer">
+                  <div className="roles-permissions-grant-ops">
                   {hasUnsavedFunctionGrants ? (
                     <Alert
                       type="warning"
@@ -2344,14 +2373,14 @@ const RolesPermissionsPage: React.FC = () => {
                       })}
                       description={t('pages.system.roles.fieldGrantUnsavedFunctionDesc', {
                         defaultValue:
-                          '字段显示方式仅按已保存的功能权限生效。请先在「功能权限」页签点击「保存权限」，再配置并保存字段权限。',
+                          '金额和名称怎么显示，要等功能权限保存后才会生效。请先在「功能权限」里点「保存权限」，再回来设置。',
                       })}
                     />
                   ) : null}
-                  <div style={{ color: token.colorTextSecondary, fontSize: 12 }}>
+                  <div className="roles-permissions-grant-hint">
                     {t('pages.system.roles.fieldGrantHint', {
                       defaultValue:
-                        '仅展示「功能权限」已授权、且业务单据确有金额/客户等敏感字段的资源（如销售订单、报价单）；消息、偏好设置等页面不会出现。可用全部、按 APP、按模块或搜索筛选；勾选后批量设置显示方式并保存。',
+                        '勾选后选择明文、脱敏或隐藏，点「应用到已选」后保存。',
                     })}
                   </div>
                   <Flex gap={8} wrap="wrap" align="center">
@@ -2365,7 +2394,7 @@ const RolesPermissionsPage: React.FC = () => {
                           value: 'all',
                         },
                         {
-                          label: t('pages.system.roles.filterByApp', { defaultValue: '按 APP' }),
+                          label: t('pages.system.roles.filterByApp', { defaultValue: '按应用' }),
                           value: 'app',
                         },
                         {
@@ -2391,8 +2420,8 @@ const RolesPermissionsPage: React.FC = () => {
                         optionFilterProp="label"
                         placeholder={
                           fieldFilterMode === 'app'
-                            ? t('pages.system.roles.pickAppPlaceholder', { defaultValue: '选择应用（一级）' })
-                            : t('pages.system.roles.pickModulePlaceholder', { defaultValue: '选择模块（二级）' })
+                            ? t('pages.system.roles.pickAppPlaceholder', { defaultValue: '选择应用' })
+                            : t('pages.system.roles.pickModulePlaceholder', { defaultValue: '选择模块' })
                         }
                         options={fieldFilterPickOptions}
                         onChange={(val) => setFieldFilterTarget(val)}
@@ -2410,15 +2439,21 @@ const RolesPermissionsPage: React.FC = () => {
                       />
                     ) : null}
                     <Divider orientation="vertical" style={{ margin: 0, height: 32 }} />
-                    <Button type="primary" onClick={selectAllVisibleFieldPolicies}>
-                      {t('pages.system.roles.selectAllVisible', { defaultValue: '全选' })}
-                    </Button>
-                    <Button onClick={clearVisibleFieldPolicies}>
-                      {t('pages.system.roles.clearAllVisible', { defaultValue: '全不选' })}
-                    </Button>
-                    <Button onClick={invertVisibleFieldPolicies}>
-                      {t('pages.system.roles.invertVisible', { defaultValue: '反选' })}
-                    </Button>
+                    <Space
+                      className="roles-permissions-text-actions"
+                      size={4}
+                      separator={<Divider orientation="vertical" style={{ margin: 0, height: 14 }} />}
+                    >
+                      <Typography.Link onClick={selectAllVisibleFieldPolicies}>
+                        {t('pages.system.roles.selectAllVisible', { defaultValue: '全选' })}
+                      </Typography.Link>
+                      <Typography.Link onClick={clearVisibleFieldPolicies}>
+                        {t('pages.system.roles.clearAllVisible', { defaultValue: '全不选' })}
+                      </Typography.Link>
+                      <Typography.Link onClick={invertVisibleFieldPolicies}>
+                        {t('pages.system.roles.invertVisible', { defaultValue: '反选' })}
+                      </Typography.Link>
+                    </Space>
                     <Select
                       style={{ width: 120, flex: '0 0 auto' }}
                       value={fieldBatchMaskLevel}
@@ -2429,14 +2464,21 @@ const RolesPermissionsPage: React.FC = () => {
                       {t('pages.system.roles.applyFieldMaskToSelected', { defaultValue: '应用到已选' })}
                     </Button>
                   </Flex>
+                  </div>
+                  <div className="scrollbar-like-modal roles-permissions-grant-scroll">
                   {visibleFieldPolicyIndexes.length > 0 ? (
                     <Space orientation="vertical" style={{ width: '100%' }} size={8}>
                       {visibleFieldPolicyIndexes.map((idx) => {
                         const item = fieldPolicies[idx];
                         if (!item) return null;
                         const rowKey = `${normalizeResourceKey(item.resource)}::${item.field_name}`;
+                        const resourceLabel =
+                          fieldResourceLabelByKey.get(normalizeResourceKey(item.resource)) || item.resource;
+                        const maskLabel =
+                          FIELD_MASK_OPTIONS.find((opt) => opt.value === item.mask_level)?.label ||
+                          item.mask_level;
                         return (
-                          <Flex key={`field-${rowKey}`} gap={8} align="center" style={{ width: '100%' }}>
+                          <Flex key={`field-${rowKey}`} gap={8} align="center" style={{ width: '100%', minHeight: 32 }}>
                             <Checkbox
                               checked={selectedFieldIndexes.includes(idx)}
                               onChange={(e) =>
@@ -2447,55 +2489,11 @@ const RolesPermissionsPage: React.FC = () => {
                                 )
                               }
                             />
-                            <Select
-                              style={{ width: 280, flexShrink: 0 }}
-                              value={item.resource}
-                              showSearch
-                              optionFilterProp="label"
-                              options={functionScopedResourceOptions}
-                              onChange={(val) =>
-                                setFieldPolicies((prev) =>
-                                  upsertFieldPolicyMask(prev, { ...item, resource: val }, item.mask_level)
-                                )
-                              }
-                            />
-                            <FieldKindSelect
-                              item={item}
-                              t={t}
-                              onChange={(val) =>
-                                setFieldPolicies((prev) =>
-                                  upsertFieldPolicyMask(prev, { ...item, field_name: val }, item.mask_level)
-                                )
-                              }
-                            />
-                            <Select
-                              style={{ width: 120, flexShrink: 0 }}
-                              value={item.mask_level}
-                              options={FIELD_MASK_OPTIONS}
-                              onChange={(val) =>
-                                setFieldPolicies((prev) =>
-                                  upsertFieldPolicyMask(
-                                    prev,
-                                    item,
-                                    val as FieldPermissionPolicy['mask_level']
-                                  )
-                                )
-                              }
-                            />
-                            <Button
-                              danger
-                              type="text"
-                              onClick={() =>
-                                setFieldPolicies((prev) =>
-                                  prev.filter(
-                                    (p) =>
-                                      `${normalizeResourceKey(p.resource)}::${p.field_name}` !== rowKey
-                                  )
-                                )
-                              }
-                            >
-                              {t('common.delete', { defaultValue: '删除' })}
-                            </Button>
+                            <span style={{ flex: 1, minWidth: 0 }}>{resourceLabel}</span>
+                            <span className="roles-permissions-field-name">{fieldNameDisplayLabel(item)}</span>
+                            <span className="roles-permissions-data-scope-result">
+                              <MarkerTag color={fieldMaskMarkerColor(item.mask_level)}>{maskLabel}</MarkerTag>
+                            </span>
                           </Flex>
                         );
                       })}
@@ -2517,30 +2515,15 @@ const RolesPermissionsPage: React.FC = () => {
                       }
                     />
                   )}
-                  <Button
-                    disabled={functionScopedResourceOptions.length === 0}
-                    onClick={() =>
-                      setFieldPolicies((prev) => [
-                        ...prev,
-                        {
-                          uuid: `tmp-field-${Date.now()}`,
-                          role_uuid: selectedRole.uuid,
-                          resource: functionScopedResourceOptions[0]?.value || '',
-                          field_name: 'amount',
-                          mask_level: 'full',
-                        },
-                      ])
-                    }
-                  >
-                    {t('pages.system.roles.addFieldPolicy', { defaultValue: '新增字段权限策略' })}
-                  </Button>
-                </Space>
+                  </div>
+                </div>
               )}
             </Spin>
         </div>
 
           <div
             style={{
+              flexShrink: 0,
               borderTop: `1px solid ${token.colorBorder}`,
               padding: '8px 24px',
               display: 'flex',

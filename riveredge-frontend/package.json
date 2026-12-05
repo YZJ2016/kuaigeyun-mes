@@ -25,6 +25,7 @@
         "scan:row-action-kind": "node scripts/scan-row-action-kind.mjs",
         "scan:unitable-row-cache": "python scripts/scan_unitable_row_cache.py --fail-on high",
         "scan:purchase-amount-contract": "python scripts/scan_purchase_amount_contract.py --fail-on high",
+        "scan:form-routes": "python scripts/scan_form_routes.py",
         "scan:perf": "python scripts/scan_perf_budget.py",
         "check:bundle": "python scripts/check_bundle_budget.py"
     },

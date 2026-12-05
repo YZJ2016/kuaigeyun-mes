@@ -426,8 +426,38 @@ export function buildOutboundHubDetailLineColumns(
     const withAmount = appendWarehouseLineAmountColumns(
       filterWarehouseTrackingColumns(
         [
+          { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 56 },
           { title: t('app.kuaizhizao.warehouseOutbound.col.materialCode'), dataIndex: 'material_code', width: 120 },
           { title: t('app.kuaizhizao.warehouseOutbound.col.materialName'), dataIndex: 'material_name', width: 150 },
+          // 物料快照：规格 / 型号 / 客户料号 / 客户品名（沿用来源订单行、通知行的快照）
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colSpec'),
+            dataIndex: 'material_spec',
+            width: 120,
+            ellipsis: true,
+            render: (v: unknown) => dash(v),
+          },
+          {
+            title: t('app.kuaizhizao.warehouseInbound.col.model'),
+            dataIndex: 'material_model',
+            width: 100,
+            ellipsis: true,
+            render: (v: unknown) => dash(v),
+          },
+          {
+            title: t('app.master-data.priceBook.customerMaterialCode', '客户料号'),
+            dataIndex: 'partner_material_code',
+            width: 120,
+            ellipsis: true,
+            render: (v: unknown) => dash(v),
+          },
+          {
+            title: t('app.master-data.priceBook.customerMaterialName', '客户品名'),
+            dataIndex: 'partner_material_name',
+            width: 160,
+            ellipsis: true,
+            render: (v: unknown) => dash(v),
+          },
           {
             title: t('app.kuaizhizao.salesOrder.customerOrderNo'),
             dataIndex: 'customer_order_no',

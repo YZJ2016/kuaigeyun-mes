@@ -9,13 +9,19 @@ export interface OrderChangeItem {
   material_code?: string;
   material_name?: string;
   material_spec?: string;
+  material_model?: string | null;
+  partner_material_code?: string | null;
+  partner_material_name?: string | null;
   material_unit?: string;
   before_quantity?: number;
   after_quantity?: number;
   before_aux_quantity?: number | null;
   after_aux_quantity?: number | null;
+  after_aux_unit?: string | null;
   before_unit_price?: number;
   after_unit_price?: number;
+  /** 税率（%）：改单没传沿用原订单行；新增行必填，生效时写入订单行 */
+  tax_rate?: number | string | null;
   before_delivery_date?: string;
   after_delivery_date?: string;
   before_amount?: number;
@@ -35,6 +41,9 @@ export interface SalesOrderChange {
   partner_name?: string;
   change_category?: string;
   change_reason?: string;
+  /** 变更申请日期（不传取当天） */
+  change_date?: string | null;
+  effective_date?: string | null;
   status?: string;
   review_status?: string;
   before_total_quantity?: number;
@@ -46,8 +55,10 @@ export interface SalesOrderChange {
   created_at?: string;
   items?: OrderChangeItem[];
   lifecycle?: Record<string, unknown>;
-  header_changes?: Record<string, unknown>;
+  /** 表头变更 patch；没有表头变更时后端存 null */
+  header_changes?: Record<string, unknown> | null;
   notes?: string;
+  attachments?: Array<{ uid?: string; name?: string; url?: string }>;
   capabilities?: SalesOrderChangeCapabilities;
   audit?: { phase?: string; allowed_actions?: string[] };
   /** 单据头附件（上传字段 attachments） */

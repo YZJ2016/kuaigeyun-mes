@@ -29,6 +29,7 @@ class QuotationItem(
     """
     tenant_id = fields.IntField(description="租户ID")
     quotation_id = fields.IntField(description="报价单ID")
+    line_no = fields.IntField(null=True, description="行号")
 
     # 产品信息
     material_id = fields.IntField(description="物料ID")

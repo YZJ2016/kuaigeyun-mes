@@ -85,28 +85,28 @@ const LazySalesDetailInvoicePullSuite = lazy(() =>
 const SalesDetailInvoicesPage: React.FC = () => {
   const actionRef = useRef<ActionType>();
   const pullHandleRef = useRef<SalesDetailInvoicePullHandle | null>(null);
-  const pendingPullOpenRef = useRef<(() => void) | null>(null);
   const [pullSuiteMounted, setPullSuiteMounted] = useState(false);
   const ensurePullSuite = useCallback(() => {
     if (!pullSuiteMounted) setPullSuiteMounted(true);
   }, [pullSuiteMounted]);
-  const bindPullHandle = useCallback((handle: SalesDetailInvoicePullHandle | null) => {
-    pullHandleRef.current = handle;
-    if (!handle) return;
-    const pending = pendingPullOpenRef.current;
-    pendingPullOpenRef.current = null;
-    pending?.();
+  /** 首次点登记/取单时套件还在懒加载，句柄要等它挂载后由 ref 回调送达：先记下动作，挂载后补开 */
+  const pendingPullActionRef = useRef<keyof SalesDetailInvoicePullHandle | null>(null);
+  const runPendingPullAction = useCallback(() => {
+    const method = pendingPullActionRef.current;
+    const handle = pullHandleRef.current;
+    if (!method || !handle) return;
+    pendingPullActionRef.current = null;
+    handle[method]();
   }, []);
-
+  const setPullSuiteHandle = useCallback((handle: SalesDetailInvoicePullHandle | null) => {
+    pullHandleRef.current = handle;
+    if (handle) runPendingPullAction();
+  }, [runPendingPullAction]);
   const openPull = useCallback((method: keyof SalesDetailInvoicePullHandle) => {
-    const invoke = () => pullHandleRef.current?.[method]?.();
-    if (pullHandleRef.current) {
-      invoke();
-      return;
-    }
-    pendingPullOpenRef.current = invoke;
+    pendingPullActionRef.current = method;
     ensurePullSuite();
-  }, [ensurePullSuite]);
+    queueMicrotask(runPendingPullAction);
+  }, [ensurePullSuite, runPendingPullAction]);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const [tableRows, setTableRows] = useState<SalesInvoice[]>([]);
   const [editVisible, setEditVisible] = useState(false);
@@ -168,7 +168,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
   const handleBatchDelete = async (keys: React.Key[]) => {
     try {
       for (const id of keys) {
-        await apiRequest(`/apps/kuaicaiwu/sales-invoices/${id}`, { method: 'DELETE' });
+        await apiRequest(`/apps/kuaizhizao/sales-invoices/${id}`, { method: 'DELETE' });
       }
       messageApi.success(t(`${P}.batchDeleteSuccess`, { count: keys.length }));
       setSelectedRowKeys([]);
@@ -332,7 +332,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
     if (!editingRecord) return false;
     setEditSubmitting(true);
     try {
-      await apiRequest(`/apps/kuaicaiwu/sales-invoices/${editingRecord.id}`, {
+      await apiRequest(`/apps/kuaizhizao/sales-invoices/${editingRecord.id}`, {
         method: 'PUT',
         data: payload,
       });
@@ -594,7 +594,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
   );
 
   const listRequest = useCallback(
-    async (params: Record<string, any>, sort: Record<string, any> | undefined, _filter: unknown, searchFormValues: Record<string, unknown> = {}) => {
+    async (params: Record<string, any>, sort: Record<string, any> | undefined, _filter: unknown, searchFormValues: Record<string, unknown>) => {
       const listParams = resolveSalesInvoiceListParams(searchFormValues, sort);
       lastListParamsRef.current = listParams;
       const apiParams: SalesInvoiceListParams = {
@@ -725,7 +725,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
     </FinanceInvoiceSettlementModeAlert>
     {pullSuiteMounted ? (
       <Suspense fallback={null}>
-        <LazySalesDetailInvoicePullSuite ref={bindPullHandle} listActionRef={actionRef} />
+        <LazySalesDetailInvoicePullSuite ref={setPullSuiteHandle} listActionRef={actionRef} />
       </Suspense>
     ) : null}
     {salesInvoiceAuditModal}

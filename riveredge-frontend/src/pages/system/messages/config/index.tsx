@@ -592,7 +592,6 @@ const MessageConfigListPage: React.FC = () => {
           deleteConfirmDescription={(count) => t('pages.system.messageConfig.batchDeleteConfirmContent', { count: deletableKeys.length })}
           
         onDelete={handleBatchDelete}
-        deleteButtonText={t('common.batchDelete')}
         showImportButton={false}
         showExportButton={true}
         onExport={async (type, keys, pageData) => {

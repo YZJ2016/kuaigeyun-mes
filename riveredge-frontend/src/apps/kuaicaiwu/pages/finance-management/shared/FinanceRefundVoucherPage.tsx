@@ -11,27 +11,25 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Modal, Form, theme } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Col, Form, Row, Space, Spin, Typography } from 'antd';
+import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
 import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
   ListPageTemplate,
-  MODAL_CONFIG,
-  MODAL_NESTED_ABOVE_PARENT_OFFSET,
 } from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { FinanceVoucherDetailDrawer } from '../shared/FinanceVoucherDetailDrawer';
-import {
-  financeAmountDigitFieldProps,
-  financeColFull,
-  financeColHalf,
-  financeFormGridProps,
-} from '../../../utils/financeFormLayout';
+import { financeAmountDigitFieldProps } from '../../../utils/financeFormLayout';
 import {
   UniPullQueryModal,
   renderPullQueryReviewStatus,
@@ -104,10 +102,23 @@ import {
   buildFinanceVoucherLinkHandlers,
   useFinanceVoucherDetail,
 } from '../../../components/FinanceVoucherDetailProvider';
+import {
+  financeCreatePath,
+  financeListPath,
+  openFinancePullFormPage,
+  readFinancePullDraft,
+} from './financeFormTab';
 
 type RefundMode = 'receipt-refund' | 'payment-refund';
 type RefundVoucher = ReceiptVoucher | PaymentVoucher;
 type PullCandidate = ReceiptRefundPullCandidate | PaymentRefundPullCandidate;
+type RefundPullPreview = ReceiptRefundPullPreview | PaymentRefundPullPreview;
+
+/** 本页在快制造财务中心下的列表路由段：新建页签路径与页签标题文案都挂在它下面 */
+const REFUND_ROUTE: Record<RefundMode, 'receipt-refunds' | 'payment-refunds'> = {
+  'receipt-refund': 'receipt-refunds',
+  'payment-refund': 'payment-refunds',
+};
 
 function refundReviewRaw(record: RefundVoucher): string {
   return String((record as ReceiptVoucher).review_status || '').trim();
@@ -215,18 +226,20 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
 
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [partnerOptions, setPartnerOptions] = useState<{ label: string; value: number }[]>([]);
-  const [pullPreviewOpen, setPullPreviewOpen] = useState(false);
-  const [pullPreviewLoading, setPullPreviewLoading] = useState(false);
-  const [pullPreviewData, setPullPreviewData] = useState<
-    ReceiptRefundPullPreview | PaymentRefundPullPreview | null
-  >(null);
+  const [pullPreviewData, setPullPreviewData] = useState<RefundPullPreview | null>(null);
   const [pullPreviewSourceIds, setPullPreviewSourceIds] = useState<number[]>([]);
   const [pullSubmitting, setPullSubmitting] = useState(false);
   const [pullForm] = Form.useForm();
   const pullCloseRef = useRef<(() => void) | null>(null);
   const pullOpenRef = useRef<(() => void) | null>(null);
-  const { token } = theme.useToken();
-  const pullPreviewZIndex = token.zIndexPopupBase + MODAL_NESTED_ABOVE_PARENT_OFFSET * 2;
+  /** 退款只能由来源收/付款单取单生成：/new 页签恒为取单新建页，预览结果由取单弹窗经 location.state 交过来 */
+  const route = REFUND_ROUTE[mode];
+  const isPullCreatePage = location.pathname === financeCreatePath(route);
+  const pullDraft = isPullCreatePage
+    ? readFinancePullDraft<RefundPullPreview>(location.state)
+    : null;
+  const leaveRefundFormPage = useLeaveFormTab(financeListPath(route));
+  const pullFormAppliedRef = useRef<string | null>(null);
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -250,13 +263,6 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
     void bankAccountService.list({ limit: 200, is_active: true }).then((res) => setBankAccounts(res.data || []));
   }, [mode]);
 
-  const resetPull = () => {
-    setPullPreviewOpen(false);
-    setPullPreviewData(null);
-    setPullPreviewSourceIds([]);
-    pullForm.resetFields();
-  };
-
   const openPullPreview = async (
     sourceIdsInput: number | number[],
     options?: { closeSourceModal?: () => void; reopenSourceModal?: () => void },
@@ -267,10 +273,6 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
     if (!sourceIds.length) return;
 
     options?.closeSourceModal?.();
-    setPullPreviewOpen(false);
-    setPullPreviewLoading(true);
-    setPullPreviewData(null);
-    setPullPreviewSourceIds(sourceIds);
     const hideLoading = messageApi.loading(t(`${NS}.pullPreviewLoading`), 0);
     try {
       const data =
@@ -282,13 +284,12 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
           financeRefundCapabilityReasonMessage(refundCapabilityNs, data.blocking_reason, t)
             || t(`${NS}.pullPreviewBlocked`),
         );
-        resetPull();
         options?.reopenSourceModal?.();
         return;
       }
       const maxPush =
         Number(
-          (data as { max_push_total?: number }).max_push_total ??
+          data.max_push_total ??
             (data.items || []).reduce(
               (sum, row) => sum + Number(row.max_push_quantity ?? 0),
               0,
@@ -296,29 +297,20 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
         ) || 0;
       if (maxPush <= 0) {
         messageApi.warning(t(`${NS}.pullNoRefundableAmount`));
-        resetPull();
         options?.reopenSourceModal?.();
         return;
       }
-      setPullPreviewData(data);
-      const dateKey = cfg.dateField;
-      pullForm.setFieldsValue({
-        source_code: data.source_code,
-        [cfg.partnerIdField]: data[cfg.partnerIdField as keyof typeof data],
-        [cfg.partnerNameField]: data[cfg.partnerNameField as keyof typeof data],
-        total_amount: maxPush > 0 ? maxPush : undefined,
-        [dateKey]: dayjs(),
-        payment_method: BANK_TRANSFER_PAYMENT_METHOD,
-        notes: t(`${NS}.defaultNote`, { code: data.source_code }),
+      // 预览结果交给新建页签填写，列表上不再开填写弹窗
+      openFinancePullFormPage<RefundPullPreview>(navigate, route, {
+        kind: mode,
+        sourceIds,
+        preview: data,
       });
-      setPullPreviewOpen(true);
     } catch (e) {
       messageApi.error(getApiErrorMessage(e, t(`${NS}.loadSourceFailed`)));
-      resetPull();
       options?.reopenSourceModal?.();
     } finally {
       hideLoading();
-      setPullPreviewLoading(false);
     }
   };
 
@@ -487,8 +479,9 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
       };
       await cfg.create(payload as never);
       messageApi.success(t(`${NS}.createSuccess`));
-      resetPull();
-      actionRef.current?.reload();
+      // 退款单没有详情页签：建完回列表并关掉本页签
+      void actionRef.current?.reload();
+      leaveRefundFormPage();
       return true;
     } catch (e) {
       messageApi.error(getApiErrorMessage(e, t('common.createFailed')));
@@ -825,12 +818,156 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
 
   const pullPreviewMaxPush =
     Number(
-      (pullPreviewData as { max_push_total?: number } | null)?.max_push_total ??
+      pullPreviewData?.max_push_total ??
         (pullPreviewData?.items || []).reduce(
           (sum, row) => sum + Number(row.max_push_quantity ?? 0),
           0,
         ),
     ) || 0;
+
+  // 取单新建页签的初值每个页签只灌一次：后到的数据若再触发本 effect 会把用户已改的金额冲回预览值
+  useEffect(() => {
+    if (!isPullCreatePage || !pullDraft) return;
+    if (pullFormAppliedRef.current === location.key) return;
+    pullFormAppliedRef.current = location.key;
+    const data = pullDraft.preview;
+    setPullPreviewData(data);
+    setPullPreviewSourceIds(pullDraft.sourceIds);
+    const maxPush =
+      Number(
+        data.max_push_total ??
+          (data.items || []).reduce(
+            (sum, row) => sum + Number(row.max_push_quantity ?? 0),
+            0,
+          ),
+      ) || 0;
+    const dateKey = cfg.dateField;
+    pullForm.setFieldsValue({
+      source_code: data.source_code,
+      [cfg.partnerIdField]: data[cfg.partnerIdField as keyof RefundPullPreview],
+      [cfg.partnerNameField]: data[cfg.partnerNameField as keyof RefundPullPreview],
+      total_amount: maxPush > 0 ? maxPush : undefined,
+      [dateKey]: dayjs(),
+      payment_method: BANK_TRANSFER_PAYMENT_METHOD,
+      notes: t(`${NS}.defaultNote`, { code: data.source_code }),
+    });
+  }, [isPullCreatePage, pullDraft, location.key, pullForm, cfg, NS, t]);
+
+  const refundFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveRefundFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {t(`app.kuaizhizao.menu.finance-management.${route}.new`)}
+        </Typography.Title>
+      </Space>
+      {/* 退款单取单后一步生成，没有「先存草稿」：只留主按钮 */}
+      <DocumentFormPageHeaderActions
+        onCancel={leaveRefundFormPage}
+        onSaveDraft={() => pullForm.submit()}
+        onPrimarySubmit={() => pullForm.submit()}
+        isCreatePage
+        showSaveDraft={false}
+        primaryCreateLabel={pullAction.targetLabel}
+        primaryLoading={pullSubmitting}
+      />
+    </>
+  );
+
+  useSubmitShortcut(() => pullForm.submit(), isPullCreatePage);
+
+  // 先算 JSX、不在这里提前 return：后面还有列表用的 useMemo，提前返回会让页签间 hooks 数量不一致
+  const refundFormPage = isPullCreatePage ? (
+      <DocumentFormPageLayout header={refundFormPageHeader}>
+        <Spin spinning={pullSubmitting}>
+          <div className="form-modal-content-inner">
+            {!pullDraft ? (
+              <Alert type="error" showIcon title={t('app.kuaicaiwu.pullForm.draftMissing')} />
+            ) : (
+              <ProForm
+                form={pullForm}
+                grid={false}
+                layout="vertical"
+                submitter={false}
+                onFinish={handlePullSubmit}
+                onFinishFailed={({ errorFields }) => {
+                  const first = errorFields?.[0];
+                  const errText = first?.errors?.filter(Boolean)[0];
+                  messageApi.error(
+                    errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                  );
+                }}
+                scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+              >
+                <Row gutter={16}>
+                  <Col span={8}>
+                    <ProFormText name="source_code" label={t(`${NS}.pullCol.sourceCode`)} readonly />
+                  </Col>
+                  <Col span={8}>
+                    <ProFormText name={cfg.partnerIdField} hidden />
+                    <ProFormText
+                      name={cfg.partnerNameField}
+                      label={t(cfg.partnerLabelKey)}
+                      readonly
+                    />
+                  </Col>
+                  <Col span={8}>
+                    <ProFormDigit
+                      name="total_amount"
+                      label={t(`${NS}.col.amount`)}
+                      min={0.01}
+                      max={pullPreviewMaxPush}
+                      rules={[{ required: true }]}
+                      fieldProps={financeAmountDigitFieldProps}
+                    />
+                  </Col>
+                  <Col span={8}>
+                    <ProFormDatePicker
+                      name={cfg.dateField}
+                      label={t(`${NS}.col.date`)}
+                      rules={[{ required: true }]}
+                      fieldProps={{ style: { width: '100%' } }}
+                    />
+                  </Col>
+                  <Col span={8}>
+                    <ProFormSelect
+                      name="payment_method"
+                      label={t(`${NS}.col.paymentMethod`)}
+                      options={paymentMethodOptions}
+                      rules={[{ required: true }]}
+                    />
+                  </Col>
+                </Row>
+                <LedgerAccountFormFields
+                  accounts={bankAccounts}
+                  accountLabel={t(`${NS}.bankAccount`)}
+                  noteLabel={t(`${NS}.bankAccountNote`)}
+                  omitColProps
+                  rowNestedSpans={{ account: 8, note: 8 }}
+                  acceptanceNoteDirection={cfg.noteDirection}
+                  partnerFieldName={cfg.partnerIdField}
+                />
+                {mode === 'receipt-refund' ? <ReceiptCounterpartyPayerFormSection /> : null}
+                <Row gutter={16}>
+                  <Col span={24}>
+                    <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 3 }} />
+                  </Col>
+                </Row>
+                <DocumentAttachmentsField
+                  category={mode === 'receipt-refund' ? 'receipt_attachments' : 'payment_attachments'}
+                />
+              </ProForm>
+            )}
+          </div>
+        </Spin>
+      </DocumentFormPageLayout>
+  ) : null;
+
   const formatPullMoney = (v: number) =>
     formatCurrencyAmount(v || 0);
 
@@ -1117,6 +1254,7 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
     [t, cfg, partnerOptions, perms, openDetail, executeConfirm, executeCancel, executeUnconfirm, executeSyncBank, canRepairBankFlow, NS, mode],
   );
 
+  if (refundFormPage) return refundFormPage;
 
   return (
     <>
@@ -1297,71 +1435,6 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
         pullQuery={pullQuery.pullQuery}
         okText={pullAction.targetLabel}
       />
-
-      <Modal
-        title={t(`${NS}.pullPreviewTitle`)}
-        open={pullPreviewOpen}
-        onCancel={resetPull}
-        destroyOnHidden
-        width={MODAL_CONFIG.STANDARD_WIDTH}
-        zIndex={pullPreviewZIndex}
-        okText={pullAction.targetLabel}
-        cancelText={t('common.cancel')}
-        confirmLoading={pullSubmitting}
-        okButtonProps={{
-          disabled: !pullPreviewData || pullPreviewMaxPush <= 0,
-        }}
-        onOk={() => pullForm.submit()}
-      >
-        {pullPreviewData ? (
-              <ProForm
-                key={`pull-refund-${pullPreviewSourceIds.join('-')}`}
-                form={pullForm}
-                submitter={false}
-                onFinish={handlePullSubmit}
-                layout="vertical"
-                {...financeFormGridProps}
-              >
-                <ProFormText name="source_code" label={t(`${NS}.pullCol.sourceCode`)} readonly colProps={financeColHalf} />
-                <ProFormText name={cfg.partnerIdField} hidden />
-                <ProFormText name={cfg.partnerNameField} label={t(cfg.partnerLabelKey)} readonly colProps={financeColHalf} />
-                <ProFormDigit
-                  name="total_amount"
-                  label={t(`${NS}.col.amount`)}
-                  min={0.01}
-                  rules={[{ required: true }]}
-                  fieldProps={financeAmountDigitFieldProps}
-                  colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                  name={cfg.dateField}
-                  label={t(`${NS}.col.date`)}
-                  rules={[{ required: true }]}
-                  fieldProps={{ style: { width: '100%' } }}
-                  colProps={financeColHalf}
-                />
-                <ProFormSelect
-                  name="payment_method"
-                  label={t(`${NS}.col.paymentMethod`)}
-                  options={paymentMethodOptions}
-                  rules={[{ required: true }]}
-                  colProps={financeColHalf}
-                />
-                <LedgerAccountFormFields
-                  accounts={bankAccounts}
-                  accountLabel={t(`${NS}.bankAccount`)}
-                  noteLabel={t(`${NS}.bankAccountNote`)}
-                  acceptanceNoteDirection={cfg.noteDirection}
-                  partnerFieldName={cfg.partnerIdField}
-                />
-                {mode === 'receipt-refund' ? <ReceiptCounterpartyPayerFormSection /> : null}
-                <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 3 }} colProps={financeColFull} />
-                <DocumentAttachmentsField
-                  category={mode === 'receipt-refund' ? 'receipt_attachments' : 'payment_attachments'}
-                />
-              </ProForm>
-        ) : null}
-      </Modal>
 
       <FinanceVoucherDetailDrawer
         kind={cfg.voucherKind}

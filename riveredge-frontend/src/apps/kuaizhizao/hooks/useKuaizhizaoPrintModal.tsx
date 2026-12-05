@@ -27,6 +27,7 @@ export interface KuaizhizaoPrintTarget {
 
 export function useKuaizhizaoPrintModal(options?: {
   onAfterPrint?: (target: KuaizhizaoPrintTarget) => void | Promise<void>;
+  onPrinted?: (target: KuaizhizaoPrintTarget) => void | Promise<void>;
 }) {
   const [target, setTarget] = useState<KuaizhizaoPrintTarget | null>(null);
 
@@ -65,9 +66,10 @@ export function useKuaizhizaoPrintModal(options?: {
         title={target?.title ?? (target ? getKuaizhizaoPrintTitle(target.documentType) : '打印预览')}
         pdfDownloadFilename={target?.pdfDownloadFilename}
         onAfterPrint={target && options?.onAfterPrint ? () => options.onAfterPrint!(target) : undefined}
+        onPrinted={target && options?.onPrinted ? () => options.onPrinted!(target) : undefined}
       />
     ),
-    [target, closePrint, options?.onAfterPrint],
+    [target, closePrint, options?.onAfterPrint, options?.onPrinted],
   );
 
   return { openPrint, closePrint, printTarget: target, PrintModal };

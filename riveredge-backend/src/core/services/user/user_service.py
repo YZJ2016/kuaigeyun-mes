@@ -169,6 +169,12 @@ class UserService:
                 phone=getattr(data, 'phone', None),
                 department_id=department_id,
                 position_id=position_id,
+                employee_number=employee_number,
+                gender=getattr(data, "gender", None),
+                supervisor_id=supervisor_id,
+                person_category=getattr(data, "person_category", None),
+                employment_status=getattr(data, "employment_status", None),
+                avatar=getattr(data, "avatar", None) or None,
                 is_active=data.is_active if data.is_active is not None else True,
                 is_tenant_admin=data.is_tenant_admin if data.is_tenant_admin is not None else False,
                 remark=getattr(data, 'remark', None),
@@ -469,6 +475,7 @@ class UserService:
             else:
                 user.position_id = None
         
+        old_avatar_uuid = (user.avatar or "").strip() or None
         # 更新其他字段
         update_data = data.model_dump(exclude_unset=True, exclude={'department_uuid', 'position_uuid', 'role_uuids'})
         if old_is_active is False and update_data.get("is_active") is True:
@@ -476,6 +483,14 @@ class UserService:
                 tenant_id=tenant_id,
                 increment=1,
             )
+        cleared_avatar_uuid: Optional[str] = None
+        if "avatar" in update_data:
+            raw_avatar = update_data.get("avatar")
+            if isinstance(raw_avatar, str) and not raw_avatar.strip():
+                update_data["avatar"] = None
+                raw_avatar = None
+            if old_avatar_uuid and not raw_avatar:
+                cleared_avatar_uuid = old_avatar_uuid
         password_to_set: Optional[str] = None
         if "password" in update_data:
             password_to_set = update_data.pop("password") or None
@@ -566,6 +581,17 @@ class UserService:
                 )
             )
         
+        if cleared_avatar_uuid:
+            import asyncio
+            from core.services.user.user_profile_service import UserProfileService
+
+            asyncio.create_task(
+                UserProfileService._cleanup_avatar_file(
+                    tenant_id=tenant_id,
+                    file_uuid=cleared_avatar_uuid,
+                )
+            )
+
         # 如果用户被禁用，清除在线用户信息（异步，不阻塞主流程）
         if old_is_active and not user.is_active:
             import asyncio

@@ -42,6 +42,8 @@ export interface SalesReturn {
   total_amount?: number;
   currency_code?: string;
   exchange_rate?: number;
+  /** 价格类型：含税 tax_inclusive / 不含税 tax_exclusive，建单时从来源出库单/订单带来 */
+  price_type?: string | null;
   notes?: string;
   attachments?: Array<{ uid?: string; name?: string; url?: string }>;
   lifecycle?: Record<string, unknown>;
@@ -81,6 +83,7 @@ export interface SalesReturnListResult {
 
 export interface SalesReturnItem {
   id?: number;
+  line_no?: number | null;
   material_id?: number;
   material_code?: string;
   material_name?: string;
@@ -88,7 +91,12 @@ export interface SalesReturnItem {
   material_unit?: string;
   return_quantity?: number;
   unit_price?: number;
+  /** 税率（%），来源销售出库行；没填时后端按来源行带过来落在行上 */
+  tax_rate?: number | string | null;
   total_amount?: number;
+  /** 行退货入库仓（确认入库按这个仓过账；表头仓只作新建行的默认值） */
+  warehouse_id?: number | null;
+  warehouse_name?: string | null;
   batch_number?: string;
   location_code?: string;
   sales_delivery_item_id?: number;

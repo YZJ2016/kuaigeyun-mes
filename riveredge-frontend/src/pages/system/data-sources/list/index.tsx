@@ -13,8 +13,14 @@ import { App, Popconfirm, Tag, Space, Badge, Typography, Alert, Tooltip, Card, B
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../../apps/kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { renderSystemActiveTag, renderSystemTypeMarker } from '../../utils/systemListPresentation';
-import { DeleteOutlined, EyeOutlined, DatabaseOutlined, ThunderboltOutlined, EditOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EyeOutlined, ThunderboltOutlined, EditOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../components/uni-table';
+import {
+  toolbarLoadPresetIcon,
+  toolbarBatchDisableIcon,
+  toolbarBatchEnableIcon,
+  toolbarBatchTestIcon,
+} from '../../../../components/uni-table/toolbarActionSpec';
 import { rowActionKind, rowActionTestConnection } from '../../../../components/uni-action';
 import { DetailDrawerActions, ListPageTemplate, FormModalTemplate, FormModalGridBlock, MODAL_CONFIG } from '../../../../components/layout-templates';
 import { SystemMasterDetailDrawer } from '../../shared/systemMasterDetailDrawer';
@@ -945,11 +951,11 @@ const DataSourceListPage: React.FC = () => {
           showCreateButton
           onCreate={handleCreate}
           createButtonText={t('pages.system.dataSources.createButton')}
-          toolBarActionsAfterCreate={[
+          toolBarActionsAfterBatch={[
             <Button
               {...rowActionKind('create')}
               key="ensure-system-default"
-              icon={<DatabaseOutlined />}
+              icon={toolbarLoadPresetIcon()}
               loading={ensuringDefault}
               onClick={handleEnsureSystemDefault}
             >
@@ -967,18 +973,13 @@ const DataSourceListPage: React.FC = () => {
           }
           showDeleteButton
           onDelete={handleBatchDelete}
-          deleteButtonText={t('common.batchDelete')}
           deleteConfirmTitle={t('pages.system.dataSources.batchDeleteTitle')}
           deleteConfirmDescription={(c) => t('pages.system.dataSources.batchDeleteDescription', { count: c })}
-          toolBarRender={() =>
-            selectedRowKeys.length > 0
-              ? [
-                  <Button {...rowActionKind('read')} key="batch-test" onClick={handleBatchTest}>{t('pages.system.dataSources.batchTest')}</Button>,
-                  <Button {...rowActionKind('update')} key="batch-enable" onClick={() => handleBatchStatus(true)}>{t('pages.system.dataSources.batchEnable')}</Button>,
-                  <Button {...rowActionKind('update')} key="batch-disable" onClick={() => handleBatchStatus(false)}>{t('pages.system.dataSources.batchDisable')}</Button>,
-                ]
-              : []
-          }
+          toolBarActionsAfterDelete={[
+            <Button {...rowActionKind('read')} key="batch-test" icon={toolbarBatchTestIcon()} disabled={selectedRowKeys.length === 0} onClick={handleBatchTest}>{t('pages.system.dataSources.batchTest')}</Button>,
+            <Button {...rowActionKind('update')} key="batch-enable" icon={toolbarBatchEnableIcon()} disabled={selectedRowKeys.length === 0} onClick={() => handleBatchStatus(true)}>{t('pages.system.dataSources.batchEnable')}</Button>,
+            <Button {...rowActionKind('update')} key="batch-disable" icon={toolbarBatchDisableIcon()} disabled={selectedRowKeys.length === 0} onClick={() => handleBatchStatus(false)}>{t('pages.system.dataSources.batchDisable')}</Button>,
+          ]}
           showImportButton
           onImport={async (data) => {
             if (!data || data.length < 2) {

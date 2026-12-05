@@ -494,8 +494,8 @@ const OnlineUsersPage: React.FC = () => {
             }
           }}
           toolBarRender={() => [
-            <Button key="refresh" onClick={loadStats}>
-              <BarChartOutlined /> {t('pages.system.onlineUsers.refreshStats')}
+            <Button key="refresh" icon={<BarChartOutlined />} onClick={loadStats}>
+              {t('pages.system.onlineUsers.refreshStats')}
             </Button>,
           ]}
           headerTitle={t('pages.system.onlineUsers.headerTitle')}

@@ -30,6 +30,8 @@ interface OrderChangeItemsTableProps {
   editable?: boolean;
   onChange?: (items: OrderChangeItem[]) => void;
   pricing?: OrderChangeItemsTablePricing;
+  /** 只读详情没有 pricing 时声明单据侧；税率列只在销售变更显示（采购变更行暂无税率列） */
+  side?: OrderChangeItemsTablePricing['side'];
   /** 表单页明细限高：表头列固定、表身在区域内纵向滚动 */
   bodyMaxHeight?: number;
 }
@@ -64,8 +66,8 @@ function auxQuantityChanged(before?: number | null, after?: number | null): bool
   return b !== a;
 }
 
-/** 采购变更：副数量仅当原单行已启用（变更前有副数量）时可编辑 */
-function purchaseChangeLineAuxEditable(row: OrderChangeItem): boolean {
+/** 变更行副数量：仅当原单行已启用（变更前有副数量）时可编辑；新增行没有原单行，不录副数量 */
+function changeLineAuxEditable(row: OrderChangeItem): boolean {
   if (row.change_type === 'LINE_ADD') return false;
   return normAuxQuantityValue(row.before_aux_quantity ?? undefined) != null;
 }
@@ -80,7 +82,7 @@ function inferLineChangeTypes(row: OrderChangeItem): string[] {
     changes.push('QUANTITY');
   }
   if (
-    purchaseChangeLineAuxEditable(row) &&
+    changeLineAuxEditable(row) &&
     auxQuantityChanged(row.before_aux_quantity, row.after_aux_quantity)
   ) {
     changes.push('AUX_QUANTITY');
@@ -109,19 +111,18 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
   editable,
   onChange,
   pricing,
+  side: sideProp,
   bodyMaxHeight,
 }) => {
   const { t } = useTranslation();
+  const side = pricing?.side ?? sideProp;
 
   const updateItem = (index: number, patch: Partial<OrderChangeItem>) => {
     if (!onChange) return;
     const next = items.map((row, i) => {
       if (i !== index) return row;
       const merged = { ...row, ...patch };
-      if (
-        pricing?.side === 'purchase' &&
-        !purchaseChangeLineAuxEditable(merged)
-      ) {
+      if (!changeLineAuxEditable(merged)) {
         merged.after_aux_quantity = null;
       }
       const inferredType =
@@ -219,6 +220,7 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
       material_code: material.mainCode ?? material.code,
       material_name: material.name,
       material_spec: material.specification,
+      material_model: material.model,
       material_unit: material.baseUnit,
     });
     void repriceLineIfAllowed(index, material, qty);
@@ -259,6 +261,12 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
           const text = String(v ?? '').trim();
           return text ? text : '—';
         },
+      },
+      {
+        title: t('common.unit'),
+        dataIndex: 'material_unit',
+        width: 64,
+        render: (v: string | null | undefined) => String(v ?? '').trim() || '-',
       },
       {
         title: t('app.kuaizhizao.orderChange.colChangeType'),
@@ -311,41 +319,38 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
           );
         },
       },
-      ...(pricing?.side === 'purchase'
-        ? [
-            {
-              title: t('app.kuaizhizao.orderChange.colBeforeAuxQuantity'),
-              dataIndex: 'before_aux_quantity',
-              width: 108,
-              render: (v: number | null | undefined) => (v == null ? '-' : v),
-            },
-            {
-              title: t('app.kuaizhizao.orderChange.colAfterAuxQuantity'),
-              dataIndex: 'after_aux_quantity',
-              width: 120,
-              render: (v: number | null | undefined, row: OrderChangeItem, index: number) => {
-                if (!editable || row.change_type === 'LINE_CANCEL') {
-                  return v == null ? '-' : v;
-                }
-                if (!purchaseChangeLineAuxEditable(row)) {
-                  return '—';
-                }
-                return (
-                  <InputNumber
-                    min={0}
-                    value={v ?? undefined}
-                    style={{ width: '100%' }}
-                    onChange={(val) =>
-                      updateItem(index, {
-                        after_aux_quantity: val === null ? null : (val ?? undefined),
-                      })
-                    }
-                  />
-                );
-              },
-            },
-          ]
-        : []),
+      /* 数量组：变更前 / 变更后副数量（销售、采购变更对称；原单行启用了双计量才有） */
+      {
+        title: t('app.kuaizhizao.orderChange.colBeforeAuxQuantity'),
+        dataIndex: 'before_aux_quantity',
+        width: 108,
+        render: (v: number | null | undefined) => (v == null ? '-' : v),
+      },
+      {
+        title: t('app.kuaizhizao.orderChange.colAfterAuxQuantity'),
+        dataIndex: 'after_aux_quantity',
+        width: 120,
+        render: (v: number | null | undefined, row: OrderChangeItem, index: number) => {
+          if (!editable || row.change_type === 'LINE_CANCEL') {
+            return v == null ? '-' : v;
+          }
+          if (!changeLineAuxEditable(row)) {
+            return '—';
+          }
+          return (
+            <InputNumber
+              min={0}
+              value={v ?? undefined}
+              style={{ width: '100%' }}
+              onChange={(val) =>
+                updateItem(index, {
+                  after_aux_quantity: val === null ? null : (val ?? undefined),
+                })
+              }
+            />
+          );
+        },
+      },
       {
         title: t('app.kuaizhizao.orderChange.colBeforeUnitPrice'),
         dataIndex: 'before_unit_price',
@@ -386,6 +391,39 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
           );
         },
       },
+      ...(side === 'sales'
+        ? [
+            {
+              title: t('app.kuaizhizao.salesOrder.taxRate'),
+              dataIndex: 'tax_rate',
+              width: 96,
+              render: (
+                v: number | string | null | undefined,
+                row: OrderChangeItem,
+                index: number,
+              ) => {
+                if (!editable || row.change_type === 'LINE_CANCEL') {
+                  return v == null || v === '' ? '-' : `${v}%`;
+                }
+                // 新增行生效时直接写入订单行，没有来源行可沿用，必须填写
+                const missingRequired = row.change_type === 'LINE_ADD' && (v == null || v === '');
+                return (
+                  <InputNumber
+                    min={0}
+                    max={100}
+                    precision={2}
+                    value={v == null || v === '' ? undefined : Number(v)}
+                    status={missingRequired ? 'warning' : undefined}
+                    style={{ width: '100%' }}
+                    onChange={(val) =>
+                      updateItem(index, { tax_rate: val == null ? undefined : val })
+                    }
+                  />
+                );
+              },
+            },
+          ]
+        : []),
       {
         title: t('app.kuaizhizao.salesOrderChange.colDeltaAmount'),
         dataIndex: 'delta_amount',
@@ -420,7 +458,7 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
     }
 
     return cols;
-  }, [editable, items, pricing, repriceLineIfAllowed, t]);
+  }, [editable, items, pricing, repriceLineIfAllowed, side, t]);
 
   return (
     <div style={{ marginBottom: 24 }}>
@@ -448,7 +486,8 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
           size="small"
           pagination={false}
           scroll={{
-            x: pricing?.side === 'purchase' ? 1460 : 1320,
+            // 销售侧多一列税率（96）；副数量两列销售、采购都有
+            x: side === 'purchase' ? 1524 : side === 'sales' ? 1708 : 1612,
             ...(bodyMaxHeight != null ? { y: bodyMaxHeight } : {}),
           }}
           dataSource={items}

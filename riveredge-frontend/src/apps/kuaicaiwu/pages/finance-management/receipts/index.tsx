@@ -13,8 +13,8 @@ import {
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { ActionType, ProColumns } from '@ant-design/pro-components';
 import type { ProFormInstance } from '@ant-design/pro-components';
-import { App, Button, Modal, Form, Space, Spin, Typography, theme } from 'antd';
-import { ModalForm, ProForm, ProFormDatePicker, ProFormDigit, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
+import { Alert, App, Button, Form, Space, Spin, Typography } from 'antd';
+import { ProForm } from '@ant-design/pro-components';
 import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { apiRequest } from '../../../../../services/api';
 import { useNavigate, useLocation } from 'react-router-dom';
@@ -38,8 +38,6 @@ import {
   DocumentFormPageHeaderActions,
   DocumentFormPageLayout,
   ListPageTemplate,
-  MODAL_CONFIG,
-  MODAL_NESTED_ABOVE_PARENT_OFFSET,
 } from '../../../../../components/layout-templates';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import {
@@ -48,6 +46,7 @@ import {
   receiptEditPath,
   type ReceiptCopySeedState,
 } from './receiptPaths';
+import { openFinancePullFormPage, readFinancePullDraft } from '../shared/financeFormTab';
 import { resolveFormListFieldForSubmit } from '../../../../../utils/formListItems';
 import { ReceiptVoucherFormBody } from '../shared/ReceiptVoucherFormBody';
 import {
@@ -66,12 +65,6 @@ import {
   type RemediationVoucherSnapshot,
 } from '../shared/VoucherRemediationSettleModal';
 import { shouldOpenManualRemediationAfterRepairFailure } from '../shared/financeRemediationSettle';
-import {
-  financeAmountDigitFieldProps,
-  financeColFull,
-  financeColHalf,
-  financeFormGridProps,
-} from '../../../utils/financeFormLayout';
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import {
   UniPullQueryModal,
@@ -100,14 +93,9 @@ import {
   hidesSupplierPayeeAccount,
   isNotePaymentMethod,
 } from '../../../utils/financeSharedOptions';
-import {
-  LedgerAccountFormFields,
-  resolveFinanceVoucherReferenceNote,
-} from '../../../components/LedgerAccountFormFields';
-import { ReceiptCounterpartyPayerFormSection } from '../shared/ReceiptCounterpartyPayerFormSection';
+import { resolveFinanceVoucherReferenceNote } from '../../../components/LedgerAccountFormFields';
 import { linkAcceptanceNoteAfterVoucherCreate } from '../../../components/AcceptanceBillLinkFields';
 import { financeNoteService, type FinanceNote } from '../../../services/finance/note';
-import DocumentAttachmentsField from '../../../../kuaizhizao/components/DocumentAttachmentsField';
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../../kuaizhizao/utils/documentAttachments';
 import { getStatusDisplay } from '../../../../kuaizhizao/constants/documentStatus';
 import { receiptCapabilityReasonMessage } from '../../../utils/receiptCapabilityMessages';
@@ -143,6 +131,7 @@ import { loadFinancePullCandidatePage } from '../shared/loadFinancePullCandidate
 
 const R = 'app.kuaicaiwu.receipt';
 const RECEIPT_RESOURCE = 'kuaicaiwu:receipt';
+const RECEIPT_ROUTE = 'receipts';
 
 function receiptReviewRaw(record: ReceiptVoucher): string {
   return String(record.review_status || '').trim();
@@ -169,9 +158,13 @@ const ReceiptsPage: React.FC = () => {
   const isEditPage =
     editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
   const isCreatePage = location.pathname.endsWith('/receipts/new');
+  /** 取单新建页签（/new?flow=）：预览结果由取单弹窗经 location.state 交过来，表单走 pullForm */
+  const isPullCreatePage = isCreatePage && new URLSearchParams(location.search).has('flow');
+  const pullDraft = isPullCreatePage ? readFinancePullDraft<ReceiptPullPreview>(location.state) : null;
   const isFormPage = isCreatePage || isEditPage;
   const leaveReceiptFormPage = useLeaveFormTab(RECEIPT_LIST_PATH);
   const formPageInitRef = useRef<string | null>(null);
+  const pullFormAppliedRef = useRef<string | null>(null);
   const [formPageLoading, setFormPageLoading] = useState(false);
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [editingForForm, setEditingForForm] = useState<ReceiptVoucher | null>(null);
@@ -179,20 +172,25 @@ const ReceiptsPage: React.FC = () => {
   const receiptFormRef = useRef<ProFormInstance>();
 
   const receiptFormLinePull = useReceiptVoucherFormLinePull({ formRef: receiptFormRef });
-  useSubmitShortcut(() => {
-    commitAfterSaveRef.current = false;
-    receiptFormRef.current?.submit();
-  }, isFormPage);
-  const [pullPreviewOpen, setPullPreviewOpen] = useState(false);
-  const [pullPreviewLoading, setPullPreviewLoading] = useState(false);
   const [pullPreviewData, setPullPreviewData] = useState<ReceiptPullPreview | null>(null);
   const [pullPreviewSourceIds, setPullPreviewSourceIds] = useState<number[]>([]);
   const [pullForm] = Form.useForm();
+  const [pullSubmitting, setPullSubmitting] = useState(false);
+  /** 取单新建页签顶栏与 Ctrl+Enter：提交取单表单；提交中忽略重复点击 */
+  const submitPullFormPage = () => {
+    if (pullSubmitting) return;
+    void pullForm.submit();
+  };
+  useSubmitShortcut(() => {
+    if (isPullCreatePage) {
+      submitPullFormPage();
+      return;
+    }
+    commitAfterSaveRef.current = false;
+    receiptFormRef.current?.submit?.();
+  }, isFormPage);
   const pullFromReceivableCloseRef = useRef<(() => void) | null>(null);
   const pullFromReceivableOpenRef = useRef<(() => void) | null>(null);
-  const { token } = theme.useToken();
-  const pullPreviewZIndex = token.zIndexPopupBase + MODAL_NESTED_ABOVE_PARENT_OFFSET * 2;
-  const [pullSubmitting, setPullSubmitting] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [customerOptions, setCustomerOptions] = useState<{ label: string; value: number }[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
@@ -420,13 +418,6 @@ const ReceiptsPage: React.FC = () => {
     return true;
   };
 
-  const resetPullPreview = () => {
-    setPullPreviewOpen(false);
-    setPullPreviewSourceIds([]);
-    setPullPreviewData(null);
-    pullForm.resetFields();
-  };
-
   const openPullPreview = async (
     sourceIdsInput: number | number[],
     options?: { closeSourceModal?: () => void; reopenSourceModal?: () => void },
@@ -437,10 +428,6 @@ const ReceiptsPage: React.FC = () => {
     if (!sourceIds.length) return;
 
     options?.closeSourceModal?.();
-    setPullPreviewOpen(false);
-    setPullPreviewLoading(true);
-    setPullPreviewData(null);
-    setPullPreviewSourceIds(sourceIds);
     const hideLoading = messageApi.loading(t(`${R}.pullPreviewLoading`), 0);
     try {
       const data =
@@ -451,7 +438,6 @@ const ReceiptsPage: React.FC = () => {
         messageApi.warning(
           receiptCapabilityReasonMessage(data.blocking_reason, t) || t(`${R}.pullPreviewBlocked`),
         );
-        resetPullPreview();
         options?.reopenSourceModal?.();
         return;
       }
@@ -465,34 +451,22 @@ const ReceiptsPage: React.FC = () => {
         ) || 0;
       if (maxPush <= 0) {
         messageApi.warning(t(`${R}.pullNoReceivableAmount`));
-        resetPullPreview();
         options?.reopenSourceModal?.();
         return;
       }
-      setPullPreviewData(data);
-      pullForm.setFieldsValue({
-        source_code: data.source_code,
-        customer_id: data.customer_id,
-        customer_name: data.customer_name,
-        total_amount: maxPush > 0 ? maxPush : undefined,
-        receipt_date: dayjs(),
-        payment_method: BANK_TRANSFER_PAYMENT_METHOD,
-        settlement_type: 'normal',
-        notes: t('app.kuaicaiwu.common.createdFromSourceNote', {
-          source: pullFromReceivableAction.sourceLabel,
-          code: data.source_code,
-        }),
+      // 预览结果交给新建页签填写，列表上不再开填写弹窗
+      openFinancePullFormPage<ReceiptPullPreview>(navigate, RECEIPT_ROUTE, {
+        kind: 'receivable',
+        sourceIds,
+        preview: data,
       });
-      setPullPreviewOpen(true);
     } catch (e: any) {
       messageApi.error(
         e?.response?.data?.detail?.message || e?.response?.data?.detail || e?.message || t(`${R}.loadSourceFailed`),
       );
-      resetPullPreview();
       options?.reopenSourceModal?.();
     } finally {
       hideLoading();
-      setPullPreviewLoading(false);
     }
   };
 
@@ -630,7 +604,7 @@ const ReceiptsPage: React.FC = () => {
         messageApi.warning(getApiErrorMessage(linkError, t('app.kuaicaiwu.notes.linkFailed')));
       }
       messageApi.success(t(`${R}.pullCreateSuccess`, { target: pullFromReceivableAction.targetLabel }));
-      resetPullPreview();
+      leaveReceiptFormPage();
       actionRef.current?.reload();
       return true;
     } catch (e: any) {
@@ -900,14 +874,6 @@ const ReceiptsPage: React.FC = () => {
     [t],
   );
 
-  const pullPreviewMaxPush =
-    Number(
-      pullPreviewData?.max_push_total
-        ?? (pullPreviewData?.items || []).reduce(
-          (sum, row) => sum + Number(row.max_push_quantity ?? 0),
-          0,
-        ),
-    ) || 0;
   const formatPullMoney = (v: number) =>
     formatCurrencyAmount(v || 0);
 
@@ -1436,6 +1402,8 @@ const ReceiptsPage: React.FC = () => {
       if (formPageInitRef.current === initKey) return;
       formPageInitRef.current = initKey;
       setEditingForForm(null);
+      // 取单新建页签的初值由下方取单草稿 effect 灌入 pullForm，这里不碰空白表单
+      if (isPullCreatePage) return;
       const copyState = location.state as ReceiptCopySeedState | null;
       const seed = copyState?.receiptCopySeed;
       const base = {
@@ -1474,12 +1442,72 @@ const ReceiptsPage: React.FC = () => {
     isCreatePage,
     isEditPage,
     isFormPage,
+    isPullCreatePage,
     leaveReceiptFormPage,
     location.key,
     location.state,
     messageApi,
     t,
   ]);
+
+  // 取单新建页签：预览草稿由取单弹窗经 location.state 交过来，每个页签只灌一次初值
+  useEffect(() => {
+    if (!isPullCreatePage) return;
+    const appliedKey = `pull-${location.key}`;
+    if (pullFormAppliedRef.current === appliedKey) return;
+    pullFormAppliedRef.current = appliedKey;
+    setPullPreviewSourceIds(pullDraft?.sourceIds ?? []);
+    setPullPreviewData(pullDraft?.preview ?? null);
+    if (!pullDraft) return;
+    const data = pullDraft.preview;
+    const maxPush =
+      Number(
+        data.max_push_total ??
+          (data.items || []).reduce(
+            (sum, row) => sum + Number(row.max_push_quantity ?? 0),
+            0,
+          ),
+      ) || 0;
+    pullForm.setFieldsValue({
+      source_code: data.source_code,
+      customer_id: data.customer_id,
+      customer_name: data.customer_name,
+      total_amount: maxPush > 0 ? maxPush : undefined,
+      receipt_date: dayjs(),
+      payment_method: BANK_TRANSFER_PAYMENT_METHOD,
+      settlement_type: 'normal',
+      notes: t('app.kuaicaiwu.common.createdFromSourceNote', {
+        source: pullFromReceivableAction.sourceLabel,
+        code: data.source_code,
+      }),
+    });
+  }, [isPullCreatePage, pullDraft, location.key, pullForm, t, pullFromReceivableAction.sourceLabel]);
+
+  /** 取单新建页签没有「先存草稿」：只留主按钮（与原取单弹窗的确定一致） */
+  const pullFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveReceiptFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {t('app.kuaizhizao.menu.finance-management.receipts.new')}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveReceiptFormPage}
+        onSaveDraft={submitPullFormPage}
+        onPrimarySubmit={submitPullFormPage}
+        isCreatePage
+        showSaveDraft={false}
+        primaryCreateLabel={pullFromReceivableAction.targetLabel}
+        primaryLoading={pullSubmitting}
+      />
+    </>
+  );
 
   const receiptFormPageHeader = (
     <>
@@ -1531,6 +1559,44 @@ const ReceiptsPage: React.FC = () => {
   };
 
   if (isFormPage) {
+    if (isPullCreatePage) {
+      return (
+        <DocumentFormPageLayout header={pullFormPageHeader}>
+          <Spin spinning={pullSubmitting}>
+            <div className="form-modal-content-inner">
+              {!pullDraft ? (
+                <Alert type="error" showIcon title={t('app.kuaicaiwu.pullForm.draftMissing')} />
+              ) : pullPreviewData ? (
+                <ProForm
+                  key={`pull-receipt-${pullPreviewSourceIds.join('-')}`}
+                  form={pullForm}
+                  grid={false}
+                  layout="vertical"
+                  submitter={false}
+                  onFinish={handlePullCreateSubmit}
+                  onFinishFailed={({ errorFields }) => {
+                    const first = errorFields?.[0];
+                    const errText = first?.errors?.filter(Boolean)[0];
+                    messageApi.error(
+                      errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                    );
+                  }}
+                  scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+                >
+                  <ReceiptVoucherFormBody
+                    mode="pull"
+                    bankAccounts={bankAccounts}
+                    customerOptions={customerOptions}
+                    paymentMethodOptions={paymentMethodOptions}
+                    settlementTypeOptions={receiptSettlementTypeOptions}
+                  />
+                </ProForm>
+              ) : null}
+            </div>
+          </Spin>
+        </DocumentFormPageLayout>
+      );
+    }
     const showPullLines = isCreatePage || editingForForm?.status === 'Draft';
     return (
       <>
@@ -1650,10 +1716,10 @@ onCreate={() => navigate(receiptCreatePath())}
                   if (!row) return;
                   navigate(receiptCreatePath(), {
                     state: {
+                      // 只放原始值：history.state 会被结构化克隆，dayjs 进去会丢原型（收款日期由新建页取当天）
                       receiptCopySeed: {
                         customer_id: row.customer_id,
                         total_amount: row.total_amount,
-                        receipt_date: dayjs(),
                         payment_method: row.payment_method,
                         settlement_type: row.settlement_type || 'normal',
                         bank_account_id: row.bank_account_id,
@@ -1723,76 +1789,6 @@ onCreate={() => navigate(receiptCreatePath())}
         pullQuery={pullFromReceivableQuery.pullQuery}
         okText={pullFromReceivableAction.targetLabel}
       />
-
-      <Modal
-        title={t(`${R}.pullFormTitle`)}
-        open={pullPreviewOpen}
-        destroyOnHidden
-        width={MODAL_CONFIG.STANDARD_WIDTH}
-        zIndex={pullPreviewZIndex}
-        onCancel={resetPullPreview}
-        okText={pullFromReceivableAction.targetLabel}
-        cancelText={t('common.cancel')}
-        confirmLoading={pullSubmitting}
-        onOk={() => void pullForm.submit()}
-        okButtonProps={{
-          disabled: !pullPreviewData || pullPreviewMaxPush <= 0,
-        }}
-      >
-        {pullPreviewData ? (
-              <ProForm
-                key={`pull-receipt-${pullPreviewSourceIds.join('-')}`}
-                form={pullForm}
-                submitter={false}
-                onFinish={handlePullCreateSubmit}
-                layout="vertical"
-                {...financeFormGridProps}
-              >
-                <ProFormText name="source_code" label={t(`${R}.pullCol.receivableCode`)} readonly colProps={financeColHalf} />
-                <ProFormText name="customer_id" hidden />
-                <ProFormText name="customer_name" label={t('app.kuaicaiwu.common.customer')} readonly colProps={financeColHalf} />
-                <ProFormDigit
-                  name="total_amount"
-                  label={t(`${R}.col.amount`)}
-                  min={0.01}
-                  rules={[{ required: true, message: t(`${R}.col.amount`) }]}
-                  fieldProps={financeAmountDigitFieldProps}
-                  colProps={financeColHalf}
-                />
-                <ProFormDatePicker
-                  name="receipt_date"
-                  label={t(`${R}.col.receiptDate`)}
-                  rules={[{ required: true }]}
-                  fieldProps={{ style: { width: '100%' } }}
-                  colProps={financeColHalf}
-                />
-                <ProFormSelect
-                  name="payment_method"
-                  label={t(`${R}.col.paymentMethod`)}
-                  options={paymentMethodOptions}
-                  rules={[{ required: true, message: t(`${R}.selectPaymentMethod`) }]}
-                  colProps={financeColHalf}
-                />
-                <ProFormSelect
-                  name="settlement_type"
-                  label={t(`${R}.settlementType.label`)}
-                  options={receiptSettlementTypeOptions}
-                  initialValue="normal"
-                  colProps={financeColHalf}
-                />
-                <LedgerAccountFormFields
-                  accounts={bankAccounts}
-                  accountLabel={t(`${R}.bankAccount`)}
-                  noteLabel={t(`${R}.bankAccountNote`)}
-                  acceptanceNoteDirection="receivable"
-                  partnerFieldName="customer_id"
-                />
-                <ReceiptCounterpartyPayerFormSection />
-                <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 3 }} colProps={financeColFull} />
-                <DocumentAttachmentsField category="receipt_attachments" />
-              </ProForm>
-        ) : null}
-      </Modal>
 
       <FinanceVoucherDetailDrawer
         kind="receipt"

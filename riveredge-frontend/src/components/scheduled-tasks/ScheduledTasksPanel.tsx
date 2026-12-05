@@ -501,7 +501,7 @@ export const ScheduledTasksPanel: React.FC<ScheduledTasksPanelProps> = ({
             : presetItems;
           return { data: filtered, success: true, total: filtered.length };
         }}
-        toolBarRender={() => [
+        toolBarActionsAfterBatch={[
           <Button
             key="sync"
             icon={<ReloadOutlined />}

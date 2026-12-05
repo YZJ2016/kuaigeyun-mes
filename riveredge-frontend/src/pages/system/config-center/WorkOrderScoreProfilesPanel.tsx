@@ -4,6 +4,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { App, Button, Card, Col, InputNumber, Row, Select, Space, Typography } from 'antd';
+import { SaveOutlined } from '@ant-design/icons';
 import { batchUpdateProcessParameters } from '../../../services/businessConfig';
 import { workOrderApi } from '../../../apps/kuaizhizao/services/work-order';
 
@@ -220,7 +221,7 @@ export const WorkOrderScoreProfilesPanel: React.FC<WorkOrderScoreProfilesPanelPr
         t('pages.system.configCenter.scoreProfiles.pickingDesc'),
         pickingSum,
       )}
-      <Button type="primary" loading={saving} onClick={handleSave}>
+      <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={handleSave}>
         {t('pages.system.configCenter.scoreProfiles.saveButton')}
       </Button>
     </Card>

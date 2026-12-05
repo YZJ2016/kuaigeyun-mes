@@ -45,6 +45,12 @@ from apps.kuaizhizao.services.order_change.helpers import (
     line_amount,
     resolve_sales_line_change,
 )
+from apps.kuaizhizao.utils.document_line_material_snapshot import (
+    apply_snapshot_to_line_dict,
+    partner_snapshot_fields_from_source_line,
+    resolve_line_material_snapshots,
+    snapshot_kwargs_for_orm,
+)
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 from infra.services.business_config_service import BusinessConfigService
@@ -53,7 +59,7 @@ from apps.kuaizhizao.services.kuaizhizao_data_scope import (
     assert_sales_order_child_row_visible,
 )
 from loguru import logger
-from core.utils.timezone_utils import resolve_business_datetime
+from core.utils.timezone_utils import resolve_business_datetime, to_site_date
 
 SALES_ORDER_CHANGE_HEADER_FIELDS = frozenset({"customer_order_no"})
 
@@ -149,10 +155,15 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             material_name=item.material_name,
             material_spec=item.material_spec,
             material_unit=item.material_unit,
+            **partner_snapshot_fields_from_source_line(item),
             before_quantity=item.before_quantity,
             after_quantity=item.after_quantity,
+            before_aux_quantity=item.before_aux_quantity,
+            after_aux_quantity=item.after_aux_quantity,
+            after_aux_unit=item.after_aux_unit,
             before_unit_price=item.before_unit_price,
             after_unit_price=item.after_unit_price,
+            tax_rate=item.tax_rate,
             before_delivery_date=item.before_delivery_date,
             after_delivery_date=item.after_delivery_date,
             before_amount=item.before_amount,
@@ -175,6 +186,8 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             customer_name=doc.customer_name,
             change_category=doc.change_category,
             change_reason=doc.change_reason,
+            change_date=doc.change_date,
+            effective_date=doc.effective_date,
             status=doc.status,
             review_status=doc.review_status,
             before_total_quantity=doc.before_total_quantity,
@@ -219,6 +232,16 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             int(i.id): i
             for i in await SalesOrderItem.filter(tenant_id=tenant_id, sales_order_id=order.id).all()
         }
+        add_line_snapshots = await resolve_line_material_snapshots(
+            tenant_id,
+            partner_type="customer",
+            partner_id=order.customer_id,
+            material_ids=[
+                int(p.material_id)
+                for p in items
+                if p.change_type == OrderChangeLineType.LINE_ADD.value and p.material_id
+            ],
+        )
         before_qty = Decimal("0")
         before_amt = Decimal("0")
         after_qty = Decimal("0")
@@ -230,12 +253,24 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             if payload.change_type == OrderChangeLineType.LINE_ADD.value:
                 if not payload.material_id:
                     raise BusinessLogicError("新增行必须选择物料")
+                if payload.tax_rate is None:
+                    raise ValidationError("新增行必须填写税率")
                 change_type, diff = resolve_sales_line_change(None, payload)
                 b_amt = Decimal("0")
                 a_amt = line_amount(diff["after_quantity"], diff["after_unit_price"])
                 after_qty += diff["after_quantity"]
                 after_amt += a_amt
                 line_types.append(change_type)
+                # 新增行没有原订单行可沿用：型号取物料主数据，客户料号按客户映射补全
+                line_snapshot = {
+                    "material_spec": payload.material_spec,
+                    "material_model": getattr(payload, "material_model", None),
+                    "partner_material_code": getattr(payload, "partner_material_code", None),
+                    "partner_material_name": getattr(payload, "partner_material_name", None),
+                }
+                add_material_id = int(payload.material_id)
+                if add_material_id in add_line_snapshots:
+                    apply_snapshot_to_line_dict(line_snapshot, add_line_snapshots[add_material_id])
                 rows.append({
                     "line_no": payload.line_no or idx,
                     "source_item_id": None,
@@ -243,10 +278,18 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                     "material_id": payload.material_id,
                     "material_code": payload.material_code,
                     "material_name": payload.material_name,
-                    "material_spec": payload.material_spec,
+                    **snapshot_kwargs_for_orm(line_snapshot),
                     "material_unit": payload.material_unit,
+                    "tax_rate": payload.tax_rate,
                     "before_quantity": diff["before_quantity"],
                     "after_quantity": diff["after_quantity"],
+                    "before_aux_quantity": None,
+                    "after_aux_quantity": (
+                        Decimal(str(payload.after_aux_quantity))
+                        if getattr(payload, "after_aux_quantity", None) is not None
+                        else None
+                    ),
+                        "after_aux_unit": (getattr(payload, "after_aux_unit", None) or "").strip() or None,
                     "before_unit_price": diff["before_unit_price"],
                     "after_unit_price": diff["after_unit_price"],
                     "before_delivery_date": diff["before_delivery_date"],
@@ -278,9 +321,14 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                 "material_code": src.material_code,
                 "material_name": src.material_name,
                 "material_spec": src.material_spec,
+                **partner_snapshot_fields_from_source_line(src),
                 "material_unit": src.material_unit,
+                # 税率：改单传了用传的，否则沿用原订单行的
+                "tax_rate": payload.tax_rate if payload.tax_rate is not None else src.tax_rate,
                 "before_quantity": diff["before_quantity"],
                 "after_quantity": diff["after_quantity"],
+                "before_aux_quantity": diff["before_aux_quantity"],
+                "after_aux_quantity": diff["after_aux_quantity"],
                 "before_unit_price": diff["before_unit_price"],
                 "after_unit_price": diff["after_unit_price"],
                 "before_delivery_date": diff["before_delivery_date"],
@@ -322,9 +370,13 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                 "material_code": src.material_code,
                 "material_name": src.material_name,
                 "material_spec": src.material_spec,
+                **partner_snapshot_fields_from_source_line(src),
                 "material_unit": src.material_unit,
+                "tax_rate": src.tax_rate,
                 "before_quantity": src.order_quantity,
                 "after_quantity": src.order_quantity,
+                "before_aux_quantity": getattr(src, "aux_quantity", None),
+                "after_aux_quantity": getattr(src, "aux_quantity", None),
                 "before_unit_price": src.unit_price,
                 "after_unit_price": src.unit_price,
                 "before_delivery_date": src.delivery_date,
@@ -347,6 +399,7 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                 customer_name=order.customer_name,
                 change_reason=change_reason,
                 change_category="MIXED",
+                change_date=to_site_date(resolve_business_datetime()),
                 status=DocumentStatus.DRAFT.value,
                 review_status=ReviewStatus.PENDING.value,
                 before_total_quantity=before_qty,
@@ -387,6 +440,8 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                 customer_name=order.customer_name,
                 change_reason=data.change_reason,
                 change_category=data.change_category or infer_change_category(line_types),
+                # 变更申请日期：传了用传的，否则取当天
+                change_date=data.change_date or to_site_date(resolve_business_datetime()),
                 effective_date=data.effective_date,
                 status=DocumentStatus.DRAFT.value,
                 review_status=ReviewStatus.PENDING.value,
@@ -469,7 +524,11 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                 doc.change_category = data.change_category or infer_change_category(line_types)
 
             doc.change_reason = data.change_reason
-            doc.effective_date = data.effective_date
+            # 申请日期/计划生效日期：没传沿用原值，显式传 null 才清空
+            if "effective_date" in data.model_fields_set:
+                doc.effective_date = data.effective_date
+            if "change_date" in data.model_fields_set:
+                doc.change_date = data.change_date
             if "header_changes" in data.model_fields_set:
                 doc.header_changes = self._sanitize_header_changes(data.header_changes)
             doc.attachments = data.attachments
@@ -943,7 +1002,20 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
         old_qty = Decimal(str(order.total_quantity or 0))
         items = await SalesOrderChangeItem.filter(tenant_id=tenant_id, change_order_id=doc.id).all()
 
-        from apps.kuaizhizao.services.sales_order_service import _normalize_customer_order_no
+        from apps.kuaizhizao.services.sales_order_service import (
+            SalesOrderService,
+            _normalize_customer_order_no,
+        )
+        from apps.kuaizhizao.constants.price_type import DEFAULT_SALES_PRICE_TYPE
+        from apps.kuaizhizao.utils.sales_price_amount import stored_sales_line_amount
+
+        # 生效时行金额与销售订单建单同口径：按订单价格类型与行税率落库，赠品为 0
+        order_price_type = getattr(order, "price_type", None) or DEFAULT_SALES_PRICE_TYPE
+
+        def _order_line_amount(qty: Decimal, price: Decimal, tax_rate: Decimal, *, is_gift: bool) -> Decimal:
+            return SalesOrderService._money(
+                stored_sales_line_amount(qty, price, tax_rate, order_price_type, is_gift=is_gift)
+            )
 
         async with in_transaction():
             header_customer_order_sync = False
@@ -957,8 +1029,6 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                     if hasattr(order, field):
                         setattr(order, field, val)
 
-            total_qty = Decimal("0")
-            total_amt = Decimal("0")
             for ch in items:
                 if ch.change_type == OrderChangeLineType.LINE_ADD.value:
                     qty = Decimal(str(ch.after_quantity or 0))
@@ -968,25 +1038,41 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                         raise BusinessLogicError("新增行缺少物料")
                     if not delivery:
                         raise BusinessLogicError("新增行缺少交货日期")
-                    item_amt = line_amount(qty, price)
+                    if ch.tax_rate is None:
+                        raise BusinessLogicError("新增行缺少税率，请重新编辑变更单并填写税率后再生效")
+                    tax_rate = Decimal(str(ch.tax_rate))
+                    item_amt = _order_line_amount(qty, price, tax_rate, is_gift=False)
+                    existing_line_nos = [
+                        int(v)
+                        for v in await SalesOrderItem.filter(
+                            tenant_id=tenant_id, sales_order_id=order.id
+                        ).values_list("line_no", flat=True)
+                        if v
+                    ]
                     await SalesOrderItem.create(
                         tenant_id=tenant_id,
                         sales_order_id=order.id,
+                        line_no=(max(existing_line_nos) + 1) if existing_line_nos else 1,
                         material_id=ch.material_id,
                         material_code=ch.material_code or "",
                         material_name=ch.material_name or "",
                         material_spec=ch.material_spec,
+                        **partner_snapshot_fields_from_source_line(ch),
                         material_unit=ch.material_unit or "",
+                        # 新增行的副数量读变更行（新增行没有来源行可沿用）
+                        aux_quantity=ch.after_aux_quantity,
+                        aux_unit=ch.after_aux_unit,
+                        unit_conversion_rate=None,
                         order_quantity=qty,
                         delivered_quantity=Decimal("0"),
                         remaining_quantity=qty,
                         unit_price=price,
-                        tax_rate=Decimal("0"),
+                        tax_rate=tax_rate,
                         total_amount=item_amt,
                         delivery_date=delivery,
+                        notes=ch.notes,
+                        customer_order_no=getattr(order, "customer_order_no", None),
                     )
-                    total_qty += qty
-                    total_amt += item_amt
                     continue
 
                 if not ch.source_item_id:
@@ -1002,16 +1088,26 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                 so_item.order_quantity = ch.after_quantity or so_item.order_quantity
                 so_item.unit_price = ch.after_unit_price or so_item.unit_price
                 so_item.delivery_date = ch.after_delivery_date or so_item.delivery_date
+                if ch.tax_rate is not None:
+                    so_item.tax_rate = Decimal(str(ch.tax_rate))
+                # 副数量：变更行填了变更后副数量才改订单行，没填保持订单行原值
+                if ch.after_aux_quantity is not None:
+                    so_item.aux_quantity = Decimal(str(ch.after_aux_quantity))
                 delivered = Decimal(str(so_item.delivered_quantity or 0))
                 so_item.remaining_quantity = max(Decimal("0"), so_item.order_quantity - delivered)
-                so_item.total_amount = line_amount(so_item.order_quantity, so_item.unit_price)
+                so_item.total_amount = _order_line_amount(
+                    Decimal(str(so_item.order_quantity or 0)),
+                    Decimal(str(so_item.unit_price or 0)),
+                    Decimal(str(so_item.tax_rate or 0)),
+                    is_gift=bool(getattr(so_item, "is_gift", False)),
+                )
                 await so_item.save()
-                total_qty += so_item.order_quantity
-                total_amt += so_item.total_amount
 
-            remaining_items = await SalesOrderItem.filter(tenant_id=tenant_id, sales_order_id=order.id).all()
-            order.total_quantity = sum((Decimal(str(i.order_quantity or 0)) for i in remaining_items), Decimal("0"))
-            order.total_amount = sum((Decimal(str(i.total_amount or 0)) for i in remaining_items), Decimal("0"))
+            # 表头合计沿用销售订单自己的「明细汇总」入口，不在这里另写一套求和
+            await SalesOrderService._sync_sales_order_header_from_items(tenant_id, order.id)
+            synced = await SalesOrder.get(id=order.id)
+            order.total_quantity = synced.total_quantity
+            order.total_amount = synced.total_amount
             user_info = await self.get_user_info(operator_id)
             order.updated_by = operator_id
             order.updated_by_name = user_info["name"]

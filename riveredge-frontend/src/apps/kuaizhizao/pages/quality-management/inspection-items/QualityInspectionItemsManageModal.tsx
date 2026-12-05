@@ -5,8 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
-import { ProForm } from '@ant-design/pro-components';
-import { App, Form, Modal, Spin } from 'antd';
+import { App, Modal } from 'antd';
 import { UniTable } from '../../../../../components/uni-table';
 import { MODAL_CONFIG } from '../../../../../components/layout-templates/constants';
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
@@ -21,19 +20,11 @@ import {
   renderIsActiveTag,
 } from '../../equipment-management/shared/equipmentMasterDataDetail';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
-import {
-  buildQualityInspectionItemPayloadFromForm,
-  qualityInspectionItemToFormValues,
-  type QualityInspectionItemRecord,
-} from '../../../utils/qualityInspectionItemSnapshot';
-import {
-  defaultValueSpec,
-  normalizeSamplingSpec,
-  normalizeValueType,
-} from '../../../types/inspectionStepSpec';
+import type { QualityInspectionItemRecord } from '../../../utils/qualityInspectionItemSnapshot';
+import { normalizeValueType } from '../../../types/inspectionStepSpec';
 import { InspectionSamplingTypeTag, InspectionValueTypeTag } from '../../../components/inspectionStepTableBadges';
 import { valueTypeOptions } from '../../../components/InspectionStepValueSpecFields';
-import { QualityInspectionItemFormFields } from './QualityInspectionItemFormFields';
+import { QualityInspectionItemFormModal } from './QualityInspectionItemFormModal';
 
 const P = 'app.kuaizhizao.quality.inspectionItem';
 const RESOURCE = 'kuaizhizao:quality-management-inspection-items';
@@ -51,72 +42,29 @@ export const QualityInspectionItemsManageModal: React.FC<QualityInspectionItemsM
   const { message } = App.useApp();
   const perms = useResourcePermissions(RESOURCE);
   const actionRef = useRef<ActionType>();
-  const formRef = useRef<any>(null);
-  const [form] = Form.useForm();
   const [formOpen, setFormOpen] = useState(false);
-  const [formLoading, setFormLoading] = useState(false);
-  const [formSubmitting, setFormSubmitting] = useState(false);
-  const [editingItem, setEditingItem] = useState<QualityInspectionItemRecord | null>(null);
-  const [createCodeSessionKey, setCreateCodeSessionKey] = useState(0);
+  const [editingTarget, setEditingTarget] = useState<QualityInspectionItemRecord | null>(null);
 
   const typeLabelMap = useMemo(() => {
     const opts = valueTypeOptions(t);
     return Object.fromEntries(opts.map((o) => [o.value, o.label]));
   }, [t]);
 
-  const isCreate = editingItem == null;
-
-  const resetCreateForm = useCallback(() => {
-    setEditingItem(null);
-    setCreateCodeSessionKey((k) => k + 1);
-    form.resetFields();
-    form.setFieldsValue({
-      value_type: 'boolean',
-      value_spec: defaultValueSpec('boolean', t),
-      sampling_type: 'full',
-      sampling_spec: normalizeSamplingSpec(undefined),
-      is_active: true,
-    });
-  }, [form, t]);
-
-  const closeForm = useCallback(() => {
-    setFormOpen(false);
-    setEditingItem(null);
-    form.resetFields();
-  }, [form]);
-
+  // 管理弹窗关闭时一并收起里面新建/编辑弹窗
   useEffect(() => {
-    if (!open) {
-      closeForm();
-    }
-  }, [open, closeForm]);
+    if (!open) setFormOpen(false);
+  }, [open]);
 
-  const openCreate = () => {
-    resetCreateForm();
+  const openCreate = useCallback(() => {
+    setEditingTarget(null);
     setFormOpen(true);
-  };
+  }, []);
 
-  const openEdit = useCallback(
-    async (record: QualityInspectionItemRecord) => {
-      if (!record.id) return;
-      setFormOpen(true);
-      setFormLoading(true);
-      setEditingItem(record);
-      try {
-        const loaded = (await qualityInspectionItemsApi.get(record.id)) as QualityInspectionItemRecord;
-        setEditingItem(loaded);
-        form.resetFields();
-        form.setFieldsValue(qualityInspectionItemToFormValues(loaded, t));
-      } catch (e: unknown) {
-        message.error(e instanceof Error ? e.message : t('common.loadFailed'));
-        setFormOpen(false);
-        setEditingItem(null);
-      } finally {
-        setFormLoading(false);
-      }
-    },
-    [form, message, t],
-  );
+  const openEdit = useCallback((record: QualityInspectionItemRecord) => {
+    if (!record.id) return;
+    setEditingTarget(record);
+    setFormOpen(true);
+  }, []);
 
   const executeDelete = useCallback(
     async (keys: React.Key[]) => {
@@ -128,26 +76,6 @@ export const QualityInspectionItemsManageModal: React.FC<QualityInspectionItemsM
     },
     [message, t],
   );
-
-  const handleSubmit = async (values: Record<string, unknown>) => {
-    setFormSubmitting(true);
-    try {
-      const payload = buildQualityInspectionItemPayloadFromForm(values, t);
-      if (editingItem?.id) {
-        await qualityInspectionItemsApi.update(editingItem.id, payload);
-        message.success(t('common.updateSuccess'));
-      } else {
-        await qualityInspectionItemsApi.create(payload);
-        message.success(t('common.createSuccess'));
-      }
-      actionRef.current?.reload();
-      closeForm();
-    } catch (e: unknown) {
-      message.error(e instanceof Error ? e.message : t('common.saveFailed'));
-    } finally {
-      setFormSubmitting(false);
-    }
-  };
 
   const columns: ProColumns<QualityInspectionItemRecord>[] = useMemo(
     () =>
@@ -283,45 +211,12 @@ export const QualityInspectionItemsManageModal: React.FC<QualityInspectionItemsM
         />
       </Modal>
 
-      <Modal
-        title={isCreate ? t(`${P}.create`) : t(`${P}.edit`)}
+      <QualityInspectionItemFormModal
         open={formOpen}
-        onCancel={closeForm}
-        width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
-        destroyOnHidden
-        confirmLoading={formSubmitting}
-        okText={t('common.save')}
-        cancelText={t('common.cancel')}
-        onOk={() => void formRef.current?.submit?.()}
-      >
-        <Spin spinning={formLoading || formSubmitting}>
-          <div className="form-modal-content-inner">
-            <ProForm
-              formRef={formRef}
-              form={form}
-              grid={false}
-              layout="vertical"
-              submitter={false}
-              onFinish={handleSubmit}
-              onFinishFailed={({ errorFields }) => {
-                const first = errorFields?.[0];
-                const errText = first?.errors?.filter(Boolean)[0];
-                message.error(errText || t('components.layoutTemplates.formModal.checkFormHint'));
-              }}
-              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
-            >
-              <QualityInspectionItemFormFields
-                form={form}
-                formRef={formRef}
-                isCreate={isCreate}
-                editingId={editingItem?.id}
-                current={editingItem}
-                createCodeSessionKey={createCodeSessionKey}
-              />
-            </ProForm>
-          </div>
-        </Spin>
-      </Modal>
+        editingItem={editingTarget}
+        onClose={() => setFormOpen(false)}
+        onSaved={() => actionRef.current?.reload()}
+      />
     </>
   );
 };

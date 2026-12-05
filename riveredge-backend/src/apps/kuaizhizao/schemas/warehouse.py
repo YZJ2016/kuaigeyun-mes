@@ -974,6 +974,7 @@ class SalesDeliveryWithItemsResponse(SalesDeliveryResponse):
 
 class SalesDeliveryItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """销售出库单明细基础schema"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     sales_order_item_id: Optional[int] = Field(None, description="销售订单明细ID")
     shipment_notice_item_id: Optional[int] = Field(None, description="发货通知明细ID")
     customer_order_no: Optional[str] = Field(None, max_length=100, description="客户订单号（来源销售订单）")
@@ -981,6 +982,9 @@ class SalesDeliveryItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
     material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
+    material_model: Optional[str] = Field(None, max_length=200, description="物料型号")
+    partner_material_code: Optional[str] = Field(None, max_length=100, description="客户料号")
+    partner_material_name: Optional[str] = Field(None, max_length=200, description="客户品名")
     material_unit: str = Field(..., max_length=20, description="物料单位")
     delivery_quantity: float = Field(..., gt=0, description="出库数量")
     unit_price: float = Field(..., ge=0, description="单价")
@@ -1333,6 +1337,11 @@ class SalesReturnBase(BaseSchema):
     total_amount: Optional[float] = Field(None, ge=0, description="总金额（字段权限隐藏时为 null）")
     currency_code: Optional[str] = Field("CNY", max_length=20, description="币种代码")
     exchange_rate: Decimal = Field(default=Decimal("1"), gt=0, description="汇率（相对本位币）")
+    price_type: Optional[str] = Field(
+        None,
+        max_length=20,
+        description="价格类型：含税(tax_inclusive)/不含税(tax_exclusive)，继承销售订单/出库单",
+    )
     shipping_method: Optional[str] = Field(None, max_length=50, description="退货方式")
     tracking_number: Optional[str] = Field(None, max_length=100, description="物流单号")
     shipping_address: Optional[str] = Field(None, description="退货地址")
@@ -1393,6 +1402,7 @@ class SalesReturnListPaginatedResponse(BaseSchema):
 
 class SalesReturnItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """销售退货单明细基础schema"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     # 关联原销售出库单明细 / 销售订单行
     sales_delivery_item_id: Optional[int] = Field(None, description="销售出库单明细ID")
     sales_order_item_id: Optional[int] = Field(None, description="销售订单明细ID")
@@ -1407,7 +1417,10 @@ class SalesReturnItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     material_unit: str = Field(..., max_length=20, description="物料单位")
     return_quantity: float = Field(..., gt=0, description="退货数量")
     unit_price: float = Field(..., ge=0, description="单价")
+    tax_rate: float = Field(0, ge=0, le=100, description="税率（%），来源销售出库行")
     total_amount: float = Field(..., ge=0, description="金额")
+    warehouse_id: Optional[int] = Field(None, description="行退货入库仓库ID（不传取表头仓，落在行上）")
+    warehouse_name: Optional[str] = Field(None, max_length=100, description="行退货入库仓库名称")
     location_id: Optional[int] = Field(None, description="库位ID")
     location_code: Optional[str] = Field(None, max_length=50, description="库位编码")
     

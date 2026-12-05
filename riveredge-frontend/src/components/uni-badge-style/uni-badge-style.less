@@ -1,0 +1,48 @@
+/**
+ * 状态徽章外观（类名 `uni-badge-style`）。
+ * 浅底 + 描边 + 语义色字，简约与多彩同一套；字号跟随系统字号。
+ * 只挂在 StatusTag / 单据状态徽章上，不作用到 MarkerTag。
+ */
+
+.ant-tag.uni-badge-style {
+  font-weight: var(--ant-font-weight, 400);
+  font-size: var(--ant-font-size, 14px) !important;
+  line-height: var(--ant-line-height, 1.5715) !important;
+}
+
+.ant-tag.uni-badge-style.ant-tag-success,
+.ant-tag.uni-badge-style.ant-tag-green {
+  color: var(--ant-color-success-text, var(--ant-color-success)) !important;
+  background: var(--ant-color-success-bg) !important;
+  border-color: var(--ant-color-success-border) !important;
+}
+
+.ant-tag.uni-badge-style.ant-tag-processing,
+.ant-tag.uni-badge-style.ant-tag-blue {
+  color: var(--ant-color-primary-text, var(--ant-color-primary)) !important;
+  background: var(--ant-color-primary-bg) !important;
+  border-color: var(--ant-color-primary-border, color-mix(in srgb, var(--ant-color-primary) 22%, transparent)) !important;
+}
+
+.ant-tag.uni-badge-style.ant-tag-warning,
+.ant-tag.uni-badge-style.ant-tag-gold,
+.ant-tag.uni-badge-style.ant-tag-orange {
+  color: var(--ant-color-warning-text, var(--ant-color-warning)) !important;
+  background: var(--ant-color-warning-bg) !important;
+  border-color: var(--ant-color-warning-border) !important;
+}
+
+.ant-tag.uni-badge-style.ant-tag-error,
+.ant-tag.uni-badge-style.ant-tag-red,
+.ant-tag.uni-badge-style.ant-tag-volcano {
+  color: var(--ant-color-error-text, var(--ant-color-error)) !important;
+  background: var(--ant-color-error-bg) !important;
+  border-color: var(--ant-color-error-border) !important;
+}
+
+.ant-tag.uni-badge-style.ant-tag-solid.ant-tag-default,
+.ant-tag.uni-badge-style.ant-tag-solid.re-status-badge-draft {
+  color: var(--ant-color-text-secondary) !important;
+  background: var(--ant-color-fill-quaternary) !important;
+  border-color: var(--ant-color-border-secondary) !important;
+}

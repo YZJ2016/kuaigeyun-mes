@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Button, Empty, Input, Popover, Space, Tooltip, Typography } from 'antd';
 import { CloseCircleOutlined, SearchOutlined } from '@ant-design/icons';
 import { ManufacturingIcons, resolveMenuIconComponent } from '../../utils/manufacturingIcons';
+import './index.less';
 
 export const MENU_ICON_KEYS = Object.keys(ManufacturingIcons).sort((a, b) =>
   a.localeCompare(b, undefined, { sensitivity: 'base' }),
@@ -75,15 +76,15 @@ const MenuIconPicker: React.FC<MenuIconPickerProps> = ({
         onChange={(e) => setKeyword(e.target.value)}
       />
       <div
+        className="menu-icon-picker-grid"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(8, 1fr)',
+          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
           gap: 8,
           marginTop: 10,
           maxHeight: 300,
           overflowY: 'auto',
           overflowX: 'hidden',
-          paddingRight: 2,
         }}
       >
         {filteredKeys.length === 0 ? (
@@ -104,9 +105,11 @@ const MenuIconPicker: React.FC<MenuIconPickerProps> = ({
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 4,
+                    width: '100%',
+                    minWidth: 0,
                     minHeight: 56,
                     padding: '6px 4px',
-                    borderRadius: 8,
+                    borderRadius: 'var(--ant-borderRadius)',
                     border: selected
                       ? '2px solid var(--ant-color-primary)'
                       : '1px solid var(--ant-color-border-secondary)',

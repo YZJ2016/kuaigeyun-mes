@@ -557,21 +557,17 @@ const ApprovalInstanceListPage: React.FC = () => {
             }),
           }}
           showAdvancedSearch={true}
-          toolBarRender={() =>
-            selectedRowKeys.length > 0
-              ? [
-                  <Button
-                    key="batch-approve"
-                    type="primary"
-                    icon={<CheckOutlined />}
-                    loading={batchLoading}
-                    onClick={() => void handleBatchApproval('approve')}
-                  >
-                    批量通过 ({selectedRowKeys.length})
-                  </Button>,
-                ]
-              : []
-          }
+          toolBarActionsAfterDelete={[
+            <Button
+              key="batch-approve"
+              icon={<CheckOutlined />}
+              loading={batchLoading}
+              disabled={selectedRowKeys.length === 0}
+              onClick={() => void handleBatchApproval('approve')}
+            >
+              {t('pages.system.approvalInstances.batchApprove')}
+            </Button>,
+          ]}
           showCreateButton
           createButtonText={t('pages.system.approvalInstances.createButton')}
           onCreate={handleSubmit}

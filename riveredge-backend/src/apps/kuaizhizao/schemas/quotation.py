@@ -26,6 +26,7 @@ from apps.kuaizhizao.services.document_action_policy.types import QuotationCapab
 
 class QuotationItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """报价单明细基础schema"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=100, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
@@ -52,8 +53,9 @@ class QuotationItemCreate(QuotationItemBase):
     pass
 
 
-class QuotationItemUpdate(BaseSchema):
+class QuotationItemUpdate(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """更新报价单明细schema"""
+    line_no: Optional[int] = Field(None, ge=1)
     material_id: Optional[int] = None
     material_code: Optional[str] = Field(None, max_length=100)
     material_name: Optional[str] = Field(None, max_length=200)
@@ -129,6 +131,7 @@ class QuotationBase(BaseSchema):
     shipping_method: Optional[str] = Field(None, max_length=50, description="发货方式")
     payment_terms: Optional[str] = Field(None, max_length=100, description="付款条件")
     currency_code: Optional[str] = Field("CNY", max_length=20, description="币种代码（默认 CNY 人民币）")
+    exchange_rate: Decimal = Field(default=Decimal("1"), gt=0, description="汇率（1 外币 = N 本位币，默认 1）")
 
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[list] = Field(None, description="附件列表")
@@ -166,6 +169,7 @@ class QuotationUpdate(BaseSchema):
     shipping_method: Optional[str] = Field(None, max_length=50)
     payment_terms: Optional[str] = Field(None, max_length=100)
     currency_code: Optional[str] = Field(None, max_length=20)
+    exchange_rate: Optional[Decimal] = Field(None, gt=0, description="汇率（1 外币 = N 本位币）")
     notes: Optional[str] = None
     attachments: Optional[list] = None
     items: Optional[List[QuotationItemCreate]] = None

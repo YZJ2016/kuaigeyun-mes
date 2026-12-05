@@ -53,7 +53,7 @@ import {
   type DeliveryNoticeDetailRecord,
 } from './components/DeliveryNoticeDetailDrawer';
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
-import { UniPullQueryModal, isPullableScope, renderPullCapabilityTag, useUniPullQuery } from '../../../../../components/uni-pull-query';
+import { UniPullQueryModal, isPullableScope, renderPullCapabilityTag, renderPullOpenLineAuxQtyCell, useUniPullQuery } from '../../../../../components/uni-pull-query';
 import { UniTableDetailHeader } from '../../../../../components/uni-table-detail/UniTableDetail';
 import { deliveryNoticeApi, type DeliveryNoticePullLine } from '../../../services/delivery-notice';
 import { getDeliveryNoticeLifecycle } from '../../../utils/deliveryNoticeLifecycle';
@@ -154,6 +154,8 @@ interface DeliveryNotice {
   customer_contact?: string;
   customer_phone?: string;
   planned_delivery_date?: string;
+  /** 送货日期（单据日期）；不填时后端取出库日期/当天 */
+  notice_date?: string | null;
   carrier?: string;
   tracking_number?: string;
   shipping_address?: string;
@@ -413,6 +415,17 @@ const DeliveryNotesPage: React.FC = () => {
         r.tracking_number != null && r.tracking_number !== '' ? String(r.tracking_number) : '-',
     },
     {
+      title: t('app.kuaizhizao.deliveryNote.col.noticeDate'),
+      dataIndex: 'notice_date',
+      width: 132,
+      minWidth: 132,
+      uniTableKeepWidth: true,
+      resizable: false,
+      sorter: true,
+      hideInSearch: true,
+      valueType: 'date',
+    },
+    {
       title: t('app.kuaizhizao.deliveryNote.col.plannedDelivery'),
       dataIndex: 'planned_delivery_date',
       width: 132,
@@ -522,9 +535,14 @@ const DeliveryNotesPage: React.FC = () => {
           material_code: it.material_code || '',
           material_name: it.material_name || '',
           material_unit: it.material_unit || '',
+          material_spec: it.material_spec || undefined,
+          material_model: it.material_model || undefined,
+          partner_material_code: it.partner_material_code || undefined,
+          partner_material_name: it.partner_material_name || undefined,
           ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
           notice_quantity: Number(it.notice_quantity) || 0,
           unit_price: Number(it.unit_price) || 0,
+          line_no: it.line_no,
           delivery_item_id: it.delivery_item_id,
         }));
         const fieldFormValues = await loadDeliveryNoticeFormFieldValues(noticeId);
@@ -538,6 +556,7 @@ const DeliveryNotesPage: React.FC = () => {
           customer_contact: detail.customer_contact,
           customer_phone: detail.customer_phone,
           planned_delivery_date: detail.planned_delivery_date ? dayjs(detail.planned_delivery_date) : undefined,
+          notice_date: detail.notice_date ? dayjs(String(detail.notice_date)) : undefined,
           carrier: detail.carrier,
           tracking_number: detail.tracking_number,
           shipping_address: detail.shipping_address,
@@ -936,16 +955,22 @@ const DeliveryNotesPage: React.FC = () => {
         sales_order_id: standardValues.sales_order_id,
         sales_order_code: standardValues.sales_order_code,
         planned_delivery_date: standardValues.planned_delivery_date ? formatDateTime(standardValues.planned_delivery_date, 'YYYY-MM-DD') : undefined,
+        notice_date: standardValues.notice_date ? formatDateTime(standardValues.notice_date, 'YYYY-MM-DD') : undefined,
         carrier: standardValues.carrier,
         tracking_number: standardValues.tracking_number,
         shipping_address: standardValues.shipping_address,
         notes: standardValues.notes,
         attachments: normalizeDocumentAttachments(standardValues.attachments),
-        items: validItems.map((it: any) => ({
+        items: validItems.map((it: any, index: number) => ({
+          line_no: Number(it.line_no) || index + 1,
           material_id: it.material_id,
           material_code: it.material_code || '',
           material_name: it.material_name || '',
           material_unit: it.material_unit || '',
+          material_spec: it.material_spec || null,
+          material_model: it.material_model || null,
+          partner_material_code: it.partner_material_code || null,
+          partner_material_name: it.partner_material_name || null,
           ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
         notice_quantity: Number(it.notice_quantity) || 0,
           unit_price: Number(it.unit_price) || 0,
@@ -993,16 +1018,22 @@ const DeliveryNotesPage: React.FC = () => {
         sales_order_id: standardValues.sales_order_id,
         sales_order_code: standardValues.sales_order_code,
         planned_delivery_date: standardValues.planned_delivery_date ? formatDateTime(standardValues.planned_delivery_date, 'YYYY-MM-DD') : undefined,
+        notice_date: standardValues.notice_date ? formatDateTime(standardValues.notice_date, 'YYYY-MM-DD') : undefined,
         carrier: standardValues.carrier,
         tracking_number: standardValues.tracking_number,
         shipping_address: standardValues.shipping_address,
         notes: standardValues.notes,
         attachments: normalizeDocumentAttachments(standardValues.attachments),
-        items: validItems.map((it: any) => ({
+        items: validItems.map((it: any, index: number) => ({
+          line_no: Number(it.line_no) || index + 1,
           material_id: it.material_id,
           material_code: it.material_code || '',
           material_name: it.material_name || '',
           material_unit: it.material_unit || '',
+          material_spec: it.material_spec || null,
+          material_model: it.material_model || null,
+          partner_material_code: it.partner_material_code || null,
+          partner_material_name: it.partner_material_name || null,
           ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
         notice_quantity: Number(it.notice_quantity) || 0,
           unit_price: Number(it.unit_price) || 0,
@@ -1067,6 +1098,15 @@ const DeliveryNotesPage: React.FC = () => {
         width: 100,
         align: 'right' as const,
         render: (v: number) => formatQuantity(v),
+      },
+      // 可通知副数量：原出库行启用了双计量时按出库行副数量占用汇总，不按主数量比例反推
+      {
+        title: t('components.uniPullQuery.openLineQty.auxRemaining'),
+        dataIndex: 'remaining_aux_quantity',
+        width: 104,
+        align: 'right' as const,
+        render: (_: unknown, record: DeliveryNoticePullLine) =>
+          renderPullOpenLineAuxQtyCell(record, 'remaining'),
       },
       {
         title: t('app.kuaizhizao.deliveryNote.field.customer'),
@@ -1210,12 +1250,17 @@ const DeliveryNotesPage: React.FC = () => {
       <ProFormText name="sales_delivery_code" hidden />
       <ProFormText name="sales_order_code" hidden />
       <Row gutter={16}>
-        <Col span={12}>
+        <Col span={8}>
           <ProFormItem name="planned_delivery_date" label={t('app.kuaizhizao.deliveryNote.field.plannedDeliveryDate')}>
             <FutureDatePicker getForm={() => activeFormRef.current} t={t} style={{ width: '100%' }} />
           </ProFormItem>
         </Col>
-        <Col span={12}>
+        <Col span={8}>
+          <ProFormItem name="notice_date" label={t('app.kuaizhizao.deliveryNote.field.noticeDate')}>
+            <DatePicker style={{ width: '100%' }} />
+          </ProFormItem>
+        </Col>
+        <Col span={8}>
           <ProFormItem name="carrier" label={t('app.kuaizhizao.deliveryNote.field.carrier')}>
             <Input placeholder={t('app.kuaizhizao.deliveryNote.field.carrierPlaceholder')} />
           </ProFormItem>

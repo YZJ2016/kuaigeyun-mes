@@ -1418,6 +1418,29 @@ class ApplicationService:
             return result
         finally:
             await conn.close()
+
+        bound, globally_bound = await asyncio.gather(
+            ApplicationDedicatedBindingService.fetch_bound_codes_for_tenant(tenant_id),
+            ApplicationDedicatedBindingService.fetch_globally_bound_app_codes(),
+        )
+        # 专用标记以 manifest 为准，只改本次返回。禁止在这个壳层接口上逐条 UPDATE：
+        # 每次读都写会占满连接池，前端 15 秒超时后整页变成「应用加载失败」。
+        for app_dict in result:
+            if ApplicationService.effective_is_dedicated(app_dict):
+                app_dict["is_dedicated"] = True
+        result = await ApplicationService._filter_apps_by_package_whitelist(tenant_id, result)
+        result = ApplicationService._filter_dedicated_for_viewer(
+            result,
+            bound_codes=bound,
+            globally_bound_codes=globally_bound,
+        )
+        # 定制壳菜单深链到 requires_apps（如 haoligo→kuaioa）：启用列表必须含依赖应用，
+        # 否则前端 AppRoutes 不注册 /apps/kuaioa/*，人事等内容区纯白。
+        if is_active is True:
+            result = await ApplicationService._ensure_requires_apps_in_installed_list(
+                tenant_id, result
+            )
+        return result
     
     @staticmethod
     async def _ensure_requires_apps_in_installed_list(

@@ -8,8 +8,9 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ProForm, ProFormText, ProFormTextArea, ProFormSwitch, ProFormInstance } from '@ant-design/pro-components';
-import { App, Button, Tag, Alert, theme, Space, Collapse, Spin } from 'antd';
+import { App, Button, Alert, theme, Space, Collapse, Spin } from 'antd';
 import { DatabaseOutlined } from '@ant-design/icons';
+import { toolbarBatchEnableIcon, toolbarLoadPresetIcon } from '../../../../components/uni-table/toolbarActionSpec';
 import { Lightbulb } from 'lucide-react';
 import { TwoColumnLayout } from '../../../../components/layout-templates';
 import { FEATURE_PAGE_LIST_ITEM_CLASS, FEATURE_PAGE_RIGHT_PANEL_HEADER_STYLE, FEATURE_PAGE_RIGHT_PANEL_NAME_STYLE, FEATURE_PAGE_RIGHT_PANEL_PATH_STYLE, FEATURE_PAGE_RIGHT_PANEL_TITLE_ROW_STYLE } from '../../../../components/layout-templates/constants';
@@ -45,6 +46,7 @@ import {
 } from '../../../../utils/featurePageDisplay';
 import { useNavigationMenuTreeQuery } from '../../../../hooks/useNavigationMenuTreeQuery';
 import { useTrialRunMode } from '../../../../hooks/useTrialRunMode';
+import { StatusTag } from '../../../../constants/statusBadges';
 
 // 去除未使用的 Text, Paragraph
 
@@ -105,9 +107,9 @@ const PageListItem: React.FC<PageListItemProps> = React.memo(
           </div>
         </div>
         {page.autoGenerate && (
-          <Tag color="success" style={{ marginLeft: '8px' }}>
+          <StatusTag color="success" style={{ marginLeft: '8px', flexShrink: 0 }}>
             {enabledTagText}
-          </Tag>
+          </StatusTag>
         )}
       </div>
     );
@@ -610,8 +612,8 @@ const CodeRuleListPage: React.FC = () => {
           <div key="left-batch-actions" style={{ display: 'flex', gap: 8 }}>
             {trialRunMode && (
             <Button
-              type="primary"
               block
+              icon={toolbarLoadPresetIcon()}
               loading={restoreLoading}
               onClick={async () => {
                 try {
@@ -637,8 +639,8 @@ const CodeRuleListPage: React.FC = () => {
             </Button>
             )}
             <Button
-              type="primary"
               block
+              icon={toolbarBatchEnableIcon()}
               loading={enableAllLoading}
               onClick={async () => {
                 try {
@@ -781,6 +783,7 @@ const CodeRuleListPage: React.FC = () => {
                 <Space>
                   {trialRunMode && (
                     <Button
+                      icon={toolbarLoadPresetIcon()}
                       loading={restoreSingleLoading}
                       onClick={async () => {
                         if (!selectedPageCode) {

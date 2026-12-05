@@ -400,6 +400,7 @@ TORTOISE_ORM = {
                 "apps.kuaizhizao.models.sales_forecast",  # 销售预测模型
                 "apps.kuaizhizao.models.sales_forecast_item",  # 销售预测明细模型
                 "apps.kuaizhizao.models.sales_order",  # 销售订单模型
+                "apps.kuaizhizao.models.document_staff_comment",  # 单据员工评论
                 "apps.kuaizhizao.models.sales_order_item",  # 销售订单明细模型
                 "apps.kuaizhizao.models.sales_order_sync_binding",  # 销售订单同步绑定
                 "apps.kuaizhizao.models.purchase_order_sync_binding",  # 采购订单同步绑定

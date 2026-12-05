@@ -453,8 +453,17 @@ class MenuService:
 
         app_fields: Dict[str, Any] = {}
         if "name" in update_data:
-            app_fields["name"] = update_data["name"]
-            app_fields["is_custom_name"] = True
+            submitted = str(update_data["name"] or "").strip()
+            app_fields["name"] = submitted
+            app_code = MenuService._parse_app_root_code(menu.path)
+            manifest_name = ""
+            if app_code:
+                from core.services.application.enabled_apps import read_manifest_data
+
+                manifest = read_manifest_data(app_code)
+                if manifest:
+                    manifest_name = str(manifest.get("name") or "").strip()
+            app_fields["is_custom_name"] = submitted != manifest_name if manifest_name else True
         if "sort_order" in update_data:
             app_fields["sort_order"] = update_data["sort_order"]
             app_fields["is_custom_sort"] = True

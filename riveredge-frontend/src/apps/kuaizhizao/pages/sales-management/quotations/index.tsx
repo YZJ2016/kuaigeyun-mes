@@ -39,6 +39,12 @@ import {
 } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { renderDocumentLineMaterialsPreview } from '../shared/documentLineMaterialsPreview';
+import {
+  SalesDocumentExchangeRateField,
+  resolveSalesDocumentExchangeRate,
+  useApplySalesDocumentExchangeRate,
+  useSalesDocumentBaseCurrency,
+} from '../shared/salesDocumentExchangeRate';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import { ProductScopeColumnTitle } from '../shared/ProductScopeColumnTitle';
 import {
@@ -336,7 +342,7 @@ function toApiDateString(v: unknown): string | undefined {
 }
 
 /** 报价明细表最小横向滚动宽度（避免列换行，以横向滚动为主） */
-const QUOTATION_DETAIL_ITEMS_SCROLL_X = 1180;
+const QUOTATION_DETAIL_ITEMS_SCROLL_X = 1236;
 
 /** 报价单详情内打开下游销售订单时：二层抽屉宽度（zIndex 见组件内 token.zIndexPopupBase + 50） */
 /** 列表树形行（antd Table children） */
@@ -918,6 +924,13 @@ const QuotationsPage: React.FC = () => {
   const [effectiveRuleCode, setEffectiveRuleCode] = useState<string | null>(null);
   const [effectiveAutoGen, setEffectiveAutoGen] = useState<boolean | null>(null);
   const formRef = useRef<any>(null);
+  const quotationBaseCurrency = useSalesDocumentBaseCurrency();
+  const applyQuotationExchangeRate = useApplySalesDocumentExchangeRate({
+    formRef,
+    baseCurrency: quotationBaseCurrency,
+    dateField: 'quotation_date',
+    defaultCurrency: defaultQuotationCurrency,
+  });
   /** 上一次表头预计交货日期，改表头时同步曾跟随表头的明细行 */
   const lastHeaderDeliveryRef = useRef<ReturnType<typeof dayjs> | null>(null);
   const lastPriceTypeRef = useRef<PriceTypeValue>(DEFAULT_SALES_PRICE_TYPE);
@@ -2812,6 +2825,7 @@ const QuotationsPage: React.FC = () => {
     formRef.current?.setFieldsValue({
       items: [defaultQuoteItem],
       currency_code: defaultQuotationCurrency,
+      exchange_rate: 1,
       price_type: DEFAULT_SALES_PRICE_TYPE,
       quotation_date: dayjs(),
     });
@@ -2833,6 +2847,7 @@ const QuotationsPage: React.FC = () => {
           shipping_method: copy.shipping_method,
           payment_terms: copy.payment_terms,
           currency_code: copy.currency_code ?? defaultQuotationCurrency,
+          exchange_rate: copy.exchange_rate,
           price_type: normalizeSalesPriceType(copy.price_type) || DEFAULT_SALES_PRICE_TYPE,
           discount_amount: Number(copy.discount_amount ?? 0) || 0,
           notes: copy.notes,
@@ -2849,6 +2864,7 @@ const QuotationsPage: React.FC = () => {
         formRef.current?.setFieldsValue({
           items: [defaultQuoteItem],
           currency_code: defaultQuotationCurrency,
+          exchange_rate: 1,
           price_type: DEFAULT_SALES_PRICE_TYPE,
           quotation_date: dayjs(),
         });
@@ -2929,6 +2945,7 @@ const QuotationsPage: React.FC = () => {
         shipping_method: detail.shipping_method,
         payment_terms: detail.payment_terms,
         currency_code: detail.currency_code ?? defaultQuotationCurrency,
+        exchange_rate: detail.exchange_rate,
         notes: detail.notes,
         attachments: mapAttachmentsToUploadList(detail.attachments),
         price_type: normalizeSalesPriceType(detail.price_type),
@@ -2962,6 +2979,8 @@ const QuotationsPage: React.FC = () => {
           delivery_date: it.delivery_date ? dayjs(it.delivery_date) : undefined,
           notes: it.notes,
           attachments: mapAttachmentsToUploadList(it.attachments),
+          // 编辑回显副数量三字段，否则保存一次就把已落库的双计量清掉
+          ...pickDocumentLineDualQuantityFields(it as unknown as Record<string, unknown>),
         };
         }),
       };
@@ -3011,6 +3030,7 @@ const QuotationsPage: React.FC = () => {
             delivery_date: data.delivery_date,
             price_type: data.price_type,
             currency_code: data.currency_code,
+            exchange_rate: data.exchange_rate,
             discount_amount: data.discount_amount,
             salesman_id: data.salesman_id,
             salesman_name: data.salesman_name,
@@ -3072,6 +3092,15 @@ const QuotationsPage: React.FC = () => {
     }
     const cust = customerList.find((c: any) => (c.id ?? c.customer_id) === values.customer_id);
     const customerName = cust?.name ?? cust?.customer_name ?? values.customer_name ?? '';
+    const exchangeRate = resolveSalesDocumentExchangeRate({
+      currencyCode: values.currency_code ?? defaultQuotationCurrency,
+      exchangeRate: values.exchange_rate,
+      baseCurrency: quotationBaseCurrency,
+    });
+    if (exchangeRate == null) {
+      messageApi.warning(t('app.kuaizhizao.salesOrder.exchangeRateRequired'));
+      throw new Error(t('app.kuaizhizao.salesOrder.exchangeRateRequired'));
+    }
     const created = await createQuotation(
       {
         quotation_code: quotationCode || undefined,
@@ -3088,6 +3117,7 @@ const QuotationsPage: React.FC = () => {
         shipping_method: values.shipping_method,
         payment_terms: values.payment_terms,
         currency_code: values.currency_code ?? defaultQuotationCurrency,
+        exchange_rate: exchangeRate,
         notes: values.notes,
         attachments: normalizeDocumentAttachments(values.attachments),
         price_type: normalizeSalesPriceType(values.price_type),
@@ -3162,6 +3192,15 @@ const QuotationsPage: React.FC = () => {
     }
     const cust = customerList.find((c: any) => (c.id ?? c.customer_id) === values.customer_id);
     const customerName = cust?.name ?? cust?.customer_name ?? values.customer_name ?? '';
+    const exchangeRate = resolveSalesDocumentExchangeRate({
+      currencyCode: values.currency_code ?? defaultQuotationCurrency,
+      exchangeRate: values.exchange_rate,
+      baseCurrency: quotationBaseCurrency,
+    });
+    if (exchangeRate == null) {
+      messageApi.warning(t('app.kuaizhizao.salesOrder.exchangeRateRequired'));
+      throw new Error(t('app.kuaizhizao.salesOrder.exchangeRateRequired'));
+    }
     await updateQuotation(quotationId, {
       quotation_date: toApiDateString(values.quotation_date),
       valid_until: toApiDateString(values.valid_until),
@@ -3176,6 +3215,7 @@ const QuotationsPage: React.FC = () => {
       shipping_method: values.shipping_method,
       payment_terms: values.payment_terms,
       currency_code: values.currency_code ?? defaultQuotationCurrency,
+      exchange_rate: exchangeRate,
       notes: values.notes,
       attachments: normalizeDocumentAttachments(values.attachments),
       price_type: normalizeSalesPriceType(values.price_type),
@@ -3318,6 +3358,7 @@ const QuotationsPage: React.FC = () => {
         <DictionaryLabel dictionaryCode="CURRENCY" value={record.currency_code || defaultQuotationCurrency} />
       ),
     },
+    { title: t('app.kuaizhizao.salesOrder.exchangeRate'), dataIndex: 'exchange_rate' },
     {
       title: t('app.kuaizhizao.salesOrder.paymentTerms'),
       dataIndex: 'payment_terms',
@@ -3633,6 +3674,7 @@ const QuotationsPage: React.FC = () => {
                         asOfField: 'quotation_date',
                       });
                     });
+                    void applyQuotationExchangeRate();
                   },
                 }}
               />
@@ -3722,7 +3764,13 @@ const QuotationsPage: React.FC = () => {
                   formRef={formRef}
                   valueEqualsLabel={false}
                   quickCreatePopoverZIndex={quotationNestedElevatedPopupZIndex}
+                  onChange={(value) => {
+                    void applyQuotationExchangeRate(value);
+                  }}
                 />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <SalesDocumentExchangeRateField baseCurrency={quotationBaseCurrency} />
               </Col>
               <Col flex="1 1 0" style={{ minWidth: 0 }}>
                 <SalesCustomerShippingAddressFormField
@@ -3730,7 +3778,6 @@ const QuotationsPage: React.FC = () => {
                   placeholder={t('app.kuaizhizao.quotation.form.shippingAddressPlaceholder')}
                 />
               </Col>
-              <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
               <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
               <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
             </Row>
@@ -3759,6 +3806,14 @@ const QuotationsPage: React.FC = () => {
           const currencyVars = documentCurrencyTitleVars(getFieldValue('currency_code'), t);
           const moneyPrefix = resolveDocumentCurrencyInputPrefix(getFieldValue('currency_code'));
           const quotationDetailColumns = [
+                      /* 行标识 */
+                      {
+                        title: t('app.kuaizhizao.salesOrder.lineNo'),
+                        dataIndex: 'line_no',
+                        width: 56,
+                        ...QUOTATION_DETAIL_TEXT_COL,
+                        render: (_: unknown, __: unknown, index: number) => index + 1,
+                      },
                       /* 物料组 */
                       {
                         title: productColumnTitle,
@@ -4918,6 +4973,7 @@ const QuotationsPage: React.FC = () => {
                       const moneyPrefix = resolveDocumentCurrencyInputPrefix(quotationDetail.currency_code);
                       type LineIt = NonNullable<Quotation['items']>[number];
                       return [
+                        { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 56, ...QUOTATION_DETAIL_TEXT_COL },
                         { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120, ellipsis: true, ...QUOTATION_DETAIL_TEXT_COL },
                         { title: t('app.kuaizhizao.salesOrder.materialName'), dataIndex: 'material_name', width: 160, ellipsis: true, ...QUOTATION_DETAIL_TEXT_COL },
                         ...buildMaterialModelSpecColumns(t, { readOnly: true, specWidth: 120, modelWidth: 100 }).map(

@@ -18,6 +18,13 @@ from apps.kuaizhizao.utils.material_source_helper import (
     SOURCE_TYPE_OUTSOURCE,
     material_source_types_set,
 )
+from apps.kuaizhizao.utils.document_line_material_snapshot import (
+    resolved_line_material_model,
+    resolved_line_material_spec,
+)
+from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+    document_line_dual_quantity_for_push,
+)
 from core.utils.timezone_utils import resolve_business_datetime, to_site_date
 from infra.exceptions.exceptions import BusinessLogicError
 
@@ -944,6 +951,10 @@ async def collect_sales_order_buy_push_lines(
                 "suggested_unit_price": unit_price or Decimal("0"),
                 "suggested_tax_rate": suggested_tax_rate,
                 "material": material,
+                # 副数量按本次下推量带过去（部分下推按主数量比例缩放），采购行沿用销售行的副单位
+                **document_line_dual_quantity_for_push(
+                    it, source_primary_qty=qty, push_primary_qty=max_qty
+                ),
             }
         )
     return lines, pushed_by_material
@@ -1030,6 +1041,11 @@ async def build_purchase_requisition_create_from_sales_order(
                 material_spec=row["material_spec"],
                 unit=row["unit"],
                 quantity=row["max_push_quantity"],
+                **{
+                    k: row[k]
+                    for k in ("aux_quantity", "aux_unit", "unit_conversion_rate")
+                    if k in row
+                },
                 suggested_unit_price=row["suggested_unit_price"] or Decimal(0),
                 required_date=req_date,
                 supplier_id=row["supplier_id"],
@@ -1339,6 +1355,11 @@ async def plan_purchase_orders_from_sales_order(
                     material_spec=row["material_spec"],
                     ordered_quantity=qty,
                     unit=row["unit"],
+                    **{
+                        k: row[k]
+                        for k in ("aux_quantity", "aux_unit", "unit_conversion_rate")
+                        if k in row
+                    },
                     unit_price=entered_unit,
                     display_unit_price=entered_unit,
                     total_price=excl,

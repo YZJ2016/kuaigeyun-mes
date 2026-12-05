@@ -20,6 +20,7 @@ export type PaymentRefundPullPreview = DocumentPushPreview & {
   source_code?: string;
   source_type?: 'payment';
   source_ids?: number[];
+  source_code?: string;
   supplier_id?: number;
   supplier_name?: string;
   max_push_total?: number;

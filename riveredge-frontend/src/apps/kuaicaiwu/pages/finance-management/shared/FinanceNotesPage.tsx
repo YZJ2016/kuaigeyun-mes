@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ActionType, ProColumns } from '@ant-design/pro-components';
+import type { ActionType, ProColumns, ProFormInstance } from '@ant-design/pro-components';
 import {
   ProForm,
   ProFormDatePicker,
@@ -10,11 +10,23 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { Alert, App, Button, Descriptions, Modal, Popconfirm } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import {
+  Alert,
+  App,
+  Button,
+  Col,
+  Descriptions,
+  Modal,
+  Popconfirm,
+  Row,
+  Space,
+  Spin,
+  Typography,
+} from 'antd';
+import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   UniBatchMenuButton,
   pickCapability,
@@ -27,12 +39,16 @@ import { isPendingReviewStatus } from '../../../../kuaizhizao/constants/document
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import {
   DetailDrawerTemplate,
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DRAWER_CONFIG,
-  FormModalTemplate,
+  DocumentFormPageHeaderActions,
+  DocumentFormPageLayout,
   ListPageTemplate,
   MODAL_CONFIG,
   detailDrawerDescriptionItems,
 } from '../../../../../components/layout-templates';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
+import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { UniTable } from '../../../../../components/uni-table';
 import {
   UniTableStackedPrimaryCell,
@@ -78,6 +94,12 @@ import {
   pickSearchString,
 } from '../../../../../utils/tableQueryKey';
 import { parseSalesReportDateRange } from '../../../../kuaizhizao/services/reports';
+import {
+  financeCreatePath,
+  financeEditPath,
+  financeListPath,
+  matchFinanceFormRoute,
+} from './financeFormTab';
 
 type Props = {
   direction: FinanceNoteDirection;
@@ -125,27 +147,38 @@ function serializeNoteActionPayload(values: Record<string, unknown>) {
 const FinanceNotesPage: React.FC<Props> = ({ direction, resource, columnPersistenceId }) => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const actionRef = useRef<ActionType>();
   const tableRowsRef = useRef<FinanceNote[]>([]);
   const perms = useResourcePermissions(resource);
   const expiringDays = searchParams.get('expiring_within_days');
   const urlKeyword = searchParams.get('keyword') ?? undefined;
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<FinanceNote | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detail, setDetail] = useState<FinanceNote | null>(null);
   const [actionModal, setActionModal] = useState<{ note: FinanceNote; action: string } | null>(null);
   const [partnerOptions, setPartnerOptions] = useState<{ label: string; value: number }[]>([]);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
 
-  const openCreate = useCallback(() => {
-    setEditing(null);
-    setModalOpen(true);
-  }, []);
-  useNewShortcut(perms.canCreate ? openCreate : undefined);
-
   const isReceivable = direction === 'receivable';
+  const route = isReceivable ? 'notes-receivable' : 'notes-payable';
+  const listPath = financeListPath(route);
+  const { isCreatePage, isEditPage, editRouteId, isFormPage } = matchFinanceFormRoute(
+    location.pathname,
+    route,
+  );
+  const leaveNoteFormPage = useLeaveFormTab(listPath);
+  const formPageInitRef = useRef<string | null>(null);
+  const formRef = useRef<ProFormInstance>();
+  const [formPageLoading, setFormPageLoading] = useState(false);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [editingForForm, setEditingForForm] = useState<FinanceNote | null>(null);
+
+  const openCreate = useCallback(() => {
+    navigate(financeCreatePath(route));
+  }, [navigate, route]);
+  useNewShortcut(isFormPage || !perms.canCreate ? undefined : openCreate);
   const partnerLabel = isReceivable
     ? t('app.kuaicaiwu.common.customer')
     : t('app.kuaicaiwu.common.supplier');
@@ -397,6 +430,86 @@ const FinanceNotesPage: React.FC<Props> = ({ direction, resource, columnPersiste
     };
   }, [isReceivable]);
 
+  // 页签表单初始化：新建灌默认值，编辑取详情回填（与行内「编辑」同一门禁）
+  useEffect(() => {
+    if (!isFormPage) {
+      formPageInitRef.current = null;
+      setEditingForForm(null);
+      return;
+    }
+    if (isCreatePage) {
+      const initKey = `create-${location.key}`;
+      if (formPageInitRef.current === initKey) return;
+      formPageInitRef.current = initKey;
+      setEditingForForm(null);
+      formRef.current?.resetFields();
+      formRef.current?.setFieldsValue({ bill_type: 'bank_acceptance' });
+      return;
+    }
+    if (!isEditPage || editRouteId == null) return;
+    const initKey = `edit-${editRouteId}`;
+    if (formPageInitRef.current === initKey) return;
+    formPageInitRef.current = initKey;
+    setFormPageLoading(true);
+    void financeNoteService
+      .get(direction, editRouteId)
+      .then((row) => {
+        const active = isReceivable ? row.status === 'held' : row.status === 'issued';
+        if (!active || !noteReviewEditable(row)) {
+          messageApi.error(t(`${NS}.editNotAllowed`));
+          leaveNoteFormPage();
+          return;
+        }
+        setEditingForForm(row);
+        formRef.current?.setFieldsValue(row);
+      })
+      .catch((error) => {
+        messageApi.error(getApiErrorMessage(error, t('common.loadFailed')));
+        leaveNoteFormPage();
+      })
+      .finally(() => setFormPageLoading(false));
+  }, [
+    direction,
+    editRouteId,
+    isCreatePage,
+    isEditPage,
+    isFormPage,
+    isReceivable,
+    leaveNoteFormPage,
+    location.key,
+    messageApi,
+    t,
+  ]);
+
+  const handleNoteFormFinish = async (values: Record<string, unknown>) => {
+    const editing = editingForForm;
+    const partnerId = isReceivable ? values.customer_id : values.supplier_id;
+    const partner = partnerOptions.find((o) => o.value === partnerId);
+    const payload = {
+      ...serializeNoteFormPayload(values),
+      customer_name: isReceivable ? partner?.label : undefined,
+      supplier_name: isReceivable ? undefined : partner?.label,
+    };
+    setFormSubmitting(true);
+    try {
+      if (editing) {
+        await financeNoteService.update(direction, editing.id, payload);
+        messageApi.success(t('common.updateSuccess'));
+      } else {
+        await financeNoteService.create(direction, payload);
+        messageApi.success(t('common.createSuccess'));
+      }
+      leaveNoteFormPage();
+      actionRef.current?.reload();
+    } catch (error) {
+      messageApi.error(getApiErrorMessage(error, t('common.saveFailed')));
+    } finally {
+      setFormSubmitting(false);
+    }
+  };
+
+  useSubmitShortcut(() => void formRef.current?.submit?.(), isFormPage);
+
   const statusTag = useCallback(
     (status: string) => {
       const color =
@@ -627,10 +740,7 @@ const FinanceNotesPage: React.FC<Props> = ({ direction, resource, columnPersiste
                     type="link"
                     size="small"
                     {...rowActionKind('update')}
-                    onClick={() => {
-                      setEditing(r);
-                      setModalOpen(true);
-                    }}
+                    onClick={() => navigate(financeEditPath(route, r.id))}
                   />,
                 );
               }
@@ -640,7 +750,7 @@ const FinanceNotesPage: React.FC<Props> = ({ direction, resource, columnPersiste
         ],
         SALES_DOC_LIST_FIELD_RANK,
       ),
-    [direction, isReceivable, messageApi, partnerLabel, perms, notesSaveSubmitSplit, reviewStatusEnum, statusTag, t],
+    [direction, isReceivable, messageApi, navigate, partnerLabel, perms, notesSaveSubmitSplit, reviewStatusEnum, route, statusTag, t],
   );
 
   const filterAlert = expiringDays ? (
@@ -658,6 +768,146 @@ const FinanceNotesPage: React.FC<Props> = ({ direction, resource, columnPersiste
       style={{ marginBottom: 12 }}
     />
   ) : null;
+
+  const noteFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leaveNoteFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {isCreatePage
+            ? t(`app.kuaizhizao.menu.finance-management.${route}.new`)
+            : t(`app.kuaizhizao.menu.finance-management.${route}.edit`)}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leaveNoteFormPage}
+        onSaveDraft={() => void formRef.current?.submit?.()}
+        onPrimarySubmit={() => void formRef.current?.submit?.()}
+        isCreatePage={isCreatePage}
+        showSaveDraft={false}
+        showCommitSubmit={false}
+        canSubmitAfterSave={false}
+        primaryLoading={formPageLoading || formSubmitting}
+      />
+    </>
+  );
+
+  if (isFormPage) {
+    return (
+      <DocumentFormPageLayout header={noteFormPageHeader}>
+        <Spin spinning={formPageLoading || formSubmitting}>
+          <div className="form-modal-content-inner">
+            <ProForm
+              formRef={formRef}
+              grid={false}
+              layout="vertical"
+              submitter={false}
+              onFinish={handleNoteFormFinish}
+              onFinishFailed={({ errorFields }) => {
+                const first = errorFields?.[0];
+                const errText = first?.errors?.filter(Boolean)[0];
+                messageApi.error(
+                  errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                );
+              }}
+              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+            >
+              <Row gutter={16}>
+                <Col span={8}>
+                  <ProFormSelect
+                    name={isReceivable ? 'customer_id' : 'supplier_id'}
+                    label={partnerLabel}
+                    options={partnerOptions}
+                    rules={[{ required: true }]}
+                    showSearch
+                    fieldProps={{ optionFilterProp: 'label' }}
+                  />
+                </Col>
+                <Col span={8}>
+                  <ProFormSelect
+                    name="bill_type"
+                    label={t(`${NS}.col.billType`)}
+                    options={getNoteBillTypeSelectOptions(t)}
+                    rules={[{ required: true }]}
+                  />
+                </Col>
+                <Col span={8}>
+                  <ProFormText
+                    name="bill_no"
+                    label={t(`${NS}.col.billNo`)}
+                    rules={[{ required: true }]}
+                  />
+                </Col>
+                <Col span={8}>
+                  <ProFormMoney
+                    name="amount"
+                    label={t(`${NS}.col.amount`)}
+                    rules={[{ required: true }]}
+                  />
+                </Col>
+                <Col span={8}>
+                  <ProFormDatePicker
+                    name="issue_date"
+                    label={t(`${NS}.col.issueDate`)}
+                    rules={[{ required: true }]}
+                    formItemProps={formDateFormItemProps}
+                  />
+                </Col>
+                <Col span={8}>
+                  <ProFormDatePicker
+                    name="due_date"
+                    label={t(`${NS}.col.dueDate`)}
+                    rules={[{ required: true }]}
+                    formItemProps={formDateFormItemProps}
+                  />
+                </Col>
+                <Col span={8}>
+                  <ProFormDependency name={['bill_type']}>
+                    {({ bill_type }) =>
+                      bill_type === 'bank_acceptance' ? (
+                        <ProFormText
+                          name="accepting_bank"
+                          label={t(`${NS}.field.acceptingBank`)}
+                          rules={[{ required: true }]}
+                        />
+                      ) : null
+                    }
+                  </ProFormDependency>
+                </Col>
+                <Col span={8}>
+                  <ProFormText name="drawer_name" label={t(`${NS}.field.drawer`)} />
+                </Col>
+                <Col span={8}>
+                  <ProFormText name="acceptor_name" label={t(`${NS}.field.acceptor`)} />
+                </Col>
+                <Col span={8}>
+                  <ProFormText name="payee_name" label={t(`${NS}.field.payee`)} />
+                </Col>
+                {isEditPage && isReceivable ? (
+                  <Col span={8}>
+                    <ProFormDigit name="receipt_id" label={t(`${NS}.field.receiptId`)} min={1} />
+                  </Col>
+                ) : null}
+                {isEditPage && !isReceivable ? (
+                  <Col span={8}>
+                    <ProFormDigit name="payment_id" label={t(`${NS}.field.paymentId`)} min={1} />
+                  </Col>
+                ) : null}
+                <Col span={24}>
+                  <ProFormTextArea name="notes" label={t('common.remark')} />
+                </Col>
+              </Row>
+            </ProForm>
+          </div>
+        </Spin>
+      </DocumentFormPageLayout>
+    );
+  }
 
   return (
     <>
@@ -766,89 +1016,6 @@ const FinanceNotesPage: React.FC<Props> = ({ direction, resource, columnPersiste
         }}
         showAdvancedSearch
       />
-
-      <FormModalTemplate
-        title={editing ? t(`${NS}.edit`) : t(`${NS}.create`)}
-        open={modalOpen}
-        onOpenChange={setModalOpen}
-        initialValues={editing ?? { bill_type: 'bank_acceptance' }}
-        modalProps={{ width: MODAL_CONFIG.LARGE_WIDTH, destroyOnHidden: true }}
-        onFinish={async (values) => {
-          const partnerId = isReceivable ? values.customer_id : values.supplier_id;
-          const partner = partnerOptions.find((o) => o.value === partnerId);
-          const payload = {
-            ...serializeNoteFormPayload(values as Record<string, unknown>),
-            customer_name: isReceivable ? partner?.label : undefined,
-            supplier_name: isReceivable ? undefined : partner?.label,
-          };
-          try {
-            if (editing) {
-              await financeNoteService.update(direction, editing.id, payload);
-              messageApi.success(t('common.updateSuccess'));
-            } else {
-              await financeNoteService.create(direction, payload);
-              messageApi.success(t('common.createSuccess'));
-            }
-            setModalOpen(false);
-            setEditing(null);
-    actionRef.current?.reload();
-            return true;
-          } catch (error) {
-            messageApi.error(getApiErrorMessage(error, t('common.saveFailed')));
-            return false;
-          }
-        }}
-      >
-        <ProFormSelect
-          name={isReceivable ? 'customer_id' : 'supplier_id'}
-          label={partnerLabel}
-          options={partnerOptions}
-          rules={[{ required: true }]}
-          showSearch
-          fieldProps={{ optionFilterProp: 'label' }}
-        />
-        <ProFormSelect
-          name="bill_type"
-          label={t(`${NS}.col.billType`)}
-          options={getNoteBillTypeSelectOptions(t)}
-          rules={[{ required: true }]}
-        />
-        <ProFormText name="bill_no" label={t(`${NS}.col.billNo`)} rules={[{ required: true }]} />
-        <ProFormMoney name="amount" label={t(`${NS}.col.amount`)} rules={[{ required: true }]} />
-        <ProFormDatePicker
-          name="issue_date"
-          label={t(`${NS}.col.issueDate`)}
-          rules={[{ required: true }]}
-          formItemProps={formDateFormItemProps}
-        />
-        <ProFormDatePicker
-          name="due_date"
-          label={t(`${NS}.col.dueDate`)}
-          rules={[{ required: true }]}
-          formItemProps={formDateFormItemProps}
-        />
-        <ProFormDependency name={['bill_type']}>
-          {({ bill_type }) =>
-            bill_type === 'bank_acceptance' ? (
-              <ProFormText
-                name="accepting_bank"
-                label={t(`${NS}.field.acceptingBank`)}
-                rules={[{ required: true }]}
-              />
-            ) : null
-          }
-        </ProFormDependency>
-        <ProFormText name="drawer_name" label={t(`${NS}.field.drawer`)} />
-        <ProFormText name="acceptor_name" label={t(`${NS}.field.acceptor`)} />
-        <ProFormText name="payee_name" label={t(`${NS}.field.payee`)} />
-        {editing && isReceivable ? (
-          <ProFormDigit name="receipt_id" label={t(`${NS}.field.receiptId`)} min={1} />
-        ) : null}
-        {editing && !isReceivable ? (
-          <ProFormDigit name="payment_id" label={t(`${NS}.field.paymentId`)} min={1} />
-        ) : null}
-        <ProFormTextArea name="notes" label={t('common.remark')} />
-      </FormModalTemplate>
 
       <DetailDrawerTemplate
         open={detailOpen}

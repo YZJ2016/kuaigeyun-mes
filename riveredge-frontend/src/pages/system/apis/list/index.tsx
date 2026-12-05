@@ -790,7 +790,6 @@ const APIListPage: React.FC = () => {
           rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
           showDeleteButton
           onDelete={handleBatchDelete}
-          deleteButtonText={t('common.batchDelete')}
           deleteConfirmTitle={t('pages.system.apis.batchDeleteTitle')}
           deleteConfirmDescription={(c) => t('pages.system.apis.batchDeleteDescription', { count: c })}
           toolBarActionsAfterDelete={

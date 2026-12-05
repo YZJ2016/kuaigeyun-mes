@@ -6,8 +6,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormTextArea } from '@ant-design/pro-components';
-import { App, Button, Descriptions, Form, Space, Spin, Typography } from 'antd';
+import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormDatePicker, ProFormTextArea } from '@ant-design/pro-components';
+import { App, Button, Col, Descriptions, Form, Row, Space, Spin, Typography } from 'antd';
 import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined, PrinterOutlined, RollbackOutlined, SendOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
@@ -121,7 +121,7 @@ import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal'
 import {
   resolveKuaizhizaoDocumentAction,
 } from '../../../constants/documentActionRegistry';
-import { formatAmount, formatDateTime, formatNumber } from '../../../../../utils/format';
+import { formatAmount, formatDateTime, formatNumber, formatQuantity } from '../../../../../utils/format';
 import { KUAIZHIZAO_SALES_ORDER_FIELD_RESOURCE as SO_FIELD } from '../../../../../constants/fieldPermissionResources';
 import {
   resolveDocumentStackedPartyPrimary,
@@ -129,7 +129,7 @@ import {
   renderDocumentPartyNameDisplay,
 } from '../../../utils/documentFieldDisplay';
 import { extractProTableSort } from '../../../../../utils/tableQueryKey';
-import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
+import { formDateRangeFormItemProps, toApiDateString } from '../../../../../utils/formDate';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { useCustomFields } from '../../../../../hooks/useCustomFields';
 import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
@@ -155,6 +155,13 @@ type PullSalesOrderCandidate = {
   status?: string;
   review_status?: string;
   salesman_name?: string;
+};
+
+/** 订单行副数量（接口可能是数字字符串）→ 变更行的数值；没有副数量即 null */
+const normalizeAuxQuantity = (value: unknown): number | null => {
+  if (value == null || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
 };
 
 const isPullSalesOrderSelectable = (record: PullSalesOrderCandidate): boolean =>
@@ -321,6 +328,8 @@ const SalesOrderChangesPage: React.FC = () => {
       });
       setEditItems(full.items ?? []);
       editForm.setFieldsValue({
+        change_date: full.change_date ? dayjs(full.change_date) : undefined,
+        effective_date: full.effective_date ? dayjs(full.effective_date) : undefined,
         change_reason: full.change_reason,
         notes: full.notes,
         attachments: mapAttachmentsToUploadList(full.attachments),
@@ -349,7 +358,18 @@ const SalesOrderChangesPage: React.FC = () => {
       return;
     }
     const { customData, standardValues } = extractChangeFormValues(values, editForm);
+    if (
+      (editItems ?? []).some(
+        (item) => item.change_type === 'LINE_ADD' && (item.tax_rate == null || item.tax_rate === ''),
+      )
+    ) {
+      message.error(t('app.kuaizhizao.salesOrderChange.addLineTaxRateRequired'));
+      setFormSaving(false);
+      return;
+    }
     const payload = {
+      change_date: toApiDateString(standardValues.change_date),
+      effective_date: toApiDateString(standardValues.effective_date) ?? null,
       change_reason: standardValues.change_reason,
       notes: standardValues.notes,
       attachments: normalizeDocumentAttachments(standardValues.attachments),
@@ -367,11 +387,17 @@ const SalesOrderChangesPage: React.FC = () => {
         material_code: item.material_code,
         material_name: item.material_name,
         material_spec: item.material_spec,
+        material_model: item.material_model ?? null,
+        partner_material_code: item.partner_material_code ?? null,
+        partner_material_name: item.partner_material_name ?? null,
         material_unit: item.material_unit,
         before_quantity: item.before_quantity,
         after_quantity: item.after_quantity,
+        before_aux_quantity: item.before_aux_quantity ?? null,
+        after_aux_quantity: item.after_aux_quantity ?? null,
         before_unit_price: item.before_unit_price,
         after_unit_price: item.after_unit_price,
+        tax_rate: item.tax_rate ?? undefined,
         before_delivery_date: item.before_delivery_date,
         after_delivery_date: item.after_delivery_date,
         notes: item.notes,
@@ -447,17 +473,25 @@ const SalesOrderChangesPage: React.FC = () => {
         material_code: item.material_code,
         material_name: item.material_name,
         material_spec: item.material_spec,
+        material_model: item.material_model ?? null,
+        partner_material_code: item.partner_material_code ?? null,
+        partner_material_name: item.partner_material_name ?? null,
         material_unit: item.material_unit,
         before_quantity: item.required_quantity,
         after_quantity: item.required_quantity,
+        // 副数量：原订单行启用了双计量时带入变更前/后，生效时按变更后副数量回写订单行
+        before_aux_quantity: normalizeAuxQuantity(item.aux_quantity),
+        after_aux_quantity: normalizeAuxQuantity(item.aux_quantity),
         before_unit_price: item.unit_price,
         after_unit_price: item.unit_price,
+        tax_rate: item.tax_rate,
         before_delivery_date: item.delivery_date,
         after_delivery_date: item.delivery_date,
         notes: item.notes,
       })),
     );
     editForm.setFieldsValue({
+      change_date: dayjs(),
       change_reason: reason || t('app.kuaizhizao.salesOrderChange.defaultReason'),
       notes: '',
       attachments: [],
@@ -874,11 +908,17 @@ const SalesOrderChangesPage: React.FC = () => {
           material_code: item.material_code,
           material_name: item.material_name,
           material_spec: item.material_spec,
+          material_model: item.material_model ?? null,
+          partner_material_code: item.partner_material_code ?? null,
+          partner_material_name: item.partner_material_name ?? null,
           material_unit: item.material_unit,
           before_quantity: item.before_quantity,
           after_quantity: item.after_quantity,
+          before_aux_quantity: item.before_aux_quantity ?? null,
+          after_aux_quantity: item.after_aux_quantity ?? null,
           before_unit_price: item.before_unit_price,
           after_unit_price: item.after_unit_price,
+          tax_rate: item.tax_rate ?? undefined,
           before_delivery_date: item.before_delivery_date,
           after_delivery_date: item.after_delivery_date,
           notes: item.notes,
@@ -952,6 +992,16 @@ const SalesOrderChangesPage: React.FC = () => {
         render: (_, record) => (record.change_version != null ? `V${record.change_version}` : '-'),
       },
       {
+        title: t('app.kuaizhizao.salesOrderChange.colBeforeQuantity'),
+        dataIndex: 'before_total_quantity',
+        render: (_, record) => formatQuantity(record.before_total_quantity),
+      },
+      {
+        title: t('app.kuaizhizao.salesOrderChange.colAfterQuantity'),
+        dataIndex: 'after_total_quantity',
+        render: (_, record) => formatQuantity(record.after_total_quantity),
+      },
+      {
         title: t('app.kuaizhizao.salesOrderChange.colBeforeAmount'),
         dataIndex: 'before_total_amount',
         render: (_, record) =>
@@ -975,6 +1025,16 @@ const SalesOrderChangesPage: React.FC = () => {
         title: t('app.kuaizhizao.salesOrderChange.colDeltaAmount'),
         dataIndex: 'delta_amount',
         render: (_, record) => renderDeltaAmount(record.delta_amount),
+      },
+      {
+        title: t('app.kuaizhizao.salesOrderChange.fieldChangeDate'),
+        dataIndex: 'change_date',
+        valueType: 'date',
+      },
+      {
+        title: t('app.kuaizhizao.salesOrderChange.fieldEffectiveDate'),
+        dataIndex: 'effective_date',
+        valueType: 'date',
       },
       {
         title: t('app.kuaizhizao.salesOrderChange.colAppliedAt'),
@@ -1295,6 +1355,22 @@ const SalesOrderChangesPage: React.FC = () => {
                 order={sourceSalesOrder}
                 loading={sourceSalesOrderLoading || formPageLoading}
               />
+              <Row gutter={16} style={{ marginBottom: 20 }}>
+                <Col span={8}>
+                  <ProFormDatePicker
+                    name="change_date"
+                    label={t('app.kuaizhizao.salesOrderChange.fieldChangeDate')}
+                    fieldProps={{ style: { width: '100%' } }}
+                  />
+                </Col>
+                <Col span={8}>
+                  <ProFormDatePicker
+                    name="effective_date"
+                    label={t('app.kuaizhizao.salesOrderChange.fieldEffectiveDate')}
+                    fieldProps={{ style: { width: '100%' } }}
+                  />
+                </Col>
+              </Row>
               <SalesOrderChangeHeaderEditSection sourceOrder={sourceSalesOrder} />
               <OrderChangeItemsTable
                 items={editItems ?? []}
@@ -1549,7 +1625,7 @@ const SalesOrderChangesPage: React.FC = () => {
           showSalesOrderChangeAttachments ? t('app.uniDetail.sectionAttachments') : undefined
         }
         supplementaryVisible={showSalesOrderChangeAttachments}
-        lines={detail ? <OrderChangeItemsTable items={detail.items ?? []} /> : undefined}
+        lines={detail ? <OrderChangeItemsTable items={detail.items ?? []} side="sales" /> : undefined}
       />
 
       <OrderChangeImpactModal

@@ -320,7 +320,7 @@ const AppRoutes: React.FC = () => {
     setHasScanned(false);
   }, [tenantId]);
 
-  const { data: applications = [], isLoading: loading, error, refetch } = useQuery({
+  const installedQuery = useQuery({
     queryKey: installedAppsQueryKey(tenantId),
     queryFn: async () => {
       let apps = await getInstalledApplicationList({ is_active: true });
@@ -343,6 +343,8 @@ const AppRoutes: React.FC = () => {
     retry: 1,
     retryDelay: 1000,
   });
+  const applications = installedQuery.data ?? [];
+  const { isLoading: loading, error, refetch } = installedQuery;
 
   // 同步计算路由节点（useMemo 在渲染阶段执行，applications 可用时路由立即就绪，
   // 彻底消除 useEffect 异步延迟造成的"空路由"竞态窗口，无需任何延迟兜底）
@@ -407,8 +409,8 @@ const AppRoutes: React.FC = () => {
     return <DelayedFallback />;
   }
 
-  // 加载出错状态
-  if (error) {
+  // 只有从未拿到应用列表时才整页报错。已有列表时，后续刷新超时不得清掉当前页。
+  if (error && installedQuery.data == null) {
     return <AppLoadError error={error as Error} onRetry={() => refetch()} />;
   }
 

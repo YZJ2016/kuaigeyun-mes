@@ -109,6 +109,17 @@
     gap: 8px;
   }
 
+  .roles-permissions-center-toolbar.is-icon-only {
+    .roles-permissions-toolbar-btn-label {
+      display: none;
+    }
+
+    .ant-btn {
+      width: var(--ant-control-height, 32px);
+      padding-inline: 0;
+    }
+  }
+
   .roles-permissions-tree.ant-tree .ant-tree-switcher,
   .roles-permissions-tree.ant-tree .ant-tree-switcher-leaf-line {
     display: none !important;
@@ -208,6 +219,84 @@
     align-items: center;
     gap: 4px;
     opacity: 1;
+  }
+
+  .roles-permissions-grant-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .roles-permissions-grant-spin.ant-spin {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .roles-permissions-grant-spin-container.ant-spin-container {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .roles-permissions-grant-layer {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .roles-permissions-grant-ops {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 24px 12px;
+    background: var(--ant-color-bg-container);
+    border-bottom: 1px solid var(--ant-color-border-secondary, rgba(0, 0, 0, 0.06));
+  }
+
+  .roles-permissions-grant-hint {
+    color: var(--ant-color-text-secondary);
+    font-size: 12px;
+  }
+
+  .roles-permissions-grant-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px 24px 16px;
+  }
+
+  .roles-permissions-text-actions {
+    display: inline-flex;
+    align-items: center;
+    height: 32px;
+
+    .ant-typography {
+      font-size: 14px;
+      white-space: nowrap;
+    }
+  }
+
+  .roles-permissions-field-name {
+    flex-shrink: 0;
+    width: 160px;
+    text-align: right;
+  }
+
+  .roles-permissions-data-scope-result {
+    flex-shrink: 0;
+    display: flex;
+    justify-content: flex-end;
+    min-width: 72px;
   }
 
   .roles-permissions-users-panel {

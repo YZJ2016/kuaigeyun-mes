@@ -1,5 +1,4 @@
-import React, { useRef, useState, useMemo, useCallback, useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import React, { useRef, useState, useMemo, useCallback } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -10,8 +9,6 @@ import {
   ProColumns,
 
   ProDescriptionsItemProps,
-
-  ProForm,
 
   ProFormDigit,
 
@@ -25,24 +22,15 @@ import {
 
 } from '@ant-design/pro-components';
 
-import { App, Button, Col, Row, Space, Spin, Typography } from 'antd';
-import { ArrowLeftOutlined } from '@ant-design/icons';
+import { App, Col, Row } from 'antd';
 
 import { UniTable } from '../../../../../components/uni-table';
 
 import {
-  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
-  DocumentFormPageHeaderActions,
-  DocumentFormPageLayout,
+  FormModalTemplate,
   ListPageTemplate,
+  MODAL_CONFIG,
 } from '../../../../../components/layout-templates';
-import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
-import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
-import {
-  MOLD_MAINTENANCE_ITEM_LIST_PATH,
-  moldMaintenanceItemCreatePath,
-  moldMaintenanceItemEditPath,
-} from './moldMaintenanceItemPaths';
 import CodeField from '../../../../../components/code-field';
 
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
@@ -130,18 +118,6 @@ interface MaintenanceItem {
 const MoldMaintenanceItemsPage: React.FC = () => {
 
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const editRouteMatch = location.pathname.match(/\/mold-maintenance-items\/(\d+)\/edit$/);
-  const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
-  const isEditPage =
-    editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
-  const isCreatePage = location.pathname.endsWith('/mold-maintenance-items/new');
-  const isFormPage = isCreatePage || isEditPage;
-  const leaveMoldMaintenanceItemFormPage = useLeaveFormTab(MOLD_MAINTENANCE_ITEM_LIST_PATH);
-  const formPageInitRef = useRef<string | null>(null);
-  const [formPageLoading, setFormPageLoading] = useState(false);
-  const [formSubmitting, setFormSubmitting] = useState(false);
 
   const { message: messageApi } = App.useApp();
 
@@ -150,12 +126,16 @@ const MoldMaintenanceItemsPage: React.FC = () => {
   const actionRef = useRef<ActionType>(null);
 
   const formRef = useRef<any>(null);
-  useSubmitShortcut(() => {
-    void formRef.current?.submit?.();
-  }, isFormPage);
+
+  const [modalVisible, setModalVisible] = useState(false);
+
+  const [isEdit, setIsEdit] = useState(false);
 
   const [current, setCurrent] = useState<MaintenanceItem | null>(null);
   const [createCodeSessionKey, setCreateCodeSessionKey] = useState(0);
+  const [formInitialValues, setFormInitialValues] = useState<Record<string, unknown> | undefined>(
+    undefined,
+  );
 
   const {
 
@@ -192,68 +172,56 @@ const MoldMaintenanceItemsPage: React.FC = () => {
 
 
   const handleCreate = useCallback(() => {
-    navigate(moldMaintenanceItemCreatePath());
-  }, [navigate]);
 
-  useNewShortcut(
-    isFormPage
-      ? undefined
-      : () => {
-          if (perms.canCreate) handleCreate();
-        },
-  );
+    setIsEdit(false);
+
+    setCurrent(null);
+
+    setCreateCodeSessionKey((k) => k + 1);
+
+    // FormModal destroyOnHidden：须用 initialValues，打开瞬间 setFieldsValue 无效
+
+    setFormInitialValues({ is_active: true, value_type: 'text' });
+
+    setModalVisible(true);
+
+  }, []);
+
+  useNewShortcut(() => {
+    if (perms.canCreate) handleCreate();
+  });
+
+
 
   const handleEdit = useCallback(
-    (record: MaintenanceItem) => {
-      if (!record.id) return;
-      navigate(moldMaintenanceItemEditPath(record.id));
-    },
-    [navigate],
-  );
 
-  useEffect(() => {
-    if (!isFormPage) {
-      formPageInitRef.current = null;
-      return;
-    }
-    if (isCreatePage) {
-      const initKey = `create-${location.key}`;
-      if (formPageInitRef.current === initKey) return;
-      formPageInitRef.current = initKey;
-      setCurrent(null);
-      setCreateCodeSessionKey((k) => k + 1);
-      formRef.current?.resetFields();
-      formRef.current?.setFieldsValue({ is_active: true, value_type: 'text' });
-      return;
-    }
-    if (!isEditPage || editRouteId == null) return;
-    const initKey = `edit-${editRouteId}`;
-    if (formPageInitRef.current === initKey) return;
-    formPageInitRef.current = initKey;
-    setFormPageLoading(true);
-    void (async () => {
+    async (record: MaintenanceItem) => {
+
+      if (!record.id) return;
+
       try {
-        const loaded = await maintenanceItemsApi.get(editRouteId);
+
+        const loaded = await maintenanceItemsApi.get(record.id);
+
+        setIsEdit(true);
+
         setCurrent(loaded);
-        formRef.current?.resetFields();
-        formRef.current?.setFieldsValue(loaded);
+
+        setFormInitialValues({ ...loaded });
+
+        setModalVisible(true);
+
       } catch (error: unknown) {
+
         messageApi.error(error instanceof Error ? error.message : t('common.loadFailed'));
-        leaveMoldMaintenanceItemFormPage();
-      } finally {
-        setFormPageLoading(false);
+
       }
-    })();
-  }, [
-    editRouteId,
-    isCreatePage,
-    isEditPage,
-    isFormPage,
-    leaveMoldMaintenanceItemFormPage,
-    location.key,
-    messageApi,
-    t,
-  ]);
+
+    },
+
+    [messageApi, t],
+
+  );
 
 
 
@@ -286,70 +254,51 @@ const MoldMaintenanceItemsPage: React.FC = () => {
 
 
   const handleSubmit = async (values: Record<string, unknown>) => {
-    setFormSubmitting(true);
-    try {
-      if (isEditPage && editRouteId) {
-        await maintenanceItemsApi.update(editRouteId, values);
-        messageApi.success(t('common.updateSuccess'));
-      } else {
-        await maintenanceItemsApi.create(values);
-        messageApi.success(t('common.createSuccess'));
-      }
-      actionRef.current?.reload();
-      if (detailVisible && detail?.id === editRouteId && editRouteId) {
-        void openDetail(() => maintenanceItemsApi.get(editRouteId));
-      }
-      leaveMoldMaintenanceItemFormPage();
-    } finally {
-      setFormSubmitting(false);
+
+    if (isEdit && current?.id) {
+
+      await maintenanceItemsApi.update(current.id, values);
+
+      messageApi.success(t('common.updateSuccess'));
+
+    } else {
+
+      await maintenanceItemsApi.create(values);
+
+      messageApi.success(t('common.createSuccess'));
+
     }
+
+    setModalVisible(false);
+
+    actionRef.current?.reload();
+
+    const savedId = current?.id;
+
+    if (detailVisible && detail?.id != null && savedId != null && detail.id === savedId) {
+
+      void openDetail(() => maintenanceItemsApi.get(savedId));
+
+    }
+
   };
-
-  const moldMaintenanceItemFormPageTitle = isCreatePage
-    ? t(`${P}.createModal`)
-    : t(`${P}.editModal`);
-
-  const moldMaintenanceItemFormPageHeader = (
-    <>
-      <Space align="center" size={8}>
-        <Button
-          type="text"
-          icon={<ArrowLeftOutlined />}
-          aria-label={t('common.back')}
-          onClick={leaveMoldMaintenanceItemFormPage}
-        />
-        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {moldMaintenanceItemFormPageTitle}
-        </Typography.Title>
-      </Space>
-      <DocumentFormPageHeaderActions
-        onCancel={leaveMoldMaintenanceItemFormPage}
-        onSaveDraft={() => void formRef.current?.submit?.()}
-        onPrimarySubmit={() => void formRef.current?.submit?.()}
-        isCreatePage={isCreatePage}
-        showSaveDraft={false}
-        showCommitSubmit={false}
-        primaryLoading={formSubmitting}
-      />
-    </>
-  );
 
   const renderMoldMaintenanceItemFormFields = () => (
     <Row gutter={16}>
       <Col span={12}>
         <CodeField
           key={
-            isEditPage
-              ? `mold-maint-item-code-edit-${current?.id ?? editRouteId ?? 'none'}`
+            isEdit
+              ? `mold-maint-item-code-edit-${current?.id ?? 'none'}`
               : `mold-maint-item-code-create-${createCodeSessionKey}`
           }
           pageCode="kuaizhizao-mold-maintenance-item"
           name="code"
           label={t('common.code')}
           required={false}
-          autoGenerateOnCreate={isCreatePage}
+          autoGenerateOnCreate={!isEdit}
           showGenerateButton={false}
-          documentId={isEditPage ? current?.id ?? editRouteId : undefined}
+          documentId={isEdit ? current?.id : undefined}
           formRef={formRef}
           generateSessionKey={createCodeSessionKey}
         />
@@ -611,34 +560,6 @@ const MoldMaintenanceItemsPage: React.FC = () => {
 
   );
 
-  if (isFormPage) {
-    return (
-      <DocumentFormPageLayout header={moldMaintenanceItemFormPageHeader}>
-        <Spin spinning={formPageLoading || formSubmitting}>
-          <div className="form-modal-content-inner">
-            <ProForm
-              formRef={formRef}
-              grid={false}
-              layout="vertical"
-              submitter={false}
-              onFinish={handleSubmit}
-              onFinishFailed={({ errorFields }) => {
-                const first = errorFields?.[0];
-                const errText = first?.errors?.filter(Boolean)[0];
-                messageApi.error(
-                  errText || t('components.layoutTemplates.formModal.checkFormHint'),
-                );
-              }}
-              scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
-            >
-              {renderMoldMaintenanceItemFormFields()}
-            </ProForm>
-          </div>
-        </Spin>
-      </DocumentFormPageLayout>
-    );
-  }
-
   return (
 
     <>
@@ -746,6 +667,23 @@ const MoldMaintenanceItemsPage: React.FC = () => {
         })}
 
       />
+
+      <FormModalTemplate
+        title={isEdit ? t(`${P}.editModal`) : t(`${P}.createModal`)}
+        open={modalVisible}
+        onClose={() => {
+          setModalVisible(false);
+          setFormInitialValues(undefined);
+        }}
+        onFinish={handleSubmit}
+        isEdit={isEdit}
+        initialValues={formInitialValues}
+        width={MODAL_CONFIG.STANDARD_WIDTH}
+        formRef={formRef}
+        grid={false}
+      >
+        {renderMoldMaintenanceItemFormFields()}
+      </FormModalTemplate>
 
     </>
 

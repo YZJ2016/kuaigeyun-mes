@@ -15,7 +15,8 @@ import { App, Popconfirm, Button, Space, Drawer, Modal, Table, Input, theme } fr
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../../apps/kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
 import { renderSystemActiveTag, renderSystemYesNoTag } from '../../utils/systemListPresentation';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
-import { PlusOutlined, SettingOutlined, TranslationOutlined } from '@ant-design/icons';
+import { PlusOutlined, TranslationOutlined } from '@ant-design/icons';
+import { toolbarLoadPresetIcon } from '../../../../components/uni-table/toolbarActionSpec';
 import { UniTable } from '../../../../components/uni-table';
 import {
   ListPageTemplate,
@@ -650,12 +651,21 @@ const LanguageListPage: React.FC = () => {
           onCreate={handleCreate}
           enableRowSelection
           onRowSelectionChange={setSelectedRowKeys}
+          toolBarActionsAfterBatch={[
+            <Button
+              {...rowActionKind('update')}
+              key="initialize"
+              icon={toolbarLoadPresetIcon()}
+              onClick={handleInitializeSystemLanguages}
+              loading={initializing}
+            >
+              {t('field.language.loadSystemLanguages')}
+            </Button>,
+          ]}
           showDeleteButton
-        deleteConfirmTitle={t('common.confirm')}
-          deleteConfirmDescription={(count) => t('field.language.batchDeleteConfirm', { count: selectedRowKeys.length })}
-          
+          deleteConfirmTitle={t('common.confirm')}
+          deleteConfirmDescription={(count) => t('field.language.batchDeleteConfirm', { count })}
           onDelete={handleBatchDelete}
-          deleteButtonText={t('common.batchDelete')}
           showImportButton={false}
           showExportButton={true}
           onExport={async (type, keys, pageData) => {
@@ -684,16 +694,6 @@ const LanguageListPage: React.FC = () => {
             defaultPageSize: 20,
             showSizeChanger: true,
           }}
-          toolBarRender={() => [
-            <Button {...rowActionKind('update')}
-              key="initialize"
-              icon={<SettingOutlined />}
-              onClick={handleInitializeSystemLanguages}
-              loading={initializing}
-            >
-              {t('field.language.loadSystemLanguages')}
-            </Button>,
-          ]}
         />
       </ListPageTemplate>
 

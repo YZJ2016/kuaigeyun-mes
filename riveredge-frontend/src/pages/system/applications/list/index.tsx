@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ActionType, ProColumns, ProFormInstance, ProFormText, ProFormTextArea, ProFormDigit, ProDescriptionsItemProps } from '@ant-design/pro-components';
 import { App, Button, Card, Checkbox, Dropdown, Modal, Popconfirm, Space, Switch, Tag, Typography, Alert, Divider, Menu, Breadcrumb, Tooltip, message, Row, Col, Tree, Select, Table } from 'antd';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../../apps/kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
-import { renderSystemActiveTag, renderSystemTypeMarker, renderSystemYesNoTag } from '../../utils/systemListPresentation';
+import { renderSystemActiveTag, renderSystemStatusTag, renderSystemYesNoTag } from '../../utils/systemListPresentation';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { ThemedSegmented } from '../../../../components/themed-segmented';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
@@ -45,7 +45,6 @@ import {
   StopOutlined,
   DownOutlined,
   SettingOutlined,
-  AppstoreOutlined,
   UserOutlined,
   ShopOutlined,
   DatabaseOutlined,
@@ -65,7 +64,7 @@ import {
   ToolOutlined,
 } from '@ant-design/icons';
 import { Icon as IconifyIcon } from '@iconify/react/dist/offline';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Radar } from 'lucide-react';
 import {
   resolveAppSolarIcon,
 } from '../../../../utils/appSolarIcons';
@@ -1069,7 +1068,7 @@ const ApplicationListPage: React.FC = () => {
         false: { text: t('pages.system.applications.notInstalled'), status: 'Default' },
       },
       render: (_, record) =>
-        renderSystemTypeMarker(
+        renderSystemStatusTag(
           record.is_installed ? t('pages.system.applications.installed') : t('pages.system.applications.notInstalled'),
           record.is_installed ? 'success' : 'default',
         ),
@@ -1119,6 +1118,7 @@ const ApplicationListPage: React.FC = () => {
             key="edit"
             type="link"
             size="small"
+            icon={<APP_ACTION_ICON.settings />}
             {...rowActionKind('skip')}
             {...rowActionLabelKeep()}
             onClick={() => {
@@ -1159,7 +1159,7 @@ const ApplicationListPage: React.FC = () => {
                 }
               }}
             >
-              <Button {...rowActionLabelKeep()} type="link" size="small">
+              <Button {...rowActionLabelKeep()} type="link" size="small" icon={<APP_ACTION_ICON.syncMenu />}>
                 {t('pages.system.applications.syncMenu')}
               </Button>
             </Popconfirm>
@@ -1174,6 +1174,7 @@ const ApplicationListPage: React.FC = () => {
               {...rowActionLabelKeep()}
               type="link"
               size="small"
+              icon={<APP_ACTION_ICON.dedicatedBinding />}
               onClick={() => openDedicatedBindingModal(record)}
             >
               {t('pages.system.applications.dedicatedOrgBinding')}
@@ -1182,22 +1183,6 @@ const ApplicationListPage: React.FC = () => {
         }
 
         if (record.is_installed) {
-          if (getAppResetConfig(record.code)) {
-            actions.push(
-              <Button
-                key="reset"
-                {...rowActionKind('skip')}
-                {...rowActionLabelKeep()}
-                {...rowActionToneDestructive()}
-                type="link"
-                size="small"
-                onClick={() => openAppResetModal(record)}
-              >
-                {t('pages.system.applications.resetData', { defaultValue: '重置数据' })}
-              </Button>
-            );
-          }
-
           actions.push(
             <Popconfirm
               key="uninstall"
@@ -1211,6 +1196,7 @@ const ApplicationListPage: React.FC = () => {
                 {...rowActionToneDestructive()}
                 type="link"
                 size="small"
+                icon={<APP_ACTION_ICON.uninstall />}
                 disabled={record.is_system || !canToggleAppLifecycle(record)}
               >
                 {t('pages.system.applications.uninstall')}
@@ -1242,11 +1228,30 @@ const ApplicationListPage: React.FC = () => {
                 {...rowActionLabelKeep()}
                 type="link"
                 size="small"
+                icon={<APP_ACTION_ICON.install />}
                 disabled={!canToggleAppLifecycle(record)}
               >
                 {t('pages.system.applications.install')}
               </Button>
             </Popconfirm>
+          );
+        }
+
+        // 外层不是按钮，才会跟在「菜单同步」这类确认框后面，重置才是最后一个。
+        if (record.is_installed && getAppResetConfig(record.code)) {
+          actions.push(
+            <span key="reset" {...rowActionKind('skip')} style={{ display: 'inline-flex' }}>
+              <Button
+                {...rowActionLabelKeep()}
+                {...rowActionToneDestructive()}
+                type="link"
+                size="small"
+                icon={<APP_ACTION_ICON.resetData />}
+                onClick={() => openAppResetModal(record)}
+              >
+                {t('pages.system.applications.resetData', { defaultValue: '重置数据' })}
+              </Button>
+            </span>,
           );
         }
 
@@ -1763,7 +1768,7 @@ const ApplicationListPage: React.FC = () => {
       title: t('pages.system.applications.installStatus'),
       dataIndex: 'is_installed',
       render: (dom: any) =>
-        renderSystemTypeMarker(
+        renderSystemStatusTag(
           dom ? t('pages.system.applications.installed') : t('pages.system.applications.notInstalled'),
           dom ? 'success' : 'default',
         ),
@@ -1783,7 +1788,7 @@ const ApplicationListPage: React.FC = () => {
     <>
       <ListPageTemplate>
         <UniTable<Application>
-          columnPersistenceId="pages.system.applications.list-v4"
+          columnPersistenceId="pages.system.applications.list-v5"
           tanstackQuery={{ queryKeyPrefix: ['pages.system.applications.list', appCategoryFilter] }}
           key={`application-list-${appCategoryFilter}`}
           headerTitle={t('pages.system.applications.headerTitle')}
@@ -1915,8 +1920,7 @@ const ApplicationListPage: React.FC = () => {
           toolBarRender={() => [
             <Button {...rowActionKind('read')}
               key="scan"
-              type="primary"
-              icon={<AppstoreOutlined />}
+              icon={<Radar size={14} strokeWidth={1.75} />}
               loading={scanning}
               onClick={handleScanApplications}
             >
@@ -2294,8 +2298,8 @@ const ApplicationListPage: React.FC = () => {
           const uuid = detailRetryUuidRef.current;
           if (uuid) void loadDetail(uuid);
         }}
-        lines={detailData?.code ? <ApplicationClientReleasesPanel appCode={detailData.code} /> : undefined}
-        linesTitle={t('pages.system.applications.clientReleasesSectionTitle')}
+        afterBasic={detailData?.code ? <ApplicationClientReleasesPanel appCode={detailData.code} /> : undefined}
+        afterBasicTitle={t('pages.system.applications.clientReleasesSectionTitle')}
       />
 
       {/* 应用设置 Modal - 使用 FormModalTemplate */}

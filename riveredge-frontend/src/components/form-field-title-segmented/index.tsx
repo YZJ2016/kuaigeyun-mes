@@ -1,6 +1,6 @@
 import React from 'react';
 
-/** 表单项 label / 明细表头内嵌分段：配合 global.less 中 form-field-segmented-sm，不撑高标题行 */
+/** 标题专用分段的识别类。ThemedSegmented 见到它就用标题档，高度略高于字段标题文字。 */
 export const FORM_FIELD_TITLE_SEGMENTED_CLASS = 'form-field-segmented-sm';
 
 export type FormFieldTitleSegmentedRowProps = {

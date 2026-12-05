@@ -103,6 +103,14 @@ export const SalesContractItemsFormTable: React.FC<ContractItemsFormTableProps> 
           const currencyVars = documentCurrencyTitleVars(getFieldValue('currency_code'), t);
           const moneyPrefix = resolveDocumentCurrencyInputPrefix(getFieldValue('currency_code'));
           const detailColumns = [
+                    /* 行标识 */
+                    {
+                      title: t('app.kuaizhizao.salesOrder.lineNo'),
+                      dataIndex: 'line_no',
+                      width: 56,
+                      ...DOCUMENT_DETAIL_TEXT_COL,
+                      render: (_: unknown, __: unknown, index: number) => index + 1,
+                    },
                     /* 物料组 */
                     {
                       title: productColumnTitle,

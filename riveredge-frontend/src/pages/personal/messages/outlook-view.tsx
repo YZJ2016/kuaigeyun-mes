@@ -12,7 +12,6 @@ import {
   Empty,
   Input,
   Pagination,
-  Segmented,
   Space,
   Spin,
   Tag,
@@ -29,6 +28,7 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { ThemedSegmented } from '../../../components/themed-segmented';
 import { ListPageTemplate } from '../../../components/layout-templates';
 import { TWO_COLUMN_LEFT_PANEL_BACKGROUND } from '../../../components/layout-templates/constants';
 import { TwoColumnLayoutResizer } from '../../../components/layout-templates/TwoColumnLayoutResizer';
@@ -72,44 +72,11 @@ function resolveDetailPath(record: UserMessage): string | null {
   return path;
 }
 
-type FilterBadgeVariant = 'all' | 'unread' | 'read' | 'failed';
-
-function filterSegmentBadgeStyle(
-  variant: FilterBadgeVariant,
-  token: ReturnType<typeof theme.useToken>['token'],
-): { backgroundColor: string; color: string } {
-  switch (variant) {
-    case 'unread':
-      return {
-        backgroundColor: token.colorError,
-        color: token.colorTextLightSolid,
-      };
-    case 'read':
-      return {
-        backgroundColor: token.colorSuccessBg,
-        color: token.colorSuccess,
-      };
-    case 'failed':
-      return {
-        backgroundColor: token.colorWarningBg,
-        color: token.colorWarning,
-      };
-    case 'all':
-    default:
-      return {
-        backgroundColor: token.colorPrimaryBg,
-        color: token.colorPrimary,
-      };
-  }
-}
-
-function filterSegmentLabel(
+function unreadFilterLabel(
   text: string,
   count: number,
-  variant: FilterBadgeVariant,
   token: ReturnType<typeof theme.useToken>['token'],
 ) {
-  const badgeColors = filterSegmentBadgeStyle(variant, token);
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
       {text}
@@ -120,8 +87,8 @@ function filterSegmentLabel(
           overflowCount={999}
           styles={{
             indicator: {
-              backgroundColor: badgeColors.backgroundColor,
-              color: badgeColors.color,
+              backgroundColor: token.colorError,
+              color: token.colorTextLightSolid,
               boxShadow: 'none',
               fontWeight: 600,
             },
@@ -173,21 +140,22 @@ const OutlookMessagesView: React.FC = () => {
   /** 与自定义字段管理等双栏页一致，使用 colorBorder 而非更浅的 colorBorderSecondary */
   const paneBorderColor = token.colorBorder;
 
-  /** 左栏分层：顶栏白底，列表区与两栏模板左栏同一套填充灰 */
+  /** 左栏外壳沿用两栏填充灰；顶栏与分页白底。列表区是独立白底卡片，不跟左栏灰底混在一起。 */
   const leftPaneHeaderBg = token.colorBgContainer;
   const leftPaneListBg = TWO_COLUMN_LEFT_PANEL_BACKGROUND;
-  const listItemActiveBg = token.colorBgContainer;
+  const listItemActiveBg = token.colorFillSecondary;
   const leftPaneGroupGlassStyle: React.CSSProperties = {
     padding: '6px 12px',
     fontSize: 12,
     fontWeight: 600,
     color: token.colorTextSecondary,
     position: 'sticky',
-    top: 0,
+    // 贴在圆角框线内侧会盖住 1 像素边框，留出与容器内边距相同的空隙
+    top: 2,
     zIndex: 1,
-    background: leftPaneListBg,
-    backdropFilter: 'blur(8px)',
-    WebkitBackdropFilter: 'blur(8px)',
+    background: `color-mix(in srgb, ${token.colorBgContainer} 78%, transparent)`,
+    backdropFilter: 'blur(16px) saturate(160%)',
+    WebkitBackdropFilter: 'blur(16px) saturate(160%)',
     borderBottom: `1px solid ${paneBorderColor}`,
   };
 
@@ -359,39 +327,23 @@ const OutlookMessagesView: React.FC = () => {
   const statusSegmentOptions = useMemo(
     () => [
       {
-        label: filterSegmentLabel(
-          t('pages.personal.messages.filterAll'),
-          stats?.total ?? 0,
-          'all',
-          token,
-        ),
+        label: t('pages.personal.messages.filterAll'),
         value: 'all' as const,
       },
       {
-        label: filterSegmentLabel(
+        label: unreadFilterLabel(
           t('pages.personal.messages.filterUnread'),
           stats?.unread ?? 0,
-          'unread',
           token,
         ),
         value: 'unread' as const,
       },
       {
-        label: filterSegmentLabel(
-          t('pages.personal.messages.filterRead'),
-          stats?.read ?? 0,
-          'read',
-          token,
-        ),
+        label: t('pages.personal.messages.filterRead'),
         value: 'read' as const,
       },
       {
-        label: filterSegmentLabel(
-          t('pages.personal.messages.filterFailed'),
-          stats?.failed ?? 0,
-          'failed',
-          token,
-        ),
+        label: t('pages.personal.messages.filterFailed'),
         value: 'failed' as const,
       },
     ],
@@ -433,15 +385,16 @@ const OutlookMessagesView: React.FC = () => {
             display: 'flex',
             flexDirection: 'column',
             boxSizing: 'border-box',
-            padding: 8,
             borderRight: 'none',
             background: leftPaneListBg,
           }}
         >
           <div
             style={{
+              margin: '8px 8px 0',
               padding: '12px 12px 8px',
-              borderBottom: `1px solid ${paneBorderColor}`,
+              border: `1px solid ${token.colorBorderSecondary}`,
+              borderRadius: token.borderRadiusLG,
               background: leftPaneHeaderBg,
             }}
           >
@@ -480,7 +433,7 @@ const OutlookMessagesView: React.FC = () => {
                 {t('pages.personal.messages.markAllRead', { defaultValue: '全部已读' })}
               </Button>
             </div>
-            <Segmented<StatusFilter>
+            <ThemedSegmented<StatusFilter>
               block
               value={statusFilter}
               onChange={(v) => {
@@ -489,7 +442,7 @@ const OutlookMessagesView: React.FC = () => {
               }}
               options={statusSegmentOptions}
             />
-            <Segmented<CategoryFilter>
+            <ThemedSegmented<CategoryFilter>
               block
               style={{ marginTop: 8 }}
               value={categoryFilter}
@@ -506,7 +459,19 @@ const OutlookMessagesView: React.FC = () => {
             />
           </div>
 
-          <div style={{ flex: 1, overflow: 'auto' }}>
+          <div
+            className="two-column-layout-left-custom scrollbar-like-modal"
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflow: 'auto',
+              margin: 8,
+              padding: '0 2px',
+              border: `1px solid ${token.colorBorderSecondary}`,
+              borderRadius: token.borderRadiusLG,
+              background: token.colorBgContainer,
+            }}
+          >
             <Spin spinning={listLoading}>
               {messages.length === 0 ? (
                 <Empty

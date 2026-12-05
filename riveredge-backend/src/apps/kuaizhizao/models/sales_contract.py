@@ -54,6 +54,7 @@ class SalesContract(BaseModel):
         description="价格类型：tax_inclusive / tax_exclusive",
     )
     currency_code = fields.CharField(max_length=20, null=True, default="CNY", description="币种")
+    exchange_rate = fields.DecimalField(max_digits=8, decimal_places=4, default=1, description="汇率（相对本位币）")
 
     status = fields.CharField(max_length=20, default="草稿", description="合同状态")
     review_status = fields.CharField(max_length=20, default="待审核", description="审核状态")

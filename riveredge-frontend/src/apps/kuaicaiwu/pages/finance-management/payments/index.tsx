@@ -12,7 +12,7 @@ import {
 } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { ActionType, ProColumns } from '@ant-design/pro-components';
-import { App, Button, Form, Modal, Space, Spin, theme, Typography } from 'antd';
+import { Alert, App, Button, Form, Space, Spin, Typography } from 'antd';
 import { ProForm, ProFormInstance } from '@ant-design/pro-components';
 import { ArrowLeftOutlined, CheckCircleOutlined, PlusOutlined, PrinterOutlined, RollbackOutlined } from '@ant-design/icons';
 import { apiRequest } from '../../../../../services/api';
@@ -35,8 +35,6 @@ import {
   DocumentFormPageHeaderActions,
   DocumentFormPageLayout,
   ListPageTemplate,
-  MODAL_CONFIG,
-  MODAL_NESTED_ABOVE_PARENT_OFFSET,
 } from '../../../../../components/layout-templates';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import {
@@ -45,6 +43,7 @@ import {
   paymentEditPath,
   type PaymentCopySeedState,
 } from './paymentPaths';
+import { openFinancePullFormPage, readFinancePullDraft } from '../shared/financeFormTab';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { FinanceVoucherDetailDrawer } from '../shared/FinanceVoucherDetailDrawer';
@@ -118,14 +117,13 @@ import {
 import { bankAccountService, type BankAccount } from '../../../services/finance/bank-account';
 import { getStatusDisplay } from '../../../../kuaizhizao/constants/documentStatus';
 import { paymentCapabilityReasonMessage } from '../../../utils/paymentCapabilityMessages';
-import { formatCurrencyAmount, formatDateTime, todaySiteDateString } from '../../../../../utils/format';
+import { formatDateTime, todaySiteDateString } from '../../../../../utils/format';
 import {
   resolveDocumentStackedPartyPrimary,
   renderDocumentAmountDisplay,
 } from '../../../../kuaizhizao/utils/documentFieldDisplay';
 import {
   FINANCE_DOC_PINNED_STATUS_FIELD,
-  buildFinanceAmountSummaryFieldMeta,
   financeDocCodePartnerSearchColumns,
   financeDocCreatedUpdatedColumns,
   PAYMENT_LIST_AMOUNT_SUMMARY_FIELDS,
@@ -157,6 +155,7 @@ type PullPayableCandidate = PaymentPullCandidate;
 const P = 'app.kuaicaiwu.payment';
 const PAYMENT_RESOURCE = 'kuaicaiwu:payment';
 const PAYMENT_ENTITY = 'payment';
+const PAYMENT_ROUTE = 'payments';
 
 function paymentReviewRaw(record: PaymentVoucher): string {
   return String(record.review_status || '').trim();
@@ -210,9 +209,13 @@ const PaymentsPage: React.FC = () => {
   const isEditPage =
     editRouteId != null && Number.isFinite(editRouteId) && editRouteId > 0;
   const isCreatePage = location.pathname.endsWith('/payments/new');
+  /** 取单新建页签（/new?flow=）：预览结果由取单弹窗经 location.state 交过来，表单走 pullForm */
+  const isPullCreatePage = isCreatePage && new URLSearchParams(location.search).has('flow');
+  const pullDraft = isPullCreatePage ? readFinancePullDraft<PaymentPullPreview>(location.state) : null;
   const isFormPage = isCreatePage || isEditPage;
   const leavePaymentFormPage = useLeaveFormTab(PAYMENT_LIST_PATH);
   const formPageInitRef = useRef<string | null>(null);
+  const pullFormAppliedRef = useRef<string | null>(null);
   const [formPageLoading, setFormPageLoading] = useState(false);
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [saveAndAuditLoading, setSaveAndAuditLoading] = useState(false);
@@ -224,13 +227,7 @@ const PaymentsPage: React.FC = () => {
   });
   const commitAfterSaveRef = useRef(false);
 
-  useSubmitShortcut(() => {
-    commitAfterSaveRef.current = false;
-    paymentFormRef.current?.submit();
-  }, isFormPage);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
-  const [pullPreviewOpen, setPullPreviewOpen] = useState(false);
-  const [pullPreviewLoading, setPullPreviewLoading] = useState(false);
   const [pullPreviewData, setPullPreviewData] = useState<PaymentPullPreview | null>(null);
   const [pullPreviewSourceIds, setPullPreviewSourceIds] = useState<number[]>([]);
   const [pullForm] = Form.useForm();
@@ -240,9 +237,20 @@ const PaymentsPage: React.FC = () => {
   const pullFromPayableCloseRef = useRef<(() => void) | null>(null);
   const pullFromPayableOpenRef = useRef<(() => void) | null>(null);
   const pullFromPaymentApplicationOpenRef = useRef<(() => void) | null>(null);
-  const { token } = theme.useToken();
-  const pullPreviewZIndex = token.zIndexPopupBase + MODAL_NESTED_ABOVE_PARENT_OFFSET * 2;
   const [pullSubmitting, setPullSubmitting] = useState(false);
+  /** 取单新建页签顶栏与 Ctrl+Enter：提交取单表单；提交中忽略重复点击 */
+  const submitPullFormPage = () => {
+    if (pullSubmitting) return;
+    void pullForm.submit();
+  };
+  useSubmitShortcut(() => {
+    if (isPullCreatePage) {
+      submitPullFormPage();
+      return;
+    }
+    commitAfterSaveRef.current = false;
+    paymentFormRef.current?.submit();
+  }, isFormPage);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [supplierOptions, setSupplierOptions] = useState<{ label: string; value: number }[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
@@ -586,13 +594,6 @@ const PaymentsPage: React.FC = () => {
       setSaveAndAuditLoading(false);
     }
   };
-  const resetPullPreview = () => {
-    setPullPreviewOpen(false);
-    setPullPreviewSourceIds([]);
-    setPullPreviewData(null);
-    pullForm.resetFields();
-  };
-
   const openPullPreview = async (
     sourceIdsInput: number | number[],
     kind: 'payable' | 'payment_application' = 'payable',
@@ -604,13 +605,6 @@ const PaymentsPage: React.FC = () => {
     if (!sourceIds.length) return;
 
     options?.closeSourceModal?.();
-    setPullSourceKind(kind);
-    setPullPreviewOpen(false);
-    setPullPreviewLoading(true);
-    setPullPreviewData(null);
-    setPullPreviewSourceIds(sourceIds);
-    const sourceAction =
-      kind === 'payment_application' ? pullFromPaymentApplicationAction : pullFromPayableAction;
     const hideLoading = messageApi.loading(t(`${P}.pullPreviewLoading`), 0);
     try {
       const data =
@@ -623,7 +617,6 @@ const PaymentsPage: React.FC = () => {
         messageApi.warning(
           paymentCapabilityReasonMessage(data.blocking_reason, t) || t(`${P}.pullPreviewBlocked`),
         );
-        resetPullPreview();
         options?.reopenSourceModal?.();
         return;
       }
@@ -637,39 +630,22 @@ const PaymentsPage: React.FC = () => {
         ) || 0;
       if (maxPush <= 0) {
         messageApi.warning(t(`${P}.pullNoPayableAmount`));
-        resetPullPreview();
         options?.reopenSourceModal?.();
         return;
       }
-      setPullPreviewData(data);
-      pullForm.setFieldsValue({
-        source_code: data.source_code,
-        supplier_id: data.supplier_id,
-        supplier_name: data.supplier_name,
-        total_amount: maxPush > 0 ? maxPush : undefined,
-        payment_date: dayjs(),
-        settlement_type: 'normal',
-        notes: t('app.kuaicaiwu.common.createdFromSourceNote', {
-          source: sourceAction.sourceLabel,
-          code: data.source_code,
-        }),
-        counterparty_account_name: data.counterparty_account_name ?? undefined,
-        counterparty_bank_name: data.counterparty_bank_name ?? undefined,
-        counterparty_bank_account: data.counterparty_bank_account ?? undefined,
-        payment_method: data.payment_method ?? BANK_TRANSFER_PAYMENT_METHOD,
-        advance_payee_id: data.advance_payee_id ?? undefined,
-        advance_payee_name: data.advance_payee_name ?? undefined,
+      // 预览结果交给新建页签填写，列表上不再开填写弹窗
+      openFinancePullFormPage<PaymentPullPreview>(navigate, PAYMENT_ROUTE, {
+        kind,
+        sourceIds,
+        preview: data,
       });
-      setPullPreviewOpen(true);
     } catch (e: any) {
       messageApi.error(
         e?.response?.data?.detail?.message || e?.response?.data?.detail || e?.message || t(`${P}.loadSourceFailed`),
       );
-      resetPullPreview();
       options?.reopenSourceModal?.();
     } finally {
       hideLoading();
-      setPullPreviewLoading(false);
     }
   };
 
@@ -878,7 +854,7 @@ const PaymentsPage: React.FC = () => {
         }
       }
       messageApi.success(t(`${P}.pullCreateSuccess`, { target: pullAction.targetLabel }));
-      resetPullPreview();
+      leavePaymentFormPage();
       actionRef.current?.reload();
       return true;
     } catch (e: any) {
@@ -1143,14 +1119,6 @@ const PaymentsPage: React.FC = () => {
     [t],
   );
 
-  const pullPreviewMaxPush =
-    Number(
-      pullPreviewData?.max_push_total ??
-        (pullPreviewData?.items || []).reduce(
-          (sum, row) => sum + Number(row.max_push_quantity ?? 0),
-          0,
-        ),
-    ) || 0;
   const formatPullMoney = (v: number) =>
     formatCurrencyAmount(v || 0);
 
@@ -1755,8 +1723,7 @@ const PaymentsPage: React.FC = () => {
     return buildUniReportSummaryFooter({
       columns: alignedPaymentColumns,
       summaryFields: [...PAYMENT_LIST_AMOUNT_SUMMARY_FIELDS],
-      fieldMeta: buildFinanceAmountSummaryFieldMeta(PAYMENT_LIST_AMOUNT_SUMMARY_FIELDS),
-      pageData: pageData as unknown as Record<string, unknown>[],
+      pageData: pageData as Record<string, unknown>[],
       globalSummary: paymentFilterAmountTotals,
     });
   }, [alignedPaymentColumns, paymentTableRows, paymentFilterAmountTotals]);
@@ -1804,6 +1771,8 @@ const PaymentsPage: React.FC = () => {
       if (formPageInitRef.current === initKey) return;
       formPageInitRef.current = initKey;
       setEditingForForm(null);
+      // 取单新建页签的初值由下方取单草稿 effect 灌入 pullForm，这里不碰空白表单
+      if (isPullCreatePage) return;
       const copyState = location.state as PaymentCopySeedState | null;
       const seed = copyState?.paymentCopySeed;
       const base = {
@@ -1842,12 +1811,94 @@ const PaymentsPage: React.FC = () => {
     isCreatePage,
     isEditPage,
     isFormPage,
+    isPullCreatePage,
     leavePaymentFormPage,
     location.key,
     location.state,
     messageApi,
     t,
   ]);
+
+  // 取单新建页签：预览草稿由取单弹窗经 location.state 交过来，每个页签只灌一次初值
+  useEffect(() => {
+    if (!isPullCreatePage) return;
+    const appliedKey = `pull-${location.key}`;
+    if (pullFormAppliedRef.current === appliedKey) return;
+    pullFormAppliedRef.current = appliedKey;
+    const isPaymentApplication = pullDraft?.kind === 'payment_application';
+    const sourceAction = isPaymentApplication
+      ? pullFromPaymentApplicationAction
+      : pullFromPayableAction;
+    setPullSourceKind(isPaymentApplication ? 'payment_application' : 'payable');
+    setPullPreviewSourceIds(pullDraft?.sourceIds ?? []);
+    setPullPreviewData(pullDraft?.preview ?? null);
+    if (!pullDraft) return;
+    const data = pullDraft.preview;
+    const maxPush =
+      Number(
+        data.max_push_total ??
+          (data.items || []).reduce(
+            (sum, row) => sum + Number(row.max_push_quantity ?? 0),
+            0,
+          ),
+      ) || 0;
+    pullForm.setFieldsValue({
+      source_code: data.source_code,
+      supplier_id: data.supplier_id,
+      supplier_name: data.supplier_name,
+      total_amount: maxPush > 0 ? maxPush : undefined,
+      payment_date: dayjs(),
+      payment_method: data.payment_method ?? BANK_TRANSFER_PAYMENT_METHOD,
+      settlement_type: 'normal',
+      notes: t('app.kuaicaiwu.common.createdFromSourceNote', {
+        source: sourceAction.sourceLabel,
+        code: data.source_code,
+      }),
+      counterparty_account_name: data.counterparty_account_name ?? undefined,
+      counterparty_bank_name: data.counterparty_bank_name ?? undefined,
+      counterparty_bank_account: data.counterparty_bank_account ?? undefined,
+      advance_payee_id: data.advance_payee_id ?? undefined,
+      advance_payee_name: data.advance_payee_name ?? undefined,
+    });
+  }, [
+    isPullCreatePage,
+    pullDraft,
+    location.key,
+    pullForm,
+    t,
+    pullFromPayableAction.sourceLabel,
+    pullFromPaymentApplicationAction.sourceLabel,
+  ]);
+
+  /** 取单新建页签没有「先存草稿」：只留主按钮（与原取单弹窗的确定一致） */
+  const pullFormPageHeader = (
+    <>
+      <Space align="center" size={8}>
+        <Button
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          aria-label={t('common.back')}
+          onClick={leavePaymentFormPage}
+        />
+        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+          {t('app.kuaizhizao.menu.finance-management.payments.new')}
+        </Typography.Title>
+      </Space>
+      <DocumentFormPageHeaderActions
+        onCancel={leavePaymentFormPage}
+        onSaveDraft={submitPullFormPage}
+        onPrimarySubmit={submitPullFormPage}
+        isCreatePage
+        showSaveDraft={false}
+        primaryCreateLabel={
+          pullSourceKind === 'payment_application'
+            ? pullFromPaymentApplicationAction.targetLabel
+            : pullFromPayableAction.targetLabel
+        }
+        primaryLoading={pullSubmitting}
+      />
+    </>
+  );
 
   const paymentFormPageHeader = (
     <>
@@ -1898,6 +1949,50 @@ const PaymentsPage: React.FC = () => {
   };
 
   if (isFormPage) {
+    if (isPullCreatePage) {
+      return (
+        <>
+          <DocumentFormPageLayout header={pullFormPageHeader}>
+            <Spin spinning={pullSubmitting}>
+              <div className="form-modal-content-inner">
+                {!pullDraft ? (
+                  <Alert type="error" showIcon title={t('app.kuaicaiwu.pullForm.draftMissing')} />
+                ) : pullPreviewData ? (
+                  <ProForm
+                    key={`pull-payment-${pullPreviewSourceIds.join('-')}`}
+                    form={pullForm}
+                    layout="vertical"
+                    submitter={false}
+                    onFinish={handlePullCreateSubmit}
+                    onFinishFailed={({ errorFields }) => {
+                      const first = errorFields?.[0];
+                      const errText = first?.errors?.filter(Boolean)[0];
+                      messageApi.error(
+                        errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                      );
+                    }}
+                    scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+                  >
+                    <PaymentVoucherFormBody
+                      mode="pull"
+                      bankAccounts={bankAccounts}
+                      supplierOptions={supplierOptions}
+                      paymentMethodOptions={paymentMethodOptions}
+                      settlementTypeOptions={paymentSettlementTypeOptions}
+                      attachmentsRequired={Boolean(pullPreviewData?.require_payment_voucher)}
+                      attachmentsRequiredMessage={t(`${P}.requirePaymentVoucherMissing`)}
+                      offsetPrepaymentLineColumns={pullFormOffsetLines.offsetPrepaymentLineColumns}
+                      offsetPrepaymentHeaderExtra={pullFormOffsetLines.renderOffsetPrepaymentHeaderActions()}
+                    />
+                  </ProForm>
+                ) : null}
+              </div>
+            </Spin>
+          </DocumentFormPageLayout>
+          {pullFormOffsetLines.renderOffsetPullModals()}
+        </>
+      );
+    }
     const showPullLines = isCreatePage || editingForForm?.status === 'Draft';
     return (
       <>
@@ -2120,7 +2215,7 @@ const PaymentsPage: React.FC = () => {
               return;
             }
             await downloadRecordsAsXlsx(
-              items as unknown as Array<Record<string, unknown>>,
+              items as Array<Record<string, unknown>>,
               `payments-${todaySiteDateString()}.xlsx`,
             );
             messageApi.success(t('common.exportSuccess', { count: items.length }));
@@ -2157,10 +2252,10 @@ const PaymentsPage: React.FC = () => {
                   if (!row) return;
                   navigate(paymentCreatePath(), {
                     state: {
+                      // 只放原始值：history.state 会被结构化克隆，dayjs 进去会丢原型（付款日期由新建页取当天）
                       paymentCopySeed: {
                         supplier_id: row.supplier_id,
                         total_amount: row.total_amount,
-                        payment_date: dayjs(),
                         payment_method: row.payment_method || BANK_TRANSFER_PAYMENT_METHOD,
                         settlement_type: row.settlement_type || 'normal',
                         bank_account_id: row.bank_account_id,
@@ -2267,50 +2362,6 @@ const PaymentsPage: React.FC = () => {
         pullQuery={pullFromPaymentApplicationQuery.pullQuery}
         okText={pullFromPaymentApplicationAction.targetLabel}
       />
-
-      <Modal
-        title={t(`${P}.pullFormTitle`)}
-        open={pullPreviewOpen}
-        destroyOnHidden
-        width={MODAL_CONFIG.LARGE_WIDTH}
-        zIndex={pullPreviewZIndex}
-        onCancel={resetPullPreview}
-        okText={
-          pullSourceKind === 'payment_application'
-            ? pullFromPaymentApplicationAction.targetLabel
-            : pullFromPayableAction.targetLabel
-        }
-        cancelText={t('common.cancel')}
-        confirmLoading={pullSubmitting}
-        onOk={() => void pullForm.submit()}
-        okButtonProps={{
-          disabled: !pullPreviewData || pullPreviewMaxPush <= 0,
-        }}
-      >
-        {pullPreviewData ? (
-              <ProForm
-                key={`pull-payment-${pullPreviewSourceIds.join('-')}`}
-                form={pullForm}
-                submitter={false}
-                onFinish={handlePullCreateSubmit}
-                layout="vertical"
-              >
-                <PaymentVoucherFormBody
-                  mode="pull"
-                  bankAccounts={bankAccounts}
-                  supplierOptions={supplierOptions}
-                  paymentMethodOptions={paymentMethodOptions}
-                  settlementTypeOptions={paymentSettlementTypeOptions}
-                  attachmentsRequired={Boolean(pullPreviewData?.require_payment_voucher)}
-                  attachmentsRequiredMessage={t(`${P}.requirePaymentVoucherMissing`)}
-                  offsetPrepaymentLineColumns={pullFormOffsetLines.offsetPrepaymentLineColumns}
-                  offsetPrepaymentHeaderExtra={pullFormOffsetLines.renderOffsetPrepaymentHeaderActions()}
-                />
-              </ProForm>
-        ) : null}
-      </Modal>
-
-      {pullFormOffsetLines.renderOffsetPullModals()}
 
       <FinanceVoucherDetailDrawer
         kind="payment"

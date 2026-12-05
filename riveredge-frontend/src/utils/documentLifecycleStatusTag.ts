@@ -11,31 +11,31 @@ import { resolveDocumentStatusTagColor } from '../constants/documentStatusColors
 import {
   RE_STATUS_BADGE_DRAFT,
   RE_STATUS_BADGE_DRAFT_CLASS,
-  RE_STATUS_BADGE_CLASS,
   STATUS_TAG_VARIANT,
   StatusTag,
+  statusBadgeClassName,
 } from '../constants/statusBadges';
 
 /**
  * 根据生命周期当前阶段名（或状态码）返回 Ant Design Tag 的 color / className / variant。
- * 未知阶段 → muted（default 中灰实心）。
+ * 未知阶段 → muted（浅底描边，见 uni-badge-style）。
  */
 export function getDocumentLifecycleStageTagProps(
   stageNameOrCode: string | null | undefined,
 ): Pick<TagProps, 'color' | 'className' | 'variant'> {
   const raw = (stageNameOrCode ?? '').trim();
   if (!raw || raw === '-' || raw === '—') {
-    return { color: 'default', variant: STATUS_TAG_VARIANT, className: RE_STATUS_BADGE_CLASS };
+    return { color: 'default', variant: STATUS_TAG_VARIANT, className: statusBadgeClassName() };
   }
 
   const color = resolveDocumentStatusTagColor(raw);
   if (color === RE_STATUS_BADGE_DRAFT) {
     return {
-      className: [RE_STATUS_BADGE_DRAFT_CLASS, RE_STATUS_BADGE_CLASS].join(' '),
+      className: statusBadgeClassName(RE_STATUS_BADGE_DRAFT_CLASS),
       variant: STATUS_TAG_VARIANT,
     };
   }
-  return { color, variant: STATUS_TAG_VARIANT, className: RE_STATUS_BADGE_CLASS };
+  return { color, variant: STATUS_TAG_VARIANT, className: statusBadgeClassName() };
 }
 
 /**

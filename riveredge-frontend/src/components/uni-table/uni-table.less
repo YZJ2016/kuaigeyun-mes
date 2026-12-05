@@ -274,13 +274,16 @@
   border-bottom-color: rgba(0, 0, 0, 0.12) !important;
 
   /*
-   * 表体徽章垂直对齐（唯一路径）：
-   * Space / 内联 span 包 MarkerTag 时会继承单元格行高形成 strut，
-   * 与同列裸 Tag（如启用状态）中线错位。压掉行高并强制 item 与 Tag 同中线。
+   * 表体徽章：与单元格同一字号、同一中线。
+   * MarkerTag 默认是 antd Tag 的 12px，状态徽章是系统字号，同一行会一大一小。
+   * Space 包徽章时压掉行高，避免 strut 把中线顶偏。
    */
   .ant-tag.re-marker-tag,
-  .ant-tag.re-status-badge {
+  .ant-tag.re-status-badge,
+  .ant-tag.uni-badge-style {
     vertical-align: middle;
+    font-size: var(--ant-font-size, 14px) !important;
+    line-height: var(--ant-line-height, 1.5715) !important;
   }
 
   .ant-space {

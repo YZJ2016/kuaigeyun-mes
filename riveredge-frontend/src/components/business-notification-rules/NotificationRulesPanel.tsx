@@ -11,6 +11,7 @@ import { App, Button, Layout, Typography, Divider } from 'antd';
 import type { ActionType, ProColumns, ProDescriptionsItemProps, ProFormInstance } from '@ant-design/pro-components';
 import { ProFormSelect, ProFormDependency, ProFormCheckbox, ProFormSwitch, ProFormDigit } from '@ant-design/pro-components';
 import { UniTable } from '../uni-table';
+import { toolbarLoadPresetIcon } from '../uni-table/toolbarActionSpec';
 import { FormModalTemplate } from '../layout-templates';
 import { getBusinessConfig, batchUpdateProcessParameters } from '../../services/businessConfig';
 import { getMessageConfigList, type MessageConfig } from '../../services/messageConfig';
@@ -846,9 +847,12 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
           },
         },
         render: (_: unknown, row: { enabled: boolean }) =>
-          row.enabled
-            ? t('common.enabled')
-            : t('pages.system.configCenter.notification.status.disabled'),
+          renderSystemActiveTag(
+            t,
+            row.enabled,
+            'common.enabled',
+            'pages.system.configCenter.notification.status.disabled',
+          ),
       },
       {
         title: t('common.actions'),
@@ -925,17 +929,17 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
         createButtonText={t('pages.system.configCenter.notification.create')}
         showDeleteButton
         onDelete={handleBatchDeleteNotificationRules}
-        deleteButtonText={t('common.batchDelete')}
         deleteConfirmTitle={t('pages.system.configCenter.notification.modal.batchDeleteTitle')}
         deleteConfirmDescription={(count) =>
           t('common.confirmBatchDeleteContent', { count })
         }
-        toolBarActionsAfterCreate={
+        toolBarActionsAfterBatch={
           showPresetButton
             ? [
                 <Button
                   {...rowActionKind('import')}
                   key="load-presets"
+                  icon={toolbarLoadPresetIcon()}
                   loading={loadingPresets}
                   onClick={() => void handleLoadPresets()}
                 >

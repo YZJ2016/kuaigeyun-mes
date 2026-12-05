@@ -1055,7 +1055,6 @@ const DataBackupsPage: React.FC = () => {
           onCreate={() => setCreateModalVisible(true)}
           showDeleteButton
           onDelete={handleBatchDelete}
-          deleteButtonText={t('common.batchDelete')}
           deleteConfirmTitle={t('pages.system.dataBackups.batchDeleteTitle')}
           deleteConfirmDescription={(c) =>
             t('pages.system.dataBackups.batchDeleteDescription', { count: c })
@@ -1063,7 +1062,7 @@ const DataBackupsPage: React.FC = () => {
           enableRowSelection
           selectedRowKeys={selectedRowKeys}
           onRowSelectionChange={setSelectedRowKeys}
-          toolBarActionsAfterDelete={[
+          toolBarActionsAfterBatch={[
             <Space key="worker-status" size="medium">
               <Button
                 icon={<SyncOutlined spin={workerHealthLoading} />}
@@ -1086,7 +1085,7 @@ const DataBackupsPage: React.FC = () => {
                 <Badge status={workerHealthMeta.badgeStatus} text={`${t('pages.system.dataBackups.workerStatusTitle')}: ${workerHealthMeta.label}`} />
               </Tooltip>
               {workerHealth?.status === 'backlog' ? (
-                <Button type="primary" loading={reclaiming} onClick={() => void handleReclaimStalled()}>
+                <Button icon={<ReloadOutlined />} loading={reclaiming} onClick={() => void handleReclaimStalled()}>
                   {t('pages.system.dataBackups.reclaimStalled')}
                 </Button>
               ) : null}

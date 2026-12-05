@@ -33,6 +33,7 @@ import {
   clearDocumentFormDraft,
   getDocumentFormDraft,
 } from '../../../../../utils/documentFormDraftCache';
+import type { ColumnsType } from 'antd/es/table';
 import { UniTable } from '../../../../../components/uni-table';
 import {
   MaterialStackedCell,
@@ -103,6 +104,7 @@ import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import {
   salesReviewApi,
   type SalesReview,
+  type SalesReviewItem,
   type SalesReviewListItem,
 } from '../../../services/sales-review';
 import {
@@ -118,7 +120,8 @@ import {
   SalesReviewDeptOpinionsPanel,
   validateDeptOpinionForm,
 } from './DeptOpinionsPanel';
-import { buildSalesReviewBasicColumns } from './SalesReviewBasicInfo';
+import { buildSalesReviewBasicColumns, buildSalesReviewLineSnapshotColumns } from './SalesReviewBasicInfo';
+import { buildDocumentLineAuxQuantityDetailColumn } from '../../../../../components/quantity-with-unit';
 
 type SalesReviewBatchRecord = SalesReviewListItem & {
   capabilities: {
@@ -903,7 +906,12 @@ const SalesReviewsPage: React.FC = () => {
             resizable: false,
             align: 'right',
             render: (_, row) =>
-              renderDocumentAmountDisplay(row.total_amount, SALES_REVIEW_RESOURCE, 'total_amount'),
+              renderDocumentAmountDisplay(
+                row.total_amount,
+                SALES_REVIEW_RESOURCE,
+                'total_amount',
+                row.currency_code,
+              ),
           },
           {
             title: t('common.status'),
@@ -1006,10 +1014,14 @@ const SalesReviewsPage: React.FC = () => {
     [t],
   );
 
+  const detailCurrencyCode = detail?.currency_code;
   const lineColumns = useMemo(
     () => [
+      { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 64 },
       { title: t('app.kuaizhizao.salesReview.colMaterialCode'), dataIndex: 'material_code', width: 120, ellipsis: true },
       { title: t('app.kuaizhizao.salesReview.colMaterialName'), dataIndex: 'material_name', ellipsis: true },
+      // 物料快照：规格 / 型号 / 客户料号 / 客户品名（下推销售订单沿用）
+      ...buildSalesReviewLineSnapshotColumns(t),
       {
         title: t('common.quantity'),
         dataIndex: 'quantity',
@@ -1017,13 +1029,21 @@ const SalesReviewsPage: React.FC = () => {
         align: 'right' as const,
         render: (v: unknown) => formatQuantity(v),
       },
+      buildDocumentLineAuxQuantityDetailColumn({ t, width: 110 }) as ColumnsType<SalesReviewItem>[number],
       {
         title: t('app.kuaizhizao.salesReview.colUnitPrice'),
         dataIndex: 'unit_price',
         width: 100,
         align: 'right' as const,
         render: (_, row) =>
-          renderDocumentAmountDisplay(row.unit_price, SALES_REVIEW_RESOURCE, 'unit_price'),
+          renderDocumentAmountDisplay(row.unit_price, SALES_REVIEW_RESOURCE, 'unit_price', detailCurrencyCode),
+      },
+      {
+        title: t('app.kuaizhizao.salesOrder.taxRate'),
+        dataIndex: 'tax_rate',
+        width: 90,
+        align: 'right' as const,
+        render: (v: unknown) => (v == null ? '—' : `${formatQuantity(v)}%`),
       },
       {
         title: t('app.kuaizhizao.salesReview.colAmount'),
@@ -1031,10 +1051,16 @@ const SalesReviewsPage: React.FC = () => {
         width: 110,
         align: 'right' as const,
         render: (_, row) =>
-          renderDocumentAmountDisplay(row.amount, SALES_REVIEW_RESOURCE, 'amount'),
+          renderDocumentAmountDisplay(row.amount, SALES_REVIEW_RESOURCE, 'amount', detailCurrencyCode),
+      },
+      {
+        title: t('app.kuaizhizao.salesOrder.lineDeliveryDate'),
+        dataIndex: 'delivery_date',
+        width: 120,
+        render: (v: unknown) => (v ? String(v).slice(0, 10) : '—'),
       },
     ],
-    [t],
+    [t, detailCurrencyCode],
   );
 
   const detailExtra = detail ? (

@@ -250,6 +250,9 @@ type CustomerOutboundBatchOption = {
   material_code?: string;
   material_name?: string;
   returnable_quantity: number;
+  /** 出库行的单价与税率：手工建退货选中出库行时带到退货行 */
+  unit_price?: number | string | null;
+  tax_rate?: number | string | null;
 };
 
 /** 手工建退货：按客户+物料加载已出库可退批号 */
@@ -1095,11 +1098,12 @@ const SalesReturnsPage: React.FC = () => {
   );
 
   const buildSalesReturnItemsPayload = (items: any[]) =>
-    (items || []).map((it) => {
+    (items || []).map((it, index: number) => {
       const qty = Number(it.return_quantity ?? 0);
       const price = Number(it.unit_price ?? 0);
       const total = Number((it.total_amount != null ? it.total_amount : qty * price).toFixed(2));
       return {
+        line_no: Number(it.line_no) || index + 1,
         sales_delivery_item_id: it.sales_delivery_item_id ?? undefined,
         material_id: it.material_id,
         material_code: it.material_code || '',
@@ -1112,6 +1116,8 @@ const SalesReturnsPage: React.FC = () => {
         ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
         return_quantity: qty,
         unit_price: price,
+        // 行税率：表单里有值才传；没填时不传，后端按来源出库行/订单行带过来落在行上
+        ...(it.tax_rate != null && it.tax_rate !== '' ? { tax_rate: Number(it.tax_rate) } : {}),
         total_amount: total,
         batch_number: it.batch_number ?? undefined,
         location_code: it.location_code ?? undefined,
@@ -1155,6 +1161,7 @@ const SalesReturnsPage: React.FC = () => {
           material_name: it.material_name,
           return_quantity: it.return_quantity,
           unit_price: it.unit_price,
+          tax_rate: Number(it.tax_rate) || 0,
           batch_number: it.batch_number,
           location_code: it.location_code,
           notes: it.notes,
@@ -1490,6 +1497,7 @@ const SalesReturnsPage: React.FC = () => {
             material_name: it.material_name,
             return_quantity: it.return_quantity,
             unit_price: it.unit_price,
+            tax_rate: Number(it.tax_rate) || 0,
             batch_number: it.batch_number,
             location_code: it.location_code,
             notes: it.notes,
@@ -1938,6 +1946,21 @@ const SalesReturnsPage: React.FC = () => {
           String(record.currency_code || 'CNY').trim().toUpperCase() || 'CNY',
       },
       {
+        title: t('app.kuaizhizao.salesOrder.exchangeRate'),
+        dataIndex: 'exchange_rate',
+        render: (_, record) => formatQuantity(record.exchange_rate),
+      },
+      {
+        title: t('app.kuaizhizao.salesOrder.priceType'),
+        dataIndex: 'price_type',
+        render: (_, record) =>
+          record.price_type === 'tax_exclusive'
+            ? t('app.kuaizhizao.salesOrder.taxExclusive')
+            : record.price_type === 'tax_inclusive'
+              ? t('app.kuaizhizao.salesOrder.taxInclusive')
+              : '—',
+      },
+      {
         title: t('app.kuaizhizao.salesReturn.returnReason'),
         dataIndex: 'return_reason',
       },
@@ -2100,6 +2123,17 @@ const SalesReturnsPage: React.FC = () => {
             'unit_price',
             record.currency_code,
           ),
+      },
+      {
+        title: t('app.kuaizhizao.salesOrder.taxRate'),
+        dataIndex: 'tax_rate',
+        width: 90,
+        minWidth: 90,
+        uniTableKeepWidth: true,
+        resizable: false,
+        align: 'right',
+        hideInSearch: true,
+        render: (val: unknown) => (val == null ? '—' : `${formatQuantity(val)}%`),
       },
       {
         title: t('app.kuaizhizao.salesReturn.totalAmount'),
@@ -2458,6 +2492,13 @@ const SalesReturnsPage: React.FC = () => {
                                         ? String(picked.batch_number)
                                         : undefined;
                                       row.sales_delivery_item_id = picked?.sales_delivery_item_id;
+                                      // 选中已出库行：行税率与单价随出库行带过来（表单里没填单价时才带）
+                                      if (picked) {
+                                        row.tax_rate = Number(picked.tax_rate) || 0;
+                                        if (!Number(row.unit_price)) {
+                                          row.unit_price = Number(picked.unit_price) || 0;
+                                        }
+                                      }
                                       items[index] = row;
                                       formRef.current?.setFieldsValue({ items });
                                     }}
@@ -2528,6 +2569,25 @@ const SalesReturnsPage: React.FC = () => {
                               </AntForm.Item>
                             );
                           }}
+                        </AntForm.Item>
+                      ),
+                    },
+                    {
+                      title: t('app.kuaizhizao.salesOrder.taxRate'),
+                      dataIndex: 'tax_rate',
+                      width: 104,
+                      ...DOCUMENT_DETAIL_NUM_COL,
+                      render: (_: unknown, __: unknown, index: number) => (
+                        <AntForm.Item name={[index, 'tax_rate']} noStyle>
+                          <InputNumber
+                            size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                            style={{ width: '100%' }}
+                            min={0}
+                            max={100}
+                            precision={2}
+                            addonAfter="%"
+                            placeholder={t('app.kuaizhizao.salesReturn.taxRateFromSourcePlaceholder')}
+                          />
                         </AntForm.Item>
                       ),
                     },
@@ -2750,7 +2810,7 @@ const SalesReturnsPage: React.FC = () => {
                   customer_name: h.customer_name,
                   sales_delivery_code: h.sales_delivery_code,
                   sales_order_code: h.sales_order_code,
-                  warehouse_name: h.warehouse_name,
+                  // 行视图的仓库列读行退货仓（建单时已落行，存量行由迁移 1108 回填），不再拿表头仓盖
                   return_time: h.return_time,
                   status: h.status,
                   review_status: h.review_status,
@@ -3099,6 +3159,7 @@ const SalesReturnsPage: React.FC = () => {
                     tableLayout="fixed"
                     style={{ minWidth: 860 }}
                     columns={[
+                      { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 64 },
                       { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120 },
                       { title: t('app.kuaizhizao.salesOrder.materialName'), dataIndex: 'material_name', width: 150 },
                       { title: t('app.kuaizhizao.salesReturn.returnQuantity'), dataIndex: 'return_quantity', width: 100, align: 'right', render: formatQuantity },
@@ -3112,6 +3173,19 @@ const SalesReturnsPage: React.FC = () => {
                         align: 'right',
                         render: (text) =>
                           `${resolveDocumentCurrencyInputPrefix(returnDetail?.currency_code)}${text || 0}`,
+                      },
+                      {
+                        title: t('app.kuaizhizao.salesOrder.taxRate'),
+                        dataIndex: 'tax_rate',
+                        width: 90,
+                        align: 'right',
+                        render: (v: unknown) => (v == null ? '—' : `${formatQuantity(v)}%`),
+                      },
+                      {
+                        title: t('app.kuaizhizao.salesReturn.colLineWarehouse'),
+                        dataIndex: 'warehouse_name',
+                        width: 120,
+                        ellipsis: true,
                       },
                       {
                         title: t('app.kuaizhizao.salesReturn.amount'),

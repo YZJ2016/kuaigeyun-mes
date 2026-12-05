@@ -22,12 +22,22 @@ export interface SalesReviewItem {
   material_code: string;
   material_name: string;
   material_spec?: string | null;
+  material_model?: string | null;
+  partner_material_code?: string | null;
+  partner_material_name?: string | null;
   material_unit?: string | null;
   quantity: number | string;
   unit_price?: number | string;
+  /** 税率（%），下推销售订单时读行上这个值 */
+  tax_rate?: number | string;
   amount?: number | string | null;
+  /** 行交期；评审没填行交期时取评审头交期 */
+  delivery_date?: string | null;
   tech_requirements?: string | null;
   notes?: string | null;
+  aux_quantity?: number | string | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | string | null;
 }
 
 export interface SalesReviewDeptOpinion {
@@ -71,6 +81,10 @@ export interface SalesReview {
   payment_cycle?: string | null;
   delivery_location?: string | null;
   transport_method?: string | null;
+  /** 价格口径：行单价/金额按价类解释，下推销售订单沿用 */
+  price_type?: string | null;
+  currency_code?: string | null;
+  exchange_rate?: number | string | null;
   material_desc?: string | null;
   spec_desc?: string | null;
   process_desc?: string | null;
@@ -116,6 +130,7 @@ export interface SalesReviewListItem {
   review_date?: string | null;
   total_quantity?: number | string;
   total_amount?: number | string;
+  currency_code?: string | null;
   salesman_name?: string | null;
   department_id?: number | null;
   department_name?: string | null;
@@ -155,11 +170,19 @@ export interface SalesReviewItemInput {
   material_code: string;
   material_name: string;
   material_spec?: string | null;
+  material_model?: string | null;
+  partner_material_code?: string | null;
+  partner_material_name?: string | null;
   material_unit?: string | null;
   quantity: number | string;
   unit_price?: number | string;
+  tax_rate?: number | string;
+  delivery_date?: string | null;
   tech_requirements?: string | null;
   notes?: string | null;
+  aux_quantity?: number | string | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | string | null;
 }
 
 export interface SalesReviewCreatePayload {
@@ -178,6 +201,9 @@ export interface SalesReviewCreatePayload {
   payment_cycle?: string | null;
   delivery_location?: string | null;
   transport_method?: string | null;
+  price_type?: string;
+  currency_code?: string | null;
+  exchange_rate?: number | string;
   material_desc?: string | null;
   spec_desc?: string | null;
   process_desc?: string | null;

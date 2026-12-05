@@ -9,11 +9,18 @@ export type DeliveryNoticePullPreviewLine = {
   material_id: number;
   material_code: string;
   material_name: string;
+  material_spec?: string | null;
+  material_model?: string | null;
+  partner_material_code?: string | null;
+  partner_material_name?: string | null;
   material_unit: string;
   quantity: number;
   pushed_quantity: number;
   max_push_quantity: number;
   unit_price: number;
+  aux_quantity?: number | string | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | string | null;
 };
 
 export type DeliveryNoticePullPreview = {
@@ -57,11 +64,19 @@ export type DeliveryNoticePullLine = {
   material_code?: string;
   material_name?: string;
   material_spec?: string | null;
+  material_model?: string | null;
+  partner_material_code?: string | null;
+  partner_material_name?: string | null;
   unit?: string;
   suggested_quantity?: number;
   pushed_quantity?: number;
   remaining_quantity?: number;
   required_date?: string | null;
+  /** 开口行副数量块（原出库行启用了双计量时才有） */
+  aux_unit?: string | null;
+  suggested_aux_quantity?: number | null;
+  pushed_aux_quantity?: number | null;
+  remaining_aux_quantity?: number | null;
 };
 
 export const deliveryNoticeApi = {

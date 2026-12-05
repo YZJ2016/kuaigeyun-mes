@@ -411,6 +411,163 @@ export default {
   'ui.placeholder.loading': '加载中...',
   'ui.placeholder.searchMenu': '搜索菜单、功能...',
   'ui.search.menuPinyinLoading': '正在匹配菜单，请稍候',
+  'pages.dashboard.updateLog.entries.document-tracking-wrap-r01.title': '操作记录长文案可换行',
+  'pages.dashboard.updateLog.entries.document-tracking-wrap-r01.description':
+    '操作记录里的审核说明等长句子改为在栏内换行，不再出现横向滚动条。',
+  'pages.dashboard.updateLog.entries.modal-viewport-tier-width-r01.title': '弹窗间距按窗口高度分档',
+  'pages.dashboard.updateLog.entries.modal-viewport-tier-width-r01.description':
+    '弹窗按内容高度使用三档顶距：空间够时靠上留白，变矮后上下间距相等，再不够则压缩内容区。宽度分为单栏、双栏、三栏、四栏和取单。',
+  'pages.dashboard.updateLog.entries.audit-modal-title-document-r01.title': '审核标题显示单据和单号',
+  'pages.dashboard.updateLog.entries.audit-modal-title-document-r01.description':
+    '审核弹窗标题带上单据名称和单据号，右侧不再重复显示。',
+  'pages.dashboard.updateLog.entries.audit-modal-viewport-height-r01.title': '审核弹窗随窗口高度收缩',
+  'pages.dashboard.updateLog.entries.audit-modal-viewport-height-r01.description':
+    '窗口不够高时，审核弹窗收进屏幕内，流程图缩小，底部审核按钮保持可见。窗口够高时弹窗贴合内容，按钮下方不再留白。',
+  'pages.dashboard.updateLog.entries.document-status-pending-review-color-r01.title': '待审核徽章颜色已统一',
+  'pages.dashboard.updateLog.entries.document-status-pending-review-color-r01.description':
+    '待审核状态徽章统一为警告色，操作记录和单据状态上的颜色一致。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-print-line-r01.title': '已打印次数改到同一行',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-print-line-r01.description':
+    '销售订单已打印印章把次数和「已打印」写在同一行。',
+  'pages.dashboard.updateLog.entries.document-tracking-same-time-order-r01.title': '同一时刻的操作记录按业务顺序排列',
+  'pages.dashboard.updateLog.entries.document-tracking-same-time-order-r01.description':
+    '创建、提交、状态变更、提交审核、状态变更、审核、状态变更即使时间相同，也按这个顺序显示。动作排在它所引起的状态变更前面。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-comments-orm-r01.title': '销售订单评论可以正常打开',
+  'pages.dashboard.updateLog.entries.sales-order-detail-comments-orm-r01.description':
+    '评论模型已挂上数据库连接。重启后端后，详情页评论不再报连接为空。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-blue-ink-r01.title': '已打印印章改为蓝色印泥',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-blue-ink-r01.description':
+    '销售订单已打印后，打印印章使用蓝色印泥。未打印仍为灰色。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-frame-r01.title': '销售订单印章边框更贴字',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-frame-r01.description':
+    '印章外边框略加粗，文字与边框的留白再收紧一点。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-no-api-r01.title': '未配置接口时不显示同步印章',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-no-api-r01.description':
+    '销售订单基本信息只在已配置同步接口时盖「有接口」章。没有接口时不再显示「无接口」。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-clear-r01.title': '销售订单印章文字更清晰',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-clear-r01.description':
+    '印章文字加大，边框内边距收紧，只留轻微印泥缺角，状态、打印和同步字样更容易辨认。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-rect-r01.title': '销售订单印章改为横排长方形',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-rect-r01.description':
+    '状态、打印和同步印章改为同样大小的长方形，水平排成一行，盖在基本信息内容上方。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-square-r01.title': '销售订单印章改为方形仿真章',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-square-r01.description':
+    '基本信息上的状态、打印和同步印章改为方形双线章，使用香萃刻宋，以八成透明度盖在内容上方。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-r01.title': '销售订单详情基本信息显示状态印章',
+  'pages.dashboard.updateLog.entries.sales-order-detail-stamps-r01.description':
+    '基本信息区增加单据状态、打印次数和同步接口印章。打印次数按打印按钮实际打印累计。同步印章仅在开启同步且按是否配置了接口显示。',
+  'pages.dashboard.updateLog.entries.document-tracking-submitted-label-r01.title': '操作记录区分已提交和待审核',
+  'pages.dashboard.updateLog.entries.document-tracking-submitted-label-r01.description':
+    '已提交不再显示成待审核。提交后再提交审核，会记成已提交到待审核，不再出现待审核到待审核。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-changes-r01.title': '销售订单详情显示变更记录',
+  'pages.dashboard.updateLog.entries.sales-order-detail-changes-r01.description':
+    '有销售变更单权限时，订单详情增加变更记录，列出关联变更单的单号、版本、原因、差额、状态和生效时间。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-actions-r01.title': '销售订单详情可直接办理常用操作',
+  'pages.dashboard.updateLog.entries.sales-order-detail-actions-r01.description':
+    '详情页顶栏补上编辑、下推、删除、提交和审核。当前不能做的按钮会灰掉并说明原因。下推按默认可下推数量确认后生成。',
+  'pages.dashboard.updateLog.entries.document-tracking-timeline-lines-r01.title': '操作记录改为三行展示',
+  'pages.dashboard.updateLog.entries.document-tracking-timeline-lines-r01.description':
+    '每条操作记录分为行为、发生项、审计。审核动作和推送结果显示中文。自动审核与推送成功用成功色，二次推送与自动生成用进行中颜色。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-comment-composer-r01.title': '销售订单评论改为对话式输入',
+  'pages.dashboard.updateLog.entries.sales-order-detail-comment-composer-r01.description':
+    '评论输入改为对话框，圆角跟随系统，边框略加深。发送按钮在框内。回车发送，Shift 加回车换行，输入 @ 仍可提到同事。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-rail-tabs-r01.title': '销售订单详情右栏分为操作记录和评论',
+  'pages.dashboard.updateLog.entries.sales-order-detail-rail-tabs-r01.description':
+    '详情页右侧改为两个标签，操作记录和评论分开查看。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-mention-r01.title': '销售订单评论可提到同事',
+  'pages.dashboard.updateLog.entries.sales-order-detail-mention-r01.description':
+    '详情页去掉单独的提醒。在评论中输入 @ 选择同事，对方会收到站内信。需重启后端。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-line-nowrap-r01.title': '销售订单明细表按内容撑开',
+  'pages.dashboard.updateLog.entries.sales-order-detail-line-nowrap-r01.description':
+    '详情页订单明细不再换行或省略，列宽随品名、规格等完整内容展开，超出时在表内横向滚动。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-line-border-r01.title': '销售订单明细表加上外框',
+  'pages.dashboard.updateLog.entries.sales-order-detail-line-border-r01.description':
+    '详情页订单明细表四周显示边框，和行间分隔线分开。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-people-r01.title': '销售订单详情底部固定相关人员',
+  'pages.dashboard.updateLog.entries.sales-order-detail-people-r01.description':
+    '主栏底部固定显示销售人员、制单人、审核人和更新人。时间在右侧操作记录中查看。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-material-tab-r01.title': '销售订单物料信息改为跟踪库存与相关单据',
+  'pages.dashboard.updateLog.entries.sales-order-detail-material-tab-r01.description':
+    '订单明细表放在基本信息中。物料信息展示各物料在库，以及本单关联的销售、采购、生产和质量单据。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-tab-r01.title': '销售订单详情改为整页查看',
+  'pages.dashboard.updateLog.entries.sales-order-detail-tab-r01.description':
+    '从列表或关联单号打开销售订单时进入独立页签，可查看基本信息、物料、资金、执行链路、附件，以及操作历史和内部评论。',
+  'pages.dashboard.updateLog.entries.template-list-summary-r01.title':
+    '审批流程消息模板打印模板列表一次取一页',
+  'pages.dashboard.updateLog.entries.template-list-summary-r01.description':
+    '审批流程总数改为计数接口，不再把整表拉下来数条数。三页列表不再附带流程节点和模板正文，打开和翻页更快。需更新 Web 端并重启后端。',
+  'pages.dashboard.updateLog.entries.user-id-photo-preview-tier-r01.title':
+    '证件照预览使用中等清晰度',
+  'pages.dashboard.updateLog.entries.user-id-photo-preview-tier-r01.description':
+    '用户管理里的证件照预览改为预览图档，不再把列表用的小缩略图拉大。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.user-id-photo-admin-r01.title':
+    '管理员可设置用户证件照',
+  'pages.dashboard.updateLog.entries.user-id-photo-admin-r01.description':
+    '用户管理新建和编辑可以上传证件照，保存后作为该用户的头像。需更新 Web 端并重启后端。',
+  'pages.dashboard.updateLog.entries.message-date-row-inset-r01.title':
+    '消息日期行避开边框',
+  'pages.dashboard.updateLog.entries.message-date-row-inset-r01.description':
+    '我的消息列表日期行向内收 2 像素，不再压住列表卡片的圆角框线。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.app-center-list-actions-r01.title':
+    '应用中心列表操作补图标',
+  'pages.dashboard.updateLog.entries.app-center-list-actions-r01.description':
+    '应用中心列表的操作补上图标，重置数据移到最后。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.installed-apps-timeout-stopgap-r01.title':
+    '应用加载超时不再整页打断',
+  'pages.dashboard.updateLog.entries.installed-apps-timeout-stopgap-r01.description':
+    '已安装应用列表不再在读取时逐条写库，壳层超时放宽到 30 秒。已经打开的业务页不会因这次刷新超时被清掉。需更新 Web 端并重启后端。',
+  'pages.dashboard.updateLog.entries.message-date-row-frost-r01.title':
+    '消息日期行改为磨砂',
+  'pages.dashboard.updateLog.entries.message-date-row-frost-r01.description':
+    '我的消息列表日期行改为磨砂透明，滚动时不再和消息标题叠字。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.message-filter-margin-r01.title':
+    '消息筛选区留出边距',
+  'pages.dashboard.updateLog.entries.message-filter-margin-r01.description':
+    '我的消息顶部搜索筛选区与下方列表一样留出 8 像素边距。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.uni-segment-style-title-height-r01.title':
+    '标题分段略微加高',
+  'pages.dashboard.updateLog.entries.uni-segment-style-title-height-r01.description':
+    '标题专用分段在标题文字高度上增加 6 像素，避免选中块过扁。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.uni-segment-style-tiers-r01.title':
+    '分段选择器定为四档',
+  'pages.dashboard.updateLog.entries.uni-segment-style-tiers-r01.description':
+    '分段选择器分为标准大小适应容器、标准大小适应文字、紧凑大小适应文字、标题专用。标题专用高度跟字段标题文字。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.uni-segment-style-fit-r01.title':
+    '分段选择器按应用中心筛选统一',
+  'pages.dashboard.updateLog.entries.uni-segment-style-fit-r01.description':
+    '分段选择器外观以应用中心筛选为准：白底描边、选中主题色。宽度分为适应内容和适应容器两档。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.uni-segment-style-height-r01.title':
+    '分段选择器默认高度对齐输入框',
+  'pages.dashboard.updateLog.entries.uni-segment-style-height-r01.description':
+    '默认分段选择器高度改为与系统文本输入框一致。紧凑档高度不变。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.uni-segment-style-r01.title':
+    '分段选择器统一为主题色选中',
+  'pages.dashboard.updateLog.entries.uni-segment-style-r01.description':
+    '分段选择器选中项统一为主题色底、浅色字。默认档为 uni-segment-style，紧凑档为 uni-segment-style-small。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.message-unread-count-badge-r01.title':
+    '消息筛选只在未读显示数字',
+  'pages.dashboard.updateLog.entries.message-unread-count-badge-r01.description':
+    '我的消息里，全部、已读、失败不再显示数量；只有未读在有未读消息时显示数字徽章。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.table-row-badge-font-r01.title':
+    '表格行内徽章与正文同一字号',
+  'pages.dashboard.updateLog.entries.table-row-badge-font-r01.description':
+    '列表行里的类型、标识徽章改为跟单元格和状态徽章一样的系统字号，同一行不再一大一小。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.code-rule-sidebar-badge-r01.title':
+    '编号规则左栏改为描边徽章',
+  'pages.dashboard.updateLog.entries.code-rule-sidebar-badge-r01.description':
+    '编号规则左栏「已启用」改为和其他状态徽章一样的浅底描边。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.print-device-online-fixed-right-r01.title':
+    '打印设备在线状态固定到右侧',
+  'pages.dashboard.updateLog.entries.print-device-online-fixed-right-r01.description':
+    '打印设备列表的在线状态列固定在表格右侧，紧挨操作列。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.application-scan-radar-icon-r01.title':
+    '应用中心扫描应用改为雷达图标',
+  'pages.dashboard.updateLog.entries.application-scan-radar-icon-r01.description':
+    '应用中心「扫描应用」按钮图标由方格改为雷达。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.status-badge-font-weight-r01.title':
+    '状态徽章改为常规字重',
+  'pages.dashboard.updateLog.entries.status-badge-font-weight-r01.description':
+    '状态徽章字重与正文一致，不再加粗。需更新 Web 端。',
   'pages.dashboard.updateLog.entries.sales-order-change-customer-order-no-r01.title':
     '销售变更单支持变更客户订单号',
   'pages.dashboard.updateLog.entries.sales-order-change-customer-order-no-r01.description':
@@ -1681,6 +1838,7 @@ export default {
   'pages.system.approvalInstances.statTotal': '总审批数',
   'pages.system.approvalInstances.headerTitle': '事项审批',
   'pages.system.approvalInstances.createButton': '发起审批',
+  'pages.system.approvalInstances.batchApprove': '批量通过',
   'pages.system.approvalInstances.exportSuccessCount': '已导出 {{count}} 条记录',
   'pages.system.approvalInstances.submitModalTitle': '提交审批',
   'pages.system.approvalInstances.processLabel': '审批流程',
@@ -3668,6 +3826,178 @@ export default {
     '销售发票开票与票面保存修复',
   'pages.dashboard.updateLog.entries.sales-invoice-write-api-namespace-r01.description':
     '销售发票列表删除、票面编辑保存，以及汇总开票与明细开票提交已回到轻财务接口。发票号码、日期、税率、金额与附件保存不再返回接口不存在。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.light-forms-back-to-modal-r01.title':
+    '轻量配置改回弹窗新建编辑',
+  'pages.dashboard.updateLog.entries.light-forms-back-to-modal-r01.description':
+    '假期、班次、银行账户、汇率、收支类别、备件，以及设备、模具、工装的点检项、保养项、维修项和质检项库，新建、编辑恢复为弹窗快速填写；设备状态变更、保养提醒标记处理改为行内弹窗；出入库总览里编辑其他入库、其他出库、借料统一打开编辑页签。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.quality-documents-to-form-tabs-r01.title':
+    '质量体系单据改为页签填写',
+  'pages.dashboard.updateLog.entries.quality-documents-to-form-tabs-r01.description':
+    '纠正预防、不符合报告、体系文件、质量目标、内部审核、管理评审、外审以及生产日报，新建、编辑改为独立页签，可同时打开多张单据；管理评审新建保存后自动转到编辑页签登记决议，外审「开不符合」直接打开带来源的不符合报告页签；证书仍在列表里弹窗新建。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.finance-pull-documents-to-form-tabs-r01.title':
+    '财务取单类单据改为页签填写',
+  'pages.dashboard.updateLog.entries.finance-pull-documents-to-form-tabs-r01.description':
+    '应收账款、应付账款、应收票据、应付票据、收款退款、付款退款、采购发票、销售发票（汇总与明细）、收款单、付款单，从来源单据取单后的填写改为独立的新建页签，可同时打开多张；有详情页的保存后直接进入详情，其余保存后回到列表。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.voucher-copy-create-crash-r01.title':
+    '收款单、付款单、资金调拨复制新建报错修复',
+  'pages.dashboard.updateLog.entries.voucher-copy-create-crash-r01.description':
+    '修复列表里「复制选中单据新建」打开后整页提示「t2.clone is not a function」、无法填写的问题。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.invoice-pull-menu-first-click-r01.title':
+    '发票登记、取单首次点击无反应修复',
+  'pages.dashboard.updateLog.entries.invoice-pull-menu-first-click-r01.description':
+    '修复采购发票、销售发票（含明细发票）列表进入后，第一次点「登记」或取单菜单没有反应、需要再点一次的问题。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.notification-rule-status-badge-r01.title':
+    '消息提醒状态改为徽章',
+  'pages.dashboard.updateLog.entries.notification-rule-status-badge-r01.description':
+    '业务配置里消息提醒的启用、停用改为和其他系统列表一样的浅底描边徽章。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.system-status-column-badge-r01.title':
+    '系统状态列补齐描边徽章',
+  'pages.dashboard.updateLog.entries.system-status-column-badge-r01.description':
+    '应用安装状态、打印设备在线、模具和故障等状态列改为和启用列同一套浅底描边。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.system-table-badge-style-r01.title':
+    '系统列表启用徽章统一描边',
+  'pages.dashboard.updateLog.entries.system-table-badge-style-r01.description':
+    '系统配置里的启用、停用改为和单据状态同一套浅底描边，字号跟随系统字号。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.status-badge-outline-r01.title':
+    '状态徽章统一浅底描边',
+  'pages.dashboard.updateLog.entries.status-badge-outline-r01.description':
+    '审核、执行等状态徽章在多彩和简约下都用浅底描边，不再用实心色块，字号跟随系统字号。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.copyright-free-badge-gap-r01.title':
+    '版权声明免费徽章间距',
+  'pages.dashboard.updateLog.entries.copyright-free-badge-gap-r01.description':
+    '版权声明里商业使用徽章的图标和「免费」文字拉开间距，不再贴在一起。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-toolbar-icon-only-r01.title':
+    '角色顶栏窄时只留图标',
+  'pages.dashboard.updateLog.entries.role-toolbar-icon-only-r01.description':
+    '角色权限顶栏放不下时，刷新、折叠、复制和保存权限只显示图标，悬停可看名称。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-permission-result-badge-r01.title':
+    '权限结果改为彩色徽章',
+  'pages.dashboard.updateLog.entries.role-permission-result-badge-r01.description':
+    '数据权限的范围和字段权限的显示方式改为填充色徽章，方便一眼区分。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-field-permission-follow-function-r01.title':
+    '字段权限跟随功能权限',
+  'pages.dashboard.updateLog.entries.role-field-permission-follow-function-r01.description':
+    '字段权限不再手新增。列表按功能权限里已勾选、且单据含金额或客户供应商名称的功能生成。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-permission-hint-oneline-r01.title':
+    '角色权限说明收成一行',
+  'pages.dashboard.updateLog.entries.role-permission-hint-oneline-r01.description':
+    '功能权限、数据权限、字段权限上方的介绍各收成一行。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-permission-hint-plain-r01.title':
+    '角色权限说明改为白话',
+  'pages.dashboard.updateLog.entries.role-permission-hint-plain-r01.description':
+    '功能权限、数据权限、字段权限上方的说明改为直接告诉能做什么、怎么保存。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-field-permission-ops-r01.title':
+    '字段权限改为操作区设置',
+  'pages.dashboard.updateLog.entries.role-field-permission-ops-r01.description':
+    '字段权限列表只保留勾选和当前显示方式。明文、脱敏、隐藏以及新增、删除改在上方操作区。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-filter-by-app-label-r01.title':
+    '权限筛选改为按应用',
+  'pages.dashboard.updateLog.entries.role-filter-by-app-label-r01.description':
+    '角色权限里的筛选分段由「按 APP」改为「按应用」。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-function-template-labels-r01.title':
+    '功能权限模板改名',
+  'pages.dashboard.updateLog.entries.role-function-template-labels-r01.description':
+    '功能权限下拉改为查看权限、编辑权限、管理权限。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-data-scope-custom-hidden-r01.title':
+    '数据权限去掉自定义',
+  'pages.dashboard.updateLog.entries.role-data-scope-custom-hidden-r01.description':
+    '数据权限下拉只保留全部、本部门、本人。按合作方或外协单位过滤由角色绑定决定，已生效的行直接显示对应结果。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-function-template-select-r01.title':
+    '功能权限模板改为下拉',
+  'pages.dashboard.updateLog.entries.role-function-template-select-r01.description':
+    '功能权限的查看者、编辑者、管理者收成一个下拉，选好后点「应用到已选」。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-data-scope-selection-r01.title':
+    '数据权限恢复勾选',
+  'pages.dashboard.updateLog.entries.role-data-scope-selection-r01.description':
+    '数据权限恢复资源勾选，以及全选、全不选、反选。行上仍只显示当前范围，范围通过「应用到已选」写入。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-select-actions-text-r01.title':
+    '权限全选改为文字链',
+  'pages.dashboard.updateLog.entries.role-select-actions-text-r01.description':
+    '功能权限和字段权限里的全选、全不选、反选改为文字链，不再占用按钮。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-data-scope-display-only-r01.title':
+    '数据权限行只显示结果',
+  'pages.dashboard.updateLog.entries.role-data-scope-display-only-r01.description':
+    '数据权限每一行只显示当前范围，不再逐行勾选、改下拉或删除。范围在功能区选择后应用到当前列表，再保存。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.role-permission-ops-fixed-r01.title':
+    '角色权限操作区固定',
+  'pages.dashboard.updateLog.entries.role-permission-ops-fixed-r01.description':
+    '角色权限的页签和筛选操作区固定在上方，功能权限树、数据权限和字段权限列表在剩余区域滚动。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.message-channel-delete-confirm-r01.title':
+    '消息渠道页打开报错',
+  'pages.dashboard.updateLog.entries.message-channel-delete-confirm-r01.description':
+    '消息渠道列表删除确认用勾选条数，页面不再因未定义变量整页报错。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.config-center-tab-toolbar-order-r01.title':
+    '业务配置子页功能区顺序',
+  'pages.dashboard.updateLog.entries.config-center-tab-toolbar-order-r01.description':
+    '业务配置里消息提醒的加载预设改到删除后面，并补上下载图标。定时任务的同步内置任务同样改到删除后面。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.system-toolbar-fixed-group-r01.title':
+    '列表功能区固定按钮组',
+  'pages.dashboard.updateLog.entries.system-toolbar-fixed-group-r01.description':
+    '列表功能区固定为新建、下推、删除、提交、审核、批量操作并排在一起。加载预设和一键展开排到这组后面。下推、提交、审核的位置已留好。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.system-toolbar-delete-label-r01.title':
+    '系统列表删除按钮文案统一',
+  'pages.dashboard.updateLog.entries.system-toolbar-delete-label-r01.description':
+    '系统配置列表的批量删除按钮统一显示为删除，加载类按钮使用同一下载图标，并补上原先没显示出来的删除和批量操作。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.department-tree-follow-menu-r01.title':
+    '部门树形表格对齐菜单管理',
+  'pages.dashboard.updateLog.entries.department-tree-follow-menu-r01.description':
+    '部门管理的展开和缩进改到部门名称列，默认只展开第一层，与菜单管理的树形表格一致。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.system-toolbar-action-order-r01.title':
+    '系统功能区按钮顺序与图标对齐',
+  'pages.dashboard.updateLog.entries.system-toolbar-action-order-r01.description':
+    '系统配置列表功能区统一为新建、加载预设、删除、批量操作、一键展开。加载预设、一键展开和批量操作补上图标。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.roles-list-scrollbar-on-card-r01.title':
+    '角色列表滚动条收进列表容器',
+  'pages.dashboard.updateLog.entries.roles-list-scrollbar-on-card-r01.description':
+    '角色管理左栏滚动条改到白底角色列表容器上，不再画在列表外侧的灰边上，与其他两栏页一致。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.personal-messages-list-surface-r01.title':
+    '我的消息列表区改用白底',
+  'pages.dashboard.updateLog.entries.personal-messages-list-surface-r01.description':
+    '我的消息左栏消息列表改为独立白底卡片，和左栏填充灰区分开，与两栏模板的内容区一致。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.department-load-preset-after-create-r01.title':
+    '部门加载预设排在新建之后',
+  'pages.dashboard.updateLog.entries.department-load-preset-after-create-r01.description':
+    '部门列表「加载预设」改到「新建部门」之后，与单位、仓库等主数据工具栏顺序一致。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.resource-category-preset-inline-r01.title':
+    '分类左栏新建与预置同一行',
+  'pages.dashboard.updateLog.entries.resource-category-preset-inline-r01.description':
+    '审批流程、消息模板、打印模板的左栏「新建分类」与「预置分类」并排，原「预置功能分类」文案改为「预置分类」。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.file-manager-new-folder-primary-r01.title':
+    '文件管理新建文件夹使用主题色',
+  'pages.dashboard.updateLog.entries.file-manager-new-folder-primary-r01.description':
+    '文件管理左栏「新建文件夹」与其它两栏模板的新建按钮一致，使用系统主题色。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.tree-table-expand-icon-align-r01.title':
+    '树形表展开按钮与内容对齐',
+  'pages.dashboard.updateLog.entries.tree-table-expand-icon-align-r01.description':
+    '树形表格的展开按钮与同一行后面的图标、文字在同一水平中线。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.menu-edit-parent-half-enable-last-r01.title':
+    '编辑菜单父菜单半宽、启用在最后',
+  'pages.dashboard.updateLog.entries.menu-edit-parent-half-enable-last-r01.description':
+    '菜单管理新建、编辑时，父菜单改为半宽，启用开关排在表单最后。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.menu-icon-picker-radius-r01.title':
+    '菜单图标圆角跟随系统',
+  'pages.dashboard.updateLog.entries.menu-icon-picker-radius-r01.description':
+    '编辑菜单选择图标时，图标块圆角使用系统圆角，不再固定 8 像素。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.menu-icon-picker-four-columns-r01.title':
+    '菜单图标选择一行四个',
+  'pages.dashboard.updateLog.entries.menu-icon-picker-four-columns-r01.description':
+    '编辑菜单选择图标时，每行固定 4 个，最后一列不再被裁切。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.menu-icon-picker-scrollbar-r01.title':
+    '菜单图标选择不再显示滚动条',
+  'pages.dashboard.updateLog.entries.menu-icon-picker-scrollbar-r01.description':
+    '编辑菜单选择图标时，下拉列表仍可滚动，滚动条不再占位。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.application-detail-client-padding-r01.title':
+    '应用详情客户端区内边距已对齐',
+  'pages.dashboard.updateLog.entries.application-detail-client-padding-r01.description':
+    '应用中心应用详情的客户端区块不再贴边，内边距与基本信息一致。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.menu-name-restore-default-r01.title':
+    '菜单名称可恢复默认',
+  'pages.dashboard.updateLog.entries.menu-name-restore-default-r01.description':
+    '编辑菜单时，菜单名称输入框可一键填回系统默认名称，点更新后生效。应用根入口恢复为产品默认名后，后续菜单同步不再把它当成自定义名称。需更新 Web 端。',
+  'pages.dashboard.updateLog.entries.sales-forecast-name-from-lines-r01.title':
+    '销售预测名称可按明细生成',
+  'pages.dashboard.updateLog.entries.sales-forecast-name-from-lines-r01.description':
+    '新建、编辑销售预测时，预测名称旁可按明细快速生成。格式为品名-规格（数量单位），没有规格时不带连字符。多行用顿号连接，超出名称长度时保留首行并写成等N种。生成后仍可手改。需更新 Web 端。',
   'pages.dashboard.updateLog.entries.document-detail-column-resize-r01.title':
     '单据明细表可拖动列宽',
   'pages.dashboard.updateLog.entries.document-detail-column-resize-r01.description':
@@ -6897,17 +7227,31 @@ export default {
   'app.kuaizhizao.menu.quality-management.iso-clauses': '条款管理',
   'app.kuaizhizao.menu.quality-management.clause-management': '条款管理',
   'app.kuaizhizao.menu.quality-management.system-documents': '体系文件',
+  'app.kuaizhizao.menu.quality-management.system-documents.new': '新建体系文件',
+  'app.kuaizhizao.menu.quality-management.system-documents.edit': '编辑体系文件',
   'app.kuaizhizao.menu.quality-management.qc-sop': '检验作业指导书',
   'app.kuaizhizao.qcSop.createTitle': '新建检验作业指导书',
   'app.kuaizhizao.qcSop.editTitle': '编辑检验作业指导书',
   'app.kuaizhizao.menu.quality-management.internal-audit-annual-plans': '年度审核计划',
   'app.kuaizhizao.menu.quality-management.internal-audits': '内部审核',
+  'app.kuaizhizao.menu.quality-management.internal-audits.new': '新建内部审核',
+  'app.kuaizhizao.menu.quality-management.internal-audits.edit': '编辑内部审核',
   'app.kuaizhizao.menu.quality-management.nonconformity-reports': '不符合报告',
+  'app.kuaizhizao.menu.quality-management.nonconformity-reports.new': '新建不符合报告',
+  'app.kuaizhizao.menu.quality-management.nonconformity-reports.edit': '编辑不符合报告',
   'app.kuaizhizao.menu.quality-management.corrective-actions': '纠正预防',
+  'app.kuaizhizao.menu.quality-management.corrective-actions.new': '新建纠正预防',
+  'app.kuaizhizao.menu.quality-management.corrective-actions.edit': '编辑纠正预防',
   'app.kuaizhizao.menu.quality-management.management-reviews': '管理评审',
+  'app.kuaizhizao.menu.quality-management.management-reviews.new': '新建管理评审',
+  'app.kuaizhizao.menu.quality-management.management-reviews.edit': '编辑管理评审',
   'app.kuaizhizao.menu.quality-management.quality-objectives': '质量目标',
+  'app.kuaizhizao.menu.quality-management.quality-objectives.new': '新建质量目标',
+  'app.kuaizhizao.menu.quality-management.quality-objectives.edit': '编辑质量目标',
   'app.kuaizhizao.menu.quality-management.legal-regulations': '法律法规',
   'app.kuaizhizao.menu.quality-management.external-audits': '外审与证书',
+  'app.kuaizhizao.menu.quality-management.external-audits.new': '新建外审',
+  'app.kuaizhizao.menu.quality-management.external-audits.edit': '编辑外审',
   'app.kuaizhizao.menu.reports.fifo-exception-audit': 'FIFO异常稽核',
   'app.master-data.menu.materials.market-prices': '原料行情',
   'app.kuaioa.menu.group.hr': '人事管理',
@@ -14341,6 +14685,8 @@ export default {
   'app.kuaizhizao.menu.production-execution.work-orders.edit': '编辑工单',
   'app.kuaizhizao.menu.production-execution.reporting': '报工管理',
   'app.kuaizhizao.menu.production-execution.production-daily-reports': '生产日报',
+  'app.kuaizhizao.menu.production-execution.production-daily-reports.new': '新建生产日报',
+  'app.kuaizhizao.menu.production-execution.production-daily-reports.edit': '编辑生产日报',
   'app.kuaizhizao.menu.production-execution.production-daily-templates': '日报模板',
   'app.kuaizhizao.menu.reports.production-daily': '生产日报汇总',
   'app.kuaizhizao.menu.production-execution.reporting.statistics': '报工统计',
@@ -15873,8 +16219,13 @@ export default {
   'app.kuaizhizao.salesOrderChange.batchWithdraw': '批量撤回',
   'app.kuaizhizao.salesOrderChange.colSourceOrderCode': '原单号',
   'app.kuaizhizao.salesOrderChange.colBeforeAmount': '变更前金额',
+  'app.kuaizhizao.salesOrderChange.colBeforeQuantity': '变更前数量',
+  'app.kuaizhizao.salesOrderChange.colAfterQuantity': '变更后数量',
   'app.kuaizhizao.salesOrderChange.colAfterAmount': '变更后金额',
   'app.kuaizhizao.salesOrderChange.colAppliedAt': '生效时间',
+  'app.kuaizhizao.salesOrderChange.fieldChangeDate': '变更申请日期',
+  'app.kuaizhizao.salesOrderChange.fieldEffectiveDate': '计划生效日期',
+  'app.kuaizhizao.salesOrderChange.addLineTaxRateRequired': '新增行必须填写税率',
   'app.kuaizhizao.purchaseOrderChange.defaultReason': '订单变更',
   'app.kuaizhizao.purchaseOrderChange.colSupplierChangeCode': '供应商 / 变更单号',
   'app.kuaizhizao.purchaseOrderChange.colChangeCode': '变更单号',
@@ -17207,6 +17558,24 @@ export default {
   'app.kuaizhizao.menu.finance-management.purchase-detail-invoices': '采购明细发票',
   'app.kuaizhizao.menu.finance-management.sales-detail-invoices': '销售明细发票',
   'app.kuaizhizao.menu.finance-management.payments': '付款单',
+  'app.kuaizhizao.menu.finance-management.notes-receivable.new': '新建应收票据',
+  'app.kuaizhizao.menu.finance-management.notes-receivable.edit': '编辑应收票据',
+  'app.kuaizhizao.menu.finance-management.notes-payable.new': '新建应付票据',
+  'app.kuaizhizao.menu.finance-management.notes-payable.edit': '编辑应付票据',
+  'app.kuaizhizao.menu.finance-management.receivables.new': '新建应收账款',
+  'app.kuaizhizao.menu.finance-management.receivables.edit': '编辑应收账款',
+  'app.kuaizhizao.menu.finance-management.payables.new': '新建应付账款',
+  'app.kuaizhizao.menu.finance-management.payables.edit': '编辑应付账款',
+  'app.kuaizhizao.menu.finance-management.purchase-invoices.new': '新建采购发票',
+  'app.kuaizhizao.menu.finance-management.purchase-invoices.edit': '编辑采购发票',
+  'app.kuaizhizao.menu.finance-management.purchase-detail-invoices.new': '新建采购明细发票',
+  'app.kuaizhizao.menu.finance-management.purchase-detail-invoices.edit': '编辑采购明细发票',
+  'app.kuaizhizao.menu.finance-management.sales-invoices.new': '新建销售发票',
+  'app.kuaizhizao.menu.finance-management.sales-invoices.edit': '编辑销售发票',
+  'app.kuaizhizao.menu.finance-management.sales-detail-invoices.new': '新建销售明细发票',
+  'app.kuaizhizao.menu.finance-management.sales-detail-invoices.edit': '编辑销售明细发票',
+  'app.kuaizhizao.menu.finance-management.receipt-refunds.new': '新建收款退款',
+  'app.kuaizhizao.menu.finance-management.payment-refunds.new': '新建付款退款',
   'app.kuaizhizao.menu.finance-management.invoice-library': '发票台账',
   'app.kuaizhizao.menu.finance-management.invoice-list': '发票列表',
   'app.kuaizhizao.menu.performance-management': '排班管理',
@@ -17740,6 +18109,7 @@ export default {
   'app.kuaizhizao.productionDaily.editTemplateTitle': '编辑日报模板',
   'app.kuaizhizao.productionDaily.createReportButton': '新建生产日报',
   'app.kuaizhizao.productionDaily.editReportTitle': '编辑生产日报',
+  'app.kuaizhizao.productionDaily.detailTitle': '生产日报详情',
   'app.kuaizhizao.productionDaily.reportCode': '日报单号',
   'app.kuaizhizao.productionDaily.reportDate': '日报日期',
   'app.kuaizhizao.productionDaily.teamName': '班组',
@@ -18323,6 +18693,64 @@ export default {
   'app.kuaizhizao.salesOrder.create': '新建销售订单',
   'app.kuaizhizao.salesOrder.edit': '编辑销售订单',
   'app.kuaizhizao.salesOrder.detail': '销售订单详情',
+  'app.kuaizhizao.salesOrder.detailPage.tabBasic': '基本信息',
+  'app.kuaizhizao.salesOrder.detailPage.tabChanges': '变更记录',
+  'app.kuaizhizao.salesOrder.detailPage.changeLoadFailed': '变更记录加载失败',
+  'app.kuaizhizao.salesOrder.detailPage.stampUnprinted': '未打印',
+  'app.kuaizhizao.salesOrder.detailPage.stampPrinted': '已打印',
+  'app.kuaizhizao.salesOrder.detailPage.stampPrintCount': '{{count}}次',
+  'app.kuaizhizao.salesOrder.detailPage.stampPrintedLine': '已打印{{count}}次',
+  'app.kuaizhizao.salesOrder.detailPage.stampSyncHasApi': '有接口',
+  'app.kuaizhizao.salesOrder.detailPage.stampSyncNoApi': '无接口',
+  'app.kuaizhizao.salesOrder.detailPage.printRecordFailed': '打印次数记录失败',
+  'app.kuaizhizao.salesOrder.detailPage.syncBindingLoadFailed': '同步接口状态加载失败',
+  'app.kuaizhizao.salesOrder.detailPage.groupDocument': '订单',
+  'app.kuaizhizao.salesOrder.detailPage.groupCustomer': '客户',
+  'app.kuaizhizao.salesOrder.detailPage.groupFulfillment': '销售交付',
+  'app.kuaizhizao.salesOrder.detailPage.groupSettlement': '结算',
+  'app.kuaizhizao.salesOrder.detailPage.groupAmount': '金额',
+  'app.kuaizhizao.salesOrder.detailPage.groupPeople': '人员',
+  'app.kuaizhizao.salesOrder.detailPage.peopleCreator': '制单人',
+  'app.kuaizhizao.salesOrder.detailPage.peopleReviewer': '审核人',
+  'app.kuaizhizao.salesOrder.detailPage.peopleUpdater': '更新人',
+  'app.kuaizhizao.salesOrder.detailPage.tabLines': '物料信息',
+  'app.kuaizhizao.salesOrder.detailPage.stockSection': '库存情况',
+  'app.kuaizhizao.salesOrder.detailPage.noMaterials': '本单没有物料',
+  'app.kuaizhizao.salesOrder.detailPage.inventoryDocs': '相关库存单据',
+  'app.kuaizhizao.salesOrder.detailPage.noInventoryDocs': '尚无相关库存单据',
+  'app.kuaizhizao.salesOrder.detailPage.salesSection': '相关销售',
+  'app.kuaizhizao.salesOrder.detailPage.noSalesDocs': '尚无相关销售单据',
+  'app.kuaizhizao.salesOrder.detailPage.purchaseSection': '相关采购',
+  'app.kuaizhizao.salesOrder.detailPage.noPurchaseDocs': '尚无相关采购单据',
+  'app.kuaizhizao.salesOrder.detailPage.productionSection': '相关生产',
+  'app.kuaizhizao.salesOrder.detailPage.noProductionDocs': '尚无相关生产单据',
+  'app.kuaizhizao.salesOrder.detailPage.qualitySection': '相关质量',
+  'app.kuaizhizao.salesOrder.detailPage.noQualityDocs': '尚无相关质量单据',
+  'app.kuaizhizao.salesOrder.detailPage.tabFund': '资金信息',
+  'app.kuaizhizao.salesOrder.detailPage.tabChain': '执行链路',
+  'app.kuaizhizao.salesOrder.detailPage.tabAttachments': '相关附件',
+  'app.kuaizhizao.salesOrder.detailPage.tabSync': '同步信息',
+  'app.kuaizhizao.salesOrder.detailPage.openRelated': '查看',
+  'app.kuaizhizao.salesOrder.detailPage.noPaymentPlan': '未设置收款计划',
+  'app.kuaizhizao.salesOrder.detailPage.fundDocs': '下游资金单据',
+  'app.kuaizhizao.salesOrder.detailPage.noFundDocs': '尚无资金单据',
+  'app.kuaizhizao.salesOrder.detailPage.fundReceivable': '应收单',
+  'app.kuaizhizao.salesOrder.detailPage.fundInvoice': '销售发票',
+  'app.kuaizhizao.salesOrder.detailPage.fundReceipt': '收款单',
+  'app.kuaizhizao.salesOrder.detailPage.fundPayment': '付款单',
+  'app.kuaizhizao.salesOrder.detailPage.notSynced': '本单尚未从外部同步',
+  'app.kuaizhizao.salesOrder.detailPage.syncedAt': '最近外部同步 {{time}}',
+  'app.kuaizhizao.salesOrder.detailPage.pushEnabledHint': '本类型已开启外推。外推记录在订单列表的同步中心按单据类型查看。',
+  'app.kuaizhizao.salesOrder.detailPage.comments': '评论',
+  'app.kuaizhizao.salesOrder.detailPage.commentEmpty': '还没有评论',
+  'app.kuaizhizao.salesOrder.detailPage.commentPlaceholder': '输入 @ 提到同事',
+  'app.kuaizhizao.salesOrder.detailPage.commentMentionSearchFailed': '人员加载失败',
+  'app.kuaizhizao.salesOrder.detailPage.commentSubmit': '发表',
+  'app.kuaizhizao.salesOrder.detailPage.commentRequired': '请填写评论',
+  'app.kuaizhizao.salesOrder.detailPage.commentLoadFailed': '评论加载失败',
+  'app.kuaizhizao.salesOrder.detailPage.commentPostFailed': '评论发表失败',
+  'app.kuaizhizao.salesOrder.detailPage.commentDeleteFailed': '评论删除失败',
+  'app.kuaizhizao.salesOrder.detailPage.pushDefaultConfirm': '按默认可下推数量生成下游单据。需要改数量、仓库或序列号时，请在确认前取消，改从列表下推。',
   'app.kuaizhizao.salesOrder.entityName': '销售订单',
   'app.kuaizhizao.salesOrder.unitDays': '天',
   'app.kuaizhizao.salesOrder.unitHours': '小时',
@@ -18441,6 +18869,8 @@ export default {
   'app.kuaizhizao.salesOrder.unitPricePositive': '单价须大于 0',
   'app.kuaizhizao.salesOrder.exclAmount': '未税金额({{currency}})',
   'app.kuaizhizao.salesOrder.taxRate': '税率%',
+  'app.kuaizhizao.salesOrder.lineNo': '行号',
+  'app.kuaizhizao.salesOrder.lineDeliveryDate': '行交期',
   'app.kuaizhizao.salesOrder.taxRateBatch': '请输入税率（%），将应用到所有明细：',
   'app.kuaizhizao.salesOrder.taxRateBatchTitle': '批量设置税率',
   'app.kuaizhizao.salesOrder.taxRateBatchHint': '输入后将应用到当前所有明细行',
@@ -25917,6 +26347,7 @@ export default {
   'app.kuaizhizao.deliveryNote.col.carrier': '承运商',
   'app.kuaizhizao.deliveryNote.col.trackingNumber': '运单号',
   'app.kuaizhizao.deliveryNote.col.plannedDelivery': '预计送达',
+  'app.kuaizhizao.deliveryNote.col.noticeDate': '送货日期',
   'app.kuaizhizao.deliveryNote.col.sentAt': '发送时间',
   'app.kuaizhizao.deliveryNote.col.salesOrderCode': '销售订单号',
   'app.kuaizhizao.deliveryNote.field.customer': '客户',
@@ -25928,6 +26359,7 @@ export default {
   'app.kuaizhizao.deliveryNote.field.linkedSalesOrder': '关联销售订单',
   'app.kuaizhizao.deliveryNote.field.linkedSalesOrderPlaceholder': '可不选出库单，直接选订单',
   'app.kuaizhizao.deliveryNote.field.plannedDeliveryDate': '预计送达日期',
+  'app.kuaizhizao.deliveryNote.field.noticeDate': '送货日期',
   'app.kuaizhizao.deliveryNote.field.carrier': '承运商/物流',
   'app.kuaizhizao.deliveryNote.field.carrierPlaceholder': '如：顺丰、德邦',
   'app.kuaizhizao.deliveryNote.field.trackingNumber': '运单号',
@@ -26422,6 +26854,7 @@ export default {
   'app.kuaizhizao.maintenanceReminder.daysRemaining': '{{days}} 天后',
   'app.kuaizhizao.maintenanceReminder.action.markRead': '标记已读',
   'app.kuaizhizao.maintenanceReminder.action.markHandled': '标记已处理',
+  'app.kuaizhizao.maintenanceReminder.action.goExecute': '去执行',
   'app.kuaizhizao.maintenanceReminder.batchMarkRead': '批量标记已读 ({{count}})',
   'app.kuaizhizao.maintenanceReminder.form.handleRemark': '处理备注',
   'app.kuaizhizao.maintenanceReminder.form.handleRemarkPlaceholder': '请输入处理备注（可选）',
@@ -35608,8 +36041,6 @@ export default {
   'pages.system.configCenter.param.automation_manual_create_auto_submit': '手动创建后自动提交',
   'pages.system.configCenter.param.automation_manual_create_auto_submit_desc':
     '全局开关：页面手工新建单据保存后自动提交（有审批流→待审核，无审批流→已确认）。开启后全部单据生效，下方「按单据」分区不再展示；关闭后可按单据单独开启。下推单据不受本开关影响；默认关闭。开启审批流时不会自动过审。',
-  'pages.system.configCenter.paramSection.automation_auto_submit': '自动提交',
-  'pages.system.configCenter.paramSection.automation_auto_submit_desc':
     '手工新建保存后是否自动提交；下推是否自动提交仍由上方「下推默认生成方式」控制。有审批流时只提交不过审。',
   'pages.system.configCenter.paramSection.automation_manual_create_docs': '按单据：手动创建后自动提交',
   'pages.system.configCenter.paramSection.automation_manual_create_docs_desc':
@@ -39575,7 +40006,7 @@ export default {
   'pages.system.resourceCategory.updateSuccess': '分类更新成功',
   'pages.system.resourceCategory.deleteSuccess': '分类删除成功',
   'pages.system.resourceCategory.deleteConfirm': '确定删除该分类吗？分类下的资源将变为未分类',
-  'pages.system.resourceCategory.loadFunctionPresetsButton': '预置功能分类',
+  'pages.system.resourceCategory.loadFunctionPresetsButton': '预置分类',
   'pages.system.resourceCategory.loadFunctionPresetsSuccess':
     '已预置功能分类（新建 {{categories}} 个），回填 {{items}} 条未分类记录',
   'pages.system.resourceCategory.loadFunctionPresetsFailed': '预置功能分类失败',
@@ -40357,37 +40788,46 @@ export default {
   'pages.system.roles.noDescription': '暂无备注',
   'pages.system.roles.permissionCount': '权限数：',
   'pages.system.roles.userCount': '用户数：',
-  'pages.system.roles.searchPermission': '搜索三级菜单、路径、权限码或操作',
+  'pages.system.roles.searchPermission': '搜索菜单或操作',
   'pages.system.roles.searchPermissionEmpty': '未找到匹配的权限，请尝试其他关键词',
-  'pages.system.roles.searchPermissionNeedKeyword': '请输入关键词搜索三级菜单及操作权限',
+  'pages.system.roles.searchPermissionNeedKeyword': '请输入关键词搜索菜单或操作',
   'pages.system.roles.functionGrantHint':
-    '功能权限控制可访问的菜单与操作。可选全部、按 APP（一级）、模块（二级）或搜索（三级及以上）筛选；快捷操作仅作用于当前可见范围。',
+    '勾选能打开的菜单和能做的操作，改完保存。',
   'pages.system.roles.filterAll': '全部',
-  'pages.system.roles.filterByApp': '按 APP',
+  'pages.system.roles.filterByApp': '按应用',
   'pages.system.roles.filterByModule': '按模块',
   'pages.system.roles.filterBySearch': '按搜索',
-  'pages.system.roles.pickAppPlaceholder': '选择应用（一级）',
-  'pages.system.roles.pickModulePlaceholder': '选择模块（二级）',
+  'pages.system.roles.pickAppPlaceholder': '选择应用',
+  'pages.system.roles.pickModulePlaceholder': '选择模块',
   'pages.system.roles.selectAllVisible': '全选',
   'pages.system.roles.nodeSelectAll': '全选',
   'pages.system.roles.nodeClearSelectAll': '取消全选',
   'pages.system.roles.clearAllVisible': '全不选',
   'pages.system.roles.invertVisible': '反选',
-  'pages.system.roles.templateViewer': '查看者',
-  'pages.system.roles.templateEditor': '编辑者',
-  'pages.system.roles.templateManager': '管理者',
+  'pages.system.roles.templateViewer': '查看权限',
+  'pages.system.roles.templateEditor': '编辑权限',
+  'pages.system.roles.templateManager': '管理权限',
   'pages.system.roles.grantAllDisplayVisible': '一键回显',
   'pages.system.roles.noDisplayInVisibleScope': '当前可见范围没有回显权限',
   'pages.system.roles.displayGrantedToVisible': '已勾选当前范围内全部回显（{{count}} 项）',
   'pages.system.roles.selectScopeFirst': '请先选择筛选范围',
   'pages.system.roles.templateAppliedToVisible': '已对当前范围应用「{{name}}」模板',
   'pages.system.roles.dataGrantHint':
-    '仅展示已在「功能权限」中勾选的业务资源。数据范围在能访问该功能的前提下生效；可用全部、按 APP、按模块或搜索在当前列表内筛选，勾选后批量设置范围并保存。',
+    '勾选单据，选择全部、本部门或本人，点「应用到已选」后保存。',
+  'pages.system.roles.dataScopeOutsourcedUnit': '按外协单位',
+  'pages.system.roles.dataScopeBoundSupplier': '按绑定供应商',
+  'pages.system.roles.dataScopeBoundManufacturer': '按绑定制造商',
+  'pages.system.roles.dataScopeBoundCustomer': '按绑定客户',
+  'pages.system.roles.dataScopeBoundPartner': '按绑定合作方',
+  'pages.system.roles.dataScopeCustomerPool': '本人负责与公海',
+  'pages.system.roles.dataScopeCustomerOwned': '本人负责与协作',
+  'pages.system.roles.dataScopeSystemRule': '按系统规则',
   'pages.system.roles.dataGrantDepartmentScopeNote':
-    '「本部门」按任职部门（含兼职）成员经办的单据过滤，例如销售看业务员、采购订单看采购员；采购申请按单据创建人；仓储类多按创建人。不按单据表头申请部门。配置后须在本页保存；多角色时合并各角色已保存的数据策略，未配置数据策略的角色不会把范围放宽为全部。',
+    '「本部门」含兼职，能看到本部门同事经办的单据。销售按业务员，采购订单按采购员，采购申请和仓库单据按创建人。一个人有多个角色时，以各角色已经保存的范围一起生效；没设过的角色不会变成能看全部。',
   'pages.system.roles.dataGrantUnsavedFunctionTitle': '功能权限尚未保存',
   'pages.system.roles.dataGrantUnsavedFunctionDesc':
-    '数据范围仅按已保存的功能权限生效。请先在「功能权限」页签点击「保存权限」，再配置并保存数据权限。',
+    '能看到哪些单据，要等功能权限保存后才会生效。请先在「功能权限」里点「保存权限」，再回来设置。',
+    '金额和名称怎么显示，要等功能权限保存后才会生效。请先在「功能权限」里点「保存权限」，再回来设置。',
   'pages.system.roles.dataGrantFunctionNotGranted':
     '资源 {{resource}} 未授予功能权限。请切换到「功能权限」勾选对应模块（如快财务成本核算）并保存后，再配置数据范围。',
   'pages.system.roles.dataGrantNeedFunction':
@@ -40396,10 +40836,15 @@ export default {
   'pages.system.roles.searchDataNeedKeyword': '请输入关键词搜索数据资源',
   'pages.system.roles.searchDataEmpty': '当前筛选下无匹配的数据资源',
   'pages.system.roles.applyScopeToSelected': '应用到已选',
+  'pages.system.roles.dataScopeNoVisible': '当前列表没有可设置的资源',
+  'pages.system.roles.dataSelectFirst': '请先勾选资源',
   'pages.system.roles.dataScopeApplied': '已对 {{count}} 条资源应用数据范围',
   'pages.system.roles.dataNotConfigured': '未配置',
   'pages.system.roles.fieldGrantHint':
-    '仅展示「功能权限」已授权资源下的字段策略（明文/脱敏/隐藏）。可用全部、按 APP、按模块或搜索筛选当前列表；勾选后批量设置显示方式并保存。',
+    '勾选后选择明文、脱敏或隐藏，点「应用到已选」后保存。',
+  'pages.system.roles.fieldPolicyResourcePlaceholder': '选择资源',
+  'pages.system.roles.fieldPolicyNeedResource': '请选择资源',
+  'pages.system.roles.fieldPolicyDuplicate': '该资源的这个字段已在列表中',
   'pages.system.roles.fieldGrantNeedFunction':
     '请先在「功能权限」中勾选至少一项，再配置字段显示方式',
   'pages.system.roles.searchFieldPolicy': '搜索资源或字段名',
@@ -52274,6 +52719,12 @@ export default {
   'field.user.oauthBoundDingtalk': '已绑定钉钉',
   'field.user.oauthBoundFeishu': '已绑定飞书',
   'field.user.avatar': '头像',
+  'field.user.idPhoto': '证件照',
+  'field.user.idPhotoHint': '上传后作为该用户的头像',
+  'field.user.idPhotoUpload': '上传证件照',
+  'field.user.idPhotoClear': '清除',
+  'field.user.idPhotoImageOnly': '证件照请上传图片',
+  'field.user.idPhotoUploadFailed': '证件照上传失败',
   'field.user.fullName': '姓名',
   'field.user.email': '邮箱',
   'field.user.phone': '手机号',
@@ -53670,6 +54121,29 @@ export default {
   'components.documentTrackingPanel.typePull': '加载',
   'components.documentTrackingPanel.typeFrom': '关联',
   'components.documentTrackingPanel.typeReport': '报工',
+  'components.documentTrackingPanel.detailCreate': '创建了{{type}}',
+  'components.documentTrackingPanel.pushSuccess': '成功',
+  'components.documentTrackingPanel.approvalAction.approve': '通过',
+  'components.documentTrackingPanel.approvalAction.approved': '通过',
+  'components.documentTrackingPanel.approvalAction.reject': '驳回',
+  'components.documentTrackingPanel.approvalAction.rejected': '驳回',
+  'components.documentTrackingPanel.approvalAction.submit': '提交',
+  'components.documentTrackingPanel.approvalAction.submitted': '提交',
+  'components.documentTrackingPanel.approvalAction.submit_review': '提交审核',
+  'components.documentTrackingPanel.approvalAction.cancel': '撤回提交',
+  'components.documentTrackingPanel.approvalAction.cancelled': '撤回提交',
+  'components.documentTrackingPanel.approvalAction.canceled': '撤回提交',
+  'components.documentTrackingPanel.approvalAction.withdraw': '撤回提交',
+  'components.documentTrackingPanel.approvalAction.withdrawn': '撤回提交',
+  'components.documentTrackingPanel.approvalAction.revoke': '撤销审核',
+  'components.documentTrackingPanel.approvalAction.revoked': '撤销审核',
+  'components.documentTrackingPanel.approvalAction.revoke_noop': '撤销审核',
+  'components.documentTrackingPanel.approvalAction.recall_own': '撤回本级',
+  'components.documentTrackingPanel.approvalAction.transfer': '转交',
+  'components.documentTrackingPanel.approvalAction.transferred': '转交',
+  'components.documentTrackingPanel.approvalAction.condition_route': '条件分支',
+  'components.documentTrackingPanel.approvalAction.document_edit': '审核中改单',
+  'components.documentTrackingPanel.approvalAction.timeout_escalate': '超时升级',
   'components.documentTrackingPanel.relationDeleted': '已删除',
   'components.documentTrackingPanel.relationChangedAfterLink': '下推后已变更',
   'components.documentTrackingPanel.docType.demand': '需求',
@@ -53804,6 +54278,11 @@ export default {
   'app.kuaizhizao.salesForecast.forecastCode': '预测编号',
   'app.kuaizhizao.salesForecast.colForecastPrimary': '预测名称 / 编号',
   'app.kuaizhizao.salesForecast.forecastName': '预测名称',
+  'app.kuaizhizao.salesForecast.fillNameFromItems': '快速生成',
+  'app.kuaizhizao.salesForecast.fillNameNeedItems': '请先在明细中选择商品',
+  'app.kuaizhizao.salesForecast.nameSpec': '{{name}}-{{spec}}',
+  'app.kuaizhizao.salesForecast.nameFromLine': '{{title}}（{{quantity}}{{unit}}）',
+  'app.kuaizhizao.salesForecast.nameFromManyLines': '{{lead}}等{{count}}种',
   'app.kuaizhizao.salesForecast.forecastType': '预测类型',
   'app.kuaizhizao.salesForecast.forecastPeriod': '预测周期',
   'app.kuaizhizao.salesForecast.startDate': '开始日期',
@@ -55098,6 +55577,10 @@ export default {
   'app.kuaicaiwu.notes.toolbar.revoke': '反审核',
   'app.kuaicaiwu.notes.batchDeleteNoneDeletable': '所选票据均不可删除（仅草稿或已驳回可删）',
   'app.kuaicaiwu.notes.edit': '编辑票据',
+  'app.kuaicaiwu.notes.editNotAllowed': '当前状态的票据不支持在此页修改',
+  'app.kuaicaiwu.pullForm.draftMissing': '取单结果已失效，请回到列表重新取单',
+  'app.kuaicaiwu.receivable.editNotAllowed': '当前状态的应收单不支持在此页修改',
+  'app.kuaicaiwu.payable.editNotAllowed': '当前状态的应付单不支持在此页修改',
   'app.kuaicaiwu.notes.field.acceptingBank': '承兑行',
   'app.kuaicaiwu.notes.field.acceptor': '承兑人',
   'app.kuaicaiwu.notes.field.discountBank': '贴现银行',
@@ -56153,6 +56636,8 @@ export default {
   'app.kuaizhizao.salesReturn.noOutboundBatchForCustomer': '无出库批量For客户',
   'app.kuaizhizao.salesReturn.selectCustomerFirstForBatch': '选择客户首For批量',
   'app.kuaizhizao.salesReturn.selectOutboundBatch': '选择出库批量',
+  'app.kuaizhizao.salesReturn.taxRateFromSourcePlaceholder': '不填取来源行',
+  'app.kuaizhizao.salesReturn.colLineWarehouse': '行退货仓',
   'app.kuaizhizao.salesReview.actionIssue': '下达',
   'app.kuaizhizao.salesReview.actionPush': '下推销售订单',
   'app.kuaizhizao.salesReview.actionReject': '驳回',
@@ -57020,7 +57505,7 @@ export default {
   'pages.system.printTemplatesDesign.useCompanyLogo': '改用公司 LOGO 变量',
   'pages.system.roles.baselinePermissionLocked': '系统必开权限，不可取消',
   'pages.system.roles.dataSaveEmpty':
-    '请先勾选资源、将批量范围设为「全部/本部门/自定义」后保存，或修改单行范围后再保存',
+    '请先勾选资源，选择数据范围并点「应用到已选」，再保存',
   'ui.aiAssistant.actionExecuted': '已执行',
   'ui.aiAssistant.confirmAction': '确认操作',
 

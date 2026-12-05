@@ -413,27 +413,25 @@ export function useResourceCategoryPanel(
       allowClear: true,
     },
     actions: [
-      <Button
-        key="create-category"
-        type="primary"
-        icon={<PlusOutlined />}
-        block
-        onClick={handleCreateCategory}
-      >
-        {t('pages.system.resourceCategory.createButton')}
-      </Button>,
-      ...(showFunctionPresets
-        ? [
-            <Button
-              key="load-function-presets"
-              block
-              loading={loadFunctionPresetsLoading}
-              onClick={() => void handleLoadFunctionPresets()}
-            >
-              {t('pages.system.resourceCategory.loadFunctionPresetsButton')}
-            </Button>,
-          ]
-        : []),
+      <div key="category-actions" style={{ display: 'flex', gap: 8 }}>
+        <Button
+          type="primary"
+          icon={<PlusOutlined />}
+          style={{ flex: 1 }}
+          onClick={handleCreateCategory}
+        >
+          {t('pages.system.resourceCategory.createButton')}
+        </Button>
+        {showFunctionPresets ? (
+          <Button
+            style={{ flex: 1 }}
+            loading={loadFunctionPresetsLoading}
+            onClick={() => void handleLoadFunctionPresets()}
+          >
+            {t('pages.system.resourceCategory.loadFunctionPresetsButton')}
+          </Button>
+        ) : null}
+      </div>,
     ],
     tree: {
       treeData,
