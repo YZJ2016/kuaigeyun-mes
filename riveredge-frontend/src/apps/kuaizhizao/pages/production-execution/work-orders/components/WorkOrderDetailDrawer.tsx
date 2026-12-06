@@ -64,6 +64,12 @@ export type WorkOrderDetailRecord = {
   name?: string;
   product_code?: string;
   product_name?: string;
+  /** 物料主数据快照（建单时落）；单位取生产场景单位 */
+  product_spec?: string | null;
+  product_model?: string | null;
+  product_unit?: string | null;
+  manufacturing_department_name?: string | null;
+  project_name?: string | null;
   quantity?: number;
   production_mode?: string;
   manufacturing_mode?: string;
@@ -249,6 +255,30 @@ export const WorkOrderDetailDrawer: React.FC<WorkOrderDetailDrawerProps> = ({
         { title: t('app.kuaizhizao.workOrder.colName'), dataIndex: 'name', key: 'work_order_name' },
         { title: t('app.kuaizhizao.workOrder.colProductCode'), dataIndex: 'product_code' },
         { title: t('app.kuaizhizao.workOrder.colProductName'), dataIndex: 'product_name' },
+        {
+          title: t('app.kuaizhizao.common.colLineMaterialSpecs'),
+          dataIndex: 'product_spec',
+          render: (_, record) =>
+            [record.product_spec, record.product_model]
+              .map((part) => String(part ?? '').trim())
+              .filter(Boolean)
+              .join(' / ') || '—',
+        },
+        {
+          title: t('common.unit'),
+          dataIndex: 'product_unit',
+          render: (_, record) => String(record.product_unit ?? '').trim() || '—',
+        },
+        {
+          title: t('app.kuaizhizao.workOrder.formManufacturingDepartment'),
+          dataIndex: 'manufacturing_department_name',
+          render: (_, record) => String(record.manufacturing_department_name ?? '').trim() || '—',
+        },
+        {
+          title: t('field.document.projectName'),
+          dataIndex: 'project_name',
+          render: (_, record) => String(record.project_name ?? '').trim() || '—',
+        },
         {
           title: t('app.kuaizhizao.workOrder.colProductBomVersion'),
           dataIndex: 'product_bom_version',

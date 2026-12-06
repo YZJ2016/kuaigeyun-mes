@@ -1694,6 +1694,7 @@ const OtherOutboundPage: React.FC = () => {
           outbound_code: detail.outbound_code,
           outbound_type: detail.outbound_type ? detail.outbound_type : undefined,
           reason_type: detail.reason_type,
+          reason_desc: detail.reason_desc,
           pick_date: detail.pick_date ? dayjs(String(detail.pick_date)) : dayjs(todaySiteDateString()),
           picker_id: detail.picker_id,
           picker_name: detail.picker_name,
@@ -1909,6 +1910,8 @@ const OtherOutboundPage: React.FC = () => {
         await warehouseApi.otherOutbound.update(String(editingOutboundId), {
           outbound_type: updateOutboundType,
           reason_type: standardValues.reason_type,
+          // 清空原因说明要能清掉：没内容时显式传 null
+          reason_desc: String(values.reason_desc ?? '').trim() || null,
           warehouse_id: headerWhId,
           warehouse_name: headerWhName,
           pick_department_id: values.pick_department_id ?? undefined,
@@ -1940,6 +1943,7 @@ const OtherOutboundPage: React.FC = () => {
         outbound_code: standardValues.outbound_code,
         outbound_type: String(values.outbound_type ?? OTHER_OUTBOUND_TYPE_MATERIAL).trim(),
         reason_type: standardValues.reason_type,
+        reason_desc: String(values.reason_desc ?? '').trim() || undefined,
         // 表头仓仅列表汇总：取首行；真源在明细行
         warehouse_id: headerWhId,
         warehouse_name: headerWhName,
@@ -2040,6 +2044,7 @@ const OtherOutboundPage: React.FC = () => {
           record.reason_type,
         ),
     },
+    { title: t('app.kuaizhizao.otherOutbound.field.reasonDesc'), dataIndex: 'reason_desc', span: 3 },
     { title: t('app.kuaizhizao.otherOutbound.field.picker'), dataIndex: 'picker_name' },
     {
       title: t('app.kuaizhizao.otherOutbound.field.pickDate'),
@@ -2359,6 +2364,11 @@ const OtherOutboundPage: React.FC = () => {
             <AntForm.Item name="customer_number" hidden>
               <Input />
             </AntForm.Item>
+          </Col>
+          <Col span={12}>
+            <ProFormItem name="reason_desc" label={t('app.kuaizhizao.otherOutbound.field.reasonDesc')}>
+              <Input placeholder={t('app.kuaizhizao.warehouseOutbound.field.optional')} />
+            </ProFormItem>
           </Col>
           <CustomFieldsFormSection
             customFields={otherOutboundFormCustomFields}

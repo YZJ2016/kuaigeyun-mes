@@ -1327,6 +1327,7 @@ def _po_line_for_notice(item_id: int, order_id: int = 501, **overrides: Any) -> 
         tax_rate=Decimal("9"),
         inspection_required=False,
         quality_requirements="表面无划伤",
+        required_date=date(2026, 12, 18),
         notes="分批到货",
         attachments=[dict(_PO_LINE_ATTACHMENT)],
     )
@@ -1566,7 +1567,14 @@ def _notice_create_patches(stack: ExitStack, svc: ReceiptNoticeService, po_items
 
     async def capture_header_create(**kwargs: Any):
         header_writes.append(kwargs)
-        return SimpleNamespace(id=77, supplier_id=5, warehouse_id=9, warehouse_name="原料仓", purchase_order_id=501)
+        return SimpleNamespace(
+            id=77,
+            supplier_id=5,
+            warehouse_id=9,
+            warehouse_name="原料仓",
+            purchase_order_id=501,
+            planned_receipt_date=kwargs.get("planned_receipt_date"),
+        )
 
     async def capture_item_create(**kwargs: Any):
         item_writes.append(kwargs)
@@ -1643,11 +1651,45 @@ async def test_receipt_notice_create_inherits_header_currency_and_line_fields():
     assert first["quality_requirements"] == "表面无划伤"
     assert first["attachments"] == [_PO_LINE_ATTACHMENT_CARRIED]
     assert (first["warehouse_id"], first["warehouse_name"]) == (9, "原料仓")
+    assert first["required_date"] == date(2026, 12, 18)
     assert second["tax_rate"] == 0.0
     assert second["display_unit_price"] is None
     assert (third["warehouse_id"], third["warehouse_name"]) == (9, "原料仓")
     assert third["tax_rate"] is None
     assert third["inspection_required"] is None
+    # 没关联订单行、表头也没填计划收货日期：行到货日留空
+    assert third["required_date"] is None
+
+
+@pytest.mark.asyncio
+async def test_receipt_notice_create_line_required_date_prefers_line_then_order_line_then_header():
+    svc = ReceiptNoticeService()
+    source_order = _po_order_for_notice()
+    po_items = [_po_line_for_notice(61), _po_line_for_notice(62)]
+    data = ReceiptNoticeCreate(
+        **_NOTICE_CREATE_BASE,
+        planned_receipt_date=date(2026, 12, 20),
+        items=[
+            # 关联订单行、没传：行到货日取订单行的（订单行与表头计划收货日不同，行上才是真源）
+            _notice_item_create(notice_quantity=10, purchase_order_item_id=61),
+            # 关联订单行、显式传了：以传的为准
+            _notice_item_create(notice_quantity=5, purchase_order_item_id=62, required_date=date(2026, 12, 19)),
+            # 没关联订单行：取表头计划收货日期（单据级默认值）
+            _notice_item_create(
+                material_id=102, material_code="M-102", material_name="螺栓", material_unit="个", notice_quantity=2
+            ),
+        ],
+    )
+
+    with ExitStack() as stack:
+        _, item_writes = _notice_create_patches(stack, svc, po_items)
+        await svc._create_receipt_notice_body(tenant_id=1, notice_data=data, created_by=7, source_order=source_order)
+
+    assert [row["required_date"] for row in item_writes] == [
+        date(2026, 12, 18),
+        date(2026, 12, 19),
+        date(2026, 12, 20),
+    ]
 
 
 @pytest.mark.asyncio

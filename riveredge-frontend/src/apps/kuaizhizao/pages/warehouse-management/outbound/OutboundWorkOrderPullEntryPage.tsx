@@ -20,6 +20,7 @@ import {
   Spin,
   Table,
   Typography,
+  type UploadFile,
 } from 'antd';
 import { ArrowLeftOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
@@ -43,6 +44,7 @@ import { translateWorkOrderLifecycleStatus } from '../../../utils/workOrderLifec
 import { formatQuantityWithUnit } from '../../../../../utils/materialUnitDisplay';
 import { fetchMaterialForUnitSelectCache } from '../../../../../components/material-unit-select';
 import {
+  OutboundEntryAttachmentsSection,
   OutboundEntryOperatorField,
   OutboundEntryPickDepartmentField,
   OutboundEntryRemarksSection,
@@ -52,6 +54,7 @@ import {
   useOutboundOperatorSelect,
   useOutboundPickDepartmentSelect,
 } from './outboundEntryShared';
+import { normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { PurchaseInboundLineLocationCell } from '../inbound/PurchaseInboundLineWhCells';
 import { lineLocationSelectionRequired } from '../../../../../components/uni-wh-dropdown';
 import { getOutboundIssueTypeLabel } from './outboundHubTypes';
@@ -210,6 +213,8 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
   const [batchWhSelectedId, setBatchWhSelectedId] = useState<number | undefined>();
   const [batchWhApplying, setBatchWhApplying] = useState(false);
   const [notes, setNotes] = useState('');
+  // 表头附件：随领料单落库，退料 / 下游取单时看得到
+  const [pickingAttachments, setPickingAttachments] = useState<UploadFile[]>([]);
   const [pickingTime, setPickingTime] = useState<Dayjs | null>(null);
   const [pickLines, setPickLines] = useState<PickLine[]>([]);
   const [maxQuantities, setMaxQuantities] = useState<Record<number, number>>({});
@@ -1189,17 +1194,22 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
         picker_name: operatorHook.receiverName.trim() || undefined,
         ...pickDept,
       };
+      const attachmentsPayload = normalizeDocumentAttachments(
+        pickingAttachments as Parameters<typeof normalizeDocumentAttachments>[0],
+      );
       const created = fromMaterialCall
         ? await warehouseApi.materialCall.pushProductionPicking(materialCallId, {
             material_call_id: materialCallId,
             ...pickingHeader,
             notes: notes.trim() || undefined,
+            attachments: attachmentsPayload,
             lines: submitLines,
           })
         : await warehouseApi.productionPicking.pullFromWorkOrder({
             work_order_id: woId,
             ...pickingHeader,
             notes: notes.trim() || undefined,
+            attachments: attachmentsPayload,
             lines: submitLines,
           });
       if (created?.id == null) {
@@ -1402,6 +1412,11 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
           </div>
           {workOrder ? (
             <Form layout="vertical" requiredMark={false} style={{ marginTop: PAGE_SPACING.BLOCK_GAP }}>
+              <OutboundEntryAttachmentsSection
+                category="production_picking_attachments"
+                fileList={pickingAttachments}
+                onChange={setPickingAttachments}
+              />
               <OutboundEntryRemarksSection value={notes} onChange={setNotes} />
             </Form>
           ) : null}

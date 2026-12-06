@@ -69,6 +69,9 @@ class MaterialShortageException(BaseModel):
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
     material_name = fields.CharField(max_length=200, description="物料名称")
+    material_spec = fields.CharField(max_length=200, null=True, description="物料规格")
+    # 下面三个数量的单位：检测生成时取 BOM 需求单位，现场提报时取物料基础单位
+    material_unit = fields.CharField(max_length=20, null=True, description="物料单位")
 
     # 缺料信息
     shortage_quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="缺料数量")
@@ -91,8 +94,9 @@ class MaterialShortageException(BaseModel):
     handled_by = fields.IntField(null=True, description="处理人ID")
     handled_by_name = fields.CharField(max_length=100, null=True, description="处理人姓名")
     handled_at = fields.DatetimeField(null=True, description="处理时间")
+    handle_remarks = fields.TextField(null=True, description="处理说明")
 
-    # 备注
+    # 备注（现场提报说明 / 检测备注，不因处理而被覆盖）
     remarks = fields.TextField(null=True, description="备注")
 
     # 软删除字段

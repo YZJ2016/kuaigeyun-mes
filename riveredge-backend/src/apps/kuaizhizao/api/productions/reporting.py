@@ -768,6 +768,28 @@ async def create_scrap_record_from_reporting(
         raise _http_exception_with_trace(400, str(e), "/reporting/{record_id}/scrap", tenant_id)
 
 
+@router.get(
+    "/reporting/{record_id}/scrap-records",
+    response_model=List[ScrapRecordResponse],
+    summary="List scrap records created from a reporting record",
+)
+async def list_scrap_records_from_reporting(
+    record_id: int,
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+) -> List[ScrapRecordResponse]:
+    """
+    某张报工记录开的全部报废记录（报工详情里的「报废记录」区）
+
+    - **record_id**: 报工记录ID
+    """
+    _ = current_user
+    return await scrap_record_service.list_scrap_records_by_reporting(
+        tenant_id=tenant_id,
+        reporting_record_id=record_id,
+    )
+
+
 # ============ 物料绑定 API ============
 
 @router.post("/reporting/{record_id}/material-binding/feeding", response_model=MaterialBindingResponse, summary="Create feeding binding from reporting", dependencies=[Depends(require_station_operator_session)])
@@ -927,6 +949,7 @@ async def list_scrap_records(
     limit: int = Query(100, ge=1, le=1000, description="限制数量"),
     work_order_id: Optional[int] = Query(None, description="工单ID"),
     operation_id: Optional[int] = Query(None, description="工序ID"),
+    reporting_record_id: Optional[int] = Query(None, description="报工记录ID（只看这张报工开的报废）"),
     status: Optional[str] = Query(None, description="状态（draft/confirmed/cancelled）"),
     scrap_type: Optional[str] = Query(None, description="报废类型"),
     date_start: Optional[str] = Query(None, description="开始日期（ISO格式）"),
@@ -941,6 +964,7 @@ async def list_scrap_records(
     - **limit**: 限制数量
     - **work_order_id**: 工单ID（可选）
     - **operation_id**: 工序ID（可选）
+    - **reporting_record_id**: 报工记录ID（可选）
     - **status**: 状态（可选）
     - **scrap_type**: 报废类型（可选）
     - **date_start**: 开始日期（可选）
@@ -955,6 +979,7 @@ async def list_scrap_records(
         limit=limit,
         work_order_id=work_order_id,
         operation_id=operation_id,
+        reporting_record_id=reporting_record_id,
         status=status,
         scrap_type=scrap_type,
         date_start=date_start_dt,

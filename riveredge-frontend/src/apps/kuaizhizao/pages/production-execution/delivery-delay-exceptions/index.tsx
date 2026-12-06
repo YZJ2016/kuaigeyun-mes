@@ -67,6 +67,9 @@ interface DeliveryDelayException {
   suggested_action?: string;
   handled_by_name?: string;
   handled_at?: string;
+  /** 处理说明（处理异常时填，不覆盖备注） */
+  handle_remarks?: string;
+  /** 备注（现场提报说明 / 检测备注） */
   remarks?: string;
   created_at?: string;
 }
@@ -489,7 +492,7 @@ const DeliveryDelayExceptionsPage: React.FC = () => {
             </div>
             <ProFormTextArea
               name="remarks"
-              label={t('common.remark')}
+              label={t(`${P}.field.handleRemarks`)}
               placeholder={t(`${P}.placeholder.handleRemarksOptional`)}
               fieldProps={{
                 rows: 4,

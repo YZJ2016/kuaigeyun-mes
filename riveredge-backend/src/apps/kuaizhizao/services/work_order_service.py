@@ -89,7 +89,13 @@ from apps.kuaizhizao.models.production_picking import ProductionPicking
 from apps.kuaizhizao.models.production_picking_item import ProductionPickingItem
 from apps.kuaizhizao.models.scrap_record import ScrapRecord
 from apps.kuaizhizao.services.document_timing_service import DocumentTimingService
-from apps.master_data.models.material import Material, MaterialGroup
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    optional_department_snapshot,
+    snapshot_department_field,
+)
+from apps.kuaizhizao.utils.production_record_snapshot import clean_snapshot_text
+from apps.kuaizhizao.utils.work_order_derived_carry import derived_work_order_carry_kwargs
+from apps.master_data.models.material import BOM, Material, MaterialGroup
 from apps.master_data.models.process import ProcessRoute, Operation
 from apps.master_data.services.material_product_process_service import (
     MaterialProductProcessService,
@@ -496,39 +502,79 @@ async def _resolve_sales_order_snapshot_fields(
     customer_order_no: Optional[str] = None,
 ) -> tuple[Optional[str], Optional[str], Optional[int], Optional[str], Optional[str]]:
     """关联销售订单时补全编号/名称/客户；客户订单号缺省用销售订单号。"""
-    if not sales_order_id:
-        return sales_order_code, sales_order_name, customer_id, customer_name, customer_order_no
+    from apps.kuaizhizao.utils.document_sales_order_snapshot import resolve_sales_order_snapshot
 
-    need_so = not (
-        sales_order_code
-        and sales_order_name
-        and customer_id
-        and (customer_name or "").strip()
-        and (customer_order_no or "").strip()
+    resolved = await resolve_sales_order_snapshot(
+        tenant_id,
+        sales_order_id,
+        {
+            "sales_order_code": sales_order_code,
+            "sales_order_name": sales_order_name,
+            "customer_id": customer_id,
+            "customer_name": customer_name,
+            "customer_order_no": customer_order_no,
+        },
     )
-    if not need_so:
-        return sales_order_code, sales_order_name, customer_id, customer_name, customer_order_no
+    return (
+        resolved["sales_order_code"],
+        resolved["sales_order_name"],
+        resolved["customer_id"],
+        resolved["customer_name"],
+        resolved["customer_order_no"],
+    )
 
-    so = await SalesOrder.get_or_none(
-        id=sales_order_id,
-        tenant_id=tenant_id,
-        deleted_at__isnull=True,
-    )
-    if not so:
-        return sales_order_code, sales_order_name, customer_id, customer_name, customer_order_no
 
-    code = sales_order_code or so.order_code
-    name = sales_order_name or (
-        f"{so.order_code} - {so.customer_name}" if so.customer_name else so.order_code
+async def _resolve_work_order_source_order_fields(
+    tenant_id: int,
+    work_order_data: Any,
+) -> Dict[str, Any]:
+    """工单的优先级 / 项目名称（写路径取值，返回 create 关键字之外的平铺键）。
+
+    请求体显式传了用请求体；否则随来源销售订单带入（下推与需求计算生成的工单都不传这两项）；
+    优先级两边都没有落 normal。
+    """
+    provided = set(getattr(work_order_data, "model_fields_set", None) or ())
+    sales_order_id = getattr(work_order_data, "sales_order_id", None)
+    needs_order = bool(sales_order_id) and (
+        "priority" not in provided
+        or not str(getattr(work_order_data, "project_name", None) or "").strip()
     )
-    resolved_customer_id = customer_id or (int(so.customer_id) if so.customer_id else None)
-    resolved_customer_name = (customer_name or "").strip() or (so.customer_name or None)
-    resolved_customer_order_no = (
-        (customer_order_no or "").strip()
-        or (getattr(so, "customer_order_no", None) or "").strip()
-        or (so.order_code or None)
+    source_order = (
+        await SalesOrder.get_or_none(
+            id=sales_order_id,
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        )
+        if needs_order
+        else None
     )
-    return code, name, resolved_customer_id, resolved_customer_name, resolved_customer_order_no
+
+    priority = str(getattr(work_order_data, "priority", None) or "").strip()
+    if "priority" not in provided:
+        priority = str(getattr(source_order, "priority", None) or "").strip() or priority
+    project_name = str(getattr(work_order_data, "project_name", None) or "").strip() or str(
+        getattr(source_order, "project_name", None) or ""
+    ).strip() or None
+    return {"priority": priority or "normal", "project_name": project_name}
+
+
+async def _resolve_work_order_manufacturing_department(
+    requested_id: Any,
+    bom_id: Any,
+) -> Dict[str, Any]:
+    """工单的生产部门（id + 名称快照）。
+
+    表单传了部门：名称以部门主数据为准（部门不存在直接报错）；
+    没传：取工单所用 BOM 版本登记的制造部门，BOM 没登记或部门已不存在就留空——
+    不拿销售订单的业务部门或制单人部门顶替「生产部门」。
+    """
+    if requested_id not in (None, ""):
+        return await snapshot_department_field(requested_id)
+    bom_department_id = None
+    if bom_id not in (None, ""):
+        bom = await BOM.get_or_none(id=int(bom_id), deleted_at__isnull=True)
+        bom_department_id = getattr(bom, "manufacturing_department_id", None)
+    return await optional_department_snapshot(bom_department_id)
 
 
 def _max_reportable_quantity_for_op(work_order: WorkOrder, op: WorkOrderOperation) -> Decimal:
@@ -1891,6 +1937,13 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 customer_order_no=getattr(work_order_data, "customer_order_no", None),
             )
 
+            # 优先级 / 项目名称随来源销售订单；生产部门：表单传了用部门主数据，没传取 BOM 版本登记的制造部门
+            source_order_fields = await _resolve_work_order_source_order_fields(tenant_id, work_order_data)
+            manufacturing_department = await _resolve_work_order_manufacturing_department(
+                getattr(work_order_data, "manufacturing_department_id", None),
+                getattr(work_order_data, "bom_id", None),
+            )
+
             tracking_service = WorkOrderTrackingService()
             tracking_input = tracking_service.extract_create_tracking_input(work_order_data)
             tracking_mode = tracking_service.validate_create_tracking(
@@ -1918,6 +1971,9 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 product_id=product_id,
                 product_code=product_code,
                 product_name=product_name,
+                # 规格型号取物料主数据（与编码 / 名称同一口径）
+                product_spec=clean_snapshot_text(getattr(material, "specification", None), 200),
+                product_model=clean_snapshot_text(getattr(material, "model", None), 200),
                 quantity=work_order_data.quantity,
                 production_mode=work_order_data.production_mode,
                 sales_order_id=work_order_data.sales_order_id,
@@ -1929,8 +1985,9 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 sales_forecast_code=getattr(work_order_data, "sales_forecast_code", None),
                 warehouse_id=getattr(work_order_data, "warehouse_id", None),
                 warehouse_name=getattr(work_order_data, "warehouse_name", None),
-                manufacturing_department_id=getattr(work_order_data, "manufacturing_department_id", None),
-                manufacturing_department_name=getattr(work_order_data, "manufacturing_department_name", None),
+                manufacturing_department_id=manufacturing_department["department_id"],
+                manufacturing_department_name=manufacturing_department["department_name"],
+                project_name=source_order_fields["project_name"],
                 customer_id=resolved_customer_id,
                 customer_name=resolved_customer_name,
                 customer_order_no=resolved_customer_order_no,
@@ -1940,7 +1997,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 work_center_name=work_order_data.work_center_name,
                 status=work_order_data.status or "draft",
                 review_status=initial_review,
-                priority=work_order_data.priority,
+                priority=source_order_fields["priority"],
                 planned_start_date=coerce_business_datetime_to_utc(
                     work_order_data.planned_start_date
                 ),
@@ -2315,17 +2372,6 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 deleted_at__isnull=True,
             )
 
-        async def _load_sales_snapshot():
-            if not (work_order.sales_order_id and not work_order.sales_order_code):
-                return None, None
-            code, name, _cid, _cname, _cono = await _resolve_sales_order_snapshot_fields(
-                tenant_id,
-                work_order.sales_order_id,
-                work_order.sales_order_code,
-                work_order.sales_order_name,
-            )
-            return code, name
-
         async def _load_split_meta():
             if (work_order.status or "") != "split" or work_order.parent_work_order_id is not None:
                 return None, None
@@ -2339,7 +2385,6 @@ class WorkOrderService(AppBaseService[WorkOrder]):
 
         (
             product,
-            sales_snap,
             split_meta,
             returnable_map,
             downstream_map,
@@ -2350,7 +2395,6 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             has_fg_receipt,
         ) = await asyncio.gather(
             _load_product(),
-            _load_sales_snapshot(),
             _load_split_meta(),
             self._get_production_return_service().batch_work_orders_have_returnable_picking(
                 tenant_id, [work_order_id]
@@ -2384,17 +2428,14 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 response.manufacturing_mode = product.source_config.get("manufacturing_mode") or "fabrication"
             else:
                 response.manufacturing_mode = "fabrication"
-            spec = (getattr(product, "specification", None) or "").strip()
-            if spec:
-                response.material_spec = spec
+            # 规格读工单自己记的物料主数据快照（material_spec 是给旧客户端的同值别名）
+            if work_order.product_spec:
+                response.material_spec = work_order.product_spec
             from apps.kuaizhizao.utils.material_unit_utils import build_work_order_unit_fields
 
             response = response.model_copy(update=build_work_order_unit_fields(product, work_order))
         else:
             response.manufacturing_mode = "fabrication"
-        if sales_snap and sales_snap[0] is not None:
-            response.sales_order_code = sales_snap[0]
-            response.sales_order_name = sales_snap[1]
         if split_meta and split_meta[0] is not None:
             remaining, child_count = split_meta
             response = response.model_copy(update={"split_remaining_quantity": remaining})
@@ -3046,17 +3087,17 @@ class WorkOrderService(AppBaseService[WorkOrder]):
         # 拆分工单的 parent_work_order_id 由拆分写入路径保证，历史数据由迁移 320 回填；
         # 读接口不再做补写与整页重查。
 
-        # 制造模式 / 规格：定义在「产品物料」主数据；工单通过 product_id 关联
+        # 制造模式 / 单位：定义在「产品物料」主数据；工单通过 product_id 关联。
+        # 规格型号读工单自己记的快照（product_spec / product_model），不再回查物料主数据
         product_ids = list({wo.product_id for wo in work_orders if wo.product_id})
         manufacturing_mode_by_product: dict[int, str] = {}
-        material_spec_by_product: dict[int, str] = {}
         material_by_product: dict[int, Material] = {}
         if product_ids:
             materials = await Material.filter(
                 tenant_id=tenant_id,
                 id__in=product_ids,
                 deleted_at__isnull=True,
-            ).only("id", "source_config", "specification", "base_unit", "units")
+            ).only("id", "source_config", "base_unit", "units")
             for m in materials:
                 material_by_product[m.id] = m
                 sc = m.source_config or {}
@@ -3064,37 +3105,9 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                     manufacturing_mode_by_product[m.id] = sc.get("manufacturing_mode") or "fabrication"
                 else:
                     manufacturing_mode_by_product[m.id] = "fabrication"
-                spec = (getattr(m, "specification", None) or "").strip()
-                if spec:
-                    material_spec_by_product[m.id] = spec
 
-        # 列表展示：批量补全销售订单编号/名称与客户（按 sales_order_id）
-        so_ids_all = list(
-            {
-                wo.sales_order_id
-                for wo in work_orders
-                if wo.sales_order_id
-            }
-        )
-        so_snapshot_map: dict[int, tuple[str, str]] = {}
-        so_customer_map: dict[int, tuple[Optional[int], str]] = {}
-        if so_ids_all:
-            sos = await SalesOrder.filter(
-                tenant_id=tenant_id,
-                id__in=so_ids_all,
-                deleted_at__isnull=True,
-            ).only("id", "order_code", "customer_id", "customer_name")
-            for so in sos:
-                cust_name = (so.customer_name or "").strip()
-                so_snapshot_map[so.id] = (
-                    so.order_code,
-                    f"{so.order_code} - {cust_name}" if cust_name else so.order_code,
-                )
-                so_customer_map[so.id] = (
-                    int(so.customer_id) if so.customer_id else None,
-                    cust_name,
-                )
-
+        # 销售订单编号 / 名称与客户读工单自己的快照（建单落值，存量由迁移 1147 回填），不回查销售订单覆盖：
+        # 覆盖会让列表显示的客户与按客户筛选（查工单自己的列）、详情、下游单据带出的客户对不上
         # 批量预取工序（include_operations 时消除 N+1）
         operations_map: dict[int, list] = {}
         operation_steps_map: dict[int, list] = {}
@@ -3253,26 +3266,19 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 if include_operation_steps and wo.id is not None:
                     item_dict["operation_steps"] = operation_steps_map.get(wo.id, [])
 
-                # product_id → 工单制造的产品物料 → 该物料档案上的制造模式 / 规格
+                # product_id → 工单制造的产品物料 → 该物料档案上的制造模式 / 单位
                 item_dict["manufacturing_mode"] = manufacturing_mode_by_product.get(
                     wo.product_id, "fabrication"
                 ) if wo.product_id else "fabrication"
-                if wo.product_id and wo.product_id in material_spec_by_product:
-                    item_dict["material_spec"] = material_spec_by_product[wo.product_id]
+                # 规格读工单自己的快照；material_spec 是给旧客户端的同值别名
+                if wo.product_spec:
+                    item_dict["material_spec"] = wo.product_spec
+                else:
+                    item_dict.pop("material_spec", None)
                 if wo.product_id and wo.product_id in material_by_product:
                     from apps.kuaizhizao.utils.material_unit_utils import build_work_order_unit_fields
 
                     item_dict.update(build_work_order_unit_fields(material_by_product[wo.product_id], wo))
-
-                if wo.sales_order_id:
-                    snap = so_snapshot_map.get(wo.sales_order_id)
-                    if snap and not item_dict.get("sales_order_code"):
-                        item_dict["sales_order_code"] = snap[0]
-                        item_dict["sales_order_name"] = snap[1]
-                    cust = so_customer_map.get(wo.sales_order_id)
-                    if cust:
-                        item_dict["customer_id"] = cust[0]
-                        item_dict["customer_name"] = cust[1] or None
 
                 if wo.work_order_group_id:
                     gid = wo.work_order_group_id
@@ -3475,6 +3481,12 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             ):
                 if _dt_key in update_data and update_data[_dt_key] is not None:
                     update_data[_dt_key] = coerce_business_datetime_to_utc(update_data[_dt_key])
+
+            # 传了生产部门：名称以部门主数据为准（传空即清空）
+            if "manufacturing_department_id" in update_data:
+                update_data.update(
+                    await snapshot_department_field(update_data.get("manufacturing_department_id"))
+                )
 
             _assert_work_order_planned_dates_unchanged_or_editable(work_order, update_data)
 
@@ -5469,6 +5481,8 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                             remarks=split_data.remarks or f"从工单{original_work_order.code}拆分",
                             created_by=created_by,
                             created_by_name=user_info["name"],
+                            **derived_work_order_carry_kwargs(original_work_order),
+                            **self._split_child_tracking_create_fields(original_work_order),
                         )
                         split_work_orders.append(split_work_order)
 
@@ -5517,11 +5531,86 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                             remarks=split_data.remarks or f"从工单{original_work_order.code}拆分",
                             created_by=created_by,
                             created_by_name=user_info["name"],
+                            **derived_work_order_carry_kwargs(original_work_order),
+                            **self._split_child_tracking_create_fields(original_work_order),
                         )
                         split_work_orders.append(split_work_order)
                 else:
                     raise ValidationError("按数量拆分时必须提供split_quantities或split_count")
-            
+
+            elif split_data.split_type == "serial":
+                tracking_service = WorkOrderTrackingService()
+                mode = getattr(original_work_order, "tracking_mode", None) or "none"
+                split_material = None
+                if original_work_order.product_id:
+                    split_material = await Material.get_or_none(
+                        id=original_work_order.product_id,
+                        tenant_id=tenant_id,
+                        deleted_at__isnull=True,
+                    )
+                if mode not in (TRACKING_SERIAL, TRACKING_BOTH):
+                    if split_material and bool(getattr(split_material, "serial_managed", False)):
+                        mode = TRACKING_SERIAL
+                    else:
+                        raise ValidationError(
+                            "该产品未启用序列号管理，不能使用按投产序列号拆分"
+                        )
+
+                raw_serials = split_data.split_serial_nos or []
+                serial_nos = [str(s).strip() for s in raw_serials if str(s).strip()]
+                if not serial_nos:
+                    raise ValidationError("请至少填写一个投产序列号")
+                if len(set(serial_nos)) != len(serial_nos):
+                    raise ValidationError("投产序列号不能重复")
+
+                budget_int = int(quantity_budget)
+                if Decimal(budget_int) != quantity_budget:
+                    raise ValidationError("序列号投产物料须按整件拆分，可拆数量须为整数")
+                if len(serial_nos) > budget_int:
+                    raise ValidationError(
+                        f"投产序列号数量（{len(serial_nos)}）不能大于可拆件数（{budget_int}）"
+                    )
+
+                child_status = "released" if is_follow_up_split else original_work_order.status
+                for offset, serial_no in enumerate(serial_nos):
+                    await tracking_service.validate_serial_no_available(tenant_id, serial_no)
+                    idx = next_split_idx + offset
+                    split_code = f"{original_work_order.code}-{idx:03d}"
+                    split_work_order = await WorkOrder.create(
+                        tenant_id=tenant_id,
+                        uuid=str(uuid.uuid4()),
+                        code=split_code,
+                        name=f"{original_work_order.name}-序列{serial_no}",
+                        parent_work_order_id=work_order_id,
+                        product_id=original_work_order.product_id,
+                        product_code=original_work_order.product_code,
+                        product_name=original_work_order.product_name,
+                        quantity=Decimal("1"),
+                        production_mode=original_work_order.production_mode,
+                        sales_order_id=original_work_order.sales_order_id,
+                        sales_order_code=original_work_order.sales_order_code,
+                        sales_order_name=original_work_order.sales_order_name,
+                        workshop_id=original_work_order.workshop_id,
+                        workshop_name=original_work_order.workshop_name,
+                        work_center_id=original_work_order.work_center_id,
+                        work_center_name=original_work_order.work_center_name,
+                        work_order_group_id=original_work_order.work_order_group_id,
+                        status=child_status,
+                        priority=original_work_order.priority,
+                        planned_start_date=original_work_order.planned_start_date,
+                        planned_end_date=original_work_order.planned_end_date,
+                        remarks=split_data.remarks or f"从工单{original_work_order.code}按序列号{serial_no}拆分",
+                        created_by=created_by,
+                        created_by_name=user_info["name"],
+                        **derived_work_order_carry_kwargs(original_work_order),
+                        **self._split_child_tracking_create_fields(
+                            original_work_order,
+                            planned_serial_no=serial_no,
+                            tracking_mode_override=mode,
+                        ),
+                    )
+                    split_work_orders.append(split_work_order)
+
             elif split_data.split_type == 'operation':
                 # Deprecated-never：按工序拆分不在可成功契约内，本期不实现。
                 raise ValidationError("按工序拆分功能暂未实现，请使用按数量拆分")
@@ -5576,7 +5665,6 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 split_work_orders=[WorkOrderResponse.model_validate(wo) for wo in split_work_orders],
                 total_count=len(split_work_orders),
             )
-
     async def _resolve_split_operation_template_ops(
         self,
         tenant_id: int,
@@ -8693,6 +8781,8 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 planned_start_date=first_work_order.planned_start_date,
                 planned_end_date=first_work_order.planned_end_date,
                 remarks=merge_remarks,
+                # 合并单延续来源工单：客户与交期、仓库与生产部门、项目、规格型号、BOM 与变体从第一张带
+                **derived_work_order_carry_kwargs(first_work_order),
                 created_by=created_by,
                 created_by_name=user_info["name"],
                 updated_by=created_by,

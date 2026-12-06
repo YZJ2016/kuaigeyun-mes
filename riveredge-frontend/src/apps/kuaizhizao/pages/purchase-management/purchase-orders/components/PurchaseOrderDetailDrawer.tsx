@@ -255,6 +255,8 @@ export const PurchaseOrderDetailDrawer: React.FC<PurchaseOrderDetailDrawerProps>
           { title: t('app.kuaizhizao.purchaseOrder.form.contact'), dataIndex: 'supplier_contact' },
           { title: t('app.kuaizhizao.purchaseOrder.form.phone'), dataIndex: 'supplier_phone' },
           { title: t('app.kuaizhizao.purchaseOrder.col.buyer'), dataIndex: 'buyer_name' },
+          { title: t('app.kuaizhizao.purchaseOrder.col.department'), dataIndex: 'department_name' },
+          { title: t('app.kuaizhizao.purchaseOrder.col.inboundWarehouse'), dataIndex: 'warehouse_name' },
           {
             title: t('app.kuaizhizao.purchaseOrder.col.orderType'),
             dataIndex: 'order_type',

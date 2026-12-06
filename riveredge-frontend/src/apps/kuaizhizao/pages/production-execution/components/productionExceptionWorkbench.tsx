@@ -168,6 +168,13 @@ export function formatExceptionQuantity(value: unknown): string {
   return formatQuantity(value);
 }
 
+/** 数量带单位；缺料异常在单位快照上线前的存量记录没有单位，只显示数量 */
+export function formatExceptionQuantityWithUnit(value: unknown, unit?: string | null): string {
+  const text = formatExceptionQuantity(value);
+  const unitText = String(unit ?? '').trim();
+  return unitText ? `${text} ${unitText}` : text;
+}
+
 export function ExceptionAlertLevelValue({
   level,
   label,
@@ -240,18 +247,18 @@ export function MaterialShortageImpactBanner({
         {
           key: 'shortage',
           label: t(`${P}.col.shortageQty`),
-          value: formatExceptionQuantity(record.shortage_quantity),
+          value: formatExceptionQuantityWithUnit(record.shortage_quantity, record.material_unit),
           emphasize: true,
         },
         {
           key: 'required',
           label: t(`${P}.col.requiredQty`),
-          value: formatExceptionQuantity(record.required_quantity),
+          value: formatExceptionQuantityWithUnit(record.required_quantity, record.material_unit),
         },
         {
           key: 'available',
           label: t(`${P}.col.availableQty`),
-          value: formatExceptionQuantity(record.available_quantity),
+          value: formatExceptionQuantityWithUnit(record.available_quantity, record.material_unit),
         },
       ]}
     />

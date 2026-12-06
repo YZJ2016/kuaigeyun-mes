@@ -2805,8 +2805,13 @@ class SalesContractService(AppBaseService[SalesContract]):
                 product_name=info["material_name"],
                 quantity=qty_dec,
                 production_mode="MTO",
+                # 合同直推没有销售订单可挂：客户与项目名称随合同带，需求日取计划完工日
+                customer_id=int(contract.customer_id) if contract.customer_id else None,
+                customer_name=(contract.customer_name or None),
+                project_name=(getattr(contract, "project_name", None) or None),
                 planned_start_date=planned_start_date,
                 planned_end_date=planned_end_date,
+                required_date=planned_end_date,
                 remarks=f"由销售合同 {contract.contract_code} 直推（含半成品）",
             )
             wo = await work_order_service.create_work_order(

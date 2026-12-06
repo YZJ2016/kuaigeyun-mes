@@ -1831,8 +1831,21 @@ async def build_outsource_material_reconciliation(
     status: Optional[str] = None,
     work_order_code: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """委外发退料核对：一行 = 发料单里的一种物料。
+
+    发料单是多行单据：已发数量读发料明细行并按「发料单 + 物料」汇总，已退数量按同一口径汇总；
+    委外发料量小（单据 × 物料行），筛选后的行在内存里排序分页。
+    """
     from tortoise.expressions import Q
-    from apps.kuaizhizao.models.outsource_work_order import OutsourceMaterialIssue, OutsourceMaterialReturn
+    from apps.kuaizhizao.models.outsource_work_order import (
+        OutsourceMaterialIssue,
+        OutsourceMaterialIssueItem,
+        OutsourceMaterialReturn,
+    )
+    from apps.kuaizhizao.services.outsource_issue_lines import (
+        load_lines_by_issue_ids,
+        sum_lines_by_material,
+    )
     from apps.kuaizhizao.services.report_service import (
         PRODUCTION_OUTSOURCE_RECON_SORT,
         _resolve_production_report_order_by,
@@ -1843,61 +1856,103 @@ async def build_outsource_material_reconciliation(
         q = q.filter(status=status)
     woc = (work_order_code or "").strip()
     if woc:
-        q = q.filter(outsource_work_order_code__icontains=woc)
+        # 来源单号：工单委外发料在 outsource_work_order_code，工序委外发料在 outsource_order_code
+        q = q.filter(
+            Q(outsource_work_order_code__icontains=woc) | Q(outsource_order_code__icontains=woc)
+        )
     kw = (keyword or "").strip()
     if kw:
+        # 表头物料只是首行兼容值：物料关键词按明细行命中发料单
+        matched_issue_ids = [
+            int(v)
+            for v in await OutsourceMaterialIssueItem.filter(
+                tenant_id=tenant_id, deleted_at__isnull=True
+            )
+            .filter(Q(material_code__icontains=kw) | Q(material_name__icontains=kw))
+            .values_list("issue_id", flat=True)
+        ]
         q = q.filter(
             Q(code__icontains=kw)
             | Q(outsource_work_order_code__icontains=kw)
-            | Q(material_code__icontains=kw)
-            | Q(material_name__icontains=kw)
+            | Q(outsource_order_code__icontains=kw)
+            | Q(id__in=matched_issue_ids or [-1])
         )
-    total = await q.count()
-    lim = max(1, min(int(limit or 100), REPORT_LIST_MAX_LIMIT))
-    sk = max(0, int(skip or 0))
+    headers = await q.values(
+        "id",
+        "code",
+        "outsource_work_order_code",
+        "outsource_order_code",
+        "status",
+        "created_at",
+    )
+    if not headers:
+        return {"data": [], "total": 0, "success": True}
+
+    issue_ids = [int(h["id"]) for h in headers]
+    lines_by_issue = await load_lines_by_issue_ids(tenant_id, issue_ids)
+    returned_by_issue: Dict[int, Dict[int, float]] = {}
+    for ret in await OutsourceMaterialReturn.filter(
+        tenant_id=tenant_id,
+        outsource_material_issue_id__in=issue_ids,
+        deleted_at__isnull=True,
+        status="completed",
+    ).values("outsource_material_issue_id", "material_id", "quantity"):
+        iid = int(ret.get("outsource_material_issue_id") or 0)
+        mid = int(ret.get("material_id") or 0)
+        by_material = returned_by_issue.setdefault(iid, {})
+        by_material[mid] = by_material.get(mid, 0.0) + float(ret.get("quantity") or 0)
+
+    items = []
+    for h in headers:
+        iid = int(h["id"])
+        issue_lines = lines_by_issue.get(iid, [])
+        returned_by_material = returned_by_issue.get(iid, {})
+        for mid, issued_qty in sum_lines_by_material(issue_lines).items():
+            first = next(row for row in issue_lines if int(row.material_id) == mid)
+            issued = float(issued_qty)
+            returned = float(returned_by_material.get(mid, 0.0))
+            items.append({
+                "id": iid,
+                "issue_line_id": first.id,
+                "issue_code": h.get("code") or "",
+                "outsource_work_order_code": (
+                    h.get("outsource_work_order_code") or h.get("outsource_order_code") or ""
+                ),
+                "material_code": first.material_code or "",
+                "material_name": first.material_name or "",
+                "issued_qty": issued,
+                "returned_qty": returned,
+                "balance_qty": issued - returned,
+                "status": h.get("status") or "",
+                "_created_at": h.get("created_at"),
+            })
+
     order_clause = _resolve_production_report_order_by(
         order_by,
         PRODUCTION_OUTSOURCE_RECON_SORT,
         "-created_at",
         field_aliases={"issue_code": "code", "issued_qty": "quantity"},
     )
-    rows = await q.order_by(order_clause).values(
-        "id",
-        "code",
-        "outsource_work_order_code",
-        "material_code",
-        "material_name",
-        "quantity",
-        "status",
+    descending = order_clause.startswith("-")
+    sort_keys = {
+        "code": "issue_code",
+        "outsource_work_order_code": "outsource_work_order_code",
+        "material_code": "material_code",
+        "material_name": "material_name",
+        "quantity": "issued_qty",
+        "status": "status",
+        "created_at": "_created_at",
+    }
+    sort_field = sort_keys[order_clause.lstrip("-")]
+    items.sort(
+        key=lambda row: (row[sort_field] is None, row[sort_field]),
+        reverse=descending,
     )
-    issue_ids = [int(r["id"]) for r in rows if r.get("id")]
-    returned_by_issue: Dict[int, float] = {}
-    if issue_ids:
-        for ret in await OutsourceMaterialReturn.filter(
-            tenant_id=tenant_id,
-            outsource_material_issue_id__in=issue_ids,
-            deleted_at__isnull=True,
-            status="completed",
-        ).values("outsource_material_issue_id", "quantity"):
-            iid = int(ret.get("outsource_material_issue_id") or 0)
-            returned_by_issue[iid] = returned_by_issue.get(iid, 0.0) + float(ret.get("quantity") or 0)
 
-    items = []
-    for r in rows:
-        issued = float(r.get("quantity") or 0)
-        returned = returned_by_issue.get(int(r["id"]), 0.0)
-        items.append({
-            "id": r.get("id"),
-            "issue_code": r.get("code") or "",
-            "outsource_work_order_code": r.get("outsource_work_order_code") or "",
-            "material_code": r.get("material_code") or "",
-            "material_name": r.get("material_name") or "",
-            "issued_qty": issued,
-            "returned_qty": returned,
-            "balance_qty": issued - returned,
-            "status": r.get("status") or "",
-        })
-    return {"data": items, "total": total, "success": True}
+    lim = max(1, min(int(limit or 100), REPORT_LIST_MAX_LIMIT))
+    sk = max(0, int(skip or 0))
+    page = [{k: v for k, v in row.items() if not k.startswith("_")} for row in items[sk : sk + lim]]
+    return {"data": page, "total": len(items), "success": True}
 
 
 def inspection_pass_rate_row(row: dict) -> dict:

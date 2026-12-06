@@ -574,6 +574,7 @@ const ReceiptNoticesPage: React.FC = () => {
               tax_rate: it.tax_rate,
               inspection_required: it.inspection_required,
               quality_requirements: it.quality_requirements,
+              required_date: it.required_date,
               aux_quantity: it.aux_quantity,
               aux_unit: it.aux_unit,
               unit_conversion_rate: it.unit_conversion_rate,
@@ -734,6 +735,7 @@ const ReceiptNoticesPage: React.FC = () => {
           display_unit_price: it.display_unit_price,
           tax_rate: it.tax_rate,
           quality_requirements: it.quality_requirements,
+          required_date: it.required_date,
           warehouse_name: it.warehouse_name,
           attachments: it.attachments,
           partner_material_code: it.partner_material_code,
@@ -1566,6 +1568,13 @@ const ReceiptNoticesPage: React.FC = () => {
         width: 140,
         ellipsis: true,
       },
+      {
+        // 行要求到货日期：同一张订单各行交期不同时看这里（表头计划收货日期是单据级默认值）
+        title: t('app.kuaizhizao.receiptNotice.lineRequiredDate'),
+        dataIndex: 'required_date',
+        width: DOCUMENT_DETAIL_COL_WIDTH.deliveryDate,
+        render: (val: unknown) => (val ? formatDateTime(val as string, 'YYYY-MM-DD') : '-'),
+      },
       ...buildPartnerMaterialLineColumns(t, 'supplier', {
         width: DOCUMENT_DETAIL_COL_WIDTH.spec,
       }),
@@ -1792,6 +1801,8 @@ const ReceiptNoticesPage: React.FC = () => {
         tax_rate: it.tax_rate,
         inspection_required: it.inspection_required,
         quality_requirements: it.quality_requirements,
+        // 行要求到货日期随采购订单行带过来（没有时后端取表头计划收货日期）
+        required_date: (it as { required_date?: string | null }).required_date ?? undefined,
         partner_material_code: it.partner_material_code ?? it.partnerMaterialCode,
         partner_material_name: it.partner_material_name ?? it.partnerMaterialName,
         purchase_order_item_id: it.id ?? it.purchase_order_item_id,
@@ -1872,6 +1883,7 @@ const ReceiptNoticesPage: React.FC = () => {
           tax_rate: it.tax_rate,
           inspection_required: it.inspection_required,
           quality_requirements: it.quality_requirements,
+          required_date: it.required_date,
           attachments: normalizeDocumentAttachments(it.attachments as DocumentAttachmentFile[] | undefined),
           partner_material_code: it.partner_material_code,
           partner_material_name: it.partner_material_name,

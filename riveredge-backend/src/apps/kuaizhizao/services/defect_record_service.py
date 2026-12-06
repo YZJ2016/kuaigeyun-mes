@@ -29,7 +29,14 @@ from apps.kuaizhizao.schemas.defect_record import (
 from apps.common.base_service import AppBaseService
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
 from infra.services.business_config_service import BusinessConfigService
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str, to_api_isoformat
+from core.utils.timezone_utils import (
+    resolve_business_datetime,
+    to_api_isoformat,
+    to_site_date,
+    today_site_str,
+)
+from apps.kuaizhizao.utils.document_staff_snapshot import resolve_department_snapshot
+from apps.kuaizhizao.utils.production_record_snapshot import load_product_master_snapshot
 
 
 class DefectRecordService(AppBaseService[DefectRecord]):
@@ -1990,10 +1997,18 @@ class DefectRecordService(AppBaseService[DefectRecord]):
                 prefix=f"SC{today}",
             )
             user_info = await self.get_user_info(updated_by)
+            # 报废日期 = 处置当天；产品规格型号 / 单位取物料主数据；经办部门取处置人所在部门
+            product_master = await load_product_master_snapshot(tenant_id, defect_record.product_id)
+            department_snapshot = await resolve_department_snapshot(
+                department_id=None,
+                staff_user_id=None,
+                fallback_user_id=updated_by,
+            )
             scrap_record = await ScrapRecord.create(
                 tenant_id=tenant_id,
                 uuid=str(uuid.uuid4()),
                 code=code,
+                scrap_date=to_site_date(resolve_business_datetime()),
                 reporting_record_id=defect_record.reporting_record_id,
                 work_order_id=defect_record.work_order_id,
                 work_order_code=defect_record.work_order_code,
@@ -2003,6 +2018,8 @@ class DefectRecordService(AppBaseService[DefectRecord]):
                 product_id=defect_record.product_id,
                 product_code=defect_record.product_code,
                 product_name=defect_record.product_name,
+                **product_master,
+                **department_snapshot,
                 scrap_quantity=defect_record.defect_quantity,
                 total_cost=Decimal("0"),
                 scrap_reason=f"不合格品报废：{defect_record.defect_reason}",

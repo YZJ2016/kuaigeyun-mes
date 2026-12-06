@@ -17,6 +17,7 @@ from decimal import Decimal
 from core.utils.timezone_utils import (
     coerce_business_datetime_to_utc,
     resolve_business_datetime,
+    to_site_date,
     today_site_str,
     to_api_isoformat,
 )
@@ -31,6 +32,12 @@ from apps.kuaizhizao.models.reporting_record import ReportingRecord
 from apps.kuaizhizao.models.scrap_record import ScrapRecord
 from apps.kuaizhizao.models.document_relation import DocumentRelation
 from apps.kuaizhizao.services.work_order_inbound_bom_role import is_semi_finished_product_by_bom_role
+from apps.kuaizhizao.utils.document_staff_snapshot import resolve_department_snapshot
+from apps.kuaizhizao.utils.production_record_snapshot import (
+    department_snapshot_from_record,
+    load_work_order_product_snapshot,
+    product_snapshot_from_record,
+)
 from apps.kuaizhizao.models.defect_record import DefectRecord
 from apps.kuaizhizao.services.rework_order_service import ReworkOrderService
 from apps.kuaizhizao.schemas.rework_order import ReworkOrderCreate
@@ -1628,6 +1635,15 @@ class ReportingService(AppBaseService[ReportingRecord]):
                     or "用户"
                 )
 
+            # 工单产品快照与经办部门在给工单行加锁之前取好（不拉长持锁时间）：
+            # 产品 = 工单产品（规格型号 / 单位取物料主数据）；部门 = 生产人员所在部门，没有则记录人所在部门
+            product_snapshot = await load_work_order_product_snapshot(tenant_id, work_order)
+            department_snapshot = await resolve_department_snapshot(
+                department_id=None,
+                staff_user_id=worker_id_int,
+                fallback_user_id=int(reported_by),
+            )
+
             block_level = await BusinessConfigService().get_material_shortage_block_level(tenant_id)
             if block_level >= 3:
                 from apps.kuaizhizao.services.work_order_service import WorkOrderService
@@ -2000,6 +2016,9 @@ class ReportingService(AppBaseService[ReportingRecord]):
                 team_name=(getattr(reporting_data, "team_name", None) or None),
                 recorded_by=int(reported_by),
                 recorded_by_name=recorder_name,
+                **product_snapshot,
+                **department_snapshot,
+                attachments=(getattr(reporting_data, "attachments", None) or None),
                 client_channel=channel_code,
                 report_mode=report_mode,
                 origin=(getattr(reporting_data, "origin", None) or entry_mode or None),
@@ -2028,6 +2047,9 @@ class ReportingService(AppBaseService[ReportingRecord]):
                 approved_at=approved_at,
                 approved_by=approved_by,
                 approved_by_name=approved_by_name,
+                # 审计列：创建人 = 提交报工的记录人
+                created_by=int(reported_by),
+                created_by_name=recorder_name,
             )
 
             # 更新工单工序状态和进度（核心功能，新增）
@@ -2732,35 +2754,8 @@ class ReportingService(AppBaseService[ReportingRecord]):
         from core.services.approval.audit_record_enricher import enrich_items
         from apps.kuaizhizao.services.document_lifecycle_service import get_reporting_record_lifecycle
 
-        # 批量补全产品名称/规格（同名产品靠规格区分）
+        # 产品名称 / 编码 / 规格 / 单位读记录上的工单产品快照（建单时落的），不再回查工单和物料主数据
         wo_ids = list({int(r.work_order_id) for r in records if getattr(r, "work_order_id", None)})
-        wo_product_map: Dict[int, Dict[str, Any]] = {}
-        if wo_ids:
-            from apps.master_data.models.material import Material
-
-            work_orders = await WorkOrder.filter(
-                tenant_id=tenant_id,
-                id__in=wo_ids,
-                deleted_at__isnull=True,
-            ).only("id", "product_id", "product_code", "product_name")
-            product_ids = list({int(wo.product_id) for wo in work_orders if wo.product_id})
-            spec_by_product: Dict[int, str] = {}
-            if product_ids:
-                materials = await Material.filter(
-                    tenant_id=tenant_id,
-                    id__in=product_ids,
-                    deleted_at__isnull=True,
-                ).only("id", "specification")
-                for m in materials:
-                    spec = (getattr(m, "specification", None) or "").strip()
-                    if spec:
-                        spec_by_product[int(m.id)] = spec
-            for wo in work_orders:
-                wo_product_map[int(wo.id)] = {
-                    "product_name": (wo.product_name or "").strip() or None,
-                    "product_code": (wo.product_code or "").strip() or None,
-                    "material_spec": spec_by_product.get(int(wo.product_id)) if wo.product_id else None,
-                }
 
         from apps.kuaizhizao.services.defect_record_service import DefectRecordService
 
@@ -2780,11 +2775,8 @@ class ReportingService(AppBaseService[ReportingRecord]):
                 int(record.id),
                 max(Decimal("0"), Decimal(str(record.unqualified_quantity or 0))),
             )
-            product_info = wo_product_map.get(int(record.work_order_id)) if record.work_order_id else None
-            if product_info:
-                resp.product_name = product_info.get("product_name")
-                resp.product_code = product_info.get("product_code")
-                resp.material_spec = product_info.get("material_spec")
+            # material_spec 是旧客户端（手机端）读的别名，与 product_spec 同源
+            resp.material_spec = getattr(record, "product_spec", None)
             rows.append(resp)
         rows = await enrich_items(
             tenant_id, "reporting_record", rows, viewer_id=viewer_id
@@ -3899,20 +3891,30 @@ class ReportingService(AppBaseService[ReportingRecord]):
             if scrap_data.unit_cost:
                 total_cost = scrap_data.unit_cost * scrap_data.scrap_quantity
 
+            # 产品 = 来源报工记录上的工单产品快照，经办部门随报工记录。报工记录没带产品快照的
+            # （迁移与新代码之间落库的记录）按工单补；报废日期没填取报工时间当天
+            product_snapshot = product_snapshot_from_record(reporting_record)
+            if product_snapshot.get("product_id") is None:
+                product_snapshot = await load_work_order_product_snapshot(tenant_id, work_order)
+            department_snapshot = department_snapshot_from_record(reporting_record)
+            scrap_date = scrap_data.scrap_date or to_site_date(
+                reporting_record.reported_at or resolve_business_datetime()
+            )
+
             # 创建报废记录
             scrap_record = await ScrapRecord.create(
                 tenant_id=tenant_id,
                 uuid=str(uuid.uuid4()),
                 code=code,
+                scrap_date=scrap_date,
                 reporting_record_id=reporting_record_id,
                 work_order_id=reporting_record.work_order_id,
                 work_order_code=reporting_record.work_order_code,
                 operation_id=reporting_record.operation_id,
                 operation_code=reporting_record.operation_code,
                 operation_name=reporting_record.operation_name,
-                product_id=work_order.product_id,
-                product_code=work_order.product_code,
-                product_name=work_order.product_name,
+                **product_snapshot,
+                **department_snapshot,
                 scrap_quantity=scrap_data.scrap_quantity,
                 unit_cost=scrap_data.unit_cost,
                 total_cost=total_cost,
@@ -3922,6 +3924,7 @@ class ReportingService(AppBaseService[ReportingRecord]):
                 warehouse_name=scrap_data.warehouse_name,
                 status="draft",
                 remarks=scrap_data.remarks,
+                attachments=(getattr(scrap_data, "attachments", None) or None),
                 created_by=created_by,
                 created_by_name=user_info["name"],
                 updated_by=created_by,
@@ -4301,6 +4304,14 @@ class ReportingService(AppBaseService[ReportingRecord]):
                     team_id=update_data.get("team_id"),
                     worker_id=update_data.get("worker_id"),
                     recorded_by=reporting_record.recorded_by,
+                )
+                # 生产人员变了，经办部门跟着新生产人员走（生产人员没有部门时仍取记录人所在部门）
+                update_data.update(
+                    await resolve_department_snapshot(
+                        department_id=None,
+                        staff_user_id=update_data.get("worker_id"),
+                        fallback_user_id=reporting_record.recorded_by,
+                    )
                 )
 
             # 与创建口径一致：工时允许为 0；不允许负数

@@ -3,7 +3,19 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Col, Form as AntForm, Input, Row, Select, Space, Spin, Typography } from 'antd';
+import {
+  App,
+  Button,
+  Col,
+  DatePicker,
+  Form as AntForm,
+  Input,
+  Row,
+  Select,
+  Space,
+  Spin,
+  Typography,
+} from 'antd';
 import { ArrowLeftOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import {
   ProForm,
@@ -61,7 +73,13 @@ import {
   buildDefaultPullOpenLineQtyColumns,
 } from '../../../../../components/uni-pull-query';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
-import { toApiBusinessDocumentDateTime } from '../../../../../utils/formDate';
+import { coerceFormDate, toApiBusinessDocumentDateTime, toApiDateString } from '../../../../../utils/formDate';
+import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
+import {
+  mapAttachmentsToUploadList,
+  normalizeDocumentAttachments,
+} from '../../../utils/documentAttachments';
+import { useWarehouseDepartmentOptions } from '../shared/warehouseDepartmentOptions';
 import {
   buildDocumentDetailSpecModelFormColumns,
   withMaterialLineFillMapping,
@@ -118,16 +136,23 @@ const SEMI_FINISHED_GOODS_RECEIPT_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_semi_fin
 type PullWorkOrderCandidate = WorkOrderFinishedGoodsPullLine;
 
 const defaultLineItem = {
+  line_no: undefined as number | undefined,
   receipt_quantity: 1,
   work_order_id: undefined as number | undefined,
   work_order_code: undefined as string | undefined,
   work_order_quantity: undefined as number | undefined,
   received_quantity: undefined as number | undefined,
+  // 来源通知行 / 检验单回链：空白建单没有，取单带入或编辑回填后随保存原样带回
+  production_inbound_notice_item_id: undefined as number | undefined,
+  quality_inspection_id: undefined as number | undefined,
   warehouse_id: undefined as number | undefined,
   warehouse_name: undefined as string | undefined,
   location_id: undefined as number | undefined,
   location_code: undefined as string | undefined,
   batch_number: undefined as string | undefined,
+  production_date: undefined as unknown,
+  expiry_date: undefined as unknown,
+  notes: undefined as string | undefined,
   batch_managed: false,
   serial_managed: false,
   serial_numbers: undefined as string[] | undefined,
@@ -146,6 +171,7 @@ export type ProductionReceiptBlankKind = 'finished_goods' | 'semi_finished_goods
 
 const createFormSeed = {
   receipt_time: dayjs(),
+  attachments: [],
   items: [{ ...defaultLineItem }],
 };
 
@@ -359,6 +385,10 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
   const currentUser = useCurrentUser();
   const quantityDecimals = useNumericPrecisionPlaces('quantity');
   const trackingFlags = useWarehouseTrackingFlags();
+  const departmentOptions = useWarehouseDepartmentOptions(true);
+  // 编辑时单据上存的部门（id + 名称快照）：部门已停用 / 删除、不在可选里时用它回显
+  const [departmentSnapshot, setDepartmentSnapshot] = useState<{ id?: number; name?: string }>({});
+  const departmentPrefilledForRef = useRef<string | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [formLoading, setFormLoading] = useState(false);
@@ -513,6 +543,32 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
     });
   }, [defaultPerson, editingId, isCreatePage]);
 
+  // 部门下拉选项：单据上存的部门不在可选里（已停用 / 删除）时补一项名称快照，只用于回显
+  const departmentSelectOptions = useMemo(() => {
+    const snapshotId = positiveId(departmentSnapshot?.id);
+    const snapshotName = String(departmentSnapshot?.name ?? '').trim();
+    if (
+      snapshotId != null &&
+      snapshotName &&
+      !departmentOptions.options.some((o) => Number(o.value) === snapshotId)
+    ) {
+      return [{ value: snapshotId, label: snapshotName }, ...departmentOptions.options];
+    }
+    return departmentOptions.options;
+  }, [departmentOptions.options, departmentSnapshot]);
+
+  // 新建时经办部门默认取当前登录人所在部门（每次表单挂载只补一次，部门树晚到也能补上，不覆盖用户清空后的选择）
+  useEffect(() => {
+    if (!isCreatePage || departmentPrefilledForRef.current === formMountKey) return;
+    if (!departmentOptions.options.length || !currentUser) return;
+    departmentPrefilledForRef.current = formMountKey;
+    const deptUuid = String(currentUser?.department?.uuid ?? '').trim();
+    if (!deptUuid) return;
+    if (positiveId(formRef.current?.getFieldValue('department_id')) != null) return;
+    const hit = departmentOptions.options.find((o) => o.uuid === deptUuid);
+    if (hit) formRef.current?.setFieldValue('department_id', hit.value);
+  }, [currentUser, departmentOptions.options, formMountKey, isCreatePage]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -554,6 +610,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
                 : [];
               return {
                 ...defaultLineItem,
+                line_no: positiveId(line.line_no) ?? undefined,
                 material_id: positiveId(line.material_id) ?? undefined,
                 material_code: String(line.material_code ?? ''),
                 material_name: String(line.material_name ?? ''),
@@ -561,12 +618,24 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
                 material_model: line.material_model != null ? String(line.material_model) : undefined,
                 material_unit: String(line.material_unit ?? ''),
                 receipt_quantity: Number(line.receipt_quantity) || 0,
-                warehouse_id: positiveId(line.warehouse_id) ?? headerWhId ?? undefined,
-                warehouse_name: String(line.warehouse_name ?? headerWhName),
+                // 行仓库是唯一真源：回填行上自己的仓库，不再回退读表头仓库
+                warehouse_id: positiveId(line.warehouse_id) ?? undefined,
+                warehouse_name: line.warehouse_name != null ? String(line.warehouse_name) : undefined,
                 location_id: positiveId(line.location_id) ?? undefined,
                 location_code: line.location_code != null ? String(line.location_code) : '',
                 batch_number: line.batch_number != null ? String(line.batch_number) : undefined,
+                production_date: coerceFormDate(line.production_date) ?? undefined,
+                expiry_date: coerceFormDate(line.expiry_date) ?? undefined,
                 serial_numbers: serials.length ? serials : undefined,
+                work_order_id: positiveId(line.work_order_id) ?? undefined,
+                work_order_code:
+                  line.work_order_code != null && line.work_order_code !== ''
+                    ? String(line.work_order_code)
+                    : undefined,
+                production_inbound_notice_item_id:
+                  positiveId(line.production_inbound_notice_item_id) ?? undefined,
+                quality_inspection_id: positiveId(line.quality_inspection_id) ?? undefined,
+                notes: line.notes != null ? String(line.notes) : undefined,
                 aux_quantity: line.aux_quantity != null ? Number(line.aux_quantity) : undefined,
                 aux_unit: line.aux_unit != null ? String(line.aux_unit) : undefined,
                 unit_conversion_rate:
@@ -578,11 +647,20 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
         const detailReceiverId = positiveId(detail.receiver_id);
         const detailReceiverName = String(detail.receiver_name ?? '').trim();
         const receiverEmpty = detailReceiverId == null && !detailReceiverName;
+        const detailDepartmentId = positiveId(detail.department_id);
+        setDepartmentSnapshot({
+          id: detailDepartmentId ?? undefined,
+          name: String(detail.department_name ?? ''),
+        });
         formRef.current?.setFieldsValue({
           receiver_id: receiverEmpty ? defaultPerson.id : detailReceiverId,
           receiver_name: receiverEmpty ? defaultPerson.name : detailReceiverName,
+          department_id: detailDepartmentId ?? undefined,
           receipt_time: receiptTimeRaw ? dayjs(String(receiptTimeRaw)) : dayjs(),
           notes: String(detail.notes ?? ''),
+          attachments: mapAttachmentsToUploadList(
+            (detail as { attachments?: Parameters<typeof mapAttachmentsToUploadList>[0] }).attachments,
+          ),
           items,
         });
         const fieldFormValues = await loadActiveFormFieldValues(editingId);
@@ -866,50 +944,64 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
   });
 
   const formItemColumns = useMemo(() => {
+    // 行工单：成品建单可从工单取单带入；半成品行上的工单来自取单 / 通知仓库带入，编辑时回显
+    const woCodeCol = {
+      title: t('app.kuaizhizao.warehouseInbound.col.workOrderCode'),
+      dataIndex: 'work_order_code',
+      width: 110,
+      ellipsis: true,
+      render: (_: unknown, __: unknown, index: number) => (
+        <>
+          <AntForm.Item name={[index, 'work_order_id']} hidden>
+            <Input />
+          </AntForm.Item>
+          <AntForm.Item name={[index, 'work_order_code']} noStyle>
+            <Input readOnly bordered={false} placeholder="—" />
+          </AntForm.Item>
+        </>
+      ),
+    };
+    const woProgressCols = [
+      {
+        title: t('app.kuaizhizao.warehouseInbound.col.workOrderQty'),
+        dataIndex: 'work_order_quantity',
+        width: 96,
+        align: 'right' as const,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item name={[index, 'work_order_quantity']} noStyle>
+            <Input readOnly bordered={false} />
+          </AntForm.Item>
+        ),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseInbound.col.receivedQty'),
+        dataIndex: 'received_quantity',
+        width: 96,
+        align: 'right' as const,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item name={[index, 'received_quantity']} noStyle>
+            <Input readOnly bordered={false} />
+          </AntForm.Item>
+        ),
+      },
+    ];
+    // 工单数量 / 已入库量只在建单取单时有值（编辑回填的明细没有这两项）
     const woCols =
       receiptKind === 'finished_goods'
-        ? [
-            {
-              title: t('app.kuaizhizao.warehouseInbound.col.workOrderCode'),
-              dataIndex: 'work_order_code',
-              width: 110,
-              ellipsis: true,
-              render: (_: unknown, __: unknown, index: number) => (
-                <>
-                  <AntForm.Item name={[index, 'work_order_id']} hidden>
-                    <Input />
-                  </AntForm.Item>
-                  <AntForm.Item name={[index, 'work_order_code']} noStyle>
-                    <Input readOnly variant="borderless" placeholder="—" />
-                  </AntForm.Item>
-                </>
-              ),
-            },
-            {
-              title: t('app.kuaizhizao.warehouseInbound.col.workOrderQty'),
-              dataIndex: 'work_order_quantity',
-              width: 96,
-              align: 'right' as const,
-              render: (_: unknown, __: unknown, index: number) => (
-                <AntForm.Item name={[index, 'work_order_quantity']} noStyle>
-                  <Input readOnly variant="borderless" />
-                </AntForm.Item>
-              ),
-            },
-            {
-              title: t('app.kuaizhizao.warehouseInbound.col.receivedQty'),
-              dataIndex: 'received_quantity',
-              width: 96,
-              align: 'right' as const,
-              render: (_: unknown, __: unknown, index: number) => (
-                <AntForm.Item name={[index, 'received_quantity']} noStyle>
-                  <Input readOnly variant="borderless" />
-                </AntForm.Item>
-              ),
-            },
-          ]
-        : [];
+        ? editingId
+          ? [woCodeCol]
+          : [woCodeCol, ...woProgressCols]
+        : editingId
+          ? [woCodeCol]
+          : [];
     const cols = [
+      {
+        // 行标识：行号按当前明细顺序保存（提交时不下发，后端按明细顺序落行号）
+        title: t('app.kuaizhizao.salesOrder.lineNo'),
+        dataIndex: 'line_no',
+        width: 56,
+        render: (_: unknown, __: unknown, index: number) => index + 1,
+      },
       {
         title: t('common.material'),
         dataIndex: 'material_id',
@@ -917,6 +1009,15 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
         ...DOCUMENT_DETAIL_TEXT_COL,
         render: (_: unknown, __: unknown, index: number) => (
           <div>
+            <AntForm.Item name={[index, 'line_no']} hidden>
+              <Input />
+            </AntForm.Item>
+            <AntForm.Item name={[index, 'production_inbound_notice_item_id']} hidden>
+              <Input />
+            </AntForm.Item>
+            <AntForm.Item name={[index, 'quality_inspection_id']} hidden>
+              <Input />
+            </AntForm.Item>
             <AntForm.Item name={[index, 'material_code']} hidden>
               <Input />
             </AntForm.Item>
@@ -960,9 +1061,11 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
               skipFuzzyPinyinClientFilter
               onChange={(_v, material) => {
                 clearLineWarehouseDependents(index);
-                // 换物料时清空跟踪号（与库位一并重置）
+                // 换物料时清空跟踪号与批次日期（与库位一并重置）
                 formRef.current?.setFieldValue(['items', index, 'batch_number'], undefined);
                 formRef.current?.setFieldValue(['items', index, 'serial_numbers'], undefined);
+                formRef.current?.setFieldValue(['items', index, 'production_date'], undefined);
+                formRef.current?.setFieldValue(['items', index, 'expiry_date'], undefined);
                 if (!material) {
                   void syncLineMaterialTracking(index, undefined);
                   return;
@@ -1050,6 +1153,59 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
                     onClick={() => void handleGenerateBatch(index)}
                   />
                 </Space>
+              );
+            }}
+          </AntForm.Item>
+        ),
+      },
+      {
+        // 批次日期（选填）：生产日期 / 有效期取行上的值，没填由后端按单据日期 / 物料保质期落；未启用批号管理的物料行不录
+        title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+        dataIndex: 'production_date',
+        width: 140,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item
+            noStyle
+            shouldUpdate={(prev, curr) =>
+              prev?.items?.[index]?.batch_managed !== curr?.items?.[index]?.batch_managed
+            }
+          >
+            {({ getFieldValue }) => {
+              const row = getFieldValue('items')?.[index];
+              if (!isMaterialBatchEntryEnabled(trackingFlags, row?.batch_managed)) {
+                return <span>—</span>;
+              }
+              return (
+                <AntForm.Item name={[index, 'production_date']} style={{ margin: 0 }}>
+                  <DatePicker size={DOCUMENT_DETAIL_CONTROL_SIZE} style={{ width: '100%' }} />
+                </AntForm.Item>
+              );
+            }}
+          </AntForm.Item>
+        ),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+        dataIndex: 'expiry_date',
+        width: 140,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item
+            noStyle
+            shouldUpdate={(prev, curr) =>
+              prev?.items?.[index]?.batch_managed !== curr?.items?.[index]?.batch_managed
+            }
+          >
+            {({ getFieldValue }) => {
+              const row = getFieldValue('items')?.[index];
+              if (!isMaterialBatchEntryEnabled(trackingFlags, row?.batch_managed)) {
+                return <span>—</span>;
+              }
+              return (
+                <AntForm.Item name={[index, 'expiry_date']} style={{ margin: 0 }}>
+                  <DatePicker size={DOCUMENT_DETAIL_CONTROL_SIZE} style={{ width: '100%' }} />
+                </AntForm.Item>
               );
             }}
           </AntForm.Item>
@@ -1159,10 +1315,22 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
           </>
         ),
       },
+      {
+        title: t('common.remark'),
+        dataIndex: 'notes',
+        width: 160,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item name={[index, 'notes']} style={{ margin: 0 }}>
+            <Input size={DOCUMENT_DETAIL_CONTROL_SIZE} />
+          </AntForm.Item>
+        ),
+      },
     ];
     return filterWarehouseTrackingColumns(cols, trackingFlags);
   }, [
     clearLineWarehouseDependents,
+    editingId,
     generatingBatchIdx,
     generatingSerialIdx,
     handleGenerateBatch,
@@ -1254,6 +1422,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
     const headerWhId = Number(validItems[0]?.warehouse_id) || 0;
     const headerWhName = String(validItems[0]?.warehouse_name ?? '').trim();
     const totalQty = validItems.reduce((sum, it) => sum + (Number(it.receipt_quantity) || 0), 0);
+    const formDepartmentId = positiveId(standardValues.department_id);
 
     const payload = {
       warehouse_id: headerWhId,
@@ -1262,11 +1431,17 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
       total_quantity: totalQty,
       receiver_id: standardValues.receiver_id != null ? Number(standardValues.receiver_id) : undefined,
       receiver_name: String(standardValues.receiver_name ?? '').trim() || undefined,
+      // 经办部门：新建留空不带（后端按入库人 → 制单人所在部门落）；编辑显式下发，清空即清除
+      department_id: editingId ? (formDepartmentId ?? null) : formDepartmentId ?? undefined,
+      attachments: normalizeDocumentAttachments(
+        standardValues.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+      ),
       receipt_time: toApiBusinessDocumentDateTime(standardValues.receipt_time),
       notes: String(standardValues.notes ?? '').trim() || undefined,
       items: validItems.map((it) => {
         const qty = Number(it.receipt_quantity) || 0;
-        const lineWhId = Number(it.warehouse_id) || headerWhId;
+        // 行仓库：保存前已逐行校验必填
+        const lineWhId = Number(it.warehouse_id);
         return {
           material_id: Number(it.material_id),
           material_code: String(it.material_code ?? ''),
@@ -1284,10 +1459,12 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
           quality_status: '合格',
           status: '待入库',
           warehouse_id: lineWhId,
-          warehouse_name: String(it.warehouse_name ?? headerWhName).trim() || undefined,
+          warehouse_name: String(it.warehouse_name ?? '').trim() || undefined,
           location_id: it.location_id != null ? Number(it.location_id) : undefined,
           location_code: it.location_code != null ? String(it.location_code) : undefined,
           batch_number: it.batch_number != null ? String(it.batch_number) : undefined,
+          production_date: toApiDateString(it.production_date),
+          expiry_date: toApiDateString(it.expiry_date),
           serial_numbers: Array.isArray(it.serial_numbers)
             ? it.serial_numbers.map((s: unknown) => String(s ?? '').trim()).filter(Boolean)
             : undefined,
@@ -1296,6 +1473,10 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
               ? Number(it.work_order_id)
               : undefined,
           work_order_code: it.work_order_code ? String(it.work_order_code) : undefined,
+          // 来源回链：通知行 / 检验单，取单带入或编辑回填的原样带回
+          production_inbound_notice_item_id: positiveId(it.production_inbound_notice_item_id) ?? undefined,
+          quality_inspection_id: positiveId(it.quality_inspection_id) ?? undefined,
+          notes: String(it.notes ?? '').trim() || undefined,
         };
       }),
     };
@@ -1427,7 +1608,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
         >
       <DocumentDetailTableStyles />
       <Row gutter={16}>
-        <Col span={12}>
+        <Col span={8}>
           <UserPickField
             name="receiver_id"
             nameField="receiver_name"
@@ -1437,7 +1618,24 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
             loading={usersLoading}
           />
         </Col>
-        <Col span={12}>
+        <Col span={8}>
+          <ProFormItem
+            name="department_id"
+            label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}
+            normalize={(v) => positiveId(v) ?? undefined}
+          >
+            <UniDropdown
+              placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+              showSearch
+              allowClear
+              loading={departmentOptions.loading}
+              options={departmentSelectOptions}
+              getPopupContainer={getPopupContainerInModal}
+              style={{ width: '100%' }}
+            />
+          </ProFormItem>
+        </Col>
+        <Col span={8}>
           <ProFormDatePicker
             name="receipt_time"
             label={t('app.kuaizhizao.warehouseInbound.field.receiptDate')}
@@ -1497,6 +1695,15 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
             name="notes"
             label={t('common.remark')}
             fieldProps={{ rows: 3 }}
+          />
+        </Col>
+        <Col span={24}>
+          <DocumentAttachmentsField
+            category={
+              receiptKind === 'semi_finished_goods'
+                ? 'semi_finished_goods_receipt_attachments'
+                : 'finished_goods_receipt_attachments'
+            }
           />
         </Col>
       </Row>

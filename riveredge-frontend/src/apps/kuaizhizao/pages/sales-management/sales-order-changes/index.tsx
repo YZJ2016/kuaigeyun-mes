@@ -395,9 +395,11 @@ const SalesOrderChangesPage: React.FC = () => {
         after_quantity: item.after_quantity,
         before_aux_quantity: item.before_aux_quantity ?? null,
         after_aux_quantity: item.after_aux_quantity ?? null,
-        // 新增行的副单位 / 赠品标记：生效时随副数量一起落到新订单行
+        // 新增行的副单位 / 赠品标记 / 属性组合：生效时随副数量一起落到新订单行
         after_aux_unit: item.after_aux_unit ?? undefined,
         after_is_gift: item.change_type === 'LINE_ADD' ? Boolean(item.after_is_gift) : undefined,
+        after_variant_attributes:
+          item.change_type === 'LINE_ADD' ? item.after_variant_attributes ?? undefined : undefined,
         before_unit_price: item.before_unit_price,
         after_unit_price: item.after_unit_price,
         tax_rate: item.tax_rate ?? undefined,
@@ -919,6 +921,11 @@ const SalesOrderChangesPage: React.FC = () => {
           after_quantity: item.after_quantity,
           before_aux_quantity: item.before_aux_quantity ?? null,
           after_aux_quantity: item.after_aux_quantity ?? null,
+          // 复制时新增行的副单位 / 赠品标记 / 属性组合一起带过去
+          after_aux_unit: item.after_aux_unit ?? undefined,
+          after_is_gift: item.change_type === 'LINE_ADD' ? Boolean(item.after_is_gift) : undefined,
+          after_variant_attributes:
+            item.change_type === 'LINE_ADD' ? item.after_variant_attributes ?? undefined : undefined,
           before_unit_price: item.before_unit_price,
           after_unit_price: item.after_unit_price,
           tax_rate: item.tax_rate ?? undefined,

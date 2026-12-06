@@ -55,6 +55,8 @@ export type RollingSchedulePlan = {
   close_summary?: RollingScheduleCloseSummary | null;
   published_at?: string | null;
   published_by?: number | null;
+  /** 发布人姓名快照（迁移前发布的计划没有） */
+  published_by_name?: string | null;
   capacity_advisory?: RollingScheduleCapacityAdvisory | null;
   notes?: string | null;
   lines: RollingScheduleLine[];

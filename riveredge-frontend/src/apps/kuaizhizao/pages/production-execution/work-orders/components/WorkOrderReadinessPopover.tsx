@@ -8,7 +8,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
-import type { SelectProps } from 'antd'
 import { Spin, Empty, Typography, Table, Space, Modal, Form, Button, InputNumber, Input, App, Select, Tabs, Progress, Tag } from 'antd'
 import { PlusOutlined, MinusCircleOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -35,6 +34,14 @@ import {
   setDocumentFormDraft,
 } from '../../../../../../utils/documentFormDraftCache';
 import { workOrderCapabilityReasonMessage } from '../../../../../../hooks/useDocumentCapabilities';
+import {
+  MaterialCallWarehouseFields,
+  MaterialCallWarehousePreviewHint,
+  getPopupContainerInModal,
+  materialCallSelectPopupStyles,
+  useApplyMaterialCallWarehousePreview,
+  useMaterialCallWarehousePreview,
+} from './MaterialCallWarehouseFields';
 /** 与后端 issue_method_resolver.resolve_issue_method / is_pick_list_material 一致 */
 function resolveIssueMethod(issueMethod: unknown, sourceType: unknown): string {
   const im = String(issueMethod ?? '')
@@ -265,20 +272,6 @@ function resolveSupplyProgressTagColor(status: string): string {
   }
 }
 
-/** 下拉层挂在 Modal 内容区内，避免默认挂 body 时与页面滚动条锁竞争导致背后列表横向抖动 */
-function getPopupContainerInModal(trigger: HTMLElement): HTMLElement {
-  const el = trigger.closest('.ant-modal-content') ?? trigger.closest('.ant-modal-wrap')
-  return (el as HTMLElement) ?? document.body
-}
-
-/** Modal 内 Select 下拉选项左对齐（避免弹层继承居中导致选项文字居中） */
-const materialCallSelectPopupStyles: NonNullable<SelectProps['styles']> = {
-  popup: {
-    list: { textAlign: 'left' },
-    listItem: { justifyContent: 'flex-start', textAlign: 'left' },
-  },
-}
-
 export type WorkOrderReadinessPopoverProps = {
   workOrderId: number
   /** 列表行工单编号，用于叫料创建；未传时尝试用齐套分析返回的 work_order_code */
@@ -347,6 +340,9 @@ const WorkOrderMaterialCallModal: React.FC<{
     staleTime: 0,
     enabled: open,
   })
+  // 来源仓 / 目标线边仓：按工单解析出的仓库预填，用户可以改；不选时后端建单按同一规则解析
+  const { data: warehousePreview } = useMaterialCallWarehousePreview(workOrderId, open)
+  useApplyMaterialCallWarehousePreview(form, warehousePreview, open)
 
   const { data: callTypeDictOptions } = useQuery({
     queryKey: ['dictionaryItems', 'MATERIAL_CALL_TYPE'],
@@ -420,12 +416,20 @@ const WorkOrderMaterialCallModal: React.FC<{
 
   const handleSubmitCall = async () => {
     const ct = (form.getFieldValue('call_type') as string) || 'CUSTOM_SELECTION'
+    // 来源仓 / 目标线边仓：选了才带；没选由后端建单按工单解析
+    const pickedSourceWarehouseId = Number(form.getFieldValue('source_warehouse_id')) || 0
+    const pickedTargetWarehouseId = Number(form.getFieldValue('target_warehouse_id')) || 0
+    const pickedWarehouses = {
+      ...(pickedSourceWarehouseId > 0 ? { source_warehouse_id: pickedSourceWarehouseId } : {}),
+      ...(pickedTargetWarehouseId > 0 ? { target_warehouse_id: pickedTargetWarehouseId } : {}),
+    }
     if (ct === 'FULL_ORDER') {
       await form.validateFields(['call_type'])
       setSubmitting(true)
       try {
         const res = (await warehouseApi.materialCall.batchFromWorkOrder({
           work_order_id: workOrderId,
+          ...pickedWarehouses,
         })) as { code?: string }
         messageApi.success(
           res?.code
@@ -473,6 +477,7 @@ const WorkOrderMaterialCallModal: React.FC<{
         priority: 'normal',
         remarks: '生产现场通过工单列表齐套率发起补料',
         items,
+        ...pickedWarehouses,
       })
       messageApi.success(t('app.kuaizhizao.workOrder.msgCallSubmitted'))
       queryClient.invalidateQueries({ queryKey: ['materialCallsByWorkOrder', workOrderId] })
@@ -524,6 +529,8 @@ const WorkOrderMaterialCallModal: React.FC<{
             }}
           />
         </Form.Item>
+        <MaterialCallWarehouseFields />
+        <MaterialCallWarehousePreviewHint preview={warehousePreview} />
         {callType === 'FULL_ORDER' ? (
           <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0 }}>
             {t('app.kuaizhizao.workOrder.readinessFullOrderHint')}

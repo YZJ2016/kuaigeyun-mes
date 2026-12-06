@@ -165,7 +165,7 @@ async def update_notice(
         return await service.update_notice(tenant_id, notice_id, body, current_user.id)
     except NotFoundError as e:
         raise _http_exception(http_status.HTTP_404_NOT_FOUND, str(e))
-    except BusinessLogicError as e:
+    except (BusinessLogicError, ValidationError) as e:
         raise _http_exception(http_status.HTTP_400_BAD_REQUEST, str(e))
 
 

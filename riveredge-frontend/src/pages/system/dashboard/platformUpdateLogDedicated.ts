@@ -9,6 +9,15 @@ import type { PlatformUpdateLogEntry } from './platformUpdateLog';
 
 export const PLATFORM_UPDATE_LOG_DEDICATED: PlatformUpdateLogEntry[] = [
   {
+    id: 'funide-oa-menu-by-object-r01',
+    date: '2026-12-07',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description',
+  },
+  {
     id: 'haoligo-mobile-hr-r01',
     date: '2026-12-06',
     type: 'feature',

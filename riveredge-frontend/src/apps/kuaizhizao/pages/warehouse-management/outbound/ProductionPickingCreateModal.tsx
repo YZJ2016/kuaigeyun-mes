@@ -7,6 +7,7 @@ import {
   App,
   Button,
   Col,
+  DatePicker,
   Form as AntForm,
   Input,
   Row,
@@ -70,7 +71,7 @@ import {
 } from '../../../../../components/uni-pull-query';
 import { formatQuantityWithUnit } from '../../../../../utils/materialUnitDisplay';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
-import { toApiBusinessDocumentDateTime } from '../../../../../utils/formDate';
+import { coerceFormDate, toApiBusinessDocumentDateTime, toApiDateString } from '../../../../../utils/formDate';
 import {
   buildDocumentDetailSpecModelFormColumns,
   withMaterialLineFillMapping,
@@ -102,6 +103,11 @@ import {
   type DepartmentTreeItem,
 } from '../../../../../services/department';
 import { materialApi } from '../../../../master-data/services/material';
+import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
+import {
+  mapAttachmentsToUploadList,
+  normalizeDocumentAttachments,
+} from '../../../utils/documentAttachments';
 
 function flattenDepartmentTree(items: DepartmentTreeItem[]): DepartmentTreeItem[] {
   const out: DepartmentTreeItem[] = [];
@@ -182,6 +188,10 @@ const defaultLineItem = {
   location_code: undefined as string | undefined,
   batch_number: undefined as string | undefined,
   batch_allocations: [] as OutboundBatchAllocation[],
+  // 批次日期（选填）：不录由后端按批号档案落快照
+  production_date: undefined as unknown,
+  expiry_date: undefined as unknown,
+  notes: undefined as string | undefined,
   batch_managed: false,
   serial_managed: false,
   serial_numbers: undefined as string[] | undefined,
@@ -198,16 +208,24 @@ function lineBatchAllocations(
   ).filter((a) => String(a.batchNo).trim() && Number(a.quantity) > 0);
 }
 
+function singleBatchNoOf(allocs: OutboundBatchAllocation[]): string | undefined {
+  return allocs.length === 1 ? allocs[0].batchNo : undefined;
+}
+
 function syncLineBatchFields(
   setFieldValue: (name: (string | number)[], value: unknown) => void,
   index: number,
   allocs: OutboundBatchAllocation[],
+  previousBatchNo?: string,
 ) {
   setFieldValue(['items', index, 'batch_allocations'], allocs);
-  setFieldValue(
-    ['items', index, 'batch_number'],
-    allocs.length === 1 ? allocs[0].batchNo : undefined,
-  );
+  const singleBatchNo = singleBatchNoOf(allocs);
+  setFieldValue(['items', index, 'batch_number'], singleBatchNo);
+  // 换了批号：行上录的批次日期是上一批的，清掉让后端按新批号档案取
+  if (previousBatchNo !== undefined && previousBatchNo !== singleBatchNo) {
+    setFieldValue(['items', index, 'production_date'], undefined);
+    setFieldValue(['items', index, 'expiry_date'], undefined);
+  }
 }
 
 function batchOptionsCacheKey(materialId: number, warehouseId: number): string {
@@ -547,6 +565,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
         qty,
       );
       if (currentAllocs.length) {
+        const previousBatchNo = singleBatchNoOf(currentAllocs);
         syncLineBatchFields(
           (name, value) => formRef.current?.setFieldValue(name, value),
           lineIndex,
@@ -556,6 +575,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
             opts,
             currentAllocs,
           ),
+          previousBatchNo,
         );
         return;
       }
@@ -814,6 +834,10 @@ export const ProductionPickingCreateModal: React.FC = () => {
             aux_unit: line.aux_unit != null ? String(line.aux_unit) : undefined,
             unit_conversion_rate:
               line.unit_conversion_rate != null ? Number(line.unit_conversion_rate) : undefined,
+            // 批次日期快照（所发批号的生产日期 / 有效期）与行备注
+            production_date: coerceFormDate(line.production_date) ?? undefined,
+            expiry_date: coerceFormDate(line.expiry_date) ?? undefined,
+            notes: line.notes != null ? String(line.notes) : undefined,
           };
         });
         const pickingTimeRaw = detail.picking_time ?? detail.picking_date;
@@ -827,6 +851,9 @@ export const ProductionPickingCreateModal: React.FC = () => {
           pick_department_code: String(detail.pick_department_code ?? '') || undefined,
           pick_department_name: String(detail.pick_department_name ?? '') || undefined,
           notes: String(detail.notes ?? ''),
+          attachments: mapAttachmentsToUploadList(
+            (detail as { attachments?: Parameters<typeof mapAttachmentsToUploadList>[0] }).attachments,
+          ),
           items: items.length ? items : [{ ...defaultLineItem }],
         });
         setLineStockKey(productionPickingLineStockFingerprint(items.length ? items : [{ ...defaultLineItem }]));
@@ -1056,6 +1083,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
               opts,
               current,
             ),
+            singleBatchNoOf(current),
           );
         },
       }),
@@ -1189,6 +1217,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
                         (name, value) => formRef.current?.setFieldValue(name, value),
                         index,
                         next,
+                        singleBatchNoOf(allocs),
                       )
                     }
                     options={opts}
@@ -1198,6 +1227,59 @@ export const ProductionPickingCreateModal: React.FC = () => {
                     materialLabel={materialLabel}
                   />
                 </span>
+              );
+            }}
+          </AntForm.Item>
+        ),
+      },
+      {
+        // 批次日期（选填）：所发批号的生产日期 / 有效期快照；未启用批号管理的物料行不录
+        title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+        dataIndex: 'production_date',
+        width: 140,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item
+            noStyle
+            shouldUpdate={(prev, curr) =>
+              prev?.items?.[index]?.batch_managed !== curr?.items?.[index]?.batch_managed
+            }
+          >
+            {({ getFieldValue }) => {
+              const batchManaged = !!getFieldValue(['items', index, 'batch_managed']);
+              if (!productionPickingCreateBatchLineEnabled(trackingFlags, batchManaged)) {
+                return <span>—</span>;
+              }
+              return (
+                <AntForm.Item name={[index, 'production_date']} style={{ margin: 0 }}>
+                  <DatePicker size={DOCUMENT_DETAIL_CONTROL_SIZE} style={{ width: '100%' }} />
+                </AntForm.Item>
+              );
+            }}
+          </AntForm.Item>
+        ),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+        dataIndex: 'expiry_date',
+        width: 140,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item
+            noStyle
+            shouldUpdate={(prev, curr) =>
+              prev?.items?.[index]?.batch_managed !== curr?.items?.[index]?.batch_managed
+            }
+          >
+            {({ getFieldValue }) => {
+              const batchManaged = !!getFieldValue(['items', index, 'batch_managed']);
+              if (!productionPickingCreateBatchLineEnabled(trackingFlags, batchManaged)) {
+                return <span>—</span>;
+              }
+              return (
+                <AntForm.Item name={[index, 'expiry_date']} style={{ margin: 0 }}>
+                  <DatePicker size={DOCUMENT_DETAIL_CONTROL_SIZE} style={{ width: '100%' }} />
+                </AntForm.Item>
               );
             }}
           </AntForm.Item>
@@ -1229,6 +1311,21 @@ export const ProductionPickingCreateModal: React.FC = () => {
                 />
               );
             }}
+          </AntForm.Item>
+        ),
+      },
+      {
+        title: t('common.remark'),
+        dataIndex: 'notes',
+        width: 180,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item name={[index, 'notes']} style={{ margin: 0 }}>
+            <Input
+              size={DOCUMENT_DETAIL_CONTROL_SIZE}
+              maxLength={500}
+              placeholder={t('app.kuaizhizao.warehouseOutbound.field.optional')}
+            />
           </AntForm.Item>
         ),
       },
@@ -1386,6 +1483,9 @@ export const ProductionPickingCreateModal: React.FC = () => {
             values.pick_department_id != null ? Number(values.pick_department_id) : undefined,
           pick_department_code: String(values.pick_department_code ?? '').trim() || undefined,
           pick_department_name: String(values.pick_department_name ?? '').trim() || undefined,
+          attachments: normalizeDocumentAttachments(
+            values.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+          ),
           items: validItems.map((it) => {
             const qty = Number(it.required_quantity) || 0;
             const allocs = lineBatchAllocations(it, qty);
@@ -1398,6 +1498,10 @@ export const ProductionPickingCreateModal: React.FC = () => {
               aux_unit: it.aux_unit != null ? String(it.aux_unit) : undefined,
               unit_conversion_rate:
                 it.unit_conversion_rate != null ? Number(it.unit_conversion_rate) : undefined,
+              notes: String(it.notes ?? '').trim() || undefined,
+              // 批次日期：表单上录了（或回填后没动）才带；换批号时表单已清空，由后端按新批号档案取
+              production_date: toApiDateString(it.production_date),
+              expiry_date: toApiDateString(it.expiry_date),
             };
             if (allocs.length) {
               payload.batch_allocations = allocs.map((a) => ({
@@ -1429,6 +1533,9 @@ export const ProductionPickingCreateModal: React.FC = () => {
           pick_department_code: String(values.pick_department_code ?? '').trim() || undefined,
           pick_department_name: String(values.pick_department_name ?? '').trim() || undefined,
           notes: String(values.notes ?? '').trim() || undefined,
+          attachments: normalizeDocumentAttachments(
+            values.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+          ),
           items: validItems.flatMap((it) => {
             const qty = Number(it.required_quantity) || 0;
             const allocs = lineBatchAllocations(it, qty);
@@ -1458,10 +1565,16 @@ export const ProductionPickingCreateModal: React.FC = () => {
               serial_numbers: Array.isArray(it.serial_numbers)
                 ? it.serial_numbers.map((s: unknown) => String(s ?? '').trim()).filter(Boolean)
                 : undefined,
+              production_date: toApiDateString(it.production_date),
+              expiry_date: toApiDateString(it.expiry_date),
+              notes: String(it.notes ?? '').trim() || undefined,
             };
             if (allocs.length > 1) {
               return allocs.map((a) => ({
                 ...base,
+                // 一行拆多批：批次日期属于各个批号，行上录的那一对不带到拆出的行，由后端按各批号档案取
+                production_date: undefined,
+                expiry_date: undefined,
                 required_quantity: a.quantity,
                 batch_number: a.batchNo,
               }));
@@ -1923,6 +2036,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
           <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 3 }} />
         </Col>
       </Row>
+      <DocumentAttachmentsField category="production_picking_attachments" />
         </ProForm>
       </Spin>
     </DocumentFormPageLayout>

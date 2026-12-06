@@ -186,6 +186,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   /** 工序委外：供应商/单号叠列 → 工序名称/工单编号叠列（第二业务列） */
   supplier_code_stacked: 10,
   operation_work_order_stacked: 11,
+  /** 工序委外：产品叠列（工序 / 工单叠列之后、客户之前） */
+  oo_product_stacked: 14,
   /** 返工工单：返工类型 → 原工单号（第二、第三业务列） */
   rework_type: 11,
   original_work_order_code: 12,
@@ -493,6 +495,7 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   execution_date: 60,
   transfer_date: 60,
   scrap_date: 60,
+  rework_date: 60,
   calibration_date: 60,
   maintenance_date: 60,
   trial_date: 60,
@@ -760,6 +763,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   invoice_amount: 33.5,
   /** 销售链表头未税金额（明细行拆分汇总），排在税额之前 */
   untaxed_amount: 33.55,
+  /** 采购口径单据的未税金额（采购退货、委外工单 / 工序委外），与 untaxed_amount 同一段位 */
+  net_amount: 33.55,
   tax_amount: 33.6,
   /** 采购发票：优惠金额紧挨税额与开票金额 */
   discount_amount: 33.7,
@@ -987,6 +992,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   inspectorName: 76.4,
   contact_person: 77,
   contactPerson: 77,
+  /** 采购退货 / 收货通知 / 委外工单 / 工序委外：供应商联系人与联系人同一段位 */
+  supplier_contact: 77,
   contactTitle: 77.1,
   /** 外贸客户：国家 / 级别 / 意向 / 广告 / 产能（主数据稀疏列段） */
   country_code: 77.5,
@@ -1267,6 +1274,8 @@ export const GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK = {
   stocktaking_date: 11,
   transfer_date: 11,
   registration_date: 11,
+  rework_date: 11,
+  scrap_date: 11,
   last_signback_date: 11.05,
   next_signback_due: 12.04,
   signback_status: 12.045,
@@ -1377,6 +1386,7 @@ export const GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK = {
   product_name: 20.7,
   material_name: 20.72,
   material_spec: 20.74,
+  product_unit: 20.76,
   product_code: 20.8,
   material_code: 20.82,
   operation_name: 20.9,
@@ -1455,6 +1465,8 @@ export const GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK = {
   visitor_name: 50.46,
   recorded_by_name: 50.4,
   operator_name: 50.36,
+  /** 生产领料：领用部门快照（id + 名称成对），紧跟领料人 */
+  pick_department_name: 50.37,
   receiver_name: 50.22,
   deliverer_name: 50.24,
   borrower_name: 50.25,
@@ -1471,6 +1483,7 @@ export const GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK = {
   priority: 50.6,
   shipping_method: 51,
   warehouse_name: 51,
+  inbound_warehouse_name: 51.01,
   bank_account: 51.08,
   bank_account_note: 51.09,
   from_warehouse_name: 51,

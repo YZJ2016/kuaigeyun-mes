@@ -118,8 +118,19 @@ interface PackingBinding {
   product_id?: number;
   product_code?: string;
   product_name?: string;
+  product_spec?: string;
+  product_model?: string;
+  product_unit?: string;
   product_serial_no?: string;
   serial_numbers?: string[];
+  finished_goods_receipt_code?: string;
+  sales_delivery_code?: string;
+  work_order_code?: string;
+  warehouse_name?: string;
+  location_code?: string;
+  batch_number?: string;
+  production_date?: string;
+  expiry_date?: string;
   packing_material_id?: number;
   packing_material_code?: string;
   packing_material_name?: string;
@@ -191,6 +202,13 @@ interface PackingBindingSourceItemOption {
   productCode?: string;
   productName?: string;
   productSerialNo?: string;
+  /** 来源明细行上带到箱上的信息（建箱时后端按来源行落快照，这里只读展示） */
+  productSpec?: string;
+  productUnit?: string;
+  warehouseName?: string;
+  locationCode?: string;
+  batchNumber?: string;
+  workOrderCode?: string;
   maxQuantity?: number;
   remainingQuantity?: number;
   packedQuantity?: number;
@@ -244,6 +262,10 @@ function buildPackingSourceItemOptions(
           ? line.material_name
           : undefined;
       const productSerialNo = typeof line.product_serial_no === 'string' ? line.product_serial_no : undefined;
+      const lineText = (key: string) => {
+        const value = line[key];
+        return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+      };
       const maxQuantity = PACKING_QTY_KEYS
         .map((key) => resolvePositiveNumber(line[key]))
         .find((value) => value != null);
@@ -256,6 +278,12 @@ function buildPackingSourceItemOptions(
         productCode,
         productName,
         productSerialNo,
+        productSpec: [lineText('material_spec'), lineText('material_model')].filter(Boolean).join(' / ') || undefined,
+        productUnit: lineText('material_unit'),
+        warehouseName: lineText('warehouse_name'),
+        locationCode: lineText('location_code'),
+        batchNumber: lineText('batch_number'),
+        workOrderCode: lineText('work_order_code'),
         maxQuantity: remainingQuantity,
         remainingQuantity,
         packedQuantity: rem?.packed,
@@ -270,6 +298,13 @@ function renderPbRowActions(nodes: React.ReactNode[], keyPrefix: string): React.
   return nodes;
 }
 
+
+/** 箱上的来源单号快照：销售出库 / 成品入库各记各的列 */
+function getPackingBindingSourceDocCode(record: PackingBinding): string | undefined {
+  if (record.sales_delivery_id) return record.sales_delivery_code;
+  if (record.finished_goods_receipt_id) return record.finished_goods_receipt_code;
+  return undefined;
+}
 
 const PB_STAT_SPARK_1 = [3, 4, 5, 4, 6, 5, 7];
 const PB_STAT_SPARK_2 = [2, 3, 2, 4, 3, 5, 4];
@@ -388,6 +423,8 @@ const PackingBindingPage: React.FC = () => {
   const [createSourceId, setCreateSourceId] = useState<number | null>(null);
   const [createSourceLoading, setCreateSourceLoading] = useState(false);
   const [createSourceItems, setCreateSourceItems] = useState<PackingBindingSourceItemOption[]>([]);
+  /** 新建表单当前选中的来源明细行（只读展示规格 / 单位 / 仓库 / 批号等） */
+  const [createSelectedLine, setCreateSelectedLine] = useState<PackingBindingSourceItemOption | null>(null);
 
   const [detailDrawerVisible, setDetailDrawerVisible] = useState(false);
   const [currentBinding, setCurrentBinding] = useState<PackingBinding | null>(null);
@@ -504,6 +541,7 @@ const PackingBindingPage: React.FC = () => {
     setCreateSourceType(null);
     setCreateSourceId(null);
     setCreateSourceItems([]);
+    setCreateSelectedLine(null);
     setCreateSourceLoading(false);
     setCreateLineRemaining(undefined);
     createFormRef.current?.resetFields();
@@ -517,6 +555,7 @@ const PackingBindingPage: React.FC = () => {
     if (!lineKey) return;
     const selected = createSourceItems.find((item) => item.key === lineKey);
     if (!selected) return;
+    setCreateSelectedLine(selected);
     const nextValues: Record<string, unknown> = {
       source_line_id: selected.sourceLineId,
       product_id: selected.productId,
@@ -580,6 +619,7 @@ const PackingBindingPage: React.FC = () => {
       }
       setCreateSourceItems(itemOptions);
       const preferred = itemOptions[0];
+      setCreateSelectedLine(preferred);
       createFormRef.current?.setFieldsValue({
         source_item_key: preferred.key,
         source_line_id: preferred.sourceLineId,
@@ -821,6 +861,7 @@ const PackingBindingPage: React.FC = () => {
         resetPackingBindingFormFieldValues();
         setCreateSourceItems(itemOptions);
         const preferred = itemOptions[0];
+        setCreateSelectedLine(preferred);
         createFormRef.current?.resetFields();
         createFormRef.current?.setFieldsValue({
           source_item_key: preferred.key,
@@ -1143,6 +1184,46 @@ const PackingBindingPage: React.FC = () => {
       },
       { title: t('app.kuaizhizao.packingBinding.colProductName'), dataIndex: 'product_name' },
       {
+        title: t('app.kuaizhizao.packingBinding.colProductSpec'),
+        dataIndex: 'product_spec',
+        render: (_, r) => [r.product_spec, r.product_model].filter(Boolean).join(' / ') || '-',
+      },
+      {
+        title: t('app.kuaizhizao.packingBinding.colProductUnit'),
+        dataIndex: 'product_unit',
+        render: (val) => val || '-',
+      },
+      {
+        title: t('app.kuaizhizao.packingBinding.colWarehouse'),
+        dataIndex: 'warehouse_name',
+        render: (val) => val || '-',
+      },
+      {
+        title: t('app.kuaizhizao.packingBinding.colLocation'),
+        dataIndex: 'location_code',
+        render: (val) => val || '-',
+      },
+      {
+        title: t('app.kuaizhizao.packingBinding.colBatchNumber'),
+        dataIndex: 'batch_number',
+        render: (val) => val || '-',
+      },
+      {
+        title: t('app.kuaizhizao.packingBinding.colProductionDate'),
+        dataIndex: 'production_date',
+        render: (val) => (val ? String(val).slice(0, 10) : '-'),
+      },
+      {
+        title: t('app.kuaizhizao.packingBinding.colExpiryDate'),
+        dataIndex: 'expiry_date',
+        render: (val) => (val ? String(val).slice(0, 10) : '-'),
+      },
+      {
+        title: t('app.kuaizhizao.packingBinding.colWorkOrder'),
+        dataIndex: 'work_order_code',
+        render: (val) => val || '-',
+      },
+      {
         title: t('app.kuaizhizao.packingBinding.colProductSerialNo'),
         dataIndex: 'product_serial_no',
         render: (val) => val || '-',
@@ -1205,14 +1286,14 @@ const PackingBindingPage: React.FC = () => {
           val ? <Typography.Text copyable={{ text: String(val) }}>{String(val)}</Typography.Text> : '-',
       },
       {
-        title: t('app.kuaizhizao.packingBinding.colFinishedGoodsReceiptId'),
-        dataIndex: 'finished_goods_receipt_id',
-        render: (val) => (val != null ? String(val) : '-'),
+        title: t('app.kuaizhizao.packingBinding.colReceiptCode'),
+        dataIndex: 'finished_goods_receipt_code',
+        render: (val) => val || '-',
       },
       {
-        title: t('app.kuaizhizao.packingBinding.colSalesDeliveryId'),
-        dataIndex: 'sales_delivery_id',
-        render: (val) => (val != null ? String(val) : '-'),
+        title: t('app.kuaizhizao.packingBinding.colDeliveryCode'),
+        dataIndex: 'sales_delivery_code',
+        render: (val) => val || '-',
       },
       { title: t('app.kuaizhizao.packingBinding.colBoundBy'), dataIndex: 'bound_by_name' },
       { title: t('app.kuaizhizao.packingBinding.colBoundAt'), dataIndex: 'bound_at', valueType: 'dateTime' },
@@ -1441,14 +1522,46 @@ const PackingBindingPage: React.FC = () => {
       {
         title: t('app.kuaizhizao.packingBinding.colSource'),
         dataIndex: 'source_type',
-        width: 110,
-        minWidth: 110,
+        width: 168,
+        minWidth: 168,
         uniTableKeepWidth: true,
         resizable: false,
         hideInSearch: false,
         valueType: 'select',
         valueEnum: packingBindingSourceValueEnum,
-        render: (_, r) => bindingSourceTag(r),
+        // 来源类型 + 来源单号叠列
+        render: (_, r) => (
+          <UniTableStackedPrimaryCell
+            primary={getBindingSourceLabel(r)}
+            primaryContent={bindingSourceTag(r)}
+            secondary={getPackingBindingSourceDocCode(r) || '-'}
+            secondaryCopyable={false}
+          />
+        ),
+      },
+      {
+        title: t('app.kuaizhizao.packingBinding.colBatchNumber'),
+        // 批号与 batch_no 同一段位（不新增全局段位键，避免牵动其他列表）
+        key: 'batch_no',
+        dataIndex: 'batch_number',
+        width: 120,
+        minWidth: 120,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => r.batch_number || '-',
+      },
+      {
+        title: t('app.kuaizhizao.packingBinding.colWarehouse'),
+        dataIndex: 'warehouse_name',
+        width: 120,
+        minWidth: 120,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => r.warehouse_name || '-',
       },
       {
         title: `${t('app.kuaizhizao.packingBinding.colBoundBy')}/${t('app.kuaizhizao.packingBinding.colBoundAt')}`,
@@ -1515,7 +1628,16 @@ const PackingBindingPage: React.FC = () => {
           renderPbRowActions(renderPbRowActionNodes(record), `pb-${record.id ?? 'row'}`),
       },
     ], SALES_DOC_LIST_FIELD_RANK),
-    [bindingMethodTag, bindingSourceTag, packingBindingCustomFieldColumns, packingBindingMethodValueEnum, packingBindingSourceValueEnum, renderPbRowActionNodes, t],
+    [
+      bindingMethodTag,
+      bindingSourceTag,
+      getBindingSourceLabel,
+      packingBindingCustomFieldColumns,
+      packingBindingMethodValueEnum,
+      packingBindingSourceValueEnum,
+      renderPbRowActionNodes,
+      t,
+    ],
   );
 
   const handleRequest = async (
@@ -1755,6 +1877,44 @@ const PackingBindingPage: React.FC = () => {
           label={t('app.kuaizhizao.packingBinding.colProductName')}
           fieldProps={{ readOnly: true }}
         />
+        <Descriptions
+          size="small"
+          column={3}
+          style={{ marginBottom: 16 }}
+          title={t('app.kuaizhizao.packingBinding.sourceLineInfoTitle')}
+          items={[
+            {
+              key: 'spec',
+              label: t('app.kuaizhizao.packingBinding.colProductSpec'),
+              children: createSelectedLine?.productSpec || '-',
+            },
+            {
+              key: 'unit',
+              label: t('app.kuaizhizao.packingBinding.colProductUnit'),
+              children: createSelectedLine?.productUnit || '-',
+            },
+            {
+              key: 'warehouse',
+              label: t('app.kuaizhizao.packingBinding.colWarehouse'),
+              children: createSelectedLine?.warehouseName || '-',
+            },
+            {
+              key: 'location',
+              label: t('app.kuaizhizao.packingBinding.colLocation'),
+              children: createSelectedLine?.locationCode || '-',
+            },
+            {
+              key: 'batch',
+              label: t('app.kuaizhizao.packingBinding.colBatchNumber'),
+              children: createSelectedLine?.batchNumber || '-',
+            },
+            {
+              key: 'workOrder',
+              label: t('app.kuaizhizao.packingBinding.colWorkOrder'),
+              children: createSelectedLine?.workOrderCode || '-',
+            },
+          ]}
+        />
         <ProFormText name="product_serial_no" label={t('app.kuaizhizao.packingBinding.colProductSerialNo')} />
         <ProFormText
           name="serial_numbers"
@@ -1928,7 +2088,7 @@ const PackingBindingPage: React.FC = () => {
           headerTitle={t('app.kuaizhizao.packingBinding.title')}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.packingBinding)}
-          columnPersistenceId="apps.kuaizhizao.pages.production-execution.packing-binding-width-v3"
+          columnPersistenceId="apps.kuaizhizao.pages.production-execution.packing-binding-width-v4"
           actionRef={actionRef}
           rowKey="id"
           columns={columns}
@@ -2211,6 +2371,18 @@ const PackingBindingPage: React.FC = () => {
                     width: 120,
                   },
                   {
+                    title: t('app.kuaizhizao.packingBinding.colProductSpec'),
+                    dataIndex: 'product_spec',
+                    width: 140,
+                    render: (v) => v || '-',
+                  },
+                  {
+                    title: t('app.kuaizhizao.packingBinding.colBatchNumber'),
+                    dataIndex: 'batch_number',
+                    width: 120,
+                    render: (v) => v || '-',
+                  },
+                  {
                     title: t('app.kuaizhizao.packingBinding.colPackingQty'),
                     dataIndex: 'packing_quantity',
                     width: 90,
@@ -2226,7 +2398,7 @@ const PackingBindingPage: React.FC = () => {
                         : t('app.kuaizhizao.packingBinding.statusBound'),
                   },
                 ]}
-                scroll={{ x: 880 }}
+                scroll={{ x: 1140 }}
               />
             </>
           ) : null}

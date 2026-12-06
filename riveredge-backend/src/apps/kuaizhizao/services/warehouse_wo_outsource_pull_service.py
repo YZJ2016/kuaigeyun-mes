@@ -1016,6 +1016,10 @@ class WarehouseWoOutsourcePullService:
         from apps.kuaizhizao.services.document_action_policy.outsource_work_order import (
             derive_outsource_work_order_capabilities,
         )
+        from apps.kuaizhizao.services.outsource_issue_lines import (
+            load_lines_by_issue_ids,
+            sum_lines_by_material,
+        )
         from apps.kuaizhizao.services.outsource_material_return_service import OutsourceMaterialReturnService
         from apps.kuaizhizao.utils.pull_query_date_filter import apply_pull_query_document_date_filter
 
@@ -1039,6 +1043,10 @@ class WarehouseWoOutsourcePullService:
             deleted_at__isnull=True,
             status="completed",
         ).all()
+        # 可退行 = 发料单里的一种物料（同物料多行 / 多批号合并算量）；id 取该物料首行的明细行 ID
+        lines_by_issue = await load_lines_by_issue_ids(
+            tenant_id, [int(i.id) for i in issues]
+        )
         return_svc = OutsourceMaterialReturnService()
         returned_by_issue = await return_svc._sum_returns_by_issue(
             tenant_id, [int(i.id) for i in issues if i.id]
@@ -1051,35 +1059,41 @@ class WarehouseWoOutsourcePullService:
             can_push = bool(
                 derive_outsource_work_order_capabilities(owo).push_outsource_material_return.allowed
             )
-            issued = float(issue.quantity or 0)
-            returned = float(returned_by_issue.get(int(issue.id), 0))
-            remaining = max(0.0, issued - returned)
-            selectable = can_push and remaining > 0
-            if pullable_only and not selectable:
-                continue
-            if not _match_material_keyword(keyword, issue.material_code, issue.material_name):
-                continue
-            line = {
-                "id": int(issue.id),
-                "outsource_work_order_id": int(owo.id),
-                "outsource_work_order_code": owo.code,
-                "supplier_name": owo.supplier_name,
-                "material_id": issue.material_id,
-                "material_code": issue.material_code,
-                "material_name": issue.material_name,
-                "material_spec": None,
-                "unit": issue.unit or "个",
-                "pull_type": "outsource_material_return",
-            }
-            lines.append(
-                _attach_pull_open_qty(
-                    line,
-                    issue,
-                    suggested_primary=issued,
-                    pushed_primary=returned,
-                    remaining_primary=remaining,
+            issue_lines = lines_by_issue.get(int(issue.id), [])
+            returned_by_material = returned_by_issue.get(int(issue.id), {})
+            for mid, issued_qty in sum_lines_by_material(issue_lines).items():
+                group = [row for row in issue_lines if int(row.material_id) == mid]
+                first = group[0]
+                issued = float(issued_qty)
+                returned = float(returned_by_material.get(mid, 0))
+                remaining = max(0.0, issued - returned)
+                selectable = can_push and remaining > 0
+                if pullable_only and not selectable:
+                    continue
+                if not _match_material_keyword(keyword, first.material_code, first.material_name):
+                    continue
+                line = {
+                    "id": int(first.id),
+                    "outsource_work_order_id": int(owo.id),
+                    "outsource_work_order_code": owo.code,
+                    "supplier_name": owo.supplier_name,
+                    "material_id": mid,
+                    "material_code": first.material_code,
+                    "material_name": first.material_name,
+                    "material_spec": first.material_spec,
+                    "unit": first.material_unit or "个",
+                    "pull_type": "outsource_material_return",
+                }
+                # 只有单行时才带副数量；同物料多行合并的可退量没有可靠的副数量口径
+                lines.append(
+                    _attach_pull_open_qty(
+                        line,
+                        group[0] if len(group) == 1 else None,
+                        suggested_primary=issued,
+                        pushed_primary=returned,
+                        remaining_primary=remaining,
+                    )
                 )
-            )
         lines.sort(
             key=lambda r: (
                 str(r.get("outsource_work_order_code") or ""),
@@ -1204,7 +1218,7 @@ class WarehouseWoOutsourcePullService:
             OutsourceMaterialReceiptService,
         )
         from apps.kuaizhizao.utils.outsource_work_order_state import (
-            resolve_outsource_work_order_product_unit,
+            outsource_work_order_product_unit,
         )
 
         selected = [int(v) for v in item_ids if v]
@@ -1226,7 +1240,7 @@ class WarehouseWoOutsourcePullService:
             wh_id, wh_name = await _resolve_material_warehouse(
                 tenant_id, int(owo.product_id), str(owo.product_code or owo.product_name or owo.code)
             )
-            unit = await resolve_outsource_work_order_product_unit(tenant_id, owo)
+            unit = outsource_work_order_product_unit(owo)
             receipt = await receipt_svc.create_material_receipt(
                 tenant_id,
                 OutsourceMaterialReceiptCreate(
@@ -1268,35 +1282,72 @@ class WarehouseWoOutsourcePullService:
         item_ids: List[int],
         created_by: int,
     ) -> Dict[str, Any]:
-        from apps.kuaizhizao.models.outsource_work_order import OutsourceMaterialIssue, OutsourceWorkOrder
+        from apps.kuaizhizao.models.outsource_work_order import OutsourceMaterialIssueItem, OutsourceWorkOrder
         from apps.kuaizhizao.schemas.outsource_work_order import OutsourceMaterialReturnCreate
         from apps.kuaizhizao.services.outsource_material_return_service import OutsourceMaterialReturnService
 
         selected = [int(v) for v in item_ids if v]
         if not selected:
             raise BusinessLogicError("请至少选择一条可退料发料明细")
-        issues = await OutsourceMaterialIssue.filter(
-            tenant_id=tenant_id, id__in=selected, deleted_at__isnull=True, status="completed"
-        ).all()
-        if not issues:
+        # 取单列表的 id 是发料明细行 ID（该物料在发料单里的首行）；可退量按「发料单 + 物料」合并算
+        from apps.kuaizhizao.services.outsource_issue_lines import (
+            load_lines_by_issue_ids,
+            sum_lines_by_material,
+        )
+
+        items = await OutsourceMaterialIssueItem.filter(
+            tenant_id=tenant_id, id__in=selected, deleted_at__isnull=True
+        ).order_by("id").all()
+        if not items:
             raise BusinessLogicError("没有可退料的发料明细")
-        owo_ids = sorted({int(i.outsource_work_order_id) for i in issues})
+        issues = await OutsourceMaterialIssue.filter(
+            tenant_id=tenant_id,
+            id__in=sorted({int(it.issue_id) for it in items}),
+            deleted_at__isnull=True,
+            status="completed",
+        ).all()
+        issue_by_id = {int(i.id): i for i in issues}
+        # 同一发料单同物料的多行只退一张；发料单已不是已完成状态的不退
+        seen_groups = set()
+        selected_items = []
+        for item in items:
+            issue = issue_by_id.get(int(item.issue_id))
+            if not issue:
+                continue
+            group = (int(item.issue_id), int(item.material_id))
+            if group in seen_groups:
+                continue
+            seen_groups.add(group)
+            selected_items.append(item)
+        if not selected_items:
+            raise BusinessLogicError("没有可退料的发料明细")
+        owo_ids = sorted({int(issue_by_id[int(it.issue_id)].outsource_work_order_id or 0) for it in selected_items})
         orders = await OutsourceWorkOrder.filter(
             tenant_id=tenant_id, id__in=owo_ids, deleted_at__isnull=True
         ).all()
         order_by_id = {int(o.id): o for o in orders}
         return_svc = OutsourceMaterialReturnService()
-        returned_by_issue = await return_svc._sum_returns_by_issue(tenant_id, selected)
+        returned_by_issue = await return_svc._sum_returns_by_issue(tenant_id, list(issue_by_id.keys()))
+        issued_by_issue = {
+            issue_id: sum_lines_by_material(lines)
+            for issue_id, lines in (
+                await load_lines_by_issue_ids(tenant_id, list(issue_by_id.keys()))
+            ).items()
+        }
         created: List[Dict[str, Any]] = []
-        for issue in issues:
+        for item in selected_items:
+            issue = issue_by_id[int(item.issue_id)]
             owo = order_by_id.get(int(issue.outsource_work_order_id))
             if not owo:
                 raise NotFoundError(f"委外工单不存在: {issue.outsource_work_order_id}")
-            remaining = float(issue.quantity or 0) - float(returned_by_issue.get(int(issue.id), 0))
+            mid = int(item.material_id)
+            issued = float(issued_by_issue.get(int(issue.id), {}).get(mid, 0))
+            returned = float(returned_by_issue.get(int(issue.id), {}).get(mid, 0))
+            remaining = issued - returned
             if remaining <= 0:
-                raise BusinessLogicError(f"物料 {issue.material_code or issue.id} 已无剩余可退数量")
+                raise BusinessLogicError(f"物料 {item.material_code or item.id} 已无剩余可退数量")
             wh_id, wh_name = await _resolve_material_warehouse(
-                tenant_id, int(issue.material_id), str(issue.material_code or issue.material_name)
+                tenant_id, mid, str(item.material_code or item.material_name)
             )
             created_ret = await return_svc.create_material_return(
                 tenant_id,
@@ -1304,11 +1355,11 @@ class WarehouseWoOutsourcePullService:
                     outsource_work_order_id=int(owo.id),
                     outsource_work_order_code=str(owo.code or ""),
                     outsource_material_issue_id=int(issue.id),
-                    material_id=int(issue.material_id),
-                    material_code=str(issue.material_code or ""),
-                    material_name=str(issue.material_name or ""),
+                    material_id=mid,
+                    material_code=str(item.material_code or ""),
+                    material_name=str(item.material_name or ""),
                     quantity=Decimal(str(remaining)),
-                    unit=str(issue.unit or "个"),
+                    unit=str(item.material_unit or "个"),
                     warehouse_id=wh_id,
                     warehouse_name=wh_name,
                     remarks=None,

@@ -69,6 +69,9 @@ export interface OutboundHubOrder {
   picked_quantity_total?: number;
   delivered_by?: string;
   picker_name?: string;
+  /** 生产领料：领用部门（id + 名称快照），退料单的经办部门从这里带 */
+  pick_department_id?: number | null;
+  pick_department_name?: string | null;
   deliverer_name?: string;
   borrower_name?: string;
   issued_by_name?: string;

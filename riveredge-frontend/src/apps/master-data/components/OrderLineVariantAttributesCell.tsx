@@ -28,11 +28,21 @@ const VariantAttributesFormBridge: React.FC<{
 }> = () => null;
 
 export interface OrderLineVariantAttributesCellProps {
-  form: FormInstance;
-  rowIndex: number;
+  /** Form.List 行（表单明细表）用；受控模式下不传 */
+  form?: FormInstance;
+  rowIndex?: number;
   fieldName?: string;
   materials: Material[];
   onAttributesChange?: (attrs: Record<string, unknown> | undefined) => void;
+  /**
+   * 受控模式（状态行明细表用，如销售订单变更单）：属性直接读写 value，不经过表单。
+   * 行上的物料用 materialId 在 materials 里找。
+   */
+  value?: Record<string, unknown> | null;
+  onValueChange?: (next: Record<string, unknown> | undefined) => void;
+  materialId?: number | string | null;
+  sourceType?: string | null;
+  masterMaterialUuid?: string | null;
 }
 
 type VariantModalTab = 'sku' | 'manual';
@@ -72,6 +82,11 @@ export const OrderLineVariantAttributesCell: React.FC<OrderLineVariantAttributes
   fieldName = 'variant_attributes',
   materials,
   onAttributesChange,
+  value,
+  onValueChange,
+  materialId: materialIdProp,
+  sourceType: sourceTypeProp,
+  masterMaterialUuid: masterMaterialUuidProp,
 }) => {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -83,12 +98,22 @@ export const OrderLineVariantAttributesCell: React.FC<OrderLineVariantAttributes
   const [selectedSku, setSelectedSku] = useState<Material | null>(null);
   const [manualForm] = Form.useForm<Record<string, unknown>>();
 
-  const materialId = Form.useWatch(['items', rowIndex, 'material_id'], form);
-  const sourceType = Form.useWatch(['items', rowIndex, '_sourceType'], form);
-  const masterMaterialUuid = Form.useWatch(['items', rowIndex, '_masterMaterialUuid'], form) as
-    | string
-    | undefined;
-  const rawAttrs = Form.useWatch(['items', rowIndex, fieldName], form);
+  const controlled = onValueChange != null;
+  const [isolatedForm] = Form.useForm();
+  // 受控模式下表单监听落到一个独立的空表单上：不依赖宿主表单，也不在宿主表单上注册监听；取值统一用受控入参
+  const watchForm = form ?? isolatedForm;
+  const watchedMaterialId = Form.useWatch(['items', rowIndex ?? -1, 'material_id'], watchForm);
+  const watchedSourceType = Form.useWatch(['items', rowIndex ?? -1, '_sourceType'], watchForm);
+  const watchedMasterMaterialUuid = Form.useWatch(
+    ['items', rowIndex ?? -1, '_masterMaterialUuid'],
+    watchForm,
+  ) as string | undefined;
+  const watchedAttrs = Form.useWatch(['items', rowIndex ?? -1, fieldName], watchForm);
+
+  const materialId = controlled ? materialIdProp : watchedMaterialId;
+  const sourceType = controlled ? sourceTypeProp : watchedSourceType;
+  const masterMaterialUuid = controlled ? masterMaterialUuidProp : watchedMasterMaterialUuid;
+  const rawAttrs = controlled ? value : watchedAttrs;
 
   const material = useMemo(
     () => materials.find((m) => m.id === Number(materialId)),
@@ -102,10 +127,16 @@ export const OrderLineVariantAttributesCell: React.FC<OrderLineVariantAttributes
   const resolvedMasterUuid = masterMaterialUuid || material?.uuid;
 
   const applyAttributes = (next: Record<string, unknown> | undefined) => {
+    if (controlled) {
+      onValueChange?.(next);
+      return;
+    }
+    if (!form) return;
+    const index = rowIndex ?? -1;
     const items = normalizeFormListItems<Record<string, unknown>>(form.getFieldValue('items'));
-    if (!items[rowIndex]) return;
+    if (!items[index]) return;
     const nextItems = items.slice();
-    nextItems[rowIndex] = { ...nextItems[rowIndex], [fieldName]: next };
+    nextItems[index] = { ...nextItems[index], [fieldName]: next };
     form.setFieldsValue({ items: nextItems });
     onAttributesChange?.(next);
   };
@@ -209,9 +240,12 @@ export const OrderLineVariantAttributesCell: React.FC<OrderLineVariantAttributes
 
   return (
     <>
-      <Form.Item name={[rowIndex, fieldName]} noStyle>
-        <VariantAttributesFormBridge />
-      </Form.Item>
+      {/* 受控模式下不能往表单里注册明细字段（变更单的表单没有明细列表） */}
+      {controlled ? null : (
+        <Form.Item name={[rowIndex ?? -1, fieldName]} noStyle>
+          <VariantAttributesFormBridge />
+        </Form.Item>
+      )}
       <div style={{ minWidth: 140, maxWidth: 260 }}>
         {attrs ? (
           <div style={{ marginBottom: 6 }}>

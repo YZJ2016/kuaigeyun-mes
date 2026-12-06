@@ -7,8 +7,8 @@ Author: Luigi Lu
 Date: 2025-01-04
 """
 
-from datetime import datetime
-from typing import Optional, Dict, Any
+from datetime import date, datetime
+from typing import Any, Optional, Dict
 from pydantic import BaseModel, Field, ConfigDict
 from decimal import Decimal
 
@@ -22,6 +22,7 @@ class ScrapRecordBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     code: Optional[str] = Field(None, description="报废单编码（可选，创建时自动生成）")
+    scrap_date: Optional[date] = Field(None, description="报废日期（从报工创建时默认取报工时间当天）")
     reporting_record_id: Optional[int] = Field(None, description="报工记录ID（关联ReportingRecord）")
     work_order_id: int = Field(..., description="工单ID")
     work_order_code: str = Field(..., description="工单编码")
@@ -31,6 +32,11 @@ class ScrapRecordBase(BaseModel):
     product_id: int = Field(..., description="产品ID")
     product_code: str = Field(..., description="产品编码")
     product_name: str = Field(..., description="产品名称")
+    product_spec: Optional[str] = Field(None, description="产品规格（来源报工记录的快照 / 物料主数据）")
+    product_model: Optional[str] = Field(None, description="产品型号")
+    product_unit: Optional[str] = Field(None, description="产品单位")
+    department_id: Optional[int] = Field(None, description="经办部门ID")
+    department_name: Optional[str] = Field(None, description="经办部门名称")
     scrap_quantity: Decimal = Field(..., description="报废数量")
     unit_cost: Optional[Decimal] = Field(None, description="单位成本")
     total_cost: Decimal = Field(Decimal("0"), description="总成本")
@@ -40,6 +46,7 @@ class ScrapRecordBase(BaseModel):
     warehouse_name: Optional[str] = Field(None, description="仓库名称")
     status: str = Field("draft", description="状态（draft/confirmed/cancelled）")
     remarks: Optional[str] = Field(None, description="备注")
+    attachments: Optional[Any] = Field(None, description="附件列表")
 
 
 class ScrapRecordCreate(ScrapRecordBase):
@@ -55,15 +62,18 @@ class ScrapRecordCreateFromReporting(BaseModel):
     """
     从报工记录创建报废记录请求Schema
 
-    用于从报工记录创建报废记录的简化请求。
+    用于从报工记录创建报废记录的简化请求。产品、工单、工序、经办部门都从报工记录带，不在请求体里收。
     """
+
     scrap_quantity: Decimal = Field(..., description="报废数量")
     scrap_reason: str = Field(..., description="报废原因")
     scrap_type: str = Field("other", description="报废类型（process/material/quality/equipment/other）")
     unit_cost: Optional[Decimal] = Field(None, description="单位成本")
     warehouse_id: Optional[int] = Field(None, description="仓库ID（用于库存扣减）")
     warehouse_name: Optional[str] = Field(None, description="仓库名称")
+    scrap_date: Optional[date] = Field(None, description="报废日期（不填取报工时间当天）")
     remarks: Optional[str] = Field(None, description="备注")
+    attachments: Optional[Any] = Field(None, description="附件列表")
 
 
 class ScrapRecordUpdate(BaseModel):
@@ -117,14 +127,29 @@ class ScrapRecordListResponse(BaseModel):
     id: int = Field(..., description="报废记录ID")
     uuid: str = Field(..., description="业务ID")
     code: str = Field(..., description="报废单编码")
+    scrap_date: Optional[date] = Field(None, description="报废日期")
+    reporting_record_id: Optional[int] = Field(None, description="报工记录ID")
+    work_order_id: Optional[int] = Field(None, description="工单ID")
     work_order_code: str = Field(..., description="工单编码")
     operation_name: str = Field(..., description="工序名称")
+    product_id: Optional[int] = Field(None, description="产品ID")
+    product_code: Optional[str] = Field(None, description="产品编码")
     product_name: str = Field(..., description="产品名称")
+    product_spec: Optional[str] = Field(None, description="产品规格")
+    product_unit: Optional[str] = Field(None, description="产品单位")
+    department_id: Optional[int] = Field(None, description="经办部门ID")
+    department_name: Optional[str] = Field(None, description="经办部门名称")
     scrap_quantity: Decimal = Field(..., description="报废数量")
     unit_cost: Optional[Decimal] = Field(None, description="单位成本")
     total_cost: Decimal = Field(..., description="总成本")
     scrap_reason: str = Field(..., description="报废原因")
     scrap_type: str = Field(..., description="报废类型")
+    warehouse_id: Optional[int] = Field(None, description="仓库ID（库存扣减）")
+    warehouse_name: Optional[str] = Field(None, description="仓库名称")
     status: str = Field(..., description="状态")
+    confirmed_at: Optional[datetime] = Field(None, description="确认时间")
+    confirmed_by_name: Optional[str] = Field(None, description="确认人姓名")
+    created_by_name: Optional[str] = Field(None, description="创建人姓名")
+    remarks: Optional[str] = Field(None, description="备注")
     created_at: datetime = Field(..., description="创建时间")
 

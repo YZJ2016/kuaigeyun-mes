@@ -58,6 +58,20 @@ from apps.kuaizhizao.utils.document_batch_snapshot import (
     load_batch_date_snapshots,
     normalize_batch_date_key,
 )
+from apps.kuaizhizao.utils.assembly_line_fields import batch_date_pair, next_component_line_no
+from apps.kuaizhizao.utils.production_line_fields import (
+    finalize_production_lines,
+    inherit_return_line_from_picking_line,
+    snapshot_batch_dates_for_rows,
+)
+from apps.kuaizhizao.utils.production_receipt_line_fields import (
+    apply_receipt_line_expiry,
+    finalize_production_receipt_lines,
+    resolve_document_site_date,
+    resolve_production_receipt_department,
+    resolve_receipt_confirm_item_update,
+    resolve_receipt_posting_warehouse,
+)
 
 
 
@@ -470,18 +484,6 @@ def _document_line_dual_quantity_update_fields(line: Any) -> Dict[str, Any]:
         if key in fields_set:
             out[key] = getattr(line, key, None)
     return out
-
-
-_SALES_DELIVERY_REVIEW_APPROVED = frozenset({
-    "已通过",
-    "审核通过",
-    "approved",
-    "APPROVED",
-    "通过",
-    "已审核",
-})
-
-
 def sales_delivery_confirm_blocked_by_review(
     *,
     audit_required: bool,
@@ -491,6 +493,30 @@ def sales_delivery_confirm_blocked_by_review(
     if not audit_required:
         return False
     return str(review_status or "").strip() not in _SALES_DELIVERY_REVIEW_APPROVED
+_PULL_LINE_CARRY_FIELDS = (
+    "notes",
+    "production_date",
+    "expiry_date",
+    "aux_quantity",
+    "aux_unit",
+    "unit_conversion_rate",
+)
+
+
+def _pull_line_value(line: Any, key: str) -> Any:
+    """取单录入行可能是 schema 对象也可能是 dict：按两种形态取值。"""
+    if isinstance(line, dict):
+        return line.get(key)
+    return getattr(line, key, None)
+
+
+def _pull_line_carry_fields(line: Any) -> Dict[str, Any]:
+    """取单录入行上的行级信息（行备注、批次日期、副数量）：录了才写，批次日期没录由建单收尾按批号档案补。"""
+    return {
+        key: value
+        for key in _PULL_LINE_CARRY_FIELDS
+        if (value := _pull_line_value(line, key)) is not None
+    }
 
 
 def _build_purchase_receipt_item_response(
@@ -3346,6 +3372,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 pick_department_code=pick_department_code,
                 pick_department_name=pick_department_name,
                 notes=picking_data.notes,
+                attachments=picking_data.attachments,
                 created_by=created_by,
                 created_by_name=user_info["name"],
                 updated_by=created_by,
@@ -3447,11 +3474,20 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                         location_id=loc_id,
                         location_code=loc_code,
                         batch_number=batch_number,
+                        production_date=getattr(item_data, "production_date", None),
+                        expiry_date=getattr(item_data, "expiry_date", None),
                         serial_numbers=serial_numbers_json,
+                        notes=getattr(item_data, "notes", None),
                         status="待领料",
                     )
                 )
             if line_rows:
+                # 行号（请求体带了按带来的，没带按顺序）、规格、批号日期快照
+                await finalize_production_lines(
+                    tenant_id,
+                    line_rows,
+                    requested_line_nos=[getattr(it, "line_no", None) for it in items],
+                )
                 await ProductionPickingItem.bulk_create(line_rows)
 
         detail = await self._start_production_picking_approval_after_create(
@@ -3469,7 +3505,10 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         picking = await ProductionPicking.get_or_none(tenant_id=tenant_id, id=picking_id)
         if not picking:
             raise NotFoundError(f"生产领料单不存在: {picking_id}")
-        items = await ProductionPickingItem.filter(tenant_id=tenant_id, picking_id=picking_id).all()
+        # 明细按行号展示（手工在中间插行时行号不连续，不能按 id 排）
+        items = await ProductionPickingItem.filter(
+            tenant_id=tenant_id, picking_id=picking_id
+        ).order_by("line_no", "id").all()
         resp = ProductionPickingWithItemsResponse.model_validate(picking)
         resp.lifecycle = get_production_picking_lifecycle(picking)
         material_by_id = await _load_materials_by_ids(
@@ -3842,6 +3881,32 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                         item_updates["batch_number"] = (
                             str(line.batch_number).strip() or None
                         )
+
+                    # 批号日期快照：换了批号跟着新批号走（档案里没有就清空）；批号没变只补空值
+                    # 批次日期：表单显式录了的以表单为准（录了空即清掉），没录按批号档案快照
+                    line_fields_set = getattr(line, "model_fields_set", set()) or set()
+                    if "production_date" in line_fields_set:
+                        item_updates["production_date"] = line.production_date
+                    if "expiry_date" in line_fields_set:
+                        item_updates["expiry_date"] = line.expiry_date
+
+                    final_batch = item_updates.get(
+                        "batch_number", str(item.batch_number or "").strip() or None
+                    )
+                    if final_batch:
+                        archive_production_date, archive_expiry_date = await batch_date_pair(
+                            tenant_id, int(item.material_id), final_batch
+                        )
+                        batch_changed = final_batch != (str(item.batch_number or "").strip() or None)
+                        # 换了批号：日期跟着新批号走（档案里没有就清空）；批号没动只补空值
+                        if "production_date" not in item_updates and (batch_changed or not item.production_date):
+                            item_updates["production_date"] = archive_production_date
+                        if "expiry_date" not in item_updates and (batch_changed or not item.expiry_date):
+                            item_updates["expiry_date"] = archive_expiry_date
+                    elif "batch_number" in item_updates:
+                        # 批号清掉了：批号日期一并清掉，不留上一批的日期
+                        item_updates.setdefault("production_date", None)
+                        item_updates.setdefault("expiry_date", None)
 
                     if item_updates:
                         item_updates["updated_by"] = updated_by
@@ -4299,14 +4364,26 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         item_update["required_quantity"] = first_qty
         item_update["picked_quantity"] = first_qty
         item_update["remaining_quantity"] = Decimal(0)
+        # 批号日期快照跟着各自的批号走（此前克隆行照抄首行换批前的有效期）
+        item_update["production_date"], item_update["expiry_date"] = await batch_date_pair(
+            tenant_id, int(item.material_id), first_batch
+        )
         await ProductionPickingItem.filter(
             tenant_id=tenant_id, id=item.id, picking_id=picking_id
         ).update(**item_update)
         item = await ProductionPickingItem.get(tenant_id=tenant_id, id=item.id)
-        for batch_no, qty in cleaned_allocs[1:]:
+        # 克隆行接着现有最大行号往下编
+        next_line_no = await next_component_line_no(
+            ProductionPickingItem, tenant_id, fk_field="picking_id", header_id=picking_id
+        )
+        for offset, (batch_no, qty) in enumerate(cleaned_allocs[1:]):
+            production_date, expiry_date = await batch_date_pair(
+                tenant_id, int(item.material_id), batch_no
+            )
             await ProductionPickingItem.create(
                 tenant_id=tenant_id,
                 picking_id=picking_id,
+                line_no=next_line_no + offset,
                 work_order_id=getattr(item, "work_order_id", None),
                 work_order_code=getattr(item, "work_order_code", None),
                 material_id=item.material_id,
@@ -4323,7 +4400,8 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 location_code=item.location_code,
                 status=item.status or "待领料",
                 batch_number=batch_no,
-                expiry_date=item.expiry_date,
+                production_date=production_date,
+                expiry_date=expiry_date,
                 serial_numbers=None,
                 notes=item.notes,
             )
@@ -4352,7 +4430,15 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 )
             if item_data.location_id:
                 item_update["location_id"] = item_data.location_id
-                item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
+                # 库位编码取库位主数据（顺带校验归属本仓），不再写「库位{id}」占位
+                _, item_update["location_code"] = await _resolve_line_location_pair(
+                    tenant_id,
+                    warehouse_id=item_update.get("warehouse_id") or item.warehouse_id,
+                    location_id=item_data.location_id,
+                    location_code=None,
+                    material_label=item.material_code or str(item.material_id),
+                    direction_label="出库",
+                )
             if item_data.serial_numbers is not None:
                 item_update["serial_numbers"] = json.dumps(item_data.serial_numbers)
 
@@ -4385,6 +4471,22 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 item_update["batch_number"] = cleaned_allocs[0][0]
             elif item_data.batch_number:
                 item_update["batch_number"] = str(item_data.batch_number).strip() or None
+
+            confirmed_batch = item_update.get("batch_number")
+            if confirmed_batch:
+                # 确认弹窗会把行上已有的批号原样回传：只有批号真的变了，日期才跟着新批号走（档案里没有就清空）；
+                # 批号没动时行上的日期可能是建单时手录的，不动，只给仍为空的补档案值
+                current_batch = str(item.batch_number or "").strip() or None
+                archive_dates = await batch_date_pair(
+                    tenant_id, int(item.material_id), str(confirmed_batch).strip() or None
+                )
+                if str(confirmed_batch).strip() != current_batch:
+                    item_update["production_date"], item_update["expiry_date"] = archive_dates
+                else:
+                    if archive_dates[0] and not item.production_date:
+                        item_update["production_date"] = archive_dates[0]
+                    if archive_dates[1] and not item.expiry_date:
+                        item_update["expiry_date"] = archive_dates[1]
 
             if item_update:
                 await ProductionPickingItem.filter(
@@ -5225,6 +5327,10 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     status='待领料'
                 )
                 created_item_count += 1
+            if pick_line_rows:
+                # 行号按顺序；规格与批号日期随物料 / 批号档案
+                await finalize_production_lines(tenant_id, pick_line_rows)
+                await ProductionPickingItem.bulk_create(pick_line_rows)
 
             if created_item_count <= 0:
                 raise ValidationError("未能生成领料明细，请检查 BOM 事前领料物料后重试")
@@ -5261,7 +5367,6 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
             tenant_id, created_picking_id, created_by
         )
         return ProductionPickingResponse.model_validate(detail.model_dump())
-
     async def preview_push_work_order_to_production_picking(
         self,
         tenant_id: int,
@@ -5421,6 +5526,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         pick_department_name: Optional[str] = None,
         picking_time: Optional[Any] = None,
         notes: Optional[str] = None,
+        attachments: Optional[List[dict]] = None,
         lines: List[Any],
     ) -> ProductionPickingWithItemsResponse:
         """从工单加载创建生产领料单（单条、按预览可领数量校验）。"""
@@ -5535,27 +5641,63 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
             if resolved_picker_id and not resolved_picker_name:
                 resolved_picker_name = await self.get_user_name(resolved_picker_id)
             resolved_picking_time = resolve_business_datetime(picking_time)
-            picking = await ProductionPicking.create(
-                tenant_id=tenant_id,
-                picking_code=picking_code,
-                work_order_id=work_order_id,
-                work_order_code=work_order.code,
-                workshop_id=work_order.workshop_id,
-                workshop_name=work_order.workshop_name,
-                status=initial_status,
-                review_status=initial_review,
-                picker_id=resolved_picker_id,
-                picker_name=resolved_picker_name,
-                pick_department_id=resolved_pick_department_id,
-                pick_department_code=resolved_pick_department_code,
-                pick_department_name=resolved_pick_department_name,
-                picking_time=resolved_picking_time,
-                notes=notes,
-                created_by=created_by,
-                created_by_name=user_info["name"],
-                updated_by=created_by,
-                updated_by_name=user_info["name"],
-            )
+
+            if pending_picking:
+                picking = pending_picking
+                header_patch: Dict[str, Any] = {
+                    "updated_by": created_by,
+                    "updated_by_name": user_info["name"],
+                }
+                if notes is not None and str(notes).strip():
+                    header_patch["notes"] = str(notes).strip()
+                if attachments:
+                    header_patch["attachments"] = attachments
+                if resolved_picker_id:
+                    header_patch["picker_id"] = resolved_picker_id
+                if resolved_picker_name:
+                    header_patch["picker_name"] = resolved_picker_name
+                if resolved_pick_department_id:
+                    header_patch["pick_department_id"] = resolved_pick_department_id
+                if resolved_pick_department_code:
+                    header_patch["pick_department_code"] = resolved_pick_department_code
+                if resolved_pick_department_name:
+                    header_patch["pick_department_name"] = resolved_pick_department_name
+                if resolved_picking_time:
+                    header_patch["picking_time"] = resolved_picking_time
+                if header_patch:
+                    await ProductionPicking.filter(
+                        tenant_id=tenant_id, id=int(picking.id)
+                    ).update(**header_patch)
+            else:
+                today = today_site_str()
+                picking_code = await self.generate_code(
+                    tenant_id, "PRODUCTION_PICKING_CODE", prefix=f"PP{today}"
+                )
+                initial_status, initial_review = await self._resolve_picking_create_status(
+                    tenant_id
+                )
+                picking = await ProductionPicking.create(
+                    tenant_id=tenant_id,
+                    picking_code=picking_code,
+                    work_order_id=work_order_id,
+                    work_order_code=work_order.code,
+                    workshop_id=work_order.workshop_id,
+                    workshop_name=work_order.workshop_name,
+                    status=initial_status,
+                    review_status=initial_review,
+                    picker_id=resolved_picker_id,
+                    picker_name=resolved_picker_name,
+                    pick_department_id=resolved_pick_department_id,
+                    pick_department_code=resolved_pick_department_code,
+                    pick_department_name=resolved_pick_department_name,
+                    picking_time=resolved_picking_time,
+                    notes=notes,
+                    attachments=attachments,
+                    created_by=created_by,
+                    created_by_name=user_info["name"],
+                    updated_by=created_by,
+                    updated_by_name=user_info["name"],
+                )
 
             # 同物料可拆多行（多批号各一行）；可领上限按 material_id 累计校验
             issued_by_material: Dict[int, Decimal] = {}
@@ -5693,6 +5835,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                             unit=line_unit or meta.get("material_unit"),
                             unit_lookup=unit_lookup,
                         ),
+                        **_pull_line_carry_fields(line),
                         required_quantity=issue_qty,
                         picked_quantity=Decimal("0"),
                         remaining_quantity=issue_qty,
@@ -5706,6 +5849,22 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     )
                 )
             if pick_line_rows:
+                # 行号（请求体带了按带来的；追加到已有领料单时顺延）、规格、批号日期随物料 / 批号档案
+                await finalize_production_lines(
+                    tenant_id,
+                    pick_line_rows,
+                    requested_line_nos=[_pull_line_value(line, "line_no") for line in lines],
+                    start=(
+                        await next_component_line_no(
+                            ProductionPickingItem,
+                            tenant_id,
+                            fk_field="picking_id",
+                            header_id=int(picking.id),
+                        )
+                        if pending_picking
+                        else 1
+                    ),
+                )
                 await ProductionPickingItem.bulk_create(pick_line_rows)
 
             try:
@@ -5738,7 +5897,6 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         return await self._start_production_picking_approval_after_create(
             tenant_id, created_picking_id, created_by
         )
-
     async def _resolve_material_call_picking_push_context(
         self,
         tenant_id: int,
@@ -5903,6 +6061,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         pick_department_name: Optional[str] = None,
         picking_time: Optional[Any] = None,
         notes: Optional[str] = None,
+        attachments: Optional[List[dict]] = None,
         lines: list[Any],
     ) -> ProductionPickingWithItemsResponse:
         """从补料申请下推创建生产领料单（按申请明细，不受 BOM 发料方式限制）。"""
@@ -5953,27 +6112,60 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
             if resolved_picker_id and not resolved_picker_name:
                 resolved_picker_name = await self.get_user_name(resolved_picker_id)
             resolved_picking_time = resolve_business_datetime(picking_time)
-            picking = await ProductionPicking.create(
-                tenant_id=tenant_id,
-                picking_code=picking_code,
-                work_order_id=work_order_id,
-                work_order_code=work_order.code,
-                workshop_id=work_order.workshop_id,
-                workshop_name=work_order.workshop_name,
-                status=initial_status,
-                review_status=initial_review,
-                picker_id=resolved_picker_id,
-                picker_name=resolved_picker_name,
-                pick_department_id=resolved_pick_department_id,
-                pick_department_code=resolved_pick_department_code,
-                pick_department_name=resolved_pick_department_name,
-                picking_time=resolved_picking_time,
-                notes=notes,
-                created_by=created_by,
-                created_by_name=user_info["name"],
-                updated_by=created_by,
-                updated_by_name=user_info["name"],
-            )
+
+            if pending_picking:
+                picking = pending_picking
+                header_patch: Dict[str, Any] = {
+                    "updated_by": created_by,
+                    "updated_by_name": user_info["name"],
+                }
+                if notes is not None and str(notes).strip():
+                    header_patch["notes"] = str(notes).strip()
+                if attachments:
+                    header_patch["attachments"] = attachments
+                if resolved_picker_id:
+                    header_patch["picker_id"] = resolved_picker_id
+                if resolved_picker_name:
+                    header_patch["picker_name"] = resolved_picker_name
+                if resolved_pick_department_id:
+                    header_patch["pick_department_id"] = resolved_pick_department_id
+                if resolved_pick_department_code:
+                    header_patch["pick_department_code"] = resolved_pick_department_code
+                if resolved_pick_department_name:
+                    header_patch["pick_department_name"] = resolved_pick_department_name
+                if resolved_picking_time:
+                    header_patch["picking_time"] = resolved_picking_time
+                if header_patch:
+                    await ProductionPicking.filter(
+                        tenant_id=tenant_id, id=int(picking.id)
+                    ).update(**header_patch)
+            else:
+                today = today_site_str()
+                picking_code = await self.generate_code(
+                    tenant_id, "PRODUCTION_PICKING_CODE", prefix=f"PP{today}"
+                )
+                picking = await ProductionPicking.create(
+                    tenant_id=tenant_id,
+                    picking_code=picking_code,
+                    work_order_id=work_order_id,
+                    work_order_code=work_order.code,
+                    workshop_id=work_order.workshop_id,
+                    workshop_name=work_order.workshop_name,
+                    status=initial_status,
+                    review_status=initial_review,
+                    picker_id=resolved_picker_id,
+                    picker_name=resolved_picker_name,
+                    pick_department_id=resolved_pick_department_id,
+                    pick_department_code=resolved_pick_department_code,
+                    pick_department_name=resolved_pick_department_name,
+                    picking_time=resolved_picking_time,
+                    notes=notes,
+                    attachments=attachments,
+                    created_by=created_by,
+                    created_by_name=user_info["name"],
+                    updated_by=created_by,
+                    updated_by_name=user_info["name"],
+                )
 
             issued_by_material: dict[int, Decimal] = {}
             call_line_rows: List[ProductionPickingItem] = []
@@ -6068,6 +6260,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                             or (line.get("material_unit") if isinstance(line, dict) else "")
                             or meta.get("material_unit", "个")
                         ),
+                        **_pull_line_carry_fields(line),
                         required_quantity=issue_qty,
                         picked_quantity=Decimal("0"),
                         remaining_quantity=issue_qty,
@@ -6081,6 +6274,22 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     )
                 )
             if call_line_rows:
+                # 行号（请求体带了按带来的；追加到已有领料单时顺延）、规格、批号日期随物料 / 批号档案
+                await finalize_production_lines(
+                    tenant_id,
+                    call_line_rows,
+                    requested_line_nos=[_pull_line_value(line, "line_no") for line in lines],
+                    start=(
+                        await next_component_line_no(
+                            ProductionPickingItem,
+                            tenant_id,
+                            fk_field="picking_id",
+                            header_id=int(picking.id),
+                        )
+                        if pending_picking
+                        else 1
+                    ),
+                )
                 await ProductionPickingItem.bulk_create(call_line_rows)
 
             call_row = await MaterialCallRequest.get(id=call.id, tenant_id=tenant_id)
@@ -6136,7 +6345,6 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         return await self._start_production_picking_approval_after_create(
             tenant_id, created_picking_id, created_by
         )
-
     async def batch_pick_from_work_orders(
         self,
         tenant_id: int,
@@ -6285,6 +6493,10 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                         status="待领料",
                     )
                     created_item_count += 1
+            if pick_line_rows:
+                # 行号按顺序；规格与批号日期随物料 / 批号档案
+                await finalize_production_lines(tenant_id, pick_line_rows)
+                await ProductionPickingItem.bulk_create(pick_line_rows)
 
             if created_item_count <= 0:
                 raise ValidationError("未能生成领料明细，请检查 BOM 事前领料物料后重试")
@@ -6321,12 +6533,18 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
             tenant_id, created_picking_id, created_by
         )
         return [ProductionPickingResponse.model_validate(detail.model_dump())]
-
-
-# 生产退料加载：可选取的领料单状态（唯一真源，与 capability / 预览一致）
-PRODUCTION_RETURN_PICKING_ELIGIBLE_STATUSES = frozenset(
-    {"已领料", "已确认", "confirmed", "picked"}
-)
+async def _load_production_return_source_department(
+    tenant_id: int, picking_id: Any
+) -> Optional[Dict[str, Any]]:
+    """退料单的来源领料单的领用部门（id + 名称）；没有来源领料单或领料单没登记部门返回 None。"""
+    if picking_id in (None, 0, ""):
+        return None
+    row = await ProductionPicking.filter(tenant_id=tenant_id, id=int(picking_id)).values_list(
+        "pick_department_id", "pick_department_name"
+    ).first()
+    if not row or not row[0]:
+        return None
+    return {"department_id": int(row[0]), "department_name": row[1]}
 
 
 class ProductionReturnService(AppBaseService[ProductionReturn]):
@@ -6519,6 +6737,23 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
                         source_received_quantity=returned,
                         source_pending_quantity=returnable,
                         return_quantity=returnable,
+                        warehouse_id=pick_wh_id if pick_wh_id > 0 else None,
+                        warehouse_name=pick_wh_name if pick_wh_id > 0 else None,
+                        # 所发批号 / 批次日期 / 库位 / 副数量随领料行带出：退料默认回原批次，页面不必重填
+                        batch_number=str(item.batch_number or "").strip() or None,
+                        manufacturing_date=getattr(item, "production_date", None),
+                        expiry_date=getattr(item, "expiry_date", None),
+                        location_id=getattr(item, "location_id", None),
+                        location_code=str(getattr(item, "location_code", None) or "").strip() or None,
+                        aux_quantity=(
+                            float(item.aux_quantity) if getattr(item, "aux_quantity", None) is not None else None
+                        ),
+                        aux_unit=getattr(item, "aux_unit", None),
+                        unit_conversion_rate=(
+                            float(item.unit_conversion_rate)
+                            if getattr(item, "unit_conversion_rate", None) is not None
+                            else None
+                        ),
                     )
                 )
             if lines:
@@ -6527,6 +6762,10 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
                         picking_id=int(picking.id),
                         picking_code=str(picking.picking_code or picking.id),
                         status=str(picking.status or ""),
+                        # 领用部门：退料单的经办部门默认取它
+                        pick_department_id=getattr(picking, "pick_department_id", None),
+                        pick_department_code=getattr(picking, "pick_department_code", None),
+                        pick_department_name=getattr(picking, "pick_department_name", None),
                         lines=lines,
                     )
                 )
@@ -6540,7 +6779,6 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
             pickings=preview_pickings,
             message=message,
         )
-
     async def create_production_return(
         self,
         tenant_id: int,
@@ -6578,6 +6816,27 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
             dump = return_data.model_dump(exclude_unset=True, exclude={"created_by", "items", "return_code"})
             if return_data.return_code:
                 code = return_data.return_code
+            # 经办部门：请求体带了名称以部门主数据为准；没带取来源领料单的领用部门，其次制单人所在部门
+            if dump.get("department_id"):
+                dump.update(
+                    await resolve_department_snapshot(
+                        department_id=dump.get("department_id"), staff_user_id=None
+                    )
+                )
+            else:
+                source_department = await _load_production_return_source_department(
+                    tenant_id, dump.get("picking_id")
+                )
+                dump.update(
+                    source_department
+                    or await resolve_department_snapshot(
+                        department_id=None, staff_user_id=None, fallback_user_id=created_by
+                    )
+                )
+            # 车间随工单带出
+            if not dump.get("workshop_id"):
+                dump["workshop_id"] = getattr(work_order, "workshop_id", None)
+                dump["workshop_name"] = getattr(work_order, "workshop_name", None)
 
             ret = await ProductionReturn.create(
                 tenant_id=tenant_id,
@@ -6590,12 +6849,47 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
             )
 
             items = getattr(return_data, "items", None) or []
+            # 退料行回链了领料行的，行上没给的字段（规格 / 批号 / 批次日期 / 仓库库位 / 副数量）随领料行
+            picking_item_ids = sorted(
+                {
+                    int(item_data.picking_item_id)
+                    for item_data in items
+                    if getattr(item_data, "picking_item_id", None)
+                }
+            )
+            picking_item_by_id: Dict[int, ProductionPickingItem] = {}
+            if picking_item_ids:
+                picking_item_by_id = {
+                    int(row.id): row
+                    for row in await ProductionPickingItem.filter(
+                        tenant_id=tenant_id, id__in=picking_item_ids
+                    ).all()
+                }
+            return_line_rows: List[ProductionReturnItem] = []
             for item_data in items:
-                await ProductionReturnItem.create(
-                    tenant_id=tenant_id,
-                    return_id=ret.id,
-                    **item_data.model_dump(exclude_unset=True)
+                payload = item_data.model_dump(exclude_unset=True)
+                source_item = (
+                    picking_item_by_id.get(int(item_data.picking_item_id))
+                    if getattr(item_data, "picking_item_id", None)
+                    else None
                 )
+                if source_item is not None:
+                    inherit_return_line_from_picking_line(payload, source_item)
+                return_line_rows.append(
+                    ProductionReturnItem(
+                        tenant_id=tenant_id,
+                        return_id=ret.id,
+                        **payload,
+                    )
+                )
+            if return_line_rows:
+                # 行号（请求体带了按带来的，没带按顺序）、规格、批号日期快照
+                await finalize_production_lines(
+                    tenant_id,
+                    return_line_rows,
+                    requested_line_nos=[getattr(item_data, "line_no", None) for item_data in items],
+                )
+                await ProductionReturnItem.bulk_create(return_line_rows)
 
             # 建立工单→生产退料 的 DocumentRelation（支持单据追溯）
             work_order_id = getattr(ret, "work_order_id", None) or getattr(return_data, "work_order_id", None)
@@ -6659,7 +6953,6 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
                     logger.warning("建立领料单→生产退料 单据关联失败: %s", e)
 
             return ProductionReturnResponse.model_validate(ret)
-
     async def get_production_return_by_id(
         self,
         tenant_id: int,
@@ -6672,7 +6965,10 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
         if not ret:
             raise NotFoundError(f"生产退料单不存在: {return_id}")
 
-        items = await ProductionReturnItem.filter(tenant_id=tenant_id, return_id=return_id).all()
+        # 明细按行号展示（手工在中间插行时行号不连续，不能按 id 排）
+        items = await ProductionReturnItem.filter(
+            tenant_id=tenant_id, return_id=return_id
+        ).order_by("line_no", "id").all()
         response = ProductionReturnWithItemsResponse.model_validate(ret)
         response.items = [ProductionReturnItemResponse.model_validate(i) for i in items]
         response.total_items = len(items)
@@ -6803,6 +7099,9 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
             user_info = await self.get_user_info(updated_by)
             dump["updated_by"] = updated_by
             dump["updated_by_name"] = user_info["name"]
+            # 经办部门改了：名称以部门主数据为准重新快照，显式传空表示清掉
+            if "department_id" in dump:
+                dump.update(await snapshot_department_field(dump["department_id"]))
             await ProductionReturn.filter(tenant_id=tenant_id, id=return_id).update(**dump)
             return ProductionReturnResponse.model_validate(
                 await ProductionReturn.get(tenant_id=tenant_id, id=return_id)
@@ -6875,11 +7174,52 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
                                 item_data.warehouse_id,
                                 item_data.warehouse_name,
                             )
+                        # 行上现状：确认数据只带 id 的（库位、批号）要按行上的物料 / 仓库到主数据取真值
+                        current_item = await ProductionReturnItem.get_or_none(
+                            tenant_id=tenant_id, id=item_data.item_id, return_id=return_id
+                        )
                         if item_data.location_id:
                             item_update["location_id"] = item_data.location_id
-                            item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
+                            # 库位编码取库位主数据（顺带校验归属本仓），不再写「库位{id}」占位
+                            _, location_code = await _resolve_line_location_pair(
+                                tenant_id,
+                                warehouse_id=(
+                                    item_data.warehouse_id
+                                    or getattr(current_item, "warehouse_id", None)
+                                    or ret.warehouse_id
+                                ),
+                                location_id=item_data.location_id,
+                                location_code=None,
+                                material_label=(
+                                    getattr(current_item, "material_name", None)
+                                    or getattr(current_item, "material_code", None)
+                                    or "未知物料"
+                                ),
+                                direction_label="入库",
+                            )
+                            item_update["location_code"] = location_code
                         if item_data.batch_number:
                             item_update["batch_number"] = item_data.batch_number
+                            if current_item:
+                                confirmed_batch = str(item_data.batch_number).strip() or None
+                                current_batch = (
+                                    str(getattr(current_item, "batch_number", None) or "").strip() or None
+                                )
+                                archive_dates = await batch_date_pair(
+                                    tenant_id, int(current_item.material_id), confirmed_batch
+                                )
+                                if confirmed_batch != current_batch:
+                                    # 换了批号：生产日期 / 有效期跟着新批号走（档案里没有就清空）
+                                    item_update["production_date"], item_update["expiry_date"] = archive_dates
+                                else:
+                                    # 批号没动：行上的日期可能是建单时手录的，不动；只给仍为空的补档案值
+                                    if archive_dates[0] and not current_item.production_date:
+                                        item_update["production_date"] = archive_dates[0]
+                                    if archive_dates[1] and not current_item.expiry_date:
+                                        item_update["expiry_date"] = archive_dates[1]
+                        if item_data.manufacturing_date:
+                            # 确认时手录的生产日期优先于批号档案快照
+                            item_update["production_date"] = item_data.manufacturing_date.date()
                         if item_data.expiry_date:
                             item_update["expiry_date"] = item_data.expiry_date
                         
@@ -6901,6 +7241,8 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
                     batch_no = await ensure_batch_no_for_item(tenant_id, material, item)
                     if batch_no:
                         item.batch_number = batch_no
+                        # 自动补的批号：批次日期随批号档案落快照
+                        await snapshot_batch_dates_for_rows(tenant_id, [item])
                         await item.save()
                 # 序列号同理 (生产退料可能也需要序列号)
                 if material.serial_managed:
@@ -6941,10 +7283,19 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
             # 4. 更新库存（增加）
             try:
                 from apps.kuaizhizao.services.inventory_service import InventoryService
+                from apps.kuaizhizao.utils.document_line_location import (
+                    resolve_inbound_posting_location,
+                )
+                from apps.kuaizhizao.utils.inbound_confirm_helper import (
+                    resolve_inbound_ledger_production_date,
+                )
+
                 # 重新获取 items 以确保获得最新批号
                 reload_items = await ProductionReturnItem.filter(tenant_id=tenant_id, return_id=return_id).all()
                 material_ids = list({int(it.material_id) for it in reload_items if getattr(it, "material_id", None)})
                 material_by_id = await _load_materials_by_ids(tenant_id, material_ids)
+                posting_date = to_site_date(receipt_time) if receipt_time else None
+                return_location_cache: Dict[int, Tuple[int, str]] = {}
                 for item in reload_items:
                     qty = item.return_quantity or Decimal(0)
                     if qty <= 0:
@@ -6955,7 +7306,29 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
                         material=material_by_id.get(item.material_id),
                         item=item,
                     )
-                    wh_id = item.warehouse_id if item.warehouse_id else ret.warehouse_id
+                    wh_id = int(item.warehouse_id or ret.warehouse_id or 0)
+                    material_label = (
+                        getattr(item, "material_name", None)
+                        or getattr(item, "material_code", None)
+                        or "未知物料"
+                    )
+                    if wh_id <= 0:
+                        raise BusinessLogicError(
+                            f"无法确定入库仓库：物料 {material_label}，请为退料明细指定行仓库，或为退料单指定表头仓库"
+                        )
+                    # 入库库位约定：行上选了就用行上的，没选按仓库默认库位补（同仓只解析一次）
+                    loc_id, loc_code = await resolve_inbound_posting_location(
+                        tenant_id,
+                        wh_id,
+                        location_id=getattr(item, "location_id", None),
+                        location_code=getattr(item, "location_code", None),
+                        material_label=material_label,
+                        default_cache=return_location_cache,
+                    )
+                    if item.location_id != loc_id or item.location_code != loc_code:
+                        item.location_id = loc_id
+                        item.location_code = loc_code
+                        await item.save()
                     await InventoryService._increase_stock_no_atomic(
                         tenant_id=tenant_id,
                         material_id=item.material_id,
@@ -6963,13 +7336,19 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
                         warehouse_id=wh_id,
                         batch_no=item.batch_number or None,
                         serial_nos=_parse_serial_numbers(getattr(item, "serial_numbers", None)) or None,
-                        **InventoryService.location_kwargs_from_line_item(item),
+                        location_id=loc_id,
+                        location_code=loc_code,
                         source_type="production_return",
                         source_doc_id=return_id,
                         source_doc_code=ret.return_code,
                         work_order_id=ret.work_order_id,
                         work_order_code=ret.work_order_code,
-                        ledger_production_date=to_site_date(receipt_time) if receipt_time else None,
+                        # 台账生产日期：行上记了所退批号的生产日期就用行上的，没录才按退料当天
+                        ledger_production_date=resolve_inbound_ledger_production_date(
+                            line_manufacturing_date=getattr(item, "production_date", None),
+                            receipt_date=posting_date,
+                        ),
+                        ledger_expiry_date=getattr(item, "expiry_date", None),
                         movement_type="production_return",
                         to_warehouse_id=wh_id,
                         idempotency_key=f"production_return:{return_id}:inc:{item.id}",
@@ -6983,8 +7362,6 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
             return ProductionReturnResponse.model_validate(
                 await ProductionReturn.get(tenant_id=tenant_id, id=return_id)
             )
-
-    @serialize_stock_document("production_return", "return_id")
     async def withdraw_return_confirmation(
         self,
         tenant_id: int,
@@ -7013,7 +7390,12 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
                         material=material_by_id.get(item.material_id),
                         item=item,
                     )
-                    wh_id = item.warehouse_id if item.warehouse_id else ret_obj.warehouse_id
+                    # 冲减口径与确认过账一致：行仓库 → 表头仓库，按确认时落在行上的库位冲
+                    wh_id = (
+                        int(item.warehouse_id or ret_obj.warehouse_id)
+                        if (item.warehouse_id or ret_obj.warehouse_id)
+                        else None
+                    )
                     await InventoryService._decrease_stock_no_atomic(
                         tenant_id=tenant_id,
                         material_id=item.material_id,
@@ -7027,10 +7409,11 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
                         source_doc_id=return_id,
                         source_doc_code=ret_obj.return_code,
                         idempotency_key=f"production_return:{return_id}:revoke:{item.id}",
-                    movement_type="production_return",
-                    operator_id=updated_by,
-                    operator_name=None,
-                )
+                        movement_type="production_return",
+                        operator_id=updated_by,
+                        operator_name=None,
+                        from_warehouse_id=wh_id,
+                    )
 
                 await ProductionReturn.filter(tenant_id=tenant_id, id=return_id).update(
                     status="待退料",
@@ -7052,8 +7435,6 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
             return ProductionReturnResponse.model_validate(
                 await ProductionReturn.get(tenant_id=tenant_id, id=return_id)
             )
-
-
 async def enrich_production_receipts_with_customer(
     tenant_id: int,
     receipts: List[Any],
@@ -7135,51 +7516,20 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
         work_order: WorkOrder,
     ) -> Optional[Tuple[int, str]]:
         """
-        为工单解析成品入库默认仓库（用于末道工序自动入库等场景）。
+        为工单解析成品入库默认仓库（末道工序自动入库、一键入库、生产入库通知等场景）。
 
-        优先级：工单成品物料 defaults 默认仓库（按 priority）> 关联工作中心的启用仓库
-        > 关联车间的启用仓库 > 首个启用的普通仓 > 任意启用仓库。
+        口径统一在 utils/warehouse_resolver.py：成品默认仓 → 工单工作中心 / 车间关联仓 → 租户唯一的启用普通仓；
+        多仓且都关联不上时报歧义错误，不按 id 取「首个启用仓」。
         """
-        from apps.master_data.models.warehouse import Warehouse
-        from apps.master_data.services.material_service import (
-            resolve_primary_default_warehouse_from_material,
+        from apps.kuaizhizao.utils.warehouse_resolver import (
+            resolve_inbound_warehouse_for_work_order,
         )
 
-        product_id = getattr(work_order, "product_id", None)
-        if product_id:
-            material_wh = await resolve_primary_default_warehouse_from_material(
-                tenant_id,
-                material_id=product_id,
-            )
-            if material_wh:
-                return material_wh
-
-        base = Warehouse.filter(
-            tenant_id=tenant_id,
-            is_active=True,
-            deleted_at__isnull=True,
+        return await resolve_inbound_warehouse_for_work_order(
+            tenant_id,
+            work_order,
+            material_id=getattr(work_order, "product_id", None),
         )
-
-        wc_id = getattr(work_order, "work_center_id", None)
-        if wc_id:
-            wh = await base.filter(work_center_id=wc_id).order_by("id").first()
-            if wh:
-                return (wh.id, wh.name)
-
-        ws_id = getattr(work_order, "workshop_id", None)
-        if ws_id:
-            wh = await base.filter(workshop_id=ws_id).order_by("id").first()
-            if wh:
-                return (wh.id, wh.name)
-
-        wh = await base.filter(warehouse_type="normal").order_by("id").first()
-        if wh:
-            return (wh.id, wh.name)
-
-        wh = await base.order_by("id").first()
-        if wh:
-            return (wh.id, wh.name)
-        return None
 
     async def create_finished_goods_receipt(self, tenant_id: int, receipt_data: FinishedGoodsReceiptCreate, created_by: int, items: Optional[List[FinishedGoodsReceiptItemCreate]] = None) -> FinishedGoodsReceiptResponse:
         """创建成品入库单"""
@@ -7237,6 +7587,10 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                 ),
                 receiver_id=receipt_data.receiver_id,
                 receiver_name=receipt_data.receiver_name,
+                **await resolve_production_receipt_department(
+                    receipt_data, created_by=user_info.get("id")
+                ),
+                attachments=receipt_data.attachments,
                 reviewer_id=receipt_data.reviewer_id,
                 reviewer_name=receipt_data.reviewer_name,
                 review_time=receipt_data.review_time,
@@ -7286,6 +7640,11 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                 )
 
                 fgr_line_rows: List[FinishedGoodsReceiptItem] = []
+                fgr_row_materials: List[Any] = []
+                # 自制品入库：行上没记生产日期时取单据日期（入库日期），没填单据日期取今天
+                document_date = resolve_document_site_date(receipt_data.receipt_time) or to_site_date(
+                    resolve_business_datetime()
+                )
                 for item_data, enriched_line in zip(items, enriched_lines):
                     material = material_by_id.get(int(item_data.material_id))
                     batch_number = getattr(item_data, 'batch_number', None)
@@ -7328,6 +7687,7 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                         FinishedGoodsReceiptItem(
                             tenant_id=tenant_id,
                             receipt_id=receipt.id,
+                            line_no=getattr(item_data, "line_no", None),
                             work_order_id=int(line_wo_id) if line_wo_id not in (None, 0) else None,
                             work_order_code=str(line_wo_code or "").strip() or None,
                             material_id=item_data.material_id,
@@ -7345,11 +7705,17 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                             receipt_quantity=item_data.receipt_quantity,
                             qualified_quantity=item_data.qualified_quantity,
                             unqualified_quantity=item_data.unqualified_quantity,
+                            warehouse_id=getattr(item_data, "warehouse_id", None),
+                            warehouse_name=getattr(item_data, "warehouse_name", None),
                             location_id=loc_id,
                             location_code=loc_code,
                             batch_number=batch_number,
                             serial_numbers=serial_json,
-                            expiry_date=getattr(item_data, 'expiry_date', None),
+                            production_date=getattr(item_data, "production_date", None),
+                            expiry_date=resolve_document_site_date(getattr(item_data, "expiry_date", None)),
+                            production_inbound_notice_item_id=getattr(
+                                item_data, "production_inbound_notice_item_id", None
+                            ),
                             quality_status=getattr(item_data, 'quality_status', '合格'),
                             quality_inspection_id=getattr(item_data, 'quality_inspection_id', None),
                             status=getattr(item_data, 'status', '待入库'),
@@ -7357,6 +7723,18 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                             notes=getattr(item_data, 'notes', None),
                         )
                     )
+                    fgr_row_materials.append(material)
+                # 行仓库 → 行工单 → 生产日期 → 行号 / 规格 / 批次日期快照（表头仓库、表头工单是行上没给时的默认值）
+                await finalize_production_receipt_lines(
+                    tenant_id,
+                    fgr_line_rows,
+                    requested_line_nos=[getattr(it, "line_no", None) for it in items],
+                    header_warehouse=(receipt_data.warehouse_id, receipt_data.warehouse_name),
+                    header_work_order=(work_order_id, str(receipt_data.work_order_code or "").strip()),
+                    document_date=document_date,
+                )
+                for row, material in zip(fgr_line_rows, fgr_row_materials):
+                    apply_receipt_line_expiry(row, material, document_date=document_date)
                 if fgr_line_rows:
                     await FinishedGoodsReceiptItem.bulk_create(fgr_line_rows)
 
@@ -7398,7 +7776,9 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
         receipt = await FinishedGoodsReceipt.get_or_none(tenant_id=tenant_id, id=receipt_id)
         if not receipt:
             raise NotFoundError(f"成品入库单不存在: {receipt_id}")
-        items = await FinishedGoodsReceiptItem.filter(tenant_id=tenant_id, receipt_id=receipt_id).all()
+        items = await FinishedGoodsReceiptItem.filter(
+            tenant_id=tenant_id, receipt_id=receipt_id
+        ).order_by("line_no", "id")
         resp = FinishedGoodsReceiptWithItemsResponse.model_validate(receipt)
         resp.items = [FinishedGoodsReceiptItemResponse.model_validate(i) for i in items]
         from apps.kuaizhizao.services.document_lifecycle_service import get_other_inbound_lifecycle
@@ -7435,39 +7815,16 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                 raise NotFoundError(f"成品入库单不存在: {receipt_id}")
             assert_inbound_hub_capability(receipt, "update", receipt_type="finished_goods")
 
-            items = receipt_data.items
-            if items is not None and len(items) == 0:
-                raise ValidationError("入库明细不能为空")
-
-            work_order_id = receipt.work_order_id
-            raw_wo = getattr(receipt_data, "work_order_id", None)
-            if "work_order_id" in receipt_data.model_fields_set:
-                work_order_id = int(raw_wo) if raw_wo not in (None, 0, "0") else None
-            if items is not None:
-                await self._assert_finished_goods_inbound_lines_by_work_order(
-                    tenant_id,
-                    items,
-                    exclude_finished_receipt_id=receipt_id,
-                    header_work_order_id=int(work_order_id) if work_order_id else None,
-                    header_total_qty=float(
-                        sum(float(getattr(it, "receipt_quantity", 0) or 0) for it in items)
-                    ),
-                )
-
             user_info = await self.get_user_info(updated_by)
             dump = receipt_data.model_dump(
                 exclude_unset=True,
-                exclude={"receipt_code", "items", "status", "review_status", "total_quantity"},
+                exclude={"receipt_code", "items", "status", "review_status"},
             )
-            if "work_order_id" in dump:
-                dump["work_order_id"] = work_order_id
-                dump["work_order_code"] = (
-                    str(getattr(receipt_data, "work_order_code", None) or "").strip()
-                    if work_order_id
-                    else ""
-                )
             if dump.get("receipt_time") is not None:
                 dump["receipt_time"] = resolve_business_datetime(dump["receipt_time"])
+            if "department_id" in dump:
+                # 经办部门：名称以部门主数据为准（传空即清空）
+                dump.update(await snapshot_department_field(dump["department_id"]))
             dump["updated_by"] = updated_by
             dump["updated_by_name"] = user_info.get("name", "")
             if dump:
@@ -7519,6 +7876,11 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                 )
                 total_quantity = Decimal(0)
                 fgr_line_rows: List[FinishedGoodsReceiptItem] = []
+                fgr_row_materials: List[Any] = []
+                # 自制品入库：行上没记生产日期时取单据日期（入库日期），没填单据日期取今天
+                document_date = resolve_document_site_date(
+                    dump.get("receipt_time") if "receipt_time" in dump else refreshed.receipt_time
+                ) or to_site_date(resolve_business_datetime())
                 for item_data, enriched_line in zip(receipt_data.items, enriched_lines):
                     qty = Decimal(str(item_data.receipt_quantity or 0))
                     if qty <= 0:
@@ -7558,14 +7920,13 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                         material_label=material_label,
                     )
                     snap = snapshot_kwargs_for_orm(enriched_line)
-                    line_wo_id = getattr(item_data, "work_order_id", None)
-                    line_wo_code = getattr(item_data, "work_order_code", None)
                     fgr_line_rows.append(
                         FinishedGoodsReceiptItem(
                             tenant_id=tenant_id,
                             receipt_id=receipt_id,
-                            work_order_id=int(line_wo_id) if line_wo_id not in (None, 0) else None,
-                            work_order_code=str(line_wo_code or "").strip() or None,
+                            line_no=getattr(item_data, "line_no", None),
+                            work_order_id=getattr(item_data, "work_order_id", None) or None,
+                            work_order_code=str(getattr(item_data, "work_order_code", None) or "").strip() or None,
                             material_id=item_data.material_id,
                             material_code=item_data.material_code,
                             material_name=item_data.material_name,
@@ -7586,10 +7947,16 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                             unqualified_quantity=Decimal(
                                 str(getattr(item_data, "unqualified_quantity", None) or 0)
                             ),
+                            warehouse_id=getattr(item_data, "warehouse_id", None) or None,
+                            warehouse_name=getattr(item_data, "warehouse_name", None),
                             location_id=loc_id,
                             location_code=loc_code,
                             batch_number=batch_number,
-                            expiry_date=getattr(item_data, "expiry_date", None),
+                            production_date=getattr(item_data, "production_date", None),
+                            expiry_date=resolve_document_site_date(getattr(item_data, "expiry_date", None)),
+                            production_inbound_notice_item_id=getattr(
+                                item_data, "production_inbound_notice_item_id", None
+                            ),
                             quality_status=getattr(item_data, "quality_status", "合格"),
                             quality_inspection_id=getattr(
                                 item_data, "quality_inspection_id", None
@@ -7605,7 +7972,22 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                             ),
                         )
                     )
+                    fgr_row_materials.append(material)
                     total_quantity += qty
+                # 行仓库 → 行工单 → 生产日期 → 行号 / 规格 / 批次日期快照（表头是行上没给时的默认值）
+                await finalize_production_receipt_lines(
+                    tenant_id,
+                    fgr_line_rows,
+                    requested_line_nos=[getattr(it, "line_no", None) for it in receipt_data.items],
+                    header_warehouse=(header_wh_id or None, getattr(refreshed, "warehouse_name", None)),
+                    header_work_order=(
+                        getattr(refreshed, "work_order_id", None),
+                        getattr(refreshed, "work_order_code", None),
+                    ),
+                    document_date=document_date,
+                )
+                for row, material in zip(fgr_line_rows, fgr_row_materials):
+                    apply_receipt_line_expiry(row, material, document_date=document_date)
                 if fgr_line_rows:
                     await FinishedGoodsReceiptItem.bulk_create(fgr_line_rows)
 
@@ -7623,7 +8005,6 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
             tenant_id, receipt_id, acting_user_id=updated_by
         )
         return result
-
     async def list_finished_goods_receipts(
         self, tenant_id: int, skip: int = 0, limit: int = 20, **filters
     ) -> tuple[List[FinishedGoodsReceiptResponse], int]:
@@ -7764,16 +8145,20 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                     receipt = await FinishedGoodsReceipt.get(tenant_id=tenant_id, id=receipt_id)
 
                 if confirmation_data.items:
+                    current_items = {
+                        int(it.id): it
+                        for it in await FinishedGoodsReceiptItem.filter(
+                            tenant_id=tenant_id, receipt_id=receipt_id
+                        ).all()
+                    }
                     for item_data in confirmation_data.items:
-                        item_update = {}
-                        # FinishedGoodsReceiptItem has no warehouse_id; the warehouse is stored on the header.
-                        if item_data.location_id:
-                            item_update["location_id"] = item_data.location_id
-                            item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
-                        if item_data.batch_number:
-                            item_update["batch_number"] = item_data.batch_number
-                        if item_data.expiry_date:
-                            item_update["expiry_date"] = item_data.expiry_date
+                        # 行仓库 / 库位 / 批号 / 生产日期落在行上（行仓库是过账真源，库位编码取主数据）
+                        item_update = await resolve_receipt_confirm_item_update(
+                            tenant_id,
+                            item_data,
+                            current_item=current_items.get(int(item_data.item_id)),
+                            header_warehouse_id=receipt.warehouse_id,
+                        )
                         if item_data.serial_numbers:
                             parsed_serials = _parse_serial_numbers(item_data.serial_numbers)
                             if parsed_serials:
@@ -7830,9 +8215,13 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
             # 3. 执行入库确认（更新状态和时间）
             # 制单日期只认单据已保存的 receipt_time。已有日期时忽略确认体，禁止改成确认当天。
             # 单据未填日期时也不用确认时刻回写表头；批号台账入库日仍可用确认时刻。
+            from apps.kuaizhizao.utils.document_line_location import (
+                resolve_inbound_posting_location,
+            )
             from apps.kuaizhizao.utils.inbound_confirm_helper import (
                 resolve_inbound_confirm_business_time,
                 resolve_inbound_confirm_receiver,
+                resolve_inbound_ledger_production_date,
                 resolve_inbound_posting_business_time,
             )
 
@@ -7880,12 +8269,21 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
 
                 from apps.master_data.services.material_batch_service import MaterialBatchService
 
-                await MaterialBatchService.enrich_receipt_items_expiry_dates(
-                    items,
-                    material_by_id,
-                    to_site_date(receipt_time) if receipt_time else None,
-                )
-                
+                # 批次日期：带批号的行按批号档案补生产日期 / 有效期（只补空值，建单时手录的不动）；
+                # 有效期仍为空的按物料保质期 + 行生产日期（行没有时取入库日）推算并落库
+                posting_date = to_site_date(receipt_time) if receipt_time else None
+                await snapshot_batch_dates_for_rows(tenant_id, items)
+                for item in items:
+                    before_dates = (item.production_date, item.expiry_date)
+                    apply_receipt_line_expiry(
+                        item,
+                        material_by_id.get(int(item.material_id)),
+                        document_date=posting_date,
+                    )
+                    if (item.production_date, item.expiry_date) != before_dates:
+                        await item.save()
+
+                default_location_cache: Dict[int, Tuple[int, str]] = {}
                 for item in items:
                     qty = item.receipt_quantity or item.qualified_quantity or Decimal(0)
                     if qty <= 0:
@@ -7896,9 +8294,28 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                         material=material_by_id.get(item.material_id),
                         item=item,
                     )
-                    
-                    # 优先使用行仓库，若无则使用表头仓库
-                    wh_id = item.warehouse_id if getattr(item, "warehouse_id", None) else receipt.warehouse_id
+
+                    # 行仓库是唯一真源（表头仓库只是建单时的默认仓）；行上没选库位时按仓库默认库位过账并写回行上
+                    wh_id = resolve_receipt_posting_warehouse(item)
+                    material_label = (
+                        getattr(item, "material_name", None)
+                        or getattr(item, "material_code", None)
+                        or str(item.material_id)
+                    )
+                    loc_id, loc_code = await resolve_inbound_posting_location(
+                        tenant_id,
+                        wh_id,
+                        location_id=getattr(item, "location_id", None),
+                        location_code=getattr(item, "location_code", None),
+                        material_label=material_label,
+                        default_cache=default_location_cache,
+                    )
+                    if (int(getattr(item, "location_id", 0) or 0), str(getattr(item, "location_code", None) or "")) != (
+                        int(loc_id),
+                        str(loc_code or ""),
+                    ):
+                        item.location_id, item.location_code = loc_id, loc_code
+                        await item.save()
                     serial_nos = _parse_serial_numbers(getattr(item, "serial_numbers", None))
                     
                     await InventoryService._increase_stock_no_atomic(
@@ -7907,14 +8324,18 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                         **_inventory_posting_call_kwargs(posting),
                         warehouse_id=wh_id,
                         batch_no=item.batch_number or None,
-                        **InventoryService.location_kwargs_from_line_item(item),
+                        location_id=loc_id,
+                        location_code=loc_code,
                         serial_nos=serial_nos or None,
                         source_type="finished_goods_receipt",
                         source_doc_id=receipt_id,
                         source_doc_code=receipt.receipt_code,
                         work_order_id=receipt.work_order_id,
                         work_order_code=receipt.work_order_code,
-                        ledger_production_date=to_site_date(receipt_time) if receipt_time else None,
+                        ledger_production_date=resolve_inbound_ledger_production_date(
+                            line_manufacturing_date=item.production_date,
+                            receipt_date=posting_date,
+                        ),
                         ledger_expiry_date=getattr(item, "expiry_date", None),
                         movement_type="fg_receipt",
                         to_warehouse_id=wh_id,
@@ -8054,7 +8475,6 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                 items = await FinishedGoodsReceiptItem.filter(
                     tenant_id=tenant_id, receipt_id=receipt_id
                 ).all()
-                header_wh_id = receipt.warehouse_id if receipt.warehouse_id else None
                 material_ids = list({int(it.material_id) for it in items if getattr(it, "material_id", None)})
                 material_by_id = await _load_materials_by_ids(tenant_id, material_ids)
                 for item in items:
@@ -8067,8 +8487,8 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                         material=material_by_id.get(item.material_id),
                         item=item,
                     )
-                    line_wh = getattr(item, "warehouse_id", None)
-                    wh_id = line_wh if line_wh else header_wh_id
+                    # 冲减口径与确认过账一致：按行仓库 + 行库位冲减
+                    wh_id = resolve_receipt_posting_warehouse(item)
                     serial_nos = _parse_serial_numbers(getattr(item, "serial_numbers", None))
                     await InventoryService._decrease_stock_no_atomic(
                         tenant_id=tenant_id,
@@ -8078,12 +8498,12 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                         batch_no=item.batch_number or None,
                         serial_nos=serial_nos or None,
                         **InventoryService.location_kwargs_from_line_item(item),
-                        location_scoped=True,
                         source_type="finished_goods_receipt_revoke",
                         source_doc_id=receipt_id,
                         source_doc_code=receipt.receipt_code,
                         movement_type="fg_receipt_withdraw",
                         from_warehouse_id=wh_id,
+                        location_scoped=InventoryService.line_item_location_scoped(item),
                         idempotency_key=f"finished_goods_receipt:{receipt_id}:revoke:{item.id}",
                         operator_id=updated_by,
                         operator_name=None,
@@ -8109,8 +8529,6 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
             if kingdee_withdraw_warning:
                 result.external_withdraw_message = kingdee_withdraw_warning
             return result
-
-    @serialize_stock_document("finished_goods_receipt", "receipt_id")
     async def delete_finished_goods_receipt(self, tenant_id: int, receipt_id: int) -> bool:
         """
         软删除成品入库单（仅草稿/待入库；未确认入库不影响库存）。
@@ -9089,6 +9507,11 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                         "请指定入库仓库，或在主数据中维护与工单工作中心/车间关联的启用仓库"
                     )
                 warehouse_id, warehouse_name = resolved[0], resolved[1]
+            # 仓库 id 与名称成对：只传了 id 时名称取仓库主数据
+            warehouse_name = (
+                await _resolve_warehouse_name_by_id(tenant_id, warehouse_id, warehouse_name)
+                or warehouse_name
+            )
             
             # 4. 生成入库单编码
             if receipt_code:
@@ -9109,6 +9532,8 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                 warehouse_name=warehouse_name or '',
                 status='待入库',
                 total_quantity=Decimal(str(receipt_quantity)),
+                # 一键入库没有表单：经办部门取制单人所在部门
+                **await resolve_production_receipt_department(None, created_by=created_by),
                 created_by=created_by,
                 updated_by=created_by
             )
@@ -9152,17 +9577,12 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                         item_data=item_data,
                         count=1,
                     )
-            material_unit = (getattr(material, "base_unit", None) or "个") if material else "个"
-            from apps.master_data.services.material_batch_service import MaterialBatchService
-
-            item_expiry_date = None
-            if material:
-                item_expiry_date = MaterialBatchService.resolve_inbound_item_expiry_date(
-                    material=material,
-                    production_date=to_site_date(resolve_business_datetime()),
-                    explicit_expiry=None,
-                )
-            await FinishedGoodsReceiptItem.create(
+            material_unit = await _canonical_material_unit(
+                tenant_id, material=material
+            )
+            # 一键入库当天即生产日期；行号 1、行仓库 = 指定 / 解析出的入库仓、行工单 = 本工单
+            receipt_date = to_site_date(resolve_business_datetime())
+            quick_line = FinishedGoodsReceiptItem(
                 tenant_id=tenant_id,
                 receipt_id=receipt.id,
                 material_id=work_order.product_id,
@@ -9174,9 +9594,17 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                 unqualified_quantity=Decimal('0'),
                 batch_number=batch_number,
                 serial_numbers=serial_numbers,
-                expiry_date=item_expiry_date,
                 status='待入库'
             )
+            await finalize_production_receipt_lines(
+                tenant_id,
+                [quick_line],
+                header_warehouse=(warehouse_id, warehouse_name),
+                header_work_order=(work_order_id, work_order.code),
+                document_date=receipt_date,
+            )
+            apply_receipt_line_expiry(quick_line, material, document_date=receipt_date)
+            await quick_line.save()
 
             # 建立工单→成品入库 的 DocumentRelation（支持单据追溯）
             try:
@@ -9205,7 +9633,6 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                 logger.warning("建立工单→成品入库 单据关联失败: %s", e)
             
             return FinishedGoodsReceiptResponse.model_validate(receipt)
-    
     async def batch_receipt_from_work_orders(
         self,
         tenant_id: int,
@@ -16080,6 +16507,8 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
             from apps.kuaizhizao.utils.inbound_confirm_helper import (
                 resolve_inbound_confirm_business_time,
                 resolve_inbound_confirm_receiver,
+                resolve_inbound_ledger_production_date,
+                resolve_inbound_posting_business_time,
             )
 
             receiver_id, receiver_name = await resolve_inbound_confirm_receiver(
@@ -16186,7 +16615,11 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                             source_type="purchase_receipt",
                             source_doc_id=receipt_id,
                             source_doc_code=receipt.receipt_code,
-                            ledger_production_date=ledger_production_date,
+                            # 行上记了生产日期（收货录入 / 承接收货通知）就用行上的，没记才用入库当天
+                            ledger_production_date=resolve_inbound_ledger_production_date(
+                                line_manufacturing_date=getattr(item, "manufacturing_date", None),
+                                receipt_date=ledger_production_date,
+                            ),
                             ledger_expiry_date=getattr(item, "expiry_date", None),
                             movement_type="purchase_receipt",
                             to_warehouse_id=line_wh,
@@ -16248,9 +16681,6 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                 "H9",
                 run_id="pre-fix",
             )
-            # #endregion
-
-    @serialize_stock_document("purchase_receipt", "receipt_id")
     async def withdraw_receipt_confirmation(
         self,
         tenant_id: int,

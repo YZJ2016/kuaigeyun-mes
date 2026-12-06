@@ -27,6 +27,7 @@ from .outsource_order_receipt import OutsourceOrderReceipt
 from .outsource_work_order import (
     OutsourceWorkOrder,
     OutsourceMaterialIssue,
+    OutsourceMaterialIssueItem,
     OutsourceMaterialReceipt,
     OutsourceMaterialReturn,
     OutsourceProductReturn,
@@ -338,6 +339,7 @@ __all__ = [
     'OutsourceOrderReceipt',
     'OutsourceWorkOrder',
     'OutsourceMaterialIssue',
+    'OutsourceMaterialIssueItem',
     'OutsourceMaterialReceipt',
     'OutsourceSettlement',
     'OutsourceSettlementItem',

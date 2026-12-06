@@ -126,6 +126,45 @@ class OutsourceOrder(BaseModel):
     remarks = fields.TextField(null=True, description="备注")
     attachments = fields.JSONField(null=True, description="附件列表")
 
+    # 单据日期：没填取建单当天
+    order_date = fields.DateField(null=True, description="单据日期")
+    # 需求日期（工单的需求交期，建单时从工单带）
+    required_date = fields.DatetimeField(null=True, description="需求日期")
+
+    # 产品快照：工序委外的产品即工单产品（建单时从工单带）
+    product_id = fields.IntField(null=True, description="产品ID（工单产品）")
+    product_code = fields.CharField(max_length=50, null=True, description="产品编码")
+    product_name = fields.CharField(max_length=200, null=True, description="产品名称")
+    product_spec = fields.CharField(max_length=200, null=True, description="产品规格")
+    product_model = fields.CharField(max_length=200, null=True, description="产品型号")
+    product_unit = fields.CharField(max_length=20, null=True, description="产品单位")
+
+    # 价格与账款：单价与总金额沿用既有口径（数量 × 单价）；未税金额 / 税额按价格类型与税率拆分，没填税率不拆
+    currency = fields.CharField(max_length=10, null=True, description="币种")
+    exchange_rate = fields.DecimalField(max_digits=8, decimal_places=4, null=True, description="汇率")
+    price_type = fields.CharField(max_length=20, null=True, description="价格类型：含税(tax_inclusive)/不含税(tax_exclusive)")
+    tax_rate = fields.DecimalField(max_digits=5, decimal_places=2, null=True, description="税率（百分数）")
+    net_amount = fields.DecimalField(max_digits=14, decimal_places=4, null=True, description="未税金额")
+    tax_amount = fields.DecimalField(max_digits=14, decimal_places=4, null=True, description="税额")
+
+    # 经办部门（id + 名称快照）：建单时可选；没传取来源工单的生产部门
+    department_id = fields.IntField(null=True, description="经办部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="经办部门名称快照")
+
+    # 供应商联系人（建单时取供应商主数据的首条联系人）
+    supplier_contact = fields.CharField(max_length=100, null=True, description="供应商联系人")
+    supplier_phone = fields.CharField(max_length=30, null=True, description="供应商联系电话")
+
+    # 销售订单与客户（id + 名称快照）：读工单自己的快照带过来，列表与详情不再回查工单
+    sales_order_id = fields.IntField(null=True, description="销售订单ID")
+    sales_order_code = fields.CharField(max_length=50, null=True, description="销售订单编码")
+    customer_id = fields.IntField(null=True, description="客户ID")
+    customer_name = fields.CharField(max_length=200, null=True, description="客户名称快照")
+    customer_order_no = fields.CharField(max_length=100, null=True, description="客户订单号")
+    project_name = fields.CharField(max_length=200, null=True, description="项目名称")
+
+    # 优先级（来源工单的快照）：建单时没显式传就随工单，列表按它排优先次序，不再回查工单
+    priority = fields.CharField(max_length=10, null=True, description="优先级（low/normal/high/urgent）")
 
     # 软删除字段
     deleted_at = fields.DatetimeField(null=True, description="删除时间（软删除）")

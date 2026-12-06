@@ -16,6 +16,7 @@ from apps.kuaizhizao.utils.bom_helper import (
     get_bom_items_by_material_id,
 )
 from apps.master_data.models.material import Material
+from apps.kuaizhizao.services.outsource_issue_lines import load_lines_by_issue_ids
 from apps.kuaizhizao.utils.document_amount_write import line_total_qty_unit_price
 from infra.exceptions.exceptions import ValidationError
 
@@ -131,6 +132,10 @@ class OutsourceMaterialDeductionService:
             status="completed",
             deleted_at__isnull=True,
         ).all()
+        # 实际领用与发料成本快照读发料明细行（表头的物料 / 数量 / 成本只是首行与合计）
+        lines_by_issue = await load_lines_by_issue_ids(
+            tenant_id, [int(issue.id) for issue in issues]
+        )
         returns = await OutsourceMaterialReturn.filter(
             tenant_id=tenant_id,
             outsource_work_order_id=owo.id,
@@ -141,14 +146,15 @@ class OutsourceMaterialDeductionService:
         actual_by_material: Dict[int, Decimal] = {}
         cost_by_material: Dict[int, Decimal] = {}
         for issue in issues:
-            mid = int(issue.material_id)
-            actual_by_material[mid] = actual_by_material.get(mid, Decimal("0")) + Decimal(str(issue.quantity or 0))
-            unit_cost = issue.issue_unit_cost
-            if unit_cost is None:
-                raise ValidationError(
-                    f"委外发料单 {issue.code} 缺少发料成本快照，无法计算超耗扣款"
-                )
-            cost_by_material[mid] = Decimal(str(unit_cost))
+            for line in lines_by_issue.get(int(issue.id), []):
+                mid = int(line.material_id)
+                actual_by_material[mid] = actual_by_material.get(mid, Decimal("0")) + Decimal(str(line.quantity or 0))
+                unit_cost = line.unit_cost
+                if unit_cost is None:
+                    raise ValidationError(
+                        f"委外发料单 {issue.code} 第 {line.line_no} 行缺少发料成本快照，无法计算超耗扣款"
+                    )
+                cost_by_material[mid] = Decimal(str(unit_cost))
 
         for ret in returns:
             mid = int(ret.material_id)

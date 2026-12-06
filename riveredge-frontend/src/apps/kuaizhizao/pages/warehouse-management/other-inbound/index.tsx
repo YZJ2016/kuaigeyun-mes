@@ -986,7 +986,7 @@ const OtherInboundPage: React.FC = () => {
         // 部门 id + 名称快照：名称以部门选项为准，没选不传（服务端取制单人所在部门）
         department_id: standardValues.department_id ?? undefined,
         department_name: resolveWarehouseDepartmentName(
-          departmentOptions,
+          departmentOptions.options,
           standardValues.department_id,
         ),
         notes: standardValues.notes,

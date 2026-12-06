@@ -773,6 +773,7 @@ async def create_production_picking_from_work_order_pull(
             pick_department_name=body.pick_department_name,
             picking_time=body.picking_time,
             notes=body.notes,
+            attachments=body.attachments,
             lines=body.lines,
         )
     except NotFoundError as e:

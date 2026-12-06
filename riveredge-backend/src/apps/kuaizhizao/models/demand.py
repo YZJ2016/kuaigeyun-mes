@@ -77,6 +77,10 @@ class Demand(BaseModel):
     # 销售信息（销售订单专用）
     salesman_id = fields.IntField(null=True, description="销售员ID")
     salesman_name = fields.CharField(max_length=100, null=True, description="销售员姓名")
+
+    # 需求部门（手工计划录入；由销售订单下推的随订单部门带过来）
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
     
     # 物流信息（销售订单专用）
     shipping_address = fields.TextField(null=True, description="收货地址")
@@ -97,6 +101,7 @@ class Demand(BaseModel):
     computation_code = fields.CharField(max_length=50, null=True, description="关联的需求计算编码")
     
     notes = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(null=True, description="附件")
     is_active = fields.BooleanField(default=True, description="是否有效")
     deleted_at = fields.DatetimeField(null=True, description="删除时间")
     

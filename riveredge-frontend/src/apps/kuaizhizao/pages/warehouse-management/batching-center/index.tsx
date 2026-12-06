@@ -68,6 +68,16 @@ import { useWarehouseDepartmentOptions } from '../shared/warehouseDepartmentOpti
 const MATERIAL_CENTER_RESOURCE = 'kuaizhizao:warehouse-management-batching-center';
 const BATCHING_ORDER_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_batching_orders';
 
+/** 目标线边仓下拉选项（手工建单与从工单取单共用） */
+async function fetchLineSideWarehouseSelectOptions() {
+  const res = await masterWarehouseApi.list({ warehouse_type: 'line_side', is_active: true, limit: 200 });
+  return (res.items ?? []).map((wh) => ({
+    value: wh.id,
+    name: wh.name || '',
+    label: `${wh.name || ''}${wh.code ? ` / ${wh.code}` : ''}`.trim() || String(wh.id),
+  }));
+}
+
 interface PullWorkOrderCandidate {
   id: number;
   code: string;
@@ -229,13 +239,18 @@ const BatchingCenterPage: React.FC = () => {
         return;
       }
       try {
-        // 领用部门取表单上的选择；没选时后端按制单人所在部门落快照
+        // 领用部门、拣选仓、目标线边仓取表单上的选择；没选时后端按工单车间关联仓 / 租户唯一候选解析，
+        // 定不了（关联到多个）会报错，回来在这里选了再取
         const departmentId = Number(formRef.current?.getFieldValue('department_id')) || 0;
+        const pullWarehouseId = Number(formRef.current?.getFieldValue('_pull_warehouse_id')) || 0;
+        const pullTargetWarehouseId = Number(formRef.current?.getFieldValue('_pull_target_warehouse_id')) || 0;
         for (const row of selected) {
           await batchingOrderApi.pullFromWorkOrder({
             work_order_id: row.id,
             batching_date: nowSiteDateTimeString(),
             department_id: departmentId > 0 ? departmentId : undefined,
+            ...(pullWarehouseId > 0 ? { warehouse_id: pullWarehouseId } : {}),
+            ...(pullTargetWarehouseId > 0 ? { target_warehouse_id: pullTargetWarehouseId } : {}),
           });
         }
         messageApi.success(t('app.kuaizhizao.batchingCenter.pullFromWorkOrderSuccess'));
@@ -437,6 +452,27 @@ const BatchingCenterPage: React.FC = () => {
                   fieldProps={{ loading: departmentLoading, showSearch: true, optionFilterProp: 'label' }}
                   allowClear
                 />
+                <Row gutter={16}>
+                  <Col span={12}>
+                    <UniWarehouseSelect
+                      name="_pull_warehouse_id"
+                      label={t('app.kuaizhizao.batchingCenter.pickingWarehouse')}
+                      placeholder={t('app.kuaizhizao.batchingCenter.selectPickingWarehouse')}
+                      allowClear
+                    />
+                  </Col>
+                  <Col span={12}>
+                    <ProFormSelect
+                      name="_pull_target_warehouse_id"
+                      label={t('app.kuaizhizao.batchingCenter.targetLineSideWarehouse')}
+                      placeholder={t('app.kuaizhizao.batchingCenter.selectTargetLineSideWarehouse')}
+                      allowClear
+                      showSearch
+                      fieldProps={{ optionFilterProp: 'label' }}
+                      request={fetchLineSideWarehouseSelectOptions}
+                    />
+                  </Col>
+                </Row>
               </>
             ) : null
           }
@@ -582,18 +618,7 @@ const BatchingCenterPage: React.FC = () => {
                           });
                         },
                       }}
-                      request={async () => {
-                        const res = await masterWarehouseApi.list({
-                          warehouse_type: 'line_side',
-                          is_active: true,
-                          limit: 200,
-                        });
-                        return (res.items ?? []).map((wh) => ({
-                          value: wh.id,
-                          name: wh.name || '',
-                          label: `${wh.name || ''}${wh.code ? ` / ${wh.code}` : ''}`.trim() || String(wh.id),
-                        }));
-                      }}
+                      request={fetchLineSideWarehouseSelectOptions}
                     />
                   </Col>
                 </Row>

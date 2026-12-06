@@ -11,7 +11,7 @@ from apps.kuaizhizao.utils.outsource_work_order_state import (
     apply_outsource_work_order_receipt_completion,
     apply_outsource_work_order_receipt_reopen,
     outsource_work_order_has_execution_activity,
-    resolve_outsource_work_order_product_unit,
+    outsource_work_order_product_unit,
     resolve_outsource_work_order_received_delta,
 )
 
@@ -119,10 +119,8 @@ def test_close_capability_in_progress():
     assert caps.push_outsource_receipt.allowed is True
 
 
-def test_resolve_product_unit_default_without_product_id():
-    import asyncio
-
-    async def _run():
-        return await resolve_outsource_work_order_product_unit(1, _Owo())
-
-    assert asyncio.run(_run()) == "件"
+def test_product_unit_reads_own_snapshot():
+    # 产品单位读委外工单自己的快照列，不再回查物料主数据
+    assert outsource_work_order_product_unit(_Owo(product_unit="千克")) == "千克"
+    assert outsource_work_order_product_unit(_Owo(product_unit=" 件 ")) == "件"
+    assert outsource_work_order_product_unit(_Owo()) == "件"

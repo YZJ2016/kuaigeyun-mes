@@ -399,6 +399,10 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
                 line_wh_name = item_data.warehouse_name if item_data.warehouse_id else notice.warehouse_name
                 if line_wh_id and not line_wh_name:
                     line_wh_name = await _resolve_warehouse_name_by_id(tenant_id, int(line_wh_id))
+                # 行要求到货日：传了用传的，否则从来源订单行带过来；都没有取表头计划收货日期（单据级默认值）
+                line_required_date = item_data.required_date or (
+                    getattr(po_item, "required_date", None) if po_item is not None else None
+                ) or notice.planned_receipt_date
                 await ReceiptNoticeItem.create(
                     tenant_id=tenant_id,
                     notice_id=notice.id,
@@ -415,6 +419,7 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
                     total_amount=amt,
                     inspection_required=inspection_required,
                     quality_requirements=quality_requirements,
+                    required_date=line_required_date,
                     attachments=line_attachments,
                     purchase_order_item_id=item_data.purchase_order_item_id,
                     warehouse_id=line_wh_id,

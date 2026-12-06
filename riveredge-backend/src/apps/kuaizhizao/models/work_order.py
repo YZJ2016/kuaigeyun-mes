@@ -89,6 +89,8 @@ class WorkOrder(BaseModel):
     product_id = fields.IntField(description="产品ID（关联物料）")
     product_code = fields.CharField(max_length=50, description="产品编码")
     product_name = fields.CharField(max_length=200, description="产品名称")
+    product_spec = fields.CharField(max_length=200, null=True, description="产品规格（物料主数据快照）")
+    product_model = fields.CharField(max_length=200, null=True, description="产品型号（物料主数据快照）")
 
     # 生产信息
     quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="计划生产数量")
@@ -102,6 +104,7 @@ class WorkOrder(BaseModel):
     )
     sales_order_code = fields.CharField(max_length=50, null=True, description="销售订单编码")
     sales_order_name = fields.CharField(max_length=200, null=True, description="销售订单名称")
+    project_name = fields.CharField(max_length=200, null=True, description="项目名称（随销售订单 / 合同带入）")
     sales_forecast_id = fields.IntField(null=True, description="来源销售预测ID")
     sales_forecast_item_id = fields.IntField(null=True, description="来源销售预测明细ID")
     sales_forecast_code = fields.CharField(max_length=50, null=True, description="来源销售预测编码")

@@ -61,6 +61,7 @@ class ReportingRecordBase(BaseSchema):
     idempotency_key: Optional[str] = Field(
         None, max_length=200, description="客户端幂等键（可选，防重复提交）"
     )
+    attachments: Optional[Any] = Field(None, description="附件列表")
 
 
 class ReportingRecordCreate(ReportingRecordBase):
@@ -123,6 +124,7 @@ class ReportingRecordUpdate(BaseModel):
     approved_by: Optional[int] = Field(None, description="审核人ID")
     approved_by_name: Optional[str] = Field(None, description="审核人姓名")
     rejection_reason: Optional[str] = Field(None, description="驳回原因")
+    attachments: Optional[Any] = Field(None, description="附件列表")
 
 
 
@@ -146,6 +148,15 @@ class ReportingRecordResponse(ReportingRecordBase):
     rework_order_id: Optional[int] = Field(None, description="返工单 ID（返工报工时有值）")
     recorded_by: Optional[int] = Field(None, description="记录人用户ID（提交报工者）")
     recorded_by_name: Optional[str] = Field(None, description="记录人姓名")
+    # 工单产品快照（编码 / 名称取工单，规格型号 / 单位取物料主数据）
+    product_id: Optional[int] = Field(None, description="工单产品ID（物料）")
+    product_code: Optional[str] = Field(None, description="工单产品编码")
+    product_name: Optional[str] = Field(None, description="工单产品名称")
+    product_spec: Optional[str] = Field(None, description="工单产品规格")
+    product_model: Optional[str] = Field(None, description="工单产品型号")
+    product_unit: Optional[str] = Field(None, description="工单产品单位")
+    department_id: Optional[int] = Field(None, description="经办部门ID")
+    department_name: Optional[str] = Field(None, description="经办部门名称")
     client_channel: Optional[str] = Field(
         None, description="报工来源渠道码（pc/station/android/ios/mobile_h5/miniprogram）"
     )
@@ -200,13 +211,19 @@ class ReportingRecordListResponse(BaseSchema):
     work_order_name: str = Field(..., description="工单名称")
     operation_code: Optional[str] = Field(None, description="工序编码")
     operation_name: str = Field(..., description="工序名称")
-    product_name: Optional[str] = Field(None, description="产品名称（来自工单）")
-    product_code: Optional[str] = Field(None, description="产品编码（来自工单）")
-    material_spec: Optional[str] = Field(None, description="产品规格（来自物料主数据）")
+    product_name: Optional[str] = Field(None, description="产品名称（记录上的工单产品快照）")
+    product_code: Optional[str] = Field(None, description="产品编码（记录上的工单产品快照）")
+    material_spec: Optional[str] = Field(None, description="产品规格（记录上的快照；兼容旧客户端的别名，同 product_spec）")
+    product_id: Optional[int] = Field(None, description="工单产品ID（物料）")
+    product_spec: Optional[str] = Field(None, description="工单产品规格")
+    product_model: Optional[str] = Field(None, description="工单产品型号")
+    product_unit: Optional[str] = Field(None, description="工单产品单位")
     worker_name: Optional[str] = Field(None, description="操作工姓名（生产人员）")
     team_id: Optional[int] = Field(None, description="工作小组ID")
     team_name: Optional[str] = Field(None, description="工作小组名称")
     recorded_by_name: Optional[str] = Field(None, description="记录人姓名")
+    department_id: Optional[int] = Field(None, description="经办部门ID")
+    department_name: Optional[str] = Field(None, description="经办部门名称")
     client_channel: Optional[str] = Field(None, description="报工来源渠道码")
     report_mode: Optional[str] = Field(None, description="报工方式 self/proxy/team")
     origin: Optional[str] = Field(None, description="报工类型：manual | auto")

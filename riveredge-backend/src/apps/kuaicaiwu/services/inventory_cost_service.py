@@ -541,6 +541,12 @@ class InventoryCostService:
             status="completed",
             deleted_at__isnull=True,
         ).all()
+        # 发料数量与成本快照读发料明细行（表头物料 / 数量 / 成本只是首行与合计）
+        from apps.kuaizhizao.services.outsource_issue_lines import load_lines_by_issue_ids
+
+        lines_by_issue = await load_lines_by_issue_ids(
+            tenant_id, [int(issue.id) for issue in issues]
+        )
         returns = await OutsourceMaterialReturn.filter(
             tenant_id=tenant_id,
             outsource_work_order_id=work_order.id,
@@ -549,12 +555,20 @@ class InventoryCostService:
         ).all()
 
         material_cost = Decimal("0")
+        current_cost_by_material: Dict[int, Decimal] = {}
         for issue in issues:
-            qty = self._decimal(issue.quantity)
-            unit_cost = issue.issue_unit_cost
-            if unit_cost is None:
-                unit_cost = await self.get_material_unit_cost_or_zero(tenant_id, int(issue.material_id))
-            material_cost += qty * self._decimal(unit_cost)
+            for line in lines_by_issue.get(int(issue.id), []):
+                qty = self._decimal(line.quantity)
+                unit_cost = line.unit_cost
+                if unit_cost is None:
+                    # 早期单据的行没有成本快照：取物料当前单位成本（同一物料只查一次）
+                    mid = int(line.material_id)
+                    if mid not in current_cost_by_material:
+                        current_cost_by_material[mid] = await self.get_material_unit_cost_or_zero(
+                            tenant_id, mid
+                        )
+                    unit_cost = current_cost_by_material[mid]
+                material_cost += qty * self._decimal(unit_cost)
         for ret in returns:
             qty = self._decimal(ret.quantity)
             material_cost -= qty * await self.get_material_unit_cost_or_zero(tenant_id, int(ret.material_id))

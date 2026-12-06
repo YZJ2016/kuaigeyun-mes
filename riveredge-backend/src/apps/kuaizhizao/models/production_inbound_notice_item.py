@@ -4,16 +4,24 @@
 
 from tortoise import fields
 from core.models.base import BaseModel
+from apps.kuaizhizao.models.mixins.document_line_dual_quantity import (
+    DocumentLineDualQuantityMixin,
+)
 from apps.kuaizhizao.models.mixins.document_line_partner_material import (
     DocumentLinePartnerMaterialSnapshotMixin,
 )
 
 
-class ProductionInboundNoticeItem(DocumentLinePartnerMaterialSnapshotMixin, BaseModel):
+class ProductionInboundNoticeItem(
+    DocumentLinePartnerMaterialSnapshotMixin,
+    DocumentLineDualQuantityMixin,
+    BaseModel,
+):
     """生产入库通知单明细"""
 
     tenant_id = fields.IntField(description="租户ID")
     notice_id = fields.IntField(description="通知单ID")
+    line_no = fields.IntField(null=True, description="行号")
 
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
@@ -32,6 +40,10 @@ class ProductionInboundNoticeItem(DocumentLinePartnerMaterialSnapshotMixin, Base
     warehouse_name = fields.CharField(max_length=100, null=True, description="行入库仓库名称")
     location_id = fields.IntField(null=True, description="库位ID")
     location_code = fields.CharField(max_length=50, null=True, description="库位编码")
+
+    batch_number = fields.CharField(max_length=50, null=True, description="批次号")
+    production_date = fields.DateField(null=True, description="生产日期")
+    expiry_date = fields.DateField(null=True, description="有效期至")
 
     work_order_reporting_id = fields.IntField(null=True, description="来源报工记录ID")
 

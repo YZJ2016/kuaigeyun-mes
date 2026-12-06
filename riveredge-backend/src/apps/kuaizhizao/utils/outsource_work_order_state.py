@@ -78,24 +78,6 @@ def outsource_work_order_is_fully_received(record: Any) -> bool:
     return qty > 0 and received >= qty
 
 
-async def resolve_outsource_work_order_product_unit(
-    tenant_id: int,
-    outsource_work_order: Any,
-) -> str:
-    """委外工单产品单位：优先物料生产场景单位，否则基础单位。"""
-    default = "件"
-    product_id = getattr(outsource_work_order, "product_id", None)
-    if product_id is None:
-        return default
-    from apps.master_data.models.material import Material
-
-    material = await Material.get_or_none(
-        tenant_id=tenant_id,
-        id=int(product_id),
-        deleted_at__isnull=True,
-    )
-    if material:
-        unit = str(getattr(material, "base_unit", None) or "").strip()
-        if unit:
-            return unit
-    return default
+def outsource_work_order_product_unit(outsource_work_order: Any) -> str:
+    """委外工单产品单位：读工单自己的快照（建单时取物料主数据，存量由迁移 1148 回填）；快照为空时记作「件」。"""
+    return str(getattr(outsource_work_order, "product_unit", None) or "").strip() or "件"

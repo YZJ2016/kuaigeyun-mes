@@ -155,9 +155,13 @@ export function resolveOutsourceWorkOrderListApiParams(
     const productName = pickSearchString(searchFormValues, 'product_name');
     const supplierIdRaw = pickSearchString(searchFormValues, 'supplier_id');
     const supplierName = pickSearchString(searchFormValues, 'supplier_name');
+    const customerName = pickSearchString(searchFormValues, 'customer_name');
+    const salesOrderCode = pickSearchString(searchFormValues, 'sales_order_code');
     if (code) apiParams.code = code;
     if (name) apiParams.name = name;
     if (productName) apiParams.product_name = productName;
+    if (customerName) apiParams.customer_name = customerName;
+    if (salesOrderCode) apiParams.sales_order_code = salesOrderCode;
     if (supplierIdRaw != null && Number.isFinite(Number(supplierIdRaw))) {
       apiParams.supplier_id = Number(supplierIdRaw);
     } else if (supplierName) {
@@ -174,6 +178,11 @@ export function resolveOutsourceWorkOrderListApiParams(
   if (created.date_start) {
     apiParams.created_start_date = created.date_start;
     apiParams.created_end_date = created.date_end ?? created.date_start;
+  }
+  const orderDate = parseSalesReportDateRange(searchFormValues ?? {}, ['order_date_range', 'orderDateRange']);
+  if (orderDate.date_start) {
+    apiParams.order_date_from = orderDate.date_start;
+    apiParams.order_date_to = orderDate.date_end ?? orderDate.date_start;
   }
 
   return apiParams;

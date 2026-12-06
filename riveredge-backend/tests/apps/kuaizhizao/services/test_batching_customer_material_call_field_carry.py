@@ -43,7 +43,7 @@ from apps.kuaizhizao.services import batching_order_service as bo
 from apps.kuaizhizao.services import customer_material_registration_service as cr
 from apps.kuaizhizao.services import inventory_service as inv
 from apps.kuaizhizao.services import material_call_service as mc
-from infra.exceptions.exceptions import BusinessLogicError, ValidationError
+from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.services.business_config_service import BusinessConfigService
 
 
@@ -997,8 +997,27 @@ def _call_env(stack: ExitStack, lines: Optional[List[Any]] = None):
     )
     stack.enter_context(patch.object(mc, "apply_create_audit", new=lambda payload, user: None))
     stack.enter_context(patch.object(mc, "apply_update_audit", new=lambda row, user: None))
+    # 建单 / 改单现在会按工单解析来源仓 / 线边仓：这组用例只看部门 / 日期 / 行号，默认按「都没解析到」；
+    # 解析规则另有专门用例（test_material_call_warehouses_at_create_and_update）
+    from apps.kuaizhizao.models.work_order import WorkOrder
 
-    created: Dict[str, Any] = {}
+    stack.enter_context(patch.object(WorkOrder, "get_or_none", new=AsyncMock(return_value=None)))
+    stack.enter_context(
+        patch.object(
+            mc.MaterialCallService,
+            "resolve_call_warehouses",
+            new=AsyncMock(
+                return_value=mc.MaterialCallWarehousePreview(
+                    source_warehouse=mc.MaterialCallWarehousePreviewItem(resolved=False),
+                    target_warehouse=mc.MaterialCallWarehousePreviewItem(resolved=False),
+                )
+            ),
+        )
+    )
+
+    # 明细 filter 的替身默认回放本次创建的明细行（真实库里建单后能查到）
+    created_rows: List[Any] = []
+    created: Dict[str, Any] = {"lines": created_rows}
 
     async def _create_header(**kwargs: Any):
         rec["headers"].append(dict(kwargs))
@@ -1007,7 +1026,9 @@ def _call_env(stack: ExitStack, lines: Optional[List[Any]] = None):
 
     async def _create_line(**kwargs: Any):
         rec["lines"].append(dict(kwargs))
-        return _call_line(id=len(rec["lines"]), **kwargs)
+        row = _call_line(id=len(rec["lines"]), **kwargs)
+        created_rows.append(row)
+        return row
 
     async def _get_header(**kwargs: Any):
         return created.get("header") or _call_stub()
@@ -1060,6 +1081,28 @@ def test_material_call_create_saves_date_department_attachments_and_line_remarks
     assert response.attachments == [{"name": "a.pdf", "url": "u"}]
 
 
+def test_material_call_create_keeps_given_line_numbers():
+    with ExitStack() as stack:
+        rec, _ = _call_env(stack)
+        service = mc.MaterialCallService()
+        data = MaterialCallRequestCreate(
+            work_order_id=8001,
+            work_order_code="WO-1",
+            items=[
+                # 请求体带了行号按带来的（补一行插在中间时行号不必连续）；没带的按明细顺序
+                MaterialCallLineCreate(line_no=1, material_id=11, requested_quantity=Decimal("4")),
+                MaterialCallLineCreate(line_no=5, material_id=11, requested_quantity=Decimal("1")),
+                MaterialCallLineCreate(material_id=11, requested_quantity=Decimal("2")),
+            ],
+            call_reason="LOSS",
+        )
+
+        response = asyncio.run(service.create_call_request(1, data, _USER))
+
+    assert [line["line_no"] for line in rec["lines"]] == [1, 5, 3]
+    assert [line.line_no for line in response.items] == [1, 5, 3]
+
+
 def test_material_call_update_department_only_when_provided():
     with ExitStack() as stack:
         rec, _ = _call_env(
@@ -1080,9 +1123,213 @@ def test_material_call_update_department_only_when_provided():
         assert (call.department_id, call.department_name) == (7, "按id解析")
 
 
-# ───────── 叫料完成备料（主仓 → 线边） ─────────
+# ───────── 叫料单的来源仓 / 线边仓（建单时解析、改单时指定） ─---------
 
 _WO = SimpleNamespace(id=8001, code="WO-1", workshop_id=None, work_center_id=None)
+
+
+def _warehouse_preview(source=None, target=None) -> Any:
+    def _item(pair: Any) -> Any:
+        if pair is None:
+            return mc.MaterialCallWarehousePreviewItem(resolved=False, reason="unresolved")
+        return mc.MaterialCallWarehousePreviewItem(
+            resolved=True, warehouse_id=pair[0], warehouse_name=pair[1]
+        )
+
+    return mc.MaterialCallWarehousePreview(
+        source_warehouse=_item(source), target_warehouse=_item(target)
+    )
+
+
+def _stub_call_warehouses(stack: ExitStack, source=None, target=None) -> List[Dict[str, Any]]:
+    """替换「按工单解析来源仓 / 线边仓」；返回调用记录。"""
+    calls: List[Dict[str, Any]] = []
+
+    async def _resolve(self, tenant_id, work_order, *, source_warehouse_id=None, target_warehouse_id=None):
+        calls.append(
+            {
+                "tenant_id": tenant_id,
+                "work_order": work_order,
+                "source": source_warehouse_id,
+                "target": target_warehouse_id,
+            }
+        )
+        return _warehouse_preview(source, target)
+
+    stack.enter_context(patch.object(mc.MaterialCallService, "resolve_call_warehouses", new=_resolve))
+    return calls
+
+
+def _call_input(**overrides: Any) -> MaterialCallRequestCreate:
+    data = dict(
+        work_order_id=8001,
+        work_order_code="WO-1",
+        items=[MaterialCallLineCreate(material_id=11, requested_quantity=Decimal("4"))],
+        call_reason="LOSS",
+    )
+    data.update(overrides)
+    return MaterialCallRequestCreate(**data)
+
+
+def test_material_call_create_writes_resolved_warehouses_on_header():
+    """请求体没给来源仓 / 线边仓：建单时按叫料单关联的工单解析并落到表头。"""
+    with ExitStack() as stack:
+        rec, _ = _call_env(stack)
+        wo_lookups = AsyncMock(return_value=_WO)
+        stack.enter_context(patch("apps.kuaizhizao.models.work_order.WorkOrder.get_or_none", new=wo_lookups))
+        calls = _stub_call_warehouses(stack, source=(3, "主仓一"), target=(8, "线边仓A"))
+
+        asyncio.run(mc.MaterialCallService().create_call_request(1, _call_input(), _USER))
+
+    assert wo_lookups.await_args.kwargs["id"] == 8001
+    assert calls[0]["work_order"] is _WO
+    assert (calls[0]["source"], calls[0]["target"]) == (None, None)
+    header = rec["headers"][0]
+    assert (header["source_warehouse_id"], header["target_warehouse_id"]) == (3, 8)
+
+
+def test_material_call_create_hands_explicit_warehouses_to_validation():
+    with ExitStack() as stack:
+        rec, _ = _call_env(stack)
+        stack.enter_context(patch("apps.kuaizhizao.models.work_order.WorkOrder.get_or_none", new=AsyncMock(return_value=_WO)))
+        calls = _stub_call_warehouses(stack, source=(5, "指定主仓"), target=(9, "指定线边仓"))
+
+        asyncio.run(
+            mc.MaterialCallService().create_call_request(
+                1, _call_input(source_warehouse_id=5, target_warehouse_id=9), _USER
+            )
+        )
+
+    # 请求体显式给了仓：原样交给解析校验（仓不存在、线边仓停用时由它报错），不再按工单解析
+    assert (calls[0]["source"], calls[0]["target"]) == (5, 9)
+    header = rec["headers"][0]
+    assert (header["source_warehouse_id"], header["target_warehouse_id"]) == (5, 9)
+
+
+def test_material_call_create_leaves_warehouses_blank_when_unresolved():
+    """工单关联了多个仓（或没配）解析不出：建单不被拦，表头先留空，完成备料时再报错让用户指定。"""
+    with ExitStack() as stack:
+        rec, _ = _call_env(stack)
+        _stub_call_warehouses(stack)
+
+        asyncio.run(mc.MaterialCallService().create_call_request(1, _call_input(), _USER))
+
+    header = rec["headers"][0]
+    assert header["source_warehouse_id"] is None
+    assert header["target_warehouse_id"] is None
+
+
+def test_material_call_update_sets_source_and_keeps_header_target():
+    with ExitStack() as stack:
+        _call_env(stack)
+        call = _call_stub(source_warehouse_id=None, target_warehouse_id=8)
+        stack.enter_context(patch.object(mc.MaterialCallRequest, "get_or_none", new=AsyncMock(return_value=call)))
+        stack.enter_context(patch("apps.kuaizhizao.models.work_order.WorkOrder.get_or_none", new=AsyncMock(return_value=_WO)))
+        calls = _stub_call_warehouses(stack, source=(3, "主仓一"), target=(8, "线边仓A"))
+
+        asyncio.run(
+            mc.MaterialCallService().update_call_request(
+                1, 5001, MaterialCallRequestUpdate(source_warehouse_id=3), _USER
+            )
+        )
+
+    # 只传了来源仓：线边仓沿用表头现值
+    assert (calls[0]["source"], calls[0]["target"]) == (3, 8)
+    assert (call.source_warehouse_id, call.target_warehouse_id) == (3, 8)
+
+
+def test_material_call_update_leaves_warehouses_alone_when_not_provided():
+    with ExitStack() as stack:
+        _call_env(stack)
+        call = _call_stub(source_warehouse_id=None)
+        stack.enter_context(patch.object(mc.MaterialCallRequest, "get_or_none", new=AsyncMock(return_value=call)))
+        calls = _stub_call_warehouses(stack, source=(3, "主仓一"), target=(9, "线边仓B"))
+
+        asyncio.run(
+            mc.MaterialCallService().update_call_request(
+                1, 5001, MaterialCallRequestUpdate(remarks="改备注"), _USER
+            )
+        )
+
+    # 没传仓库就不解析、不改
+    assert calls == []
+    assert call.source_warehouse_id is None
+
+
+def test_material_call_update_rejects_warehouse_change_after_completed():
+    with ExitStack() as stack:
+        _call_env(stack)
+        call = _call_stub(status="completed")
+        stack.enter_context(patch.object(mc.MaterialCallRequest, "get_or_none", new=AsyncMock(return_value=call)))
+
+        with pytest.raises(ValidationError):
+            asyncio.run(
+                mc.MaterialCallService().update_call_request(
+                    1, 5001, MaterialCallRequestUpdate(source_warehouse_id=3), _USER
+                )
+            )
+
+    assert call.source_warehouse_id == 5
+
+
+def test_resolve_call_warehouses_reports_ambiguity_without_raising():
+    from apps.kuaizhizao.utils import warehouse_resolver as wr
+
+    source_resolver = AsyncMock(
+        side_effect=BusinessLogicError(
+            "存在多个可用主仓，请指定拣选来源仓库", details={"reason": "source_warehouse_ambiguous"}
+        )
+    )
+    target_resolver = AsyncMock(return_value=(8, "线边仓A"))
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(wr, "resolve_source_warehouse_for_work_order", new=source_resolver))
+        stack.enter_context(patch.object(wr, "resolve_line_side_warehouse_for_work_order", new=target_resolver))
+
+        preview = asyncio.run(mc.MaterialCallService().resolve_call_warehouses(1, _WO))
+
+    # 有歧义不在这里报错：带原因返回（建单留空，完成备料时再按同一规则报错）
+    assert preview.source_warehouse.resolved is False
+    assert preview.source_warehouse.reason == "source_warehouse_ambiguous"
+    assert preview.source_warehouse.message == "存在多个可用主仓，请指定拣选来源仓库"
+    assert preview.target_warehouse.resolved is True
+    assert (preview.target_warehouse.warehouse_id, preview.target_warehouse.warehouse_name) == (8, "线边仓A")
+
+
+def test_resolve_call_warehouses_validates_explicit_and_rejects_same_warehouse():
+    from apps.kuaizhizao.utils import warehouse_resolver as wr
+
+    source_resolver = AsyncMock(return_value=(5, "主仓五"))
+    target_resolver = AsyncMock(return_value=(9, "线边仓九"))
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(wr, "resolve_source_warehouse_for_work_order", new=source_resolver))
+        stack.enter_context(patch.object(wr, "resolve_line_side_warehouse_for_work_order", new=target_resolver))
+        service = mc.MaterialCallService()
+
+        preview = asyncio.run(
+            service.resolve_call_warehouses(1, _WO, source_warehouse_id=5, target_warehouse_id=9)
+        )
+        # 显式指定的仓交给解析校验（不存在 / 线边仓停用时由它报错）
+        assert source_resolver.await_args.args[2] == 5
+        assert target_resolver.await_args.args[2] == 9
+        assert (preview.source_warehouse.warehouse_id, preview.target_warehouse.warehouse_id) == (5, 9)
+
+        target_resolver.side_effect = None
+        target_resolver.return_value = (5, "同一个仓")
+        with pytest.raises(BusinessLogicError):
+            asyncio.run(
+                service.resolve_call_warehouses(1, _WO, source_warehouse_id=5, target_warehouse_id=5)
+            )
+
+
+def test_preview_call_warehouses_requires_work_order():
+    with ExitStack() as stack:
+        stack.enter_context(patch("apps.kuaizhizao.models.work_order.WorkOrder.get_or_none", new=AsyncMock(return_value=None)))
+
+        with pytest.raises(NotFoundError):
+            asyncio.run(mc.MaterialCallService().preview_call_warehouses(1, 8001))
+
+
+# ───────── 叫料完成备料（主仓 → 线边） ─────────
 
 
 def _stage_env(stack: ExitStack, call: Any, lines: List[Any]):
@@ -1239,3 +1486,27 @@ def test_material_call_stage_ambiguous_warehouse_blocks_posting():
     decrease.assert_not_awaited()
     increase.assert_not_awaited()
     assert call.source_warehouse_id is None
+
+
+def test_batching_sync_shortage_lines_resolves_source_warehouse_only_when_needed():
+    with ExitStack() as stack:
+        service, rec, *_ = _batching_env(stack)
+        order = _order_stub(warehouse_id=None, warehouse_name=None)
+        work_order = SimpleNamespace(id=8001, code="WO-1", workshop_id=None, work_center_id=None)
+        stack.enter_context(patch.object(bo.BatchingOrderItem, "filter", new=lambda *a, **k: _Rows([])))
+        resolve = AsyncMock(return_value=(5, "主仓"))
+        stack.enter_context(patch.object(bo, "resolve_source_warehouse_for_work_order", new=resolve))
+        service.get_batching_order_by_id = AsyncMock(return_value="detail")
+        shortage = SimpleNamespace(material_id=11, material_code="M11", material_name="物料11", material_unit="pcs")
+
+        # 工单没有缺料行：不需要解析仓库（歧义也不该在这里报错）
+        service._get_pick_shortage_lines = AsyncMock(return_value=([], None))
+        asyncio.run(service._sync_shortage_lines_to_draft_order(1, order, work_order))
+        resolve.assert_not_awaited()
+
+        # 有缺料行且单头没记拣选仓：按工单解析（不传显式仓库），结果记回单头与新行
+        service._get_pick_shortage_lines = AsyncMock(return_value=([(shortage, Decimal("3"))], None))
+        asyncio.run(service._sync_shortage_lines_to_draft_order(1, order, work_order))
+        resolve.assert_awaited_once_with(1, work_order, None)
+        assert (order.warehouse_id, order.warehouse_name) == (5, "主仓")
+        assert (rec["lines"][-1]["warehouse_id"], rec["lines"][-1]["warehouse_name"]) == (5, "主仓")

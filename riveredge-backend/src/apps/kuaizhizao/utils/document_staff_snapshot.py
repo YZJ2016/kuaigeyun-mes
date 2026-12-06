@@ -107,6 +107,17 @@ async def snapshot_department_field(department_id: Any) -> Dict[str, Any]:
     return snapshot
 
 
+async def optional_department_snapshot(department_id: Any) -> Dict[str, Any]:
+    """按 id 取部门名称快照；部门不存在时两项留空。
+
+    用于「来源单据 / 主数据带过来的部门」：不该因为那条主数据失效就让建单失败，也不拿别的部门顶替。
+    """
+    requested = _positive_int(department_id)
+    if requested is None:
+        return {"department_id": None, "department_name": None}
+    return await _department_snapshot(requested) or {"department_id": None, "department_name": None}
+
+
 async def resolve_department_snapshot(
     *,
     department_id: Any,

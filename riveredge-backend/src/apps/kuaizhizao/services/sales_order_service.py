@@ -4769,7 +4769,11 @@ class SalesOrderService:
             total_qty += qty
             total_amt += item_amount
             material_code, material_name = self._resolve_item_material_display(it, material_fallback)
+            # 需求行按订单行顺序连续编行号，并记来源订单行 id（没下推数量的订单行不进需求，不占号）
+            demand_line_no = len(demand_items) + 1
             demand_items.append({
+                "line_no": demand_line_no,
+                "source_item_id": item_id,
                 "material_id": it.material_id,
                 "material_code": material_code,
                 "material_name": material_name,
@@ -4938,6 +4942,9 @@ class SalesOrderService:
         demand.review_time = order.review_time
         demand.salesman_id = order.salesman_id
         demand.salesman_name = order.salesman_name
+        # 部门随原订单带过去（与新建需求一致）
+        demand.department_id = getattr(order, "department_id", None)
+        demand.department_name = getattr(order, "department_name", None)
         demand.shipping_address = order.shipping_address
         demand.shipping_method = order.shipping_method
         demand.payment_terms = order.payment_terms

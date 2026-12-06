@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from tortoise.expressions import Q
 from tortoise.transactions import in_transaction
@@ -33,6 +33,10 @@ from apps.kuaizhizao.services.document_action_policy.production_inbound_notice i
 from apps.kuaizhizao.services.receipt_notice_service import (
     _first_storage_location_for_warehouse,
 )
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
+)
 
 _FINISHED_RECEIPT_OPEN = frozenset({"草稿", "draft", "DRAFT", "待入库"})
 _FINISHED_RECEIPT_RECEIVED = frozenset({"已入库", "已完成", "completed", "COMPLETED"})
@@ -55,6 +59,29 @@ async def sum_open_production_inbound_notice_qty_for_work_order(
         notice_id__in=list(notice_ids),
     ).all()
     return sum((Decimal(str(i.notice_quantity or 0)) for i in items), Decimal("0"))
+
+
+def _sum_notice_quantity(rows: Sequence[Any]) -> Decimal:
+    """通知数量合计由明细派生（表头合计不收请求体）。"""
+    return sum((Decimal(str(row.notice_quantity or 0)) for row in rows), Decimal("0"))
+
+
+async def _normalize_notice_header_warehouse(
+    tenant_id: int, dump: Dict[str, Any]
+) -> Dict[str, Any]:
+    """通知单表头仓库 id 与名称成对：传了 id 没传名称时名称取仓库主数据；清空仓库时名称一并清空。"""
+    from apps.kuaizhizao.services.warehouse_service import _resolve_warehouse_name_by_id
+
+    if "warehouse_id" not in dump:
+        return dump
+    if dump.get("warehouse_id"):
+        dump["warehouse_name"] = await _resolve_warehouse_name_by_id(
+            tenant_id, dump["warehouse_id"], dump.get("warehouse_name")
+        )
+    else:
+        dump["warehouse_id"] = None
+        dump["warehouse_name"] = None
+    return dump
 
 
 async def sync_production_inbound_notice_status_from_receipt(
@@ -150,50 +177,49 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
                     tenant_id, "PRODUCTION_INBOUND_NOTICE_CODE", prefix=f"PIN{today_site_str()}"
                 )
             user_info = await self.get_user_info(created_by)
+            # 表头产品、工单号 = 工单的快照（一张通知单只对应一个工单），只认工单，不收请求体
+            # （页面选工单后带的工单编码可能为空，工单号以工单记录为准）
             dump = data.model_dump(
                 exclude_unset=True,
-                exclude={"items", "notice_code", "review_status"},
+                exclude={
+                    "items", "notice_code", "review_status",
+                    "product_id", "product_code", "product_name",
+                    "work_order_id", "work_order_code",
+                },
             )
+            dump = await _normalize_notice_header_warehouse(tenant_id, dump)
+            # 通知部门：请求体带了以部门主数据名称为准；没带取制单人所在部门
+            if "department_id" in dump:
+                dump.update(await snapshot_department_field(dump["department_id"]))
+            else:
+                dump.update(
+                    await resolve_department_snapshot(
+                        department_id=None, staff_user_id=None, fallback_user_id=created_by
+                    )
+                )
             notice = await ProductionInboundNotice.create(
                 tenant_id=tenant_id,
                 notice_code=code,
                 review_status="草稿",
+                work_order_id=wo.id,
+                work_order_code=wo.code,
                 product_id=wo.product_id,
                 product_code=wo.product_code,
                 product_name=wo.product_name,
+                # 车间随工单带出
+                workshop_id=getattr(wo, "workshop_id", None),
+                workshop_name=getattr(wo, "workshop_name", None),
                 **dump,
                 created_by=created_by,
                 created_by_name=user_info["name"],
                 updated_by=created_by,
                 updated_by_name=user_info["name"],
             )
-            items = data.items or []
-            total_qty = Decimal("0")
-            for row in items:
-                qty = Decimal(str(row.notice_quantity))
-                spec = row.material_spec
-                if spec is not None and str(spec).strip() == "":
-                    spec = None
-                await ProductionInboundNoticeItem.create(
-                    tenant_id=tenant_id,
-                    notice_id=notice.id,
-                    material_id=int(row.material_id),
-                    material_code=str(row.material_code or ""),
-                    material_name=str(row.material_name or ""),
-                    material_spec=spec,
-                    material_unit=str(row.material_unit or "件"),
-                    notice_quantity=qty,
-                    receipt_kind=str(row.receipt_kind or "finished_goods"),
-                    warehouse_id=row.warehouse_id,
-                    warehouse_name=row.warehouse_name,
-                    location_id=row.location_id,
-                    location_code=row.location_code,
-                    work_order_reporting_id=row.work_order_reporting_id,
-                    notes=row.notes,
-                )
-                total_qty += qty
+            notice_lines = await self._build_notice_lines(tenant_id, notice, data.items or [], work_order=wo)
+            if notice_lines:
+                await ProductionInboundNoticeItem.bulk_create(notice_lines)
             await ProductionInboundNotice.filter(tenant_id=tenant_id, id=notice.id).update(
-                total_quantity=total_qty
+                total_quantity=_sum_notice_quantity(notice_lines)
             )
             notice = await ProductionInboundNotice.get(tenant_id=tenant_id, id=notice.id)
             notice_id = int(notice.id)
@@ -235,9 +261,10 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
 
             items = await ProductionInboundNoticeItem.filter(
                 tenant_id=tenant_id, notice_id=notice_id
-            ).all()
+            ).order_by("line_no", "id")
             resp = ProductionInboundNoticeWithItemsResponse.model_validate(notice)
             resp.items = [ProductionInboundNoticeItemResponse.model_validate(i) for i in items]
+            await self._attach_notice_line_progress(tenant_id, resp.items)
             enriched = await self._enrich_response(tenant_id, notice, resp)
             if viewer_id is not None:
                 from core.services.approval.audit_record_enricher import enrich_record
@@ -308,6 +335,53 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
         if not notice:
             raise NotFoundError(f"入库通知单不存在: {notice_id}")
         return notice
+
+    async def _attach_notice_line_progress(
+        self, tenant_id: int, items: Sequence[Any]
+    ) -> None:
+        """通知行的已入库 / 待入库数量：回链本行、且入库单已入库的成品 / 半成品入库明细合计（响应派生，不落库）。"""
+        item_ids = [int(i.id) for i in items if getattr(i, "id", None)]
+        if not item_ids:
+            return
+        from apps.kuaizhizao.models.finished_goods_receipt import FinishedGoodsReceipt
+        from apps.kuaizhizao.models.finished_goods_receipt_item import FinishedGoodsReceiptItem
+        from apps.kuaizhizao.models.semi_finished_goods_receipt import SemiFinishedGoodsReceipt
+        from apps.kuaizhizao.models.semi_finished_goods_receipt_item import (
+            SemiFinishedGoodsReceiptItem,
+        )
+
+        received_by_line: Dict[int, Decimal] = {}
+        for header_model, item_model in (
+            (FinishedGoodsReceipt, FinishedGoodsReceiptItem),
+            (SemiFinishedGoodsReceipt, SemiFinishedGoodsReceiptItem),
+        ):
+            rows = await item_model.filter(
+                tenant_id=tenant_id, production_inbound_notice_item_id__in=item_ids
+            ).values("receipt_id", "production_inbound_notice_item_id", "receipt_quantity")
+            if not rows:
+                continue
+            receipt_ids = sorted({int(r["receipt_id"]) for r in rows})
+            received_receipts = set(
+                await header_model.filter(
+                    tenant_id=tenant_id,
+                    id__in=receipt_ids,
+                    deleted_at__isnull=True,
+                    status="已入库",
+                ).values_list("id", flat=True)
+            )
+            for row in rows:
+                if int(row["receipt_id"]) not in received_receipts:
+                    continue
+                key = int(row["production_inbound_notice_item_id"])
+                received_by_line[key] = received_by_line.get(key, Decimal("0")) + Decimal(
+                    str(row["receipt_quantity"] or 0)
+                )
+        for item in items:
+            received = received_by_line.get(int(item.id), Decimal("0"))
+            item.received_quantity = float(received)
+            item.remaining_quantity = float(
+                max(Decimal(str(item.notice_quantity or 0)) - received, Decimal("0"))
+            )
 
     async def create_from_work_order(
         self,
@@ -428,6 +502,90 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
             created_by=created_by,
         )
 
+    async def _build_notice_lines(
+        self,
+        tenant_id: int,
+        notice: ProductionInboundNotice,
+        rows: Sequence[ProductionInboundNoticeItemCreate],
+        *,
+        work_order: Optional[WorkOrder],
+    ) -> List[ProductionInboundNoticeItem]:
+        """通知明细行（新建 / 保存共用）：字段取请求体，行仓库没给时跟随表头仓库，行号 / 规格 / 批次日期统一收尾。"""
+        from apps.kuaizhizao.services.warehouse_service import (
+            _document_line_dual_quantity_write_kwargs,
+            _resolve_line_location_pair,
+        )
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            enrich_line_dicts_with_partner_snapshots,
+            resolve_customer_id_for_finished_goods_receipt,
+            snapshot_kwargs_for_orm,
+        )
+        from apps.kuaizhizao.utils.production_line_fields import finalize_production_lines
+
+        if not rows:
+            return []
+        # 往来料号 / 品名 / 型号快照：按工单关联销售订单的客户映射（与成品入库同一口径）
+        customer_id = await resolve_customer_id_for_finished_goods_receipt(
+            tenant_id, sales_order_id=getattr(work_order, "sales_order_id", None)
+        )
+        enriched_lines = await enrich_line_dicts_with_partner_snapshots(
+            tenant_id,
+            partner_type="customer" if customer_id else None,
+            partner_id=customer_id,
+            lines=[
+                {"material_id": int(row.material_id), "material_spec": row.material_spec}
+                for row in rows
+            ],
+        )
+        lines: List[ProductionInboundNoticeItem] = []
+        for row, enriched in zip(rows, enriched_lines):
+            spec = row.material_spec
+            if spec is not None and str(spec).strip() == "":
+                spec = None
+            line = ProductionInboundNoticeItem(
+                tenant_id=tenant_id,
+                notice_id=notice.id,
+                line_no=row.line_no,
+                material_id=int(row.material_id),
+                material_code=str(row.material_code or ""),
+                material_name=str(row.material_name or ""),
+                material_spec=spec,
+                material_unit=str(row.material_unit or "件"),
+                notice_quantity=Decimal(str(row.notice_quantity)),
+                receipt_kind=str(row.receipt_kind or "finished_goods"),
+                warehouse_id=row.warehouse_id,
+                warehouse_name=row.warehouse_name,
+                location_id=row.location_id,
+                location_code=row.location_code,
+                batch_number=str(row.batch_number).strip() if row.batch_number else None,
+                production_date=row.production_date,
+                expiry_date=row.expiry_date,
+                work_order_reporting_id=row.work_order_reporting_id,
+                notes=row.notes,
+                **snapshot_kwargs_for_orm(enriched),
+                **_document_line_dual_quantity_write_kwargs(row),
+            )
+            # 行仓库没给时跟随表头仓库（表头仓库是通知单的默认仓）
+            if not line.warehouse_id and notice.warehouse_id:
+                line.warehouse_id = int(notice.warehouse_id)
+                line.warehouse_name = line.warehouse_name or notice.warehouse_name
+            # 行上选了库位：校验归属行仓库，编码取库位主数据
+            if line.location_id:
+                _, location_code = await _resolve_line_location_pair(
+                    tenant_id,
+                    warehouse_id=line.warehouse_id,
+                    location_id=line.location_id,
+                    location_code=None,
+                    material_label=line.material_name or line.material_code or "未知物料",
+                    direction_label="入库",
+                )
+                line.location_code = location_code
+            lines.append(line)
+        await finalize_production_lines(
+            tenant_id, lines, requested_line_nos=[getattr(row, "line_no", None) for row in rows]
+        )
+        return lines
+
     async def update_notice(
         self,
         tenant_id: int,
@@ -442,6 +600,10 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
                 exclude_unset=True,
                 exclude={"items", "notice_code", "status", "review_status"},
             )
+            dump = await _normalize_notice_header_warehouse(tenant_id, dump)
+            if "department_id" in dump:
+                # 通知部门：名称以部门主数据为准（传空即清空）
+                dump.update(await snapshot_department_field(dump["department_id"]))
             user_info = await self.get_user_info(updated_by)
             dump["updated_by"] = updated_by
             dump["updated_by_name"] = user_info["name"]
@@ -450,29 +612,19 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
                 await ProductionInboundNoticeItem.filter(
                     tenant_id=tenant_id, notice_id=notice_id
                 ).delete()
-                total_qty = Decimal("0")
-                for row in data.items:
-                    qty = Decimal(str(row.notice_quantity))
-                    await ProductionInboundNoticeItem.create(
-                        tenant_id=tenant_id,
-                        notice_id=notice_id,
-                        material_id=int(row.material_id),
-                        material_code=str(row.material_code or ""),
-                        material_name=str(row.material_name or ""),
-                        material_spec=row.material_spec,
-                        material_unit=str(row.material_unit or "件"),
-                        notice_quantity=qty,
-                        receipt_kind=str(row.receipt_kind or "finished_goods"),
-                        warehouse_id=row.warehouse_id,
-                        warehouse_name=row.warehouse_name,
-                        location_id=row.location_id,
-                        location_code=row.location_code,
-                        work_order_reporting_id=row.work_order_reporting_id,
-                        notes=row.notes,
-                    )
-                    total_qty += qty
+                refreshed = await ProductionInboundNotice.get(tenant_id=tenant_id, id=notice_id)
+                work_order = (
+                    await WorkOrder.get_or_none(tenant_id=tenant_id, id=refreshed.work_order_id)
+                    if refreshed.work_order_id
+                    else None
+                )
+                notice_lines = await self._build_notice_lines(
+                    tenant_id, refreshed, data.items, work_order=work_order
+                )
+                if notice_lines:
+                    await ProductionInboundNoticeItem.bulk_create(notice_lines)
                 await ProductionInboundNotice.filter(tenant_id=tenant_id, id=notice_id).update(
-                    total_quantity=total_qty
+                    total_quantity=_sum_notice_quantity(notice_lines)
                 )
         refreshed = await ProductionInboundNotice.get(tenant_id=tenant_id, id=notice_id)
         resp = ProductionInboundNoticeResponse.model_validate(refreshed)
@@ -693,7 +845,7 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
         notice = await self._get_notice_or_raise(tenant_id, notice_id)
         items = await ProductionInboundNoticeItem.filter(
             tenant_id=tenant_id, notice_id=notice_id
-        ).order_by("id").all()
+        ).order_by("line_no", "id").all()
         has_line_wh = any(i.warehouse_id for i in items)
         assert_production_inbound_notice_capability(
             notice,
@@ -704,10 +856,13 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
         preview_items = [
             {
                 "item_id": int(i.id),
+                "line_no": i.line_no,
                 "material_code": i.material_code,
                 "material_name": i.material_name,
                 "notice_quantity": float(i.notice_quantity or 0),
                 "receipt_kind": i.receipt_kind,
+                "warehouse_id": i.warehouse_id,
+                "warehouse_name": i.warehouse_name,
             }
             for i in items
         ]
@@ -727,11 +882,14 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
             SemiFinishedGoodsReceiptCreate,
             SemiFinishedGoodsReceiptItemCreate,
         )
-        from apps.kuaizhizao.services.warehouse_service import FinishedGoodsReceiptService
+        from apps.kuaizhizao.services.warehouse_service import (
+            FinishedGoodsReceiptService,
+            _resolve_line_location_pair,
+            _resolve_warehouse_name_by_id,
+        )
         from apps.kuaizhizao.services.semi_finished_goods_receipt_service import (
             SemiFinishedGoodsReceiptService,
         )
-        from apps.master_data.models.warehouse import Warehouse
 
         notice = await ProductionInboundNotice.get_or_none(
             tenant_id=tenant_id, id=notice_id, deleted_at__isnull=True
@@ -740,7 +898,7 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
             raise NotFoundError(f"入库通知单不存在: {notice_id}")
         items = await ProductionInboundNoticeItem.filter(
             tenant_id=tenant_id, notice_id=notice_id
-        ).all()
+        ).order_by("line_no", "id")
         has_line_wh = any(i.warehouse_id for i in items)
         assert_production_inbound_notice_capability(
             notice,
@@ -751,73 +909,104 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
         if not items:
             raise BusinessLogicError("入库通知单无明细，无法通知仓库")
 
+        # 入库单表头仓库 = 通知单表头仓库（单据默认仓）；通知单表头没选时取第一条有仓库的明细行。
+        # 每一行的入库仓库以行上的为准（行缺仓库就拦下来补选，不再按 id 取「首个启用仓」顶替）。
         default_wh_id = notice.warehouse_id
         default_wh_name = notice.warehouse_name
         if not default_wh_id:
-            for ni in items:
-                if ni.warehouse_id:
-                    default_wh_id = int(ni.warehouse_id)
-                    default_wh_name = ni.warehouse_name
-                    break
+            first_with_warehouse = next((ni for ni in items if ni.warehouse_id), None)
+            if first_with_warehouse is not None:
+                default_wh_id = int(first_with_warehouse.warehouse_id)
+                default_wh_name = first_with_warehouse.warehouse_name
         if not default_wh_id:
-            default_wh = await Warehouse.filter(tenant_id=tenant_id, is_active=True).first()
-            if not default_wh:
-                raise BusinessLogicError("未指定仓库且无可用仓库")
-            default_wh_id = default_wh.id
-            default_wh_name = default_wh.name
+            raise BusinessLogicError("入库通知单未指定入库仓库，请为表头或明细行选择入库仓库后再通知仓库")
+        # 仓库 id 与名称成对：名称取仓库主数据（顺带校验仓库仍启用）
+        wh_name_cache: Dict[int, str] = {}
+
+        async def _warehouse_name(wh_id: int, preferred: Optional[str]) -> str:
+            if wh_id not in wh_name_cache:
+                wh_name_cache[wh_id] = await _resolve_warehouse_name_by_id(
+                    tenant_id, wh_id, preferred
+                )
+            return wh_name_cache[wh_id]
+
+        default_wh_name = await _warehouse_name(int(default_wh_id), default_wh_name)
+        work_order = (
+            await WorkOrder.get_or_none(tenant_id=tenant_id, id=notice.work_order_id)
+            if notice.work_order_id
+            else None
+        )
+        # 通知单的经办部门带到入库单；通知单没有部门时不传，由入库单按入库人 / 制单人所在部门落
+        department_kwargs: Dict[str, Any] = (
+            {"department_id": int(notice.department_id)} if notice.department_id else {}
+        )
 
         fg_lines: List[FinishedGoodsReceiptItemCreate] = []
         sf_lines: List[SemiFinishedGoodsReceiptItemCreate] = []
         loc_cache: Dict[int, Tuple[Optional[int], Optional[str]]] = {}
 
-        async def _loc(wh_id: int) -> Tuple[Optional[int], Optional[str]]:
-            if wh_id not in loc_cache:
-                loc_cache[wh_id] = await _first_storage_location_for_warehouse(tenant_id, wh_id)
-            return loc_cache[wh_id]
-
-        for ni in items:
+        for index, ni in enumerate(items, start=1):
             qty = Decimal(str(ni.notice_quantity or 0))
             if qty <= 0:
                 continue
-            line_wh = int(ni.warehouse_id or default_wh_id)
-            line_wh_name = ni.warehouse_name or default_wh_name
-            loc_id, loc_code = await _loc(line_wh)
+            material_label = ni.material_name or ni.material_code or "未知物料"
+            if not ni.warehouse_id:
+                raise BusinessLogicError(
+                    f"入库通知单第 {ni.line_no or index} 行（{material_label}）未指定入库仓库，请补选后再通知仓库"
+                )
+            line_wh = int(ni.warehouse_id)
+            line_wh_name = await _warehouse_name(line_wh, ni.warehouse_name)
+            # 行上选了库位：校验归属行仓库、编码取库位主数据；没选：按仓库默认库位（仓下无库位时建「整仓」）
+            if ni.location_id:
+                _, loc_code = await _resolve_line_location_pair(
+                    tenant_id,
+                    warehouse_id=line_wh,
+                    location_id=ni.location_id,
+                    location_code=None,
+                    material_label=material_label,
+                    direction_label="入库",
+                )
+                loc_id = int(ni.location_id)
+            else:
+                if line_wh not in loc_cache:
+                    loc_cache[line_wh] = await _first_storage_location_for_warehouse(
+                        tenant_id, line_wh
+                    )
+                loc_id, loc_code = loc_cache[line_wh]
+            # 通知行上的信息原样带到入库明细：行号、仓库库位、批号与批次日期、副数量、往来料号 / 型号、行备注、来源行回链
+            payload = dict(
+                line_no=ni.line_no,
+                material_id=int(ni.material_id),
+                material_code=str(ni.material_code or ""),
+                material_name=str(ni.material_name or ""),
+                material_spec=ni.material_spec,
+                material_unit=str(ni.material_unit or "件"),
+                receipt_quantity=float(qty),
+                qualified_quantity=float(qty),
+                unqualified_quantity=0.0,
+                status="草稿",
+                warehouse_id=line_wh,
+                warehouse_name=line_wh_name,
+                location_id=loc_id,
+                location_code=loc_code,
+                batch_number=ni.batch_number or None,
+                production_date=ni.production_date,
+                expiry_date=ni.expiry_date,
+                aux_quantity=ni.aux_quantity,
+                aux_unit=ni.aux_unit,
+                unit_conversion_rate=ni.unit_conversion_rate,
+                material_model=ni.material_model,
+                partner_material_code=ni.partner_material_code,
+                partner_material_name=ni.partner_material_name,
+                work_order_id=int(notice.work_order_id),
+                work_order_code=str(notice.work_order_code or ""),
+                production_inbound_notice_item_id=int(ni.id),
+                notes=ni.notes,
+            )
             kind = str(ni.receipt_kind or "finished_goods")
             if kind == "semi_finished_goods":
-                payload = dict(
-                    material_id=int(ni.material_id),
-                    material_code=str(ni.material_code or ""),
-                    material_name=str(ni.material_name or ""),
-                    material_spec=ni.material_spec,
-                    material_unit=str(ni.material_unit or "件"),
-                    receipt_quantity=float(qty),
-                    qualified_quantity=float(qty),
-                    unqualified_quantity=0.0,
-                    status="草稿",
-                    location_id=loc_id,
-                    location_code=loc_code,
-                    production_inbound_notice_item_id=int(ni.id),
-                )
                 sf_lines.append(SemiFinishedGoodsReceiptItemCreate(**payload))
             else:
-                payload = dict(
-                    material_id=int(ni.material_id),
-                    material_code=str(ni.material_code or ""),
-                    material_name=str(ni.material_name or ""),
-                    material_spec=ni.material_spec,
-                    material_unit=str(ni.material_unit or "件"),
-                    receipt_quantity=float(qty),
-                    qualified_quantity=float(qty),
-                    unqualified_quantity=0.0,
-                    status="草稿",
-                    warehouse_id=line_wh,
-                    warehouse_name=str(line_wh_name or ""),
-                    location_id=loc_id,
-                    location_code=loc_code,
-                    work_order_id=int(notice.work_order_id),
-                    work_order_code=str(notice.work_order_code or ""),
-                    production_inbound_notice_item_id=int(ni.id),
-                )
                 fg_lines.append(FinishedGoodsReceiptItemCreate(**payload))
 
         trail = f"由入库通知 {notice.notice_code} 通知仓库生成（草稿）"
@@ -834,8 +1023,16 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
                 receipt_data=FinishedGoodsReceiptCreate(
                     work_order_id=int(notice.work_order_id),
                     work_order_code=str(notice.work_order_code or ""),
+                    # 来源销售订单随工单带到入库单
+                    sales_order_id=(
+                        getattr(work_order, "sales_order_id", None) if work_order else None
+                    ),
+                    sales_order_code=(
+                        getattr(work_order, "sales_order_code", None) if work_order else None
+                    ),
                     warehouse_id=int(default_wh_id),
                     warehouse_name=str(default_wh_name or ""),
+                    **department_kwargs,
                     status="待入库",
                     review_status="草稿",
                     notes=notes,
@@ -847,13 +1044,20 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
             fg_receipt_id = fg.id
             fg_receipt_code = fg.receipt_code
         if sf_lines:
-            sf = await SemiFinishedGoodsReceiptService().create_receipt(
+            sf = await SemiFinishedGoodsReceiptService().create_semi_finished_goods_receipt(
                 tenant_id=tenant_id,
                 receipt_data=SemiFinishedGoodsReceiptCreate(
                     work_order_id=int(notice.work_order_id),
                     work_order_code=str(notice.work_order_code or ""),
+                    sales_order_id=(
+                        getattr(work_order, "sales_order_id", None) if work_order else None
+                    ),
+                    sales_order_code=(
+                        getattr(work_order, "sales_order_code", None) if work_order else None
+                    ),
                     warehouse_id=int(default_wh_id),
                     warehouse_name=str(default_wh_name or ""),
+                    **department_kwargs,
                     status="待入库",
                     review_status="草稿",
                     notes=notes,
@@ -910,7 +1114,7 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
             return {"data": [], "total": 0}
         items = await ProductionInboundNoticeItem.filter(
             tenant_id=tenant_id, notice_id__in=list(notice_by_id.keys())
-        ).all()
+        ).order_by("notice_id", "line_no", "id")
         kw = (keyword or "").strip().lower()
         lines: List[Dict[str, Any]] = []
         for item in items:
@@ -945,6 +1149,10 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
                     "notice_code": notice.notice_code,
                     "work_order_id": notice.work_order_id,
                     "work_order_code": notice.work_order_code,
+                    "department_id": notice.department_id,
+                    "department_name": notice.department_name,
+                    "planned_inbound_date": notice.planned_inbound_date,
+                    "line_no": item.line_no,
                     "material_id": item.material_id,
                     "material_code": item.material_code,
                     "material_name": item.material_name,
@@ -953,8 +1161,19 @@ class ProductionInboundNoticeService(AppBaseService[ProductionInboundNotice]):
                     "notice_quantity": qty,
                     "max_push_quantity": qty,
                     "receipt_kind": item.receipt_kind,
-                    "warehouse_id": item.warehouse_id or notice.warehouse_id,
-                    "warehouse_name": item.warehouse_name or notice.warehouse_name,
+                    "warehouse_id": item.warehouse_id,
+                    "warehouse_name": item.warehouse_name,
+                    "location_id": item.location_id,
+                    "location_code": item.location_code,
+                    "batch_number": item.batch_number,
+                    "production_date": item.production_date,
+                    "expiry_date": item.expiry_date,
+                    "aux_quantity": item.aux_quantity,
+                    "aux_unit": item.aux_unit,
+                    "unit_conversion_rate": item.unit_conversion_rate,
+                    "notes": item.notes,
+                    # 来源行回链：入库明细的 production_inbound_notice_item_id
+                    "production_inbound_notice_item_id": int(item.id),
                 }
             )
         total = len(lines)

@@ -102,6 +102,8 @@ export interface SalesForecastItemCreatePayload {
 
 export interface SalesForecastItem {
   id?: number;
+  /** 行号（后端按保存顺序编） */
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
@@ -110,6 +112,10 @@ export interface SalesForecastItem {
   component_type?: string;
   forecast_date?: string;
   forecast_quantity?: number;
+  /** 已被销售订单冲销的数量（响应带出） */
+  consumed_quantity?: number;
+  /** 未冲销剩余数量（响应带出） */
+  open_quantity?: number | null;
   historical_sales?: number;
   historical_period?: string;
   confidence_level?: number;

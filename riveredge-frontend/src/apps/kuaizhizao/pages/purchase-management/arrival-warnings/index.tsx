@@ -12,7 +12,13 @@ import { UniTable } from '../../../../../components/uni-table';
 import { MarkerTag, StatusTag } from '../../../../../constants/statusBadges';
 import { FormModalTemplate } from '../../../../../components/layout-templates';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
-import { formatDateTime } from '../../../../../utils/format';
+import { formatDateTime, formatQuantity } from '../../../../../utils/format';
+import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
+import {
+  mapAttachmentsToUploadList,
+  normalizeDocumentAttachments,
+  type DocumentAttachmentFile,
+} from '../../../utils/documentAttachments';
 import {
   MaterialStackedCell,
   UniTableStackedPrimaryCell,
@@ -27,6 +33,7 @@ import {
   listPurchaseArrivalWarnings,
   submitPurchaseArrivalDelayForReview,
   updatePurchaseArrivalDelayReport,
+  type PurchaseArrivalDelayReportWritePayload,
   type PurchaseArrivalWarningRow,
 } from '../../../services/purchase-arrival';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
@@ -137,6 +144,17 @@ const PurchaseArrivalWarningsPage: React.FC = () => {
         hideInTable: true,
       },
       {
+        title: t('app.kuaizhizao.purchaseArrival.col.outstandingQty'),
+        dataIndex: 'outstanding_quantity',
+        width: 130,
+        align: 'right',
+        hideInSearch: true,
+        render: (_, r) =>
+          r.outstanding_quantity == null
+            ? '-'
+            : `${formatQuantity(r.outstanding_quantity)}${r.unit ? ` ${r.unit}` : ''}`,
+      },
+      {
         title: t('app.kuaizhizao.purchaseArrival.col.requiredDate'),
         dataIndex: 'required_date',
         width: 120,
@@ -218,6 +236,10 @@ const PurchaseArrivalWarningsPage: React.FC = () => {
                       delay_reason: doc.delay_reason,
                       estimated_arrival_date: doc.estimated_arrival_date ? dayjs(doc.estimated_arrival_date) : undefined,
                       impact_description: doc.impact_description,
+                      notes: doc.notes ?? undefined,
+                      attachments: mapAttachmentsToUploadList(
+                        doc.attachments as DocumentAttachmentFile[] | null | undefined,
+                      ),
                     });
                     setDelayOpen(true);
                     return;
@@ -253,7 +275,7 @@ const PurchaseArrivalWarningsPage: React.FC = () => {
       <UniTable<PurchaseArrivalWarningRow>
         actionRef={actionRef}
         rowKey="id"
-        columnPersistenceId="apps.kuaizhizao.pages.purchase-management.arrival-warnings-v6"
+        columnPersistenceId="apps.kuaizhizao.pages.purchase-management.arrival-warnings-v7"
         showAdvancedSearch
         skipFuzzyPinyinClientFilter
         pinnedTabsField="warning_level"
@@ -330,10 +352,12 @@ const PurchaseArrivalWarningsPage: React.FC = () => {
           const commit = commitAfterSaveRef.current;
           commitAfterSaveRef.current = false;
           try {
-            const payload = {
+            const payload: PurchaseArrivalDelayReportWritePayload = {
               delay_reason: values.delay_reason,
               estimated_arrival_date: dayjs(values.estimated_arrival_date).format('YYYY-MM-DD'),
               impact_description: values.impact_description,
+              notes: values.notes,
+              attachments: normalizeDocumentAttachments(values.attachments),
             };
             const currentId = editingReportIdRef.current;
             const saved = currentId
@@ -368,6 +392,13 @@ const PurchaseArrivalWarningsPage: React.FC = () => {
           <Space orientation="vertical" style={{ width: '100%', marginBottom: 12 }}>
             <span>
               {delayRow.order_code} / {delayRow.material_name}
+              {delayRow.material_spec ? ` / ${delayRow.material_spec}` : ''}
+            </span>
+            <span>
+              {t('app.kuaizhizao.purchaseArrival.col.outstandingQty')}：
+              {delayRow.outstanding_quantity == null
+                ? '-'
+                : `${formatQuantity(delayRow.outstanding_quantity)}${delayRow.unit ? ` ${delayRow.unit}` : ''}`}
             </span>
             {delayRow.impacted_assembly ? (
               <span>
@@ -403,6 +434,8 @@ const PurchaseArrivalWarningsPage: React.FC = () => {
               : undefined
           }
         />
+        <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 2 }} />
+        <DocumentAttachmentsField category="purchase_arrival_delay_attachments" />
       </FormModalTemplate>
     </>
   );

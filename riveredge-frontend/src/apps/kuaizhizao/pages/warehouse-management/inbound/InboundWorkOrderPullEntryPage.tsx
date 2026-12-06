@@ -20,6 +20,7 @@ import {
   Spin,
   Table,
   Typography,
+  type UploadFile,
 } from 'antd';
 import { ArrowLeftOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -38,12 +39,17 @@ import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/
 import { formatDateBySiteSetting } from '../../../../../utils/format';
 import { translateWorkOrderLifecycleStatus } from '../../../utils/workOrderLifecycle';
 import {
+  InboundEntryAttachmentsSection,
   InboundEntryReceiverField,
   InboundEntryRemarksSection,
   ReadOnlyFormValue,
   mapWarehouseSelectOptions,
   useInboundReceiverSelect,
 } from './inboundEntryShared';
+import { normalizeDocumentAttachments } from '../../../utils/documentAttachments';
+import { UniDropdown } from '../../../../../components/uni-dropdown';
+import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
+import { useWarehouseDepartmentOptions } from '../shared/warehouseDepartmentOptions';
 import {
   PurchaseInboundLineLocationCell,
 } from './PurchaseInboundLineWhCells';
@@ -60,7 +66,7 @@ import {
 } from '../../../../../components/material-unit-select';
 import { recalculateQuantityOnUnitChange } from '../../../../../components/quantity-with-unit/formHelpers';
 import { formatQuantityWithUnit } from '../../../../../utils/materialUnitDisplay';
-import { coerceFormDate, toApiBusinessDocumentDateTime } from '../../../../../utils/formDate';
+import { coerceFormDate, toApiBusinessDocumentDateTime, toApiDateString } from '../../../../../utils/formDate';
 
 const MIN_INBOUND_RECEIPT_YEAR = 2000;
 
@@ -145,6 +151,15 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
   const [receiptTime, setReceiptTime] = useState<Dayjs | null>(null);
   const receiptTimeTouchedRef = useRef(false);
   const [receiptNotes, setReceiptNotes] = useState('');
+  // 行上的批次日期（选填）：没填由后端按入库日期 / 物料保质期落
+  const [productionDate, setProductionDate] = useState<Dayjs | null>(null);
+  const [expiryDate, setExpiryDate] = useState<Dayjs | null>(null);
+  const [attachments, setAttachments] = useState<UploadFile[]>([]);
+  // 经办部门：默认当前登录人所在部门；用户改过（含清空）后不再覆盖
+  const currentUser = useCurrentUser();
+  const departmentOptions = useWarehouseDepartmentOptions(true);
+  const [departmentId, setDepartmentId] = useState<number | undefined>();
+  const departmentTouchedRef = useRef(false);
   const { bindSnapshot, persistNow, clearDraft, applyDraftOnce } = usePullEntryFormDraft(
     'kuaizhizao:inbound-work-order-pull',
   );
@@ -175,6 +190,9 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
       locationCode,
       batchNumber,
       serialNumbers,
+      productionDate: productionDate ? productionDate.format('YYYY-MM-DD') : null,
+      expiryDate: expiryDate ? expiryDate.format('YYYY-MM-DD') : null,
+      departmentId: departmentId ?? null,
       receiptTime,
       receiptNotes,
       receiverUuid: receiverHook.receiverUuid,
@@ -188,6 +206,9 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
     locationCode,
     batchNumber,
     serialNumbers,
+    productionDate,
+    expiryDate,
+    departmentId,
     receiptTime,
     receiptNotes,
     receiverHook.receiverUuid,
@@ -195,6 +216,15 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
     bindSnapshot,
     persistNow,
   ]);
+
+  // 经办部门默认当前登录人所在部门（部门树晚到也能补上；草稿恢复或用户改过的不覆盖）
+  const currentUserDepartmentUuid = String(currentUser?.department?.uuid ?? '').trim();
+  useEffect(() => {
+    if (departmentTouchedRef.current || departmentId != null) return;
+    if (!currentUserDepartmentUuid || !departmentOptions.options.length) return;
+    const hit = departmentOptions.options.find((o) => o.uuid === currentUserDepartmentUuid);
+    if (hit) setDepartmentId(hit.value);
+  }, [currentUserDepartmentUuid, departmentId, departmentOptions.options]);
 
   useEffect(() => {
     if (!(Number.isFinite(woId) && woId > 0)) {
@@ -266,6 +296,15 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
           if (typeof draft.batchNumber === 'string') setBatchNumber(draft.batchNumber);
           if (Array.isArray(draft.serialNumbers)) {
             setSerialNumbers(draft.serialNumbers.map((s) => String(s).trim()).filter(Boolean));
+          }
+          const draftProductionDate = draft.productionDate ? coerceFormDate(draft.productionDate) : null;
+          if (draftProductionDate) setProductionDate(draftProductionDate);
+          const draftExpiryDate = draft.expiryDate ? coerceFormDate(draft.expiryDate) : null;
+          if (draftExpiryDate) setExpiryDate(draftExpiryDate);
+          const draftDepartmentId = draftOptionalNumber(draft.departmentId);
+          if (draftDepartmentId != null) {
+            departmentTouchedRef.current = true;
+            setDepartmentId(draftDepartmentId);
           }
           if (draft.receiptTime != null && draft.receiptTime !== '') {
             receiptFromDraft = resolveInboundReceiptDate(draft.receiptTime);
@@ -361,6 +400,14 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
         ? serialNumbers.map((s) => String(s).trim()).filter(Boolean)
         : undefined,
     };
+    // 行仓库 = 表头所选入库仓；生产日期 / 有效期没填由后端按入库日期 / 保质期落
+    const linePayload = {
+      line_no: 1,
+      warehouse_id: warehouseId,
+      warehouse_name: whOpt.name,
+      production_date: toApiDateString(productionDate),
+      expiry_date: toApiDateString(expiryDate),
+    };
 
     setSubmitting(true);
     try {
@@ -371,6 +418,11 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
           : {}),
         receiver_id: receiverHook.receiverId,
         receiver_name: receiverHook.receiverName.trim() || undefined,
+        // 留空不带：后端按入库人 → 制单人所在部门落
+        department_id: departmentId,
+        attachments: normalizeDocumentAttachments(
+          attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+        ),
         notes: receiptNotes.trim() || undefined,
       };
 
@@ -397,6 +449,10 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
               unqualified_quantity: 0,
               quality_status: '合格',
               status: '待入库',
+              // 半成品明细行也带工单：一张入库单可合并多张工单，行工单是各行来源
+              work_order_id: woId,
+              work_order_code: preview.work_order_code,
+              ...linePayload,
               ...lineLocationPayload,
               ...trackingPayload,
             },
@@ -435,6 +491,9 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
               unqualified_quantity: 0,
               quality_status: '合格',
               status: '待入库',
+              work_order_id: woId,
+              work_order_code: preview.work_order_code,
+              ...linePayload,
               ...lineLocationPayload,
               ...trackingPayload,
             },
@@ -605,6 +664,39 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
             </Space>
           );
         },
+      },
+      {
+        // 批次日期（选填）：没填由后端按入库日期 / 物料保质期落；未启用批号管理的物料行不录
+        title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+        dataIndex: 'production_date',
+        width: 140,
+        render: () =>
+          isMaterialBatchEntryEnabled(trackingFlags, lineMaterialMeta?.batchManaged) ? (
+            <DatePicker
+              size="small"
+              style={{ width: '100%' }}
+              value={productionDate}
+              onChange={(v) => setProductionDate(v ? v.startOf('day') : null)}
+            />
+          ) : (
+            '—'
+          ),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+        dataIndex: 'expiry_date',
+        width: 140,
+        render: () =>
+          isMaterialBatchEntryEnabled(trackingFlags, lineMaterialMeta?.batchManaged) ? (
+            <DatePicker
+              size="small"
+              style={{ width: '100%' }}
+              value={expiryDate}
+              onChange={(v) => setExpiryDate(v ? v.startOf('day') : null)}
+            />
+          ) : (
+            '—'
+          ),
       },
       {
         title: t('app.kuaizhizao.warehouseInbound.col.serialNo'),
@@ -784,6 +876,25 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
                     <InboundEntryReceiverField hook={receiverHook} />
                   </Col>
                   <Col xs={24} sm={12} lg={6}>
+                    <Form.Item label={t('field.document.department')}>
+                      <UniDropdown
+                        placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+                        showSearch
+                        allowClear
+                        loading={departmentOptions.loading}
+                        style={{ width: '100%' }}
+                        options={departmentOptions.options}
+                        value={departmentId}
+                        onChange={(val) => {
+                          departmentTouchedRef.current = true;
+                          setDepartmentId(
+                            val != null && val !== '' && Number(val) > 0 ? Number(val) : undefined,
+                          );
+                        }}
+                      />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={12} lg={6}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.defaultWarehouse')} required>
                       <Select
                         style={{ width: '100%' }}
@@ -833,6 +944,15 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
 
             {preview && (
               <Form layout="vertical" requiredMark={false} style={{ marginTop: PAGE_SPACING.BLOCK_GAP }}>
+                <InboundEntryAttachmentsSection
+                  category={
+                    receiptType === 'semi_finished_goods'
+                      ? 'semi_finished_goods_receipt_attachments'
+                      : 'finished_goods_receipt_attachments'
+                  }
+                  fileList={attachments}
+                  onChange={setAttachments}
+                />
                 <InboundEntryRemarksSection value={receiptNotes} onChange={setReceiptNotes} />
               </Form>
             )}

@@ -92,6 +92,9 @@ class ScrapRecordService(AppBaseService[ScrapRecord]):
                 scrap_record.confirmed_at = resolve_business_datetime()
                 scrap_record.confirmed_by = approved_by
                 scrap_record.confirmed_by_name = user_info["name"]
+                # 审计列：最后修改人 = 确认人
+                scrap_record.updated_by = approved_by
+                scrap_record.updated_by_name = user_info["name"]
                 await scrap_record.save()
 
                 # 更新工单数量（扣减报废数量）
@@ -152,6 +155,8 @@ class ScrapRecordService(AppBaseService[ScrapRecord]):
 
                 scrap_record.status = 'cancelled'
                 scrap_record.remarks = (scrap_record.remarks or '') + f"\n[审批驳回] {to_api_isoformat(resolve_business_datetime())} 由 {user_info['name']} 驳回，原因：{rejection_reason}"
+                scrap_record.updated_by = approved_by
+                scrap_record.updated_by_name = user_info["name"]
                 await scrap_record.save()
 
                 logger.info(f"报废记录 {scrap_record.code} 审批驳回，审批人: {user_info['name']}, 原因: {rejection_reason}")
@@ -300,6 +305,7 @@ class ScrapRecordService(AppBaseService[ScrapRecord]):
         limit: int = 100,
         work_order_id: Optional[int] = None,
         operation_id: Optional[int] = None,
+        reporting_record_id: Optional[int] = None,
         status: Optional[str] = None,
         scrap_type: Optional[str] = None,
         date_start: Optional[datetime] = None,
@@ -314,6 +320,7 @@ class ScrapRecordService(AppBaseService[ScrapRecord]):
             limit: 限制数量
             work_order_id: 工单ID（可选）
             operation_id: 工序ID（可选）
+            reporting_record_id: 报工记录ID（可选，只看这张报工开的报废）
             status: 状态（可选）
             scrap_type: 报废类型（可选）
             date_start: 开始日期（可选）
@@ -329,6 +336,8 @@ class ScrapRecordService(AppBaseService[ScrapRecord]):
             query &= Q(work_order_id=work_order_id)
         if operation_id:
             query &= Q(operation_id=operation_id)
+        if reporting_record_id:
+            query &= Q(reporting_record_id=int(reporting_record_id))
         if status:
             query &= Q(status=status)
         if scrap_type:
@@ -358,3 +367,16 @@ class ScrapRecordService(AppBaseService[ScrapRecord]):
         resp = ScrapRecordResponse.model_validate(scrap)
         resp.lifecycle = get_scrap_record_lifecycle(scrap, milestones=milestones)
         return resp
+
+    async def list_scrap_records_by_reporting(
+        self,
+        tenant_id: int,
+        reporting_record_id: int,
+    ) -> List[ScrapRecordResponse]:
+        """某张报工记录开的全部报废记录（报工详情里的「报废记录」区，按开单先后）。"""
+        scrap_records = await ScrapRecord.filter(
+            tenant_id=tenant_id,
+            reporting_record_id=int(reporting_record_id),
+            deleted_at__isnull=True,
+        ).order_by('id').all()
+        return [ScrapRecordResponse.model_validate(scrap) for scrap in scrap_records]

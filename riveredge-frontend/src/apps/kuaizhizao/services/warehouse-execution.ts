@@ -378,6 +378,56 @@ export interface EnsureOqcForSalesDeliveryResult {
   message?: string | null;
 }
 
+/** 生产领料取单录入行（工单取单 / 补料申请下推共用）；批次日期没录由后端按批号档案取 */
+export type ProductionPickingPullLine = {
+  material_id: number;
+  material_code: string;
+  material_name: string;
+  material_unit: string;
+  issue_quantity: number;
+  line_no?: number;
+  warehouse_id?: number;
+  warehouse_name?: string;
+  location_id?: number;
+  location_code?: string;
+  batch_number?: string;
+  production_date?: string;
+  expiry_date?: string;
+  serial_numbers?: string[];
+  notes?: string;
+  aux_quantity?: number;
+  aux_unit?: string;
+  unit_conversion_rate?: number;
+};
+
+export type ProductionPickingPullRequest = {
+  work_order_id?: number;
+  material_call_id?: number;
+  warehouse_id?: number;
+  warehouse_name?: string;
+  picker_id?: number;
+  picker_name?: string;
+  picking_time?: string;
+  notes?: string;
+  attachments?: Array<Record<string, unknown>>;
+  lines: ProductionPickingPullLine[];
+};
+
+/** 发起叫料时来源仓 / 目标线边仓的解析结果（与后端建单时的解析同一规则） */
+export type MaterialCallWarehousePreviewItem = {
+  resolved: boolean;
+  warehouse_id?: number | null;
+  warehouse_name?: string | null;
+  /** 没解析到的原因码：*_ambiguous（关联了多个）/ *_not_found（没配） */
+  reason?: string | null;
+  message?: string | null;
+};
+
+export type MaterialCallWarehousePreview = {
+  source_warehouse: MaterialCallWarehousePreviewItem;
+  target_warehouse: MaterialCallWarehousePreviewItem;
+};
+
 export const warehouseApi = {
   productionPicking: {
     list: async (params?: any) => apiRequest('/apps/kuaizhizao/production-pickings', { method: 'GET', params }),
@@ -448,28 +498,8 @@ export const warehouseApi = {
         },
       }),
     /** 工单加载创建生产领料单（单条、带明细） */
-    pullFromWorkOrder: async (data: {
-      work_order_id: number;
-      warehouse_id?: number;
-      warehouse_name?: string;
-      picker_id?: number;
-      picker_name?: string;
-      picking_time?: string;
-      notes?: string;
-      lines: Array<{
-        material_id: number;
-        material_code: string;
-        material_name: string;
-        material_unit: string;
-        issue_quantity: number;
-        warehouse_id?: number;
-        warehouse_name?: string;
-        location_id?: number;
-        location_code?: string;
-        batch_number?: string;
-        serial_numbers?: string[];
-      }>;
-    }) => apiRequest('/apps/kuaizhizao/production-pickings/pull-from-work-order', { method: 'POST', data }),
+    pullFromWorkOrder: async (data: ProductionPickingPullRequest & { work_order_id: number }) =>
+      apiRequest('/apps/kuaizhizao/production-pickings/pull-from-work-order', { method: 'POST', data }),
     /** 获取仓库主动备料提醒列表 */
     getMaterialPrepReminders: async (params?: { skip?: number; limit?: number }) =>
       apiRequest('/apps/kuaizhizao/production-pickings/material-prep-reminders', { method: 'GET', params }),
@@ -526,9 +556,19 @@ export const warehouseApi = {
   materialCall: {
     list: async (params?: any) => apiRequest('/apps/kuaizhizao/material-calls', { method: 'GET', params }),
     create: async (data: any) => apiRequest('/apps/kuaizhizao/material-calls', { method: 'POST', data }),
-    /** 整单叫料：按工单齐套缺料批量生成多条叫料 */
-    batchFromWorkOrder: async (data: { work_order_id: number }) =>
+    /** 整单叫料：按工单齐套缺料生成一张叫料单、多行明细；仓库没传时后端按工单解析 */
+    batchFromWorkOrder: async (data: {
+      work_order_id: number;
+      source_warehouse_id?: number;
+      target_warehouse_id?: number;
+    }) =>
       apiRequest('/apps/kuaizhizao/material-calls/batch-from-work-order', { method: 'POST', data }),
+    /** 发起叫料前预览这张工单的来源仓 / 目标线边仓 */
+    warehousePreview: async (workOrderId: number) =>
+      apiRequest<MaterialCallWarehousePreview>('/apps/kuaizhizao/material-calls/warehouse-preview', {
+        method: 'GET',
+        params: { work_order_id: workOrderId },
+      }),
     update: async (id: number, data: any) => apiRequest(`/apps/kuaizhizao/material-calls/${id}`, { method: 'PATCH', data }),
     get: async (id: number) => apiRequest(`/apps/kuaizhizao/material-calls/${id}`, { method: 'GET' }),
     cancel: async (id: number) => apiRequest(`/apps/kuaizhizao/material-calls/${id}/cancel`, { method: 'POST' }),
@@ -536,29 +576,9 @@ export const warehouseApi = {
       apiRequest(`/apps/kuaizhizao/material-calls/${id}/push-production-picking/preview`, { method: 'GET' }),
     pushProductionPicking: async (
       id: number,
-      data: {
-        material_call_id: number;
-        warehouse_id?: number;
-        warehouse_name?: string;
-        picker_id?: number;
-        picker_name?: string;
-        picking_time?: string;
-        notes?: string;
-        lines: Array<{
-          material_id: number;
-          material_code: string;
-          material_name: string;
-          material_unit: string;
-          issue_quantity: number;
-          warehouse_id?: number;
-          warehouse_name?: string;
-          location_id?: number;
-          location_code?: string;
-          batch_number?: string;
-          serial_numbers?: string[];
-        }>;
-      },
-    ) => apiRequest(`/apps/kuaizhizao/material-calls/${id}/push-production-picking`, { method: 'POST', data }),
+      data: ProductionPickingPullRequest & { material_call_id: number },
+    ) =>
+      apiRequest(`/apps/kuaizhizao/material-calls/${id}/push-production-picking`, { method: 'POST', data }),
     previewPushPurchaseRequisition: async (id: number) =>
       apiRequest(`/apps/kuaizhizao/material-calls/${id}/push-purchase-requisition/preview`, { method: 'GET' }),
     pushPurchaseRequisition: async (id: number, data?: { item_ids?: number[] }) =>

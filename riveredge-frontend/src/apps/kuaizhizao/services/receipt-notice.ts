@@ -45,6 +45,8 @@ export interface ReceiptNoticeItem {
   warehouse_name?: string | null;
   inspection_required?: boolean | null;
   quality_requirements?: string | null;
+  /** 行要求到货日期（承接采购订单行；没有来源行时取表头计划收货日期） */
+  required_date?: string | null;
   notes?: string | null;
   attachments?: Array<{ uid?: string; name?: string; url?: string }> | null;
   aux_quantity?: number | null;

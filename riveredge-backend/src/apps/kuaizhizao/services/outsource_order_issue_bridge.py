@@ -3,21 +3,22 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from tortoise.transactions import in_transaction
 
 from apps.kuaizhizao.models.outsource_order import OutsourceOrder
-from apps.kuaizhizao.models.outsource_work_order import OutsourceMaterialIssue
 from apps.kuaizhizao.models.work_order import WorkOrder
 from apps.kuaizhizao.models.work_order_operation import WorkOrderOperation
 from apps.kuaizhizao.schemas.outsource_work_order import (
     OutsourceMaterialIssueBatchCreate,
     OutsourceMaterialIssueBatchResponse,
+    OutsourceMaterialIssueLineCreate,
     OutsourceMaterialIssuePreviewLine,
     OutsourceMaterialIssuePreviewResponse,
 )
 from apps.kuaizhizao.services.document_action_policy.outsource_order import assert_outsource_order_push_issue
+from apps.kuaizhizao.services.outsource_issue_lines import sum_issued_by_material
 from apps.kuaizhizao.services.outsource_material_issue_service import OutsourceMaterialIssueService
 from apps.kuaizhizao.services.outsource_order_batch_quantity import (
     compute_issued_batch_quantity,
@@ -58,7 +59,7 @@ class OutsourceOrderIssueBridge:
         if out_qty <= 0:
             raise ValidationError("委外数量无效")
         scale_qty = float(out_qty)
-        issued_map = await self._net_issued_by_material(tenant_id, outsource_order_id)
+        issued_map = await sum_issued_by_material(tenant_id, outsource_order_id=outsource_order_id)
 
         message: Optional[str] = None
         try:
@@ -165,54 +166,23 @@ class OutsourceOrderIssueBridge:
             raise NotFoundError(f"工序委外单不存在: {outsource_order_id}")
         assert_outsource_order_push_issue(oo)
 
-        from apps.kuaizhizao.services.warehouse_wo_outsource_pull_service import (
-            _resolve_material_warehouse,
-        )
-
+        # 一次确认生成一张多行发料单（行上没选仓库的按物料默认仓解析，由发料服务处理）；
+        # 发料与开工同一事务，发料失败不留「已开工未发料」
         issue_svc = OutsourceMaterialIssueService()
-        created: List = []
         async with in_transaction():
-            for line in batch.lines:
-                from apps.kuaizhizao.schemas.outsource_work_order import OutsourceMaterialIssueCreate
-
-                wh_id = line.warehouse_id or batch.warehouse_id
-                wh_name = line.warehouse_name or batch.warehouse_name
-                if not wh_id or int(wh_id) <= 0:
-                    label = str(line.material_code or line.material_name or line.material_id)
-                    wh_id, wh_name = await _resolve_material_warehouse(
-                        tenant_id, int(line.material_id), label
-                    )
-
-                issue_data = OutsourceMaterialIssueCreate(
-                    outsource_work_order_id=None,
-                    outsource_work_order_code=None,
-                    outsource_order_id=int(oo.id),
-                    outsource_order_code=str(oo.code or ""),
-                    material_id=line.material_id,
-                    material_code=line.material_code,
-                    material_name=line.material_name,
-                    quantity=line.quantity,
-                    unit=line.unit,
-                    warehouse_id=int(wh_id),
-                    warehouse_name=wh_name,
-                    location_id=line.location_id,
-                    location_name=line.location_name,
-                    batch_number=line.batch_number,
-                    serial_numbers=line.serial_numbers,
-                    issued_at=batch.issued_at,
-                    issued_by=batch.issued_by,
-                    issued_by_name=batch.issued_by_name,
-                    remarks=batch.remarks,
-                )
-                resp = await issue_svc.create_material_issue_for_outsource_order(
-                    tenant_id=tenant_id,
-                    issue_data=issue_data,
-                    outsource_order=oo,
-                    created_by=created_by,
-                )
-                created.append(resp)
-            await self._apply_execution_start(tenant_id, oo, updated_by=created_by)
-        return OutsourceMaterialIssueBatchResponse(created_count=len(created), issues=created)
+            result = await issue_svc.create_material_issues_batch(
+                tenant_id, batch, created_by
+            )
+            # 发料服务锁过本单：锁后重取，再写开工状态
+            locked_oo = await OutsourceOrder.filter(
+                tenant_id=tenant_id,
+                id=int(outsource_order_id),
+                deleted_at__isnull=True,
+            ).first()
+            if not locked_oo:
+                raise NotFoundError(f"工序委外单不存在: {outsource_order_id}")
+            await self._apply_execution_start(tenant_id, locked_oo, updated_by=created_by)
+        return result
 
     async def auto_issue_pending(
         self,
@@ -220,9 +190,6 @@ class OutsourceOrderIssueBridge:
         outsource_order_id: int,
         created_by: int,
     ) -> OutsourceMaterialIssueBatchResponse:
-        from apps.kuaizhizao.schemas.outsource_work_order import (
-            OutsourceMaterialIssueLineCreate,
-        )
         from apps.kuaizhizao.services.warehouse_wo_outsource_pull_service import (
             _resolve_material_warehouse,
         )
@@ -261,22 +228,6 @@ class OutsourceOrderIssueBridge:
             lines=batch_lines,
         )
         return await self.create_issues_batch(tenant_id, outsource_order_id, batch, created_by)
-
-    async def _net_issued_by_material(
-        self,
-        tenant_id: int,
-        outsource_order_id: int,
-    ) -> Dict[int, Decimal]:
-        issues = await OutsourceMaterialIssue.filter(
-            tenant_id=tenant_id,
-            outsource_order_id=int(outsource_order_id),
-            deleted_at__isnull=True,
-        ).all()
-        net: Dict[int, Decimal] = {}
-        for issue in issues:
-            mid = int(issue.material_id)
-            net[mid] = net.get(mid, Decimal("0")) + Decimal(str(issue.quantity or 0))
-        return net
 
     async def _apply_execution_start(
         self,

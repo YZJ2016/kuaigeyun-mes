@@ -7197,6 +7197,19 @@ class DemandComputationService(AppBaseService):
             "warnings": list(results.get("warnings") or []),
         }
 
+    @staticmethod
+    def _sole_demand_item_id(item: Any) -> Optional[int]:
+        """计算行恰好只汇总自一个需求行时返回它；多个需求行合并成一单的，单值回链表达不了，留空。"""
+        ids: Set[int] = set()
+        for raw in getattr(item, "demand_item_ids", None) or []:
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                ids.add(value)
+        return next(iter(ids)) if len(ids) == 1 else None
+
     async def _create_work_order_from_item(
         self,
         tenant_id: int,
@@ -7304,6 +7317,14 @@ class DemandComputationService(AppBaseService):
                 created_by=created_by,
                 allow_draft=allow_draft,
             )
+            # 需求行回链：需求行 / 订单行的「已转工单数量」按它统计，按物料聚合生成的工单缺了它会高估可转量
+            sole_demand_item_id = self._sole_demand_item_id(item)
+            if sole_demand_item_id is not None:
+                from apps.kuaizhizao.models.work_order import WorkOrder
+
+                await WorkOrder.filter(tenant_id=tenant_id, id=work_order.id).update(
+                    demand_item_id=sole_demand_item_id
+                )
             # 与销售直推一致：有 BOM 时写入一阶子件明细，半成品工单不再空白
             qty_dec = item.suggested_work_order_quantity or Decimal("0")
             if qty_dec > 0 and item.material_id:
@@ -7428,10 +7449,13 @@ class DemandComputationService(AppBaseService):
             supplier_name = getattr(supplier, "name", None) or mc.get("outsource_supplier_name", "待指定")
             
             from apps.kuaizhizao.utils.document_amount_write import line_total_qty_unit_price
+            from apps.kuaizhizao.utils.purchase_order_line_amounts import coalesce_purchase_tax_percent
 
             quantity = item.suggested_work_order_quantity or Decimal("0")
             unit_price = Decimal(str(mc.get("outsource_price") or 0))
             total_amount = line_total_qty_unit_price(quantity, unit_price)
+            # 税率与需求计算生成的采购订单同一默认（含税价按系统默认采购税率拆未税金额 / 税额）
+            tax_rate = coalesce_purchase_tax_percent()
             
             from core.utils.timezone_utils import resolve_business_datetime, to_site_date
 
@@ -7446,6 +7470,18 @@ class DemandComputationService(AppBaseService):
                 )
             )
 
+            # MTO / ATO 时带需求所属的销售订单（与生产工单同一口径）：编号、客户、客户订单号、项目名称由建单服务从销售订单补
+            sales_order_id = None
+            if computation.business_mode in ("MTO", "ATO"):
+                demand = await Demand.get_or_none(tenant_id=tenant_id, id=computation.demand_id)
+                if (
+                    demand
+                    and getattr(demand, "demand_type", None) == "sales_order"
+                    and getattr(demand, "source_type", None) == "sales_order"
+                    and getattr(demand, "source_id", None)
+                ):
+                    sales_order_id = demand.source_id
+
             work_order_data = OutsourceWorkOrderCreate(
                 product_id=item.material_id,
                 product_code=item.material_code,
@@ -7457,8 +7493,11 @@ class DemandComputationService(AppBaseService):
                 outsource_operation=outsource_operation or None,
                 unit_price=unit_price,
                 total_amount=total_amount,
+                tax_rate=tax_rate,
                 planned_start_date=planned_start_date,
                 planned_end_date=planned_end_date,
+                required_date=planned_end_date,
+                sales_order_id=sales_order_id,
                 remarks=(
                     None
                     if getattr(self, "_omit_document_notes", False)
@@ -7473,6 +7512,14 @@ class DemandComputationService(AppBaseService):
                 created_by=created_by,
                 allow_draft=allow_draft,
             )
+            # 需求行回链（与生产工单同一口径）
+            sole_demand_item_id = self._sole_demand_item_id(item)
+            if sole_demand_item_id is not None:
+                from apps.kuaizhizao.models.outsource_work_order import OutsourceWorkOrder
+
+                await OutsourceWorkOrder.filter(tenant_id=tenant_id, id=wo.id).update(
+                    demand_item_id=sole_demand_item_id
+                )
 
             result: Dict[str, Any] = {
                 "id": wo.id,

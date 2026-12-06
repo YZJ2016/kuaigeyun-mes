@@ -29,6 +29,59 @@ import type { OutboundIssueType } from '../outbound/outboundHubTypes';
 
 const dash = (v: unknown) => (v != null && String(v).trim() ? String(v) : '—');
 
+const INBOUND_AUX_QUANTITY_TYPES = new Set<InboundReceiptType>([
+  'purchase',
+  'finished_goods',
+  'sales_return',
+  'other_inbound',
+  'material_return',
+  'production_return',
+]);
+
+const OUTBOUND_AUX_QUANTITY_TYPES = new Set<OutboundIssueType>([
+  'production_picking',
+  'sales_delivery',
+  'other_outbound',
+  'material_borrow',
+  'purchase_return',
+]);
+
+function auxQuantityDetailColumn<T>(t: TFunction) {
+  return buildDocumentLineAuxQuantityDetailColumn({ t, width: 120 }) as ColumnsType<T>[number];
+}
+
+function lineNoDetailColumn<T>(t: TFunction): ColumnsType<T>[number] {
+  return {
+    // 行号：下推 / 取单沿用来源行行号，手工建单按明细顺序
+    title: t('app.kuaizhizao.salesOrder.lineNo'),
+    dataIndex: 'line_no',
+    width: 56,
+    render: (v: unknown) => dash(v),
+  };
+}
+
+/** 批次日期（所涉批号的生产日期 / 有效期快照）；租户没开批号管理时不展示 */
+function batchDateDetailColumns<T>(
+  t: TFunction,
+  trackingFlags: WarehouseTrackingFlags,
+): ColumnsType<T> {
+  if (!trackingFlags.batchManagement) return [];
+  return [
+    {
+      title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+      dataIndex: 'production_date',
+      width: 110,
+      render: (v: unknown) => (v ? String(v).slice(0, 10) : '—'),
+    },
+    {
+      title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+      dataIndex: 'expiry_date',
+      width: 110,
+      render: (v: unknown) => (v ? String(v).slice(0, 10) : '—'),
+    },
+  ];
+}
+
 export function renderInboundDetailSerialCell(
   t: TFunction,
   val: unknown,
@@ -215,23 +268,37 @@ export function buildInboundHubDetailLineColumns(
     );
 
   if (receiptType === 'production_return') {
-    return withTracking([
-      ...materialCols,
-      {
-        title: t('common.unit'),
-        dataIndex: 'material_unit',
-        width: 72,
-        render: (_: unknown, row) => renderUnitCell(row),
-      },
-      {
-        title: t('app.kuaizhizao.warehouseInbound.col.returnQty'),
-        dataIndex: 'return_quantity',
-        width: 120,
-        align: 'right' as const,
-        render: (_: unknown, row) =>
-          qtyRender(row.return_quantity, String(row.material_unit ?? row.unit ?? '')),
-      },
-    ]);
+    return appendWarehouseLineAmountColumns(
+      filterWarehouseTrackingColumns(
+        [
+          lineNoDetailColumn<InboundHubDetailLineRow>(t),
+          ...materialCols,
+          {
+            title: t('common.unit'),
+            dataIndex: 'material_unit',
+            width: 72,
+            render: (_: unknown, row) => renderUnitCell(row),
+          },
+          {
+            title: t('app.kuaizhizao.warehouseInbound.col.returnQty'),
+            dataIndex: 'return_quantity',
+            width: 120,
+            align: 'right' as const,
+            render: (_: unknown, row) =>
+              qtyRender(row.return_quantity, String(row.material_unit ?? row.unit ?? '')),
+          },
+          // 副数量：回链领料行时随领料行（按退料比例折算），也可在取单页手录
+          auxQuantityDetailColumn<InboundHubDetailLineRow>(t),
+          ...inboundTrackingTailCols(t),
+          ...batchDateDetailColumns<InboundHubDetailLineRow>(t, trackingFlags),
+          { title: t('common.remark'), dataIndex: 'notes', render: (v: unknown) => dash(v) },
+        ],
+        trackingFlags,
+      ),
+      t,
+      showAmount,
+      fieldResource,
+    );
   }
 
   if (receiptType === 'purchase') {
@@ -280,6 +347,19 @@ export function buildInboundHubDetailLineColumns(
           t,
           DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.purchaseReceipt,
         ) as ColumnsType<InboundHubDetailLineRow>[number],
+        // 批次日期：收货时录入或承接收货通知 / 订单行（模型字段 manufacturing_date 即生产日期）
+        {
+          title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+          dataIndex: 'manufacturing_date',
+          width: 110,
+          render: (v: unknown) => (v ? String(v).slice(0, 10) : '—'),
+        },
+        {
+          title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+          dataIndex: 'expiry_date',
+          width: 110,
+          render: (v: unknown) => (v ? String(v).slice(0, 10) : '—'),
+        },
       ],
       -3,
     );
@@ -332,6 +412,53 @@ export function buildInboundHubDetailLineColumns(
             render: (_: unknown, row) => renderUnitCell(row),
           },
           ...inboundTrackingTailCols(t),
+        ],
+        trackingFlags,
+      ),
+      t,
+      showAmount,
+      fieldResource,
+    );
+  }
+
+  if (receiptType === 'finished_goods' || receiptType === 'semi_finished_goods') {
+    return appendWarehouseLineAmountColumns(
+      filterWarehouseTrackingColumns(
+        [
+          lineNoDetailColumn<InboundHubDetailLineRow>(t),
+          {
+            // 行工单：成品 / 半成品入库明细行各自的来源工单（一张入库单可合并多张工单）
+            title: t('app.kuaizhizao.warehouseInbound.col.workOrderCode'),
+            dataIndex: 'work_order_code',
+            width: 132,
+            ellipsis: true,
+            render: (v: unknown) => dash(v),
+          },
+          ...materialCols,
+          {
+            title: t('common.quantity'),
+            dataIndex: 'receipt_quantity',
+            width: 100,
+            align: 'right' as const,
+            render: (_: unknown, row) => formatQuantity(row.receipt_quantity),
+          },
+          auxQuantityDetailColumn<InboundHubDetailLineRow>(t),
+          {
+            title: t('common.unit'),
+            dataIndex: 'material_unit',
+            width: 72,
+            render: (_: unknown, row) => renderUnitCell(row),
+          },
+          {
+            title: t('app.kuaizhizao.quality.common.columns.qualityStatus'),
+            dataIndex: 'quality_status',
+            width: 96,
+            render: (v: unknown) => dash(v),
+          },
+          // 行仓库：确认入库 / 撤回冲减只认行上自己的仓库与库位
+          ...inboundTrackingTailCols(t),
+          ...batchDateDetailColumns<InboundHubDetailLineRow>(t, trackingFlags),
+          { title: t('common.remark'), dataIndex: 'notes', render: (v: unknown) => dash(v) },
         ],
         trackingFlags,
       ),
@@ -417,6 +544,7 @@ export function buildOutboundHubDetailLineColumns(
 
   if (outboundType === 'production_picking') {
     return [
+      lineNoDetailColumn<Record<string, unknown>>(t),
       { title: t('app.kuaizhizao.warehouseOutbound.col.materialCode'), dataIndex: 'material_code', width: 120 },
       { title: t('app.kuaizhizao.warehouseOutbound.col.materialName'), dataIndex: 'material_name', width: 150 },
       {
@@ -449,6 +577,9 @@ export function buildOutboundHubDetailLineColumns(
       },
       { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
       ...tail,
+      // 批次日期：所发批号的生产日期 / 有效期快照（录了批号才取）
+      ...batchDateDetailColumns<Record<string, unknown>>(t, trackingFlags),
+      { title: t('common.remark'), dataIndex: 'notes', render: (v: unknown) => dash(v) },
     ];
   }
 

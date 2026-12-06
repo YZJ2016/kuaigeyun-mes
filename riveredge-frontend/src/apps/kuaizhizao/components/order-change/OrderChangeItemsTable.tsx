@@ -1,10 +1,15 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, DatePicker, InputNumber, Space, Table, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined, RollbackOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import { UniMaterialSelect } from '../../../../components/uni-material-select';
 import { MaterialUnitSelect, fetchMaterialForUnitSelectCache } from '../../../../components/material-unit-select';
+import { OrderLineVariantAttributesCell } from '../../../master-data/components/OrderLineVariantAttributesCell';
+import {
+  formatVariantAttributesSummary,
+  parseVariantAttributesValue,
+} from '../../../master-data/components/VariantAttributeFields';
 import type { Material } from '../../../master-data/types/material';
 import type { OrderChangeItem } from '../../services/sales-order-change';
 import { formatDateTime } from '../../../../utils/format';
@@ -133,6 +138,31 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
   // 点「更换」再出下拉（此前选完仍显示「选择物料」占位）
   const [repickingMaterialIndex, setRepickingMaterialIndex] = useState<number | null>(null);
 
+  // 属性录入格要按物料对象判断是不是配置件：新增行选中的物料对象留在这里，编辑回填的行按 id 补取
+  const [pickedMaterials, setPickedMaterials] = useState<Material[]>([]);
+  useEffect(() => {
+    if (side !== 'sales' || !editable) return;
+    const missing = items.filter(
+      (row) =>
+        row.change_type === 'LINE_ADD' &&
+        row.material_id &&
+        !pickedMaterials.some((m) => m.id === Number(row.material_id)),
+    );
+    if (!missing.length) return;
+    let cancelled = false;
+    missing.forEach((row) => {
+      void fetchMaterialForUnitSelectCache(Number(row.material_id)).then((mat) => {
+        if (cancelled || !mat) return;
+        setPickedMaterials((prev) =>
+          prev.some((m) => m.id === mat.id) ? prev : [...prev, mat],
+        );
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [editable, items, pickedMaterials, side]);
+
   const updateItem = (index: number, patch: Partial<OrderChangeItem>) => {
     if (!onChange) return;
     const next = latestItemsRef.current.map((row, i) => {
@@ -242,11 +272,16 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
       material_spec: material.specification,
       material_model: material.model,
       material_unit: material.baseUnit,
+      // 换了物料，原先配置的属性组合不再适用
+      after_variant_attributes: null,
       // 新增行税率必填：行上还没填时取物料默认税率（与销售订单 / 发货通知的新行同口径）
       ...(row?.tax_rate == null && material.defaults?.defaultTaxRate != null
         ? { tax_rate: material.defaults.defaultTaxRate }
         : {}),
     });
+    setPickedMaterials((prev) =>
+      prev.some((m) => m.id === material.id) ? prev : [...prev, material],
+    );
     void repriceLineIfAllowed(index, material, qty);
   };
 
@@ -295,6 +330,36 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
           );
         },
       },
+      ...(side === 'sales'
+        ? [
+            {
+              // 原单行的属性在订单行上，变更单不改它；新增行的属性在这里配置，生效时落到新订单行
+              title: t('app.kuaizhizao.salesOrder.variantAttributes', '属性'),
+              dataIndex: 'after_variant_attributes',
+              width: 160,
+              render: (_: unknown, row: OrderChangeItem, index: number) => {
+                if (row.change_type !== 'LINE_ADD') return '—';
+                if (!editable) {
+                  const summary = formatVariantAttributesSummary(
+                    parseVariantAttributesValue(row.after_variant_attributes),
+                  );
+                  return summary || '—';
+                }
+                if (!row.material_id) return '—';
+                return (
+                  <OrderLineVariantAttributesCell
+                    materials={pickedMaterials}
+                    materialId={row.material_id}
+                    value={row.after_variant_attributes}
+                    onValueChange={(next) =>
+                      updateItem(index, { after_variant_attributes: next ?? null })
+                    }
+                  />
+                );
+              },
+            },
+          ]
+        : []),
       {
         title: t('app.kuaizhizao.orderChange.colMaterialSpec'),
         dataIndex: 'material_spec',
@@ -559,7 +624,7 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
     }
 
     return cols;
-  }, [editable, items, pricing, repriceLineIfAllowed, side, t]);
+  }, [editable, items, pickedMaterials, pricing, repriceLineIfAllowed, side, t]);
 
   return (
     <div style={{ marginBottom: 24 }}>
@@ -587,8 +652,8 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
           size="small"
           pagination={false}
           scroll={{
-            // 销售侧多一列税率（96）；副数量两列销售、采购都有（新增行里是副单位 + 副数量）；销售新增行单价带赠品勾选
-            x: side === 'purchase' ? 1600 : side === 'sales' ? 1874 : 1688,
+            // 销售侧多一列税率（96）与属性（160）；副数量两列销售、采购都有（新增行里是副单位 + 副数量）；销售新增行单价带赠品勾选
+            x: side === 'purchase' ? 1600 : side === 'sales' ? 2034 : 1688,
             ...(bodyMaxHeight != null ? { y: bodyMaxHeight } : {}),
           }}
           dataSource={items}

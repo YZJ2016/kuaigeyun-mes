@@ -29,6 +29,7 @@ class FinishedGoodsReceiptItem(
     """
     tenant_id = fields.IntField(description="租户ID")
     receipt_id = fields.IntField(description="入库单ID")
+    line_no = fields.IntField(null=True, description="行号")
     work_order_id = fields.IntField(null=True, description="来源工单ID（按行）")
     work_order_code = fields.CharField(max_length=50, null=True, description="来源工单编码（按行）")
     material_id = fields.IntField(description="物料ID")
@@ -44,12 +45,15 @@ class FinishedGoodsReceiptItem(
     unqualified_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="不合格数量")
 
     # 库位信息
+    warehouse_id = fields.IntField(null=True, description="行入库仓库ID")
+    warehouse_name = fields.CharField(max_length=100, null=True, description="行入库仓库名称")
     location_id = fields.IntField(null=True, description="库位ID")
     location_code = fields.CharField(max_length=50, null=True, description="库位编码")
 
     # 批次信息
     batch_number = fields.CharField(max_length=50, null=True, description="批次号")
     serial_numbers = fields.JSONField(null=True, description="序列号列表（JSON数组）")
+    production_date = fields.DateField(null=True, description="生产日期")
     expiry_date = fields.DateField(null=True, description="到期日期")
 
     production_inbound_notice_item_id = fields.IntField(

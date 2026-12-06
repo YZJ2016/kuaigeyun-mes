@@ -43,6 +43,15 @@ from apps.kuaizhizao.schemas.outsource_work_order import (
 )
 from apps.master_data.models.material import Material
 from apps.master_data.models.supplier import Supplier
+from apps.master_data.services.sync_association_service import material_snapshot_unit_name
+from apps.kuaizhizao.utils.document_sales_order_snapshot import resolve_sales_order_snapshot
+from apps.kuaizhizao.utils.document_staff_snapshot import snapshot_department_field
+from apps.kuaizhizao.utils.outsource_document_header import (
+    resolve_outsource_currency_fields,
+    resolve_outsource_price_fields,
+    resolve_outsource_supplier_contact_fields,
+)
+from apps.kuaizhizao.utils.production_record_snapshot import clean_snapshot_text
 from apps.kuaizhizao.utils.material_source_helper import (
     get_material_source_type,
     validate_material_source_config,
@@ -54,7 +63,7 @@ from apps.kuaizhizao.utils.outsource_operation_helper import (
     display_outsource_operation,
     normalize_outsource_operation_value,
 )
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime, today_site_str, to_site_date
 from apps.kuaizhizao.utils.outsource_work_order_state import (
     apply_outsource_work_order_execution_start,
     apply_outsource_work_order_receipt_completion,
@@ -76,6 +85,9 @@ OUTSOURCE_WORK_ORDER_SORTABLE_FIELDS = frozenset({
     "status",
     "planned_start_date",
     "planned_end_date",
+    "order_date",
+    "required_date",
+    "customer_name",
     "issued_quantity",
     "received_quantity",
     "qualified_quantity",
@@ -299,6 +311,40 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
                 provided_pay,
             )
 
+            # 表头快照与账款口径（写路径取值，列表与详情直接读）
+            price_fields = resolve_outsource_price_fields(
+                total_amount=total_amount,
+                price_type=work_order_data.price_type,
+                tax_rate=work_order_data.tax_rate,
+            )
+            currency_fields = resolve_outsource_currency_fields(
+                supplier,
+                currency=work_order_data.currency,
+                exchange_rate=work_order_data.exchange_rate,
+            )
+            contact_fields = resolve_outsource_supplier_contact_fields(
+                supplier,
+                supplier_contact=work_order_data.supplier_contact,
+                supplier_phone=work_order_data.supplier_phone,
+            )
+            department_fields = await snapshot_department_field(work_order_data.department_id)
+            sales_fields = await resolve_sales_order_snapshot(
+                tenant_id,
+                work_order_data.sales_order_id,
+                {
+                    "sales_order_code": work_order_data.sales_order_code,
+                    "customer_id": work_order_data.customer_id,
+                    "customer_name": work_order_data.customer_name,
+                    "customer_order_no": work_order_data.customer_order_no,
+                    "project_name": work_order_data.project_name,
+                    # 优先级：请求体显式传了用请求体，否则随销售订单
+                    "priority": (
+                        clean_snapshot_text(work_order_data.priority, 10) if "priority" in wo_fields_set else None
+                    ),
+                },
+            )
+            priority = sales_fields.pop("priority", None) or "normal"
+
             # 创建委外工单
             outsource_work_order = await OutsourceWorkOrder.create(
                 tenant_id=tenant_id,
@@ -308,6 +354,11 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
                 product_id=product_id,
                 product_code=work_order_data.product_code or material.code,
                 product_name=work_order_data.product_name or material.name,
+                product_spec=clean_snapshot_text(getattr(material, "specification", None), 200),
+                product_model=clean_snapshot_text(getattr(material, "model", None), 200),
+                product_unit=clean_snapshot_text(
+                    await material_snapshot_unit_name(tenant_id, material), 20
+                ),
                 quantity=work_order_data.quantity,
                 supplier_id=supplier_id,
                 supplier_code=supplier_code,
@@ -317,12 +368,20 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
                 unit_price=unit_price,
                 total_amount=total_amount,
                 status=work_order_data.status,
-                priority=work_order_data.priority,
+                priority=priority,
+                order_date=work_order_data.order_date or to_site_date(resolve_business_datetime()),
+                required_date=work_order_data.required_date,
                 planned_start_date=work_order_data.planned_start_date,
                 planned_end_date=work_order_data.planned_end_date,
                 remarks=work_order_data.remarks,
+                attachments=work_order_data.attachments or None,
                 created_by=created_by,
                 created_by_name=user_info["name"],
+                **price_fields,
+                **currency_fields,
+                **contact_fields,
+                **department_fields,
+                **sales_fields,
             )
 
             logger.info(f"创建委外工单成功: {code} - {material.name} ({supplier_name})")
@@ -370,7 +429,7 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
             update_data = work_order_data.model_dump(exclude_unset=True)
             if "status" in update_data:
                 raise ValidationError("委外工单状态不可直接修改，请使用下达/取消/结案等操作")
-            
+
             # 如果更新了数量或单价，重新计算总金额
             if "quantity" in update_data or "unit_price" in update_data:
                 quantity = Decimal(str(update_data.get("quantity", outsource_work_order.quantity)))
@@ -381,6 +440,84 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
                     update_data["total_amount"] = line_total_qty_unit_price(quantity, unit_price)
                 else:
                     update_data["total_amount"] = Decimal("0")
+
+            # 数量 / 单价 / 总金额 / 价格类型 / 税率任一变化：按最终的总金额重算未税金额与税额
+            if any(
+                key in update_data
+                for key in ("quantity", "unit_price", "total_amount", "price_type", "tax_rate")
+            ):
+                update_data.update(
+                    resolve_outsource_price_fields(
+                        total_amount=update_data.get("total_amount", outsource_work_order.total_amount),
+                        price_type=update_data.get("price_type", outsource_work_order.price_type),
+                        tax_rate=update_data.get("tax_rate", outsource_work_order.tax_rate),
+                    )
+                )
+
+            # 币种 / 汇率：汇率没传、且币种被改掉时按新币种重取（供应商默认币种取其汇率，否则 1）
+            if "currency" in update_data or "exchange_rate" in update_data:
+                currency_changed = (
+                    "currency" in update_data
+                    and update_data["currency"] != outsource_work_order.currency
+                )
+                supplier = await Supplier.filter(
+                    tenant_id=tenant_id,
+                    id=outsource_work_order.supplier_id,
+                    deleted_at__isnull=True,
+                ).first()
+                update_data.update(
+                    resolve_outsource_currency_fields(
+                        supplier,
+                        currency=update_data.get("currency", outsource_work_order.currency),
+                        exchange_rate=update_data.get("exchange_rate")
+                        if "exchange_rate" in update_data
+                        else (None if currency_changed else outsource_work_order.exchange_rate),
+                    )
+                )
+
+            # 供应商联系人：传了的去首尾空白，传空即清空
+            if "supplier_contact" in update_data:
+                update_data["supplier_contact"] = clean_snapshot_text(update_data["supplier_contact"], 100)
+            if "supplier_phone" in update_data:
+                update_data["supplier_phone"] = clean_snapshot_text(update_data["supplier_phone"], 30)
+
+            # 经办部门：名称以部门主数据为准，传空即清空
+            if "department_id" in update_data:
+                update_data.update(await snapshot_department_field(update_data.pop("department_id")))
+
+            # 销售订单关联字段：换了销售订单时编号重取；仍为空的编号 / 客户 / 客户订单号 / 项目名称按销售订单补
+            if any(
+                key in update_data
+                for key in (
+                    "sales_order_id",
+                    "sales_order_code",
+                    "customer_id",
+                    "customer_name",
+                    "customer_order_no",
+                    "project_name",
+                )
+            ):
+                sales_order_changed = (
+                    "sales_order_id" in update_data
+                    and update_data["sales_order_id"] != outsource_work_order.sales_order_id
+                )
+                update_data.update(
+                    await resolve_sales_order_snapshot(
+                        tenant_id,
+                        update_data.get("sales_order_id", outsource_work_order.sales_order_id),
+                        {
+                            "sales_order_code": None
+                            if sales_order_changed
+                            else update_data.get("sales_order_code", outsource_work_order.sales_order_code),
+                            "customer_id": update_data.get("customer_id", outsource_work_order.customer_id),
+                            "customer_name": update_data.get("customer_name", outsource_work_order.customer_name),
+                            "customer_order_no": update_data.get(
+                                "customer_order_no", outsource_work_order.customer_order_no
+                            ),
+                            "project_name": update_data.get("project_name", outsource_work_order.project_name),
+                        },
+                    )
+                )
 
             # 更新字段
             for key, value in update_data.items():
@@ -535,6 +672,11 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
         planned_start_to: Optional[date] = None,
         created_start_date: Optional[date] = None,
         created_end_date: Optional[date] = None,
+        order_date_from: Optional[date] = None,
+        order_date_to: Optional[date] = None,
+        customer_name: Optional[str] = None,
+        sales_order_code: Optional[str] = None,
+        department_id: Optional[int] = None,
         order_by: Optional[str] = None,
     ) -> OutsourceWorkOrderListResponse:
         """
@@ -547,7 +689,7 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
             status: 状态筛选
             supplier_id: 供应商ID筛选
             product_id: 产品ID筛选
-            keyword: 关键词搜索（编码、名称）
+            keyword: 关键词搜索（编码、名称、产品、供应商、销售订单编码、客户）
 
         Returns:
             OutsourceWorkOrderListResponse: 委外工单列表
@@ -575,6 +717,8 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
                 | Q(name__icontains=kw)
                 | Q(product_name__icontains=kw)
                 | Q(supplier_name__icontains=kw)
+                | Q(sales_order_code__icontains=kw)
+                | Q(customer_name__icontains=kw)
             )
         c = (code or "").strip()
         if c:
@@ -598,6 +742,18 @@ class OutsourceWorkOrderService(AppBaseService[OutsourceWorkOrder]):
             qs = qs.filter(created_at__gte=datetime.combine(created_start_date, time.min))
         if created_end_date is not None:
             qs = qs.filter(created_at__lte=datetime.combine(created_end_date, time.max))
+        if order_date_from is not None:
+            qs = qs.filter(order_date__gte=order_date_from)
+        if order_date_to is not None:
+            qs = qs.filter(order_date__lte=order_date_to)
+        cust = (customer_name or "").strip()
+        if cust:
+            qs = qs.filter(customer_name__icontains=cust)
+        soc = (sales_order_code or "").strip()
+        if soc:
+            qs = qs.filter(sales_order_code__icontains=soc)
+        if department_id:
+            qs = qs.filter(department_id=department_id)
 
         total = await qs.count()
         order_clause = order_by if order_by else "-created_at"

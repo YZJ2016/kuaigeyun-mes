@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Col, Form as AntForm, Input, InputNumber, Row, Select, Space, Spin, Tooltip, Typography } from 'antd';
+import { App, Button, Col, DatePicker, Form as AntForm, Input, InputNumber, Row, Select, Space, Spin, Tooltip, Typography } from 'antd';
 import {
   ProForm,
   ProFormDatePicker,
@@ -62,7 +62,7 @@ import {
 import { SupplierSelectDropdown } from '../../../../master-data/components/SupplierSelectDropdown';
 import { warehouseApi } from '../../../services/production';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
-import { toApiBusinessDocumentDateTime } from '../../../../../utils/formDate';
+import { coerceFormDate, toApiBusinessDocumentDateTime, toApiDateString } from '../../../../../utils/formDate';
 import {
   buildDocumentDetailSpecModelFormColumns,
   withMaterialLineFillMapping,
@@ -217,6 +217,9 @@ function mapPurchaseReceiptDetailLineToForm(
     location_id: positiveId(line.location_id) ?? undefined,
     location_code: line.location_code != null ? String(line.location_code) : '',
     batch_number: line.batch_number != null ? String(line.batch_number) : undefined,
+    // 批次日期随来源行带入（接口字段是 manufacturing_date / expiry_date），表单里可改
+    manufacturing_date: coerceFormDate(line.manufacturing_date) ?? undefined,
+    expiry_date: coerceFormDate(line.expiry_date) ?? undefined,
     aux_quantity: line.aux_quantity != null ? Number(line.aux_quantity) : undefined,
     aux_unit: line.aux_unit != null ? String(line.aux_unit) : undefined,
     unit_conversion_rate:
@@ -258,6 +261,8 @@ const defaultLineItem = {
   location_id: undefined as number | undefined,
   location_code: undefined as string | undefined,
   batch_number: undefined as string | undefined,
+  manufacturing_date: undefined as unknown,
+  expiry_date: undefined as unknown,
   batch_managed: false,
   serial_managed: false,
   serial_numbers: undefined as string[] | undefined,
@@ -1495,6 +1500,59 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
         ),
       },
       {
+        // 批次日期（选填）：台账生产日期 / 有效期取行上的值；未启用批号管理的物料行不录
+        title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+        dataIndex: 'manufacturing_date',
+        width: 140,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item
+            noStyle
+            shouldUpdate={(prev, curr) =>
+              prev?.items?.[index]?.batch_managed !== curr?.items?.[index]?.batch_managed
+            }
+          >
+            {({ getFieldValue }) => {
+              const batchManaged = !!getFieldValue(['items', index, 'batch_managed']);
+              if (!isMaterialBatchEntryEnabled(trackingFlags, batchManaged)) {
+                return <span>—</span>;
+              }
+              return (
+                <AntForm.Item name={[index, 'manufacturing_date']} style={{ margin: 0 }}>
+                  <DatePicker size={DOCUMENT_DETAIL_CONTROL_SIZE} style={{ width: '100%' }} />
+                </AntForm.Item>
+              );
+            }}
+          </AntForm.Item>
+        ),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+        dataIndex: 'expiry_date',
+        width: 140,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item
+            noStyle
+            shouldUpdate={(prev, curr) =>
+              prev?.items?.[index]?.batch_managed !== curr?.items?.[index]?.batch_managed
+            }
+          >
+            {({ getFieldValue }) => {
+              const batchManaged = !!getFieldValue(['items', index, 'batch_managed']);
+              if (!isMaterialBatchEntryEnabled(trackingFlags, batchManaged)) {
+                return <span>—</span>;
+              }
+              return (
+                <AntForm.Item name={[index, 'expiry_date']} style={{ margin: 0 }}>
+                  <DatePicker size={DOCUMENT_DETAIL_CONTROL_SIZE} style={{ width: '100%' }} />
+                </AntForm.Item>
+              );
+            }}
+          </AntForm.Item>
+        ),
+      },
+      {
         title: t('app.kuaizhizao.warehouseInbound.col.serialNo'),
         dataIndex: 'serial_numbers',
         width: 160,
@@ -2071,6 +2129,10 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
                 ? String(it.location_code).trim()
                 : undefined,
             batch_number: String(it.batch_number ?? '').trim() || undefined,
+            // 批次日期（选填）：台账生产日期 / 有效期取行上的值
+            manufacturing_date: toApiDateString(it.manufacturing_date),
+            expiry_date: toApiDateString(it.expiry_date),
+            notes: String(it.notes ?? '').trim() || undefined,
             attachments: normalizeDocumentAttachments(it.attachments as any),
           };
         }),

@@ -32,6 +32,7 @@ import {
   ExceptionWorkbenchLifecycleStepper,
   MaterialShortageImpactBanner,
   buildStandardExceptionLifecycle,
+  formatExceptionQuantityWithUnit,
   renderExceptionWorkbenchNextStepSuffix,
   resolveExceptionNextStepLabel,
 } from '../components/productionExceptionWorkbench';
@@ -66,6 +67,9 @@ interface MaterialShortageException {
   material_id?: number;
   material_code?: string;
   material_name?: string;
+  material_spec?: string;
+  /** 需求 / 可用 / 缺料数量的单位（单位快照上线前的存量记录为空） */
+  material_unit?: string;
   shortage_quantity?: number;
   available_quantity?: number;
   required_quantity?: number;
@@ -282,6 +286,7 @@ const MaterialShortageExceptionsPage: React.FC = () => {
         <MaterialStackedCell
           material_name={record.material_name}
           material_code={record.material_code}
+          material_spec={record.material_spec}
         />
       ),
     },
@@ -290,30 +295,32 @@ const MaterialShortageExceptionsPage: React.FC = () => {
     {
       title: t(`${P}.col.requiredQty`),
       dataIndex: 'required_quantity',
-      width: 100,
-      minWidth: 100,
+      width: 120,
+      minWidth: 120,
       uniTableKeepWidth: true,
       resizable: false,
       align: 'right',
       sorter: true,
       hideInSearch: true,
+      render: (_, record) => formatExceptionQuantityWithUnit(record.required_quantity, record.material_unit),
     },
     {
       title: t(`${P}.col.availableQty`),
       dataIndex: 'available_quantity',
-      width: 100,
-      minWidth: 100,
+      width: 120,
+      minWidth: 120,
       uniTableKeepWidth: true,
       resizable: false,
       align: 'right',
       sorter: true,
       hideInSearch: true,
+      render: (_, record) => formatExceptionQuantityWithUnit(record.available_quantity, record.material_unit),
     },
     {
       title: t(`${P}.col.shortageQty`),
       dataIndex: 'shortage_quantity',
-      width: 100,
-      minWidth: 100,
+      width: 120,
+      minWidth: 120,
       uniTableKeepWidth: true,
       resizable: false,
       align: 'right',
@@ -321,7 +328,7 @@ const MaterialShortageExceptionsPage: React.FC = () => {
       hideInSearch: true,
       render: (_, record) => (
         <span style={{ color: '#ff4d4f', fontWeight: 'bold' }}>
-          {record.shortage_quantity}
+          {formatExceptionQuantityWithUnit(record.shortage_quantity, record.material_unit)}
         </span>
       ),
     },
@@ -387,7 +394,7 @@ const MaterialShortageExceptionsPage: React.FC = () => {
   return (
     <ListPageTemplate>
       <UniTable
-        columnPersistenceId="apps.kuaizhizao.pages.production-execution.material-shortage-exceptions-width-v2"
+        columnPersistenceId="apps.kuaizhizao.pages.production-execution.material-shortage-exceptions-width-v3"
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.materialShortageException)}
         headerTitle={t(`${P}.materialShortage.pageTitle`)}
@@ -537,7 +544,7 @@ const MaterialShortageExceptionsPage: React.FC = () => {
               <p>
                 <strong>{t(`${P}.col.shortageQty`)}:</strong>{' '}
                 <Typography.Text type="danger" strong>
-                  {currentRecord.shortage_quantity}
+                  {formatExceptionQuantityWithUnit(currentRecord.shortage_quantity, currentRecord.material_unit)}
                 </Typography.Text>
               </p>
             </div>
@@ -551,7 +558,7 @@ const MaterialShortageExceptionsPage: React.FC = () => {
             )}
             <ProFormTextArea
               name="remarks"
-              label={t('common.remark')}
+              label={t(`${P}.field.handleRemarks`)}
               placeholder={t(`${P}.placeholder.handleRemarksOptional`)}
               fieldProps={{
                 rows: 4,

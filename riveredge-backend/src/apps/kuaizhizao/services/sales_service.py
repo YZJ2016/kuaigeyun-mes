@@ -50,6 +50,7 @@ from apps.kuaizhizao.services.document_action_policy.enricher import (
 )
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
 from core.utils.timezone_utils import resolve_business_datetime, to_site_date, today_site_str, to_api_isoformat, site_day_bounds_utc
+from apps.kuaizhizao.utils.production_line_fields import resolve_line_numbers
 
 
 class SalesForecastService(AppBaseService[SalesForecast]):
@@ -294,12 +295,16 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             items_data = forecast_data.model_dump().get('items', [])
             created_items: List[SalesForecastItem] = []
             if items_data:
-                for item_data in items_data:
+                # 行号：请求体带了且不重复的按带来的，其余按明细顺序从 1 续编
+                line_numbers = resolve_line_numbers(
+                    len(items_data), [item.get("line_no") for item in items_data]
+                )
+                for item_data, line_no in zip(items_data, line_numbers):
                     created_items.append(
                         await SalesForecastItem.create(
                             tenant_id=tenant_id,
                             forecast_id=forecast.id,
-                            **item_data,
+                            **{**item_data, "line_no": line_no},
                         )
                     )
                 await self._hydrate_forecast_item_snapshots(tenant_id, created_items)
@@ -348,7 +353,7 @@ class SalesForecastService(AppBaseService[SalesForecast]):
         if not forecast:
             raise NotFoundError(f"销售预测不存在: {forecast_id}")
         resp = SalesForecastResponse.model_validate(forecast)
-        item_rows = await SalesForecastItem.filter(tenant_id=tenant_id, forecast_id=forecast_id).order_by("forecast_date").all()
+        item_rows = await SalesForecastItem.filter(tenant_id=tenant_id, forecast_id=forecast_id).order_by("line_no", "id").all()
         await self._hydrate_forecast_item_snapshots(tenant_id, item_rows)
         resp.items = [self._forecast_item_to_response(it) for it in item_rows]
         resp.total_quantity = sum(
@@ -478,7 +483,7 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             # 批量获取明细
             forecast_ids = [f.id for f in forecasts]
             if forecast_ids:
-                all_items = await SalesForecastItem.filter(tenant_id=tenant_id, forecast_id__in=forecast_ids).order_by('forecast_date').all()
+                all_items = await SalesForecastItem.filter(tenant_id=tenant_id, forecast_id__in=forecast_ids).order_by('line_no', 'id').all()
                 await self._hydrate_forecast_item_snapshots(tenant_id, all_items)
                 for item in all_items:
                     items_by_forecast.setdefault(item.forecast_id, []).append(item)
@@ -695,12 +700,15 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             if items_data is not None:
                 await SalesForecastItem.filter(tenant_id=tenant_id, forecast_id=forecast_id).delete()
                 recreated_items: List[SalesForecastItem] = []
-                for item_data in items_data:
+                line_numbers = resolve_line_numbers(
+                    len(items_data), [item.get("line_no") for item in items_data]
+                )
+                for item_data, line_no in zip(items_data, line_numbers):
                     recreated_items.append(
                         await SalesForecastItem.create(
                             tenant_id=tenant_id,
                             forecast_id=forecast_id,
-                            **item_data,
+                            **{**item_data, "line_no": line_no},
                         )
                     )
                 await self._hydrate_forecast_item_snapshots(tenant_id, recreated_items)
@@ -770,7 +778,7 @@ class SalesForecastService(AppBaseService[SalesForecast]):
         forecast = await SalesForecast.get(id=forecast_id)
         items = await SalesForecastItem.filter(
             tenant_id=tenant_id, forecast_id=forecast_id
-        ).order_by("id")
+        ).order_by("line_no", "id")
         if not items:
             raise BusinessLogicError("销售预测无明细，无法自动产生需求")
 
@@ -783,10 +791,15 @@ class SalesForecastService(AppBaseService[SalesForecast]):
         ]
         total_qty = sum(open_qtys)
         demand_items = []
+        # 需求行按预测行顺序连续编行号，并记来源预测明细行 id（被订单冲销完的预测行不进需求，不占号）
+        line_no = 0
         for it, open_qty in zip(items, open_qtys):
             if open_qty <= 0:
                 continue
+            line_no += 1
             demand_items.append({
+                "line_no": line_no,
+                "source_item_id": it.id,
                 "material_id": it.material_id,
                 "material_code": it.material_code,
                 "material_name": it.material_name,
@@ -1000,17 +1013,25 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             # 验证预测存在
             await self.get_sales_forecast_by_id(tenant_id, forecast_id)
 
+            # 追加的行接着已有最大行号顺延（请求体带了合法行号的按带来的）
+            existing_nos = await SalesForecastItem.filter(
+                tenant_id=tenant_id, forecast_id=forecast_id
+            ).values_list("line_no", flat=True)
+            next_line_no = max((int(v or 0) for v in existing_nos), default=0) + 1
+            item_dict = item_data.model_dump(exclude_unset=True)
+            item_dict["line_no"] = resolve_line_numbers(1, [item_dict.get("line_no")], start=next_line_no)[0]
+
             item = await SalesForecastItem.create(
                 tenant_id=tenant_id,
                 forecast_id=forecast_id,
-                **item_data.model_dump(exclude_unset=True)
+                **item_dict
             )
             await self._hydrate_forecast_item_snapshots(tenant_id, [item])
             return self._forecast_item_to_response(item)
 
     async def get_forecast_items(self, tenant_id: int, forecast_id: int) -> List[SalesForecastItemResponse]:
         """获取销售预测明细"""
-        items = await SalesForecastItem.filter(tenant_id=tenant_id, forecast_id=forecast_id).order_by('forecast_date')
+        items = await SalesForecastItem.filter(tenant_id=tenant_id, forecast_id=forecast_id).order_by('line_no', 'id')
         item_list = list(items)
         await self._hydrate_forecast_item_snapshots(tenant_id, item_list)
         return [self._forecast_item_to_response(item) for item in item_list]

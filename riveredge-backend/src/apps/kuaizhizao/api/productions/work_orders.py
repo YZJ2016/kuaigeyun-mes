@@ -2130,14 +2130,7 @@ async def create_outsource_order_from_work_order(
     return await OutsourceService().create_outsource_order_from_work_order(
         tenant_id=tenant_id,
         work_order_id=work_order_id,
-        work_order_operation_id=outsource_data.work_order_operation_id,
-        supplier_id=outsource_data.supplier_id,
-        outsource_quantity=outsource_data.outsource_quantity,
-        unit_price=outsource_data.unit_price,
-        planned_start_date=outsource_data.planned_start_date,
-        planned_end_date=outsource_data.planned_end_date,
-        remarks=outsource_data.remarks,
-        payable_recognition=outsource_data.payable_recognition,
+        outsource_data=outsource_data,
         created_by=current_user.id
     )
 
@@ -2178,6 +2171,13 @@ async def list_outsource_orders(
     planned_start_to: Optional[date] = Query(None, description="计划开始日期止"),
     created_start_date: Optional[date] = Query(None, description="创建日期起"),
     created_end_date: Optional[date] = Query(None, description="创建日期止"),
+    order_date_from: Optional[date] = Query(None, description="单据日期起"),
+    order_date_to: Optional[date] = Query(None, description="单据日期止"),
+    product_name: Optional[str] = Query(None, description="产品名称（模糊搜索）"),
+    customer_name: Optional[str] = Query(None, description="客户名称（模糊搜索）"),
+    sales_order_code: Optional[str] = Query(None, description="销售订单编码（模糊搜索）"),
+    department_id: Optional[int] = Query(None, description="经办部门ID筛选"),
+    priority: Optional[str] = Query(None, description="优先级筛选（low/normal/high/urgent）"),
     order_by: Optional[str] = Query(None, description="排序字段，如 code、-created_at"),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
@@ -2209,6 +2209,13 @@ async def list_outsource_orders(
         planned_start_to=planned_start_to,
         created_start_date=created_start_date,
         created_end_date=created_end_date,
+        order_date_from=order_date_from,
+        order_date_to=order_date_to,
+        product_name=product_name,
+        customer_name=customer_name,
+        sales_order_code=sales_order_code,
+        department_id=department_id,
+        priority=priority,
         order_by=safe_order_by,
     )
 

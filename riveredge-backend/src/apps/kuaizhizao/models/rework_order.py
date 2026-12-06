@@ -77,6 +77,8 @@ class ReworkOrder(BaseModel):
 
     # 基本信息
     code = fields.CharField(max_length=50, description="返工单编码（组织内唯一）")
+    # 返工日期（单据日期）：没填取建单当天
+    rework_date = fields.DateField(null=True, description="返工日期")
     original_work_order_id = fields.IntField(null=True, description="原工单ID（关联WorkOrder）")
     original_work_order_uuid = fields.CharField(max_length=36, null=True, description="原工单UUID")
     start_work_order_operation_id = fields.IntField(
@@ -84,10 +86,30 @@ class ReworkOrder(BaseModel):
         description="返工起始工序（原工单工序 ID；整单返工为原工单首道工序）",
     )
 
+    # 车间（id + 名称快照）：随原工单带出
+    workshop_id = fields.IntField(null=True, description="车间ID")
+    workshop_name = fields.CharField(max_length=200, null=True, description="车间名称")
+
+    # 经办部门（id + 名称快照）：传了部门用部门主数据的名称，没传取原工单生产部门，再没有取制单人所在部门
+    department_id = fields.IntField(null=True, description="经办部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="经办部门名称")
+
+    # 销售订单与客户（id + 名称快照）：随原工单带出
+    sales_order_id = fields.IntField(null=True, description="销售订单ID（随原工单）")
+    sales_order_code = fields.CharField(max_length=50, null=True, description="销售订单编码")
+    customer_id = fields.IntField(null=True, description="客户ID")
+    customer_name = fields.CharField(max_length=200, null=True, description="客户名称")
+    customer_order_no = fields.CharField(max_length=100, null=True, description="客户订单号")
+    project_name = fields.CharField(max_length=200, null=True, description="项目名称")
+
     # 产品信息
     product_id = fields.IntField(description="产品ID（关联物料）")
     product_code = fields.CharField(max_length=50, description="产品编码")
     product_name = fields.CharField(max_length=200, description="产品名称")
+    # 产品规格型号 / 单位：取物料主数据
+    product_spec = fields.CharField(max_length=200, null=True, description="产品规格")
+    product_model = fields.CharField(max_length=200, null=True, description="产品型号")
+    product_unit = fields.CharField(max_length=20, null=True, description="产品单位")
 
     # 返工数量
     quantity = fields.DecimalField(max_digits=18, decimal_places=4, description="返工数量")

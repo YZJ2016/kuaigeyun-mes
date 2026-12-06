@@ -11,7 +11,11 @@ from apps.common.base_service import AppBaseService
 from apps.kuaizhizao.constants import DocumentStatus, ReviewStatus
 from apps.kuaizhizao.constants.order_change import OrderChangeApplyStatus
 from apps.kuaizhizao.models.purchase_arrival_delay_report import PurchaseArrivalDelayReport
-from apps.kuaizhizao.models.purchase_order import PurchaseOrder, PurchaseOrderItem
+from apps.kuaizhizao.models.purchase_order import (
+    PurchaseOrder,
+    PurchaseOrderItem,
+    effective_po_item_outstanding,
+)
 from apps.kuaizhizao.schemas.purchase_arrival import (
     ApproveDelayReportRequest,
     PurchaseArrivalDelayReportCreate,
@@ -214,6 +218,19 @@ class PurchaseArrivalDelayService(AppBaseService[PurchaseArrivalDelayReport]):
             raise BusinessLogicError("请先提交延期填报，再提交审核")
         return await self._enter_review(tenant_id, report_id, operator_id, doc)
 
+    async def _approval_summary(self, tenant_id: int, doc: PurchaseArrivalDelayReport) -> str:
+        """审批摘要：采购订单 / 物料 / 未到货数量 / 新交期。
+
+        数量取提交审核时采购行的未到货数量（延期填报不落数量，预警列表按采购行实时展示）。
+        """
+        _order, item = await self._load_po_line(tenant_id, int(doc.purchase_order_item_id))
+        material = " ".join(part for part in (doc.material_code, doc.material_name) if part) or "—"
+        return (
+            f"采购订单: {doc.order_code or '—'}，物料: {material}，"
+            f"未到货数量: {effective_po_item_outstanding(item)}{item.unit or ''}，"
+            f"新交期: {doc.estimated_arrival_date}"
+        )
+
     async def _enter_review(
         self,
         tenant_id: int,
@@ -241,7 +258,7 @@ class PurchaseArrivalDelayService(AppBaseService[PurchaseArrivalDelayReport]):
                     entity_id=int(doc.id),
                     entity_uuid=str(doc.uuid),
                     title=f"到货延期审批: {doc.report_code}",
-                    content=f"采购订单: {doc.order_code or '—'}, 新交期: {doc.estimated_arrival_date}",
+                    content=await self._approval_summary(tenant_id, doc),
                     doc_label="到货延期填报",
                 )
                 doc.status = DocumentStatus.PENDING_REVIEW.value

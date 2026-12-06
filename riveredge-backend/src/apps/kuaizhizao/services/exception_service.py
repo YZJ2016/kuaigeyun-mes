@@ -8,7 +8,7 @@ Date: 2025-01-15
 """
 
 from datetime import date, datetime, time
-from typing import List, Optional
+from typing import Any, List, Optional
 from decimal import Decimal
 
 from tortoise.queryset import Q
@@ -143,6 +143,27 @@ class ExceptionService:
         return material
 
     @staticmethod
+    async def _material_spec(tenant_id: int, material_id: int) -> Optional[str]:
+        """物料规格快照；物料已删除或没填规格时为空（不为一条异常记录让检测失败）。"""
+        material = await Material.get_or_none(tenant_id=tenant_id, id=material_id)
+        if material is None:
+            return None
+        return str(getattr(material, "specification", None) or "").strip()[:200] or None
+
+    @staticmethod
+    def _apply_handle_remarks(exception: Any, remarks: Optional[str]) -> None:
+        """处理说明写 handle_remarks，不覆盖现场提报 / 检测时的备注。
+
+        备注本来为空时（系统检测出的异常）把处理说明同时写进备注：移动端详情只读备注，保持它照常显示。
+        """
+        note = (remarks or "").strip()
+        if not note:
+            return
+        exception.handle_remarks = note
+        if not str(exception.remarks or "").strip():
+            exception.remarks = note
+
+    @staticmethod
     def _normalize_alert_level(value: Optional[str], default: str = "medium") -> str:
         allowed = {"low", "medium", "high", "critical"}
         level = (value or default).strip().lower()
@@ -204,6 +225,9 @@ class ExceptionService:
             material_id=material.id,
             material_code=material.main_code or material.code or "",
             material_name=material.name or "",
+            # 规格 / 单位快照：需求数量按物料基础单位提报
+            material_spec=str(getattr(material, "specification", None) or "").strip()[:200] or None,
+            material_unit=str(getattr(material, "base_unit", None) or "").strip()[:20] or None,
             shortage_quantity=shortage_qty,
             available_quantity=available_qty,
             required_quantity=required_qty,
@@ -430,6 +454,9 @@ class ExceptionService:
                         material_id=material_id,
                         material_code=item.get("material_code", ""),
                         material_name=item.get("material_name", ""),
+                        material_spec=await self._material_spec(tenant_id, material_id),
+                        # 单位取 BOM 需求单位（三个数量都是这个单位）
+                        material_unit=str(item.get("unit") or "").strip()[:20] or None,
                         shortage_quantity=shortage_qty,
                         available_quantity=available_qty,
                         required_quantity=required_qty,
@@ -444,6 +471,11 @@ class ExceptionService:
                     existing.required_quantity = required_qty
                     existing.alert_level = alert_level
                     existing.work_order_code = work_order_code
+                    # 迁移前的存量记录没有规格 / 单位：检测更新时顺手补上
+                    if not existing.material_unit:
+                        existing.material_unit = str(item.get("unit") or "").strip()[:20] or None
+                    if not existing.material_spec:
+                        existing.material_spec = await self._material_spec(tenant_id, material_id)
                     await existing.save()
                     exceptions.append(MaterialShortageExceptionResponse.model_validate(existing))
 
@@ -631,8 +663,7 @@ class ExceptionService:
         exception.handled_by = handled_by
         exception.handled_by_name = user_info["name"]
         exception.handled_at = resolve_business_datetime()
-        if remarks:
-            exception.remarks = remarks
+        self._apply_handle_remarks(exception, remarks)
 
         apply_update_audit(exception, await User.get_or_none(id=handled_by))
         await exception.save()
@@ -838,8 +869,7 @@ class ExceptionService:
         exception.handled_by = handled_by
         exception.handled_by_name = user_info["name"]
         exception.handled_at = resolve_business_datetime()
-        if remarks:
-            exception.remarks = remarks
+        self._apply_handle_remarks(exception, remarks)
 
         apply_update_audit(exception, await User.get_or_none(id=handled_by))
         await exception.save()

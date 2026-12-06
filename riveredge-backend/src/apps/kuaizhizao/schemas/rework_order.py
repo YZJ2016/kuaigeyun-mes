@@ -4,7 +4,7 @@
 定义返工单相关的Pydantic数据验证Schema。
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field, ConfigDict
 from decimal import Decimal
@@ -20,9 +20,14 @@ class ReworkOrderBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     code: Optional[str] = Field(None, description="返工单编码（可选，创建时自动生成）")
+    rework_date: Optional[date] = Field(None, description="返工日期（没填取建单当天）")
     original_work_order_id: Optional[int] = Field(None, description="原工单ID（关联WorkOrder）")
     original_work_order_uuid: Optional[str] = Field(None, max_length=36, description="原工单UUID")
     original_work_order_code: Optional[str] = Field(None, max_length=50, description="原工单号（展示用）")
+
+    # 经办部门（id + 名称快照）：传了部门用部门主数据的名称，没传取原工单生产部门，再没有取制单人所在部门
+    department_id: Optional[int] = Field(None, description="经办部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="经办部门名称")
 
     product_id: int = Field(..., description="产品ID（关联物料）")
     product_code: str = Field(..., max_length=50, description="产品编码")
@@ -194,6 +199,10 @@ class ReworkOrderUpdate(BaseModel):
     """返工单更新Schema（草稿态字段，禁止直接写 status）"""
     model_config = ConfigDict(from_attributes=True)
 
+    rework_date: Optional[date] = Field(None, description="返工日期")
+    # 传了部门 id 时名称按部门主数据快照；传空即清空
+    department_id: Optional[int] = Field(None, description="经办部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="经办部门名称（以部门主数据为准）")
     product_id: Optional[int] = Field(None, description="产品ID")
     product_code: Optional[str] = Field(None, max_length=50, description="产品编码")
     product_name: Optional[str] = Field(None, max_length=200, description="产品名称")
@@ -246,12 +255,27 @@ class ReworkOrderResponse(ReworkOrderBase):
     verification_required: bool = Field(False, description="是否需要复检")
     start_work_order_operation_id: Optional[int] = Field(None, description="起始工序 ID")
     current_operation_link_id: Optional[int] = Field(None, description="当前激活工序行 ID")
+    # 车间、销售订单与客户随原工单带出；产品规格型号 / 单位取物料主数据
+    workshop_id: Optional[int] = Field(None, description="车间ID")
+    workshop_name: Optional[str] = Field(None, description="车间名称")
+    sales_order_id: Optional[int] = Field(None, description="销售订单ID（随原工单）")
+    sales_order_code: Optional[str] = Field(None, description="销售订单编码")
+    customer_id: Optional[int] = Field(None, description="客户ID")
+    customer_name: Optional[str] = Field(None, description="客户名称")
+    customer_order_no: Optional[str] = Field(None, description="客户订单号")
+    project_name: Optional[str] = Field(None, description="项目名称")
+    product_spec: Optional[str] = Field(None, description="产品规格")
+    product_model: Optional[str] = Field(None, description="产品型号")
+    product_unit: Optional[str] = Field(None, description="产品单位")
     status: str = Field(..., description="返工业务状态")
     review_status: Optional[str] = Field(
         "草稿",
         description="审核状态（草稿/SUBMITTED/待审核/已通过/已驳回）",
     )
     completed_quantity: Optional[Decimal] = Field(None, description="完修数量")
+    # 末道已完成工序行上的合格 / 不合格数量（由返工报工派生，不落列）
+    qualified_quantity: Optional[Decimal] = Field(None, description="合格数量（末道已完成工序）")
+    unqualified_quantity: Optional[Decimal] = Field(None, description="不合格数量（末道已完成工序）")
 
     actual_start_date: Optional[datetime] = Field(None, description="实际开始日期")
     actual_end_date: Optional[datetime] = Field(None, description="实际结束日期")
@@ -303,9 +327,21 @@ class ReworkOrderListResponse(BaseModel):
     original_work_order_id: Optional[int]
     original_work_order_uuid: Optional[str]
     original_work_order_code: Optional[str] = None
+    rework_date: Optional[date] = None
+    sales_order_id: Optional[int] = None
+    sales_order_code: Optional[str] = None
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
+    department_id: Optional[int] = None
+    department_name: Optional[str] = None
+    workshop_id: Optional[int] = None
+    workshop_name: Optional[str] = None
     product_id: int
     product_code: str
     product_name: str
+    product_spec: Optional[str] = None
+    product_model: Optional[str] = None
+    product_unit: Optional[str] = None
     quantity: Decimal
     rework_reason: str
     rework_type: str
@@ -364,6 +400,8 @@ class ReworkOrderFromWorkOrderRequest(BaseModel):
     predefined_operation_ids: Optional[List[int]] = Field(None, description="预设路线工序列表")
     planned_start_date: Optional[datetime] = Field(None, description="计划开始时间")
     planned_end_date: Optional[datetime] = Field(None, description="计划结束时间")
+    rework_date: Optional[date] = Field(None, description="返工日期（没填取建单当天）")
+    department_id: Optional[int] = Field(None, description="经办部门（没传取原工单生产部门，再没有取制单人所在部门）")
     remarks: Optional[str] = Field(None, description="备注")
     product_line_code: Optional[str] = Field(None, max_length=50, description="产品线代码")
     assigned_worker_ids: Optional[List[int]] = Field(None, description="创建时指派人员")
@@ -445,6 +483,7 @@ class ReworkReportingCreate(BaseModel):
     work_hours: Decimal = Field(Decimal("0"), description="工时（小时）")
     reported_at: datetime = Field(..., description="报工时间")
     remarks: Optional[str] = Field(None, description="备注")
+    attachments: Optional[Any] = Field(None, description="附件列表")
 
 
 class ReworkReportingOptionItem(BaseModel):

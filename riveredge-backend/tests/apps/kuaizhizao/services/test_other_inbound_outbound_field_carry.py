@@ -181,6 +181,14 @@ def inbound_create_env():
                 new=AsyncMock(return_value={"department_id": 8, "department_name": "生产部"}),
             )
         )
+        # 金蝶集成开关：整组跑时别的用例会把「已配置」留在进程缓存里，这里恒按未配置处理
+        stack.enter_context(
+            patch(
+                "apps.kuaizhizao.services.kingdee_warehouse_write_hooks."
+                "warehouse_kingdee_integration_configured",
+                new=AsyncMock(return_value=False),
+            )
+        )
 
         service = ws.OtherInboundService()
         service.get_user_info = AsyncMock(return_value={"name": "制单人"})

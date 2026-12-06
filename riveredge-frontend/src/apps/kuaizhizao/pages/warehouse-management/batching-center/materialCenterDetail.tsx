@@ -126,7 +126,7 @@ function buildBasicColumns(
         { title: t('app.kuaizhizao.batchingCenter.batchingCode'), dataIndex: 'code' },
         { title: t('app.kuaizhizao.warehouseCommon.colWarehouse'), dataIndex: 'warehouse_name' },
         { title: t('app.kuaizhizao.warehouseCommon.colWorkOrder'), dataIndex: 'work_order_code' },
-        { title: t('app.kuaizhizao.batchingCenter.batchingDate'), dataIndex: 'batching_date', render: (_, r) => formatDateTime(r.batching_date) },
+        { title: t('app.kuaizhizao.batchingCenter.batchingDate'), dataIndex: 'batching_date', render: (_, r) => formatDateTime(r.batching_date as string | undefined) },
         {
           title: t('common.status'),
           dataIndex: 'status',
@@ -145,7 +145,7 @@ function buildBasicColumns(
         { title: t('app.kuaizhizao.warehouseCommon.colDepartment'), dataIndex: 'department_name' },
         { title: t('common.remark'), dataIndex: 'remarks', span: 2 },
         { title: t('app.kuaizhizao.warehouseCommon.colExecutor'), dataIndex: 'executed_by_name' },
-        { title: t('app.kuaizhizao.warehouseCommon.colExecutedAt'), dataIndex: 'executed_at', render: (_, r) => formatDateTime(r.executed_at) },
+        { title: t('app.kuaizhizao.warehouseCommon.colExecutedAt'), dataIndex: 'executed_at', render: (_, r) => formatDateTime(r.executed_at as string | undefined) },
       ];
     case 'material_call':
       return [
@@ -154,7 +154,7 @@ function buildBasicColumns(
         {
           title: t('app.kuaizhizao.batchingCenter.colCallDate'),
           dataIndex: 'call_date',
-          render: (_, r) => formatDateTime(r.call_date),
+          render: (_, r) => formatDateTime(r.call_date as string | undefined),
         },
         {
           title: t('common.status'),
@@ -165,10 +165,10 @@ function buildBasicColumns(
         { title: t('app.kuaizhizao.batchingCenter.colCaller'), dataIndex: 'caller_name' },
         { title: t('app.kuaizhizao.warehouseCommon.colDepartment'), dataIndex: 'department_name' },
         { title: t('app.kuaizhizao.batchingCenter.colHandler'), dataIndex: 'handler_name' },
-        { title: t('app.kuaizhizao.warehouseCommon.colNeededAt'), dataIndex: 'needed_at', render: (_, r) => formatDateTime(r.needed_at) },
+        { title: t('app.kuaizhizao.warehouseCommon.colNeededAt'), dataIndex: 'needed_at', render: (_, r) => formatDateTime(r.needed_at as string | undefined) },
         { title: t('app.kuaizhizao.warehouseCommon.colPriority'), dataIndex: 'priority' },
         { title: t('common.remark'), dataIndex: 'remarks', span: 2 },
-        { title: t('app.kuaizhizao.batchingCenter.colCompletedAt'), dataIndex: 'completed_at', render: (_, r) => formatDateTime(r.completed_at) },
+        { title: t('app.kuaizhizao.batchingCenter.colCompletedAt'), dataIndex: 'completed_at', render: (_, r) => formatDateTime(r.completed_at as string | undefined) },
       ];
     case 'backflush_record':
       return [
@@ -196,7 +196,7 @@ function buildBasicColumns(
         { title: t('app.kuaizhizao.backflushRecords.colOutboundWarehouse'), dataIndex: 'warehouse_name' },
         { title: t('app.kuaizhizao.backflushRecords.colErrorMessage'), dataIndex: 'error_message', span: 2 },
         { title: t('app.kuaizhizao.warehouseCommon.colProcessedBy'), dataIndex: 'processed_by_name' },
-        { title: t('common.createdAt'), dataIndex: 'created_at', render: (_, r) => formatDateTime(r.created_at) },
+        { title: t('common.createdAt'), dataIndex: 'created_at', render: (_, r) => formatDateTime(r.created_at as string | undefined) },
       ];
     case 'outsource_issue':
     case 'outsource_receipt':
@@ -226,7 +226,8 @@ function buildBasicColumns(
         {
           title: kind === 'outsource_issue' ? t('app.kuaizhizao.batchingCenter.colIssuedAt') : t('app.kuaizhizao.batchingCenter.colReceivedAt'),
           dataIndex: kind === 'outsource_issue' ? 'issued_at' : 'received_at',
-          render: (_, r) => formatDateTime(kind === 'outsource_issue' ? r.issued_at : r.received_at),
+          render: (_, r) =>
+            formatDateTime((kind === 'outsource_issue' ? r.issued_at : r.received_at) as string | undefined),
         },
       ];
     case 'outsource_product_return':
@@ -246,7 +247,7 @@ function buildBasicColumns(
             renderDocumentStatusTag(resolveOutsourceStatusLabel(t, String(r.status ?? '')), String(r.status ?? '')),
         },
         { title: t('common.remark'), dataIndex: 'remarks', span: 2 },
-        { title: t('app.kuaizhizao.batchingCenter.colReturnedAt'), dataIndex: 'returned_at', render: (_, r) => formatDateTime(r.returned_at) },
+        { title: t('app.kuaizhizao.batchingCenter.colReturnedAt'), dataIndex: 'returned_at', render: (_, r) => formatDateTime(r.returned_at as string | undefined) },
       ];
   }
 }

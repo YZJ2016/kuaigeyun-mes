@@ -144,7 +144,17 @@ export type ApplySupplierFormFieldsOptions = {
   defaultCurrency?: string;
   /** 列表项无 contacts 时拉引用展示补联系人（采购订单等） */
   hostResource?: string;
+  /** 只回填这些表单字段：表单没有采购员 / 结算 / 付款字段的单据（如委外工单）用，免得往表单里塞不存在的字段 */
+  onlyFields?: readonly string[];
 };
+
+function pickSupplierFormFields(
+  values: Record<string, unknown>,
+  onlyFields?: readonly string[],
+): Record<string, unknown> {
+  if (!onlyFields || onlyFields.length === 0) return values;
+  return Object.fromEntries(Object.entries(values).filter(([key]) => onlyFields.includes(key)));
+}
 
 /**
  * 用户点选供应商：列表缓存常无 contacts，须引用展示补全后再 apply（默认第一条联系人/电话）。
@@ -195,7 +205,7 @@ export function applySupplierFormFields(
   const defaultCurrency = normalizeDocumentCurrencyCode(options.defaultCurrency);
   if (!supplier) {
     formRef.current?.setFieldsValue({
-      ...buildClearSupplierFormFields(defaultCurrency),
+      ...pickSupplierFormFields(buildClearSupplierFormFields(defaultCurrency), options.onlyFields),
       ...(options.includeSupplierId ? { supplier_id: undefined } : {}),
     });
     return;
@@ -236,7 +246,7 @@ export function applySupplierFormFields(
   }
   formRef.current?.setFieldsValue({
     ...(options.includeSupplierId ? { supplier_id: full.id ?? full.supplier_id } : {}),
-    ...next,
+    ...pickSupplierFormFields(next, options.onlyFields),
   });
 }
 

@@ -78,8 +78,9 @@ class DeliveryDelayException(BaseModel):
     handled_by = fields.IntField(null=True, description="处理人ID")
     handled_by_name = fields.CharField(max_length=100, null=True, description="处理人姓名")
     handled_at = fields.DatetimeField(null=True, description="处理时间")
+    handle_remarks = fields.TextField(null=True, description="处理说明")
 
-    # 备注
+    # 备注（现场提报说明 / 检测备注，不因处理而被覆盖）
     remarks = fields.TextField(null=True, description="备注")
 
     # 软删除字段

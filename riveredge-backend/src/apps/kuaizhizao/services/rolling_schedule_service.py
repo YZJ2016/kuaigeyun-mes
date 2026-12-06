@@ -804,7 +804,14 @@ class RollingScheduleService:
 
         plan.status = "published"
         plan.published_at = resolve_business_datetime()
+        # 发布人 id + 姓名快照成对（姓名取用户主数据）
+        from infra.services.user_service import UserService
+
+        publisher = await UserService().get_user_by_id(published_by, tenant_id=tenant_id)
         plan.published_by = published_by
+        plan.published_by_name = (
+            str(publisher.full_name or publisher.username or "").strip() or None if publisher else None
+        )
         plan.updated_by = published_by
         await plan.save()
 
@@ -906,6 +913,7 @@ class RollingScheduleService:
             close_summary=plan.close_summary,
             published_at=plan.published_at,
             published_by=plan.published_by,
+            published_by_name=plan.published_by_name,
             capacity_advisory=plan.capacity_advisory,
             notes=plan.notes,
             lines=line_responses,

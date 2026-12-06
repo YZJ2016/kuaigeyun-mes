@@ -337,7 +337,8 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
 
   const handleSubmit = async () => {
     if (!detail?.id) return;
-    const items = detail.items || [];
+    // Hub 行类型只声明了物料名；提交用到行上的全部字段，按本单据的明细行类型取
+    const items = (detail.items || []) as OtherInboundLineItem[];
     if (!items.length) {
       messageApi.warning(t('app.kuaizhizao.warehouseInbound.msg.noEditableLines'));
       return;
@@ -348,7 +349,7 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
     }
 
     try {
-      const mappedItems = [];
+      const mappedItems: Array<Record<string, unknown>> = [];
       for (const it of items.filter((row) => row.material_id != null)) {
         const rowId = Number(it.id);
         const qty = Number(editableQuantities[rowId] ?? it.inbound_quantity ?? 0);

@@ -2,7 +2,7 @@
 装箱打包绑定记录数据验证 Schema
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, List, Literal
 from pydantic import BaseModel, Field, ConfigDict
 from decimal import Decimal
@@ -25,8 +25,22 @@ class PackingBindingBase(BaseModel):
     product_id: int = Field(..., description="产品ID")
     product_code: str = Field(..., description="产品编码")
     product_name: str = Field(..., description="产品名称")
+    product_spec: Optional[str] = Field(None, description="产品规格（建箱时取来源明细行，行上没有取物料主数据）")
+    product_model: Optional[str] = Field(None, description="产品型号（建箱时取物料主数据）")
+    product_unit: Optional[str] = Field(None, description="产品单位（建箱时取来源明细行，行上没有取物料主数据）")
     product_serial_no: Optional[str] = Field(None, description="主序列号")
     serial_numbers: Optional[List[str]] = Field(None, description="箱内序列号列表")
+    finished_goods_receipt_code: Optional[str] = Field(None, description="成品入库单编号（来源单号快照）")
+    sales_delivery_code: Optional[str] = Field(None, description="销售出库单编号（来源单号快照）")
+    work_order_id: Optional[int] = Field(None, description="工单ID（随成品入库明细行带入）")
+    work_order_code: Optional[str] = Field(None, description="工单编号（随成品入库明细行带入）")
+    warehouse_id: Optional[int] = Field(None, description="仓库ID（随来源明细行带入）")
+    warehouse_name: Optional[str] = Field(None, description="仓库名称")
+    location_id: Optional[int] = Field(None, description="库位ID")
+    location_code: Optional[str] = Field(None, description="库位编码")
+    batch_number: Optional[str] = Field(None, description="批号")
+    production_date: Optional[date] = Field(None, description="生产日期")
+    expiry_date: Optional[date] = Field(None, description="到期日期")
     packing_material_id: Optional[int] = Field(None, description="包装物料ID")
     packing_material_code: Optional[str] = Field(None, description="包装物料编码")
     packing_material_name: Optional[str] = Field(None, description="包装物料名称")
@@ -120,6 +134,8 @@ class PackingBindingResponse(PackingBindingBase):
     tenant_id: int
     bound_by: int
     bound_by_name: str
+    # 开箱扫码会话先建空箱再扫入：详情 / 开箱 / 解绑返回时数量可以是 0，不能沿用创建时的「必须大于 0」
+    packing_quantity: Decimal = Field(..., ge=0, description="装箱数量（开箱未扫码时为 0）")
     target_quantity: Optional[Decimal] = None
     consumed_at: Optional[datetime] = None
     packing_profile_id: Optional[int] = None
@@ -139,6 +155,14 @@ class PackingBindingListResponse(BaseModel):
     source_line_id: Optional[int] = None
     product_code: str
     product_name: str
+    product_spec: Optional[str] = None
+    product_unit: Optional[str] = None
+    finished_goods_receipt_code: Optional[str] = None
+    sales_delivery_code: Optional[str] = None
+    work_order_code: Optional[str] = None
+    warehouse_name: Optional[str] = None
+    location_code: Optional[str] = None
+    batch_number: Optional[str] = None
     product_serial_no: Optional[str] = None
     serial_numbers: Optional[List[str]] = None
     packing_material_code: Optional[str] = None
@@ -224,6 +248,9 @@ class PackingAsnLine(BaseModel):
     pallet_no: Optional[str] = None
     product_code: str
     product_name: str
+    product_spec: Optional[str] = None
+    product_unit: Optional[str] = None
+    batch_number: Optional[str] = None
     packing_quantity: Decimal
     product_serial_no: Optional[str] = None
     serial_numbers: Optional[List[str]] = None

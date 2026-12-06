@@ -25,6 +25,10 @@ from apps.kuaizhizao.schemas.outsource_work_order import (
     OutsourceMaterialReturnPreviewResponse,
     OutsourceMaterialReturnResponse,
 )
+from apps.kuaizhizao.services.outsource_issue_lines import (
+    load_lines_by_issue_ids,
+    sum_lines_by_material,
+)
 from infra.exceptions.exceptions import NotFoundError, ValidationError
 from loguru import logger
 from core.utils.timezone_utils import resolve_business_datetime, today_site_str
@@ -38,7 +42,11 @@ class OutsourceMaterialReturnService(AppBaseService[OutsourceMaterialReturn]):
         self,
         tenant_id: int,
         issue_ids: List[int],
-    ) -> Dict[int, Decimal]:
+    ) -> Dict[int, Dict[int, Decimal]]:
+        """各发料单里各物料的已退数量 {发料单ID: {物料ID: 已退数量}}。
+
+        发料单是多行单据，退料单按「发料单 + 物料」挂：同一发料单里同物料的多行（多批号）合并算可退量。
+        """
         if not issue_ids:
             return {}
         rows = await OutsourceMaterialReturn.filter(
@@ -46,13 +54,15 @@ class OutsourceMaterialReturnService(AppBaseService[OutsourceMaterialReturn]):
             outsource_material_issue_id__in=issue_ids,
             deleted_at__isnull=True,
             status="completed",
-        ).all()
-        totals: Dict[int, Decimal] = {}
+        ).values("outsource_material_issue_id", "material_id", "quantity")
+        totals: Dict[int, Dict[int, Decimal]] = {}
         for row in rows:
-            iid = int(row.outsource_material_issue_id or 0)
+            iid = int(row["outsource_material_issue_id"] or 0)
             if iid <= 0:
                 continue
-            totals[iid] = totals.get(iid, Decimal("0")) + Decimal(str(row.quantity or 0))
+            mid = int(row["material_id"] or 0)
+            by_material = totals.setdefault(iid, {})
+            by_material[mid] = by_material.get(mid, Decimal("0")) + Decimal(str(row["quantity"] or 0))
         return totals
 
     async def get_return_preview(
@@ -81,30 +91,37 @@ class OutsourceMaterialReturnService(AppBaseService[OutsourceMaterialReturn]):
             status="completed",
         ).order_by("-created_at").all()
 
+        # 已发数量读发料明细行，按「发料单 + 物料」汇总
+        lines_by_issue = await load_lines_by_issue_ids(
+            tenant_id, [int(issue.id) for issue in issues]
+        )
         returned_by_issue = await self._sum_returns_by_issue(
             tenant_id, [int(i.id) for i in issues if i.id]
         )
 
         lines: List[OutsourceMaterialReturnPreviewLine] = []
         for issue in issues:
-            issued = Decimal(str(issue.quantity or 0))
-            returned = returned_by_issue.get(int(issue.id), Decimal("0"))
-            returnable = max(Decimal("0"), issued - returned)
-            if returnable <= 0:
-                continue
-            lines.append(
-                OutsourceMaterialReturnPreviewLine(
-                    issue_id=int(issue.id),
-                    issue_code=issue.code,
-                    material_id=int(issue.material_id),
-                    material_code=issue.material_code,
-                    material_name=issue.material_name,
-                    unit=issue.unit,
-                    issued_quantity=issued,
-                    returned_quantity=returned,
-                    returnable_quantity=returnable,
+            issue_lines = lines_by_issue.get(int(issue.id), [])
+            returned_by_material = returned_by_issue.get(int(issue.id), {})
+            for mid, issued in sum_lines_by_material(issue_lines).items():
+                returned = returned_by_material.get(mid, Decimal("0"))
+                returnable = max(Decimal("0"), issued - returned)
+                if returnable <= 0:
+                    continue
+                first = next(row for row in issue_lines if int(row.material_id) == mid)
+                lines.append(
+                    OutsourceMaterialReturnPreviewLine(
+                        issue_id=int(issue.id),
+                        issue_code=issue.code,
+                        material_id=mid,
+                        material_code=first.material_code,
+                        material_name=first.material_name,
+                        unit=first.material_unit,
+                        issued_quantity=issued,
+                        returned_quantity=returned,
+                        returnable_quantity=returnable,
+                    )
                 )
-            )
 
         message = None
         if not lines:
@@ -132,10 +149,19 @@ class OutsourceMaterialReturnService(AppBaseService[OutsourceMaterialReturn]):
             ).first()
             if not issue:
                 raise NotFoundError(f"委外发料单ID {return_data.outsource_material_issue_id} 不存在")
-            if int(issue.material_id) != int(return_data.material_id):
+            # 该物料在这张发料单里各行的发料合计
+            issue_lines = (await load_lines_by_issue_ids(tenant_id, [int(issue.id)])).get(
+                int(issue.id), []
+            )
+            issued = Decimal("0")
+            for row in issue_lines:
+                if int(row.material_id) == int(return_data.material_id):
+                    issued += Decimal(str(row.quantity or 0))
+            if not issue_lines or issued <= 0:
                 raise ValidationError("退料物料与发料单物料不一致")
             returned_map = await self._sum_returns_by_issue(tenant_id, [int(issue.id)])
-            returnable = Decimal(str(issue.quantity or 0)) - returned_map.get(int(issue.id), Decimal("0"))
+            returned = returned_map.get(int(issue.id), {}).get(int(return_data.material_id), Decimal("0"))
+            returnable = issued - returned
             if return_data.quantity > returnable:
                 raise ValidationError(f"退料数量不能超过可退数量 {returnable}")
             return

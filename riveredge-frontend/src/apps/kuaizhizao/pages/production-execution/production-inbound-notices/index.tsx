@@ -24,7 +24,13 @@ import { workOrderApi } from '../../../services/work-order';
 import {
   defaultProductionInboundNoticeItem,
   ProductionInboundNoticeFormFields,
+  toProductionInboundNoticeFormItem,
+  toProductionInboundNoticeItemPayload,
 } from './ProductionInboundNoticeFormFields';
+import {
+  mapAttachmentsToUploadList,
+  normalizeDocumentAttachments,
+} from '../../../utils/documentAttachments';
 import {
   ProductionInboundNoticeDetailDrawer,
   type ProductionInboundNoticeDetailRecord,
@@ -68,7 +74,7 @@ import { formatDateTime, formatQuantity } from '../../../../../utils/format';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 
-const COLUMN_PERSISTENCE_ID = 'kuaizhizao-production-inbound-notice-v3';
+const COLUMN_PERSISTENCE_ID = 'kuaizhizao-production-inbound-notice-v4';
 const PRODUCTION_INBOUND_NOTICE_RESOURCE = 'kuaizhizao:production-inbound-notice';
 const LIST_PATH = '/apps/kuaizhizao/production-execution/production-inbound-notices';
 const CREATE_PATH = `${LIST_PATH}/new`;
@@ -76,7 +82,7 @@ const editPath = (id: number) => `${LIST_PATH}/${Number(id)}/edit`;
 
 type ProductionInboundNoticeRow = ProductionInboundNotice & AuditPhaseRecord;
 
-type WorkOrderPullRow = { id: number; order_code?: string; product_name?: string; status?: string };
+type WorkOrderPullRow = { id: number; code?: string; order_code?: string; product_name?: string; status?: string };
 
 export default function ProductionInboundNoticesPage() {
   const { t } = useTranslation();
@@ -180,12 +186,22 @@ export default function ProductionInboundNoticesPage() {
           work_order_id: detail.work_order_id,
           work_order_code: detail.work_order_code,
           product_name: detail.product_name,
+          workshop_name: detail.workshop_name ?? '',
+          department_id:
+            detail.department_id != null && Number(detail.department_id) > 0
+              ? Number(detail.department_id)
+              : undefined,
           warehouse_id: detail.warehouse_id,
           warehouse_name: detail.warehouse_name,
           planned_inbound_date: detail.planned_inbound_date ? dayjs(detail.planned_inbound_date) : undefined,
           notes: detail.notes,
+          attachments: mapAttachmentsToUploadList(
+            detail.attachments as Parameters<typeof mapAttachmentsToUploadList>[0],
+          ),
           items: (detail.items ?? []).length
-            ? detail.items
+            ? (detail.items ?? []).map((item) =>
+                toProductionInboundNoticeFormItem(item as unknown as Record<string, unknown>),
+              )
             : [defaultProductionInboundNoticeItem],
         });
       } catch (e: unknown) {
@@ -228,19 +244,25 @@ export default function ProductionInboundNoticesPage() {
         const row = it as { material_id?: number; notice_quantity?: number };
         return Number(row.material_id) > 0 && Number(row.notice_quantity) > 0;
       })
-      .map((it) => {
-        const row = it as Record<string, unknown>;
-        return {
-          material_id: Number(row.material_id),
-          material_code: String(row.material_code ?? ''),
-          material_name: String(row.material_name ?? ''),
-          material_unit: String(row.material_unit ?? '件'),
-          notice_quantity: Number(row.notice_quantity),
-          receipt_kind: String(row.receipt_kind ?? 'finished_goods'),
-          warehouse_id: row.warehouse_id != null ? Number(row.warehouse_id) : undefined,
-          warehouse_name: row.warehouse_name != null ? String(row.warehouse_name) : undefined,
-        };
-      });
+      // 行号不下发：后端按明细顺序落行号；行仓库留空即跟随表头仓库
+      .map((it) => toProductionInboundNoticeItemPayload(it as Record<string, unknown>));
+
+  const mapFormHeaderExtras = (
+    values: Record<string, unknown>,
+    { explicitDepartment = false }: { explicitDepartment?: boolean } = {},
+  ) => ({
+    // 经办部门（名称以部门主数据为准，只传 id）：新建留空不带，后端落制单人所在部门；
+    // 保存显式下发，清空即清除
+    department_id:
+      values.department_id != null && Number(values.department_id) > 0
+        ? Number(values.department_id)
+        : explicitDepartment
+          ? null
+          : undefined,
+    attachments: normalizeDocumentAttachments(
+      values.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+    ),
+  });
 
   const handleCreateSubmit = useCallback(
     async (values: Record<string, unknown>) => {
@@ -254,8 +276,8 @@ export default function ProductionInboundNoticesPage() {
         const workOrderId = Number(values.work_order_id);
         let workOrderCode = String(values.work_order_code ?? '').trim();
         if (!workOrderCode && Number.isFinite(workOrderId) && workOrderId > 0) {
-          const wo = (await workOrderApi.get(String(workOrderId))) as { order_code?: string };
-          workOrderCode = String(wo.order_code ?? '');
+          const wo = (await workOrderApi.get(String(workOrderId))) as { code?: string; order_code?: string };
+          workOrderCode = String(wo.code ?? wo.order_code ?? '');
         }
         await productionInboundNoticeApi.create({
           work_order_id: workOrderId,
@@ -267,6 +289,7 @@ export default function ProductionInboundNoticesPage() {
             ? dayjs(values.planned_inbound_date as string).format('YYYY-MM-DD')
             : undefined,
           notes: values.notes ? String(values.notes) : undefined,
+          ...mapFormHeaderExtras(values),
           items,
         });
         messageApi.success(t('common.createSuccess'));
@@ -300,6 +323,7 @@ export default function ProductionInboundNoticesPage() {
             ? dayjs(values.planned_inbound_date as string).format('YYYY-MM-DD')
             : undefined,
           notes: values.notes ? String(values.notes) : undefined,
+          ...mapFormHeaderExtras(values, { explicitDepartment: true }),
           items,
         });
         messageApi.success(t('common.updateSuccess'));
@@ -365,7 +389,8 @@ export default function ProductionInboundNoticesPage() {
 
   const pullModalColumns: ProColumns<WorkOrderPullRow>[] = useMemo(
     () => [
-      { title: t('app.kuaizhizao.productionInboundNotice.columns.workOrder'), dataIndex: 'order_code', width: 160 },
+      { title: t('app.kuaizhizao.productionInboundNotice.columns.workOrder'), dataIndex: 'code', width: 160,
+        render: (_, row) => row.code ?? row.order_code ?? String(row.id) },
       { title: t('app.kuaizhizao.productionInboundNotice.columns.product'), dataIndex: 'product_name', ellipsis: false },
       { title: t('common.status'), dataIndex: 'status', width: 100 },
     ],
@@ -625,6 +650,19 @@ export default function ProductionInboundNoticesPage() {
           render: (_, row) =>
             row.notified_at ? formatDateTime(row.notified_at, 'YYYY-MM-DD HH:mm') : '-',
         },
+        {
+          // 经办部门（名称快照）：新建默认制单人所在部门，可在表单里改
+          title: t('field.document.department'),
+          key: 'production_inbound_department',
+          dataIndex: 'department_name',
+          width: 140,
+          minWidth: 140,
+          uniTableKeepWidth: true,
+          resizable: false,
+          ellipsis: true,
+          hideInSearch: true,
+          render: (_, row) => String(row.department_name ?? '').trim() || '-',
+        },
         ...buildDocumentAuditColumns<ProductionInboundNoticeRow>(t),
         {
           title: t('common.updatedAt'),
@@ -767,6 +805,7 @@ export default function ProductionInboundNoticesPage() {
               <ProductionInboundNoticeFormFields
                 formRef={isCreatePage ? createFormRef : editFormRef}
                 isCreatePage={isCreatePage}
+                formKey={isCreatePage ? 'create' : `edit-${editRouteId ?? 0}`}
               />
             </ProForm>
           </div>

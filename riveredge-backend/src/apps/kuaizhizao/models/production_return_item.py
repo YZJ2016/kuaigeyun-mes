@@ -22,6 +22,7 @@ class ProductionReturnItem(DocumentLineDualQuantityMixin, BaseModel):
     """
     tenant_id = fields.IntField(description="租户ID")
     return_id = fields.IntField(description="退料单ID")
+    line_no = fields.IntField(null=True, description="行号（没带按明细顺序）")
     picking_item_id = fields.IntField(null=True, description="领料单明细ID")
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
@@ -44,6 +45,7 @@ class ProductionReturnItem(DocumentLineDualQuantityMixin, BaseModel):
 
     # 批次信息（可选）
     batch_number = fields.CharField(max_length=50, null=True, description="批次号")
+    production_date = fields.DateField(null=True, description="生产日期（所涉批号在批号档案里的快照）")
     expiry_date = fields.DateField(null=True, description="到期日期")
     serial_numbers = fields.JSONField(
         null=True,

@@ -12,6 +12,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from apps.kuaizhizao.models.work_order import WorkOrder
+from apps.kuaizhizao.utils.work_order_derived_carry import derived_work_order_carry_kwargs
 from apps.master_data.models.material import Material
 from apps.master_data.models.material_serial import MaterialSerial
 from apps.master_data.services.material_batch_service import MaterialBatchService
@@ -343,8 +344,8 @@ class WorkOrderTrackingService:
                 process_route_id=parent_work_order.process_route_id,
                 over_report_mode=parent_work_order.over_report_mode,
                 over_report_value=parent_work_order.over_report_value,
-                variant_attributes=parent_work_order.variant_attributes,
-                configurable_selections=parent_work_order.configurable_selections,
+                # 客户与交期、仓库与生产部门、项目、规格型号、BOM 与变体从来源工单原样带
+                **derived_work_order_carry_kwargs(parent_work_order),
                 remarks=f"从工单{parent_work_order.code}按序列号自动拆分",
                 tracking_mode=tracking_mode,
                 planned_batch_no=parent_batch,

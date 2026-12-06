@@ -219,6 +219,9 @@ export async function executeInboundConfirmFromDetail(options: {
   const servicePurchase = isServicePurchaseReceipt(receiptType, detail);
   const detailHeaderWhId = Number(detail.warehouse_id ?? 0);
   const detailHeaderWhName = String(detail.warehouse_name ?? '');
+  // 行仓库是真源（确认体每行带行仓库，后端按行过账）；只有历史上没落行仓的明细才回落表头仓。
+  // 库位空值原样交给后端 ensure，勿前端猜选。
+  // 批次日期不回传：确认时换批号由后端按新批号档案落生产日期 / 有效期，回传旧行日期会把档案值冲掉
   const items = rawItems.map((it) => ({
     ...it,
     warehouse_id: Number(it.warehouse_id ?? detailHeaderWhId) || undefined,

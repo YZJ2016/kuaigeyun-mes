@@ -29,6 +29,7 @@ class SalesForecastItem(
     """
     tenant_id = fields.IntField(description="租户ID")
     forecast_id = fields.IntField(description="销售预测ID")
+    line_no = fields.IntField(null=True, description="行号（表头内从 1 连续编号）")
 
     # 物料信息
     material_id = fields.IntField(description="物料ID")

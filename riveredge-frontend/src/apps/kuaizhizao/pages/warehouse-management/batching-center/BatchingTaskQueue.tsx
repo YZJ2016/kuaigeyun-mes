@@ -1,7 +1,7 @@
 /**
  * 物料中心任务队列（线边备料执行 / 产线补料 / 备料建议 / 倒冲异常）
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
 import { Link, useNavigate } from 'react-router-dom';
@@ -16,6 +16,8 @@ import {
   Form,
   Switch,
   InputNumber,
+  Alert,
+  Select,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { rowActionKind } from '../../../../../components/uni-action';
@@ -33,6 +35,7 @@ import {
 } from '../../sales-management/shared/documentLineMaterialsPreview';
 import { apiRequest } from '../../../../../services/api';
 import {
+  loadBatchOptionsByMaterialId,
   sumInventoryPickOptionQty,
   type InventoryPickOption,
 } from '../outbound/outboundConfirmInventoryOptions';
@@ -42,6 +45,7 @@ import {
   type OutboundBatchAllocation,
 } from '../outbound/outboundBatchAllocation';
 import { warehouseApi } from '../../../services/warehouse-execution';
+import { warehouseApi as masterWarehouseApi } from '../../../../master-data/services/warehouse';
 import { batchingOrderApi } from '../../../services/batching-order';
 import { getBatchingOrderStageName } from '../../../utils/batchingOrderLifecycle';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
@@ -49,6 +53,7 @@ import { useResourcePermissions } from '../../../../../hooks/useResourcePermissi
 import { getBatchingTaskTypeLabel, type BatchingTaskTabKey } from './materialCenterTabs';
 import type { MaterialCenterDetailRequest } from './materialCenterDetail';
 import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
+import { useMaterialCallWarehousePreview } from '../../production-execution/work-orders/components/MaterialCallWarehouseFields';
 import {
   normalizeWarehouseListResponse,
   resolveBatchingCenterTaskListParams,
@@ -61,7 +66,11 @@ import {
   setDocumentFormDraft,
 } from '../../../../../utils/documentFormDraftCache';
 import { workOrderCapabilityReasonMessage } from '../../../../../hooks/useDocumentCapabilities';
-import { useBatchingPullFromWorkOrder } from './useBatchingPullFromWorkOrder';
+import {
+  resolveBatchingPullWarehousePickKind,
+  useBatchingPullFromWorkOrder,
+  type BatchingPullWarehousePickKind,
+} from './useBatchingPullFromWorkOrder';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import { formatDateTime, formatQuantity } from '../../../../../utils/format';
 import {
@@ -105,6 +114,8 @@ export type BatchingTaskRow = {
   updated_at?: string;
   needed_at?: string;
   target_warehouse_name?: string;
+  /** 叫料单的来源仓库（备料从这里拣选；没定下来时为空） */
+  source_warehouse_id?: number | null;
   score_breakdown?: Record<string, unknown>;
   suggested_warehouse_id?: number;
   suggested_warehouse_name?: string;
@@ -248,13 +259,97 @@ const BatchingTaskQueue: React.FC<Props> = ({
   const [completeSubmitting, setCompleteSubmitting] = useState(false);
   const [completeForm] = Form.useForm();
   const [pendingCompleteFormValues, setPendingCompleteFormValues] = useState<Record<string, unknown> | null>(null);
-  const [batchOptionsByMaterialId, setBatchOptionsByMaterialId] = useState<
-    Record<number, InventoryPickOption[]>
+  // 批号选项按「仓库 + 物料」取：配料行的拣选仓库在行上（确认备料时从那里扣减）；
+  // 叫料的来源仓 = 叫料单表头记的 → 按工单解析（与后端完成备料同一规则）→ 解析不出时用户在弹窗里选
+  const [batchOptionsByWarehouseMaterial, setBatchOptionsByWarehouseMaterial] = useState<
+    Record<string, InventoryPickOption[]>
   >({});
+  /** 叫料单表头没记来源仓、按工单也解析不出时，用户在完成弹窗里选的来源仓（随完成一起记到叫料单上） */
+  const [pickedCallSourceWarehouseId, setPickedCallSourceWarehouseId] = useState<number>();
+  const [callSourceOptions, setCallSourceOptions] = useState<{ label: string; value: number }[]>([]);
+  const [callSourceOptionsLoading, setCallSourceOptionsLoading] = useState(false);
+  const callHeaderSourceWarehouseRaw = Number(completingRecord?.source_warehouse_id);
+  const callHeaderSourceWarehouseId = callHeaderSourceWarehouseRaw > 0 ? callHeaderSourceWarehouseRaw : null;
+  const callNeedsSourceResolve =
+    completeOpen && completeMode === 'material_call' && callHeaderSourceWarehouseId == null;
+  const callWarehousePreview = useMaterialCallWarehousePreview(
+    Number(completingRecord?.work_order_id) || 0,
+    callNeedsSourceResolve,
+  );
+  const callPreviewSource = callWarehousePreview.data?.source_warehouse;
+  const callResolvedSourceWarehouseId =
+    callHeaderSourceWarehouseId ??
+    (callPreviewSource?.resolved && Number(callPreviewSource.warehouse_id) > 0
+      ? Number(callPreviewSource.warehouse_id)
+      : null);
+  /** 按工单解析来源仓的第一轮请求还没回来 */
+  const callSourceResolving =
+    callNeedsSourceResolve && callWarehousePreview.isFetching && !callWarehousePreview.data;
+  /** 每行取批号时用的仓库：配料行用行上的拣选仓库；叫料行用来源仓（还没定下来返回 null） */
+  const resolveLineWarehouseId = useCallback(
+    (it: { warehouse_id?: number | string | null }): number | null => {
+      if (completeMode === 'material_call') {
+        return callResolvedSourceWarehouseId ?? pickedCallSourceWarehouseId ?? null;
+      }
+      const wid = Number(it.warehouse_id);
+      return Number.isFinite(wid) && wid > 0 ? wid : null;
+    },
+    [callResolvedSourceWarehouseId, completeMode, pickedCallSourceWarehouseId],
+  );
+  const getLineBatchOptions = useCallback(
+    (it: { warehouse_id?: number | string | null; material_id?: number | string | null }): InventoryPickOption[] => {
+      const wid = resolveLineWarehouseId(it);
+      const mid = Number(it.material_id);
+      if (wid == null || !Number.isFinite(mid) || mid <= 0) return [];
+      return batchOptionsByWarehouseMaterial[`${wid}:${mid}`] ?? [];
+    },
+    [batchOptionsByWarehouseMaterial, resolveLineWarehouseId],
+  );
   const [batchOptionsLoading, setBatchOptionsLoading] = useState(false);
   const [batchAllocsByItemId, setBatchAllocsByItemId] = useState<
     Record<number, OutboundBatchAllocation[]>
   >({});
+  /** 完成备料时来源仓 / 线边仓定不了：用户先选仓写回叫料单，再接着完成 */
+  const [warehouseFix, setWarehouseFix] = useState<{
+    callId: number;
+    kind: BatchingPullWarehousePickKind;
+    message: string;
+    completion_batches?: { item_id: number; batch_no: string; quantity?: number }[];
+  } | null>(null);
+  const [warehouseFixOptions, setWarehouseFixOptions] = useState<{ label: string; value: number }[]>([]);
+  const [warehouseFixId, setWarehouseFixId] = useState<number>();
+  const [warehouseFixLoading, setWarehouseFixLoading] = useState(false);
+  const [warehouseFixSubmitting, setWarehouseFixSubmitting] = useState(false);
+  /** 租户还没建线边仓时列出全部启用仓让用户挑一个当目标仓 */
+  const [warehouseFixListsAll, setWarehouseFixListsAll] = useState(false);
+
+  const loadWarehouseFixOptions = async (kind: BatchingPullWarehousePickKind) => {
+    setWarehouseFixLoading(true);
+    setWarehouseFixListsAll(false);
+    try {
+      let items = (
+        await masterWarehouseApi.list({
+          warehouse_type: kind === 'source' ? 'normal' : 'line_side',
+          is_active: true,
+          limit: 200,
+        })
+      ).items;
+      if (kind === 'target' && !items?.length) {
+        items = (await masterWarehouseApi.list({ is_active: true, limit: 200 })).items;
+        setWarehouseFixListsAll(true);
+      }
+      setWarehouseFixOptions(
+        (items ?? []).map((wh) => ({
+          value: Number(wh.id),
+          label: `${wh.code ?? ''} ${wh.name ?? ''}`.trim() || String(wh.id),
+        })),
+      );
+    } catch {
+      setWarehouseFixOptions([]);
+    } finally {
+      setWarehouseFixLoading(false);
+    }
+  };
 
   const reload = () => {
     actionRef.current?.reload();
@@ -276,12 +371,33 @@ const BatchingTaskQueue: React.FC<Props> = ({
     id: number,
     status: 'processing' | 'completed' | 'cancelled',
     completion_batches?: { item_id: number; batch_no: string; quantity?: number }[],
+    sourceWarehouseId?: number,
   ) => {
     const payload: Record<string, unknown> = { status };
     if (status === 'completed' && completion_batches?.length) {
       payload.completion_batches = completion_batches;
     }
-    await warehouseApi.materialCall.update(id, payload);
+    // 完成弹窗里定下的来源仓随完成一起提交：后端先把它记到叫料单表头，再按它过账（批号就是从这个仓取的）
+    if (status === 'completed' && sourceWarehouseId != null) {
+      payload.source_warehouse_id = sourceWarehouseId;
+    }
+    try {
+      await warehouseApi.materialCall.update(id, payload);
+    } catch (error) {
+      // 完成备料时来源仓 / 线边仓定不了（叫料单上没记，按工单也解析不出唯一一个）：
+      // 先让用户选、写回叫料单，再接着完成；改单接口现在收这两个仓
+      const kind = status === 'completed' ? resolveBatchingPullWarehousePickKind(error) : null;
+      if (!kind) throw error;
+      setWarehouseFix({
+        callId: id,
+        kind,
+        message: getApiErrorMessage(error, ''),
+        completion_batches,
+      });
+      setWarehouseFixId(undefined);
+      void loadWarehouseFixOptions(kind);
+      return;
+    }
     const statusMap: Record<string, string> = {
       processing: t('app.kuaizhizao.batchingCenter.msg.pickingStarted'),
       completed: t('app.kuaizhizao.batchingCenter.msg.callCompleted'),
@@ -289,6 +405,37 @@ const BatchingTaskQueue: React.FC<Props> = ({
     };
     messageApi.success(statusMap[status] || t('app.kuaizhizao.warehouseCommon.operationSuccess'));
     reload();
+  };
+
+  const confirmWarehouseFix = async () => {
+    if (!warehouseFix) return;
+    if (!warehouseFixId) {
+      messageApi.warning(
+        t(
+          warehouseFix.kind === 'source'
+            ? 'app.kuaizhizao.batchingCenter.selectPickingWarehouse'
+            : 'app.kuaizhizao.batchingCenter.selectTargetLineSideWarehouse',
+        ),
+      );
+      return;
+    }
+    setWarehouseFixSubmitting(true);
+    try {
+      await warehouseApi.materialCall.update(
+        warehouseFix.callId,
+        warehouseFix.kind === 'source'
+          ? { source_warehouse_id: warehouseFixId }
+          : { target_warehouse_id: warehouseFixId },
+      );
+      const pending = warehouseFix;
+      setWarehouseFix(null);
+      // 仓已写回叫料单，接着完成备料（另一类仓也定不了时会再弹一次）
+      await handleMaterialCallUpdate(pending.callId, 'completed', pending.completion_batches);
+    } catch (error) {
+      messageApi.error(getApiErrorMessage(error, t('common.operationFailed')));
+    } finally {
+      setWarehouseFixSubmitting(false);
+    }
   };
 
   const handlePushMaterialCallToPicking = (record: BatchingTaskRow) => {
@@ -432,9 +579,14 @@ const BatchingTaskQueue: React.FC<Props> = ({
       if (completeMode === 'material_call') {
         const items: any[] = Array.isArray(completingRecord.items) ? completingRecord.items : [];
         const completion_batches: { item_id: number; batch_no: string; quantity?: number }[] = [];
+        // 来源仓没定下来就取不到该仓的批号：表头没记、按工单也解析不出时必须在弹窗里选
+        const sourceWarehouseId = resolveLineWarehouseId(items[0]);
+        if (sourceWarehouseId == null) {
+          messageApi.warning(t('app.kuaizhizao.batchingCenter.selectPickingWarehouse'));
+          return;
+        }
         for (const it of items) {
-          const mid = Number(it.material_id);
-          const opts = Number.isFinite(mid) && mid > 0 ? batchOptionsByMaterialId[mid] ?? [] : [];
+          const opts = getLineBatchOptions(it);
           const qty = Number(it.requested_quantity ?? it.required_quantity ?? 0);
           const allocs = batchAllocsByItemId[it.id] ?? [];
           if (!isValidOutboundBatchAllocations(allocs, opts, qty)) {
@@ -449,7 +601,13 @@ const BatchingTaskQueue: React.FC<Props> = ({
             });
           }
         }
-        await handleMaterialCallUpdate(completingRecord.task_id, 'completed', completion_batches);
+        // 叫料单表头没记来源仓时把它随完成带上（按工单解析出的、或用户选的），过账用的仓与取批号的仓是同一个
+        await handleMaterialCallUpdate(
+          completingRecord.task_id,
+          'completed',
+          completion_batches,
+          callHeaderSourceWarehouseId == null ? sourceWarehouseId : undefined,
+        );
       } else {
         const item_batches: {
           item_id: number;
@@ -468,8 +626,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
             item_batches.push({ item_id: it.id, skip: true });
             continue;
           }
-          const mid = Number(it.material_id);
-          const opts = Number.isFinite(mid) && mid > 0 ? batchOptionsByMaterialId[mid] ?? [] : [];
+          const opts = getLineBatchOptions(it);
           const allocs = batchAllocsByItemId[it.id] ?? [];
           if (!isValidOutboundBatchAllocations(allocs, opts, qty)) {
             messageApi.warning(
@@ -532,8 +689,9 @@ const BatchingTaskQueue: React.FC<Props> = ({
 
   useEffect(() => {
     if (!completeOpen) {
-      setBatchOptionsByMaterialId({});
+      setBatchOptionsByWarehouseMaterial({});
       setBatchAllocsByItemId({});
+      setPickedCallSourceWarehouseId(undefined);
       return;
     }
     const items =
@@ -542,43 +700,42 @@ const BatchingTaskQueue: React.FC<Props> = ({
         : batchingItems;
     if (!items.length) return;
 
-    const mids = [
-      ...new Set(items.map((x: { material_id?: number }) => x.material_id).filter(Boolean) as number[]),
-    ];
-    if (!mids.length) return;
+    // 按仓库分组取批号：与其它出库确认同一个加载器（指定仓库、仅自购、按 FIFO 排序），
+    // 多仓配料时各行看到的是自己拣选仓库里的批次
+    const materialIdsByWarehouse = new Map<number, Set<number>>();
+    for (const it of items) {
+      const wid = resolveLineWarehouseId(it);
+      const mid = Number(it.material_id);
+      if (wid == null || !Number.isFinite(mid) || mid <= 0) continue;
+      if (!materialIdsByWarehouse.has(wid)) materialIdsByWarehouse.set(wid, new Set());
+      materialIdsByWarehouse.get(wid)!.add(mid);
+    }
+    if (!materialIdsByWarehouse.size) {
+      setBatchOptionsByWarehouseMaterial({});
+      return;
+    }
 
     let cancelled = false;
     (async () => {
       setBatchOptionsLoading(true);
       try {
-        const res = await apiRequest<{ items?: Record<string, unknown>[] }>(
-          '/apps/kuaizhizao/reports/inventory/batch-query',
-          { method: 'GET', params: { material_ids: mids, include_expired: false } },
+        const labelBatch = (batchNo: string, qty: number) =>
+          t('app.kuaizhizao.batchingCenter.batchAvailable', { batchNo, qty });
+        const loaded = await Promise.all(
+          [...materialIdsByWarehouse.entries()].map(async ([wid, mids]) => ({
+            wid,
+            byMaterial: await loadBatchOptionsByMaterialId([...mids], wid, labelBatch),
+          })),
         );
-        const rows = res.items ?? [];
-        const map: Record<number, InventoryPickOption[]> = {};
-        for (const row of rows) {
-          const mid = row.material_id as number;
-          if (!mid) continue;
-          const isMainBatch =
-            row.warehouse_name === t('app.kuaizhizao.batchingCenter.mainWarehouse') ||
-            (typeof row.id === 'number' && row.id >= 1_000_000 && row.id < 2_000_000);
-          if (!isMainBatch) continue;
-          const qty = Number(row.quantity ?? 0);
-          if (qty <= 0) continue;
-          const bn = String(row.batch_no ?? '').trim();
-          if (!bn) continue;
-          if (!map[mid]) map[mid] = [];
-          if (map[mid].some((o) => o.value === bn)) continue;
-          map[mid].push({
-            value: bn,
-            label: t('app.kuaizhizao.batchingCenter.batchAvailable', { batchNo: bn, qty }),
-            quantity: qty,
-          });
+        const map: Record<string, InventoryPickOption[]> = {};
+        for (const { wid, byMaterial } of loaded) {
+          for (const [mid, opts] of Object.entries(byMaterial)) {
+            map[`${wid}:${Number(mid)}`] = opts;
+          }
         }
-        if (!cancelled) setBatchOptionsByMaterialId(map);
+        if (!cancelled) setBatchOptionsByWarehouseMaterial(map);
       } catch {
-        if (!cancelled) setBatchOptionsByMaterialId({});
+        if (!cancelled) setBatchOptionsByWarehouseMaterial({});
       } finally {
         if (!cancelled) setBatchOptionsLoading(false);
       }
@@ -586,7 +743,40 @@ const BatchingTaskQueue: React.FC<Props> = ({
     return () => {
       cancelled = true;
     };
-  }, [completeOpen, completeMode, completingRecord?.task_id, batchingItems, t]);
+  }, [completeOpen, completeMode, completingRecord?.items, batchingItems, resolveLineWarehouseId, t]);
+
+  /** 表头没记、按工单也没解析出唯一来源仓（或预览请求失败）：让用户在弹窗里选 */
+  const callNeedsSourcePick =
+    callNeedsSourceResolve && !callSourceResolving && callResolvedSourceWarehouseId == null;
+  useEffect(() => {
+    if (!callNeedsSourcePick) return;
+    let cancelled = false;
+    setCallSourceOptionsLoading(true);
+    (async () => {
+      try {
+        // 来源仓只列启用的普通仓（与发起叫料表单同一口径）
+        const res = await masterWarehouseApi.list({ warehouse_type: 'normal', is_active: true, limit: 200 });
+        if (cancelled) return;
+        setCallSourceOptions(
+          (res.items ?? []).map((wh) => ({
+            value: Number(wh.id),
+            label: `${wh.code ?? ''} ${wh.name ?? ''}`.trim() || String(wh.id),
+          })),
+        );
+      } catch {
+        if (!cancelled) setCallSourceOptions([]);
+      } finally {
+        if (!cancelled) setCallSourceOptionsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [callNeedsSourcePick]);
+  // 预览请求本身失败时不把接口细节透给用户，只说明没解析成、请直接选
+  const callSourceUnresolvedMessage = callWarehousePreview.isError
+    ? t('app.kuaizhizao.batchingCenter.sourceWarehousePreviewFailed')
+    : (callPreviewSource?.message ?? '');
 
   const columns: ProColumns<BatchingTaskRow>[] = useMemo(
     () =>
@@ -645,10 +835,20 @@ const BatchingTaskQueue: React.FC<Props> = ({
       render: (_, r) => {
         const { primary, secondary } = resolveBatchingTaskProductMaterialCell(r);
         if (r.task_type === 'material_call' || r.task_type === 'backflush_alert') {
+          // 叫料的物料取明细行：多行叫料时首行物料后标出项数（明细见「行物料」列与展开行）
+          const moreItems =
+            r.task_type === 'material_call' && (r.total_items ?? 0) > 1 ? (r.total_items ?? 0) : 0;
           return (
             <MaterialStackedCell
               material_name={r.material_name ?? r.shortage_summary ?? '-'}
               material_code={r.material_code}
+              primaryExtra={
+                moreItems > 0 ? (
+                  <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 4 }}>
+                    {t('app.kuaizhizao.warehouseCommon.materialCallMoreItems', { count: moreItems })}
+                  </Typography.Text>
+                ) : null
+              }
             />
           );
         }
@@ -1056,8 +1256,8 @@ const BatchingTaskQueue: React.FC<Props> = ({
               render: (_, it) => {
                 const mid = Number(it.material_id);
                 if (!Number.isFinite(mid) || mid <= 0) return '—';
-                if (batchOptionsLoading) return '…';
-                const stock = sumInventoryPickOptionQty(batchOptionsByMaterialId[mid]);
+                if (batchOptionsLoading || callSourceResolving) return '…';
+                const stock = sumInventoryPickOptionQty(getLineBatchOptions(it));
                 const need = Number(it.required_quantity ?? 0);
                 const insufficient = need > 0 && stock < need;
                 return (
@@ -1088,7 +1288,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
                         </Typography.Text>
                       );
                     }
-                    const opts = batchOptionsByMaterialId[it.material_id] ?? [];
+                    const opts = getLineBatchOptions(it);
                     const qty = Number(
                       getFieldValue(`qty_${it.id}`) ?? it.required_quantity ?? 0,
                     );
@@ -1103,7 +1303,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
                         }
                         options={opts}
                         totalQuantity={qty}
-                        loading={batchOptionsLoading}
+                        loading={batchOptionsLoading || callSourceResolving}
                         materialLabel={materialLabel}
                       />
                     );
@@ -1135,8 +1335,8 @@ const BatchingTaskQueue: React.FC<Props> = ({
               render: (_, it) => {
                 const mid = Number(it.material_id);
                 if (!Number.isFinite(mid) || mid <= 0) return '—';
-                if (batchOptionsLoading) return '…';
-                const stock = sumInventoryPickOptionQty(batchOptionsByMaterialId[mid]);
+                if (batchOptionsLoading || callSourceResolving) return '…';
+                const stock = sumInventoryPickOptionQty(getLineBatchOptions(it));
                 const need = Number(it.requested_quantity ?? it.required_quantity ?? 0);
                 const insufficient = need > 0 && stock < need;
                 return (
@@ -1151,7 +1351,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
               key: 'batch',
               width: 280,
               render: (_, it: any) => {
-                const opts = batchOptionsByMaterialId[it.material_id] ?? [];
+                const opts = getLineBatchOptions(it);
                 const qty = Number(it.requested_quantity ?? it.required_quantity ?? 0);
                 const materialLabel = [it.material_code, it.material_name]
                   .filter(Boolean)
@@ -1164,7 +1364,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
                     }
                     options={opts}
                     totalQuantity={qty}
-                    loading={batchOptionsLoading}
+                    loading={batchOptionsLoading || callSourceResolving}
                     materialLabel={materialLabel}
                   />
                 );
@@ -1177,7 +1377,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
               render: () => '—',
             },
           ],
-    [batchAllocsByItemId, batchOptionsByMaterialId, batchOptionsLoading, completeMode, t],
+    [batchAllocsByItemId, batchOptionsLoading, callSourceResolving, completeMode, getLineBatchOptions, t],
   );
 
   return (
@@ -1218,6 +1418,53 @@ const BatchingTaskQueue: React.FC<Props> = ({
             ? t('app.kuaizhizao.batchingCenter.batchingHint')
             : t('app.kuaizhizao.batchingCenter.callHint')}
         </Typography.Paragraph>
+        {/* 叫料单表头没记来源仓：按工单解析得出的直接用并标出来；解析不出让用户在这里选 */}
+        {completeMode === 'material_call' &&
+        completeItems.length > 0 &&
+        callHeaderSourceWarehouseId == null ? (
+          callResolvedSourceWarehouseId != null ? (
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+              {t('app.kuaizhizao.batchingCenter.sourceWarehouseResolved', {
+                name: callPreviewSource?.warehouse_name || String(callResolvedSourceWarehouseId),
+              })}
+            </Typography.Paragraph>
+          ) : callSourceResolving ? (
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+              {t('app.kuaizhizao.batchingCenter.sourceWarehouseResolving')}
+            </Typography.Paragraph>
+          ) : (
+            <Space orientation="vertical" size={8} style={{ width: '100%', marginBottom: 8 }}>
+              {pickedCallSourceWarehouseId == null ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message={
+                    callSourceUnresolvedMessage
+                      ? t('app.kuaizhizao.batchingCenter.sourceWarehouseMissingWithReason', {
+                          reason: callSourceUnresolvedMessage,
+                        })
+                      : t('app.kuaizhizao.batchingCenter.sourceWarehouseMissing')
+                  }
+                />
+              ) : null}
+              <Select
+                showSearch
+                allowClear
+                style={{ width: '100%' }}
+                loading={callSourceOptionsLoading}
+                options={callSourceOptions}
+                value={pickedCallSourceWarehouseId}
+                optionFilterProp="label"
+                placeholder={t('app.kuaizhizao.batchingCenter.selectPickingWarehouse')}
+                onChange={(value) => {
+                  // 换了仓，之前按别的仓选的批号分摊就不能用了
+                  setBatchAllocsByItemId({});
+                  setPickedCallSourceWarehouseId(value != null ? Number(value) : undefined);
+                }}
+              />
+            </Space>
+          )
+        ) : null}
         <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
           {t('app.kuaizhizao.batchingCenter.configCenterHint')}{' '}
           <Link to="/system/config-center">{t('app.kuaizhizao.batchingCenter.configCenter')}</Link>
@@ -1232,6 +1479,58 @@ const BatchingTaskQueue: React.FC<Props> = ({
             scroll={{ y: 320 }}
           />
         </Form>
+      </Modal>
+
+      <Modal
+        title={t(
+          warehouseFix?.kind === 'source'
+            ? 'app.kuaizhizao.batchingCenter.sourceWarehousePickModalTitle'
+            : 'app.kuaizhizao.batchingCenter.lineSideWarehousePickModalTitle',
+        )}
+        open={Boolean(warehouseFix)}
+        onCancel={() => setWarehouseFix(null)}
+        onOk={() => void confirmWarehouseFix()}
+        okText={t('common.confirm')}
+        cancelText={t('common.cancel')}
+        confirmLoading={warehouseFixSubmitting}
+        destroyOnHidden
+        width={480}
+      >
+        <Alert
+          type="info"
+          showIcon
+          title={t('app.kuaizhizao.batchingCenter.callWarehouseFixHint', {
+            kind:
+              warehouseFix?.kind === 'source'
+                ? t('app.kuaizhizao.workOrder.formCallSourceWarehouse')
+                : t('app.kuaizhizao.workOrder.formCallTargetWarehouse'),
+            message: warehouseFix?.message ?? '',
+          })}
+          style={{ marginBottom: 16 }}
+        />
+        {warehouseFixListsAll ? (
+          <Alert
+            type="warning"
+            showIcon
+            title={t('app.kuaizhizao.batchingCenter.lineSideWarehousePickModalFallbackHint')}
+            style={{ marginBottom: 16 }}
+          />
+        ) : null}
+        <Select
+          showSearch
+          allowClear
+          style={{ width: '100%' }}
+          loading={warehouseFixLoading}
+          options={warehouseFixOptions}
+          value={warehouseFixId}
+          optionFilterProp="label"
+          placeholder={t(
+            warehouseFix?.kind === 'source'
+              ? 'app.kuaizhizao.batchingCenter.selectPickingWarehouse'
+              : 'app.kuaizhizao.batchingCenter.selectTargetLineSideWarehouse',
+          )}
+          onChange={(value) => setWarehouseFixId(value != null ? Number(value) : undefined)}
+        />
       </Modal>
 
       <UniTable<BatchingTaskRow>

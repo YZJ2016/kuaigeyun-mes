@@ -1345,6 +1345,18 @@ const PurchaseOrdersPage: React.FC = () => {
       render: (_: unknown, record: PurchaseOrder) => normalizeUserDisplayName(record.buyer_name) || '-',
     },
     {
+      title: t('app.kuaizhizao.purchaseOrder.col.inboundWarehouse'),
+      dataIndex: 'warehouse_name',
+      width: 120,
+      minWidth: 120,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_: unknown, record: PurchaseOrder) =>
+        record.warehouse_name && String(record.warehouse_name).trim() ? String(record.warehouse_name) : '-',
+    },
+    {
       title: t('app.kuaizhizao.common.colLineMaterials'),
       ...DOCUMENT_LINE_MATERIALS_COLUMN_WIDTH_FLAGS,
       render: (_: unknown, record: PurchaseOrder) =>
@@ -2972,6 +2984,7 @@ const PurchaseOrdersPage: React.FC = () => {
           buyer_name: detail.buyer_name,
           department_id: (detail as { department_id?: number | null }).department_id ?? undefined,
           department_name: (detail as { department_name?: string | null }).department_name ?? undefined,
+          warehouse_id: detail.warehouse_id ?? undefined,
           notes: detail.notes,
           attachments: (detail as any).attachments || [],
           fee_details: (detail as any).fee_details || [],
@@ -4046,6 +4059,9 @@ const PurchaseOrdersPage: React.FC = () => {
       const data = { ...values };
       data.status = DocumentStatus.DRAFT;
       data.skipPostCreateLifecycle = true;
+      // 默认入库仓库（选填）：没选时显式传空，编辑保存才会清掉原值
+      data.warehouse_id =
+        data.warehouse_id != null && Number(data.warehouse_id) > 0 ? Number(data.warehouse_id) : null;
       const buyerIdRaw = data.buyer_id;
       if (buyerIdRaw != null && buyerIdRaw !== '' && Number.isFinite(Number(buyerIdRaw))) {
         const buyerId = Number(buyerIdRaw);
@@ -4701,6 +4717,15 @@ const PurchaseOrdersPage: React.FC = () => {
                   },
                 },
               })}
+            />
+          </Col>
+          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            {/* 默认入库仓库：下推收货通知 / 采购入库时明细仓库的真源（下推弹窗可逐行改） */}
+            <UniWarehouseSelect
+              name="warehouse_id"
+              label={t('app.kuaizhizao.purchaseOrder.col.inboundWarehouse')}
+              placeholder={t('app.kuaizhizao.purchaseOrder.form.inboundWarehousePlaceholder')}
+              allowClear
             />
           </Col>
           <Col flex="1 1 0" style={{ minWidth: 0 }}>

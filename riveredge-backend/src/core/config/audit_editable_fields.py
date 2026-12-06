@@ -96,7 +96,18 @@ _EDITABLE_CATALOG: Dict[str, List[EditableFieldMeta]] = {
             "department_name",
         ]
     ),
-    "demand": _catalog(["priority", "notes", "delivery_date", "demand_date", "items"]),
+    "demand": _catalog(
+        [
+            "priority",
+            "notes",
+            "delivery_date",
+            "demand_date",
+            "items",
+            "department_id",
+            "department_name",
+            "attachments",
+        ]
+    ),
     "sales_contract": _catalog(
         [
             "notes",

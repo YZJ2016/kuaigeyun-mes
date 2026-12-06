@@ -281,7 +281,7 @@ async def handle_material_shortage_exception(
     exception_id: int = Path(..., description="异常记录ID"),
     action: str = Query(..., description="处理操作（purchase/substitute/resolve/cancel）"),
     alternative_material_id: Optional[int] = Query(None, description="替代物料ID"),
-    remarks: Optional[str] = Query(None, description="备注"),
+    remarks: Optional[str] = Query(None, description="处理说明（写入处理说明字段，不覆盖提报备注）"),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ) -> MaterialShortageExceptionResponse:
@@ -415,7 +415,7 @@ async def get_delivery_delay_exception(
 async def handle_delivery_delay_exception(
     exception_id: int = Path(..., description="异常记录ID"),
     action: str = Query(..., description="处理操作（adjust_plan/increase_resources/expedite/resolve/cancel）"),
-    remarks: Optional[str] = Query(None, description="备注"),
+    remarks: Optional[str] = Query(None, description="处理说明（写入处理说明字段，不覆盖提报备注）"),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ) -> DeliveryDelayExceptionResponse:

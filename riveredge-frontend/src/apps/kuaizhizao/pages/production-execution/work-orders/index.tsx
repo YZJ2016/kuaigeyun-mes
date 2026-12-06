@@ -621,6 +621,12 @@ interface WorkOrder {
   product_id?: number
   product_code?: string
   product_name?: string
+  /** 物料主数据快照（建单时落）；项目名称随来源销售订单带入 */
+  product_spec?: string | null
+  product_model?: string | null
+  project_name?: string | null
+  manufacturing_department_id?: number | null
+  manufacturing_department_name?: string | null
   quantity?: number
   display_quantity?: number
   displayQuantity?: number
@@ -4533,6 +4539,7 @@ const WorkOrdersPage: React.FC = () => {
           customer_id: (detail as any).customer_id,
           customer_name: (detail as any).customer_name,
           customer_order_no: (detail as any).customer_order_no,
+          project_name: (detail as any).project_name ?? undefined,
           required_date: requiredDate,
           product_bom_version: (detail as any).product_bom_version,
           workshop_id: detail.workshop_id,
@@ -4658,6 +4665,7 @@ const WorkOrdersPage: React.FC = () => {
           customer_id: detail.customer_id,
           customer_name: detail.customer_name,
           customer_order_no: detail.customer_order_no,
+          project_name: detail.project_name ?? undefined,
           required_date: detail.required_date ? dayjs(String(detail.required_date)) : undefined,
           product_bom_version: detail.product_bom_version,
           priority: detail.priority,
@@ -10142,6 +10150,12 @@ const WorkOrdersPage: React.FC = () => {
           name="customer_order_no"
           label={t('app.kuaizhizao.workOrder.formCustomerOrderNo')}
           placeholder={t('app.kuaizhizao.workOrder.formEnter')}
+          colProps={{ span: 6 }}
+        />
+        <ProFormText
+          name="project_name"
+          label={t('field.document.projectName')}
+          placeholder={t('app.kuaizhizao.workOrder.formProjectNamePlaceholder')}
           colProps={{ span: 6 }}
         />
         <div style={{ display: 'none' }}>

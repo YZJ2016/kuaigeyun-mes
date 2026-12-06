@@ -173,7 +173,10 @@ import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell'
 import { createListAuditPhaseColumn } from '../shared/listAuditPhaseColumn'
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions'
 import { WarehouseTraceBriefPrimaryActions } from '../../warehouse-management/WarehouseTraceBriefFooter'
-import { SalesForecastDetailDrawer } from './components/SalesForecastDetailDrawer'
+import {
+  SalesForecastConsumedOverOpenTitle,
+  SalesForecastDetailDrawer,
+} from './components/SalesForecastDetailDrawer'
 import { downloadFile } from '../../../services/common'
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField'
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments'
@@ -2128,6 +2131,14 @@ export default function SalesForecastsPage() {
             </Space>
           )}
           columns={[
+                  /* 行标识：行号按保存顺序编（后端落 line_no，这里按当前行序显示） */
+                  {
+                    title: t('app.kuaizhizao.salesOrder.lineNo'),
+                    dataIndex: 'line_no',
+                    width: 56,
+                    ...DOCUMENT_DETAIL_TEXT_COL,
+                    render: (_: any, __: any, index: number) => index + 1,
+                  },
                   /* 物料组 */
                   {
                     title: productColumnTitle,
@@ -2190,6 +2201,20 @@ export default function SalesForecastsPage() {
                     width: 168,
                     columnSpread: DOCUMENT_DETAIL_NUM_COL,
                   }),
+                  /* 执行进度：已被销售订单冲销的数量 / 未冲销量（后端按行返回，只读；未保存的行没有冲销量） */
+                  {
+                    title: <SalesForecastConsumedOverOpenTitle />,
+                    dataIndex: 'consumed_quantity',
+                    width: 132,
+                    ...DOCUMENT_DETAIL_TEXT_COL,
+                    render: (_: any, record: any) => (
+                      <span style={{ whiteSpace: 'nowrap' }}>
+                        {formatQuantity(record?.consumed_quantity ?? 0)}
+                        {' / '}
+                        {record?.open_quantity == null ? '-' : formatQuantity(record.open_quantity)}
+                      </span>
+                    ),
+                  },
                   /* 其他组 */
                   {
                     title: t('app.kuaizhizao.salesForecast.forecastDate'),

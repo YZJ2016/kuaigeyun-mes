@@ -53,6 +53,8 @@ class ReceiptNoticeItem(
     total_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="金额")
     inspection_required = fields.BooleanField(null=True, description="是否检验（承接采购订单行）")
     quality_requirements = fields.TextField(null=True, description="质量要求（承接采购订单行）")
+    # 行要求到货日：同一张订单各行交期不同时，行上才是真源（表头计划收货日期是单据级默认值）
+    required_date = fields.DateField(null=True, description="要求到货日期（承接采购订单行）")
 
     purchase_order_item_id = fields.IntField(null=True, description="采购订单明细ID（关联）")
 

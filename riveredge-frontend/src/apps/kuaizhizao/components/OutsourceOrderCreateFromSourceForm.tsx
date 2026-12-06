@@ -19,6 +19,16 @@ import { FormModalGridBlock } from '../../../components/layout-templates';
 import { UniDropdown } from '../../../components/uni-dropdown';
 import { buildPayableLedgerRecognitionOptions } from '../../../utils/documentLedgerRecognition';
 import { buildFutureDateShortcutFieldProps } from '../../../utils/futureDatePickerShortcuts';
+import { KUAIZHIZAO_OUTSOURCE_ORDER_FIELD_RESOURCE } from '../constants/fieldPermissionResources';
+import {
+  OutsourceDateFields,
+  OutsourceDepartmentField,
+  OutsourcePriceFields,
+  OutsourcePriorityField,
+  OutsourceSupplierContactFields,
+  OutsourceTaxAmountFields,
+  outsourceDateText,
+} from './OutsourceHeaderFields';
 import type { FormItemProps } from 'antd';
 
 export type OutsourceCreateLockedOperation = {
@@ -30,6 +40,16 @@ export type OutsourceCreateLockedOperation = {
 export type OutsourceCreateWorkOrder = {
   code?: string;
   name?: string;
+  /** 来源工单的产品与销售快照：建单时由后端从工单原样带到委外单上，表单只读展示 */
+  product_code?: string;
+  product_name?: string;
+  product_spec?: string;
+  product_model?: string;
+  required_date?: string | null;
+  customer_name?: string | null;
+  sales_order_code?: string | null;
+  /** 来源工单的优先级：新建表单的缺省值（清空不传时建单仍取工单的） */
+  priority?: string | null;
 };
 
 type SupplierOption = { id: number; code?: string; name?: string };
@@ -48,6 +68,11 @@ export interface OutsourceOrderCreateFromSourceFormProps {
   supplierList: SupplierOption[];
   formRef: React.MutableRefObject<ProFormInstance | undefined | null>;
   formDateFormItemProps: FormItemProps;
+  /** 选中供应商后回填表头（立账策略 / 联系人 / 币种汇率），由页面按采购单据同一规则实现 */
+  onSupplierChange?: (supplier: SupplierOption | null) => void;
+  /** 优先级下拉选项（页面经 useOutsourcePriorityOptions 取自工单优先级字典；不传则下拉无选项） */
+  priorityOptions?: Array<{ label: string; value: string }>;
+  priorityLoading?: boolean;
 }
 
 export function OutsourceOrderCreateFromSourceForm({
@@ -59,8 +84,21 @@ export function OutsourceOrderCreateFromSourceForm({
   supplierList,
   formRef,
   formDateFormItemProps,
+  onSupplierChange,
+  priorityOptions = [],
+  priorityLoading = false,
 }: OutsourceOrderCreateFromSourceFormProps) {
   const operationLabel = `${lockedOperation.operation_name || '—'} (${lockedOperation.operation_code || '—'})`;
+  const infoCell = (label: string, value: React.ReactNode) => (
+    <Col span={8}>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {label}
+      </Typography.Text>
+      <div>{value || '—'}</div>
+    </Col>
+  );
+  const productLabel = [workOrder.product_code, workOrder.product_name].filter(Boolean).join(' - ');
+  const customerLabel = [workOrder.customer_name, workOrder.sales_order_code].filter(Boolean).join(' / ');
 
   return (
     <>
@@ -71,24 +109,14 @@ export function OutsourceOrderCreateFromSourceForm({
       <FormModalGridBlock>
         <Card size="small" styles={{ body: { padding: '8px 12px' } }}>
           <Row gutter={[16, 4]}>
-            <Col span={8}>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {t('app.kuaizhizao.outsourceOrder.colWorkOrderCode')}
-              </Typography.Text>
-              <div>{workOrder.code || '—'}</div>
-            </Col>
-            <Col span={8}>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {t('app.kuaizhizao.workReporting.colWorkOrderName')}
-              </Typography.Text>
-              <div>{workOrder.name || '—'}</div>
-            </Col>
-            <Col span={8}>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {t('app.kuaizhizao.outsourceOrder.colOperationName')}
-              </Typography.Text>
-              <div>{operationLabel}</div>
-            </Col>
+            {infoCell(t('app.kuaizhizao.outsourceOrder.colWorkOrderCode'), workOrder.code)}
+            {infoCell(t('app.kuaizhizao.workReporting.colWorkOrderName'), workOrder.name)}
+            {infoCell(t('app.kuaizhizao.outsourceOrder.colOperationName'), operationLabel)}
+          </Row>
+          <Row gutter={[16, 4]}>
+            {infoCell(t('app.kuaizhizao.outsourceWorkOrder.colProduct'), productLabel)}
+            {infoCell(t('app.kuaizhizao.outsourceHeader.requiredDate'), outsourceDateText(workOrder.required_date))}
+            {infoCell(t('app.kuaizhizao.outsourceHeader.customer'), customerLabel)}
           </Row>
         </Card>
       </FormModalGridBlock>
@@ -112,6 +140,9 @@ export function OutsourceOrderCreateFromSourceForm({
               label: `${s.code} - ${s.name}`,
               value: s.id,
             }))}
+            onChange={(value) =>
+              onSupplierChange?.(supplierList.find((s) => Number(s.id) === Number(value)) ?? null)
+            }
             quickCreate={{
               label: t('app.kuaizhizao.outsourceOrder.supplierManage'),
               onClick: () => navigate('/apps/master-data/supply-chain/suppliers'),
@@ -119,6 +150,7 @@ export function OutsourceOrderCreateFromSourceForm({
           />
         </ProFormItem>
       </FormModalGridBlock>
+      <OutsourceSupplierContactFields t={t} colProps={COL_THIRD} />
 
       <ProFormDigit
         name="outsource_quantity"
@@ -170,6 +202,22 @@ export function OutsourceOrderCreateFromSourceForm({
                 : opt,
         )}
         rules={[{ required: true, message: t('field.document.ledgerRecognitionRequired') }]}
+      />
+      <OutsourcePriceFields colProps={COL_THIRD} />
+      <OutsourceTaxAmountFields
+        resource={KUAIZHIZAO_OUTSOURCE_ORDER_FIELD_RESOURCE}
+        quantityName="outsource_quantity"
+        unitPriceName="unit_price"
+        colProps={COL_THIRD}
+      />
+      <OutsourceDateFields t={t} colProps={COL_THIRD} />
+      <OutsourceDepartmentField colProps={COL_THIRD} />
+      <OutsourcePriorityField
+        t={t}
+        colProps={COL_THIRD}
+        options={priorityOptions}
+        loading={priorityLoading}
+        initialValue={workOrder.priority ?? undefined}
       />
 
       <ProFormDatePicker

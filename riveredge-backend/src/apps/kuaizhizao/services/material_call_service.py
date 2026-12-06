@@ -22,6 +22,8 @@ from apps.kuaizhizao.schemas.material_call import (
     MaterialCallRequestUpdate,
     MaterialCallRequestResponse,
     MaterialCallLineResponse,
+    MaterialCallWarehousePreview,
+    MaterialCallWarehousePreviewItem,
 )
 from core.utils.timezone_utils import now_utc, resolve_business_datetime
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
@@ -118,6 +120,7 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
 
             hydrated.append(
                 MaterialCallLineCreate(
+                    line_no=line.line_no,
                     material_id=line.material_id,
                     material_code=code,
                     material_name=name,
@@ -282,6 +285,73 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
             remaining -= alloc
             await i.save()
 
+    async def _load_call_work_order(self, tenant_id: int, work_order_id: Optional[int]):
+        """叫料单关联的工单；没关联或已删除返回 None（不报错，建单不因此被拦）。"""
+        if not work_order_id:
+            return None
+        from apps.kuaizhizao.models.work_order import WorkOrder
+
+        return await WorkOrder.get_or_none(
+            tenant_id=tenant_id, id=work_order_id, deleted_at__isnull=True
+        )
+
+    async def resolve_call_warehouses(
+        self,
+        tenant_id: int,
+        work_order,
+        *,
+        source_warehouse_id: Optional[int] = None,
+        target_warehouse_id: Optional[int] = None,
+    ) -> MaterialCallWarehousePreview:
+        """建叫料单 / 改叫料单时来源仓与目标线边仓的解析结果。
+
+        显式给了就以它为准（指定的仓不存在、线边仓已停用照常报错）；没给按工单关联仓 → 租户唯一候选解析，
+        与完成备料同一规则。解析不出（关联了多个、没配）不在这里报错，带原因返回：
+        建单时先留空，完成备料时仍按同一规则报错，用户在叫料单上指定后再完成。
+        """
+        from apps.kuaizhizao.utils.warehouse_resolver import (
+            resolve_line_side_warehouse_for_work_order,
+            resolve_source_warehouse_for_work_order,
+        )
+
+        async def _resolve_side(explicit_id, resolver) -> MaterialCallWarehousePreviewItem:
+            if explicit_id:
+                wid, wname = await resolver(tenant_id, work_order, explicit_id)
+                return MaterialCallWarehousePreviewItem(
+                    resolved=True, warehouse_id=int(wid), warehouse_name=wname or None
+                )
+            try:
+                wid, wname = await resolver(tenant_id, work_order, None)
+            except BusinessLogicError as err:
+                details = err.details if isinstance(err.details, dict) else {}
+                return MaterialCallWarehousePreviewItem(
+                    resolved=False,
+                    reason=details.get("reason"),
+                    message=str(err),
+                )
+            return MaterialCallWarehousePreviewItem(
+                resolved=True, warehouse_id=int(wid), warehouse_name=wname or None
+            )
+
+        source = await _resolve_side(source_warehouse_id, resolve_source_warehouse_for_work_order)
+        target = await _resolve_side(target_warehouse_id, resolve_line_side_warehouse_for_work_order)
+        if (
+            source.resolved
+            and target.resolved
+            and source.warehouse_id == target.warehouse_id
+        ):
+            raise BusinessLogicError("来源仓库与线边仓不能相同")
+        return MaterialCallWarehousePreview(source_warehouse=source, target_warehouse=target)
+
+    async def preview_call_warehouses(
+        self, tenant_id: int, work_order_id: int
+    ) -> MaterialCallWarehousePreview:
+        """发起叫料前预览这张工单会落到叫料单上的来源仓 / 目标线边仓（只读）。"""
+        work_order = await self._load_call_work_order(tenant_id, work_order_id)
+        if not work_order:
+            raise NotFoundError(f"工单不存在: {work_order_id}")
+        return await self.resolve_call_warehouses(tenant_id, work_order)
+
     async def create_call_request(
         self,
         tenant_id: int,
@@ -304,6 +374,16 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
             if line.requested_quantity is None or line.requested_quantity <= Decimal("0"):
                 raise ValidationError("各明细需求数量须大于 0")
 
+        # 来源仓 / 目标线边仓：请求体没给时建单就按工单解析并落到表头（单据一建出来就查得到从哪个仓
+        # 补到哪个仓）；有歧义或没配时先留空，完成备料时仍按同一规则报错，用户在叫料单上指定后再完成
+        work_order = await self._load_call_work_order(tenant_id, create_data.work_order_id)
+        warehouses = await self.resolve_call_warehouses(
+            tenant_id,
+            work_order,
+            source_warehouse_id=create_data.source_warehouse_id,
+            target_warehouse_id=create_data.target_warehouse_id,
+        )
+
         async with in_transaction():
             code = self._next_material_call_code()
             # 部门：传了按部门主数据落快照；没传取发起人所在部门
@@ -321,8 +401,8 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
                 work_order_code=create_data.work_order_code,
                 call_type=norm_ct,
                 call_reason=create_data.call_reason,
-                source_warehouse_id=create_data.source_warehouse_id,
-                target_warehouse_id=create_data.target_warehouse_id,
+                source_warehouse_id=warehouses.source_warehouse.warehouse_id,
+                target_warehouse_id=warehouses.target_warehouse.warehouse_id,
                 priority=create_data.priority,
                 call_date=create_data.call_date or resolve_business_datetime(),
                 **department_snapshot,
@@ -343,7 +423,8 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
                 await MaterialCallRequestItem.create(
                     tenant_id=tenant_id,
                     request_id=call_req.id,
-                    line_no=idx,
+                    # 行号：请求体带了按带来的，没带按明细顺序
+                    line_no=line.line_no or idx,
                     material_id=line.material_id,
                     material_code=(line.material_code or "").strip() or str(line.material_id),
                     material_name=(line.material_name or "").strip() or "—",
@@ -361,9 +442,12 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
         tenant_id: int,
         work_order_id: int,
         user: User,
+        source_warehouse_id: Optional[int] = None,
+        target_warehouse_id: Optional[int] = None,
     ) -> MaterialCallRequestResponse:
         """
         整单叫料：按工单齐套分析，对 shortage_quantity > 0 的物料生成 **一张** 叫料单、多行明细。
+        来源仓 / 目标线边仓没传时与单独叫料一样按工单解析。
         """
         from apps.kuaizhizao.services.work_order_service import WorkOrderService
 
@@ -392,6 +476,8 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
             items=lines,
             call_type="FULL_ORDER",
             call_reason=None,
+            source_warehouse_id=source_warehouse_id,
+            target_warehouse_id=target_warehouse_id,
             priority="normal",
             remarks="工单整单补料（按 BOM 齐套缺料）",
         )
@@ -830,6 +916,22 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
             # 部门：请求体显式传了才改（传空即清空），名称按部门主数据快照
             if "department_id" in data:
                 data.update(await snapshot_department_field(data.pop("department_id")))
+            # 来源仓 / 目标线边仓：请求体显式传了才改；没传的那一边沿用表头现值，表头也空就按工单解析。
+            # 已完成 / 已取消的叫料单不能改（过账用的是哪个仓已经定了）
+            if update_data.model_fields_set & {"source_warehouse_id", "target_warehouse_id"}:
+                if call_req.status in ("completed", "cancelled"):
+                    raise ValidationError("已完成 / 已取消的叫料单不能改来源仓 / 线边仓")
+                data.pop("source_warehouse_id", None)
+                data.pop("target_warehouse_id", None)
+                work_order = await self._load_call_work_order(tenant_id, call_req.work_order_id)
+                warehouses = await self.resolve_call_warehouses(
+                    tenant_id,
+                    work_order,
+                    source_warehouse_id=update_data.source_warehouse_id or call_req.source_warehouse_id,
+                    target_warehouse_id=update_data.target_warehouse_id or call_req.target_warehouse_id,
+                )
+                data["source_warehouse_id"] = warehouses.source_warehouse.warehouse_id
+                data["target_warehouse_id"] = warehouses.target_warehouse.warehouse_id
 
             becoming_completed = (
                 data.get("status") == "completed" and call_req.status != "completed"

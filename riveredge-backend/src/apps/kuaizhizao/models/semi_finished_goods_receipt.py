@@ -24,6 +24,9 @@ class SemiFinishedGoodsReceipt(BaseModel):
     receiver_id = fields.IntField(null=True, description="入库人ID")
     receiver_name = fields.CharField(max_length=100, null=True, description="入库人姓名")
 
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称")
+
     reviewer_id = fields.IntField(null=True, description="审核人ID")
     reviewer_name = fields.CharField(max_length=100, null=True, description="审核人姓名")
     review_time = fields.DatetimeField(null=True, description="审核时间")
@@ -34,6 +37,7 @@ class SemiFinishedGoodsReceipt(BaseModel):
     total_quantity = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="总入库数量")
 
     notes = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(null=True, description="附件列表")
     is_active = fields.BooleanField(default=True, description="是否有效")
     deleted_at = fields.DatetimeField(null=True, description="删除时间")
 

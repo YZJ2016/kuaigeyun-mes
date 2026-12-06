@@ -178,6 +178,27 @@ def resolve_inbound_posting_business_time(
     return coerce_business_datetime_to_utc(resolve_business_datetime())
 
 
+def resolve_inbound_ledger_production_date(
+    *,
+    line_manufacturing_date: Optional[Union[date, datetime, str]] = None,
+    receipt_date: Optional[date] = None,
+) -> Optional[date]:
+    """
+    入库台账的批号生产日期。
+
+    行上记了生产日期（收货时录入 / 承接来源行）就用行上的，没记才用入库当天——
+    入库日不等于生产日，一律取入库当天会丢掉所收批次的真实生产日期。
+    """
+    raw = line_manufacturing_date
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return receipt_date
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, date):
+        return raw
+    return date.fromisoformat(raw.strip()[:10])
+
+
 def resolve_stock_restore_ledger_production_date(
     *,
     line_time: Optional[Union[datetime, str]] = None,

@@ -175,6 +175,7 @@ class ResetDataService:
         MOD_OUTSOURCE: [
             "apps_kuaizhizao_outsource_orders",
             "apps_kuaizhizao_outsource_work_orders",
+            "apps_kuaizhizao_outsource_material_issue_items",
             "apps_kuaizhizao_outsource_material_issues",
             "apps_kuaizhizao_outsource_material_receipts",
             "apps_kuaizhizao_outsource_material_returns",

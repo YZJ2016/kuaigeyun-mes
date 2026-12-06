@@ -31,7 +31,7 @@ from loguru import logger
 from apps.kuaizhizao.utils.outsource_settlement_helpers import receipt_base_qty
 from apps.kuaizhizao.utils.outsource_work_order_state import (
     apply_outsource_work_order_receipt_reopen,
-    resolve_outsource_work_order_product_unit,
+    outsource_work_order_product_unit,
 )
 from core.utils.timezone_utils import resolve_business_datetime, today_site_str
 
@@ -92,7 +92,7 @@ class OutsourceProductReturnService(AppBaseService[OutsourceProductReturn]):
         )
 
         lines: List[OutsourceProductReturnPreviewLine] = []
-        product_unit = await resolve_outsource_work_order_product_unit(tenant_id, owo)
+        product_unit = outsource_work_order_product_unit(owo)
         for receipt in receipts:
             received = receipt_base_qty(receipt)
             returned = returned_by_receipt.get(int(receipt.id), Decimal("0"))

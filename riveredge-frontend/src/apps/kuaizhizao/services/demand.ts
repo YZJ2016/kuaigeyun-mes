@@ -56,6 +56,10 @@ export interface Demand {
   submit_time?: string;
   salesman_id?: number;
   salesman_name?: string;
+  /** 需求部门（手工计划录入；销售订单下推的随订单部门带过来） */
+  department_id?: number;
+  department_name?: string;
+  attachments?: Array<Record<string, unknown>>;
   shipping_address?: string;
   shipping_method?: string;
   payment_terms?: string;
@@ -113,6 +117,10 @@ export interface DemandItem {
   uuid?: string;
   tenant_id?: number;
   demand_id?: number;
+  /** 行号（后端按保存顺序编） */
+  line_no?: number;
+  /** 来源行回链（销售订单行 / 销售预测明细行 id；手工计划为空） */
+  source_item_id?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;

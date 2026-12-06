@@ -3,6 +3,10 @@
  */
 
 import type { QualityComplaint } from '../services/quality-complaint';
+import {
+  mapAttachmentsToUploadList,
+  type DocumentAttachmentFile,
+} from './documentAttachments';
 
 export const QUALITY_COMPLAINT_EXTENSION_KEYS = [
   'inspection_qty',
@@ -27,7 +31,30 @@ export function flattenComplaintForForm(
       base[key] = payload[key];
     }
   }
+  base.attachments = mapAttachmentsToUploadList(complaintAttachmentFiles(row.attachments));
   return base;
+}
+
+/** 投诉附件：表单标准形状（uid/name）与文件中心 file_uuid/file_name 都读成可打开的文件。 */
+export function complaintAttachmentFiles(value: unknown): DocumentAttachmentFile[] {
+  if (!Array.isArray(value)) return [];
+  const files: DocumentAttachmentFile[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Record<string, unknown>;
+    const fileId = String(row.uuid || row.uid || row.file_uuid || '').trim();
+    const name = String(row.name || row.file_name || '').trim();
+    if (!fileId && !name) continue;
+    files.push({
+      uid: fileId || name,
+      uuid: fileId || undefined,
+      name: name || fileId,
+      status: 'done',
+      url: typeof row.url === 'string' ? row.url : undefined,
+      response: fileId ? { uuid: fileId, original_name: name || undefined } : undefined,
+    });
+  }
+  return files;
 }
 
 export function buildComplaintExtensionPayload(

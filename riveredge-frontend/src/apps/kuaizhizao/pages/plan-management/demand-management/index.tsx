@@ -15,7 +15,7 @@ import { ActionConfirmPopconfirm } from '../../../../../components/action-confir
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ActionType, ProColumns, ProForm, ProFormSelect, ProFormText, ProFormDatePicker, ProFormTextArea, ProFormInstance } from '@ant-design/pro-components';
+import { ActionType, ProColumns, ProForm, ProFormSelect, ProFormText, ProFormDatePicker, ProFormTextArea, ProFormInstance, ProFormItem } from '@ant-design/pro-components';
 import { App, Button, Space, Modal, Row, Col, Table, Input, InputNumber, Alert, Spin, Form as AntForm, DatePicker, Typography, Tooltip, Dropdown, Empty, theme as AntdTheme, Switch } from 'antd';
 import {
   ListPageTemplate,
@@ -29,6 +29,17 @@ import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClos
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { SALES_FORM_ROW_GUTTER, salesFormEqualColSpans } from '../../sales-management/shared/salesFormLayout';
 import { DocumentDetailTableStyles } from '../../../components/document-detail-table/documentDetailTable';
+import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
+import {
+  mapAttachmentsToUploadList,
+  normalizeDocumentAttachments,
+  type DocumentAttachmentFile,
+} from '../../../utils/documentAttachments';
+import { UniDropdown } from '../../../../../components/uni-dropdown';
+import {
+  resolveWarehouseDepartmentName,
+  useWarehouseDepartmentOptions,
+} from '../../warehouse-management/shared/warehouseDepartmentOptions';
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
 import {
   listDemands,
@@ -282,6 +293,8 @@ const DemandManagementPage: React.FC = () => {
     (slotIndex: number) => ({ span: demandPlanFormColSpans[slotIndex] }),
     [demandPlanFormColSpans],
   );
+  // 需求部门下拉（部门树扁平化）；仅在表单页取
+  const { options: departmentOptions, loading: departmentLoading } = useWarehouseDepartmentOptions(isFormPage);
 
   useNewShortcut(() => {
     navigate(DEMAND_PLAN_CREATE_PATH);
@@ -336,6 +349,13 @@ const DemandManagementPage: React.FC = () => {
         status: DemandStatus.DRAFT,
         review_status: ReviewStatus.DRAFT,
         priority: standardValues.priority ?? 5,
+        department_id: standardValues.department_id,
+        department_name: resolveWarehouseDepartmentName(
+          departmentOptions,
+          standardValues.department_id,
+          standardValues.department_name,
+        ),
+        attachments: normalizeDocumentAttachments(standardValues.attachments),
         notes: standardValues.notes,
         items,
       });
@@ -367,6 +387,8 @@ const DemandManagementPage: React.FC = () => {
         demand_name: data.demand_name,
         business_mode: data.business_mode || 'MTS',
         priority: data.priority ?? 5,
+        department_id: data.department_id,
+        department_name: data.department_name,
         start_date: dayjs(),
         end_date: data.end_date ? dayjs(data.end_date) : undefined,
         notes: data.notes,
@@ -437,6 +459,10 @@ const DemandManagementPage: React.FC = () => {
           ...data,
           start_date: data.start_date ? dayjs(data.start_date) : undefined,
           end_date: data.end_date ? dayjs(data.end_date) : undefined,
+          // 附件：后端 JSON → Upload fileList
+          attachments: mapAttachmentsToUploadList(
+            data.attachments as DocumentAttachmentFile[] | null | undefined,
+          ),
           items: (data.items || []).map((it) => ({
             ...it,
             delivery_date: it.delivery_date ? dayjs(it.delivery_date) : undefined,
@@ -472,7 +498,13 @@ const DemandManagementPage: React.FC = () => {
         values,
         demandPlanFormRef.current ?? undefined,
       );
-      await updateDemand(editRouteId, standardValues);
+      await updateDemand(editRouteId, {
+        ...standardValues,
+        // 附件：Upload fileList → 后端 JSON（没动过附件时不带这个键，免得把已存的清掉）
+        ...(standardValues.attachments === undefined
+          ? {}
+          : { attachments: normalizeDocumentAttachments(standardValues.attachments) }),
+      });
       await saveDemandCustomFieldValues(editRouteId, customData);
       messageApi.success(t('app.kuaizhizao.demandManagement.updated'));
       resetDemandFormFieldValues();
@@ -932,6 +964,13 @@ const DemandManagementPage: React.FC = () => {
         renderDemandBusinessModeMarkerTag(t, record.business_mode),
     },
     {
+      title: t('app.kuaizhizao.demandManagement.department'),
+      dataIndex: 'department_name',
+      width: 120,
+      ellipsis: true,
+      hideInSearch: true,
+    },
+    {
       title: t('app.kuaizhizao.common.colLineMaterials'),
       ...DOCUMENT_LINE_MATERIALS_COLUMN_WIDTH_FLAGS,
       render: (_: unknown, record: Demand) =>
@@ -1163,6 +1202,13 @@ const DemandManagementPage: React.FC = () => {
   );
 
   const createPlanItemColumns = [
+      // 行标识：行号按保存顺序编（后端落 line_no，这里按当前行序显示）
+      {
+        title: t('app.kuaizhizao.salesOrder.lineNo'),
+        dataIndex: 'line_no',
+        width: 56,
+        render: (_: unknown, __: unknown, index: number) => index + 1,
+      },
       {
         title: t('app.kuaizhizao.salesOrder.material'),
         dataIndex: 'material_id',
@@ -1322,6 +1368,26 @@ const DemandManagementPage: React.FC = () => {
                 </Col>
               </Row>
             )}
+            {showFullDemandPlanForm ? (
+              <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+                <Col span={8}>
+                  <ProFormItem
+                    name="department_id"
+                    label={t('app.kuaizhizao.demandManagement.department')}
+                  >
+                    <UniDropdown
+                      placeholder={t('app.kuaizhizao.demandManagement.selectDepartment')}
+                      options={departmentOptions}
+                      loading={departmentLoading}
+                      showSearch
+                      optionFilterProp="label"
+                      allowClear
+                      style={{ width: '100%' }}
+                    />
+                  </ProFormItem>
+                </Col>
+              </Row>
+            ) : null}
             {isEditPage && isEditingDraft ? (
               <ProFormSelect name="demand_type" hidden initialValue="demand_plan" />
             ) : null}
@@ -1393,6 +1459,11 @@ const DemandManagementPage: React.FC = () => {
           <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 3 }} />
         </DetailDrawerSection>
       )}
+      {showFullDemandPlanForm ? (
+        <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionAttachments')} marginBottom={0}>
+          <DocumentAttachmentsField category="demand_attachments" label={false} />
+        </DetailDrawerSection>
+      ) : null}
     </>
   );
 

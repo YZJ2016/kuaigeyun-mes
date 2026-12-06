@@ -40,8 +40,20 @@ from apps.kuaizhizao.services.warehouse_service import (
     _document_line_dual_quantity_write_kwargs,
     _get_warehouse_policy_flags,
     _inventory_posting_call_kwargs,
+    _parse_serial_numbers,
+    _resolve_line_location_pair,
     _resolve_warehouse_name_by_id,
     _validate_location_if_required,
+)
+from apps.kuaizhizao.utils.document_staff_snapshot import snapshot_department_field
+from apps.kuaizhizao.utils.production_line_fields import snapshot_batch_dates_for_rows
+from apps.kuaizhizao.utils.production_receipt_line_fields import (
+    apply_receipt_line_expiry,
+    finalize_production_receipt_lines,
+    resolve_document_site_date,
+    resolve_production_receipt_department,
+    resolve_receipt_confirm_item_update,
+    resolve_receipt_posting_warehouse,
 )
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
 
@@ -112,6 +124,10 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 ),
                 receiver_id=receipt_data.receiver_id,
                 receiver_name=receipt_data.receiver_name,
+                **await resolve_production_receipt_department(
+                    receipt_data, created_by=user_info.get("id")
+                ),
+                attachments=receipt_data.attachments,
                 reviewer_id=receipt_data.reviewer_id,
                 reviewer_name=receipt_data.reviewer_name,
                 review_time=receipt_data.review_time,
@@ -128,12 +144,48 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 from apps.kuaizhizao.services.batch_serial_helper import ensure_batch_no_for_item
 
                 location_required, _ = await _get_warehouse_policy_flags(tenant_id)
-                for item_data in items:
-                    material = await Material.get_or_none(
-                        tenant_id=tenant_id,
-                        id=item_data.material_id,
-                        deleted_at__isnull=True,
-                    )
+                from apps.kuaizhizao.services.warehouse_service import (
+                    _canonical_material_unit,
+                    _load_document_line_materials,
+                    _load_unit_name_lookup,
+                )
+
+                material_by_id = await _load_document_line_materials(
+                    tenant_id,
+                    [int(getattr(it, "material_id", 0) or 0) for it in items],
+                    alive_only=True,
+                )
+                unit_lookup = await _load_unit_name_lookup(tenant_id)
+                from apps.kuaizhizao.utils.document_line_material_snapshot import (
+                    enrich_line_dicts_with_partner_snapshots,
+                    resolve_customer_id_for_finished_goods_receipt,
+                    snapshot_kwargs_for_orm,
+                )
+
+                # 往来料号 / 品名 / 型号快照与成品入库同一口径（按关联销售订单的客户映射）
+                customer_id = await resolve_customer_id_for_finished_goods_receipt(
+                    tenant_id, sales_order_id=receipt_data.sales_order_id
+                )
+                enriched_lines = await enrich_line_dicts_with_partner_snapshots(
+                    tenant_id,
+                    partner_type="customer" if customer_id else None,
+                    partner_id=customer_id,
+                    lines=[
+                        {
+                            "material_id": item_data.material_id,
+                            "material_spec": getattr(item_data, "material_spec", None),
+                        }
+                        for item_data in items
+                    ],
+                )
+                # 自制品入库：行上没记生产日期时取单据日期（入库日期），没填单据日期取今天
+                document_date = resolve_document_site_date(receipt_data.receipt_time) or to_site_date(
+                    resolve_business_datetime()
+                )
+                sfg_line_rows = []
+                sfg_row_materials = []
+                for item_data, enriched_line in zip(items, enriched_lines):
+                    material = material_by_id.get(int(item_data.material_id))
                     batch_number = getattr(item_data, "batch_number", None)
                     if material:
                         batch_number = await ensure_batch_no_for_item(
@@ -142,6 +194,19 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                             item_data=item_data,
                             supplier_code=None,
                         ) or batch_number
+                    material_label = (
+                        getattr(item_data, "material_name", None)
+                        or getattr(item_data, "material_code", "未知物料")
+                    )
+                    loc_id, loc_code = await _resolve_line_location_pair(
+                        tenant_id,
+                        warehouse_id=getattr(item_data, "warehouse_id", None)
+                        or getattr(receipt_data, "warehouse_id", None),
+                        location_id=getattr(item_data, "location_id", None),
+                        location_code=getattr(item_data, "location_code", None),
+                        material_label=material_label,
+                        direction_label="入库",
+                    )
                     _validate_location_if_required(
                         location_required=location_required,
                         location_id=getattr(item_data, "location_id", None),
@@ -150,28 +215,69 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                         material_label=getattr(item_data, "material_name", None)
                         or getattr(item_data, "material_code", "未知物料"),
                     )
-                    await SemiFinishedGoodsReceiptItem.create(
-                        tenant_id=tenant_id,
-                        receipt_id=receipt.id,
-                        material_id=item_data.material_id,
-                        material_code=item_data.material_code,
-                        material_name=item_data.material_name,
-                        material_spec=getattr(item_data, "material_spec", None),
-                        material_unit=item_data.material_unit,
-                        receipt_quantity=item_data.receipt_quantity,
-                        qualified_quantity=item_data.qualified_quantity,
-                        unqualified_quantity=item_data.unqualified_quantity,
-                        location_id=getattr(item_data, "location_id", None),
-                        location_code=getattr(item_data, "location_code", None),
-                        batch_number=batch_number,
-                        expiry_date=getattr(item_data, "expiry_date", None),
-                        quality_status=getattr(item_data, "quality_status", "合格"),
-                        quality_inspection_id=getattr(item_data, "quality_inspection_id", None),
-                        status=getattr(item_data, "status", "待入库"),
-                        receipt_time=getattr(item_data, "receipt_time", None),
-                        notes=getattr(item_data, "notes", None),
-                        **_document_line_dual_quantity_write_kwargs(item_data),
+                    sfg_line_rows.append(
+                        SemiFinishedGoodsReceiptItem(
+                            tenant_id=tenant_id,
+                            receipt_id=receipt.id,
+                            line_no=getattr(item_data, "line_no", None),
+                            work_order_id=getattr(item_data, "work_order_id", None) or None,
+                            work_order_code=str(
+                                getattr(item_data, "work_order_code", None) or ""
+                            ).strip()
+                            or None,
+                            material_id=item_data.material_id,
+                            material_code=item_data.material_code,
+                            material_name=item_data.material_name,
+                            material_spec=getattr(item_data, "material_spec", None)
+                            or enriched_line.get("material_spec"),
+                            material_unit=await _canonical_material_unit(
+                                tenant_id,
+                                unit=item_data.material_unit,
+                                unit_lookup=unit_lookup,
+                            ),
+                            **snapshot_kwargs_for_orm(enriched_line),
+                            **_document_line_dual_quantity_write_kwargs(item_data),
+                            receipt_quantity=item_data.receipt_quantity,
+                            qualified_quantity=item_data.qualified_quantity,
+                            unqualified_quantity=item_data.unqualified_quantity,
+                            warehouse_id=getattr(item_data, "warehouse_id", None),
+                            warehouse_name=getattr(item_data, "warehouse_name", None),
+                            location_id=loc_id,
+                            location_code=loc_code,
+                            batch_number=batch_number,
+                            serial_numbers=_parse_serial_numbers(
+                                getattr(item_data, "serial_numbers", None)
+                            )
+                            or None,
+                            production_date=getattr(item_data, "production_date", None),
+                            expiry_date=resolve_document_site_date(getattr(item_data, "expiry_date", None)),
+                            production_inbound_notice_item_id=getattr(
+                                item_data, "production_inbound_notice_item_id", None
+                            ),
+                            quality_status=getattr(item_data, "quality_status", "合格"),
+                            quality_inspection_id=getattr(item_data, "quality_inspection_id", None),
+                            status=getattr(item_data, "status", "待入库"),
+                            receipt_time=getattr(item_data, "receipt_time", None),
+                            notes=getattr(item_data, "notes", None),
+                        )
                     )
+                    sfg_row_materials.append(material)
+                # 行仓库 → 行工单 → 生产日期 → 行号 / 规格 / 批次日期快照（表头仓库、表头工单是行上没给时的默认值）
+                await finalize_production_receipt_lines(
+                    tenant_id,
+                    sfg_line_rows,
+                    requested_line_nos=[getattr(it, "line_no", None) for it in items],
+                    header_warehouse=(receipt_data.warehouse_id, receipt_data.warehouse_name),
+                    header_work_order=(
+                        work_order_id,
+                        str(receipt_data.work_order_code or "").strip(),
+                    ),
+                    document_date=document_date,
+                )
+                for row, material in zip(sfg_line_rows, sfg_row_materials):
+                    apply_receipt_line_expiry(row, material, document_date=document_date)
+                if sfg_line_rows:
+                    await SemiFinishedGoodsReceiptItem.bulk_create(sfg_line_rows)
 
         work_order_id = getattr(receipt, "work_order_id", None) or getattr(
             receipt_data, "work_order_id", None
@@ -209,7 +315,6 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 logger.warning("建立工单→半成品入库 单据关联失败: %s", e)
 
         return SemiFinishedGoodsReceiptResponse.model_validate(receipt)
-
     async def update_semi_finished_goods_receipt(
         self,
         tenant_id: int,
@@ -266,6 +371,9 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 )
             if dump.get("receipt_time") is not None:
                 dump["receipt_time"] = resolve_business_datetime(dump["receipt_time"])
+            if "department_id" in dump:
+                # 经办部门：名称以部门主数据为准（传空即清空）
+                dump.update(await snapshot_department_field(dump["department_id"]))
             user_info = await self.get_user_info(updated_by)
             dump["updated_by"] = updated_by
             dump["updated_by_name"] = user_info.get("name", "")
@@ -284,12 +392,49 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                     tenant_id=tenant_id, receipt_id=receipt_id
                 ).delete()
                 location_required, _ = await _get_warehouse_policy_flags(tenant_id)
-                for item_data in items:
-                    material = await Material.get_or_none(
-                        tenant_id=tenant_id,
-                        id=item_data.material_id,
-                        deleted_at__isnull=True,
-                    )
+                header_wh_id = (
+                    dump.get("warehouse_id")
+                    if "warehouse_id" in dump
+                    else receipt.warehouse_id
+                )
+                material_by_id = await _load_document_line_materials(
+                    tenant_id,
+                    [int(getattr(it, "material_id", 0) or 0) for it in items],
+                    alive_only=True,
+                )
+                sfg_line_rows = []
+                sfg_row_materials = []
+                from apps.kuaizhizao.services.warehouse_service import _load_unit_name_lookup
+                from apps.kuaizhizao.utils.document_line_material_snapshot import (
+                    enrich_line_dicts_with_partner_snapshots,
+                    resolve_customer_id_for_finished_goods_receipt,
+                    snapshot_kwargs_for_orm,
+                )
+
+                sales_order_id = (
+                    dump.get("sales_order_id") if "sales_order_id" in dump else receipt.sales_order_id
+                )
+                customer_id = await resolve_customer_id_for_finished_goods_receipt(
+                    tenant_id, sales_order_id=sales_order_id
+                )
+                enriched_lines = await enrich_line_dicts_with_partner_snapshots(
+                    tenant_id,
+                    partner_type="customer" if customer_id else None,
+                    partner_id=customer_id,
+                    lines=[
+                        {
+                            "material_id": item_data.material_id,
+                            "material_spec": getattr(item_data, "material_spec", None),
+                        }
+                        for item_data in items
+                    ],
+                )
+                unit_lookup = await _load_unit_name_lookup(tenant_id)
+                document_date = resolve_document_site_date(
+                    dump.get("receipt_time") if "receipt_time" in dump else receipt.receipt_time
+                ) or to_site_date(resolve_business_datetime())
+                for item_data, enriched_line in zip(items, enriched_lines):
+                    material = material_by_id.get(int(item_data.material_id))
                     batch_number = getattr(item_data, "batch_number", None)
                     if material:
                         batch_number = await ensure_batch_no_for_item(
@@ -298,6 +443,18 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                             item_data=item_data,
                             supplier_code=None,
                         ) or batch_number
+                    material_label = (
+                        getattr(item_data, "material_name", None)
+                        or getattr(item_data, "material_code", "未知物料")
+                    )
+                    loc_id, loc_code = await _resolve_line_location_pair(
+                        tenant_id,
+                        warehouse_id=getattr(item_data, "warehouse_id", None) or header_wh_id,
+                        location_id=getattr(item_data, "location_id", None),
+                        location_code=getattr(item_data, "location_code", None),
+                        material_label=material_label,
+                        direction_label="入库",
+                    )
                     _validate_location_if_required(
                         location_required=location_required,
                         location_id=getattr(item_data, "location_id", None),
@@ -306,32 +463,72 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                         material_label=getattr(item_data, "material_name", None)
                         or getattr(item_data, "material_code", "未知物料"),
                     )
-                    await SemiFinishedGoodsReceiptItem.create(
-                        tenant_id=tenant_id,
-                        receipt_id=receipt_id,
-                        material_id=item_data.material_id,
-                        material_code=item_data.material_code,
-                        material_name=item_data.material_name,
-                        material_spec=getattr(item_data, "material_spec", None),
-                        material_unit=item_data.material_unit,
-                        receipt_quantity=item_data.receipt_quantity,
-                        qualified_quantity=item_data.qualified_quantity,
-                        unqualified_quantity=item_data.unqualified_quantity,
-                        location_id=getattr(item_data, "location_id", None),
-                        location_code=getattr(item_data, "location_code", None),
-                        batch_number=batch_number,
-                        expiry_date=getattr(item_data, "expiry_date", None),
-                        quality_status=getattr(item_data, "quality_status", "合格"),
-                        quality_inspection_id=getattr(item_data, "quality_inspection_id", None),
-                        status=getattr(item_data, "status", "待入库"),
-                        receipt_time=getattr(item_data, "receipt_time", None),
-                        notes=getattr(item_data, "notes", None),
-                        **_document_line_dual_quantity_write_kwargs(item_data),
+                    sfg_line_rows.append(
+                        SemiFinishedGoodsReceiptItem(
+                            tenant_id=tenant_id,
+                            receipt_id=receipt_id,
+                            line_no=getattr(item_data, "line_no", None),
+                            work_order_id=getattr(item_data, "work_order_id", None) or None,
+                            work_order_code=str(
+                                getattr(item_data, "work_order_code", None) or ""
+                            ).strip()
+                            or None,
+                            material_id=item_data.material_id,
+                            material_code=item_data.material_code,
+                            material_name=item_data.material_name,
+                            material_spec=getattr(item_data, "material_spec", None)
+                            or enriched_line.get("material_spec"),
+                            material_unit=await _canonical_material_unit(
+                                tenant_id,
+                                unit=item_data.material_unit,
+                                unit_lookup=unit_lookup,
+                            ),
+                            **snapshot_kwargs_for_orm(enriched_line),
+                            **_document_line_dual_quantity_write_kwargs(item_data),
+                            receipt_quantity=item_data.receipt_quantity,
+                            qualified_quantity=item_data.qualified_quantity,
+                            unqualified_quantity=item_data.unqualified_quantity,
+                            warehouse_id=getattr(item_data, "warehouse_id", None),
+                            warehouse_name=getattr(item_data, "warehouse_name", None),
+                            location_id=loc_id,
+                            location_code=loc_code,
+                            batch_number=batch_number,
+                            serial_numbers=_parse_serial_numbers(
+                                getattr(item_data, "serial_numbers", None)
+                            )
+                            or None,
+                            production_date=getattr(item_data, "production_date", None),
+                            expiry_date=resolve_document_site_date(getattr(item_data, "expiry_date", None)),
+                            production_inbound_notice_item_id=getattr(
+                                item_data, "production_inbound_notice_item_id", None
+                            ),
+                            quality_status=getattr(item_data, "quality_status", "合格"),
+                            quality_inspection_id=getattr(item_data, "quality_inspection_id", None),
+                            status=getattr(item_data, "status", "待入库"),
+                            receipt_time=getattr(item_data, "receipt_time", None),
+                            notes=getattr(item_data, "notes", None),
+                        )
                     )
+                    sfg_row_materials.append(material)
+                # 行仓库 → 行工单 → 生产日期 → 行号 / 规格 / 批次日期快照（表头是行上没给时的默认值）
+                await finalize_production_receipt_lines(
+                    tenant_id,
+                    sfg_line_rows,
+                    requested_line_nos=[getattr(it, "line_no", None) for it in items],
+                    header_warehouse=(header_wh_id, getattr(receipt, "warehouse_name", None)),
+                    header_work_order=(
+                        dump.get("work_order_id") if "work_order_id" in dump else receipt.work_order_id,
+                        dump.get("work_order_code") if "work_order_code" in dump else receipt.work_order_code,
+                    ),
+                    document_date=document_date,
+                )
+                for row, material in zip(sfg_line_rows, sfg_row_materials):
+                    apply_receipt_line_expiry(row, material, document_date=document_date)
+                if sfg_line_rows:
+                    await SemiFinishedGoodsReceiptItem.bulk_create(sfg_line_rows)
 
             updated = await SemiFinishedGoodsReceipt.get(tenant_id=tenant_id, id=receipt_id)
             return SemiFinishedGoodsReceiptResponse.model_validate(updated)
-
     async def get_semi_finished_goods_receipt_by_id(
         self, tenant_id: int, receipt_id: int
     ) -> SemiFinishedGoodsReceiptWithItemsResponse:
@@ -340,7 +537,7 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
             raise NotFoundError(f"半成品入库单不存在: {receipt_id}")
         items = await SemiFinishedGoodsReceiptItem.filter(
             tenant_id=tenant_id, receipt_id=receipt_id
-        ).all()
+        ).order_by("line_no", "id")
         resp = SemiFinishedGoodsReceiptWithItemsResponse.model_validate(receipt)
         resp.items = [SemiFinishedGoodsReceiptItemResponse.model_validate(i) for i in items]
         from apps.kuaizhizao.services.document_lifecycle_service import get_other_inbound_lifecycle
@@ -484,15 +681,24 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                     )
                     receipt = await SemiFinishedGoodsReceipt.get(tenant_id=tenant_id, id=receipt_id)
                 if confirmation_data.items:
+                    current_items = {
+                        int(it.id): it
+                        for it in await SemiFinishedGoodsReceiptItem.filter(
+                            tenant_id=tenant_id, receipt_id=receipt_id
+                        ).all()
+                    }
                     for item_data in confirmation_data.items:
-                        item_update = {}
-                        if item_data.location_id:
-                            item_update["location_id"] = item_data.location_id
-                            item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
-                        if item_data.batch_number:
-                            item_update["batch_number"] = item_data.batch_number
-                        if item_data.expiry_date:
-                            item_update["expiry_date"] = item_data.expiry_date
+                        # 行仓库 / 库位 / 批号 / 生产日期落在行上（行仓库是过账真源，库位编码取主数据）
+                        item_update = await resolve_receipt_confirm_item_update(
+                            tenant_id,
+                            item_data,
+                            current_item=current_items.get(int(item_data.item_id)),
+                            header_warehouse_id=receipt.warehouse_id,
+                        )
+                        if item_data.serial_numbers:
+                            parsed_serials = _parse_serial_numbers(item_data.serial_numbers)
+                            if parsed_serials:
+                                item_update["serial_numbers"] = parsed_serials
                         if item_update:
                             await SemiFinishedGoodsReceiptItem.filter(
                                 tenant_id=tenant_id, receipt_id=receipt_id, id=item_data.item_id
@@ -518,21 +724,11 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                         await item.save()
                 if material.serial_managed:
                     count = int(item.receipt_quantity or item.qualified_quantity or 0)
-                    existing_serials = []
-                    item_serials = getattr(item, "serial_numbers", None)
-                    if item_serials:
-                        try:
-                            existing_serials = (
-                                json.loads(item_serials)
-                                if isinstance(item_serials, str)
-                                else item_serials
-                            )
-                        except Exception:
-                            pass
+                    existing_serials = _parse_serial_numbers(getattr(item, "serial_numbers", None))
                     if len(existing_serials) < count:
                         serial_nos = await ensure_serial_nos_for_item(tenant_id, material, item, count)
-                        if serial_nos and hasattr(item, "serial_numbers"):
-                            setattr(item, "serial_numbers", serial_nos)
+                        if serial_nos:
+                            item.serial_numbers = serial_nos
                             await item.save()
 
             from apps.kuaizhizao.services.inspection_policy_service import assert_fqc_for_finished_goods_receipt
@@ -587,11 +783,28 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 material_by_id = {int(m.id): m for m in materials}
                 from apps.master_data.services.material_batch_service import MaterialBatchService
 
-                await MaterialBatchService.enrich_receipt_items_expiry_dates(
-                    items,
-                    material_by_id,
-                    to_site_date(receipt_time) if receipt_time else None,
+                # 批次日期：带批号的行按批号档案补生产日期 / 有效期（只补空值，建单时手录的不动）；
+                # 有效期仍为空的按物料保质期 + 行生产日期（行没有时取入库日）推算并落库
+                posting_date = to_site_date(receipt_time) if receipt_time else None
+                await snapshot_batch_dates_for_rows(tenant_id, items)
+                for item in items:
+                    before_dates = (item.production_date, item.expiry_date)
+                    apply_receipt_line_expiry(
+                        item,
+                        material_by_id.get(int(item.material_id)),
+                        document_date=posting_date,
+                    )
+                    if (item.production_date, item.expiry_date) != before_dates:
+                        await item.save()
+
+                from apps.kuaizhizao.utils.document_line_location import (
+                    resolve_inbound_posting_location,
                 )
+                from apps.kuaizhizao.utils.inbound_confirm_helper import (
+                    resolve_inbound_ledger_production_date,
+                )
+
+                default_location_cache: dict[int, tuple[int, str]] = {}
                 for item in items:
                     qty = item.receipt_quantity or item.qualified_quantity or Decimal(0)
                     if qty <= 0:
@@ -602,14 +815,27 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                         material=material_by_id.get(item.material_id),
                         item=item,
                     )
-                    wh_id = item.warehouse_id if getattr(item, "warehouse_id", None) else receipt.warehouse_id
-                    item_serials = getattr(item, "serial_numbers", None)
-                    serial_nos = None
-                    if item_serials:
-                        try:
-                            serial_nos = json.loads(item_serials) if isinstance(item_serials, str) else item_serials
-                        except Exception:
-                            serial_nos = None
+                    # 行仓库是唯一真源（表头仓库只是建单时的默认仓）；行上没选库位时按仓库默认库位过账并写回行上
+                    wh_id = resolve_receipt_posting_warehouse(item)
+                    material_label = (
+                        getattr(item, "material_name", None)
+                        or getattr(item, "material_code", None)
+                        or str(item.material_id)
+                    )
+                    loc_id, loc_code = await resolve_inbound_posting_location(
+                        tenant_id,
+                        wh_id,
+                        location_id=getattr(item, "location_id", None),
+                        location_code=getattr(item, "location_code", None),
+                        material_label=material_label,
+                        default_cache=default_location_cache,
+                    )
+                    if (
+                        int(getattr(item, "location_id", 0) or 0),
+                        str(getattr(item, "location_code", None) or ""),
+                    ) != (int(loc_id), str(loc_code or "")):
+                        item.location_id, item.location_code = loc_id, loc_code
+                        await item.save()
                     await InventoryService._increase_stock_no_atomic(
                         tenant_id=tenant_id,
                         material_id=item.material_id,
@@ -617,13 +843,17 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                         warehouse_id=wh_id,
                         batch_no=item.batch_number or None,
                         serial_nos=serial_nos or None,
-                        **InventoryService.location_kwargs_from_line_item(item),
+                        location_id=loc_id,
+                        location_code=loc_code,
                         source_type="semi_finished_goods_receipt",
                         source_doc_id=receipt_id,
                         source_doc_code=receipt.receipt_code,
                         work_order_id=receipt.work_order_id,
                         work_order_code=receipt.work_order_code,
-                        ledger_production_date=to_site_date(receipt_time) if receipt_time else None,
+                        ledger_production_date=resolve_inbound_ledger_production_date(
+                            line_manufacturing_date=item.production_date,
+                            receipt_date=posting_date,
+                        ),
                         ledger_expiry_date=getattr(item, "expiry_date", None),
                         movement_type="semi_fg_receipt",
                         to_warehouse_id=wh_id,
@@ -675,8 +905,6 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
             updated_by=confirmed_by,
         )
         return await self.get_semi_finished_goods_receipt_by_id(tenant_id, receipt_id)
-
-    @serialize_stock_document("semi_finished_goods_receipt", "receipt_id")
     async def withdraw_receipt_confirmation(
         self,
         tenant_id: int,
@@ -697,7 +925,6 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 items = await SemiFinishedGoodsReceiptItem.filter(
                     tenant_id=tenant_id, receipt_id=receipt_id
                 ).all()
-                header_wh_id = receipt.warehouse_id if receipt.warehouse_id else None
                 from apps.master_data.models.material import Material
 
                 material_ids = list({int(it.material_id) for it in items if getattr(it, "material_id", None)})
@@ -717,28 +944,23 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                         material=material_by_id.get(item.material_id),
                         item=item,
                     )
-                    line_wh = getattr(item, "warehouse_id", None) or header_wh_id
-                    item_serials = getattr(item, "serial_numbers", None)
-                    serial_nos = None
-                    if item_serials:
-                        try:
-                            serial_nos = json.loads(item_serials) if isinstance(item_serials, str) else item_serials
-                        except Exception:
-                            serial_nos = None
+                    # 冲减口径与确认过账一致：按行仓库 + 行库位冲减
+                    wh_id = resolve_receipt_posting_warehouse(item)
+                    serial_nos = _parse_serial_numbers(getattr(item, "serial_numbers", None))
                     await InventoryService._decrease_stock_no_atomic(
                         tenant_id=tenant_id,
                         material_id=item.material_id,
                         **_inventory_posting_call_kwargs(posting),
-                        warehouse_id=line_wh,
+                        warehouse_id=wh_id,
                         batch_no=item.batch_number or None,
                         serial_nos=serial_nos or None,
                         **InventoryService.location_kwargs_from_line_item(item),
-                        location_scoped=True,
+                        location_scoped=InventoryService.line_item_location_scoped(item),
                         source_type="semi_finished_goods_receipt_revoke",
                         source_doc_id=receipt_id,
                         source_doc_code=receipt.receipt_code,
                         movement_type="semi_fg_receipt_withdraw",
-                        from_warehouse_id=line_wh,
+                        from_warehouse_id=wh_id,
                         idempotency_key=f"semi_finished_goods_receipt:{receipt_id}:revoke:{item.id}",
                         operator_id=updated_by,
                     )
@@ -759,7 +981,6 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 raise BusinessLogicError(f"撤回失败: {str(e)}")
 
             return await self.get_semi_finished_goods_receipt_by_id(tenant_id, receipt_id)
-
     async def delete_semi_finished_goods_receipt(self, tenant_id: int, receipt_id: int) -> bool:
         deletable_statuses = ("草稿", "draft", "DRAFT", "待入库")
         async with in_transaction():
@@ -1060,6 +1281,11 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                         "请指定入库仓库，或在主数据中维护与工单工作中心/车间关联的启用仓库"
                     )
                 warehouse_id, warehouse_name = resolved[0], resolved[1]
+            # 仓库 id 与名称成对：只传了 id 时名称取仓库主数据
+            warehouse_name = (
+                await _resolve_warehouse_name_by_id(tenant_id, warehouse_id, warehouse_name)
+                or warehouse_name
+            )
 
             if receipt_code:
                 code = receipt_code
@@ -1079,6 +1305,8 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 warehouse_name=warehouse_name or "",
                 status="待入库",
                 total_quantity=Decimal(str(receipt_quantity)),
+                # 一键入库没有表单：经办部门取制单人所在部门
+                **await resolve_production_receipt_department(None, created_by=created_by),
                 created_by=created_by,
                 updated_by=created_by,
             )
@@ -1105,14 +1333,11 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
             material_unit = (getattr(material, "base_unit", None) or "个") if material else "个"
             from apps.master_data.services.material_batch_service import MaterialBatchService
 
-            item_expiry_date = None
-            if material:
-                item_expiry_date = MaterialBatchService.resolve_inbound_item_expiry_date(
-                    material=material,
-                    production_date=to_site_date(resolve_business_datetime()),
-                    explicit_expiry=None,
-                )
-            await SemiFinishedGoodsReceiptItem.create(
+            material_unit = await _canonical_material_unit(tenant_id, material=material)
+
+            # 一键入库当天即生产日期；行号 1、行仓库 = 指定 / 解析出的入库仓、行工单 = 本工单
+            receipt_date = to_site_date(resolve_business_datetime())
+            quick_line = SemiFinishedGoodsReceiptItem(
                 tenant_id=tenant_id,
                 receipt_id=receipt.id,
                 material_id=work_order.product_id,
@@ -1123,9 +1348,17 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 qualified_quantity=Decimal(str(receipt_quantity)),
                 unqualified_quantity=Decimal("0"),
                 batch_number=batch_number,
-                expiry_date=item_expiry_date,
                 status="待入库",
             )
+            await finalize_production_receipt_lines(
+                tenant_id,
+                [quick_line],
+                header_warehouse=(warehouse_id, warehouse_name),
+                header_work_order=(work_order_id, work_order.code),
+                document_date=receipt_date,
+            )
+            apply_receipt_line_expiry(quick_line, material, document_date=receipt_date)
+            await quick_line.save()
             try:
                 from apps.kuaizhizao.services.document_relation_new_service import (
                     DocumentRelationNewService,

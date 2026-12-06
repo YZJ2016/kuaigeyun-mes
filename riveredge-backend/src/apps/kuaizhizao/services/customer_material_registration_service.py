@@ -1382,7 +1382,6 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
                     quantity=line["quantity"],
                     production_mode=production_mode,
                     sales_order_id=registration_data.sales_order_id,
-                    priority="normal",
                 ),
                 created_by=operator_id,
             )
@@ -1393,11 +1392,11 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
         else:
             group_result = await group_svc.create_peer_group_work_orders(
                 tenant_id=tenant_id,
+                # 优先级不下发：建单时随来源销售订单
                 items=[
                     {
                         "product_id": line["product_id"],
                         "quantity": line["quantity"],
-                        "priority": "normal",
                     }
                     for line in wo_lines
                 ],

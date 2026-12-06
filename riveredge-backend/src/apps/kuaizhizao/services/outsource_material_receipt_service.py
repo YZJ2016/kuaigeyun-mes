@@ -37,7 +37,7 @@ from core.utils.timezone_utils import resolve_business_datetime, to_site_date, t
 from apps.kuaizhizao.utils.outsource_work_order_state import (
     apply_outsource_work_order_execution_start,
     apply_outsource_work_order_receipt_completion,
-    resolve_outsource_work_order_product_unit,
+    outsource_work_order_product_unit,
     resolve_outsource_work_order_received_delta,
 )
 
@@ -161,7 +161,7 @@ class OutsourceMaterialReceiptService(AppBaseService[OutsourceMaterialReceipt]):
         received = Decimal(str(owo.received_quantity or 0))
         pending = max(Decimal("0"), ordered - received)
         message = None
-        product_unit = await resolve_outsource_work_order_product_unit(tenant_id, owo)
+        product_unit = outsource_work_order_product_unit(owo)
         lines: List[OutsourceMaterialReceiptPreviewLine] = []
         if pending > 0:
             lines.append(

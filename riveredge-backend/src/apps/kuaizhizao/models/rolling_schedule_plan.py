@@ -26,6 +26,7 @@ class RollingSchedulePlan(BaseModel):
 
     published_at = fields.DatetimeField(null=True, description="发布时间")
     published_by = fields.IntField(null=True, description="发布人ID")
+    published_by_name = fields.CharField(max_length=100, null=True, description="发布人姓名快照")
 
     capacity_advisory = fields.JSONField(null=True, description="粗产能提示快照")
     notes = fields.TextField(null=True, description="备注")

@@ -45,12 +45,41 @@ from apps.kuaizhizao.services.document_action_policy.enricher import (
 from apps.kuaizhizao.services.document_action_policy.packing_binding import (
     assert_packing_binding_capability,
 )
+from apps.kuaizhizao.utils.production_record_snapshot import clean_snapshot_text
 from apps.master_data.models.material import Material
 from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 
 PACKING_BINDING_BOX_RULE = "INDUSTRY_PACKING_BOX"
+
+# 箱只对应一行来源明细：来源行上的仓储 / 批次 / 生产信息整行带到箱上。
+# 成品入库行另有生产日期与工单；销售出库行没有这两项，箱上留空。
+RECEIPT_LINE_CARRY_FIELDS: Tuple[str, ...] = (
+    "warehouse_id",
+    "warehouse_name",
+    "location_id",
+    "location_code",
+    "batch_number",
+    "production_date",
+    "expiry_date",
+    "work_order_id",
+    "work_order_code",
+)
+DELIVERY_LINE_CARRY_FIELDS: Tuple[str, ...] = (
+    "warehouse_id",
+    "warehouse_name",
+    "location_id",
+    "location_code",
+    "batch_number",
+    "expiry_date",
+)
+_CARRY_TEXT_MAX_LEN = {
+    "warehouse_name": 100,
+    "location_code": 50,
+    "batch_number": 50,
+    "work_order_code": 50,
+}
 
 PACKING_BINDING_SORTABLE_FIELDS = frozenset({
     "box_no",
@@ -99,6 +128,26 @@ def _normalize_serial_list(
     return primary_sn, cleaned or None
 
 
+def source_line_carry(line: Any, fields: Tuple[str, ...]) -> Dict[str, Any]:
+    """来源明细行带到箱上的字段（仓库 / 库位 / 批号 / 日期 / 工单），文本去空白、空串归 None。"""
+    carry: Dict[str, Any] = {}
+    for field in fields:
+        value = getattr(line, field)
+        if isinstance(value, str):
+            value = clean_snapshot_text(value, _CARRY_TEXT_MAX_LEN[field])
+        carry[field] = value
+    return carry
+
+
+def source_doc_code_fields(source_type: str, source_doc: Any) -> Dict[str, Optional[str]]:
+    """来源单据表头的编号落到箱上；两种来源各记各的列。"""
+    if source_type == "finished_goods_receipt":
+        return {"finished_goods_receipt_code": clean_snapshot_text(source_doc.receipt_code, 50)}
+    if source_type == "sales_delivery":
+        return {"sales_delivery_code": clean_snapshot_text(source_doc.delivery_code, 50)}
+    raise ValidationError("source_type 须为 sales_delivery 或 finished_goods_receipt")
+
+
 class PackingBindingService(AppBaseService[PackingBinding]):
     def __init__(self):
         super().__init__(PackingBinding)
@@ -143,6 +192,37 @@ class PackingBindingService(AppBaseService[PackingBinding]):
         if not code:
             raise ValidationError(f"包装物料缺少编码: {packing_material_id}")
         return packing_material_id, code, name or packing_material_name
+
+    async def _load_product_snapshot(
+        self,
+        tenant_id: int,
+        product_id: int,
+        *,
+        line: Any,
+        code: Optional[str] = None,
+        name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """箱上产品快照。
+
+        编码 / 名称与 _resolve_material_snapshot 同一口径：以物料主数据为准；
+        规格 / 单位先取来源明细行（上游单据记的就是这次装箱的东西），行上没有再取物料主数据；型号取物料主数据。
+        """
+        material = await Material.get_or_none(
+            id=product_id,
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        )
+        if not material:
+            raise ValidationError(f"产品不存在: {product_id}")
+        return {
+            "product_code": str(material.code or code or "").strip(),
+            "product_name": str(material.name or name or "").strip(),
+            "product_spec": clean_snapshot_text(line.material_spec, 200)
+            or clean_snapshot_text(material.specification, 200),
+            "product_model": clean_snapshot_text(material.model, 200),
+            "product_unit": clean_snapshot_text(line.material_unit, 20)
+            or clean_snapshot_text(material.base_unit, 20),
+        }
 
     async def _allocate_box_no(self, tenant_id: int, box_no: Optional[str]) -> str:
         candidate = (box_no or "").strip()
@@ -373,12 +453,12 @@ class PackingBindingService(AppBaseService[PackingBinding]):
                 required_quantity=required,
             )
 
-            product_code, product_name = await self._resolve_material_snapshot(
+            product = await self._load_product_snapshot(
                 tenant_id,
                 binding_data.product_id,
+                line=line,
                 code=binding_data.product_code or line.material_code,
                 name=binding_data.product_name or line.material_name,
-                missing_label="产品",
             )
             packing_material_id, packing_material_code, packing_material_name = (
                 await self._resolve_packing_material(
@@ -410,8 +490,13 @@ class PackingBindingService(AppBaseService[PackingBinding]):
                 sales_delivery_id=None,
                 source_line_id=int(line.id),
                 product_id=binding_data.product_id,
-                product_code=product_code,
-                product_name=product_name,
+                product_code=product["product_code"],
+                product_name=product["product_name"],
+                product_spec=product["product_spec"],
+                product_model=product["product_model"],
+                product_unit=product["product_unit"],
+                **source_doc_code_fields("finished_goods_receipt", receipt),
+                **source_line_carry(line, RECEIPT_LINE_CARRY_FIELDS),
                 product_serial_no=primary_sn,
                 serial_numbers=serial_numbers,
                 packing_material_id=packing_material_id,
@@ -480,12 +565,12 @@ class PackingBindingService(AppBaseService[PackingBinding]):
                 required_quantity=required,
             )
 
-            product_code, product_name = await self._resolve_material_snapshot(
+            product = await self._load_product_snapshot(
                 tenant_id,
                 binding_data.product_id,
+                line=line,
                 code=binding_data.product_code or line.material_code,
                 name=binding_data.product_name or line.material_name,
-                missing_label="产品",
             )
             packing_material_id, packing_material_code, packing_material_name = (
                 await self._resolve_packing_material(
@@ -517,8 +602,13 @@ class PackingBindingService(AppBaseService[PackingBinding]):
                 sales_delivery_id=delivery_id,
                 source_line_id=int(line.id),
                 product_id=binding_data.product_id,
-                product_code=product_code,
-                product_name=product_name,
+                product_code=product["product_code"],
+                product_name=product["product_name"],
+                product_spec=product["product_spec"],
+                product_model=product["product_model"],
+                product_unit=product["product_unit"],
+                **source_doc_code_fields("sales_delivery", delivery),
+                **source_line_carry(line, DELIVERY_LINE_CARRY_FIELDS),
                 product_serial_no=primary_sn,
                 serial_numbers=serial_numbers,
                 packing_material_id=packing_material_id,
@@ -582,6 +672,57 @@ class PackingBindingService(AppBaseService[PackingBinding]):
                 quantity=Decimal("1"),
                 line_status="active",
                 scanned_at=bound_at,
+            )
+
+    async def _align_binding_lines(
+        self,
+        tenant_id: int,
+        binding: PackingBinding,
+        target_serials: List[str],
+        *,
+        sealing: bool = False,
+    ) -> None:
+        """把箱内有效序列号行对齐到给定清单：清单里没有的有效行解绑留痕，新增的序列号补一行。
+
+        表头的 product_serial_no / serial_numbers 是有效行的镜像。编辑只改表头的话，行还是旧的，
+        之后扫码 / 解绑按行合计回写表头时会把这次修改盖掉，被移除的序列号也仍占着箱。
+        """
+        from apps.kuaizhizao.models.packing_binding_line import PackingBindingLine
+        from apps.kuaizhizao.services.packing_hu_operations import assert_serial_available
+
+        active_lines = await PackingBindingLine.filter(
+            tenant_id=tenant_id,
+            binding_id=binding.id,
+            line_status="active",
+            deleted_at__isnull=True,
+        )
+        active_by_sn = {str(line.product_serial_no or "").strip(): line for line in active_lines}
+        target = set(target_serials)
+        removed = [line for sn, line in active_by_sn.items() if sn not in target]
+        if removed and sealing:
+            raise BusinessLogicError("已封箱须先拆封后再解绑明细")
+        # 先确认新增的序列号都可用，再动行
+        for sn in target_serials:
+            if sn not in active_by_sn:
+                await assert_serial_available(tenant_id, sn, exclude_binding_id=binding.id)
+
+        now = resolve_business_datetime()
+        for line in removed:
+            line.line_status = "unbound"
+            line.unbound_at = now
+            await line.save()
+        for sn in target_serials:
+            if sn in active_by_sn:
+                continue
+            await PackingBindingLine.create(
+                tenant_id=tenant_id,
+                uuid=str(uuid.uuid4()),
+                binding_id=binding.id,
+                product_id=int(binding.product_id),
+                product_serial_no=sn,
+                quantity=Decimal("1"),
+                line_status="active",
+                scanned_at=now,
             )
 
     async def get_source_remaining(
@@ -1278,6 +1419,12 @@ class PackingBindingService(AppBaseService[PackingBinding]):
                     if binding_data.serial_numbers is not None
                     else binding.serial_numbers,
                 )
+                await self._align_binding_lines(
+                    tenant_id,
+                    binding,
+                    serial_numbers or [],
+                    sealing=binding_data.seal_status == "sealed",
+                )
                 binding.product_serial_no = primary_sn
                 binding.serial_numbers = serial_numbers
             if binding_data.packing_material_id is not None:
@@ -1329,6 +1476,9 @@ class PackingBindingService(AppBaseService[PackingBinding]):
                 pallet_no=b.pallet_no,
                 product_code=b.product_code,
                 product_name=b.product_name,
+                product_spec=b.product_spec,
+                product_unit=b.product_unit,
+                batch_number=b.batch_number,
                 packing_quantity=_dec(b.packing_quantity),
                 product_serial_no=b.product_serial_no,
                 serial_numbers=b.serial_numbers if isinstance(b.serial_numbers, list) else None,

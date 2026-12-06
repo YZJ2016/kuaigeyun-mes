@@ -5,7 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { App, Button, Card, Col, DatePicker, Form, Input, InputNumber, Modal, Row, Select, Space, Spin, Table, Typography } from 'antd';
+import { App, Button, Card, Col, DatePicker, Form, Input, InputNumber, Modal, Row, Select, Space, Spin, Table, Typography, type UploadFile } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { type Dayjs } from 'dayjs';
@@ -22,11 +22,18 @@ import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidate
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { translateWorkOrderLifecycleStatus } from '../../../utils/workOrderLifecycle';
 import {
+  InboundEntryAttachmentsSection,
   InboundEntryReceiverField,
   InboundEntryRemarksSection,
   ReadOnlyFormValue,
   useInboundReceiverSelect,
 } from './inboundEntryShared';
+import { useOutboundPickDepartmentSelect } from '../outbound/outboundEntryShared';
+import { normalizeDocumentAttachments } from '../../../utils/documentAttachments';
+import { UniDropdown } from '../../../../../components/uni-dropdown';
+import { DocumentLineDualQuantity } from '../../../../../components/quantity-with-unit';
+import { coerceDocumentLineQuantity, type DocumentDualQuantityValue } from '../../../../../utils/materialDualQuantity';
+import type { Material } from '../../../../master-data/types/material';
 import { inboundReceiptTypeLabel } from './inboundHubTypes';
 import { INBOUND_LIST_PATH, inboundProductionReturnEntryPath } from './inboundPaths';
 import {
@@ -64,6 +71,10 @@ type PreviewPicking = {
   picking_id: number;
   picking_code: string;
   status: string;
+  /** 领用部门（id + 编码 + 名称快照）：退料单的经办部门默认取它 */
+  pick_department_id?: number;
+  pick_department_code?: string;
+  pick_department_name?: string;
   lines: Array<{
     picking_item_id?: number;
     material_id?: number;
@@ -76,6 +87,15 @@ type PreviewPicking = {
     source_pending_quantity?: number;
     warehouse_id?: number;
     warehouse_name?: string;
+    location_id?: number;
+    location_code?: string;
+    /** 所发批号与批次日期快照（退料默认回原批次） */
+    batch_number?: string;
+    manufacturing_date?: string;
+    expiry_date?: string;
+    aux_quantity?: number;
+    aux_unit?: string;
+    unit_conversion_rate?: number;
   }>;
 };
 
@@ -96,7 +116,128 @@ type ReturnLine = {
   batch_number?: string;
   batch_managed?: boolean;
   material_uuid?: string;
+  /** 领料行主数量与副数量：退料行的副数量按「本次退料数量 ÷ 领料行主数量」折算 */
+  source_doc_quantity?: number;
+  source_aux_quantity?: number;
+  source_aux_unit?: string;
+  source_unit_conversion_rate?: number;
+  aux_quantity?: number;
+  aux_unit?: string;
+  unit_conversion_rate?: number;
+  /** 手改过副数量（或换过单位）后不再按比例折算 */
+  aux_touched?: boolean;
 };
+
+function readLineNumber(raw: unknown): number | undefined {
+  if (raw == null || raw === '') return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/** 退料行副数量：没手改过时按本次退料数量折算（与后端退料行继承同一口径） */
+function scaledReturnLineAux(row: ReturnLine): Pick<ReturnLine, 'aux_quantity' | 'aux_unit' | 'unit_conversion_rate'> {
+  const sourceAux = Number(row.source_aux_quantity ?? 0);
+  if (row.aux_touched || !(sourceAux > 0)) {
+    return {
+      aux_quantity: row.aux_quantity,
+      aux_unit: row.aux_unit,
+      unit_conversion_rate: row.unit_conversion_rate,
+    };
+  }
+  const full = Number(row.source_doc_quantity ?? 0);
+  const qty = Number(row.return_quantity ?? 0);
+  let aux = sourceAux;
+  if (qty <= 0) aux = 0;
+  else if (full > 0 && qty < full) aux = (sourceAux * qty) / full;
+  return {
+    aux_quantity: aux > 0 ? aux : undefined,
+    aux_unit:
+      row.source_aux_unit != null && String(row.source_aux_unit).trim()
+        ? String(row.source_aux_unit)
+        : undefined,
+    unit_conversion_rate: row.source_unit_conversion_rate,
+  };
+}
+
+type ReturnLineAuxCellProps = {
+  row: ReturnLine;
+  onChange: (patch: Partial<ReturnLine>) => void;
+};
+
+/** 退料行进草稿的字段（按行 key 存；手改过副数量才存副数量，否则恢复时按退料数量重新折算） */
+type ReturnLineDraftFields = {
+  batch_number?: string | null;
+  location_id?: number | null;
+  location_code?: string | null;
+  aux_quantity?: number | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | null;
+  aux_touched?: boolean;
+};
+
+/** 草稿里的 null 表示用户清空过：恢复成 undefined，去覆盖领料行带过来的默认值 */
+function toReturnLineDraftPatch(raw?: ReturnLineDraftFields): Partial<ReturnLine> | undefined {
+  if (!raw) return undefined;
+  const keep = <T,>(value: T | null | undefined): T | undefined => (value == null ? undefined : value);
+  return {
+    batch_number: keep(raw.batch_number),
+    location_id: keep(raw.location_id),
+    location_code: keep(raw.location_code),
+    ...(raw.aux_touched
+      ? {
+          aux_quantity: keep(raw.aux_quantity),
+          aux_unit: keep(raw.aux_unit),
+          unit_conversion_rate: keep(raw.unit_conversion_rate),
+          aux_touched: true,
+        }
+      : {}),
+  };
+}
+
+/** 退料行副数量：换算关系按物料单位配置，改副数量同时回写主数量 */
+function ReturnLineAuxCell({ row, onChange }: ReturnLineAuxCellProps) {
+  const materialId = Number(row.material_id ?? 0);
+  const [material, setMaterial] = useState<Material | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setMaterial(null);
+    if (!(materialId > 0)) return;
+    void fetchMaterialForUnitSelectCache(materialId).then((m) => {
+      if (!cancelled) setMaterial(m);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [materialId]);
+  const rawAuxUnit = row.aux_unit;
+  const value: DocumentDualQuantityValue = {
+    quantity: coerceDocumentLineQuantity(row.return_quantity),
+    material_unit: String(row.material_unit ?? ''),
+    aux_quantity: readLineNumber(row.aux_quantity),
+    // 空值要传 undefined：组件用 ?? 回退到物料的副单位，空字符串不会触发回退
+    aux_unit: rawAuxUnit == null || String(rawAuxUnit).trim() === '' ? undefined : String(rawAuxUnit),
+    unit_conversion_rate: readLineNumber(row.unit_conversion_rate),
+  };
+  return (
+    <DocumentLineDualQuantity
+      material={material}
+      scenario="inventory"
+      part="aux"
+      quantityPrecision={4}
+      value={value}
+      onChange={(next) =>
+        onChange({
+          return_quantity: coerceDocumentLineQuantity(next.quantity) ?? row.return_quantity,
+          material_unit: next.material_unit,
+          aux_quantity: next.aux_quantity ?? undefined,
+          aux_unit: next.aux_unit ?? undefined,
+          unit_conversion_rate: next.unit_conversion_rate ?? undefined,
+          aux_touched: true,
+        })
+      }
+    />
+  );
+}
 
 const InboundProductionReturnPullEntryPage: React.FC = () => {
   const { workOrderId: woIdParam } = useParams<{ workOrderId: string }>();
@@ -122,6 +263,9 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
   const [lines, setLines] = useState<ReturnLine[]>([]);
   const [returnTime, setReturnTime] = useState<Dayjs | null>(null);
   const [returnNotes, setReturnNotes] = useState('');
+  // 经办部门：没选时后端取来源领料单的领用部门；表头附件随退料单落库
+  const departmentHook = useOutboundPickDepartmentSelect();
+  const [returnAttachments, setReturnAttachments] = useState<UploadFile[]>([]);
   const [batchWhModalOpen, setBatchWhModalOpen] = useState(false);
   const [batchWhSelectedId, setBatchWhSelectedId] = useState<number | undefined>();
   const [batchWhSelectedName, setBatchWhSelectedName] = useState<string | undefined>();
@@ -190,11 +334,18 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
       pickingsSource?: PreviewPicking[],
       draftLineWh?: Record<number, number>,
       draftLineWhName?: Record<number, string>,
+      draftLineFields?: Record<number, ReturnLineDraftFields>,
     ) => {
       setPickingId(nextPickingId);
       const source = pickingsSource ?? previewPickings;
       const picking = source.find((row) => row.picking_id === nextPickingId);
       setPickingCode(picking?.picking_code || '');
+      // 换了领料单：经办部门默认跟着这张领料单的领用部门走
+      departmentHook.handleDepartmentChange(
+        picking?.pick_department_id != null && Number(picking.pick_department_id) > 0
+          ? Number(picking.pick_department_id)
+          : undefined,
+      );
       const nextLines = (picking?.lines || [])
         .filter((line) => Number(line.source_pending_quantity ?? 0) > 0)
         .map((line, idx) => {
@@ -211,7 +362,8 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
               : '') ||
             String(line.warehouse_name ?? '').trim() ||
             undefined;
-          return {
+          // 所发批号 / 库位默认沿用领料行；副数量按本次退料数量折算（见 scaledReturnLineAux）
+          const base: ReturnLine = {
             key,
             picking_item_id: line.picking_item_id != null ? Number(line.picking_item_id) : undefined,
             material_id: line.material_id != null ? Number(line.material_id) : undefined,
@@ -223,7 +375,19 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
             return_quantity: 0,
             warehouse_id: warehouseId,
             warehouse_name: warehouseName,
+            location_id:
+              line.location_id != null && Number(line.location_id) > 0
+                ? Number(line.location_id)
+                : undefined,
+            location_code: line.location_code != null ? String(line.location_code) : undefined,
+            batch_number: line.batch_number != null ? String(line.batch_number) : undefined,
+            source_doc_quantity:
+              line.source_doc_quantity != null ? Number(line.source_doc_quantity) : undefined,
+            source_aux_quantity: line.aux_quantity,
+            source_aux_unit: line.aux_unit,
+            source_unit_conversion_rate: line.unit_conversion_rate,
           };
+          return { ...base, ...scaledReturnLineAux(base) };
         });
       const qtyApplied = qtyByItemId
         ? nextLines.map((row) =>
@@ -236,21 +400,31 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
         const enriched = (await enrichInboundFormItemsTracking(
           qtyApplied as unknown as Record<string, unknown>[],
         )) as ReturnLine[];
-        const withKeys = enriched.map((row, idx) => ({
-          ...row,
-          key: qtyApplied[idx]?.key ?? row.key,
-          picking_item_id: qtyApplied[idx]?.picking_item_id,
-          picked_quantity: qtyApplied[idx]?.picked_quantity ?? row.picked_quantity,
-          return_quantity: qtyApplied[idx]?.return_quantity ?? row.return_quantity,
-          warehouse_id: qtyApplied[idx]?.warehouse_id ?? row.warehouse_id,
-          warehouse_name: qtyApplied[idx]?.warehouse_name ?? row.warehouse_name,
-          material_uuid: String(row.material_uuid ?? enriched[idx]?.material_uuid ?? ''),
-        }));
+        const withKeys = enriched.map((row, idx) => {
+          const merged: ReturnLine = {
+            ...row,
+            key: qtyApplied[idx]?.key ?? row.key,
+            picking_item_id: qtyApplied[idx]?.picking_item_id,
+            picked_quantity: qtyApplied[idx]?.picked_quantity ?? row.picked_quantity,
+            return_quantity: qtyApplied[idx]?.return_quantity ?? row.return_quantity,
+            warehouse_id: qtyApplied[idx]?.warehouse_id ?? row.warehouse_id,
+            warehouse_name: qtyApplied[idx]?.warehouse_name ?? row.warehouse_name,
+            material_uuid: String(row.material_uuid ?? enriched[idx]?.material_uuid ?? ''),
+            source_doc_quantity: qtyApplied[idx]?.source_doc_quantity ?? row.source_doc_quantity,
+            source_aux_quantity: qtyApplied[idx]?.source_aux_quantity ?? row.source_aux_quantity,
+            source_aux_unit: qtyApplied[idx]?.source_aux_unit ?? row.source_aux_unit,
+            source_unit_conversion_rate:
+              qtyApplied[idx]?.source_unit_conversion_rate ?? row.source_unit_conversion_rate,
+          };
+          // 草稿恢复了本次退料数量：副数量按折算口径跟着走；手改过副数量 / 批号 / 库位的行以草稿为准
+          const patch = toReturnLineDraftPatch(draftLineFields?.[merged.key]);
+          return { ...merged, ...(patch?.aux_touched ? {} : scaledReturnLineAux(merged)), ...patch };
+        });
         setLines(withKeys);
         setLineMaterialMeta(await loadConfirmPreviewMaterialMeta(withKeys, new Map()));
       })();
     },
-    [previewPickings],
+    [previewPickings, departmentHook.handleDepartmentChange],
   );
 
   useEffect(() => {
@@ -271,6 +445,25 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
       returnNotes,
       receiverUuid: receiverHook.receiverUuid,
       receiverName: receiverHook.receiverName,
+      // 批号 / 库位随行保存（换仓清掉的库位也要记下来，刷新后不再回到领料行的库位）
+      lineFields: Object.fromEntries(
+        lines.map((row) => [
+          row.key,
+          {
+            batch_number: row.batch_number ?? null,
+            location_id: row.location_id ?? null,
+            location_code: row.location_code ?? null,
+            ...(row.aux_touched
+              ? {
+                  aux_quantity: row.aux_quantity ?? null,
+                  aux_unit: row.aux_unit ?? null,
+                  unit_conversion_rate: row.unit_conversion_rate ?? null,
+                  aux_touched: true,
+                }
+              : {}),
+          },
+        ]),
+      ),
     }));
     persistNow();
   }, [
@@ -336,6 +529,9 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
           const qtyByItemId = draft.lineReturnQty as Record<number, number> | undefined;
           const draftLineWh = draft.lineWh as Record<number, number> | undefined;
           const draftLineWhName = draft.lineWhName as Record<number, string> | undefined;
+          const draftLineFields = draft.lineFields as
+            | Record<number, ReturnLineDraftFields>
+            | undefined;
           // 旧草稿仅有表头 warehouseId：作为各行缺省仓（行级草稿优先）
           const legacyHeaderWh = draftOptionalNumber(draft.warehouseId);
           const resolveLineWh = (key: number, previewWh?: number) => {
@@ -367,12 +563,26 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
             }),
           }));
           if (draftPickingId != null) {
-            applyPickingSelection(draftPickingId, qtyByItemId, patchedPickings);
+            applyPickingSelection(
+              draftPickingId,
+              qtyByItemId,
+              patchedPickings,
+              undefined,
+              undefined,
+              draftLineFields,
+            );
           } else {
             const firstPicking = patchedPickings.find((picking) =>
               (picking.lines || []).some((line) => Number(line.source_pending_quantity ?? 0) > 0),
             );
-            applyPickingSelection(firstPicking?.picking_id ?? null, undefined, patchedPickings);
+            applyPickingSelection(
+              firstPicking?.picking_id ?? null,
+              undefined,
+              patchedPickings,
+              undefined,
+              undefined,
+              draftLineFields,
+            );
           }
         });
       } catch (e: unknown) {
@@ -488,7 +698,12 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
         return_time: returnTime?.isValid() ? toApiBusinessDocumentDateTime(returnTime) : undefined,
         returner_id: receiverHook.receiverId,
         returner_name: receiverHook.receiverName.trim() || undefined,
+        // 经办部门没选时不传：后端取来源领料单的领用部门，其次制单人所在部门
+        department_id: departmentHook.departmentId,
         notes: returnNotes.trim() || undefined,
+        attachments: normalizeDocumentAttachments(
+          returnAttachments as Parameters<typeof normalizeDocumentAttachments>[0],
+        ),
         items: activeLines.map((it) => ({
           picking_item_id: it.picking_item_id,
           material_id: it.material_id,
@@ -497,6 +712,11 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
           material_spec: it.material_spec || undefined,
           material_unit: it.material_unit || '个',
           return_quantity: it.return_quantity,
+          // 副数量三字段：领料行记了副数量时按退料比例带出（可在页面手改）
+          aux_quantity: it.aux_quantity != null ? Number(it.aux_quantity) : undefined,
+          aux_unit: it.aux_unit || undefined,
+          unit_conversion_rate:
+            it.unit_conversion_rate != null ? Number(it.unit_conversion_rate) : undefined,
           warehouse_id: Number(it.warehouse_id),
           warehouse_name: String(it.warehouse_name ?? '').trim() || String(it.warehouse_id),
           location_id:
@@ -578,6 +798,11 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
                         material_unit: newUnit,
                         picked_quantity: convert(row.picked_quantity),
                         return_quantity: convert(row.return_quantity),
+                        // 换了计量单位：领料行的副数量不再适用，清掉由用户按新单位重录
+                        aux_quantity: undefined,
+                        aux_unit: undefined,
+                        unit_conversion_rate: undefined,
+                        aux_touched: true,
                       };
                     }),
                   );
@@ -608,12 +833,30 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
             onChange={(v) => {
               const qty = Number(v) || 0;
               setLines((prev) =>
-                prev.map((row) =>
-                  row.key === record.key ? { ...row, return_quantity: qty } : row,
-                ),
+                prev.map((row) => {
+                  if (row.key !== record.key) return row;
+                  const next: ReturnLine = { ...row, return_quantity: qty };
+                  // 副数量随本次退料数量折算
+                  return { ...next, ...scaledReturnLineAux(next) };
+                }),
               );
             }}
             style={{ width: 110 }}
+          />
+        ),
+      },
+      {
+        // 副数量：领料行记了副数量时按退料比例带出，可手改（与主数量按物料单位换算联动）
+        title: t('common.auxQuantity'),
+        width: 150,
+        render: (_: unknown, record: ReturnLine) => (
+          <ReturnLineAuxCell
+            row={record}
+            onChange={(patch) =>
+              setLines((prev) =>
+                prev.map((row) => (row.key === record.key ? { ...row, ...patch } : row)),
+              )
+            }
           />
         ),
       },
@@ -828,6 +1071,22 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
                     <InboundEntryReceiverField label={t('app.kuaizhizao.warehouseInbound.field.returner')} hook={receiverHook} />
                   </Col>
                   <Col xs={24} sm={12} lg={6}>
+                    <Form.Item label={t('field.document.department')}>
+                      <UniDropdown
+                        placeholder={t('app.kuaizhizao.warehouseInbound.field.returnDepartmentPlaceholder')}
+                        showSearch
+                        allowClear
+                        loading={departmentHook.loading}
+                        style={{ width: '100%' }}
+                        options={departmentHook.options}
+                        value={departmentHook.departmentId}
+                        onChange={(val) =>
+                          departmentHook.handleDepartmentChange(val != null ? Number(val) : undefined)
+                        }
+                      />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={12} lg={6}>
                     <Form.Item label={t('app.kuaizhizao.warehouseInbound.field.totalQty')}>
                       <ReadOnlyFormValue value={totalReturnQty.toLocaleString()} />
                     </Form.Item>
@@ -858,6 +1117,11 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
 
             {workOrder && (
               <Form layout="vertical" requiredMark={false} style={{ marginTop: PAGE_SPACING.BLOCK_GAP }}>
+                <InboundEntryAttachmentsSection
+                  category="production_return_attachments"
+                  fileList={returnAttachments}
+                  onChange={setReturnAttachments}
+                />
                 <InboundEntryRemarksSection
                   value={returnNotes}
                   onChange={setReturnNotes}

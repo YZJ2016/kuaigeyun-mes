@@ -34,6 +34,7 @@ from apps.kuaizhizao.models.work_order_operation import WorkOrderOperation
 from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
 from apps.kuaizhizao.schemas.outsource_order import (
     OutsourceOrderCreate,
+    OutsourceOrderCreateFromWorkOrder,
     OutsourceOrderUpdate,
     OutsourceOrderResponse,
     OutsourceOrderListResponse,
@@ -48,8 +49,20 @@ from apps.kuaizhizao.services.over_report_rules import (
     remaining_completed_headroom,
     tuple_from_model,
 )
+from apps.kuaizhizao.utils.document_staff_snapshot import snapshot_department_field
+from apps.kuaizhizao.utils.outsource_document_header import (
+    resolve_outsource_currency_fields,
+    resolve_outsource_price_fields,
+    resolve_outsource_supplier_contact_fields,
+)
+from apps.kuaizhizao.utils.production_record_snapshot import (
+    clean_snapshot_text,
+    load_work_order_snapshot_product,
+    manufacturing_department_snapshot_from_work_order,
+    sales_snapshot_from_work_order,
+)
 from loguru import logger
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime, today_site_str, to_site_date
 
 _OUTSOURCE_PULL_WO_STATUSES = frozenset(
     {
@@ -105,12 +118,14 @@ OUTSOURCE_ORDER_SORTABLE_FIELDS = frozenset({
     "work_order_code",
     "operation_name",
     "supplier_name",
+    "product_name",
     "outsource_quantity",
     "received_quantity",
     "qualified_quantity",
     "unit_price",
     "total_amount",
     "status",
+    "order_date",
     "planned_start_date",
     "planned_end_date",
     "created_at",
@@ -798,6 +813,31 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
                 getattr(outsource_order_data, "payable_recognition", None),
             )
 
+            # 表头快照与账款口径（写路径取值，列表与详情直接读）：
+            # 产品 / 销售订单 / 客户 / 需求日期取来源工单的快照；经办部门传了用部门主数据，没传取工单的生产部门
+            product_fields = await load_work_order_snapshot_product(tenant_id, work_order)
+            sales_fields = sales_snapshot_from_work_order(work_order)
+            price_fields = resolve_outsource_price_fields(
+                total_amount=total_amount,
+                price_type=outsource_order_data.price_type,
+                tax_rate=outsource_order_data.tax_rate,
+            )
+            currency_fields = resolve_outsource_currency_fields(
+                supplier,
+                currency=outsource_order_data.currency,
+                exchange_rate=outsource_order_data.exchange_rate,
+            )
+            contact_fields = resolve_outsource_supplier_contact_fields(
+                supplier,
+                supplier_contact=outsource_order_data.supplier_contact,
+                supplier_phone=outsource_order_data.supplier_phone,
+            )
+            fields_set = set(getattr(outsource_order_data, "model_fields_set", None) or ())
+            if "department_id" in fields_set:
+                department_fields = await snapshot_department_field(outsource_order_data.department_id)
+            else:
+                department_fields = manufacturing_department_snapshot_from_work_order(work_order)
+
             # 创建委外单
             outsource_order = await OutsourceOrder.create(
                 tenant_id=tenant_id,
@@ -818,15 +858,29 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
                 unqualified_quantity=Decimal('0'),
                 unit_price=outsource_order_data.unit_price,
                 total_amount=total_amount,
+                order_date=outsource_order_data.order_date or to_site_date(resolve_business_datetime()),
+                required_date=work_order.required_date,
+                # 优先级：请求体传了的用请求体，否则取来源工单的优先级落到委外单上
+                priority=(
+                    clean_snapshot_text(outsource_order_data.priority, 10)
+                    or clean_snapshot_text(getattr(work_order, "priority", None), 10)
+                ),
                 planned_start_date=outsource_order_data.planned_start_date,
                 planned_end_date=outsource_order_data.planned_end_date,
                 payable_recognition=payable_recognition,
                 status="draft",
                 remarks=outsource_order_data.remarks,
+                attachments=outsource_order_data.attachments or None,
                 created_by=created_by,
                 created_by_name=user_info["name"],
                 updated_by=created_by,
-                updated_by_name=user_info["name"]
+                updated_by_name=user_info["name"],
+                **product_fields,
+                **sales_fields,
+                **price_fields,
+                **currency_fields,
+                **contact_fields,
+                **department_fields,
             )
 
             # 建立工单→工序委外的 DocumentRelation（支持单据追溯）
@@ -962,15 +1016,8 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
         self,
         tenant_id: int,
         work_order_id: int,
-        work_order_operation_id: int,
-        supplier_id: int,
-        outsource_quantity: Decimal,
+        outsource_data: OutsourceOrderCreateFromWorkOrder,
         created_by: int,
-        unit_price: Optional[Decimal] = None,
-        planned_start_date: Optional[datetime] = None,
-        planned_end_date: Optional[datetime] = None,
-        remarks: Optional[str] = None,
-        payable_recognition: Optional[str] = None,
     ) -> OutsourceOrderResponse:
         """
         从工单工序创建委外单
@@ -980,18 +1027,16 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
         Args:
             tenant_id: 组织ID
             work_order_id: 工单ID
-            work_order_operation_id: 工单工序ID
-            supplier_id: 供应商ID
-            outsource_quantity: 委外数量
-            unit_price: 单价（可选）
-            planned_start_date: 计划开始日期（可选）
-            planned_end_date: 计划结束日期（可选）
-            remarks: 备注（可选）
+            outsource_data: 工单工序、供应商、委外数量与表头字段（单据日期 / 币种汇率 / 价格类型税率 / 经办部门 /
+                供应商联系人 / 附件；没传的按建单口径取）
             created_by: 创建人ID
 
         Returns:
             OutsourceOrderResponse: 创建的委外单信息
         """
+        work_order_operation_id = outsource_data.work_order_operation_id
+        supplier_id = outsource_data.supplier_id
+
         # 获取工单信息
         work_order = await WorkOrder.filter(
             tenant_id=tenant_id,
@@ -1024,8 +1069,8 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
         if not supplier:
             raise NotFoundError(f"供应商不存在或已禁用: {supplier_id}")
 
-        # 构建创建数据
-        create_data = OutsourceOrderCreate(
+        # 构建创建数据：经办部门只在请求体传了时进入字段集合（建单按「传了部门」处理，否则取工单的生产部门）
+        create_kwargs: Dict[str, Any] = dict(
             work_order_id=work_order_id,
             work_order_code=work_order.code,
             work_order_operation_id=work_order_operation_id,
@@ -1035,13 +1080,25 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
             supplier_id=supplier_id,
             supplier_code=supplier.code,
             supplier_name=supplier.name,
-            outsource_quantity=outsource_quantity,
-            unit_price=unit_price,
-            planned_start_date=planned_start_date or work_order_operation.planned_start_date,
-            planned_end_date=planned_end_date or work_order_operation.planned_end_date,
-            remarks=remarks,
-            payable_recognition=payable_recognition,
+            outsource_quantity=outsource_data.outsource_quantity,
+            unit_price=outsource_data.unit_price,
+            planned_start_date=outsource_data.planned_start_date or work_order_operation.planned_start_date,
+            planned_end_date=outsource_data.planned_end_date or work_order_operation.planned_end_date,
+            remarks=outsource_data.remarks,
+            payable_recognition=outsource_data.payable_recognition,
+            order_date=outsource_data.order_date,
+            currency=outsource_data.currency,
+            exchange_rate=outsource_data.exchange_rate,
+            price_type=outsource_data.price_type,
+            tax_rate=outsource_data.tax_rate,
+            supplier_contact=outsource_data.supplier_contact,
+            supplier_phone=outsource_data.supplier_phone,
+            attachments=outsource_data.attachments,
+            priority=outsource_data.priority,
         )
+        if "department_id" in set(getattr(outsource_data, "model_fields_set", None) or ()):
+            create_kwargs["department_id"] = outsource_data.department_id
+        create_data = OutsourceOrderCreate(**create_kwargs)
 
         return await self.create_outsource_order(
             tenant_id=tenant_id,
@@ -1150,6 +1207,13 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
         planned_start_to: Optional[date] = None,
         created_start_date: Optional[date] = None,
         created_end_date: Optional[date] = None,
+        order_date_from: Optional[date] = None,
+        order_date_to: Optional[date] = None,
+        product_name: Optional[str] = None,
+        customer_name: Optional[str] = None,
+        sales_order_code: Optional[str] = None,
+        department_id: Optional[int] = None,
+        priority: Optional[str] = None,
         order_by: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
@@ -1197,6 +1261,9 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
                 | Q(work_order_code__icontains=kw)
                 | Q(operation_name__icontains=kw)
                 | Q(supplier_name__icontains=kw)
+                | Q(product_name__icontains=kw)
+                | Q(sales_order_code__icontains=kw)
+                | Q(customer_name__icontains=kw)
             )
         woc = (work_order_code or "").strip()
         if woc:
@@ -1215,6 +1282,24 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
             query = query.filter(created_at__gte=datetime.combine(created_start_date, time.min))
         if created_end_date is not None:
             query = query.filter(created_at__lte=datetime.combine(created_end_date, time.max))
+        if order_date_from is not None:
+            query = query.filter(order_date__gte=order_date_from)
+        if order_date_to is not None:
+            query = query.filter(order_date__lte=order_date_to)
+        prod = (product_name or "").strip()
+        if prod:
+            query = query.filter(product_name__icontains=prod)
+        cust = (customer_name or "").strip()
+        if cust:
+            query = query.filter(customer_name__icontains=cust)
+        soc = (sales_order_code or "").strip()
+        if soc:
+            query = query.filter(sales_order_code__icontains=soc)
+        if department_id:
+            query = query.filter(department_id=department_id)
+        pr = (priority or "").strip()
+        if pr:
+            query = query.filter(priority=pr)
 
         total = await query.count()
         order_clause = order_by if order_by else "-created_at"
@@ -1318,8 +1403,13 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
             # 获取更新人信息
             user_info = await self.get_user_info(updated_by)
 
-            # 更新字段
-            update_dict = outsource_order_data.model_dump(exclude_unset=True, exclude_none=True)
+            # 更新字段：税率与经办部门传空表示清空（不拆未税金额 / 税额、不留部门），其余字段空值按没传处理
+            provided_fields = outsource_order_data.model_dump(exclude_unset=True)
+            update_dict = {
+                key: value
+                for key, value in provided_fields.items()
+                if value is not None or key in ("tax_rate", "department_id")
+            }
             if "status" in update_dict and update_dict["status"] != "draft":
                 raise BusinessLogicError("状态须通过下达、撤回下达、开始执行、登记收货或完成变更")
             update_dict.pop("status", None)
@@ -1332,6 +1422,54 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
                     update_dict['total_amount'] = line_total_qty_unit_price(
                         outsource_quantity, unit_price
                     )
+
+            # 数量 / 单价 / 总金额 / 价格类型 / 税率任一变化：按最终的总金额重算未税金额与税额
+            if any(
+                key in update_dict
+                for key in ('unit_price', 'outsource_quantity', 'total_amount', 'price_type', 'tax_rate')
+            ):
+                update_dict.update(
+                    resolve_outsource_price_fields(
+                        total_amount=update_dict.get('total_amount', outsource_order.total_amount),
+                        price_type=update_dict.get('price_type', outsource_order.price_type),
+                        tax_rate=update_dict.get('tax_rate', outsource_order.tax_rate),
+                    )
+                )
+
+            # 币种 / 汇率：汇率没传、且币种被改掉时按新币种重取（供应商默认币种取其汇率，否则 1）
+            supplier = None
+            if 'currency' in update_dict or 'exchange_rate' in update_dict:
+                currency_changed = (
+                    'currency' in update_dict
+                    and update_dict['currency'] != outsource_order.currency
+                )
+                supplier = await Supplier.filter(
+                    tenant_id=tenant_id,
+                    id=outsource_order.supplier_id,
+                    deleted_at__isnull=True,
+                ).first()
+                update_dict.update(
+                    resolve_outsource_currency_fields(
+                        supplier,
+                        currency=update_dict.get('currency', outsource_order.currency),
+                        exchange_rate=update_dict.get('exchange_rate')
+                        if 'exchange_rate' in update_dict
+                        else (None if currency_changed else outsource_order.exchange_rate),
+                    )
+                )
+
+            # 供应商联系人：传了的去首尾空白
+            if 'supplier_contact' in update_dict:
+                update_dict['supplier_contact'] = clean_snapshot_text(update_dict['supplier_contact'], 100)
+            if 'supplier_phone' in update_dict:
+                update_dict['supplier_phone'] = clean_snapshot_text(update_dict['supplier_phone'], 30)
+            # 优先级：传了的去首尾空白，传空即清空
+            if 'priority' in update_dict:
+                update_dict['priority'] = clean_snapshot_text(update_dict['priority'], 10) or None
+
+            # 经办部门：名称以部门主数据为准，传空即清空
+            if 'department_id' in update_dict:
+                update_dict.update(await snapshot_department_field(update_dict.pop('department_id')))
 
             # 如果更新了供应商信息，需要验证供应商是否存在
             if 'supplier_id' in update_dict:
@@ -1347,6 +1485,14 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
                 
                 update_dict['supplier_code'] = supplier.code
                 update_dict['supplier_name'] = supplier.name
+                # 换了供应商：没显式填的联系人跟着换成新供应商主数据的首条联系人
+                update_dict.update(
+                    resolve_outsource_supplier_contact_fields(
+                        supplier,
+                        supplier_contact=update_dict.get('supplier_contact'),
+                        supplier_phone=update_dict.get('supplier_phone'),
+                    )
+                )
 
             prev_status = outsource_order.status
             # 更新字段

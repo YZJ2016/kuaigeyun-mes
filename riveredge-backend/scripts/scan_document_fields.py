@@ -309,11 +309,15 @@ class ModelViews:
             }
             for field, key in self.field_meanings.get(model_name, {}).get(layer, {}).items():
                 spec = self.dictionary.concepts[layer].get(key)
+                # 一单一对象的表头带着明细级概念的列（委外单表头的已收货数量 = 已执行数量）：表头层按表身概念改判
+                line_concept = spec is None and layer == "header"
+                if line_concept:
+                    spec = self.dictionary.concepts["line"].get(key)
                 if field in view and spec is not None:
                     view[field] = {
                         "cls": {"kind": "concept", "key": key, "group": spec["group"], "how": "concept"},
-                        "s01": False,
-                        "line_key": None,
+                        "s01": line_concept,
+                        "line_key": key if line_concept else None,
                     }
             self._views[cache_key] = view
         return self._views[cache_key]
@@ -330,6 +334,10 @@ class ModelViews:
                 matched.append(field)
             elif cls is not None and entry["line_key"] in equivalents:
                 # 表头只靠后缀推断、但表身概念能对上的列（销售订单表头 delivery_date → line_date）
+                matched.append(field)
+            elif layer == "header" and cls is not None and cls["how"] == "suffix" and entry["line_key"] in keys:
+                # 一单一对象的表头带着明细级价格列（委外单表头的 tax_rate 按 _rate 只能推断到金额组）：
+                # 表身层正好是所请求的概念时也算对上
                 matched.append(field)
         return matched
 
@@ -417,7 +425,7 @@ def schema_classes_for(
 
 
 def page_tokens(page_dir: Path) -> tuple[set[str], set[str], dict[str, set[str]]]:
-    """页面目录的 (结构化字段名, 源码里出现过的全部标识符, 通用组件接管的字段 {层: {字段名}})。
+    """页面目录（或登记进来的单个表单组件文件）的 (结构化字段名, 源码里出现过的全部标识符, 通用组件接管的字段 {层: {字段名}})。
 
     结构化字段名 = Form.Item 的 name 与表格列的 dataIndex（含 name={[...]} / dataIndex=[...] 里的字面量），
     以及经 *Field 属性交给通用组件接管的字段名（payeeIdField="advancePayeeId" 这类）；
@@ -426,9 +434,13 @@ def page_tokens(page_dir: Path) -> tuple[set[str], set[str], dict[str, set[str]]
     structured: set[str] = set()
     identifiers: set[str] = set()
     component_structured: dict[str, set[str]] = {"header": set(), "line": set()}
-    if not page_dir.is_dir():
+    if page_dir.is_file():
+        paths = [page_dir]
+    elif page_dir.is_dir():
+        paths = sorted(page_dir.rglob("*"))
+    else:
         return structured, identifiers, component_structured
-    for path in sorted(page_dir.rglob("*")):
+    for path in paths:
         if path.suffix not in (".tsx", ".ts") or "reports" in path.parts:
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
@@ -601,17 +613,19 @@ def scan(args: argparse.Namespace) -> None:
         structured: set[str] = set()
         identifiers: set[str] = set()
         component_structured: dict[str, set[str]] = {"header": set(), "line": set()}
-        # 表单 / 明细表整块放在应用级组件目录里的单据（如变更单明细表），把组件目录一并当作页面取证
+        # 表单 / 明细表整块放在应用级组件目录里的单据（如变更单明细表），把组件目录一并当作页面取证；
+        # 只有个别表单件放在应用级组件目录的（如委外表头字段），按文件登记取证范围
         extra_dirs = [FRONTEND_APPS_DIR / extra for extra in doc.get("extra_page_dirs", [])]
+        extra_files = [FRONTEND_APPS_DIR / extra for extra in doc.get("extra_page_files", [])]
         for page in doc.get("pages", []):
             if not page_dir_for(page).is_dir():
                 missing_pages.add(page)
             page_dirs = page_sources_for(page)
-            for directory in page_dirs + extra_dirs:
+            for directory in page_dirs + extra_dirs + extra_files:
                 page_structured, page_identifiers, page_component = page_tokens(directory)
                 structured |= page_structured
                 identifiers |= page_identifiers
-                if directory == page_dirs[0] or directory in extra_dirs:
+                if directory == page_dirs[0] or directory in extra_dirs or directory in extra_files:
                     for component_layer in component_structured:
                         component_structured[component_layer] |= page_component[component_layer]
         # 页面用的字段名与模型列名不同时（接口对响应字段改了名）登记别名：{模型列名: [页面字段名]}

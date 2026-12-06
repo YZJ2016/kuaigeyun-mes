@@ -39,7 +39,7 @@ import { ListPageTemplate } from '../../../../../components/layout-templates';
 import { renderInlineMarkerTagGroup } from '../../../../../components/inline-marker-tag-preview';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { rowActionKind } from '../../../../../components/uni-action';
-import { formatDateTime } from '../../../../../utils/format';
+import { formatDateTime, formatQuantity } from '../../../../../utils/format';
 import {
   rollingSchedulingApi,
   type RollingScheduleLine,
@@ -254,8 +254,10 @@ const RollingSchedulingPage: React.FC = () => {
     () => [
       {
         title: t('app.kuaizhizao.rollingScheduling.col.sequence'),
+        dataIndex: 'sequence',
         width: 52,
         onHeaderCell: nowrapHeaderCell,
+        // 行序：行按 sequence 排序后依次显示
         render: (_: unknown, __: RollingScheduleLine, index: number) => index + 1,
       },
       {
@@ -271,6 +273,31 @@ const RollingSchedulingPage: React.FC = () => {
             </Typography.Text>
           </Space>
         ),
+      },
+      {
+        title: t('app.kuaizhizao.rollingScheduling.col.plannedQty'),
+        dataIndex: 'planned_quantity',
+        width: 96,
+        align: 'right' as const,
+        onHeaderCell: nowrapHeaderCell,
+        // 没填计划数量即整单排入（显示工单数量）；部分结转即计划数与工单数量不同，加一行工单数量做对照
+        render: (_: unknown, row: RollingScheduleLine) => {
+          const planned = row.planned_quantity != null ? Number(row.planned_quantity) : null;
+          const orderQty = row.quantity != null ? Number(row.quantity) : null;
+          const shown = planned ?? orderQty;
+          if (shown == null) return '—';
+          if (planned == null || orderQty == null || planned === orderQty) return formatQuantity(shown);
+          return (
+            <Space orientation="vertical" size={0}>
+              <span>{formatQuantity(planned)}</span>
+              {orderQty != null ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {t('app.kuaizhizao.rollingScheduling.col.orderQty', { qty: formatQuantity(orderQty) })}
+                </Typography.Text>
+              ) : null}
+            </Space>
+          );
+        },
       },
       {
         title: t('app.kuaizhizao.rollingScheduling.col.source'),
@@ -490,6 +517,14 @@ const RollingSchedulingPage: React.FC = () => {
               targetPlan ? (
                 <Space>
                   <Typography.Text type="secondary">{targetPlan.plan_code}</Typography.Text>
+                  {targetPlan.status !== 'draft' && targetPlan.published_at ? (
+                    <Typography.Text type="secondary">
+                      {t('app.kuaizhizao.rollingScheduling.publishedBy', {
+                        name: targetPlan.published_by_name || '-',
+                        time: formatDateTime(targetPlan.published_at),
+                      })}
+                    </Typography.Text>
+                  ) : null}
                   {renderPlanStatusTag(targetPlan.status)}
                 </Space>
               ) : null

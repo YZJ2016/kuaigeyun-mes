@@ -6,6 +6,7 @@ import {
     useDetailDrawerDescriptionItems,
 } from '../../../../../components/layout-templates';
 import { alignDescriptionColumns } from '../../sales-management/shared/documentFieldAlignment';
+import { formatExceptionQuantityWithUnit } from './productionExceptionWorkbench';
 
 const P = 'app.kuaizhizao.productionException';
 const Q = `${P}.quality`;
@@ -15,6 +16,9 @@ export interface MaterialShortageExceptionDetailRecord {
   work_order_code?: string;
   material_code?: string;
   material_name?: string;
+  material_spec?: string;
+  /** 需求 / 可用 / 缺料数量的单位（单位快照上线前的存量记录为空） */
+  material_unit?: string;
   required_quantity?: number;
   available_quantity?: number;
   shortage_quantity?: number;
@@ -24,6 +28,10 @@ export interface MaterialShortageExceptionDetailRecord {
   alternative_material_name?: string;
   handled_by_name?: string;
   handled_at?: string;
+  /** 处理说明（处理异常时填，不覆盖备注） */
+  handle_remarks?: string;
+  /** 备注（现场提报说明 / 检测备注） */
+  remarks?: string;
   [key: string]: unknown;
 }
 
@@ -39,6 +47,9 @@ export interface DeliveryDelayExceptionDetailRecord {
   suggested_action?: string;
   handled_by_name?: string;
   handled_at?: string;
+  /** 处理说明（处理异常时填，不覆盖备注） */
+  handle_remarks?: string;
+  /** 备注（现场提报说明 / 检测备注） */
   remarks?: string;
   [key: string]: unknown;
 }
@@ -104,6 +115,26 @@ function ExceptionDetailDescriptions<T extends Record<string, unknown>>({
   return <Descriptions column={column} size="small" items={items} />;
 }
 
+/**
+ * 处理异常时后端把说明写进 handle_remarks；备注本来为空的（系统检测出的异常）会把同一份说明同时写进
+ * remarks（移动端详情只读备注）。这份镜像与处理说明相同，详情里不重复显示。
+ */
+function hideLegacyMirroredRemarks<T extends Record<string, unknown>>(record: T): T {
+  const remarks = record.remarks;
+  if (typeof remarks === 'string' && remarks.trim() && remarks === record.handle_remarks) {
+    return { ...record, remarks: undefined };
+  }
+  return record;
+}
+
+/** 缺料 / 交期异常详情的说明两项：处理说明在前、备注在后 */
+function exceptionNoteColumns<T extends Record<string, unknown>>(t: TFunction): DetailColumn<T>[] {
+  return [
+    { title: t(`${P}.field.handleRemarks`), dataIndex: 'handle_remarks', span: 2 },
+    { title: t('common.remark'), dataIndex: 'remarks', span: 2 },
+  ];
+}
+
 export function MaterialShortageExceptionDetailContent({
   record,
   t,
@@ -116,6 +147,22 @@ export function MaterialShortageExceptionDetailContent({
       { title: t(`${P}.col.workOrderCode`), dataIndex: 'work_order_code', showInDescriptions: true },
       { title: t(`${P}.col.materialCode`), dataIndex: 'material_code', showInDescriptions: true },
       { title: t(`${P}.col.materialName`), dataIndex: 'material_name', showInDescriptions: true },
+      { title: t('app.kuaizhizao.salesOrder.materialSpec'), dataIndex: 'material_spec' },
+      {
+        title: t(`${P}.col.requiredQty`),
+        dataIndex: 'required_quantity',
+        render: (_, record) => formatExceptionQuantityWithUnit(record.required_quantity, record.material_unit),
+      },
+      {
+        title: t(`${P}.col.availableQty`),
+        dataIndex: 'available_quantity',
+        render: (_, record) => formatExceptionQuantityWithUnit(record.available_quantity, record.material_unit),
+      },
+      {
+        title: t(`${P}.col.shortageQty`),
+        dataIndex: 'shortage_quantity',
+        render: (_, record) => formatExceptionQuantityWithUnit(record.shortage_quantity, record.material_unit),
+      },
       { title: t(`${P}.field.alternativeMaterial`), dataIndex: 'alternative_material_name' },
       { title: t(`${P}.field.handler`), dataIndex: 'handled_by_name' },
       {
@@ -123,11 +170,12 @@ export function MaterialShortageExceptionDetailContent({
         dataIndex: 'handled_at',
         valueType: 'dateTime',
       },
+      ...exceptionNoteColumns<MaterialShortageExceptionDetailRecord>(t),
     ],
     [t],
   );
 
-  return <ExceptionDetailDescriptions columns={columns} record={record} />;
+  return <ExceptionDetailDescriptions columns={columns} record={hideLegacyMirroredRemarks(record)} />;
 }
 
 export function DeliveryDelayExceptionDetailContent({
@@ -147,12 +195,12 @@ export function DeliveryDelayExceptionDetailContent({
         dataIndex: 'handled_at',
         valueType: 'dateTime',
       },
-      { title: t('common.remark'), dataIndex: 'remarks', span: 2 },
+      ...exceptionNoteColumns<DeliveryDelayExceptionDetailRecord>(t),
     ],
     [t],
   );
 
-  return <ExceptionDetailDescriptions columns={columns} record={record} />;
+  return <ExceptionDetailDescriptions columns={columns} record={hideLegacyMirroredRemarks(record)} />;
 }
 
 export function QualityExceptionDetailBasicContent({

@@ -2765,6 +2765,11 @@ async def list_outsource_work_orders(
     planned_start_to: Optional[date] = Query(None, description="计划开始日期止"),
     created_start_date: Optional[date] = Query(None, description="创建日期起"),
     created_end_date: Optional[date] = Query(None, description="创建日期止"),
+    order_date_from: Optional[date] = Query(None, description="单据日期起"),
+    order_date_to: Optional[date] = Query(None, description="单据日期止"),
+    customer_name: Optional[str] = Query(None, description="客户名称（模糊搜索）"),
+    sales_order_code: Optional[str] = Query(None, description="销售订单编码（模糊搜索）"),
+    department_id: Optional[int] = Query(None, description="经办部门ID筛选"),
     order_by: Optional[str] = Query(None, description="排序字段，如 code、-created_at"),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
@@ -2777,7 +2782,7 @@ async def list_outsource_work_orders(
     - **status**: 状态筛选
     - **supplier_id**: 供应商ID筛选
     - **product_id**: 产品ID筛选
-    - **keyword**: 关键词搜索（编码、名称）
+    - **keyword**: 关键词搜索（编码、名称、产品、供应商、销售订单编码、客户）
     - **current_user**: 当前用户
     - **tenant_id**: 当前组织ID
 
@@ -2807,6 +2812,11 @@ async def list_outsource_work_orders(
             planned_start_to=planned_start_to,
             created_start_date=created_start_date,
             created_end_date=created_end_date,
+            order_date_from=order_date_from,
+            order_date_to=order_date_to,
+            customer_name=customer_name,
+            sales_order_code=sales_order_code,
+            department_id=department_id,
             order_by=safe_order_by,
         )
     except Exception as e:
@@ -3056,14 +3066,14 @@ async def get_outsource_issue_preview(
 @router.post(
     "/outsource-material-issues/batch",
     response_model=OutsourceMaterialIssueBatchResponse,
-    summary="Batch create subcontract issues",
+    summary="Create subcontract issue with lines",
 )
 async def create_outsource_material_issues_batch(
     data: OutsourceMaterialIssueBatchCreate,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ) -> OutsourceMaterialIssueBatchResponse:
-    """批量创建委外发料单（按 BOM 明细行）。"""
+    """委外发料：生成一张多行发料单（lines 一行一物料，同物料不同批号 / 库位拆行），库存按行过账。"""
     try:
         return await outsource_material_issue_service.create_material_issues_batch(
             tenant_id=tenant_id,
@@ -3083,7 +3093,7 @@ async def create_outsource_material_issue(
     tenant_id: int = Depends(get_current_tenant),
 ) -> OutsourceMaterialIssueResponse:
     """
-    创建委外发料单
+    创建委外发料单（旧的单行请求；生成一张只有一行的发料单，多行发料走 /outsource-material-issues/batch）
 
     - **data**: 委外发料创建数据
     - **current_user**: 当前用户
@@ -3114,13 +3124,13 @@ async def list_outsource_material_issues(
     tenant_id: int = Depends(get_current_tenant),
 ) -> List[OutsourceMaterialIssueResponse]:
     """
-    获取委外发料单列表
+    获取委外发料单列表（每张带明细行 items 与明细派生的合计）
 
     - **skip**: 跳过数量
     - **limit**: 限制数量
     - **outsource_work_order_id**: 工单委外ID筛选
     - **status**: 状态筛选
-    - **keyword**: 关键词搜索
+    - **keyword**: 关键词搜索（单号 / 来源单号 / 明细物料编码与名称）
     - **current_user**: 当前用户
     - **tenant_id**: 当前组织ID
 

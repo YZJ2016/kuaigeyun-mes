@@ -82,6 +82,7 @@ class RollingSchedulePlanResponse(BaseSchema):
     close_summary: Optional[Dict[str, Any]] = None
     published_at: Optional[datetime] = None
     published_by: Optional[int] = None
+    published_by_name: Optional[str] = None
     capacity_advisory: Optional[Dict[str, Any]] = None
     notes: Optional[str] = None
     lines: List[RollingScheduleLineResponse] = Field(default_factory=list)

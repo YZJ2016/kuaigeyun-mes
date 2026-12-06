@@ -29,7 +29,8 @@ class DeliveryDelayExceptionBase(BaseModel):
     alert_level: str = Field("medium", description="预警级别")
     status: str = Field("pending", description="处理状态")
     suggested_action: Optional[str] = Field(None, description="建议操作")
-    remarks: Optional[str] = Field(None, description="备注")
+    handle_remarks: Optional[str] = Field(None, description="处理说明")
+    remarks: Optional[str] = Field(None, description="备注（现场提报说明 / 检测备注）")
 
 
 class DeliveryDelayExceptionCreate(DeliveryDelayExceptionBase):

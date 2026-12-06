@@ -76,11 +76,11 @@ entities:
   customer:        {prefixes: [customer], header: H02, line: L09, master: M01}
   supplier:        {prefixes: [supplier], header: H02, line: L09, master: M01}
   partner:         {prefixes: [partner, counterparty], header: H02, line: L09, master: M01}
-  department:      {prefixes: [department, dept, pick_department], header: H03, line: L11, master: M05, person: true}
+  department:      {prefixes: [department, dept, pick_department, manufacturing_department], header: H03, line: L11, master: M05, person: true}
   salesman:        {prefixes: [salesman, salesperson], header: H03, line: L11, master: M05, person: true}
   buyer:           {prefixes: [buyer], header: H03, line: L11, master: M05, person: true}
   applicant:       {prefixes: [applicant, applied_by, requester, requestor], header: H03, line: L11, master: M05, person: true}
-  operator:        {prefixes: [operator, executor, executed_by, handler, handled_by, processed_by, issued_by, deliverer, recorded_by, reporter, reported_by, confirmed_by, picker], header: H03, line: L11, master: M05, person: true}
+  operator:        {prefixes: [operator, executor, executed_by, handler, handled_by, processed_by, issued_by, deliverer, recorded_by, reporter, reported_by, confirmed_by, picker, bound_by], header: H03, line: L11, master: M05, person: true}
   borrower:        {prefixes: [borrower, returner, returned_by], header: H03, line: L11, master: M05, person: true}
   owner:           {prefixes: [owner], header: H03, line: L11, master: M05, person: true}
   staff:           {prefixes: [employee, user, keeper, custodian, manager, responsible_person, leader, chairperson, lead_auditor, auditor, assignee, assigned, worker, signer, signed_by, holder, verified_by, completed_by, changed_by, reassigned_to], header: H03, line: L11, master: M05, person: true}
@@ -88,7 +88,7 @@ entities:
   verifier:        {prefixes: [verifier], header: H03, line: L11, master: M05, person: true}
   material:        {prefixes: [material, product, item, goods, part, spare_part, drawing], header: S01, line: L02, master: M01}
   defect:          {prefixes: [defect], header: S01, line: L08, master: M02}
-  warehouse:       {prefixes: [warehouse, inbound_warehouse, outbound_warehouse, target_warehouse, source_warehouse, default_warehouse], header: H08, line: L06, master: M08}
+  warehouse:       {prefixes: [warehouse, inbound_warehouse, outbound_warehouse, target_warehouse, source_warehouse, default_warehouse, from_warehouse, to_warehouse], header: H08, line: L06, master: M08}
   location:        {prefixes: [location, storage_location, storage_area, quarantine_location], header: H08, line: L06, master: M08}
   work_order:      {prefixes: [work_order, rework_order, original_work_order, job], header: H09, line: L07, master: M08}
   operation:       {prefixes: [operation, process_step], header: H09, line: L07, master: M02}
@@ -117,7 +117,7 @@ concepts:
     party_order_no:  {group: H02, label: 往来方单号, any: [customer_order_no, supplier_order_no, customer_contract_no, delivery_note]}
     doc_date:        {group: H04, label: 单据日期, any: [doc_date, document_date, order_date, business_date, apply_date, application_date, change_date, report_date, record_date, occurrence_date, occurred_at, event_date, fill_date, transfer_date, repair_date, scrap_date, calibration_date, maintenance_date, inspection_date, inspection_time, date, notified_at, reported_at, delivery_time, receipt_time, return_time,
                   issued_at, batching_date, borrow_time, assembly_date, disassembly_date, issue_date, inbound_date, outbound_date,
-                  stocktaking_date, registration_date, picking_time, settlement_date]}
+                  stocktaking_date, registration_date, picking_time, settlement_date, rework_date]}
     required_date:   {group: H04, label: 要求日期, any: [required_date, due_date, due_on, deadline, expected_return_date, quote_deadline, planned_ship_date, planned_delivery_date, expected_ship_date, expected_payment_date, next_follow_up_at]}
     planned_date:    {group: H04, label: 计划时间, any: [planned_date, planned_start_date, planned_end_date, plan_start_date, plan_end_date, scheduled_date]}
     actual_date:     {group: H04, label: 实际时间, any: [actual_date, actual_start_date, actual_end_date, completed_at, finished_at, closed_at, handled_at, processed_at, executed_at, reported_at, signed_at, sent_at, started_at, ended_at, verified_on, verification_date, settlement_closing_date, received_date, settle_date, discount_date, applied_at]}
@@ -150,17 +150,17 @@ concepts:
                   debit_doc_type, debit_doc_id, debit_doc_code, credit_doc_type, credit_doc_id, credit_doc_code]}
     reason:          {group: H12, label: 原因, any: [reason, change_reason, reject_reason, return_reason, trigger_reason, cancel_reason, adjustment_reason, fault_description, error_message, problem_description, root_cause, problem_summary, cause, abnormality_description, rejection_reason, freeze_reason, void_reason, scrap_reason, rework_reason, delay_reason, transfer_out_reason]}
     disposition:     {group: H12, label: 处置措施, any: [correction, prevention, corrective_action, preventive_action, resolution, disposition, suggested_action]}
-    notes:           {group: H12, label: 备注说明, any: [notes, remarks, remark, description, summary, comment, content, message]}
+    notes:           {group: H12, label: 备注说明, any: [notes, remarks, handle_remarks, remark, description, summary, comment, content, message]}
     attachments:     {group: H12, label: 附件, any: [attachments, attachment_uuid, attachment_uuids, attachment_path, file_uuid, file_url, training_refs]}
 
   line:
     line_no:         {group: L01, label: 行号, any: [line_no, row_no, sequence, item_sequence, sort_index]}
     material_code:   {group: L02, label: 物料编码, any: [material_code, product_code, item_code, part_code, goods_code, barcode]}
     material_name:   {group: L02, label: 物料名称, any: [material_name, product_name, item_name, part_name, goods_name, spare_part_name]}
-    material_spec:   {group: L02, label: 规格型号, any: [material_spec, material_model, spec, specification, model, model_code, brand, manufacturer, drawing_revision, product_line_code, spec_model]}
+    material_spec:   {group: L02, label: 规格型号, any: [material_spec, material_model, spec, specification, model, model_code, brand, manufacturer, drawing_revision, product_line_code, spec_model, product_spec, product_model]}
     partner_material: {group: L02, label: 往来料号, any: [partner_material_code, partner_material_name, customer_material_code, customer_material_name, supplier_material_code, supplier_material_name]}
     variant:         {group: L02, label: 变体属性, any: [variant_attributes, configurable_selections]}
-    unit:            {group: L02, label: 计量单位, any: [material_unit, unit, unit_name, uom, downgrade_material_unit]}
+    unit:            {group: L02, label: 计量单位, any: [material_unit, unit, unit_name, uom, downgrade_material_unit, product_unit]}
     qty:             {group: L03, label: 交易数量, any: [quantity, qty, required_quantity, notice_quantity, planned_qty, planned_quantity, return_quantity, receipt_quantity, received_quantity, base_quantity, issued_quantity, inbound_quantity, outbound_quantity, counted_quantity, actual_quantity, inspection_quantity, ordered_quantity, order_quantity, quote_quantity, outsource_quantity, reported_quantity,
                   scrap_quantity, forecast_quantity, issue_quantity, settlement_quantity, change_quantity, delivery_quantity, transfer_quantity,
                   sample_quantity, rework_quantity, before_quantity, after_quantity, contract_quantity, settled_quantity]}
@@ -193,7 +193,7 @@ concepts:
     quality_qty:     {group: L08, label: 检验数量, any: [sampled_quantity, inspected_quantity]}
     quality_standard: {group: L08, label: 质量要求与判定标准, any: [inspection_standard, inspection_method, inspection_mode, judgment_standard, acceptance_criteria, requirement, quality_requirements, after_quality_requirements, other_checks, capture_mode, photo_required, method, value_type, numeric_min, numeric_max]}
     defect_detail:   {group: L08, label: 缺陷明细与处置, any: [defect_code, defect_name, defect_description, defect_level, defect_type, nonconformance_reason, severity, risk_level, disposition, corrective_action, preventive_action, resolution, fault_level]}
-    source_line_ref: {group: L09, label: 来源行回链, any: [source_line_id, source_item_id, source_doc_item_id, source_line_no, sales_order_item_id, sales_delivery_item_id, sales_return_item_id, shipment_notice_item_id, delivery_item_id, purchase_order_item_id, purchase_receipt_item_id, purchase_return_item_id, receipt_notice_item_id, requisition_item_id, quotation_item_id, contract_item_id, sales_review_item_id, demand_item_id, forecast_item_id, bom_line_id, outsource_work_order_id]}
+    source_line_ref: {group: L09, label: 来源行回链, any: [source_line_id, source_item_id, source_doc_item_id, source_line_no, sales_order_item_id, sales_delivery_item_id, sales_return_item_id, shipment_notice_item_id, delivery_item_id, purchase_order_item_id, purchase_receipt_item_id, purchase_return_item_id, receipt_notice_item_id, requisition_item_id, quotation_item_id, contract_item_id, sales_review_item_id, demand_item_id, forecast_item_id, bom_line_id, outsource_work_order_id, picking_item_id, production_inbound_notice_item_id, work_order_reporting_id, quality_inspection_id]}
     notes:           {group: L10, label: 行备注, any: [notes, remarks, remark, note, description, tech_requirements, change_reason, change_content, change_summary]}
     attachments:     {group: L10, label: 行附件, any: [attachments, attachment_uuid, file_uuid, file_url, evidence, evidence_attachments, supplier_response_attachments, image_url]}
 

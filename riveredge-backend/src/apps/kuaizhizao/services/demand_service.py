@@ -34,6 +34,11 @@ from apps.kuaizhizao.constants import DemandStatus, ReviewStatus, LEGACY_AUDITED
 from apps.common.base_service import AppBaseService
 from core.utils.timezone_utils import resolve_business_datetime, to_api_isoformat, today_site_str
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
+)
+from apps.kuaizhizao.utils.production_line_fields import resolve_line_numbers
 
 DEMAND_SORTABLE_FIELDS = frozenset({
     "demand_code",
@@ -163,6 +168,15 @@ class DemandService(AppBaseService[Demand]):
             create_data['created_by_name'] = user_info['name']
             create_data['updated_by'] = created_by
             create_data['updated_by_name'] = user_info['name']
+            # 需求部门：传了部门名称取部门主数据，没传取制单人所在部门（与销售链来源单据同一口径）
+            create_data.pop('department_name', None)
+            create_data.update(
+                await resolve_department_snapshot(
+                    department_id=create_data.pop('department_id', None),
+                    staff_user_id=None,
+                    fallback_user_id=created_by,
+                )
+            )
             # 保存只落草稿；提交 / 提交审核另走 commit 与 for_review
             if demand_data.demand_type == "demand_plan":
                 create_data['status'] = DemandStatus.DRAFT
@@ -180,8 +194,13 @@ class DemandService(AppBaseService[Demand]):
                 total_quantity = Decimal("0")
                 total_amount = Decimal("0")
                 
-                for item_data in items_data:
+                # 行号：请求体带了且不重复的按带来的，其余按明细顺序从 1 续编
+                line_numbers = resolve_line_numbers(
+                    len(items_data), [getattr(it, "line_no", None) for it in items_data]
+                )
+                for item_data, line_no in zip(items_data, line_numbers):
                     item_dict = item_data.model_dump(exclude_unset=True)
+                    item_dict["line_no"] = line_no
                     
                     # 计算金额（销售订单）
                     if demand_data.demand_type == "sales_order":
@@ -281,7 +300,7 @@ class DemandService(AppBaseService[Demand]):
             items = await DemandItem.filter(
                 tenant_id=tenant_id,
                 demand_id=demand_id
-            ).all()
+            ).order_by("line_no", "id").all()
             response.items = [DemandItemResponse.model_validate(item) for item in items]
         
         # 用覆盖后的 status/review_status 计算 lifecycle，保证与上游展示一致
@@ -443,7 +462,7 @@ class DemandService(AppBaseService[Demand]):
             all_items = await DemandItem.filter(
                 tenant_id=tenant_id,
                 demand_id__in=[d.id for d in demands],
-            ).all()
+            ).order_by("line_no", "id").all()
             for it in all_items:
                 items_by_demand.setdefault(it.demand_id, []).append(it)
         
@@ -558,6 +577,13 @@ class DemandService(AppBaseService[Demand]):
                         )
                     update_data['updated_by'] = updated_by
                     update_data['updated_by_name'] = user_info['name']
+
+            # 需求部门：请求体带了部门时名称取部门主数据快照（传空即清空）
+            if "department_id" in update_data or "department_name" in update_data:
+                update_data.pop("department_name", None)
+                update_data.update(
+                    await snapshot_department_field(update_data.pop("department_id", None))
+                )
             
             # 更新需求
             if update_data:
@@ -1281,6 +1307,12 @@ class DemandService(AppBaseService[Demand]):
             
             # 创建明细
             item_dict = item_data.model_dump(exclude_unset=True)
+            # 追加的行接着已有最大行号顺延（请求体带了合法行号的按带来的）
+            existing_nos = await DemandItem.filter(
+                tenant_id=tenant_id, demand_id=demand_id
+            ).values_list("line_no", flat=True)
+            next_line_no = max((int(v or 0) for v in existing_nos), default=0) + 1
+            item_dict["line_no"] = resolve_line_numbers(1, [item_dict.get("line_no")], start=next_line_no)[0]
             
             # 如果是销售订单，计算金额和剩余数量
             demand = await Demand.get(tenant_id=tenant_id, id=demand_id)
@@ -1765,7 +1797,7 @@ class DemandService(AppBaseService[Demand]):
                         raise NotFoundError("销售订单", str(source_id))
                     order_items = await SalesOrderItem.filter(
                         tenant_id=tenant_id, sales_order_id=source_id
-                    ).order_by("id")
+                    ).order_by("line_no", "id")
                     if not order_items:
                         raise BusinessLogicError("销售订单无明细，无法同步需求")
                     total_qty = sum(Decimal(str(it.order_quantity)) for it in order_items)
@@ -1790,6 +1822,9 @@ class DemandService(AppBaseService[Demand]):
                         "review_time": order.review_time,
                         "salesman_id": order.salesman_id,
                         "salesman_name": order.salesman_name,
+                        # 部门随原订单带过来
+                        "department_id": order.department_id,
+                        "department_name": order.department_name,
                         "shipping_address": order.shipping_address,
                         "shipping_method": order.shipping_method,
                         "payment_terms": order.payment_terms,
@@ -1800,10 +1835,13 @@ class DemandService(AppBaseService[Demand]):
                     }
                     await Demand.filter(tenant_id=tenant_id, id=demand.id).update(**upd)
                     await DemandItem.filter(tenant_id=tenant_id, demand_id=demand.id).delete()
-                    for it in order_items:
+                    # 需求行按订单行顺序连续编行号，并记来源订单行 id
+                    for line_no, it in enumerate(order_items, start=1):
                         await DemandItem.create(
                             tenant_id=tenant_id,
                             demand_id=demand.id,
+                            line_no=line_no,
+                            source_item_id=it.id,
                             material_id=it.material_id,
                             material_code=it.material_code,
                             material_name=it.material_name,
@@ -1826,7 +1864,7 @@ class DemandService(AppBaseService[Demand]):
 
                     forecast_items = await SalesForecastItem.filter(
                         tenant_id=tenant_id, forecast_id=source_id
-                    ).order_by("id")
+                    ).order_by("line_no", "id")
                     if not forecast_items:
                         raise BusinessLogicError("销售预测无明细，无法同步需求")
                     open_rows = []
@@ -1858,10 +1896,13 @@ class DemandService(AppBaseService[Demand]):
                     }
                     await Demand.filter(tenant_id=tenant_id, id=demand.id).update(**upd)
                     await DemandItem.filter(tenant_id=tenant_id, demand_id=demand.id).delete()
-                    for it, open_qty in open_rows:
+                    # 需求行按预测行顺序连续编行号，并记来源预测明细行 id（已被订单冲销完的预测行不进需求，不占号）
+                    for line_no, (it, open_qty) in enumerate(open_rows, start=1):
                         await DemandItem.create(
                             tenant_id=tenant_id,
                             demand_id=demand.id,
+                            line_no=line_no,
+                            source_item_id=it.id,
                             material_id=it.material_id,
                             material_code=it.material_code,
                             material_name=it.material_name,

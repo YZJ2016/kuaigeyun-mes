@@ -98,6 +98,7 @@ class SalesForecastListResult(BaseSchema):
 
 class SalesForecastItemBase(BaseSchema):
     """销售预测明细基础schema"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传时由后端按保存顺序续编）")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")

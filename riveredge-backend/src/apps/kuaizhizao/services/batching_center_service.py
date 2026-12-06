@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from tortoise.expressions import Q
 
@@ -554,6 +554,24 @@ class BatchingCenterService:
         total = len(tasks)
         return tasks[skip : skip + limit], total
 
+    @staticmethod
+    def _material_call_head_material(
+        lines: Sequence[Any], *, fallback: Any
+    ) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+        """
+        叫料任务在列表行上展示的物料编码 / 名称 / 单位，按明细行派生。
+
+        表头的 material_* 是汇总遗留的兼容列，多行叫料时为空；各行同一物料取行上的，
+        多物料取首行（页面按项数标出「等 N 项」）、没有统一单位。
+        """
+        distinct = {int(ln.material_id) for ln in lines if getattr(ln, "material_id", None)}
+        if not distinct:
+            return fallback.material_code, fallback.material_name, fallback.material_unit
+        first = lines[0]
+        if len(distinct) == 1:
+            return first.material_code, first.material_name, first.material_unit
+        return first.material_code, first.material_name, None
+
     async def _build_material_call_tasks(
         self,
         tenant_id: int,
@@ -614,6 +632,9 @@ class BatchingCenterService:
             created_by_name = getattr(call, "created_by_name", None) or call.caller_name
             updated_by_name = getattr(call, "updated_by_name", None) or created_by_name
             call_items = resp.items or []
+            head_material_code, head_material_name, head_material_unit = (
+                self._material_call_head_material(call_items, fallback=call)
+            )
             tasks.append(
                 BatchingCenterTaskItem(
                     task_type="material_call",
@@ -627,12 +648,12 @@ class BatchingCenterService:
                     priority=call.priority or "normal",
                     sla_overdue=sla,
                     status=call.status,
-                    material_name=call.material_name,
-                    material_code=call.material_code,
+                    material_name=head_material_name,
+                    material_code=head_material_code,
                     requested_quantity=float(call.requested_quantity or 0),
                     total_items=len(call_items) if call_items else (1 if call.material_id else None),
                     delivered_quantity=float(call.delivered_quantity or 0),
-                    material_unit=call.material_unit,
+                    material_unit=head_material_unit,
                     caller_name=call.caller_name,
                     created_by_name=created_by_name,
                     updated_by_name=updated_by_name,
@@ -640,6 +661,7 @@ class BatchingCenterService:
                     updated_at=call.updated_at or call.created_at,
                     needed_at=call.needed_at,
                     target_warehouse_name=tgt_wh_name,
+                    source_warehouse_id=call.source_warehouse_id,
                     items=[ln.model_dump() for ln in call_items],
                 )
             )
@@ -798,6 +820,7 @@ class BatchingCenterService:
                     suggested_warehouse_id=tgt_wh_id,
                     suggested_warehouse_name=tgt_wh_name,
                     target_warehouse_name=tgt_wh_name,
+                    source_warehouse_id=order.warehouse_id,
                     items=[
                         {"material_name": str(ln.material_name or "").strip()}
                         for ln in lines

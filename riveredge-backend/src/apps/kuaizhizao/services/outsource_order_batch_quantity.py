@@ -6,11 +6,14 @@ from decimal import Decimal
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from apps.kuaizhizao.models.outsource_order import OutsourceOrder
-from apps.kuaizhizao.models.outsource_work_order import OutsourceMaterialIssue
 from apps.kuaizhizao.models.work_order import WorkOrder
 from apps.kuaizhizao.models.work_order_operation import WorkOrderOperation
 from apps.kuaizhizao.services.operation_jump_rules import work_order_allows_operation_jump
 from apps.kuaizhizao.services.operation_transfer_service import resolve_operation_transfer_qualified
+from apps.kuaizhizao.services.outsource_issue_lines import (
+    sum_issued_by_material,
+    sum_issued_by_material_per_outsource_order,
+)
 from apps.kuaizhizao.services.outsource_material_issue_service import OutsourceMaterialIssueService
 
 
@@ -230,19 +233,8 @@ async def batch_compute_issued_batch_quantities(
         return {}
 
     order_ids = [int(o.id) for o in outsource_orders if o.id]
-    issues = await OutsourceMaterialIssue.filter(
-        tenant_id=tenant_id,
-        outsource_order_id__in=order_ids,
-        deleted_at__isnull=True,
-    ).all()
-    issued_by_order: Dict[int, Dict[int, Decimal]] = {}
-    for issue in issues:
-        oid = int(issue.outsource_order_id or 0)
-        if oid <= 0:
-            continue
-        mid = int(issue.material_id)
-        issued_by_order.setdefault(oid, {})
-        issued_by_order[oid][mid] = issued_by_order[oid].get(mid, Decimal("0")) + _dec(issue.quantity)
+    # 已发数量读发料明细行（发料单是多行单据，表头物料 / 数量只是首行与合计）
+    issued_by_order = await sum_issued_by_material_per_outsource_order(tenant_id, order_ids)
 
     bom_cache: Dict[int, List[Tuple[int, Decimal]]] = {}
     result: Dict[int, Decimal] = {}
@@ -269,13 +261,4 @@ async def _net_issued_by_material(
     tenant_id: int,
     outsource_order_id: int,
 ) -> Dict[int, Decimal]:
-    issues = await OutsourceMaterialIssue.filter(
-        tenant_id=tenant_id,
-        outsource_order_id=int(outsource_order_id),
-        deleted_at__isnull=True,
-    ).all()
-    net: Dict[int, Decimal] = {}
-    for issue in issues:
-        mid = int(issue.material_id)
-        net[mid] = net.get(mid, Decimal("0")) + _dec(issue.quantity)
-    return net
+    return await sum_issued_by_material(tenant_id, outsource_order_id=outsource_order_id)

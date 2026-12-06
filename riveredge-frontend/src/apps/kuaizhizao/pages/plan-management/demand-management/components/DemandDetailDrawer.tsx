@@ -43,6 +43,11 @@ import {
   CustomFieldsDetailSection,
   hasCustomFieldsDetailContent,
 } from '../../../../../../components/custom-fields';
+import {
+  DocumentAttachmentsReadonly,
+  documentAttachmentsFromRecord,
+  hasDocumentAttachments,
+} from '../../../../components/DocumentAttachmentsReadonly';
 
 const DEMAND_RESOURCE = 'kuaizhizao:demand';
 /** 与 custom_field_pages.kuaizhizao-demand-plan.table_name 一致 */
@@ -441,6 +446,7 @@ export const DemandDetailDrawer: React.FC<DemandDetailDrawerProps> = ({
     if (effective.demand_type === 'sales_order') {
       cols.push(
         { title: t('app.kuaizhizao.salesOrder.salesman'), dataIndex: 'salesman_name' },
+        { title: t('app.kuaizhizao.demandManagement.department'), dataIndex: 'department_name' },
         { title: t('app.kuaizhizao.salesOrder.shippingAddress'), dataIndex: 'shipping_address', span: 3 },
         {
           title: t('app.kuaizhizao.salesOrder.shippingMethod'),
@@ -453,6 +459,12 @@ export const DemandDetailDrawer: React.FC<DemandDetailDrawerProps> = ({
           render: (_, record) => dictLabel(dictLabelMap, 'PAYMENT_TERMS', record.payment_terms),
         },
       );
+    } else {
+      cols.push({ title: t('app.kuaizhizao.demandManagement.department'), dataIndex: 'department_name' });
+    }
+    // 下推生成的需求带来源单据（销售订单 / 销售预测编码）；手工需求计划没有来源，不出这一项
+    if (effective.source_code) {
+      cols.push({ title: t('app.kuaizhizao.demandManagement.sourceDoc'), dataIndex: 'source_code' });
     }
     cols.push(
       {
@@ -468,10 +480,11 @@ export const DemandDetailDrawer: React.FC<DemandDetailDrawerProps> = ({
       { title: t('common.remark'), dataIndex: 'notes', span: 3 },
     );
     return alignDescriptionColumns(cols as ProDescriptionsItemProps<Record<string, unknown>>[]);
-  }, [t, effective.demand_type, dictLabelMap, formatDemandTypeLabel, formatBusinessModeLabel, handleCopy]);
+  }, [t, effective.demand_type, effective.source_code, dictLabelMap, formatDemandTypeLabel, formatBusinessModeLabel, handleCopy]);
 
   const lineColumns = useMemo(() => {
     const base = [
+      { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 64 },
       { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120 },
       { title: t('app.kuaizhizao.salesOrder.materialName'), dataIndex: 'material_name', width: 150 },
       { title: t('app.kuaizhizao.salesOrder.materialSpec'), dataIndex: 'material_spec', width: 120 },
@@ -547,6 +560,10 @@ export const DemandDetailDrawer: React.FC<DemandDetailDrawerProps> = ({
     'demand',
   );
 
+  // 附件：有附件才出「附件」区
+  const demandAttachments = documentAttachmentsFromRecord(effective);
+  const showDemandAttachments = contentReady && hasDocumentAttachments(demandAttachments);
+
   if (!open) return null;
 
   return (
@@ -618,6 +635,13 @@ export const DemandDetailDrawer: React.FC<DemandDetailDrawerProps> = ({
         ) : undefined
       }
       collaborationAuditRecord={contentReady ? (effective as AuditPhaseRecord) : null}
+      supplementary={
+        showDemandAttachments ? (
+          <DocumentAttachmentsReadonly attachments={demandAttachments} />
+        ) : undefined
+      }
+      supplementaryTitle={showDemandAttachments ? t('app.uniDetail.sectionAttachments') : undefined}
+      supplementaryVisible={showDemandAttachments}
       basic={
         contentReady ? (
           <>

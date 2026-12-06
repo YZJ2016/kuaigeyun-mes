@@ -34,8 +34,12 @@ class WorkOrderBase(BaseSchema):
     product_id: int = Field(..., description="产品ID")
     product_code: str = Field(..., description="产品编码")
     product_name: str = Field(..., description="产品名称")
+    # 规格型号建单时取物料主数据落快照（请求体带了也以主数据为准）
+    product_spec: Optional[str] = Field(None, description="产品规格（物料主数据快照）")
+    product_model: Optional[str] = Field(None, description="产品型号（物料主数据快照）")
     quantity: Decimal = Field(..., description="计划生产数量")
     production_mode: str = Field("MTS", description="生产模式（MTS/MTO）")
+    project_name: Optional[str] = Field(None, description="项目名称（随销售订单 / 合同带入）")
 
     # MTO模式可选字段
     sales_order_id: Optional[int] = Field(None, description="销售订单ID（MTO模式）")
@@ -315,6 +319,17 @@ class WorkOrderUpdate(BaseModel):
     planned_serial_no: Optional[str] = Field(None, description="计划序列号")
     confirmed_serial_no: Optional[str] = Field(None, description="确认序列号")
     code: Optional[str] = Field(None, description="工单编码（仅草稿或无下游时可改）")
+    warehouse_id: Optional[int] = Field(None, description="仓库ID")
+    warehouse_name: Optional[str] = Field(None, description="仓库名称")
+    manufacturing_department_id: Optional[int] = Field(None, description="生产部门ID")
+    manufacturing_department_name: Optional[str] = Field(None, description="生产部门名称")
+    project_name: Optional[str] = Field(None, description="项目名称")
+    customer_id: Optional[int] = Field(None, description="客户ID")
+    customer_name: Optional[str] = Field(None, description="客户名称")
+    customer_order_no: Optional[str] = Field(None, description="客户订单号")
+    required_date: Optional[datetime] = Field(None, description="需求日")
+    product_bom_version: Optional[str] = Field(None, max_length=20, description="成品BOM版本")
+    bom_lines: Optional[List[WorkOrderBomLineCreate]] = Field(None, description="BOM子件明细")
 
 
 class WorkOrderResponse(WorkOrderBase):
@@ -449,6 +464,12 @@ class WorkOrderListResponse(BaseSchema):
         None,
         description="产品规格（来自物料主数据 specification，列表展示用）",
     )
+    # 规格型号是工单自己记的物料主数据快照；material_spec 保留给旧客户端（与 product_spec 同值）
+    product_spec: Optional[str] = Field(None, description="产品规格（物料主数据快照）")
+    product_model: Optional[str] = Field(None, description="产品型号（物料主数据快照）")
+    project_name: Optional[str] = Field(None, description="项目名称（随销售订单 / 合同带入）")
+    manufacturing_department_id: Optional[int] = Field(None, description="生产部门ID")
+    manufacturing_department_name: Optional[str] = Field(None, description="生产部门名称")
     quantity: Decimal = Field(..., description="计划生产数量")
     split_remaining_quantity: Optional[Decimal] = Field(
         None,

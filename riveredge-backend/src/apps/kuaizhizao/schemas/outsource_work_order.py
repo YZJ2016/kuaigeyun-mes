@@ -11,9 +11,10 @@ Date: 2026-01-16
 
 from datetime import datetime, date
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 from decimal import Decimal
 
+from apps.kuaizhizao.constants.price_type import DEFAULT_PURCHASE_PRICE_TYPE, normalize_price_type
 from apps.kuaizhizao.services.document_action_policy.types import InboundHubCapabilities, OutsourceWorkOrderCapabilities
 
 
@@ -54,6 +55,36 @@ class OutsourceWorkOrderBase(BaseModel):
         description="立账策略（应付确认时点）",
     )
 
+    # 时间：单据日期没填取建单当天；需求日期（要求交回日期）随需求行带或建单时填
+    order_date: Optional[date] = Field(None, description="单据日期（没填取建单当天）")
+    required_date: Optional[datetime] = Field(None, description="需求日期（要求交回日期）")
+    # 价格与账款：单价与总金额口径不变；没填税率不拆未税金额 / 税额
+    currency: Optional[str] = Field(None, max_length=10, description="币种（没传按单据本币 CNY、汇率 1）")
+    exchange_rate: Optional[Decimal] = Field(None, gt=0, description="汇率")
+    price_type: str = Field(
+        DEFAULT_PURCHASE_PRICE_TYPE,
+        max_length=20,
+        description="价格类型：含税(tax_inclusive)/不含税(tax_exclusive)",
+    )
+    tax_rate: Optional[Decimal] = Field(None, ge=0, le=100, description="税率（百分数；不填不拆未税金额 / 税额）")
+    # 经办部门（id + 名称快照）与供应商联系人
+    department_id: Optional[int] = Field(None, description="经办部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="经办部门名称")
+    supplier_contact: Optional[str] = Field(None, max_length=100, description="供应商联系人（没传取供应商主数据）")
+    supplier_phone: Optional[str] = Field(None, max_length=30, description="供应商联系电话")
+    # 销售订单与客户：传了销售订单时编号 / 客户 / 客户订单号 / 项目名称从销售订单补
+    sales_order_id: Optional[int] = Field(None, description="销售订单ID")
+    sales_order_code: Optional[str] = Field(None, max_length=50, description="销售订单编码")
+    customer_id: Optional[int] = Field(None, description="客户ID")
+    customer_name: Optional[str] = Field(None, max_length=200, description="客户名称快照")
+    customer_order_no: Optional[str] = Field(None, max_length=100, description="客户订单号")
+    project_name: Optional[str] = Field(None, max_length=200, description="项目名称")
+
+    @field_validator("price_type", mode="before")
+    @classmethod
+    def validate_price_type(cls, v):
+        return normalize_price_type(v, fallback=DEFAULT_PURCHASE_PRICE_TYPE)
+
 
 class OutsourceWorkOrderCreate(OutsourceWorkOrderBase):
     """创建委外工单 Schema"""
@@ -80,6 +111,29 @@ class OutsourceWorkOrderUpdate(BaseModel):
     issued_quantity: Optional[Decimal] = Field(None, description="已发料数量")
     remarks: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
+    # 单据日期 / 需求日期、币种 / 汇率 / 价格类型 / 税率（未税金额 / 税额随之重算）、经办部门、供应商联系人、
+    # 销售订单与客户：传了的才改；部门名称以部门主数据为准，销售订单关联字段的空值按销售订单补
+    order_date: Optional[date] = Field(None, description="单据日期")
+    required_date: Optional[datetime] = Field(None, description="需求日期（要求交回日期）")
+    currency: Optional[str] = Field(None, max_length=10, description="币种")
+    exchange_rate: Optional[Decimal] = Field(None, gt=0, description="汇率")
+    price_type: Optional[str] = Field(None, max_length=20, description="价格类型：含税(tax_inclusive)/不含税(tax_exclusive)")
+    tax_rate: Optional[Decimal] = Field(None, ge=0, le=100, description="税率（百分数；传空即不拆未税金额 / 税额）")
+    department_id: Optional[int] = Field(None, description="经办部门ID（传空即清空）")
+    supplier_contact: Optional[str] = Field(None, max_length=100, description="供应商联系人（传空即清空）")
+    supplier_phone: Optional[str] = Field(None, max_length=30, description="供应商联系电话")
+    sales_order_id: Optional[int] = Field(None, description="销售订单ID")
+    customer_id: Optional[int] = Field(None, description="客户ID")
+    customer_name: Optional[str] = Field(None, max_length=200, description="客户名称快照")
+    customer_order_no: Optional[str] = Field(None, max_length=100, description="客户订单号")
+    project_name: Optional[str] = Field(None, max_length=200, description="项目名称")
+
+    @field_validator("price_type", mode="before")
+    @classmethod
+    def validate_price_type(cls, v):
+        if v is None:
+            return None
+        return normalize_price_type(v, fallback=DEFAULT_PURCHASE_PRICE_TYPE)
 
 
 class OutsourceWorkOrderResponse(OutsourceWorkOrderBase):
@@ -93,6 +147,12 @@ class OutsourceWorkOrderResponse(OutsourceWorkOrderBase):
     qualified_quantity: Decimal = Field(Decimal("0"), description="合格数量")
     unqualified_quantity: Decimal = Field(Decimal("0"), description="不合格数量")
     issued_quantity: Decimal = Field(Decimal("0"), description="已发料数量")
+    # 产品规格型号 / 单位与未税金额 / 税额由建单时落值（规格型号 / 单位取物料主数据；金额按税率拆分），不接受请求体直写
+    product_spec: Optional[str] = Field(None, max_length=200, description="产品规格（建单时取物料主数据）")
+    product_model: Optional[str] = Field(None, max_length=200, description="产品型号（建单时取物料主数据）")
+    product_unit: Optional[str] = Field(None, max_length=20, description="产品单位（建单时取物料主数据）")
+    net_amount: Optional[Decimal] = Field(None, description="未税金额（填了税率才拆分）")
+    tax_amount: Optional[Decimal] = Field(None, description="税额（填了税率才拆分）")
     is_frozen: bool = Field(False, alias="isFrozen", description="是否冻结")
     freeze_reason: Optional[str] = Field(None, alias="freezeReason", description="冻结原因")
     frozen_at: Optional[datetime] = Field(None, alias="frozenAt", description="冻结时间")
@@ -166,8 +226,41 @@ class OutsourceMaterialIssueUpdate(BaseModel):
     remarks: Optional[str] = Field(None, description="备注")
 
 
+class OutsourceMaterialIssueItemResponse(BaseModel):
+    """委外发料明细行响应（发料信息的真源；仓库 / 库位 / 批号 / 序列号都在行上）"""
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    id: int = Field(..., description="明细行ID")
+    line_no: Optional[int] = Field(None, description="行号")
+    material_id: int = Field(..., description="物料ID")
+    material_code: str = Field(..., description="物料编码")
+    material_name: str = Field(..., description="物料名称")
+    material_spec: Optional[str] = Field(None, description="物料规格")
+    material_model: Optional[str] = Field(None, description="物料型号")
+    quantity: Decimal = Field(..., description="发料数量")
+    material_unit: str = Field(..., description="物料单位")
+    aux_quantity: Optional[Decimal] = Field(None, description="副数量")
+    aux_unit: Optional[str] = Field(None, description="副单位")
+    unit_conversion_rate: Optional[Decimal] = Field(None, description="行换算率（1 副单位 = rate 主单位）")
+    unit_cost: Optional[Decimal] = Field(None, description="发料成本快照（建单时物料的单位成本）")
+    warehouse_id: Optional[int] = Field(None, description="仓库ID")
+    warehouse_name: Optional[str] = Field(None, description="仓库名称")
+    location_id: Optional[int] = Field(None, description="库位ID")
+    location_name: Optional[str] = Field(None, description="库位名称")
+    location_code: Optional[str] = Field(None, description="库位编码")
+    batch_number: Optional[str] = Field(None, description="批次号")
+    production_date: Optional[date] = Field(None, description="生产日期（所发批号在批号档案里的快照）")
+    expiry_date: Optional[date] = Field(None, description="到期日期")
+    serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
+    notes: Optional[str] = Field(None, description="行备注")
+
+
 class OutsourceMaterialIssueResponse(OutsourceMaterialIssueBase):
-    """委外发料响应 Schema"""
+    """委外发料响应 Schema
+
+    表头的物料 / 单位 / 仓库 / 库位 / 批号是首行的兼容值、quantity 是明细合计；
+    items 是明细行真源，total_quantity / total_items / quantity_unit 由明细派生。
+    """
     id: int = Field(..., description="主键ID")
     uuid: str = Field(..., description="UUID")
     tenant_id: int = Field(..., alias="tenantId", description="组织ID")
@@ -180,13 +273,25 @@ class OutsourceMaterialIssueResponse(OutsourceMaterialIssueBase):
     created_at: datetime = Field(..., alias="createdAt", description="创建时间")
     updated_at: datetime = Field(..., alias="updatedAt", description="更新时间")
     deleted_at: Optional[datetime] = Field(None, alias="deletedAt", description="删除时间")
-    total_quantity: Optional[float] = Field(None, description="总发料数量（与 quantity 对齐，供出库 Hub 列表）")
-    total_items: Optional[int] = Field(None, description="发料品种数（单行发料单为 1）")
+    # 供应商快照：建单时随来源委外工单 / 工序委外带
+    supplier_id: Optional[int] = Field(None, description="供应商ID")
+    supplier_code: Optional[str] = Field(None, description="供应商编码快照")
+    supplier_name: Optional[str] = Field(None, description="供应商名称快照")
+    supplier_contact: Optional[str] = Field(None, description="供应商联系人快照")
+    supplier_phone: Optional[str] = Field(None, description="供应商联系电话快照")
+    department_id: Optional[int] = Field(None, description="经办部门ID")
+    department_name: Optional[str] = Field(None, description="经办部门名称快照")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
+    issue_unit_cost: Optional[Decimal] = Field(None, description="发料成本快照（首行兼容值，真源在明细行）")
+    total_quantity: Optional[float] = Field(None, description="发料数量合计（明细派生，供出库 Hub 列表）")
+    total_items: Optional[int] = Field(None, description="明细行数（明细派生）")
     quantity_unit: Optional[str] = Field(
         None,
-        description="明细单位一致时的单位；不一致或无明细为 null（列表展示种类数）",
+        description="明细单位一致时的单位；不一致或无明细为 null（列表展示行数）",
     )
-    items: Optional[List[dict]] = Field(None, description="明细物料名预览（列表「明细」列）")
+    items: Optional[List[OutsourceMaterialIssueItemResponse]] = Field(
+        None, description="发料明细行（列表 / 详情都带）"
+    )
     lifecycle: Optional[dict] = Field(None, description="生命周期（后端计算，供出库 Hub UniLifecycle 展示）")
 
 
@@ -240,40 +345,51 @@ class OutsourceMaterialIssuePreviewResponse(BaseModel):
 
 
 class OutsourceMaterialIssueLineCreate(BaseModel):
-    """委外发料批量创建明细"""
+    """委外发料明细行（批量创建的 lines；同物料不同批号 / 库位拆成多行）"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号（没带按明细顺序）")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., description="物料编码")
     material_name: str = Field(..., description="物料名称")
     quantity: Decimal = Field(..., gt=0, description="发料数量")
-    unit: str = Field(..., description="单位")
+    unit: str = Field(..., description="物料单位")
+    aux_quantity: Optional[Decimal] = Field(None, ge=0, description="副数量")
+    aux_unit: Optional[str] = Field(None, max_length=20, description="副单位")
+    unit_conversion_rate: Optional[Decimal] = Field(None, gt=0, description="行换算率（1 副单位 = rate 主单位）")
     warehouse_id: Optional[int] = Field(None, description="仓库ID")
     warehouse_name: Optional[str] = Field(None, description="仓库名称")
-    location_id: Optional[int] = Field(None, description="库位ID")
+    location_id: Optional[int] = Field(None, description="库位ID（0 = 显式未分库位，按仓级扣减）")
     location_name: Optional[str] = Field(None, description="库位名称")
+    location_code: Optional[str] = Field(None, max_length=50, description="库位编码（旧请求把编码放在 location_name 里，也认）")
     batch_number: Optional[str] = Field(None, description="批次号")
-    serial_numbers: Optional[List[str]] = Field(None, description="序列号列表（库存过账用）")
+    production_date: Optional[date] = Field(None, description="生产日期（没传按批号档案补）")
+    expiry_date: Optional[date] = Field(None, description="到期日期（没传按批号档案补）")
+    serial_numbers: Optional[List[str]] = Field(None, description="序列号列表（随行保存并过账）")
+    notes: Optional[str] = Field(None, description="行备注")
 
 
 class OutsourceMaterialIssueBatchCreate(BaseModel):
-    """委外发料批量创建"""
+    """委外发料批量创建：一张发料单 + 多行明细"""
+    code: Optional[str] = Field(None, max_length=50, description="发料单编码（不传自动生成）")
     outsource_work_order_id: Optional[int] = Field(None, description="委外工单ID")
     outsource_work_order_code: Optional[str] = Field(None, description="委外工单编码")
     outsource_order_id: Optional[int] = Field(None, description="工序委外单ID")
     outsource_order_code: Optional[str] = Field(None, description="工序委外单编码")
-    warehouse_id: Optional[int] = Field(None, description="默认仓库ID")
+    warehouse_id: Optional[int] = Field(None, description="默认仓库ID（行上没选仓库时用）")
     warehouse_name: Optional[str] = Field(None, description="默认仓库名称")
     issued_at: Optional[datetime] = Field(None, description="发料时间/制单日期")
     issued_by: Optional[int] = Field(None, description="发料人ID")
     issued_by_name: Optional[str] = Field(None, max_length=100, description="发料人姓名")
+    department_id: Optional[int] = Field(None, description="经办部门ID（名称按部门主数据落快照）")
     remarks: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
     lines: List[OutsourceMaterialIssueLineCreate] = Field(..., min_length=1)
 
 
 class OutsourceMaterialIssueBatchResponse(BaseModel):
-    """委外发料批量创建响应"""
+    """委外发料批量创建响应（一次批量生成一张多行发料单）"""
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
-    created_count: int = Field(..., alias="createdCount")
+    created_count: int = Field(..., alias="createdCount", description="生成的发料单张数")
     issues: List[OutsourceMaterialIssueResponse] = Field(default_factory=list)
 
 

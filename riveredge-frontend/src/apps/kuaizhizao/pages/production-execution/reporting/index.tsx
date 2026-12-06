@@ -19,6 +19,7 @@ import {
   ProFormItem,
   ProFormDependency,
   ProFormDateTimePicker,
+  ProFormDatePicker,
 } from '@ant-design/pro-components';
 import {
   App,
@@ -137,7 +138,7 @@ import {
   pickSearchDateTimeRange,
   pickSearchString,
 } from '../../../../../utils/tableQueryKey';
-import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
+import { formDateRangeFormItemProps, coerceFormDate, toApiDateString } from '../../../../../utils/formDate';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { alignProColumns, alignDescriptionColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
@@ -155,6 +156,22 @@ import {
   type ReportingReportMode,
 } from '../../../../../utils/clientChannel';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
+import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
+import {
+  appendDocumentAttachmentsToSupplementary,
+  DocumentAttachmentsReadonly,
+  documentAttachmentsFromRecord,
+  hasDocumentAttachments,
+} from '../../../components/DocumentAttachmentsReadonly';
+import {
+  mapAttachmentsToUploadList,
+  normalizeDocumentAttachments,
+  type DocumentAttachmentFile,
+} from '../../../utils/documentAttachments';
+import { UniWhDropdown } from '../../../../../components/uni-wh-dropdown';
+import type { ScrapRecordOfReporting } from '../../../services/reporting';
+import { renderDocumentAmountDisplay } from '../../../utils/documentFieldDisplay';
+import { getPopupContainerInModal } from '../../../../../utils/modalEventIsolation';
 
 const REPORTING_RESOURCE = 'kuaizhizao:production-execution-reporting';
 const REPORTING_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_reporting_records';
@@ -173,6 +190,20 @@ interface ReportingRecord {
   team_name?: string | null;
   /** 提交报工的用户姓名（代报工时为录入人） */
   recorded_by_name?: string | null;
+  /** 工单产品快照（编码 / 名称取工单，规格型号 / 单位取物料主数据） */
+  product_id?: number | null;
+  product_code?: string | null;
+  product_name?: string | null;
+  product_spec?: string | null;
+  product_model?: string | null;
+  product_unit?: string | null;
+  /** 经办部门（id + 名称快照） */
+  department_id?: number | null;
+  department_name?: string | null;
+  /** 末道工序入库仓库 */
+  inbound_warehouse_id?: number | null;
+  inbound_warehouse_name?: string | null;
+  attachments?: Array<{ uid?: string; name?: string; url?: string }> | null;
   /** 报工来源渠道码 */
   client_channel?: string | null;
   origin?: string | null;
@@ -276,6 +307,8 @@ function isReportingApproved(record?: { status?: string; review_status?: string 
 }
 
 const REPORTING_DETAIL_BINDINGS_MIN_WIDTH = 1100;
+/** 详情「报废记录」表 15 列宽之和（抽屉内横向滚动） */
+const REPORTING_DETAIL_SCRAP_MIN_WIDTH = 1860;
 
 function getReportingWorkOrderName(record: ReportingRecord): string {
   return String(record.work_order_name ?? record.workOrderName ?? '').trim() || '-';
@@ -361,6 +394,8 @@ const ReportingPage: React.FC = () => {
   const [detailDrawerVisible, setDetailDrawerVisible] = useState(false);
   const [reportingDetail, setReportingDetail] = useState<ReportingRecord | null>(null);
   const [detailMaterialBindings, setDetailMaterialBindings] = useState<any[]>([]);
+  // 这张报工开的报废记录（详情抽屉「报废记录」区）
+  const [detailScrapRecords, setDetailScrapRecords] = useState<ScrapRecordOfReporting[]>([]);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [syncFreshnessKey, setSyncFreshnessKey] = useState(0);
   const loadReportingSyncBinding = useCallback(() => getReportingSyncBinding(), []);
@@ -624,6 +659,8 @@ const ReportingPage: React.FC = () => {
   const [scrapModalVisible, setScrapModalVisible] = useState(false);
   const [currentReportingRecord, setCurrentReportingRecord] = useState<ReportingRecord | null>(null);
   const scrapFormRef = useRef<any>(null);
+  /** 报废弹窗里选中的扣减仓库（提交时带仓库名称） */
+  const scrapWarehouseRef = useRef<{ name: string } | undefined>(undefined);
 
   // 不良品记录Modal状态
   const [defectModalVisible, setDefectModalVisible] = useState(false);
@@ -1088,6 +1125,9 @@ const ReportingPage: React.FC = () => {
         status: 'draft',
         reported_at: workTime.reported_at,
         remarks: standardValues.remarks,
+        attachments: normalizeDocumentAttachments(
+          standardValues.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+        ),
         work_hours: workTime.work_hours,
         work_start_time: workTime.work_start_time,
         work_end_time: workTime.work_end_time,
@@ -1239,9 +1279,12 @@ const ReportingPage: React.FC = () => {
     setCurrentReportingRecord(record);
     setScrapModalVisible(true);
     setTimeout(() => {
+      // 报废日期默认取报工时间当天（站点日历日）；仓库、附件每次从空开始
+      scrapWarehouseRef.current = undefined;
       scrapFormRef.current?.setFieldsValue({
         scrap_quantity: remaining,
         scrap_type: 'other',
+        scrap_date: coerceFormDate(record.reported_at) ?? undefined,
       });
     }, 100);
   };
@@ -1255,7 +1298,20 @@ const ReportingPage: React.FC = () => {
         throw new Error(t('app.kuaizhizao.workReporting.recordNotFound'));
       }
 
-      await reportingApi.recordScrap(currentReportingRecord.id.toString(), values);
+      await reportingApi.recordScrap(currentReportingRecord.id.toString(), {
+        scrap_quantity: values.scrap_quantity,
+        scrap_type: values.scrap_type,
+        scrap_reason: values.scrap_reason,
+        unit_cost: values.unit_cost,
+        remarks: values.remarks,
+        scrap_date: toApiDateString(values.scrap_date),
+        // 扣减仓库（选填）：确认报废时从该仓扣减产品库存
+        warehouse_id: values.warehouse_id ?? undefined,
+        warehouse_name: scrapWarehouseRef.current?.name,
+        attachments: normalizeDocumentAttachments(
+          values.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+        ),
+      });
       messageApi.success(t('app.kuaizhizao.workReporting.scrapCreateSuccess'));
       setScrapModalVisible(false);
       setCurrentReportingRecord(null);
@@ -1336,6 +1392,7 @@ const ReportingPage: React.FC = () => {
         work_end_time: toReportingDayjs(d.work_end_time),
         reported_at: toReportingDayjs(d.reported_at),
         remarks: d.remarks,
+        attachments: mapAttachmentsToUploadList(d.attachments as DocumentAttachmentFile[] | null | undefined),
       };
 
       if (d.team_id) {
@@ -1457,6 +1514,9 @@ const ReportingPage: React.FC = () => {
         work_end_time: workTime.work_end_time ?? null,
         reported_at,
         remarks: values.remarks,
+        attachments: normalizeDocumentAttachments(
+          values.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+        ),
       };
 
       if (producerMode === 'team') {
@@ -1544,6 +1604,12 @@ const ReportingPage: React.FC = () => {
         setDetailMaterialBindings(Array.isArray(bindings) ? bindings : []);
       } catch {
         setDetailMaterialBindings([]);
+      }
+      try {
+        const scrapRecords = await reportingApi.listScrapRecords(String(record.id));
+        setDetailScrapRecords(Array.isArray(scrapRecords) ? scrapRecords : []);
+      } catch {
+        setDetailScrapRecords([]);
       }
     } catch {
       messageApi.error(t('app.kuaizhizao.workReporting.loadDetailFailed'));
@@ -1681,6 +1747,41 @@ const ReportingPage: React.FC = () => {
       hideInTable: true,
       hideInSearch: false,
       ellipsis: true,
+    },
+    {
+      // 产品：记录上的工单产品快照（名称 + 编码 / 规格）
+      title: t('app.kuaizhizao.workReporting.colProduct'),
+      dataIndex: 'product_name',
+      key: 'product_stacked',
+      width: 172,
+      minWidth: 160,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: false,
+      hideInSearch: true,
+      render: (_, record) => (
+        <UniTableStackedPrimaryCell
+          primary={String(record.product_name ?? '').trim() || '—'}
+          secondary={
+            [record.product_code, record.product_spec]
+              .map((part) => String(part ?? '').trim())
+              .filter(Boolean)
+              .join(' / ') || '—'
+          }
+          secondaryCopyable={false}
+        />
+      ),
+    },
+    {
+      title: t('field.document.department'),
+      dataIndex: 'department_name',
+      width: 110,
+      minWidth: 100,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, record) => String(record.department_name ?? '').trim() || '—',
     },
     {
       title: t('app.kuaizhizao.workReporting.colOperation'),
@@ -1893,12 +1994,38 @@ const ReportingPage: React.FC = () => {
           key: 'linked_work_order_code',
         },
         { title: t('app.kuaizhizao.workReporting.colWorkOrderName'), dataIndex: 'work_order_name' },
+        {
+          // 产品：名称 +（编码 / 规格 / 型号）
+          title: t('app.kuaizhizao.workReporting.colProduct'),
+          dataIndex: 'product_name',
+          span: 2,
+          render: (_: unknown, r: ReportingRecord) => {
+            const name = String(r.product_name ?? '').trim();
+            if (!name) return '—';
+            const extras = [r.product_code, r.product_spec, r.product_model]
+              .map((part) => String(part ?? '').trim())
+              .filter(Boolean);
+            return extras.length ? `${name}（${extras.join(' / ')}）` : name;
+          },
+        },
+        { title: t('common.unit'), dataIndex: 'product_unit', render: (_: unknown, r: ReportingRecord) => r.product_unit || '—' },
         { title: t('app.kuaizhizao.workReporting.colOperation'), dataIndex: 'operation_name' },
         { title: t('app.kuaizhizao.workReporting.colWorker'), dataIndex: 'worker_name' },
         {
           title: t('app.kuaizhizao.workReporting.colRecordedBy'),
           dataIndex: 'recorded_by_name',
           render: (_: unknown, r: ReportingRecord) => r.recorded_by_name || r.worker_name || '—',
+        },
+        {
+          title: t('field.document.department'),
+          dataIndex: 'department_name',
+          render: (_: unknown, r: ReportingRecord) => String(r.department_name ?? '').trim() || '—',
+        },
+        {
+          // 末道工序报工的入库仓库
+          title: t('app.kuaizhizao.workReporting.colInboundWarehouse'),
+          dataIndex: 'inbound_warehouse_name',
+          render: (_: unknown, r: ReportingRecord) => String(r.inbound_warehouse_name ?? '').trim() || '—',
         },
         {
           title: t('app.kuaizhizao.workReporting.colClientChannel'),
@@ -1962,6 +2089,33 @@ const ReportingPage: React.FC = () => {
   );
   const reportingNextSteps = reportingDetailLifecycle?.nextStepSuggestions;
   const reportingShowNextInTitle = Boolean(reportingNextSteps?.length);
+  const reportingDetailHasSop = Boolean(
+    reportingDetail?.sop_parameters && Object.keys(reportingDetail.sop_parameters).length > 0,
+  );
+  const resolveScrapTypeLabel = (scrapType?: string) => {
+    switch (String(scrapType ?? '')) {
+      case 'process':
+        return t('app.kuaizhizao.workReporting.scrapTypeProcess');
+      case 'material':
+        return t('app.kuaizhizao.workReporting.scrapTypeMaterial');
+      case 'quality':
+        return t('app.kuaizhizao.workReporting.scrapTypeQuality');
+      case 'equipment':
+        return t('app.kuaizhizao.workReporting.scrapTypeEquipment');
+      default:
+        return t('app.kuaizhizao.workReporting.scrapTypeOther');
+    }
+  };
+  const resolveScrapStatus = (status?: string) => {
+    switch (String(status ?? '')) {
+      case 'confirmed':
+        return { color: 'success' as const, label: t('app.kuaizhizao.workReporting.scrapStatusConfirmed') };
+      case 'cancelled':
+        return { color: 'default' as const, label: t('app.kuaizhizao.workReporting.scrapStatusCancelled') };
+      default:
+        return { color: 'warning' as const, label: t('app.kuaizhizao.workReporting.scrapStatusPending') };
+    }
+  };
 
   const timeconfigBasicItems = useDetailDrawerDescriptionItems(
     reportingDetailBaseColumns, reportingDetail,
@@ -2188,6 +2342,7 @@ const ReportingPage: React.FC = () => {
           fieldProps={{ rows: 3 }}
           colProps={{ span: 24 }}
         />
+        <DocumentAttachmentsField category="reporting_record_attachments" />
         <CustomFieldsFormSection
           customFields={reportingFormCustomFields}
           customFieldValues={reportingFormCustomFieldValues}
@@ -2244,7 +2399,7 @@ const ReportingPage: React.FC = () => {
         headerTitle={t('app.kuaizhizao.menu.production-execution.reporting')}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.reporting)}
-        columnPersistenceId="apps.kuaizhizao.pages.production-execution.reporting-width-v4"
+        columnPersistenceId="apps.kuaizhizao.pages.production-execution.reporting-width-v5"
         actionRef={actionRef}
         rowKey="id"
         columns={alignProColumns(columns, SALES_DOC_LIST_FIELD_RANK)}
@@ -2555,18 +2710,36 @@ const ReportingPage: React.FC = () => {
                   <div>{t('app.kuaizhizao.workReporting.scrapOperation')}{currentReportingRecord.operation_name}</div>
                 </Col>
                 <Col span={12} style={{ marginTop: 8 }}>
+                  <div>
+                    {t('app.kuaizhizao.workReporting.colProduct')}
+                    {String(currentReportingRecord.product_name ?? '').trim() || '—'}
+                    {currentReportingRecord.product_unit ? `（${currentReportingRecord.product_unit}）` : ''}
+                  </div>
+                </Col>
+                <Col span={12} style={{ marginTop: 8 }}>
                   <div>{t('app.kuaizhizao.workReporting.scrapUnqualifiedQty')}{currentReportingRecord.unqualified_quantity}</div>
+                </Col>
+                <Col span={24} style={{ marginTop: 8 }}>
+                  <div>{t('field.document.department')}{String(currentReportingRecord.department_name ?? '').trim() || '—'}</div>
                 </Col>
               </Row>
             </Card>
             <ProFormDigit
               name="scrap_quantity"
-              label={t('app.kuaizhizao.workReporting.scrapQuantity')}
+              label={`${t('app.kuaizhizao.workReporting.scrapQuantity')}${
+                currentReportingRecord.product_unit ? `（${currentReportingRecord.product_unit}）` : ''
+              }`}
               placeholder={t('app.kuaizhizao.workReporting.scrapQuantityRequired')}
               rules={[{ required: true, message: t('app.kuaizhizao.workReporting.scrapQuantityRequired') }]}
               min={0}
               max={currentReportingRecord.unqualified_quantity}
               fieldProps={{ precision: 2 }}
+            />
+            <ProFormDatePicker
+              name="scrap_date"
+              label={t('app.kuaizhizao.workReporting.scrapDate')}
+              placeholder={t('app.kuaizhizao.workReporting.scrapDatePlaceholder')}
+              fieldProps={{ allowClear: false }}
             />
             <ProFormSelect
               name="scrap_type"
@@ -2580,6 +2753,18 @@ const ReportingPage: React.FC = () => {
                 { label: t('app.kuaizhizao.workReporting.scrapTypeEquipment'), value: 'equipment' },
                 { label: t('app.kuaizhizao.workReporting.scrapTypeOther'), value: 'other' },
               ]}
+            />
+            <UniWhDropdown
+              name="warehouse_id"
+              label={t('app.kuaizhizao.workReporting.scrapWarehouse')}
+              placeholder={t('app.kuaizhizao.workReporting.scrapWarehousePlaceholder')}
+              hostResource={REPORTING_RESOURCE}
+              materialId={Number(currentReportingRecord.product_id ?? 0) || undefined}
+              allowClear
+              getPopupContainer={getPopupContainerInModal}
+              onChange={(_value, warehouse) => {
+                scrapWarehouseRef.current = warehouse ? { name: warehouse.name } : undefined;
+              }}
             />
             <ProFormTextArea
               name="scrap_reason"
@@ -2601,6 +2786,7 @@ const ReportingPage: React.FC = () => {
               placeholder={t('app.kuaizhizao.workReporting.formRemarksPlaceholder')}
               fieldProps={{ rows: 2 }}
             />
+            <DocumentAttachmentsField category="scrap_record_attachments" />
           </>
         )}
       </FormModalTemplate>
@@ -2841,6 +3027,7 @@ const ReportingPage: React.FC = () => {
               fieldProps={{ rows: 2 }}
               colProps={{ span: 24 }}
             />
+            <DocumentAttachmentsField category="reporting_record_attachments" />
           </>
         )}
       </FormModalTemplate>
@@ -2854,6 +3041,7 @@ const ReportingPage: React.FC = () => {
           setDetailDrawerVisible(false);
           setReportingDetail(null);
           setDetailMaterialBindings([]);
+          setDetailScrapRecords([]);
           resetReportingDetailFieldValues();
         }}
         size={DRAWER_CONFIG.HALF_WIDTH}
@@ -2909,42 +3097,152 @@ const ReportingPage: React.FC = () => {
             />
           ) : null
         }
-        supplementary={
-          reportingDetail?.sop_parameters && Object.keys(reportingDetail.sop_parameters).length > 0 ? (
+        supplementary={appendDocumentAttachmentsToSupplementary(
+          reportingDetailHasSop ? (
             <pre style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>
-              {JSON.stringify(reportingDetail.sop_parameters, null, 2)}
+              {JSON.stringify(reportingDetail!.sop_parameters, null, 2)}
             </pre>
-          ) : undefined
+          ) : null,
+          documentAttachmentsFromRecord(reportingDetail),
+          t('components.documentAttachments.label'),
+        )}
+        supplementaryTitle={
+          reportingDetailHasSop
+            ? t('app.kuaizhizao.workReporting.sopParameters')
+            : t('components.documentAttachments.label')
         }
-        supplementaryTitle={t('app.kuaizhizao.workReporting.sopParameters')}
         supplementaryVisible={Boolean(
-          reportingDetail?.sop_parameters && Object.keys(reportingDetail.sop_parameters).length > 0,
+          reportingDetailHasSop
+          || hasDocumentAttachments(documentAttachmentsFromRecord(reportingDetail)),
         )}
         linesTitle={t('app.kuaizhizao.workReporting.sectionDetailInfo')}
         lines={
           reportingDetail ? (
-            detailMaterialBindings.length > 0 ? (
-              <Table
-                size="small"
-                tableLayout="fixed"
-                style={{ minWidth: REPORTING_DETAIL_BINDINGS_MIN_WIDTH }}
-                columns={[
-                  { title: t('app.kuaizhizao.workReporting.bindingColType'), dataIndex: 'binding_type', width: 100, ellipsis: true },
-                  { title: t('app.kuaizhizao.workReporting.bindingColMaterialCode'), dataIndex: 'material_code', width: 120, ellipsis: true },
-                  { title: t('app.kuaizhizao.workReporting.bindingColMaterialName'), dataIndex: 'material_name', width: 160, ellipsis: true },
-                  { title: t('common.quantity'), dataIndex: 'quantity', width: 100, align: 'right' as const, render: formatQuantity },
-                  { title: t('app.kuaizhizao.workReporting.bindingColWarehouse'), dataIndex: 'warehouse_name', width: 120, ellipsis: true },
-                  { title: t('app.kuaizhizao.workReporting.bindingColMethod'), dataIndex: 'binding_method', width: 100 },
-                ]}
-                dataSource={detailMaterialBindings}
-                pagination={false}
-                rowKey={(r: { id?: number; material_code?: string; binding_type?: string }) =>
-                  String(r.id ?? `${r.material_code}-${r.binding_type}`)
-                }
-              />
-            ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('app.kuaizhizao.workReporting.noMaterialBindings')} />
-            )
+            <>
+              {detailScrapRecords.length > 0 ? (
+                <>
+                  <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
+                    {t('app.kuaizhizao.workReporting.scrapRecordsSection')}
+                  </Typography.Text>
+                  <Table
+                    size="small"
+                    style={{ marginBottom: 16 }}
+                    scroll={{ x: REPORTING_DETAIL_SCRAP_MIN_WIDTH }}
+                    columns={[
+                      { title: t('app.kuaizhizao.workReporting.scrapColCode'), dataIndex: 'code', width: 150, ellipsis: true },
+                      {
+                        // 报废记录自己的产品快照（名称）
+                        title: t('app.kuaizhizao.workReporting.colProduct'),
+                        dataIndex: 'product_name',
+                        width: 160,
+                        ellipsis: true,
+                        render: (_: unknown, r: ScrapRecordOfReporting) => r.product_name || r.product_code || '—',
+                      },
+                      {
+                        // 产品快照（规格 / 型号）
+                        title: t('app.kuaizhizao.common.colLineMaterialSpecs'),
+                        dataIndex: 'product_spec',
+                        width: 150,
+                        ellipsis: true,
+                        render: (_: unknown, r: ScrapRecordOfReporting) =>
+                          [r.product_spec, r.product_model]
+                            .map((part) => String(part ?? '').trim())
+                            .filter(Boolean)
+                            .join(' / ') || '—',
+                      },
+                      { title: t('app.kuaizhizao.workReporting.scrapDate'), dataIndex: 'scrap_date', width: 110, render: (v: unknown) => (v ? String(v).slice(0, 10) : '—') },
+                      {
+                        title: t('app.kuaizhizao.workReporting.scrapQuantity'),
+                        dataIndex: 'scrap_quantity',
+                        width: 110,
+                        align: 'right' as const,
+                        render: (_: unknown, r: ScrapRecordOfReporting) =>
+                          `${formatQuantity(r.scrap_quantity)}${r.product_unit ? ` ${r.product_unit}` : ''}`,
+                      },
+                      {
+                        title: t('app.kuaizhizao.workReporting.scrapType'),
+                        dataIndex: 'scrap_type',
+                        width: 100,
+                        render: (_: unknown, r: ScrapRecordOfReporting) => resolveScrapTypeLabel(r.scrap_type),
+                      },
+                      {
+                        title: t('app.kuaizhizao.workReporting.scrapStatusCol'),
+                        dataIndex: 'status',
+                        width: 90,
+                        render: (_: unknown, r: ScrapRecordOfReporting) => {
+                          const { color, label } = resolveScrapStatus(r.status);
+                          return <MarkerTag color={color}>{label}</MarkerTag>;
+                        },
+                      },
+                      { title: t('app.kuaizhizao.workReporting.scrapReason'), dataIndex: 'scrap_reason', width: 180, ellipsis: true },
+                      {
+                        title: t('app.kuaizhizao.workReporting.scrapUnitCost'),
+                        dataIndex: 'unit_cost',
+                        width: 100,
+                        align: 'right' as const,
+                        render: (_: unknown, r: ScrapRecordOfReporting) =>
+                          renderDocumentAmountDisplay(r.unit_cost, REPORTING_RESOURCE, 'unit_price'),
+                      },
+                      {
+                        title: t('app.kuaizhizao.workReporting.scrapTotalCost'),
+                        dataIndex: 'total_cost',
+                        width: 110,
+                        align: 'right' as const,
+                        render: (_: unknown, r: ScrapRecordOfReporting) =>
+                          renderDocumentAmountDisplay(r.total_cost, REPORTING_RESOURCE, 'amount'),
+                      },
+                      { title: t('app.kuaizhizao.workReporting.scrapWarehouse'), dataIndex: 'warehouse_name', width: 120, ellipsis: true, render: (v: unknown) => String(v ?? '').trim() || '—' },
+                      { title: t('field.document.department'), dataIndex: 'department_name', width: 110, ellipsis: true, render: (v: unknown) => String(v ?? '').trim() || '—' },
+                      { title: t('app.kuaizhizao.workReporting.scrapConfirmedBy'), dataIndex: 'confirmed_by_name', width: 100, ellipsis: true, render: (v: unknown) => String(v ?? '').trim() || '—' },
+                      {
+                        title: t('app.kuaizhizao.workReporting.scrapConfirmedAt'),
+                        dataIndex: 'confirmed_at',
+                        width: 150,
+                        render: (v: unknown) => (v ? formatDateTime(String(v), 'YYYY-MM-DD HH:mm') : '—'),
+                      },
+                      { title: t('app.kuaizhizao.workReporting.scrapCreatedBy'), dataIndex: 'created_by_name', width: 100, ellipsis: true, render: (v: unknown) => String(v ?? '').trim() || '—' },
+                      { title: t('common.remark'), dataIndex: 'remarks', width: 160, ellipsis: true },
+                      {
+                        title: t('components.documentAttachments.label'),
+                        dataIndex: 'attachments',
+                        width: 90,
+                        render: (_: unknown, r: ScrapRecordOfReporting) =>
+                          r.attachments && r.attachments.length > 0 ? (
+                            <DocumentAttachmentsReadonly attachments={r.attachments} variant="count" />
+                          ) : (
+                            '—'
+                          ),
+                      },
+                    ]}
+                    dataSource={detailScrapRecords}
+                    pagination={false}
+                    rowKey={(r: ScrapRecordOfReporting) => String(r.id)}
+                  />
+                </>
+              ) : null}
+              {detailMaterialBindings.length > 0 ? (
+                <Table
+                  size="small"
+                  tableLayout="fixed"
+                  style={{ minWidth: REPORTING_DETAIL_BINDINGS_MIN_WIDTH }}
+                  columns={[
+                    { title: t('app.kuaizhizao.workReporting.bindingColType'), dataIndex: 'binding_type', width: 100, ellipsis: true },
+                    { title: t('app.kuaizhizao.workReporting.bindingColMaterialCode'), dataIndex: 'material_code', width: 120, ellipsis: true },
+                    { title: t('app.kuaizhizao.workReporting.bindingColMaterialName'), dataIndex: 'material_name', width: 160, ellipsis: true },
+                    { title: t('common.quantity'), dataIndex: 'quantity', width: 100, align: 'right' as const, render: formatQuantity },
+                    { title: t('app.kuaizhizao.workReporting.bindingColWarehouse'), dataIndex: 'warehouse_name', width: 120, ellipsis: true },
+                    { title: t('app.kuaizhizao.workReporting.bindingColMethod'), dataIndex: 'binding_method', width: 100 },
+                  ]}
+                  dataSource={detailMaterialBindings}
+                  pagination={false}
+                  rowKey={(r: { id?: number; material_code?: string; binding_type?: string }) =>
+                    String(r.id ?? `${r.material_code}-${r.binding_type}`)
+                  }
+                />
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('app.kuaizhizao.workReporting.noMaterialBindings')} />
+              )}
+            </>
           ) : undefined
         }
         timeline={
@@ -2973,6 +3271,7 @@ const ReportingPage: React.FC = () => {
                       setDetailDrawerVisible(false);
                       setReportingDetail(null);
                       setDetailMaterialBindings([]);
+                      setDetailScrapRecords([]);
                     }}
                   />
                 ),

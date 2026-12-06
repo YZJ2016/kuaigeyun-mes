@@ -53,7 +53,6 @@ import {
   Input,
   theme as AntdTheme,
 } from 'antd';
-import { MarkerTag } from '../../../../../constants/statusBadges';
 import {
   ArrowLeftOutlined,
   EditOutlined,
@@ -72,8 +71,6 @@ import {
   UNI_TABLE_STACKED_BADGE_DATETIME_COLUMN_DEFAULTS,
 } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import CodeField from '../../../../../components/code-field';
-import { getDataDictionaryByCode, getDictionaryItemList, type DictionaryItem } from '../../../../../services/dataDictionary';
-import { mapSystemDictionaryItemOptions } from '../../../../../utils/systemDictionaryI18n';
 import { buildFutureDateShortcutFieldProps } from '../../../../../utils/futureDatePickerShortcuts';
 import {
   ListPageTemplate,
@@ -101,7 +98,6 @@ import { getBusinessConfig } from '../../../../../services/businessConfig';
 import {
   buildPayableLedgerRecognitionOptions,
   orgFinancePayableDefault,
-  resolvePayableRecognitionFromPartner,
 } from '../../../../../utils/documentLedgerRecognition';
 import { AmountDisplay } from '../../../../../components/permission';
 import { KUAIZHIZAO_OUTSOURCE_WORK_ORDER_FIELD_RESOURCE as OO } from '../../../constants/fieldPermissionResources';
@@ -123,6 +119,23 @@ import {
 } from './outsourceWorkOrderPaths';
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { computeSimpleDocumentLineTotal } from '../../../utils/documentLineAmounts';
+import {
+  OutsourceDateFields,
+  OutsourceDepartmentField,
+  OutsourcePriceFields,
+  OutsourceReadonlyFieldBox,
+  OutsourceSupplierContactFields,
+  OutsourceTaxAmountFields,
+  outsourceDateText,
+  outsourceFormText,
+  outsourceHeaderText,
+  outsourcePriceTypeText,
+  outsourcePriorityTag,
+  useDocumentDefaultCurrency,
+  useOutsourcePriorityOptions,
+} from '../../../components/OutsourceHeaderFields';
+import { applySupplierFormFieldsWhenSelected } from '../../purchase-management/shared/applySupplierFormFields';
+import { DEFAULT_PURCHASE_PRICE_TYPE } from '../../purchase-management/shared/purchasePriceType';
 import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
 import { buildUniPushMenuItems, buildUniPushToolbarDisabledReason, UniPushToolbarButton } from '../../../../../components/uni-push';
 import { buildDocumentCreateDraftKey, setDocumentFormDraft } from '../../../../../utils/documentFormDraftCache';
@@ -142,6 +155,17 @@ import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../
 
 const OUTSOURCE_WORK_ORDER_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_outsource_work_orders';
 const OUTSOURCE_WORK_ORDER_HOST_RESOURCE = 'kuaizhizao:outsource-work-order';
+/** 选中供应商时回填到委外工单表单的字段（表单没有采购员 / 结算 / 付款字段） */
+const OWO_SUPPLIER_FORM_FIELDS = [
+  'payable_recognition',
+  'supplier_contact',
+  'supplier_phone',
+  'currency',
+  'exchange_rate',
+] as const;
+const owoText = outsourceHeaderText;
+const owoFormText = outsourceFormText;
+const owoDateText = outsourceDateText;
 
 interface OutsourceWorkOrder {
   id?: number;
@@ -199,6 +223,29 @@ interface OutsourceWorkOrder {
   qualified_quantity?: number;
   unqualified_quantity?: number;
   updated_at?: string;
+  /** 表头快照（建单 / 下达时落值；接口按 snake_case 返回） */
+  order_date?: string;
+  required_date?: string;
+  product_spec?: string;
+  product_model?: string;
+  product_unit?: string;
+  currency?: string;
+  exchange_rate?: number;
+  price_type?: string;
+  tax_rate?: number | null;
+  net_amount?: number | null;
+  tax_amount?: number | null;
+  department_id?: number;
+  department_name?: string;
+  supplier_contact?: string;
+  supplier_phone?: string;
+  sales_order_id?: number;
+  sales_order_code?: string;
+  customer_id?: number;
+  customer_name?: string;
+  customer_order_no?: string;
+  project_name?: string;
+  payable_recognition?: string;
   capabilities?: {
     push_outsource_issue?: { allowed?: boolean; reason?: string };
     push_outsource_receipt?: { allowed?: boolean; reason?: string };
@@ -245,30 +292,18 @@ async function resolveOutsourceOperationName(value?: string | null): Promise<str
   }
 }
 
-/** 委外总金额只读展示：须在 ProForm 内用 Form.useWatch，勿用 ProFormDependency 包 colProps（会打断栅格导致左侧裁切） */
+/** 委外总金额只读展示：数量 × 单价（口径与后端建单一致；须在 ProForm 内用 Form.useWatch） */
 const OutsourceTotalAmountReadonly: React.FC = () => {
-  const { token } = AntdTheme.useToken();
   const quantity = Form.useWatch('quantity');
   const unitPrice = Form.useWatch('unitPrice');
   return (
-    <div
-      style={{
-        width: '100%',
-        minHeight: 32,
-        padding: '4px 11px',
-        display: 'flex',
-        alignItems: 'center',
-        border: `1px solid ${token.colorBorder}`,
-        borderRadius: token.borderRadius,
-        background: token.colorFillAlter,
-      }}
-    >
+    <OutsourceReadonlyFieldBox>
       <AmountDisplay
         resource={OO}
         fieldName="total_amount"
         value={(Number(quantity) || 0) * (Number(unitPrice) || 0)}
       />
-    </div>
+    </OutsourceReadonlyFieldBox>
   );
 };
 
@@ -293,6 +328,8 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
   const highlightOpenedRef = useRef(false);
   const { t } = useTranslation();
   const { quantity: quantityDecimals, price: priceDecimals } = useNumericPrecision();
+  /** 委外单价是本币口径：表单币种缺省取站点本币（缺省 CNY），与采购单据同一规则 */
+  const defaultDocumentCurrency = useDocumentDefaultCurrency();
   const { data: financeBusinessConfig } = useQuery({
     queryKey: ['businessConfigFinanceRecognition'],
     queryFn: getBusinessConfig,
@@ -337,9 +374,21 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
   // 产品/供应商列表：仅供新建/编辑弹窗与高级搜索供应商下拉；按需加载，无 master-data 权限时不阻断列表
   const [productList, setProductList] = useState<any[]>([]);
   const [supplierList, setSupplierList] = useState<any[]>([]);
+  /** 选中供应商后按采购单据同一规则回填：立账策略、首条联系人、币种与汇率（表单没有采购员 / 结算 / 付款字段） */
+  const applyOwoSupplierFormFields = useCallback(
+    (supplier: Record<string, unknown> | null) =>
+      applySupplierFormFieldsWhenSelected(formRef, supplier, {
+        supplierList,
+        orgPayableDefault,
+        defaultCurrency: defaultDocumentCurrency,
+        hostResource: OUTSOURCE_WORK_ORDER_HOST_RESOURCE,
+        onlyFields: OWO_SUPPLIER_FORM_FIELDS,
+      }),
+    [supplierList, orgPayableDefault, defaultDocumentCurrency],
+  );
   const formReferenceLoadedRef = useRef(false);
-  const [priorityOptions, setPriorityOptions] = useState<Array<{ label: string; value: string }>>([]);
-  const [priorityLoading, setPriorityLoading] = useState(false);
+  const { options: priorityOptions, searchValueEnum: prioritySearchValueEnum, loading: priorityLoading } =
+    useOutsourcePriorityOptions(t);
 
   const [isEdit, setIsEdit] = useState(false);
   const [currentWorkOrder, setCurrentWorkOrder] = useState<OutsourceWorkOrder | null>(null);
@@ -484,31 +533,6 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
     }
   }, [isFormPage, loadFormReferenceData]);
 
-  useEffect(() => {
-    const loadPriority = async () => {
-      const fallbackItems: Pick<DictionaryItem, 'value' | 'label' | 'is_system_managed' | 'sort_order'>[] = [
-        { value: 'low', label: '低', is_system_managed: true, sort_order: 0 },
-        { value: 'normal', label: '正常', is_system_managed: true, sort_order: 1 },
-        { value: 'high', label: '高', is_system_managed: true, sort_order: 2 },
-        { value: 'urgent', label: '紧急', is_system_managed: true, sort_order: 3 },
-      ];
-      setPriorityLoading(true);
-      try {
-        const dict = await getDataDictionaryByCode('WORK_ORDER_PRIORITY');
-        const items = await getDictionaryItemList(dict.uuid, true);
-        const sorted = [...items].sort((a, b) => a.sort_order - b.sort_order);
-        setPriorityOptions(mapSystemDictionaryItemOptions('WORK_ORDER_PRIORITY', sorted, t));
-      } catch {
-        setPriorityOptions(
-          mapSystemDictionaryItemOptions('WORK_ORDER_PRIORITY', fallbackItems as DictionaryItem[], t),
-        );
-      } finally {
-        setPriorityLoading(false);
-      }
-    };
-    loadPriority();
-  }, [t]);
-
   const getOwoStatusTag = useCallback(
     (status?: string) => {
       const statusMap: Record<string, { color: string; key: string }> = {
@@ -525,16 +549,7 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
   );
 
   const getOwoPriorityTag = useCallback(
-    (priority?: string) => {
-      const priorityMap: Record<string, { color: string; key: string }> = {
-        low: { color: 'default', key: 'app.kuaizhizao.outsourceWorkOrder.priorityLow' },
-        normal: { color: 'blue', key: 'app.kuaizhizao.outsourceWorkOrder.priorityNormal' },
-        high: { color: 'orange', key: 'app.kuaizhizao.outsourceWorkOrder.priorityHigh' },
-        urgent: { color: 'red', key: 'app.kuaizhizao.outsourceWorkOrder.priorityUrgent' },
-      };
-      const p = priorityMap[priority || 'normal'] || { color: 'default', key: 'app.kuaizhizao.outsourceWorkOrder.priorityNormal' };
-      return <MarkerTag color={p.color}>{t(p.key)}</MarkerTag>;
-    },
+    (priority?: string) => outsourcePriorityTag(t, priority),
     [t],
   );
 
@@ -563,6 +578,11 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
       },
       { title: t('app.kuaizhizao.outsourceWorkOrder.colName'), dataIndex: 'name' },
       {
+        title: t('app.kuaizhizao.outsourceHeader.orderDate'),
+        dataIndex: 'order_date',
+        render: (_, record) => owoDateText(record.order_date),
+      },
+      {
         title: t('app.kuaizhizao.outsourceWorkOrder.colProductCode'),
         dataIndex: ['productCode', 'product_code'] as any,
         render: (_, record) => (
@@ -577,6 +597,19 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         render: (_, record) => record.productName || record.product_name || '-',
       },
       {
+        title: t('app.kuaizhizao.outsourceHeader.productSpecModel'),
+        dataIndex: ['productSpec', 'product_spec'] as any,
+        render: (_, record) => {
+          const parts = [record.product_spec, record.product_model].map((v) => String(v ?? '').trim()).filter(Boolean);
+          return parts.length ? parts.join(' / ') : '-';
+        },
+      },
+      {
+        title: t('common.unit'),
+        dataIndex: ['productUnit', 'product_unit'] as any,
+        render: (_, record) => owoText(record.product_unit),
+      },
+      {
         title: t('app.kuaizhizao.outsourceWorkOrder.colQuantity'),
         dataIndex: 'quantity',
         render: (_, record) => (formatQuantity(record.quantity)),
@@ -587,9 +620,44 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         render: (_, record) => record.supplierName || record.supplier_name || '-',
       },
       {
+        title: t('app.kuaizhizao.outsourceHeader.supplierContact'),
+        dataIndex: 'supplier_contact',
+        render: (_, record) => owoText(record.supplier_contact),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.supplierPhone'),
+        dataIndex: 'supplier_phone',
+        render: (_, record) => owoText(record.supplier_phone),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.salesOrder'),
+        dataIndex: 'sales_order_code',
+        render: (_, record) => owoText(record.sales_order_code),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.customer'),
+        dataIndex: 'customer_name',
+        render: (_, record) => owoText(record.customer_name),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.customerOrderNo'),
+        dataIndex: 'customer_order_no',
+        render: (_, record) => owoText(record.customer_order_no),
+      },
+      {
+        title: t('field.document.projectName'),
+        dataIndex: 'project_name',
+        render: (_, record) => owoText(record.project_name),
+      },
+      {
         title: t('app.kuaizhizao.outsourceWorkOrder.colOperation'),
         dataIndex: ['outsourceOperation', 'outsource_operation'] as any,
         render: (_, record) => getOutsourceOperationDisplay(record),
+      },
+      {
+        title: t('field.document.department'),
+        dataIndex: 'department_name',
+        render: (_, record) => owoText(record.department_name),
       },
       {
         title: t('app.kuaizhizao.outsourceWorkOrder.colUnitPrice'),
@@ -604,6 +672,22 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         },
       },
       {
+        title: t('app.kuaizhizao.outsourceHeader.priceType'),
+        dataIndex: 'price_type',
+        render: (_, record) => outsourcePriceTypeText(t, record.price_type),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.currencyRate'),
+        dataIndex: 'currency',
+        render: (_, record) =>
+          `${owoText(record.currency)} / ${record.exchange_rate != null ? Number(record.exchange_rate) : '-'}`,
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.taxRate'),
+        dataIndex: 'tax_rate',
+        render: (_, record) => (record.tax_rate == null ? '-' : `${Number(record.tax_rate)}%`),
+      },
+      {
         title: t('app.kuaizhizao.outsourceWorkOrder.colTotalAmount'),
         dataIndex: ['totalAmount', 'total_amount'] as any,
         render: (_, record) => {
@@ -614,6 +698,27 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
             '-'
           );
         },
+      },
+      {
+        // 没填税率的单据不拆未税金额 / 税额（建单口径），显示「-」
+        title: t('app.kuaizhizao.outsourceHeader.netAmount'),
+        dataIndex: 'net_amount',
+        render: (_, record) =>
+          record.net_amount == null ? (
+            '-'
+          ) : (
+            <AmountDisplay resource={OO} fieldName="net_amount" value={Number(record.net_amount)} />
+          ),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.taxAmount'),
+        dataIndex: 'tax_amount',
+        render: (_, record) =>
+          record.tax_amount == null ? (
+            '-'
+          ) : (
+            <AmountDisplay resource={OO} fieldName="tax_amount" value={Number(record.tax_amount)} />
+          ),
       },
       {
         title: t('app.kuaizhizao.outsourceWorkOrder.colPriority'),
@@ -669,6 +774,11 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
           const date = record.plannedEndDate || record.planned_end_date;
           return date ? formatDateTimeBySiteSetting(date) : '-';
         },
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.requiredDate'),
+        dataIndex: 'required_date',
+        render: (_, record) => owoDateText(record.required_date),
       },
       {
         title: t('app.kuaizhizao.outsourceWorkOrder.colActualStart'),
@@ -761,6 +871,11 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
                 outsourceOperation,
                 unitPrice,
               });
+              // 新建时供应商随物料来源配置带出：联系人 / 币种汇率 / 立账策略按「选中供应商」同一规则回填。
+              // 编辑时不回填：表单随后回灌单据已存的值，不能被主数据默认值覆盖
+              if (!isEdit) {
+                void applyOwoSupplierFormFields({ id: supplierId });
+              }
             }
           } else {
             const st = String(sourceType ?? '');
@@ -816,6 +931,15 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         outsourceOperation: detail.outsourceOperation ?? detail.outsource_operation,
         unitPrice: detail.unitPrice ?? detail.unit_price,
         priority: detail.priority,
+        order_date: detail.order_date ? dayjs(detail.order_date) : undefined,
+        required_date: detail.required_date ? dayjs(detail.required_date) : undefined,
+        currency: owoFormText(detail.currency),
+        exchange_rate: detail.exchange_rate,
+        price_type: detail.price_type ?? DEFAULT_PURCHASE_PRICE_TYPE,
+        tax_rate: detail.tax_rate,
+        department_id: detail.department_id,
+        supplier_contact: owoFormText(detail.supplier_contact),
+        supplier_phone: owoFormText(detail.supplier_phone),
         plannedStartDate:
           detail.plannedStartDate || detail.planned_start_date
             ? dayjs(detail.plannedStartDate || detail.planned_start_date)
@@ -1058,6 +1182,18 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         values.planned_end_date = toApiDateTimeString(values.plannedEndDate);
         delete values.plannedEndDate;
       }
+
+      // 表头补全字段按 snake_case 直接提交：日期转接口格式；清空的税率 / 部门 / 供应商联系人传 null（编辑时才清得掉）
+      if (values.order_date) {
+        values.order_date = dayjs(values.order_date).format('YYYY-MM-DD');
+      }
+      if (values.required_date) {
+        values.required_date = toApiDateTimeString(values.required_date);
+      }
+      values.tax_rate = values.tax_rate === '' ? null : (values.tax_rate ?? null);
+      values.department_id = values.department_id ?? null;
+      values.supplier_contact = owoFormText(values.supplier_contact) ?? null;
+      values.supplier_phone = owoFormText(values.supplier_phone) ?? null;
 
       // 处理产品信息（转换为下划线命名）
       if (values.productId) {
@@ -1588,10 +1724,6 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
       ),
     [supplierList],
   );
-  const prioritySearchValueEnum = useMemo(
-    () => Object.fromEntries(priorityOptions.map((opt) => [opt.value, { text: opt.label }])),
-    [priorityOptions],
-  );
 
   const columns: ProColumns<OutsourceWorkOrder>[] = useMemo(
     () => alignProColumns<OutsourceWorkOrder>([
@@ -1616,6 +1748,29 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
           placeholder: [t('app.kuaizhizao.quotation.dateRangeStart'), t('app.kuaizhizao.quotation.dateRangeEnd')],
         },
         formItemProps: formDateRangeFormItemProps,
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.orderDate'),
+        dataIndex: 'order_date_range',
+        valueType: 'dateRange',
+        hideInTable: true,
+        hideInSearch: false,
+        fieldProps: {
+          placeholder: [t('app.kuaizhizao.quotation.dateRangeStart'), t('app.kuaizhizao.quotation.dateRangeEnd')],
+        },
+        formItemProps: formDateRangeFormItemProps,
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.customer'),
+        dataIndex: 'customer_name',
+        hideInTable: true,
+        hideInSearch: false,
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.salesOrder'),
+        dataIndex: 'sales_order_code',
+        hideInTable: true,
+        hideInSearch: false,
       },
       {
         title: t('app.kuaizhizao.outsourceWorkOrder.colCode'),
@@ -1707,6 +1862,23 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         valueEnum: supplierSearchValueEnum,
       },
       {
+        // 需求计算生成的委外工单随需求行所属的销售订单带出（手工建单的为空）
+        title: t('app.kuaizhizao.outsourceHeader.customer'),
+        dataIndex: 'customer_name',
+        width: 150,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, record) => owoText(record.customer_name),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.supplierContact'),
+        dataIndex: 'supplier_contact',
+        width: 100,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, record) => owoText(record.supplier_contact),
+      },
+      {
         title: t('app.kuaizhizao.outsourceWorkOrder.colOperation'),
         dataIndex: 'outsource_operation',
         width: 150,
@@ -1743,6 +1915,47 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
             '-'
           );
         },
+      },
+      {
+        // 没填税率的单据不拆未税金额 / 税额（建单口径），三列显示「-」
+        title: t('app.kuaizhizao.outsourceHeader.taxRate'),
+        dataIndex: 'tax_rate',
+        width: 80,
+        minWidth: 80,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        render: (_, record) => (record.tax_rate == null ? '-' : `${Number(record.tax_rate)}%`),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.netAmount'),
+        dataIndex: 'net_amount',
+        width: 110,
+        minWidth: 110,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        render: (_, record) =>
+          record.net_amount == null ? (
+            '-'
+          ) : (
+            <AmountDisplay resource={OO} fieldName="net_amount" value={Number(record.net_amount)} />
+          ),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.taxAmount'),
+        dataIndex: 'tax_amount',
+        width: 100,
+        minWidth: 100,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        render: (_, record) =>
+          record.tax_amount == null ? (
+            '-'
+          ) : (
+            <AmountDisplay resource={OO} fieldName="tax_amount" value={Number(record.tax_amount)} />
+          ),
       },
       {
         title: t('app.kuaizhizao.outsourceWorkOrder.colTotalAmount'),
@@ -1851,6 +2064,44 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         sorter: true,
         hideInTable: true,
         hideInSearch: true,
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.orderDate'),
+        dataIndex: 'order_date',
+        width: 110,
+        minWidth: 110,
+        uniTableKeepWidth: true,
+        resizable: false,
+        sorter: true,
+        hideInSearch: true,
+        render: (_, record) => owoDateText(record.order_date),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.requiredDate'),
+        dataIndex: 'required_date',
+        width: 110,
+        minWidth: 110,
+        uniTableKeepWidth: true,
+        resizable: false,
+        sorter: true,
+        hideInSearch: true,
+        render: (_, record) => owoDateText(record.required_date),
+      },
+      {
+        title: t('field.document.department'),
+        dataIndex: 'department_name',
+        width: 120,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, record) => owoText(record.department_name),
+      },
+      {
+        title: t('app.kuaizhizao.outsourceHeader.salesOrder'),
+        dataIndex: 'sales_order_code',
+        width: 150,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, record) => owoText(record.sales_order_code),
       },
       {
         title: t('app.kuaizhizao.salesManagement.pushProgress.title'),
@@ -2054,17 +2305,13 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
           disabled: isEdit,
           optionFilterProp: 'label',
           style: { width: '100%' },
-          onChange: (value: number) => {
+          onChange: (value: number | undefined) => {
             const sup = supplierList.find((s) => Number(s.id) === Number(value));
-            if (sup) {
-              formRef.current?.setFieldValue(
-                'payable_recognition',
-                resolvePayableRecognitionFromPartner(sup as Record<string, unknown>, orgPayableDefault),
-              );
-            }
+            void applyOwoSupplierFormFields((sup ?? null) as Record<string, unknown> | null);
           },
         }}
       />
+      <OutsourceSupplierContactFields t={t} colProps={{ span: 12 }} />
       <ProFormSelect
         name="payable_recognition"
         label={t('field.document.ledgerRecognition')}
@@ -2074,6 +2321,33 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         rules={[{ required: true, message: t('field.document.ledgerRecognitionRequired') }]}
         fieldProps={{ style: { width: '100%' } }}
       />
+      <OutsourceDepartmentField colProps={{ span: 12 }} />
+      <OutsourceDateFields t={t} colProps={{ span: 12 }} withRequiredDate />
+      {isEdit &&
+      (owoText(currentWorkOrder?.sales_order_code) !== '-' || owoText(currentWorkOrder?.customer_name) !== '-') ? (
+        // 来源销售订单与客户是建单时落的快照：整行只读展示
+        <Col span={24}>
+          <Form.Item label={t('app.kuaizhizao.outsourceHeader.salesOrder')}>
+            <OutsourceReadonlyFieldBox>
+              {[
+                owoText(currentWorkOrder?.sales_order_code),
+                owoText(currentWorkOrder?.customer_name) !== '-'
+                  ? `${t('app.kuaizhizao.outsourceHeader.customer')}：${currentWorkOrder?.customer_name}`
+                  : '',
+                owoText(currentWorkOrder?.customer_order_no) !== '-'
+                  ? `${t('app.kuaizhizao.outsourceHeader.customerOrderNo')}：${currentWorkOrder?.customer_order_no}`
+                  : '',
+                owoText(currentWorkOrder?.project_name) !== '-'
+                  ? `${t('field.document.projectName')}：${currentWorkOrder?.project_name}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </OutsourceReadonlyFieldBox>
+          </Form.Item>
+        </Col>
+      ) : null}
+      <OutsourcePriceFields colProps={{ span: 6 }} />
       {selectedMaterialSourceInfo ? (
         <Col span={24}>
           <div
@@ -2177,6 +2451,7 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
           style: { width: '100%' },
         }}
       />
+      <OutsourceTaxAmountFields resource={OO} quantityName="quantity" unitPriceName="unitPrice" colProps={{ span: 12 }} />
       <ProFormDatePicker
         name="plannedStartDate"
         label={t('app.kuaizhizao.outsourceWorkOrder.fieldPlannedStart')}

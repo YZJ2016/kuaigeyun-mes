@@ -26,6 +26,8 @@ class MaterialShortageExceptionBase(BaseModel):
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., description="物料编码")
     material_name: str = Field(..., description="物料名称")
+    material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
+    material_unit: Optional[str] = Field(None, max_length=20, description="物料单位（需求数量 / 可用数量 / 缺料数量的单位）")
     shortage_quantity: Decimal = Field(..., description="缺料数量")
     available_quantity: Decimal = Field(..., description="可用数量")
     required_quantity: Decimal = Field(..., description="需求数量")
@@ -35,7 +37,8 @@ class MaterialShortageExceptionBase(BaseModel):
     alternative_material_code: Optional[str] = Field(None, description="替代物料编码")
     alternative_material_name: Optional[str] = Field(None, description="替代物料名称")
     suggested_action: Optional[str] = Field(None, description="建议操作")
-    remarks: Optional[str] = Field(None, description="备注")
+    handle_remarks: Optional[str] = Field(None, description="处理说明")
+    remarks: Optional[str] = Field(None, description="备注（现场提报说明 / 检测备注）")
 
 
 class MaterialShortageExceptionCreate(MaterialShortageExceptionBase):

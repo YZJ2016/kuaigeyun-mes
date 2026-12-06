@@ -19,6 +19,7 @@ from apps.kuaizhizao.schemas.material_call import (
     MaterialCallBatchFromWorkOrderRequest,
     MaterialCallPushPickingPreviewResponse,
     MaterialCallPushPurchaseRequisitionRequest,
+    MaterialCallWarehousePreview,
 )
 from apps.kuaizhizao.schemas.warehouse import (
     ProductionPickingPullFromMaterialCallRequest,
@@ -58,7 +59,23 @@ async def batch_material_calls_from_work_order(
         tenant_id=tenant_id,
         work_order_id=body.work_order_id,
         user=current_user,
+        source_warehouse_id=body.source_warehouse_id,
+        target_warehouse_id=body.target_warehouse_id,
     )
+
+
+@router.get(
+    "/warehouse-preview",
+    response_model=MaterialCallWarehousePreview,
+    summary="Preview source / line-side warehouses for a material call",
+)
+async def preview_material_call_warehouses(
+    work_order_id: int = Query(..., description="工单ID"),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+) -> MaterialCallWarehousePreview:
+    """发起叫料前预览这张工单的叫料单会落到的来源仓 / 目标线边仓（与建单时的解析同一规则）。"""
+    return await MaterialCallService().preview_call_warehouses(tenant_id, work_order_id)
 
 
 @router.get("", response_model=List[MaterialCallRequestResponse], summary="List material call requests")
@@ -137,6 +154,7 @@ async def push_material_call_to_production_picking(
         pick_department_name=body.pick_department_name,
         picking_time=body.picking_time,
         notes=body.notes,
+        attachments=body.attachments,
         lines=body.lines,
     )
 

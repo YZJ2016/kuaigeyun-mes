@@ -23,6 +23,8 @@ import { FORM_LAYOUT, MODAL_CONFIG } from '../../../components/layout-templates/
 import { UniUserSelect } from '../../../components/uni-user-select';
 import { formDateFormItemProps } from '../../../utils/formDate';
 import { buildFutureDateShortcutFieldProps } from '../../../utils/futureDatePickerShortcuts';
+import { useWarehouseDepartmentOptions } from '../pages/warehouse-management/shared/warehouseDepartmentOptions';
+import { WorkCenterSelectDropdown } from '../../master-data/components/WorkCenterSelectDropdown';
 import ReworkPredefinedRouteEditor, { type ReworkRouteOperationRow } from './ReworkPredefinedRouteEditor';
 
 export type ReworkTypeOption = { label: string; value: string };
@@ -88,6 +90,8 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
   const startOperationId = Form.useWatch('start_work_order_operation_id', form);
   const typeOptions = reworkTypeOptions ?? defaultReworkTypeOptions(t);
   const formActive = embedded || open;
+  // 经办部门下拉（部门树扁平化）；不选时服务端按「原工单生产部门 → 制单人所在部门」落
+  const departmentOptions = useWarehouseDepartmentOptions(formActive);
 
   React.useEffect(() => {
     if (!formActive || routingMode !== 'DYNAMIC') return;
@@ -180,6 +184,27 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
           </div>
         </div>
       </ProFormGroup>
+      <ProFormDatePicker
+        name="rework_date"
+        label={t('app.kuaizhizao.reworkOrder.colReworkDate')}
+        placeholder={t('app.kuaizhizao.reworkOrder.formReworkDatePlaceholder')}
+        {...formDateFormItemProps}
+        fieldProps={{ allowClear: false, style: { width: '100%' } }}
+        colProps={{ span: 12 }}
+      />
+      <ProFormSelect
+        name="department_id"
+        label={t('field.document.department')}
+        placeholder={t('app.kuaizhizao.reworkOrder.formDepartmentPlaceholder')}
+        options={departmentOptions.options}
+        fieldProps={{
+          showSearch: true,
+          allowClear: true,
+          loading: departmentOptions.loading,
+          optionFilterProp: 'label',
+        }}
+        colProps={{ span: 12 }}
+      />
       <ProFormSelect
         name="rework_type"
         label={t('app.kuaizhizao.reworkOrder.colReworkType')}
@@ -251,6 +276,18 @@ const ReworkOrderCreateModal: React.FC<ReworkOrderCreateModalProps> = ({
         ]}
         colProps={{ span: 12 }}
       />
+      <ProForm.Item
+        name="work_center_id"
+        label={t('app.kuaizhizao.reworkOrder.colWorkCenter')}
+        normalize={(v) => (typeof v === 'number' && v > 0 ? v : undefined)}
+        colProps={{ span: 12 }}
+      >
+        <WorkCenterSelectDropdown
+          placeholder={t('app.kuaizhizao.reworkOrder.formWorkCenterPlaceholder')}
+          style={{ width: '100%' }}
+          autoLoad={formActive}
+        />
+      </ProForm.Item>
       {routingMode === 'PREDEFINED' ? (
         <ProForm.Item
           name="predefined_operation_ids"

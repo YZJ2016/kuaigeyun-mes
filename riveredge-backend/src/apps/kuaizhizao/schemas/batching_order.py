@@ -252,6 +252,9 @@ class BatchingCenterTaskItem(BaseModel):
     updated_at: Optional[datetime] = None
     needed_at: Optional[datetime] = Field(None, description="期望送达时间")
     target_warehouse_name: Optional[str] = Field(None, description="目标仓名称（通常为线边仓）")
+    source_warehouse_id: Optional[int] = Field(
+        None, description="拣选 / 备料的来源仓库ID（叫料单的来源仓，没定下来时为空）"
+    )
     score_breakdown: Optional[dict] = None
     suggested_warehouse_id: Optional[int] = None
     suggested_warehouse_name: Optional[str] = None

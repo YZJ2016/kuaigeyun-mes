@@ -175,6 +175,15 @@ BUSINESS_FILE_UPLOAD_PERMISSIONS: Final[dict[str, tuple[str, ...]]] = {
         "kuaizhizao:payment-application:create",
         "kuaizhizao:payment-application:update",
     ),
+    "purchase_arrival_delay_attachments": (
+        "kuaizhizao:purchase-arrival-delay:create",
+        "kuaizhizao:purchase-arrival-delay:update",
+    ),
+    # kuaizhizao — 计划管理
+    "demand_attachments": (
+        "kuaizhizao:plan-management-demand-management:create",
+        "kuaizhizao:plan-management-demand-management:update",
+    ),
     # kuaizhizao — 生产执行
     "work_order_attachments": (
         "kuaizhizao:work-order:create",
@@ -191,6 +200,14 @@ BUSINESS_FILE_UPLOAD_PERMISSIONS: Final[dict[str, tuple[str, ...]]] = {
     "rework_order_inventory_summary": (
         "kuaizhizao:rework-order:create",
         "kuaizhizao:rework-order:update",
+    ),
+    "reporting_record_attachments": (
+        "kuaizhizao:production-execution-reporting:create",
+        "kuaizhizao:production-execution-reporting:update",
+    ),
+    "scrap_record_attachments": (
+        "kuaizhizao:production-execution-reporting:create",
+        "kuaizhizao:production-execution-reporting:update",
     ),
     "outsource_work_order_attachments": (
         "kuaizhizao:outsource-order:create",
@@ -374,6 +391,22 @@ BUSINESS_FILE_UPLOAD_PERMISSIONS: Final[dict[str, tuple[str, ...]]] = {
         "kuaizhizao:inbound:create",
         "kuaizhizao:inbound:update",
     ),
+    "production_return_attachments": (
+        "kuaizhizao:inbound:create",
+        "kuaizhizao:inbound:update",
+    ),
+    "finished_goods_receipt_attachments": (
+        "kuaizhizao:inbound:create",
+        "kuaizhizao:inbound:update",
+    ),
+    "semi_finished_goods_receipt_attachments": (
+        "kuaizhizao:inbound:create",
+        "kuaizhizao:inbound:update",
+    ),
+    "production_inbound_notice_attachments": (
+        "kuaizhizao:production-inbound-notice:create",
+        "kuaizhizao:production-inbound-notice:update",
+    ),
     "other_inbound_attachments": (
         "kuaizhizao:other-inbound:create",
         "kuaizhizao:other-inbound:update",
@@ -387,6 +420,10 @@ BUSINESS_FILE_UPLOAD_PERMISSIONS: Final[dict[str, tuple[str, ...]]] = {
         "kuaizhizao:warehouse-management-customer-material-registration:update",
     ),
     "sales_delivery_attachments": (
+        "kuaizhizao:outbound:create",
+        "kuaizhizao:outbound:update",
+    ),
+    "production_picking_attachments": (
         "kuaizhizao:outbound:create",
         "kuaizhizao:outbound:update",
     ),

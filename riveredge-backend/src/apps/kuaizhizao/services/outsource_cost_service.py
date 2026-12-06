@@ -21,6 +21,7 @@ from apps.kuaizhizao.models.outsource_work_order import (
     OutsourceMaterialIssue,
     OutsourceMaterialReceipt,
 )
+from apps.kuaizhizao.services.outsource_issue_lines import load_lines_by_issue_ids
 from core.utils.timezone_utils import to_api_isoformat
 
 
@@ -315,49 +316,58 @@ class OutsourceCostService:
         """
         total_cost = Decimal(0)
         cost_breakdown = []
-        
-        # 获取委外发料记录
+
+        # 获取委外发料记录：数量与物料读发料明细行（表头的物料 / 数量只是首行与合计）
         material_issues = await OutsourceMaterialIssue.filter(
             tenant_id=tenant_id,
             outsource_work_order_id=outsource_work_order.id,
             status="completed",  # 只计算已完成的发料
             deleted_at__isnull=True
         ).all()
-        
+        lines_by_issue = await load_lines_by_issue_ids(
+            tenant_id, [int(issue.id) for issue in material_issues]
+        )
+        from apps.kuaizhizao.services.warehouse_service import _load_document_line_materials
+
+        # 物料与单价各只取一次（同一物料多行发料不重复查）
+        material_by_id = await _load_document_line_materials(
+            tenant_id,
+            sorted({int(line.material_id) for lines in lines_by_issue.values() for line in lines}),
+            alive_only=True,
+        )
+        unit_price_by_material: Dict[int, Decimal] = {}
+
         for issue in material_issues:
-            # 获取物料信息
-            material = await Material.filter(
-                tenant_id=tenant_id,
-                id=issue.material_id,
-                deleted_at__isnull=True
-            ).first()
-            
-            if not material:
-                continue
-            
-            # 获取物料单价
-            unit_price = await self._get_material_unit_price(
-                tenant_id=tenant_id,
-                material=material
-            )
-            
-            # 计算材料成本
-            item_cost = issue.quantity * unit_price
-            total_cost += item_cost
-            
-            cost_breakdown.append({
-                "issue_id": issue.id,
-                "issue_code": issue.code,
-                "material_id": material.id,
-                "material_code": material.main_code,
-                "material_name": material.name,
-                "quantity": float(issue.quantity),
-                "unit": issue.unit,
-                "unit_price": float(unit_price),
-                "cost": float(item_cost),
-                "issued_at": to_api_isoformat(issue.issued_at) if issue.issued_at else None,
-            })
-        
+            for line in lines_by_issue.get(int(issue.id), []):
+                mid = int(line.material_id)
+                material = material_by_id.get(mid)
+                if not material:
+                    continue
+                if mid not in unit_price_by_material:
+                    unit_price_by_material[mid] = await self._get_material_unit_price(
+                        tenant_id=tenant_id,
+                        material=material
+                    )
+                unit_price = unit_price_by_material[mid]
+
+                # 计算材料成本
+                item_cost = Decimal(str(line.quantity)) * unit_price
+                total_cost += item_cost
+
+                cost_breakdown.append({
+                    "issue_id": issue.id,
+                    "issue_line_id": line.id,
+                    "issue_code": issue.code,
+                    "material_id": material.id,
+                    "material_code": material.main_code,
+                    "material_name": material.name,
+                    "quantity": float(line.quantity),
+                    "unit": line.material_unit,
+                    "unit_price": float(unit_price),
+                    "cost": float(item_cost),
+                    "issued_at": to_api_isoformat(issue.issued_at) if issue.issued_at else None,
+                })
+
         return total_cost, cost_breakdown
 
     async def _calculate_outsource_processing_cost(

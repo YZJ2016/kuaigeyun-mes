@@ -12,7 +12,7 @@ from datetime import datetime, date, time
 from typing import List, Optional, Dict, Any, Set
 from decimal import Decimal
 
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime, to_site_date, today_site_str
 
 from tortoise.transactions import in_transaction
 from tortoise.expressions import Q
@@ -70,6 +70,17 @@ from apps.kuaizhizao.schemas.rework_order import (
 )
 from apps.kuaizhizao.services.work_order_service import _parse_assigned_worker_ids
 from apps.kuaizhizao.schemas.reporting_record import ReportingRecordResponse
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
+)
+from apps.kuaizhizao.utils.production_record_snapshot import (
+    load_product_master_snapshot,
+    load_work_center_snapshot,
+    load_work_order_product_snapshot,
+    sales_snapshot_from_work_order,
+    workshop_snapshot_from_work_order,
+)
 from core.services.application.industry_extension_runtime_service import (
     IndustryExtensionRuntimeService,
 )
@@ -106,6 +117,7 @@ from apps.kuaizhizao.services.rework_order_workflow import (
     sync_link_quantities_from_reports,
 )
 from apps.kuaizhizao.utils.rework_order_constants import (
+    OPERATION_STATUS_COMPLETED,
     ROUTING_MODE_DYNAMIC,
     ROUTING_MODE_PREDEFINED,
     TERMINAL_REWORK_ORDER_STATUSES,
@@ -679,6 +691,16 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
         if isinstance(resp, ReworkOrderResponse):
             items = await build_operation_items(tenant_id, rework_order)
             resp.rework_operations = [ReworkOrderOperationItem.model_validate(i) for i in items]
+            # 表头的合格 / 不合格数量取末道已完成工序行上的数（与完修数量默认取末道合格数同一口径）；
+            # 没有已完成工序时留空
+            completed_items = [
+                i
+                for i in items
+                if str(i.get("status") or "").strip().lower() == OPERATION_STATUS_COMPLETED
+            ]
+            if completed_items:
+                resp.qualified_quantity = completed_items[-1]["qualified_quantity"]
+                resp.unqualified_quantity = completed_items[-1]["unqualified_quantity"]
             if rework_order.verification_required or rework_order.verification_inspection_id:
                 resp.verification_inspection_type = (
                     "finished_goods_inspection"
@@ -1017,6 +1039,31 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
             if not original_work_order:
                 raise NotFoundError(f"原工单不存在: {rework_order_data.original_work_order_id}")
 
+        # 对象快照在事务外取好：产品规格型号 / 单位取物料主数据；车间、销售订单与客户随原工单；
+        # 部门：传了部门用部门主数据的名称，没传取原工单生产部门，再没有取制单人所在部门
+        product_master = await load_product_master_snapshot(tenant_id, rework_order_data.product_id)
+        workshop_snapshot = workshop_snapshot_from_work_order(original_work_order)
+        sales_snapshot = sales_snapshot_from_work_order(original_work_order)
+        department_snapshot = await resolve_department_snapshot(
+            department_id=(
+                getattr(rework_order_data, "department_id", None)
+                or getattr(original_work_order, "manufacturing_department_id", None)
+            ),
+            staff_user_id=None,
+            fallback_user_id=created_by,
+        )
+        rework_date = (
+            getattr(rework_order_data, "rework_date", None)
+            or to_site_date(resolve_business_datetime())
+        )
+        # 工作中心：名称以工作中心主数据为准；主数据里找不到时沿用请求体 / 原工单带来的名称
+        work_center_id = getattr(rework_order_data, "work_center_id", None)
+        work_center_name = getattr(rework_order_data, "work_center_name", None)
+        if work_center_id is not None:
+            work_center_name = (
+                await load_work_center_snapshot(tenant_id, work_center_id)
+            )["work_center_name"] or work_center_name
+
         start_work_order_operation_id = None
         predefined_operation_ids = None
         routing_mode = (rework_order_data.routing_mode or ROUTING_MODE_DYNAMIC).upper()
@@ -1058,6 +1105,11 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
                 tenant_id=tenant_id,
                 uuid=str(uuid.uuid4()),
                 code=code,
+                rework_date=rework_date,
+                **workshop_snapshot,
+                **department_snapshot,
+                **sales_snapshot,
+                **product_master,
                 original_work_order_id=rework_order_data.original_work_order_id,
                 original_work_order_uuid=rework_order_data.original_work_order_uuid,
                 start_work_order_operation_id=start_work_order_operation_id,
@@ -1094,8 +1146,8 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
                 status="draft",
                 planned_start_date=rework_order_data.planned_start_date,
                 planned_end_date=rework_order_data.planned_end_date,
-                work_center_id=rework_order_data.work_center_id,
-                work_center_name=rework_order_data.work_center_name,
+                work_center_id=work_center_id,
+                work_center_name=work_center_name,
                 operator_id=rework_order_data.operator_id,
                 operator_name=rework_order_data.operator_name,
                 cost=Decimal("0"),
@@ -1323,6 +1375,8 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
             remarks=request_data.remarks,
             operator_id=getattr(request_data, "operator_id", None),
             operator_name=getattr(request_data, "operator_name", None),
+            rework_date=getattr(request_data, "rework_date", None),
+            department_id=getattr(request_data, "department_id", None),
         )
 
         created = await self.create_rework_order(
@@ -1784,6 +1838,18 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
             if "product_line_code" in update_data:
                 plc = update_data.get("product_line_code")
                 update_data["product_line_code"] = (str(plc).strip() if plc else None) or None
+            # 传了部门：名称以部门主数据为准（传空即清空）；传了产品：规格型号 / 单位按新产品取物料主数据
+            if "department_id" in update_data:
+                update_data.update(await snapshot_department_field(update_data.get("department_id")))
+            if "product_id" in update_data:
+                update_data.update(await load_product_master_snapshot(tenant_id, update_data.get("product_id")))
+            # 传了工作中心：名称以工作中心主数据为准（传空即清空）
+            if "work_center_id" in update_data:
+                update_data.update(await load_work_center_snapshot(tenant_id, update_data.get("work_center_id")))
+            if "rework_date" in update_data:
+                update_data["rework_date"] = update_data.get("rework_date") or to_site_date(
+                    resolve_business_datetime()
+                )
             update_data["updated_by"] = updated_by
             update_data["updated_by_name"] = user_info["name"]
 
@@ -2102,6 +2168,15 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
         user_info = await self.get_user_info(reported_by)
         recorder_name = user_info.get("name")
 
+        # 与工单报工同一口径：记工单产品快照（规格型号 / 单位取物料主数据）、经办部门
+        # （生产人员所在部门，没有则记录人所在部门）、附件；创建人 = 记录人
+        product_snapshot = await load_work_order_product_snapshot(tenant_id, work_order)
+        department_snapshot = await resolve_department_snapshot(
+            department_id=None,
+            staff_user_id=reporting_data.worker_id,
+            fallback_user_id=reported_by,
+        )
+
         reporting_audit_required = await self.business_config_service.check_audit_required(
             tenant_id, "reporting_record"
         )
@@ -2153,6 +2228,11 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
                 worker_name=reporting_data.worker_name,
                 recorded_by=int(reported_by),
                 recorded_by_name=recorder_name,
+                **product_snapshot,
+                **department_snapshot,
+                attachments=(getattr(reporting_data, "attachments", None) or None),
+                created_by=int(reported_by),
+                created_by_name=recorder_name,
                 client_channel=channel_code,
                 report_mode=report_mode,
                 reported_quantity=reported_qty,

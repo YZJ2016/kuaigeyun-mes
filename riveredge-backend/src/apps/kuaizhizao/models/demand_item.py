@@ -21,6 +21,9 @@ class DemandItem(BaseModel):
     注意：继承自BaseModel，自动获得id、uuid、tenant_id、created_at、updated_at字段
     """
     demand_id = fields.IntField(description="需求ID")
+    line_no = fields.IntField(null=True, description="行号（需求头内从 1 连续编号）")
+    # 来源行回链：由销售订单 / 销售预测下推时记上游明细行 id（手工计划为空）
+    source_item_id = fields.IntField(null=True, description="来源明细行ID（销售订单行 / 销售预测明细）")
     
     # 物料信息（通用）
     material_id = fields.IntField(description="物料ID")

@@ -44,6 +44,14 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'quality-complaint-audit-off-and-attachments-r01',
+    date: '2026-12-07',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.quality-complaint-audit-off-and-attachments-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.quality-complaint-audit-off-and-attachments-r01.description',
+  },
+  {
     id: 'sales-order-section-table-caption-r01',
     date: '2026-12-06',
     type: 'improvement',

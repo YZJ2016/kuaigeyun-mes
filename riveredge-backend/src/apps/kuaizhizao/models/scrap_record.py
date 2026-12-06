@@ -75,6 +75,8 @@ class ScrapRecord(BaseModel):
 
     # 基本信息
     code = fields.CharField(max_length=50, description="报废单编码（组织内唯一）")
+    # 报废日期（单据日期）：从报工创建时默认取报工时间当天，可在弹窗里改
+    scrap_date = fields.DateField(null=True, description="报废日期")
 
     # 关联信息
     reporting_record_id = fields.IntField(null=True, description="报工记录ID（关联ReportingRecord）")
@@ -86,6 +88,14 @@ class ScrapRecord(BaseModel):
     product_id = fields.IntField(description="产品ID")
     product_code = fields.CharField(max_length=50, description="产品编码")
     product_name = fields.CharField(max_length=200, description="产品名称")
+    # 产品规格型号 / 单位：从来源报工记录的产品快照带，没有来源报工时取物料主数据
+    product_spec = fields.CharField(max_length=200, null=True, description="产品规格")
+    product_model = fields.CharField(max_length=200, null=True, description="产品型号")
+    product_unit = fields.CharField(max_length=20, null=True, description="产品单位")
+
+    # 经办部门（id + 名称快照）：从来源报工记录带，没有来源报工时取制单人所在部门
+    department_id = fields.IntField(null=True, description="经办部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="经办部门名称")
 
     # 报废信息
     scrap_quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="报废数量")
@@ -106,6 +116,7 @@ class ScrapRecord(BaseModel):
 
     # 备注
     remarks = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(null=True, description="附件列表")
 
     # 软删除字段
     deleted_at = fields.DatetimeField(null=True, description="删除时间（软删除）")

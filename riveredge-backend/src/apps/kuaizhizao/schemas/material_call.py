@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class MaterialCallLineCreate(BaseModel):
     """叫料明细行（创建）"""
 
+    line_no: Optional[int] = Field(default=None, description="行号（没带按明细顺序）")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(default="", max_length=50)
     material_name: str = Field(default="", max_length=200)
@@ -55,8 +56,9 @@ class MaterialCallRequestCreate(BaseModel):
         default=None,
         description="单独叫料须填：数据字典 MATERIAL_CALL_REASON；整单可空",
     )
-    source_warehouse_id: Optional[int] = None
-    target_warehouse_id: Optional[int] = None
+    # 来源仓 / 目标线边仓：没传时建单按工单解析（显式 → 工单关联仓 → 租户唯一候选），解析不出留空
+    source_warehouse_id: Optional[int] = Field(default=None, description="来源仓库ID（扣减仓，通常为主仓）")
+    target_warehouse_id: Optional[int] = Field(default=None, description="目标仓库ID（线边仓）")
     priority: str = "normal"
     # 单据日期 / 发起部门 / 附件：没传时单据日期取发起时间、部门取发起人所在部门
     call_date: Optional[datetime] = Field(default=None, description="叫料单据日期")
@@ -93,6 +95,27 @@ class MaterialCallRequestUpdate(BaseModel):
         default=None,
         description="标记「已完成」且存在明细时必填：逐行确认的批号",
     )
+    # 来源仓 / 目标线边仓：显式传了才改（完成备料解析不出时，先在叫料单上指定）；已完成 / 已取消的叫料单不能改
+    source_warehouse_id: Optional[int] = Field(default=None, description="来源仓库ID（扣减仓）")
+    target_warehouse_id: Optional[int] = Field(default=None, description="目标仓库ID（线边仓）")
+
+
+class MaterialCallWarehousePreviewItem(BaseModel):
+    """建叫料单时来源仓 / 目标线边仓的解析结果"""
+
+    resolved: bool = Field(..., description="是否解析到唯一仓库")
+    warehouse_id: Optional[int] = Field(default=None, description="仓库ID")
+    warehouse_name: Optional[str] = Field(default=None, description="仓库名称")
+    # 没解析到时的原因码：*_ambiguous（关联了多个）/ *_not_found（没配）
+    reason: Optional[str] = Field(default=None, description="没解析到的原因码")
+    message: Optional[str] = Field(default=None, description="没解析到时的提示")
+
+
+class MaterialCallWarehousePreview(BaseModel):
+    """按工单预览叫料单的来源仓 / 目标线边仓（与建单时的解析同一规则）"""
+
+    source_warehouse: MaterialCallWarehousePreviewItem
+    target_warehouse: MaterialCallWarehousePreviewItem
 
 
 class MaterialCallRequestResponse(BaseModel):
@@ -159,6 +182,8 @@ class MaterialCallBatchFromWorkOrderRequest(BaseModel):
     """按工单整单发起叫料（齐套缺料生成一张单、多行明细）"""
 
     work_order_id: int = Field(..., description="工单ID")
+    source_warehouse_id: Optional[int] = Field(default=None, description="来源仓库ID（扣减仓）；没传按工单解析")
+    target_warehouse_id: Optional[int] = Field(default=None, description="目标仓库ID（线边仓）；没传按工单解析")
 
 
 class MaterialCallPushPickingPreviewItem(BaseModel):

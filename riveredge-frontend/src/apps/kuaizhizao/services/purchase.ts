@@ -166,6 +166,9 @@ export interface PurchaseOrder {
   buyer_name?: string;
   department_id?: number | null;
   department_name?: string | null;
+  /** 默认入库仓库（下推收货通知 / 采购入库时明细仓库的真源，下推弹窗可逐行改） */
+  warehouse_id?: number | null;
+  warehouse_name?: string | null;
   created_by?: number;
   created_by_name?: string | null;
   notes?: string;

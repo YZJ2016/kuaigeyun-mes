@@ -39,6 +39,7 @@ import {
 import { CustomerSelectDropdown } from '../../../../master-data/components/CustomerSelectDropdown';
 import { SupplierSelectDropdown } from '../../../../master-data/components/SupplierSelectDropdown';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
+import { useAuditRequiredMap } from '../../../../../hooks/useAuditRequired';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
 import { downloadRecordsAsXlsx, type ExportXlsxColumn } from '../../../../../utils/exportRecordsXlsx';
@@ -54,8 +55,15 @@ import {
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
+import { DocumentAttachmentsField } from '../../../components/DocumentAttachmentsField';
+import {
+  normalizeDocumentAttachments,
+  openDocumentAttachment,
+  type DocumentAttachmentFile,
+} from '../../../utils/documentAttachments';
 import {
   buildComplaintExtensionPayload,
+  complaintAttachmentFiles,
   flattenComplaintForForm,
   getComplaintExtensionValue,
 } from '../../../utils/qualityComplaintExtension';
@@ -79,6 +87,14 @@ const BUSINESS_TYPES: QualityComplaintBusinessType[] = [
   'oqc',
   'customer',
 ];
+
+const QUALITY_COMPLAINT_AUDIT_NODE: Record<QualityComplaintBusinessType, string> = {
+  iqc_incoming: 'quality_complaint_iqc_incoming',
+  line_incoming: 'quality_complaint_line_incoming',
+  pqc: 'quality_complaint_pqc',
+  oqc: 'quality_complaint_oqc',
+  customer: 'quality_complaint_customer',
+};
 
 const DEFECT_CATEGORIES = ['performance', 'structure', 'appearance', 'other'] as const;
 
@@ -123,6 +139,7 @@ const QualityComplaintsPage: React.FC = () => {
   const [formSubmitting, setFormSubmitting] = useState(false);
   const { message: messageApi } = App.useApp();
   const perms = useResourcePermissions(RESOURCE);
+  const { data: auditRequiredMap } = useAuditRequiredMap();
   const { canCreate: canCreateCa } = useResourcePermissions(CA_RESOURCE);
   const actionRef = useRef<ActionType>();
   const formRef = useRef<ProFormInstance>();
@@ -354,8 +371,12 @@ const QualityComplaintsPage: React.FC = () => {
                   disabled={!perms.canAction('submit')}
                   onClick={async () => {
                     try {
-                      await qualityComplaintApi.submit(String(record.id));
-                      messageApi.success(t('app.kuaizhizao.qualityComplaint.submitSuccess'));
+                      const saved = await qualityComplaintApi.submit(String(record.id));
+                      messageApi.success(
+                        saved.status === 'processing'
+                          ? t('common.approveSuccess')
+                          : t('app.kuaizhizao.qualityComplaint.submitSuccess'),
+                      );
                       actionRef.current?.reload();
                     } catch (e) {
                       messageApi.error(getApiErrorMessage(e));
@@ -363,6 +384,48 @@ const QualityComplaintsPage: React.FC = () => {
                   }}
                 >
                   {t('app.kuaizhizao.qualityComplaint.actionSubmit')}
+                </Button>
+              ) : null,
+              record.status === 'pending' &&
+              auditRequiredMap?.[
+                QUALITY_COMPLAINT_AUDIT_NODE[record.business_type || 'iqc_incoming']
+              ] !== true ? (
+                <Button
+                  key="approve"
+                  {...rowActionKind('approve')}
+                  disabled={!perms.canAction('approve')}
+                  onClick={async () => {
+                    try {
+                      await qualityComplaintApi.approve(String(record.id));
+                      messageApi.success(t('common.approveSuccess'));
+                      actionRef.current?.reload();
+                    } catch (e) {
+                      messageApi.error(getApiErrorMessage(e));
+                    }
+                  }}
+                >
+                  {t('common.audit')}
+                </Button>
+              ) : null,
+              record.status === 'pending' &&
+              auditRequiredMap?.[
+                QUALITY_COMPLAINT_AUDIT_NODE[record.business_type || 'iqc_incoming']
+              ] !== true ? (
+                <Button
+                  key="reject"
+                  {...rowActionKind('reject')}
+                  disabled={!perms.canAction('reject')}
+                  onClick={async () => {
+                    try {
+                      await qualityComplaintApi.reject(String(record.id));
+                      messageApi.success(t('common.rejectSuccess'));
+                      actionRef.current?.reload();
+                    } catch (e) {
+                      messageApi.error(getApiErrorMessage(e));
+                    }
+                  }}
+                >
+                  {t('common.reject')}
                 </Button>
               ) : null,
               canCreateCa &&
@@ -426,7 +489,7 @@ const QualityComplaintsPage: React.FC = () => {
         ],
         GLOBAL_DOC_LIST_FIELD_RANK,
       ),
-    [t, typeOptions, defectOptions, statusEnum, perms, canCreateCa, messageApi],
+    [t, typeOptions, defectOptions, statusEnum, perms, canCreateCa, messageApi, auditRequiredMap],
   );
 
   const detailColumns: ProDescriptionsItemProps<QualityComplaint>[] = useMemo(
@@ -550,11 +613,34 @@ const QualityComplaintsPage: React.FC = () => {
             dataIndex: 'supplier_response',
             span: 2,
           },
+          {
+            title: t('common.attachments'),
+            dataIndex: 'attachments',
+            span: 2,
+            render: (_, r) => {
+              const files = complaintAttachmentFiles(r.attachments);
+              if (!files.length) return '-';
+              return files.map((file, index) => (
+                <React.Fragment key={file.uuid || file.uid || file.name}>
+                  {index > 0 ? '、' : null}
+                  <Typography.Link
+                    onClick={() => {
+                      void openDocumentAttachment(file).catch(() => {
+                        messageApi.error(t('components.documentAttachments.openFailed'));
+                      });
+                    }}
+                  >
+                    {file.name}
+                  </Typography.Link>
+                </React.Fragment>
+              ));
+            },
+          },
           { title: t('common.remark'), dataIndex: 'remarks', span: 2 },
         ],
         GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK,
       ),
-    [t, navigate],
+    [t, navigate, messageApi],
   );
 
 
@@ -570,7 +656,13 @@ const QualityComplaintsPage: React.FC = () => {
       containment_action: _co,
       ...payload
     } = values;
-    const body = { ...payload, extension_payload };
+    const body = {
+      ...payload,
+      extension_payload,
+      attachments: normalizeDocumentAttachments(
+        (values.attachments as DocumentAttachmentFile[] | undefined) ?? [],
+      ),
+    };
     if (isEditPage && editingForForm?.id) {
       await qualityComplaintApi.update(editingForForm.id, body);
       messageApi.success(t('common.updateSuccess'));
@@ -812,6 +904,7 @@ const QualityComplaintsPage: React.FC = () => {
             label={t('app.kuaizhizao.qualityComplaint.colSupplierResponse')}
           />
         ) : null}
+        <DocumentAttachmentsField category="quality_complaint_attachments" />
         <ProFormTextArea name="remarks" label={t('common.remark')} />
     </>
   );

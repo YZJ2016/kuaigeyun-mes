@@ -34,6 +34,10 @@ class ProductionReturn(BaseModel):
     returner_name = fields.CharField(max_length=100, null=True, description="退料人姓名")
     return_time = fields.DatetimeField(null=True, description="退料时间")
 
+    # 经办部门（id + 名称快照；没传时取来源领料单的领用部门，其次制单人所在部门）
+    department_id = fields.IntField(null=True, description="经办部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="经办部门名称")
+
     # 审核信息
     reviewer_id = fields.IntField(null=True, description="审核人ID")
     reviewer_name = fields.CharField(max_length=100, null=True, description="审核人姓名")
@@ -42,6 +46,7 @@ class ProductionReturn(BaseModel):
     review_remarks = fields.TextField(null=True, description="审核备注")
 
     notes = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(null=True, description="附件列表")
     is_active = fields.BooleanField(default=True, description="是否有效")
     deleted_at = fields.DatetimeField(null=True, description="删除时间")
 

@@ -27,6 +27,9 @@ class ProductionInboundNotice(BaseModel):
     department_id = fields.IntField(null=True, description="部门ID")
     department_name = fields.CharField(max_length=100, null=True, description="部门名称")
 
+    workshop_id = fields.IntField(null=True, description="车间ID（随工单带出）")
+    workshop_name = fields.CharField(max_length=200, null=True, description="车间名称")
+
     warehouse_id = fields.IntField(null=True, description="入库仓库ID")
     warehouse_name = fields.CharField(max_length=100, null=True, description="入库仓库名称")
 

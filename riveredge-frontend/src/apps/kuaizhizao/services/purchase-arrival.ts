@@ -21,8 +21,13 @@ export interface PurchaseArrivalWarningRow {
   buyer_name?: string;
   material_code?: string;
   material_name?: string;
-  required_date?: string;
+  material_spec?: string | null;
+  /** 数量单位（未到货 / 采购 / 已到货数量共用） */
+  unit?: string | null;
+  ordered_quantity?: number;
+  received_quantity?: number;
   outstanding_quantity?: number;
+  required_date?: string;
   warning_level?: PurchaseArrivalWarningLevel;
   day_offset?: number;
   remaining_days?: number;
@@ -30,6 +35,8 @@ export interface PurchaseArrivalWarningRow {
   processing_status?: PurchaseArrivalProcessingStatus;
   impacted_assembly?: string;
   delay_report_id?: number;
+  /** 已填报时的延期填报单号 */
+  delay_report_code?: string | null;
   delay_status?: string | null;
   delay_review_status?: string | null;
   purchase_order_change_id?: number;
@@ -62,6 +69,8 @@ export interface PurchaseArrivalDelayReport {
   estimated_arrival_date: string;
   impact_description?: string;
   impacted_assembly_summary?: string;
+  notes?: string | null;
+  attachments?: Array<Record<string, unknown>> | null;
   status: string;
   review_status: string;
   purchase_order_change_id?: number;
@@ -84,23 +93,24 @@ export async function listPurchaseArrivalWarnings(
   return apiRequest('/apps/kuaizhizao/purchase-arrival/warnings', { method: 'GET', params });
 }
 
-export async function createPurchaseArrivalDelayReport(data: {
-  purchase_order_item_id: number;
-  delay_reason: string;
-  estimated_arrival_date: string;
+/** 延期填报可编辑字段（新建与编辑共用） */
+export type PurchaseArrivalDelayReportWritePayload = {
+  delay_reason?: string;
+  estimated_arrival_date?: string;
   impact_description?: string;
   notes?: string;
-}): Promise<PurchaseArrivalDelayReport> {
+  attachments?: Array<Record<string, unknown>>;
+};
+
+export async function createPurchaseArrivalDelayReport(
+  data: PurchaseArrivalDelayReportWritePayload & { purchase_order_item_id: number },
+): Promise<PurchaseArrivalDelayReport> {
   return apiRequest('/apps/kuaizhizao/purchase-arrival/delay-reports', { method: 'POST', data });
 }
 
 export async function updatePurchaseArrivalDelayReport(
   id: number,
-  data: {
-    delay_reason?: string;
-    estimated_arrival_date?: string;
-    impact_description?: string;
-  },
+  data: PurchaseArrivalDelayReportWritePayload,
 ): Promise<PurchaseArrivalDelayReport> {
   return apiRequest(`/apps/kuaizhizao/purchase-arrival/delay-reports/${id}`, { method: 'PUT', data });
 }

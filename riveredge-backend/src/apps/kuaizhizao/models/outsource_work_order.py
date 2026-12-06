@@ -12,6 +12,9 @@ Updated: 2026-01-20（重命名为工单委外）
 
 from tortoise import fields
 from core.models.base import BaseModel
+from apps.kuaizhizao.models.mixins.document_line_dual_quantity import (
+    DocumentLineDualQuantityMixin,
+)
 
 
 class OutsourceWorkOrder(BaseModel):
@@ -149,6 +152,40 @@ class OutsourceWorkOrder(BaseModel):
         description="立账策略（应付确认时点，单据真源）",
     )
 
+    # 单据日期：没填取建单当天
+    order_date = fields.DateField(null=True, description="单据日期")
+    # 需求日期（要求交回的日期）：随来源工单 / 需求行带，或建单时填
+    required_date = fields.DatetimeField(null=True, description="需求日期（要求交回日期）")
+
+    # 产品快照（建单时取物料主数据；与生产工单同一口径）
+    product_spec = fields.CharField(max_length=200, null=True, description="产品规格")
+    product_model = fields.CharField(max_length=200, null=True, description="产品型号")
+    product_unit = fields.CharField(max_length=20, null=True, description="产品单位")
+
+    # 价格与账款：单价与总金额沿用既有口径（数量 × 单价）；未税金额 / 税额按价格类型与税率拆分，没填税率不拆
+    currency = fields.CharField(max_length=10, null=True, description="币种")
+    exchange_rate = fields.DecimalField(max_digits=8, decimal_places=4, null=True, description="汇率")
+    price_type = fields.CharField(max_length=20, null=True, description="价格类型：含税(tax_inclusive)/不含税(tax_exclusive)")
+    tax_rate = fields.DecimalField(max_digits=5, decimal_places=2, null=True, description="税率（百分数）")
+    net_amount = fields.DecimalField(max_digits=14, decimal_places=4, null=True, description="未税金额")
+    tax_amount = fields.DecimalField(max_digits=14, decimal_places=4, null=True, description="税额")
+
+    # 经办部门（id + 名称快照）：建单时可选；需求计算生成的不拿销售部门 / 制单人部门顶替，留空
+    department_id = fields.IntField(null=True, description="经办部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="经办部门名称快照")
+
+    # 供应商联系人（建单时取供应商主数据的首条联系人）
+    supplier_contact = fields.CharField(max_length=100, null=True, description="供应商联系人")
+    supplier_phone = fields.CharField(max_length=30, null=True, description="供应商联系电话")
+
+    # 销售订单与客户（id + 名称快照）：随需求行所属的销售订单带出（手工建单的不带）
+    sales_order_id = fields.IntField(null=True, description="销售订单ID")
+    sales_order_code = fields.CharField(max_length=50, null=True, description="销售订单编码")
+    customer_id = fields.IntField(null=True, description="客户ID")
+    customer_name = fields.CharField(max_length=200, null=True, description="客户名称快照")
+    customer_order_no = fields.CharField(max_length=100, null=True, description="客户订单号")
+    project_name = fields.CharField(max_length=200, null=True, description="项目名称")
+
     # 创建更新信息
 
     # 软删除字段
@@ -163,30 +200,31 @@ class OutsourceMaterialIssue(BaseModel):
     """
     委外发料模型
 
-    用于管理提供给委外供应商的原材料。
+    用于管理提供给委外供应商的原材料。一张发料单多种物料：发料信息的真源在明细行 OutsourceMaterialIssueItem，
+    表头的物料 / 单位 / 仓库 / 库位 / 批号同名列只留兼容值（首行），quantity 是明细合计。
 
     Attributes:
         id: 主键ID
         uuid: 业务ID（UUID）
         tenant_id: 组织ID
         code: 委外发料单编码（组织内唯一）
-        outsource_work_order_id: 委外工单ID
+        outsource_work_order_id: 委外工单ID（与工序委外二选一）
         outsource_work_order_code: 委外工单编码
-        material_id: 物料ID（原材料）
-        material_code: 物料编码
-        material_name: 物料名称
-        quantity: 发料数量
-        unit: 单位
-        warehouse_id: 仓库ID
-        warehouse_name: 仓库名称
-        location_id: 库位ID（可选）
-        location_name: 库位名称（可选）
-        batch_number: 批次号（可选）
+        outsource_order_id: 工序委外单ID
+        outsource_order_code: 工序委外单编码
+        supplier_id / supplier_code / supplier_name: 供应商快照（随来源委外单据带）
+        supplier_contact / supplier_phone: 供应商联系人快照
+        department_id / department_name: 经办部门（id + 名称快照）
+        material_id / material_code / material_name / unit: 首行物料的兼容值
+        quantity: 发料数量合计（明细派生）
+        issue_unit_cost: 首行发料成本快照的兼容值（真源在明细行 unit_cost）
+        warehouse_id / warehouse_name / location_id / location_name / batch_number: 首行仓库信息的兼容值
         status: 状态（draft/completed/cancelled）
         issued_at: 发料时间
         issued_by: 发料人ID
         issued_by_name: 发料人姓名
         remarks: 备注
+        attachments: 附件列表
         created_by: 创建人ID
         created_by_name: 创建人姓名
         created_at: 创建时间
@@ -232,8 +270,9 @@ class OutsourceMaterialIssue(BaseModel):
     # 发料信息
     quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="发料数量")
     issue_unit_cost = fields.DecimalField(
-        max_digits=14, decimal_places=4, null=True, description="发料确认时快照的单位成本"
+        max_digits=14, decimal_places=4, null=True, description="发料成本快照（首行兼容值，真源在明细行）"
     )
+    # 以下物料 / 单位 / 仓库 / 库位 / 批号是首行的兼容值，quantity 是明细合计：按物料统计发料数量一律读明细行
     unit = fields.CharField(max_length=20, description="单位")
 
     # 仓库信息
@@ -254,6 +293,20 @@ class OutsourceMaterialIssue(BaseModel):
     # 备注
     remarks = fields.TextField(null=True, description="备注")
 
+    # 供应商快照（id + 编码 + 名称 + 联系人）：建单时随来源委外工单 / 工序委外原样带，列表 / 详情 / 退料取单不回查来源单据
+    supplier_id = fields.IntField(null=True, description="供应商ID")
+    supplier_code = fields.CharField(max_length=50, null=True, description="供应商编码快照")
+    supplier_name = fields.CharField(max_length=200, null=True, description="供应商名称快照")
+    supplier_contact = fields.CharField(max_length=100, null=True, description="供应商联系人快照")
+    supplier_phone = fields.CharField(max_length=30, null=True, description="供应商联系电话快照")
+
+    # 经办部门（id + 名称快照）：发料时可选，没传留空（不拿制单人部门顶替）
+    department_id = fields.IntField(null=True, description="经办部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="经办部门名称快照")
+
+    # 附件
+    attachments = fields.JSONField(null=True, description="附件列表")
+
     # 创建更新信息
 
     # 软删除字段
@@ -262,6 +315,89 @@ class OutsourceMaterialIssue(BaseModel):
     def __str__(self):
         """字符串表示"""
         return f"{self.code} - {self.material_name} ({self.quantity} {self.unit})"
+
+
+class OutsourceMaterialIssueItem(DocumentLineDualQuantityMixin, BaseModel):
+    """
+    委外发料单明细
+
+    发料信息的真源：每种物料（按批号拆开）一行，仓库 / 库位 / 批号 / 序列号都在行上，库存按行过账。
+
+    Attributes:
+        id: 主键ID
+        uuid: 业务ID（UUID）
+        tenant_id: 组织ID
+        issue_id: 委外发料单ID
+        line_no: 行号
+        material_id / material_code / material_name: 物料快照
+        material_spec / material_model: 规格型号（建单时取物料主数据）
+        material_unit: 单位
+        quantity: 发料数量
+        unit_cost: 发料成本快照（建单时取物料当前单位成本，取不到留空）
+        aux_quantity / aux_unit / unit_conversion_rate: 双计量
+        warehouse_id / warehouse_name: 出库仓库
+        location_id / location_name / location_code: 库位
+        batch_number: 批次号
+        production_date / expiry_date: 所发批号的生产日期 / 有效期快照
+        serial_numbers: 序列号列表
+        notes: 行备注
+        deleted_at: 删除时间（软删除）
+    """
+
+    class Meta:
+        """
+        模型元数据
+        """
+        table = "apps_kuaizhizao_outsource_material_issue_items"
+        table_description = "快格轻制造 - 委外发料单明细"
+        indexes = [
+            ("tenant_id",),
+            ("issue_id",),
+            ("material_id",),
+            ("warehouse_id",),
+        ]
+
+    # 主键
+    id = fields.IntField(pk=True, description="主键ID")
+
+    tenant_id = fields.IntField(description="租户ID")
+    issue_id = fields.IntField(description="委外发料单ID")
+    line_no = fields.IntField(null=True, description="行号")
+
+    # 物料信息
+    material_id = fields.IntField(description="物料ID")
+    material_code = fields.CharField(max_length=50, description="物料编码")
+    material_name = fields.CharField(max_length=200, description="物料名称")
+    material_spec = fields.CharField(max_length=200, null=True, description="物料规格")
+    material_model = fields.CharField(max_length=200, null=True, description="物料型号")
+    material_unit = fields.CharField(max_length=20, description="物料单位")
+
+    # 发料信息
+    quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="发料数量")
+    unit_cost = fields.DecimalField(
+        max_digits=14, decimal_places=4, null=True, description="发料成本快照（建单时物料的单位成本）"
+    )
+
+    # 仓库信息
+    warehouse_id = fields.IntField(null=True, description="仓库ID")
+    warehouse_name = fields.CharField(max_length=100, null=True, description="仓库名称")
+    location_id = fields.IntField(null=True, description="库位ID")
+    location_name = fields.CharField(max_length=100, null=True, description="库位名称")
+    location_code = fields.CharField(max_length=50, null=True, description="库位编码")
+    batch_number = fields.CharField(max_length=100, null=True, description="批次号")
+    production_date = fields.DateField(null=True, description="生产日期（所发批号在批号档案里的快照）")
+    expiry_date = fields.DateField(null=True, description="到期日期")
+    serial_numbers = fields.JSONField(null=True, description="序列号列表（JSON格式）")
+
+    # 备注
+    notes = fields.TextField(null=True, description="行备注")
+
+    # 软删除字段
+    deleted_at = fields.DatetimeField(null=True, description="删除时间（软删除）")
+
+    def __str__(self):
+        """字符串表示"""
+        return f"[{self.line_no}] {self.material_name} ({self.quantity} {self.material_unit})"
 
 
 class OutsourceMaterialReceipt(BaseModel):

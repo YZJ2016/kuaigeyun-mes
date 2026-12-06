@@ -37,6 +37,10 @@ import { getInboundLifecycle } from '../../../../utils/inboundLifecycle';
 import { renderInboundReceiptTypeMarkerTag } from '../../shared/warehouseMarkerTags';
 import { buildPurchaseReceiptDetailFinanceColumns } from '../../shared/warehouseLineDetailColumns';
 import {
+  DocumentAttachmentsReadonly,
+  documentAttachmentsFromRecord,
+} from '../../../../components/DocumentAttachmentsReadonly';
+import {
   inboundDocumentTrackingType,
   resolveInboundHubOperator,
   type InboundHubOrder,
@@ -120,6 +124,10 @@ export const InboundDetailDrawer: React.FC<InboundDetailDrawerProps> = ({
   const nextSteps = lifecycle?.nextStepSuggestions;
 
   const code = String(effective.receipt_code || effective.return_code || '').trim();
+  const detailAttachments = useMemo(
+    () => documentAttachmentsFromRecord(effective as { attachments?: unknown }),
+    [effective],
+  );
   const title = editMode
     ? `${t('common.edit')}${code ? ` - ${code}` : ''}`
     : `${
@@ -217,6 +225,17 @@ export const InboundDetailDrawer: React.FC<InboundDetailDrawerProps> = ({
               },
             ]
           : []),
+        ...(effective.sales_order_code &&
+        (effective.receipt_type === 'finished_goods' ||
+          effective.receipt_type === 'semi_finished_goods')
+          ? [
+              {
+                // 来源销售订单：随来源工单带到入库单表头
+                title: t('app.kuaizhizao.warehouseInbound.field.sourceSalesOrder'),
+                dataIndex: 'sales_order_code' as const,
+              },
+            ]
+          : []),
         ...(effective.picking_code
           ? [
               {
@@ -248,6 +267,20 @@ export const InboundDetailDrawer: React.FC<InboundDetailDrawerProps> = ({
           dataIndex: 'operator_name',
           render: (_, record) => resolveInboundHubOperator(record) || '-',
         },
+        ...(effective.receipt_type === 'production_return' ||
+        effective.receipt_type === 'finished_goods' ||
+        effective.receipt_type === 'semi_finished_goods'
+          ? [
+              {
+                // 经办部门（id + 名称快照）：生产退料没传时取来源领料单的领用部门，其次制单人所在部门；
+                // 成品 / 半成品入库没传时取入库人所在部门，其次制单人所在部门
+                title: t('field.document.department'),
+                dataIndex: 'department_name' as const,
+                render: (_: unknown, record: InboundDetailRecord) =>
+                  String(record.department_name ?? '').trim() || '—',
+              },
+            ]
+          : []),
         ...(effective.receipt_type === 'purchase'
           ? [
               {
@@ -385,8 +418,19 @@ export const InboundDetailDrawer: React.FC<InboundDetailDrawerProps> = ({
               },
             ]
           : []),
+        ...(detailAttachments.length
+          ? [
+              {
+                title: t('app.kuaizhizao.warehouseInbound.field.attachments'),
+                dataIndex: 'attachments' as const,
+                span: 3,
+                render: () => <DocumentAttachmentsReadonly attachments={detailAttachments} />,
+              },
+            ]
+          : []),
       ] as ProDescriptionsItemProps<InboundDetailRecord>[]),
     [
+      detailAttachments,
       effective.buyer_name,
       effective.currency,
       effective.customer_name,
@@ -397,6 +441,7 @@ export const InboundDetailDrawer: React.FC<InboundDetailDrawerProps> = ({
       effective.purchase_order_code,
       effective.receipt_type,
       effective.receiver_name,
+      effective.sales_order_code,
       effective.supplier_name,
       effective.tax_rate,
       effective.work_order_code,

@@ -64,6 +64,10 @@ class DemandBase(BaseSchema):
     # 销售信息（销售订单专用）
     salesman_id: Optional[int] = Field(None, description="销售员ID")
     salesman_name: Optional[str] = Field(None, max_length=100, description="销售员姓名")
+
+    # 需求部门（手工计划录入；由销售订单下推的随订单部门带过来）
+    department_id: Optional[int] = Field(None, description="部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     
     # 物流信息（销售订单专用）
     shipping_address: Optional[str] = Field(None, description="收货地址")
@@ -74,6 +78,7 @@ class DemandBase(BaseSchema):
     priority: int = Field(5, ge=1, le=10, description="优先级（1=高、5=中、10=低）")
     
     notes: Optional[str] = Field(None, description="备注")
+    attachments: Optional[list] = Field(None, description="附件列表")
     
     @model_validator(mode='after')
     def validate_demand_type_fields(self):
@@ -161,11 +166,14 @@ class DemandUpdate(BaseSchema):
     review_remarks: Optional[str] = Field(None, description="审核备注")
     salesman_id: Optional[int] = Field(None, description="销售员ID")
     salesman_name: Optional[str] = Field(None, max_length=100, description="销售员姓名")
+    department_id: Optional[int] = Field(None, description="部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     shipping_address: Optional[str] = Field(None, description="收货地址")
     shipping_method: Optional[str] = Field(None, max_length=50, description="发货方式")
     payment_terms: Optional[str] = Field(None, max_length=100, description="付款条件")
     priority: Optional[int] = Field(None, ge=1, le=10, description="优先级（1=高、5=中、10=低）")
     notes: Optional[str] = Field(None, description="备注")
+    attachments: Optional[list] = Field(None, description="附件列表")
 
 
 class DemandResponse(DemandBase):
@@ -236,6 +244,8 @@ class DemandListResponse(BaseSchema):
     created_by_name: Optional[str] = Field(None, description="创建人姓名")
     updated_by: Optional[int] = Field(None, description="更新人ID")
     updated_by_name: Optional[str] = Field(None, description="更新人姓名")
+    department_id: Optional[int] = Field(None, description="部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     lifecycle: Optional[dict] = Field(None, description="生命周期（后端计算）")
     # 下推信息
     pushed_to_computation: bool = Field(False, description="是否已下推到需求计算")
@@ -257,6 +267,7 @@ class DemandListResponse(BaseSchema):
 
 class DemandItemBase(BaseSchema):
     """统一需求明细基础schema"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传时由后端按保存顺序续编）")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
@@ -328,6 +339,8 @@ class DemandItemResponse(DemandItemBase):
     uuid: str = Field(..., description="业务ID（UUID）")
     tenant_id: int = Field(..., description="租户ID")
     demand_id: int = Field(..., description="需求ID")
+    # 来源行回链（由销售订单 / 销售预测下推时记上游明细行 id；手工计划为空）
+    source_item_id: Optional[int] = Field(None, description="来源明细行ID（销售订单行 / 销售预测明细）")
     created_at: datetime = Field(..., description="创建时间")
     updated_at: datetime = Field(..., description="更新时间")
     

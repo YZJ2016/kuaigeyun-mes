@@ -53,10 +53,12 @@ class ProductionPickingBase(BaseSchema):
     review_status: str = Field("待审核", max_length=20, description="审核状态")
     review_remarks: Optional[str] = Field(None, description="审核备注")
     notes: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
 
 class ProductionPickingBlankItemCreate(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """生产领料空白建单明细行"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传按明细顺序）")
     work_order_id: Optional[int] = Field(None, description="来源工单ID（按行）")
     work_order_code: Optional[str] = Field(None, max_length=50, description="来源工单编码（按行）")
     material_id: int = Field(..., description="物料ID")
@@ -70,7 +72,10 @@ class ProductionPickingBlankItemCreate(DocumentLineDualQuantitySchemaMixin, Base
     location_id: Optional[int] = Field(None, description="库位ID")
     location_code: Optional[str] = Field(None, max_length=50, description="库位编码")
     batch_number: Optional[str] = Field(None, max_length=50, description="批次号")
+    production_date: Optional[date] = Field(None, description="生产日期（不传按批号档案快照）")
+    expiry_date: Optional[date] = Field(None, description="有效期（不传按批号档案快照）")
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
+    notes: Optional[str] = Field(None, description="行备注")
 
 
 class ProductionPickingCreate(ProductionPickingBase):
@@ -97,12 +102,15 @@ class ProductionPickingItemEditLine(DocumentLineDualQuantitySchemaMixin, BaseSch
         None,
         description="多批号分摊；保存时按批拆明细",
     )
+    production_date: Optional[date] = Field(None, description="生产日期（不传按批号档案快照）")
+    expiry_date: Optional[date] = Field(None, description="有效期（不传按批号档案快照）")
     notes: Optional[str] = Field(None, description="明细备注")
 
 
 class ProductionPickingUpdate(BaseSchema):
     """生产领料单更新（确认领料前可改备注/领料人/明细数量与仓库）"""
     notes: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
     picker_id: Optional[int] = Field(None, description="领料人ID")
     picker_name: Optional[str] = Field(None, max_length=100, description="领料人姓名")
     picking_time: Optional[datetime] = Field(None, description="制单日期/领料业务日")
@@ -175,8 +183,9 @@ class ProductionPickingWithItemsResponse(ProductionPickingResponse):
     )
 
 
-class ProductionPickingPullLineCreate(BaseSchema):
-    """生产领料 — 工单加载录入行"""
+class ProductionPickingPullLineCreate(DocumentLineDualQuantitySchemaMixin, BaseSchema):
+    """生产领料 — 工单 / 补料申请加载录入行"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传按明细顺序）")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
@@ -187,7 +196,10 @@ class ProductionPickingPullLineCreate(BaseSchema):
     location_id: Optional[int] = Field(None, description="库位ID（明细行）")
     location_code: Optional[str] = Field(None, max_length=50, description="库位编码（明细行）")
     batch_number: Optional[str] = Field(None, max_length=50, description="批次号")
+    production_date: Optional[date] = Field(None, description="生产日期（不传按批号档案快照）")
+    expiry_date: Optional[date] = Field(None, description="有效期（不传按批号档案快照）")
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
+    notes: Optional[str] = Field(None, description="行备注")
 
 
 class ProductionPickingPullFromWorkOrderRequest(BaseSchema):
@@ -202,6 +214,7 @@ class ProductionPickingPullFromWorkOrderRequest(BaseSchema):
     pick_department_name: Optional[str] = Field(None, max_length=100, description="领用部门名称")
     picking_time: Optional[datetime] = Field(None, description="制单日期/领料业务日")
     notes: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
     lines: List[ProductionPickingPullLineCreate] = Field(..., min_length=1, description="领料明细")
 
 
@@ -218,6 +231,7 @@ class ProductionPickingPullFromMaterialCallRequest(BaseSchema):
     pick_department_name: Optional[str] = Field(None, max_length=100, description="领用部门名称")
     picking_time: Optional[datetime] = Field(None, description="制单日期/领料业务日")
     notes: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
     lines: List[ProductionPickingPullLineCreate] = Field(..., min_length=1, description="领料明细")
 
 
@@ -225,6 +239,7 @@ class ProductionPickingPullFromMaterialCallRequest(BaseSchema):
 
 class ProductionPickingItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """生产领料单明细基础schema"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传按明细顺序）")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
@@ -241,6 +256,7 @@ class ProductionPickingItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema)
     status: str = Field("待领料", max_length=20, description="领料状态")
     picking_time: Optional[datetime] = Field(None, description="实际领料时间")
     batch_number: Optional[str] = Field(None, max_length=50, description="批次号")
+    production_date: Optional[date] = Field(None, description="生产日期（所涉批号在批号档案里的快照）")
     expiry_date: Optional[datetime] = Field(None, description="到期日期")
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
     notes: Optional[str] = Field(None, description="备注")
@@ -293,6 +309,10 @@ class ProductionReturnBase(BaseSchema):
     review_status: str = Field("待审核", max_length=20, description="审核状态")
     review_remarks: Optional[str] = Field(None, description="审核备注")
     notes: Optional[str] = Field(None, description="备注")
+    # 经办部门（id + 名称快照）：没传时取来源领料单的领用部门，其次制单人所在部门
+    department_id: Optional[int] = Field(None, description="经办部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="经办部门名称")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
 
 class ProductionReturnCreate(ProductionReturnBase):
@@ -342,6 +362,7 @@ class ProductionReturnListResponse(ProductionReturnResponse):
 
 class ProductionReturnItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """生产退料单明细基础schema"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传按明细顺序）")
     picking_item_id: Optional[int] = Field(None, description="领料单明细ID")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
@@ -356,6 +377,7 @@ class ProductionReturnItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     status: str = Field("待退料", max_length=20, description="退料状态")
     return_time: Optional[datetime] = Field(None, description="实际退料时间")
     batch_number: Optional[str] = Field(None, max_length=50, description="批次号")
+    production_date: Optional[date] = Field(None, description="生产日期（所涉批号在批号档案里的快照）")
     expiry_date: Optional[datetime] = Field(None, description="到期日期")
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
     notes: Optional[str] = Field(None, description="备注")
@@ -440,6 +462,10 @@ class ProductionReturnPreviewPicking(BaseSchema):
     picking_id: int = Field(..., description="领料单ID")
     picking_code: str = Field(..., description="领料单编码")
     status: str = Field(..., description="领料单状态")
+    # 领用部门（id + 编码 + 名称快照）：退料单的经办部门默认取它
+    pick_department_id: Optional[int] = Field(None, description="领用部门ID")
+    pick_department_code: Optional[str] = Field(None, description="领用部门编码")
+    pick_department_name: Optional[str] = Field(None, description="领用部门名称")
     lines: List[InboundCreatePreviewLine] = Field(default_factory=list, description="可退料明细")
 
 
@@ -552,6 +578,8 @@ class FinishedGoodsReceiptBase(BaseSchema):
     receipt_time: Optional[datetime] = Field(None, description="实际入库时间")
     receiver_id: Optional[int] = Field(None, description="入库人ID")
     receiver_name: Optional[str] = Field(None, max_length=100, description="入库人姓名")
+    department_id: Optional[int] = Field(None, description="经办部门ID（没传取入库人 / 制单人所在部门）")
+    department_name: Optional[str] = Field(None, max_length=100, description="经办部门名称")
     reviewer_id: Optional[int] = Field(None, description="审核人ID")
     reviewer_name: Optional[str] = Field(None, max_length=100, description="审核人姓名")
     review_time: Optional[datetime] = Field(None, description="审核时间")
@@ -560,6 +588,7 @@ class FinishedGoodsReceiptBase(BaseSchema):
     status: str = Field("待入库", max_length=20, description="入库状态")
     total_quantity: float = Field(0, ge=0, description="总入库数量")
     notes: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
 
 class FinishedGoodsReceiptCreate(FinishedGoodsReceiptBase):
@@ -626,7 +655,8 @@ class FinishedGoodsReceiptWithItemsResponse(FinishedGoodsReceiptResponse):
 
 class FinishedGoodsReceiptItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """成品入库单明细基础schema"""
-    work_order_id: Optional[int] = Field(None, description="来源工单ID（按行）")
+    line_no: Optional[int] = Field(None, ge=1, description="行号（没带按明细顺序续编）")
+    work_order_id: Optional[int] = Field(None, description="来源工单ID（按行；没传时跟随表头工单）")
     work_order_code: Optional[str] = Field(None, max_length=50, description="来源工单编码（按行）")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
@@ -639,13 +669,14 @@ class FinishedGoodsReceiptItemBase(DocumentLineDualQuantitySchemaMixin, BaseSche
     receipt_quantity: float = Field(..., gt=0, description="入库数量")
     qualified_quantity: float = Field(..., ge=0, description="合格数量")
     unqualified_quantity: float = Field(..., ge=0, description="不合格数量")
-    warehouse_id: Optional[int] = Field(None, description="行入库仓库ID（空白建单明细仓；缺省回落表头）")
+    warehouse_id: Optional[int] = Field(None, description="行入库仓库ID（没传时跟随表头仓库；落库后行仓库是真源）")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="行入库仓库名称")
 
     location_id: Optional[int] = Field(None, description="库位ID")
     location_code: Optional[str] = Field(None, max_length=50, description="库位编码")
     batch_number: Optional[str] = Field(None, max_length=50, description="批次号")
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
+    production_date: Optional[date] = Field(None, description="生产日期（没填取单据日期）")
     expiry_date: Optional[datetime] = Field(None, description="到期日期")
     quality_status: str = Field("合格", max_length=20, description="质量状态")
     quality_inspection_id: Optional[int] = Field(None, description="质量检验单ID")
@@ -693,6 +724,8 @@ class SemiFinishedGoodsReceiptBase(BaseSchema):
     receipt_time: Optional[datetime] = Field(None, description="实际入库时间")
     receiver_id: Optional[int] = Field(None, description="入库人ID")
     receiver_name: Optional[str] = Field(None, max_length=100, description="入库人姓名")
+    department_id: Optional[int] = Field(None, description="经办部门ID（没传取入库人 / 制单人所在部门）")
+    department_name: Optional[str] = Field(None, max_length=100, description="经办部门名称")
     reviewer_id: Optional[int] = Field(None, description="审核人ID")
     reviewer_name: Optional[str] = Field(None, max_length=100, description="审核人姓名")
     review_time: Optional[datetime] = Field(None, description="审核时间")
@@ -701,6 +734,7 @@ class SemiFinishedGoodsReceiptBase(BaseSchema):
     status: str = Field("待入库", max_length=20, description="入库状态")
     total_quantity: float = Field(0, ge=0, description="总入库数量")
     notes: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
 
 class SemiFinishedGoodsReceiptCreate(SemiFinishedGoodsReceiptBase):
@@ -755,21 +789,29 @@ class SemiFinishedGoodsReceiptWithItemsResponse(SemiFinishedGoodsReceiptResponse
 
 
 class SemiFinishedGoodsReceiptItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
-    """半成品入库单明细基础 schema"""
+    """半成品入库单明细基础 schema（行字段与成品入库明细一致）"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号（没带按明细顺序续编）")
+    work_order_id: Optional[int] = Field(None, description="来源工单ID（按行；没传时跟随表头工单）")
+    work_order_code: Optional[str] = Field(None, max_length=50, description="来源工单编码（按行）")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
     material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
+    material_model: Optional[str] = Field(None, max_length=200, description="物料型号")
+    partner_material_code: Optional[str] = Field(None, max_length=100, description="客户料号")
+    partner_material_name: Optional[str] = Field(None, max_length=200, description="客户品名")
     material_unit: str = Field(..., max_length=20, description="物料单位")
     receipt_quantity: float = Field(..., gt=0, description="入库数量")
     qualified_quantity: float = Field(..., ge=0, description="合格数量")
     unqualified_quantity: float = Field(..., ge=0, description="不合格数量")
-    warehouse_id: Optional[int] = Field(None, description="行入库仓库ID（空白建单明细仓；缺省回落表头）")
+    warehouse_id: Optional[int] = Field(None, description="行入库仓库ID（没传时跟随表头仓库；落库后行仓库是真源）")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="行入库仓库名称")
 
     location_id: Optional[int] = Field(None, description="库位ID")
     location_code: Optional[str] = Field(None, max_length=50, description="库位编码")
     batch_number: Optional[str] = Field(None, max_length=50, description="批次号")
+    serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
+    production_date: Optional[date] = Field(None, description="生产日期（没填取单据日期）")
     expiry_date: Optional[datetime] = Field(None, description="到期日期")
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
     quality_status: str = Field("合格", max_length=20, description="质量状态")

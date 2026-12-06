@@ -4,8 +4,8 @@
  */
 
 import React, { useMemo } from 'react';
-import { Button, Descriptions, Result, Space, Table, Typography } from 'antd';
-import { PrinterOutlined } from '@ant-design/icons';
+import { Button, Descriptions, Result, Space, Table, Tooltip, Typography } from 'antd';
+import { PrinterOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { ProDescriptionsItemProps } from '@ant-design/pro-components';
 import {
@@ -21,10 +21,10 @@ import { rowActionKind } from '../../../../../../components/uni-action';
 import { useResourcePermissions } from '../../../../../../hooks/useResourcePermissions';
 import { useKuaizhizaoPrintModal } from '../../../../hooks/useKuaizhizaoPrintModal';
 import { getSalesForecastLifecycle } from '../../../../utils/salesForecastLifecycle';
-import type { SalesForecast } from '../../../../services/sales-forecast';
+import type { SalesForecast, SalesForecastItem } from '../../../../services/sales-forecast';
 import { alignDescriptionColumns } from '../../shared/documentFieldAlignment';
 import { buildDocumentLineAuxQuantityDetailColumn } from '../../../../../../components/quantity-with-unit';
-import { formatDateBySiteSetting } from '../../../../../../utils/format';
+import { formatDateBySiteSetting, formatQuantity } from '../../../../../../utils/format';
 import {
   CustomFieldsDetailSection,
   hasCustomFieldsDetailContent,
@@ -58,6 +58,19 @@ function formatForecastPeriod(period: string | undefined, t: (key: string) => st
   };
   return periodMap[period] || period;
 }
+
+/** 「已冲销/未冲销」列头：带口径说明（只算被销售订单冲销的量，与下推进度不是一个口径） */
+export const SalesForecastConsumedOverOpenTitle: React.FC = () => {
+  const { t } = useTranslation();
+  return (
+    <Space size={4}>
+      {t('app.kuaizhizao.salesForecast.consumedOverOpen')}
+      <Tooltip title={t('app.kuaizhizao.salesForecast.consumedOverOpenTip')}>
+        <QuestionCircleOutlined style={{ color: 'var(--ant-color-text-tertiary)' }} />
+      </Tooltip>
+    </Space>
+  );
+};
 
 export type SalesForecastDetailDrawerProps = {
   open: boolean;
@@ -248,10 +261,17 @@ export const SalesForecastDetailDrawer: React.FC<SalesForecastDetailDrawerProps>
               size="small"
               rowKey="id"
               tableLayout="fixed"
-              style={{ minWidth: 880 }}
+              style={{ minWidth: 1068 }}
               dataSource={effective.items || []}
               pagination={false}
               columns={[
+                /* 行标识：行号按保存顺序编（后端落 line_no，这里按当前行序显示） */
+                {
+                  title: t('app.kuaizhizao.salesOrder.lineNo'),
+                  dataIndex: 'line_no',
+                  width: 56,
+                  render: (_: unknown, __: unknown, index: number) => index + 1,
+                },
                 { title: t('app.kuaizhizao.salesForecast.materialCode'), dataIndex: 'material_code', width: 140 },
                 {
                   title: t('app.kuaizhizao.salesForecast.materialName'),
@@ -266,6 +286,20 @@ export const SalesForecastDetailDrawer: React.FC<SalesForecastDetailDrawerProps>
                   align: 'right',
                 },
                 buildDocumentLineAuxQuantityDetailColumn({ t, width: 120 }),
+                /* 执行进度：已被销售订单冲销的数量 / 未冲销量（后端按行返回） */
+                {
+                  title: <SalesForecastConsumedOverOpenTitle />,
+                  dataIndex: 'consumed_quantity',
+                  width: 132,
+                  align: 'right',
+                  render: (_: unknown, record: SalesForecastItem) => (
+                    <span style={{ whiteSpace: 'nowrap' }}>
+                      {formatQuantity(record.consumed_quantity ?? 0)}
+                      {' / '}
+                      {record.open_quantity == null ? '-' : formatQuantity(record.open_quantity)}
+                    </span>
+                  ),
+                },
                 {
                   title: t('app.kuaizhizao.salesForecast.forecastDate'),
                   dataIndex: 'forecast_date',

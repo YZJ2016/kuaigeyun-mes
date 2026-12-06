@@ -361,6 +361,9 @@ class QualityComplaintService(AppBaseService[QualityComplaint]):
 
         if approval_instance and approval_instance_finished_on_submit(approval_instance):
             return await self.approve(tenant_id, complaint_id, user)
+        # 该投诉类型未启用审批时，提交即进入处理中，避免停在待审核且没有审批实例。
+        if approval_instance is None:
+            return await self.approve(tenant_id, complaint_id, user)
         return self._to_response(row)
 
     async def approve(

@@ -11,6 +11,7 @@ import {
   type ProFormInstance,
 } from '@ant-design/pro-components';
 import { App, Button, Col, Form as AntForm, Input, Modal, Row, Select, Space, Spin, Table, Tag, Typography, Descriptions } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import { ArrowLeftOutlined, DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined, PlayCircleOutlined, SnippetsOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
@@ -89,6 +90,17 @@ import {
 } from './warehouseTrackingFlags';
 import { useWarehouseDepartmentOptions } from './warehouseDepartmentOptions';
 import { useWarehouseLocationOptions } from '../../../hooks/useWarehouseLocationOptions';
+import {
+  DocumentLineDualQuantity,
+  buildDocumentLineAuxQuantityDetailColumn,
+} from '../../../../../components/quantity-with-unit';
+import { fetchMaterialForUnitSelectCache } from '../../../../../components/material-unit-select';
+import {
+  coerceDocumentLineQuantity,
+  documentLineDualQuantityForPush,
+  pickDocumentLineDualQuantityFields,
+  type DocumentDualQuantityValue,
+} from '../../../../../utils/materialDualQuantity';
 
 type OrderLike = {
   id?: number;
@@ -119,6 +131,10 @@ type ItemLike = {
   material_name?: string;
   material_spec?: string | null;
   material_unit?: string | null;
+  /** 副数量三字段：有副单位的物料按固定换算随主数量联动 */
+  aux_quantity?: number | string | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | string | null;
   quantity?: number;
   unit_price?: number;
   amount?: number;
@@ -199,6 +215,88 @@ const itemStatusKeys: Record<string, { key: string; color: string }> = {
   pending: { key: 'app.kuaizhizao.warehouseCommon.statusPending', color: 'default' },
   consumed: { key: 'app.kuaizhizao.warehouseCommon.itemStatusConsumed', color: 'success' },
   produced: { key: 'app.kuaizhizao.warehouseCommon.itemStatusProduced', color: 'success' },
+};
+
+type ItemFormLike = {
+  getFieldValue: (name: string) => unknown;
+  setFieldsValue: (values: Record<string, unknown>) => void;
+};
+
+/** 弹窗关闭即销毁表单，实例在弹窗挂载后才有：放在 shouldUpdate 的渲染函数里现取 */
+type ItemFormGetter = () => ItemFormLike | null | undefined;
+
+const readAuxNumber = (raw: unknown): number | null | undefined => {
+  if (raw == null || raw === '') return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+};
+
+/** 组件行弹窗的副数量栏：物料有副单位时随主数量按固定换算联动，也可直接录副数量反算主数量；没有副单位时不可录 */
+const ItemAuxQuantityInput: React.FC<{
+  form: ItemFormLike;
+  materialId: number | null;
+}> = ({ form, materialId }) => {
+  const [material, setMaterial] = useState<Material | null>(null);
+  useEffect(() => {
+    if (!materialId) {
+      setMaterial(null);
+      return;
+    }
+    let cancelled = false;
+    fetchMaterialForUnitSelectCache(materialId).then((m) => {
+      if (!cancelled) setMaterial(m ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [materialId]);
+  if (!form) return null;
+  // 空值要传 undefined：组件用 ?? 回退到物料的副单位，空字符串不会触发回退
+  const rawAuxUnit = form.getFieldValue('aux_unit');
+  const value: DocumentDualQuantityValue = {
+    quantity: coerceDocumentLineQuantity(form.getFieldValue('quantity')),
+    material_unit: String(form.getFieldValue('material_unit') ?? ''),
+    aux_quantity: readAuxNumber(form.getFieldValue('aux_quantity')),
+    aux_unit: rawAuxUnit == null || String(rawAuxUnit).trim() === '' ? undefined : String(rawAuxUnit),
+    unit_conversion_rate: readAuxNumber(form.getFieldValue('unit_conversion_rate')),
+  };
+  return (
+    <DocumentLineDualQuantity
+      material={material}
+      scenario="inventory"
+      part="aux"
+      quantityPrecision={4}
+      value={value}
+      onChange={(next) => {
+        // 主数量与副数量是同一个值的两种单位：联动后两个数一起写回
+        form.setFieldsValue({
+          quantity: coerceDocumentLineQuantity(next.quantity),
+          material_unit: next.material_unit,
+          aux_quantity: next.aux_quantity ?? undefined,
+          aux_unit: next.aux_unit ?? undefined,
+          unit_conversion_rate: next.unit_conversion_rate ?? undefined,
+        });
+      }}
+    />
+  );
+};
+
+const ItemAuxQuantityField: React.FC<{ getForm: ItemFormGetter }> = ({ getForm }) => {
+  const { t } = useTranslation();
+  return (
+    <AntForm.Item label={t('common.auxQuantity')} shouldUpdate>
+      {() => {
+        const form = getForm();
+        if (!form) return null;
+        return (
+          <ItemAuxQuantityInput
+            form={form}
+            materialId={Number(form.getFieldValue('material_id')) || null}
+          />
+        );
+      }}
+    </AntForm.Item>
+  );
 };
 
 export const AssemblyDisassemblyOrdersPage: React.FC<{
@@ -735,6 +833,9 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
           location_code: item.location_code || undefined,
           batch_number: item.batch_number,
           quantity: item.quantity,
+          aux_quantity: item.aux_quantity ?? undefined,
+          aux_unit: item.aux_unit ?? undefined,
+          unit_conversion_rate: item.unit_conversion_rate ?? undefined,
           unit_price: item.unit_price,
           remarks: item.remarks,
         });
@@ -804,6 +905,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
           location_id: values.location_id ?? null,
           location_code: values.location_code || null,
           remarks: values.remarks,
+          ...pickDocumentLineDualQuantityFields(values),
         });
         messageApi.success(config.updateItemSuccessText || t('app.kuaizhizao.warehouseCommon.updateItemSuccess', { noun: config.actionNoun }));
       } else {
@@ -814,6 +916,11 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
             ? itemBatchAllocs.filter((a) => String(a.batchNo).trim() && Number(a.quantity) > 0)
             : [{ batchNo: String(values.batch_number ?? ''), quantity: itemQty }];
         for (const line of batchLines) {
+          // 按批号拆成多行时，副数量按这一行的主数量占比折算，行换算率原样带
+          const lineAuxFields = documentLineDualQuantityForPush(values, {
+            sourcePrimaryQty: itemQty,
+            pushPrimaryQty: Number(line.quantity),
+          });
           await api.createItem(String(currentOrderId), {
             material_id: values.material_id,
             material_code: values.material_code || '',
@@ -822,6 +929,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
             unit_price: Number(values.unit_price || 0),
             batch_number: line.batchNo || undefined,
             ...lineMaterialFields,
+            ...lineAuxFields,
             warehouse_id: lineWarehouseId,
             warehouse_name: values.warehouse_name || undefined,
             location_id: values.location_id ?? undefined,
@@ -940,8 +1048,6 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
       dataIndex: 'department_name',
       width: 110,
       minWidth: 110,
-      uniTableKeepWidth: true,
-      resizable: false,
       ellipsis: true,
       hideInSearch: true,
       render: (_, r) =>
@@ -1193,6 +1299,8 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
       },
       { title: t('common.quantity'), dataIndex: 'quantity', width: 90, align: 'right' as const, render: formatQuantity },
       { title: t('common.unit'), dataIndex: 'material_unit', width: 70, render: (v: unknown) => (v ? String(v) : '—') },
+      // 副数量：共用列构造器返回的是宽松类型，这里按明细行类型收窄
+      buildDocumentLineAuxQuantityDetailColumn({ t }) as ColumnsType<ItemLike>[number],
       {
         title: t('app.kuaizhizao.warehouseCommon.colUnitPrice'),
         dataIndex: 'unit_price',
@@ -1536,7 +1644,13 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
           }}
           onChange={(value, material) => {
             const mid = Array.isArray(value) ? value[0] : value;
-            itemFormRef.current?.setFieldsValue({ batch_number: undefined });
+            // 换了物料：批号与按旧物料换算出的副数量都要重选（新物料的副数量随主数量重新联动）
+            itemFormRef.current?.setFieldsValue({
+              batch_number: undefined,
+              aux_quantity: undefined,
+              aux_unit: undefined,
+              unit_conversion_rate: undefined,
+            });
             const mat = Array.isArray(material) ? material[0] : material;
             void syncItemOutboundBatch(mat, typeof mid === 'number' ? mid : undefined);
           }}
@@ -1601,7 +1715,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
           </AntForm.Item>
         ) : null}
         <Row gutter={16}>
-          <Col span={12}>
+          <Col span={8}>
             <ProFormDigit
               name="quantity"
               label={t('common.quantity')}
@@ -1610,12 +1724,25 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
               fieldProps={{ precision: 2 }}
             />
           </Col>
-          <Col span={12}>
+          <Col span={8}>
             <AntForm.Item name="material_unit" label={t('common.unit')}>
               <Input readOnly />
             </AntForm.Item>
           </Col>
+          <Col span={8}>
+            <ItemAuxQuantityField getForm={() => itemFormRef.current} />
+          </Col>
         </Row>
+        {/* 副数量三字段注册成表单字段，提交才会带上 */}
+        <AntForm.Item name="aux_quantity" hidden>
+          <Input />
+        </AntForm.Item>
+        <AntForm.Item name="aux_unit" hidden>
+          <Input />
+        </AntForm.Item>
+        <AntForm.Item name="unit_conversion_rate" hidden>
+          <Input />
+        </AntForm.Item>
         <ProFormDigit name="unit_price" label={t('app.kuaizhizao.warehouseCommon.colUnitPrice')} min={0} fieldProps={{ precision: 2 }} />
         <ProFormTextArea name="remarks" label={t('common.remark')} placeholder={t('app.kuaizhizao.warehouseCommon.placeholderRemarks')} fieldProps={{ rows: 3 }} />
         <AntForm.Item name="material_code" hidden />

@@ -71,6 +71,20 @@ export interface ReportingRecord {
   operation_name?: string;
   worker_name?: string;
   recorded_by_name?: string;
+  /** 工单产品快照（编码 / 名称取工单，规格型号 / 单位取物料主数据） */
+  product_id?: number | null;
+  product_code?: string | null;
+  product_name?: string | null;
+  product_spec?: string | null;
+  product_model?: string | null;
+  product_unit?: string | null;
+  /** 经办部门（id + 名称快照） */
+  department_id?: number | null;
+  department_name?: string | null;
+  /** 末道工序入库仓库 */
+  inbound_warehouse_id?: number | null;
+  inbound_warehouse_name?: string | null;
+  attachments?: Array<{ uid?: string; name?: string; url?: string; [key: string]: unknown }> | null;
   reported_quantity?: number;
   qualified_quantity?: number;
   unqualified_quantity?: number;
@@ -91,6 +105,42 @@ export interface ReportingRecord {
     receipt_code?: string | null;
   }>;
   [key: string]: unknown;
+}
+
+/** 从报工开的报废记录（报工详情里的「报废记录」区） */
+export interface ScrapRecordOfReporting {
+  id: number;
+  uuid?: string;
+  code?: string;
+  /** 报废日期 */
+  scrap_date?: string | null;
+  reporting_record_id?: number | null;
+  work_order_code?: string;
+  operation_name?: string;
+  product_id?: number | null;
+  product_code?: string | null;
+  product_name?: string;
+  product_spec?: string | null;
+  product_model?: string | null;
+  product_unit?: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
+  scrap_quantity?: number;
+  unit_cost?: number | null;
+  total_cost?: number | null;
+  scrap_reason?: string;
+  /** 报废类型（process/material/quality/equipment/other） */
+  scrap_type?: string;
+  warehouse_id?: number | null;
+  warehouse_name?: string | null;
+  /** draft / confirmed / cancelled */
+  status?: string;
+  confirmed_at?: string | null;
+  confirmed_by_name?: string | null;
+  created_by_name?: string | null;
+  remarks?: string | null;
+  attachments?: Array<{ uid?: string; name?: string; url?: string; [key: string]: unknown }> | null;
+  created_at?: string;
 }
 
 export interface ReportingListParams {
@@ -200,6 +250,13 @@ export const reportingApi = {
     apiRequest<ReportingDetailedStatistics>('/apps/kuaizhizao/reporting/statistics', { method: 'GET', params }),
   recordScrap: async (recordId: string, data: any, options?: { stationOperatorSession?: boolean }) =>
     apiRequest(`/apps/kuaizhizao/reporting/${recordId}/scrap`, { method: 'POST', data, ...options }),
+  listScrapRecords: async (recordId: string): Promise<ScrapRecordOfReporting[]> => {
+    const raw = await apiRequest<ScrapRecordOfReporting[]>(
+      `/apps/kuaizhizao/reporting/${recordId}/scrap-records`,
+      { method: 'GET' },
+    );
+    return Array.isArray(raw) ? raw : [];
+  },
   recordDefect: async (recordId: string, data: any, options?: { stationOperatorSession?: boolean }) =>
     apiRequest(`/apps/kuaizhizao/reporting/${recordId}/defect`, { method: 'POST', data, ...options }),
   correct: async (recordId: string, data: any) => {

@@ -80,6 +80,14 @@ class ReportingRecord(BaseModel):
     work_order_code = fields.CharField(max_length=50, description="工单编码")
     work_order_name = fields.CharField(max_length=200, description="工单名称")
 
+    # 工单产品快照：id / 编码 / 名称取工单，规格型号 / 单位取物料主数据（列表与下游单据不再回查工单）
+    product_id = fields.IntField(null=True, description="工单产品ID（物料）")
+    product_code = fields.CharField(max_length=50, null=True, description="工单产品编码")
+    product_name = fields.CharField(max_length=200, null=True, description="工单产品名称")
+    product_spec = fields.CharField(max_length=200, null=True, description="工单产品规格")
+    product_model = fields.CharField(max_length=200, null=True, description="工单产品型号")
+    product_unit = fields.CharField(max_length=20, null=True, description="工单产品单位")
+
     # 工序信息
     operation_id = fields.IntField(description="工序ID")
     operation_code = fields.CharField(max_length=50, description="工序编码")
@@ -96,6 +104,10 @@ class ReportingRecord(BaseModel):
     # 记录人员：提交报工的用户；自报工时通常与生产人员为同一人，代报工时为录入人
     recorded_by = fields.IntField(null=True, description="记录人用户ID（提交报工者）")
     recorded_by_name = fields.CharField(max_length=100, null=True, description="记录人姓名")
+
+    # 经办部门（id + 名称快照）：生产人员所在部门，小组报工或生产人员没有部门时取记录人所在部门
+    department_id = fields.IntField(null=True, description="经办部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="经办部门名称")
 
     # 报工来源渠道（X-Client-Channel 归一化码：pc/station/android/ios/mobile_h5/miniprogram/auto）
     client_channel = fields.CharField(max_length=32, null=True, description="报工来源渠道码")
@@ -133,6 +145,7 @@ class ReportingRecord(BaseModel):
     inbound_warehouse_id = fields.IntField(null=True, description="末道工序入库仓库 ID")
     inbound_warehouse_name = fields.CharField(max_length=200, null=True, description="末道工序入库仓库名称")
     remarks = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(null=True, description="附件列表")
     device_info = fields.JSONField(null=True, description="设备信息（JSON格式）")
     idempotency_key = fields.CharField(
         max_length=200,

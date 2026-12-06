@@ -162,6 +162,11 @@ export interface OutsourceWorkOrderListParams {
   planned_start_to?: string;
   created_start_date?: string;
   created_end_date?: string;
+  order_date_from?: string;
+  order_date_to?: string;
+  customer_name?: string;
+  sales_order_code?: string;
+  department_id?: number;
   order_by?: string;
 }
 
@@ -379,6 +384,13 @@ export interface OutsourceOrderListParams {
   planned_start_to?: string;
   created_start_date?: string;
   created_end_date?: string;
+  order_date_from?: string;
+  order_date_to?: string;
+  product_name?: string;
+  customer_name?: string;
+  sales_order_code?: string;
+  department_id?: number;
+  priority?: string;
   order_by?: string;
 }
 

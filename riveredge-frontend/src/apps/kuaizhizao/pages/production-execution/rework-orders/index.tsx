@@ -88,7 +88,12 @@ import {
   formDateFormItemProps,
   formDateRangeFormItemProps,
   toApiDateTimeString,
+  coerceFormDate,
+  toApiDateString,
+  nowSiteDateTimeString,
 } from '../../../../../utils/formDate';
+import { useWarehouseDepartmentOptions } from '../../warehouse-management/shared/warehouseDepartmentOptions';
+import { getPopupContainerInModal } from '../../../../../utils/modalEventIsolation';
 import { alignProColumns, alignDescriptionColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
 import type { AuditPhaseRecord } from '../../../../../components/uni-audit/AuditPhaseBadge';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
@@ -104,6 +109,7 @@ import {
   hasCustomFieldsDetailContent,
 } from '../../../../../components/custom-fields';
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
+import { WorkCenterSelectDropdown } from '../../../../master-data/components/WorkCenterSelectDropdown';
 import ReworkOrderCreateModal from '../../../components/ReworkOrderCreateModal';
 import {
   ReworkOrderProfileExtensionFields,
@@ -143,12 +149,30 @@ interface ReworkOrder {
   id?: number;
   tenant_id?: number;
   code?: string;
+  /** 返工日期（单据日期；没填取建单当天） */
+  rework_date?: string | null;
   original_work_order_id?: number;
   original_work_order_uuid?: string;
   original_work_order_code?: string;
+  /** 销售订单与客户（随原工单带出） */
+  sales_order_id?: number | null;
+  sales_order_code?: string | null;
+  customer_id?: number | null;
+  customer_name?: string | null;
+  customer_order_no?: string | null;
+  project_name?: string | null;
+  /** 原工单车间快照 */
+  workshop_id?: number | null;
+  workshop_name?: string | null;
+  /** 经办部门（id + 名称快照） */
+  department_id?: number | null;
+  department_name?: string | null;
   product_id?: number;
   product_code?: string;
   product_name?: string;
+  product_spec?: string | null;
+  product_model?: string | null;
+  product_unit?: string | null;
   quantity?: number;
   rework_reason?: string;
   rework_type?: string;
@@ -164,8 +188,6 @@ interface ReworkOrder {
   planned_end_date?: string;
   actual_start_date?: string;
   actual_end_date?: string;
-  workshop_id?: number;
-  workshop_name?: string;
   work_center_id?: number;
   work_center_name?: string;
   operator_id?: number;
@@ -314,6 +336,8 @@ const ReworkOrdersPage: React.FC = () => {
   /** 选择原工单后，产品仅限该工单的产品 */
   const [workOrderProduct, setWorkOrderProduct] = useState<{ id: number; code: string; name: string } | null>(null);
   const [workOrderProductLoading, setWorkOrderProductLoading] = useState(false);
+  // 经办部门下拉（部门树扁平化，与仓储单据表头的部门字段同一数据源）
+  const reworkDepartmentOptions = useWarehouseDepartmentOptions(true);
 
   // Drawer 相关状态
   const [detailDrawerVisible, setDetailDrawerVisible] = useState(false);
@@ -541,22 +565,64 @@ const ReworkOrdersPage: React.FC = () => {
       key: 'rework_code',
     },
     {
+      title: t('app.kuaizhizao.reworkOrder.colReworkDate'),
+      dataIndex: 'rework_date',
+      render: (text) => (text ? String(text).slice(0, 10) : '-'),
+    },
+    {
       title: t('app.kuaizhizao.reworkOrder.colOriginalWorkOrderId'),
       dataIndex: 'original_work_order_code',
+    },
+    {
+      title: t('app.kuaizhizao.reworkOrder.colSalesOrder'),
+      dataIndex: 'sales_order_code',
+      key: 'sales_order_code',
+      render: (text) => String(text || '').trim() || '-',
+    },
+    {
+      title: t('app.kuaizhizao.reworkOrder.colCustomer'),
+      dataIndex: 'customer_name',
+      key: 'customer_name',
+      render: (text) => String(text || '').trim() || '-',
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.customerOrderNo'),
+      dataIndex: 'customer_order_no',
+      key: 'customer_order_no',
+      render: (text) => String(text || '').trim() || '-',
+    },
+    {
+      title: t('field.document.projectName'),
+      dataIndex: 'project_name',
+      key: 'project_name',
+      render: (text) => String(text || '').trim() || '-',
     },
     {
       title: t('app.kuaizhizao.reworkOrder.colProductCode'),
       dataIndex: 'product_code',
     },
     {
+      // 产品：名称 +（规格 / 型号）
       title: t('app.kuaizhizao.reworkOrder.colProductName'),
       dataIndex: 'product_name',
       span: 2,
+      render: (_: unknown, record: ReworkOrder) => {
+        const extras = [record.product_spec, record.product_model]
+          .map((part) => String(part ?? '').trim())
+          .filter(Boolean);
+        return extras.length ? `${record.product_name}（${extras.join(' / ')}）` : record.product_name;
+      },
+    },
+    {
+      title: t('app.kuaizhizao.reworkOrder.colUnit'),
+      dataIndex: 'product_unit',
+      render: (text) => text || '-',
     },
     {
       title: t('app.kuaizhizao.reworkOrder.colQuantity'),
       dataIndex: 'quantity',
-      render: (_, record) => formatQuantity(record.quantity),
+      render: (_, record) =>
+        `${formatQuantity(record.quantity)}${record.product_unit ? ` ${record.product_unit}` : ''}`,
     },
     {
       title: t('app.kuaizhizao.reworkOrder.colReworkType'),
@@ -652,6 +718,11 @@ const ReworkOrdersPage: React.FC = () => {
       render: (text) => String(text || '').trim() || '-',
     },
     {
+      title: t('field.document.department'),
+      dataIndex: 'department_name',
+      render: (text) => String(text || '').trim() || '-',
+    },
+    {
       title: t('app.kuaizhizao.reworkOrder.colPlannedStart'),
       dataIndex: 'planned_start_date',
       valueType: 'dateTime',
@@ -679,14 +750,15 @@ const ReworkOrdersPage: React.FC = () => {
       render: (text) => text || 0,
     },
     {
+      // 合格 / 不合格数量取末道已完成工序行（接口派生）；还没有已完成工序时留空，不显示 0
       title: t('app.kuaizhizao.reworkOrder.colQualifiedQty'),
       dataIndex: 'qualified_quantity',
-      render: (text) => text || 0,
+      render: (text) => (text == null ? '—' : text),
     },
     {
       title: t('app.kuaizhizao.reworkOrder.colUnqualifiedQty'),
       dataIndex: 'unqualified_quantity',
-      render: (text) => text || 0,
+      render: (text) => (text == null ? '—' : text),
     },
     {
       title: t('common.remark'),
@@ -866,6 +938,41 @@ const ReworkOrdersPage: React.FC = () => {
       hideInSearch: false,
     },
     {
+      title: t('app.kuaizhizao.reworkOrder.colReworkDate'),
+      dataIndex: 'rework_date',
+      width: 110,
+      minWidth: 110,
+      uniTableKeepWidth: true,
+      resizable: false,
+      hideInSearch: true,
+      ellipsis: true,
+      render: (_, record) => (record.rework_date ? String(record.rework_date).slice(0, 10) : '-'),
+    },
+    {
+      // 销售订单 / 客户随原工单带出：主行客户名称，次行销售订单号
+      title: t('app.kuaizhizao.reworkOrder.colCustomer'),
+      dataIndex: 'customer_name',
+      key: 'customer_name',
+      width: 180,
+      minWidth: 180,
+      uniTableKeepWidth: true,
+      resizable: false,
+      hideInSearch: true,
+      ellipsis: false,
+      render: (_, record) => {
+        const customer = String(record.customer_name ?? '').trim();
+        const salesOrder = String(record.sales_order_code ?? '').trim();
+        if (!customer && !salesOrder) return '-';
+        return (
+          <UniTableStackedPrimaryCell
+            primary={customer || '-'}
+            secondary={salesOrder}
+            secondaryCopyable={false}
+          />
+        );
+      },
+    },
+    {
       title: t('app.kuaizhizao.reworkOrder.colProductName'),
       dataIndex: 'product_name',
       hideInTable: true,
@@ -885,14 +992,16 @@ const ReworkOrdersPage: React.FC = () => {
     {
       title: t('app.kuaizhizao.reworkOrder.colQuantity'),
       dataIndex: 'quantity',
-      width: 100,
-      minWidth: 100,
+      width: 110,
+      minWidth: 110,
       uniTableKeepWidth: true,
       resizable: false,
       align: 'right',
       sorter: true,
       hideInSearch: true,
-      render: (_, record) => formatQuantity(record.quantity),
+      // 返工数量带产品单位（规格型号 / 单位取物料主数据）
+      render: (_, record) =>
+        `${formatQuantity(record.quantity)}${record.product_unit ? ` ${record.product_unit}` : ''}`,
     },
     {
       title: t('app.kuaizhizao.reworkOrder.colReworkType'),
@@ -939,6 +1048,17 @@ const ReworkOrdersPage: React.FC = () => {
       resizable: false,
       hideInSearch: false,
       ellipsis: true,
+    },
+    {
+      title: t('field.document.department'),
+      dataIndex: 'department_name',
+      width: 120,
+      minWidth: 110,
+      uniTableKeepWidth: true,
+      resizable: false,
+      hideInSearch: true,
+      ellipsis: true,
+      render: (_, record) => String(record.department_name ?? '').trim() || '-',
     },
     {
       title: t('app.kuaizhizao.reworkOrder.colLifecycle'),
@@ -1207,9 +1327,9 @@ const ReworkOrdersPage: React.FC = () => {
           ),
           planned_start_date: detail.planned_start_date,
           planned_end_date: detail.planned_end_date,
-          completed_quantity: detail.completed_quantity,
-          qualified_quantity: detail.qualified_quantity,
-          unqualified_quantity: detail.unqualified_quantity,
+          rework_date: coerceFormDate(detail.rework_date) ?? undefined,
+          department_id: detail.department_id ?? undefined,
+          work_center_id: detail.work_center_id ?? undefined,
           start_work_order_operation_id:
             detail.start_work_order_operation_id
             ?? (detail.rework_operations || []).find((o: any) => o.is_start)?.work_order_operation_id
@@ -1322,6 +1442,10 @@ const ReworkOrdersPage: React.FC = () => {
         work_hours: Number(values.work_hours ?? 0),
         reported_at: toApiDateTimeString(values.reported_at) ?? toApiDateTimeString(dayjs()),
         remarks: values.remarks || undefined,
+        // 与工单报工同一口径：报工记录可带附件
+        attachments: normalizeDocumentAttachments(
+          values.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+        ),
       });
       messageApi.success(t('app.kuaizhizao.reworkOrder.reportSuccess'));
       setReportModalVisible(false);
@@ -1629,6 +1753,8 @@ const ReworkOrdersPage: React.FC = () => {
 
   const createFromWorkOrderInitialValues = useMemo(
     () => ({
+      // 返工日期默认建单当天（站点日历日）
+      rework_date: coerceFormDate(nowSiteDateTimeString()) ?? undefined,
       rework_type: reworkTypeOptions[0]?.value,
       business_type: 'simple_exec',
       routing_mode: 'DYNAMIC',
@@ -1722,6 +1848,17 @@ const ReworkOrdersPage: React.FC = () => {
         predefined_operation_ids: values.predefined_operation_ids || undefined,
         planned_start_date: toApiDateTimeString(values.planned_start_date),
         planned_end_date: toApiDateTimeString(values.planned_end_date),
+        // 返工日期、经办部门（部门不选时服务端按「原工单生产部门 → 制单人所在部门」落）
+        rework_date: toApiDateString(values.rework_date),
+        department_id:
+          typeof values.department_id === 'number' && values.department_id > 0
+            ? values.department_id
+            : undefined,
+        // 工作中心不选时服务端沿用原工单的工作中心；名称由服务端按工作中心主数据落
+        work_center_id:
+          typeof values.work_center_id === 'number' && values.work_center_id > 0
+            ? values.work_center_id
+            : undefined,
         remarks: values.remarks || undefined,
         assigned_worker_ids: assigneeIds.length > 0 ? assigneeIds : undefined,
         operator_id: assigneeIds[0],
@@ -1798,6 +1935,32 @@ const ReworkOrdersPage: React.FC = () => {
       if (values.planned_rework_at && !standardValues.planned_start_date) {
         standardValues.planned_start_date = toApiDateTimeString(values.planned_rework_at);
       }
+      // 返工日期、经办部门：只在改了的时候下发（会签审核中只允许改物料需求到位时间，多带字段会被拦）
+      const nextReworkDate = toApiDateString(values.rework_date);
+      const loadedReworkDate = String(currentReworkOrder?.rework_date ?? '').slice(0, 10);
+      if (nextReworkDate && nextReworkDate !== loadedReworkDate) {
+        standardValues.rework_date = nextReworkDate;
+      } else {
+        delete standardValues.rework_date;
+      }
+      const nextDepartmentId = values.department_id ?? null;
+      if (nextDepartmentId != null || currentReworkOrder?.department_id != null) {
+        standardValues.department_id = nextDepartmentId;
+      } else {
+        delete standardValues.department_id;
+      }
+      delete standardValues.department_name;
+      // 工作中心同理：名称由服务端按工作中心主数据落，页面只传编号
+      const nextWorkCenterId =
+        typeof values.work_center_id === 'number' && values.work_center_id > 0
+          ? values.work_center_id
+          : null;
+      if (nextWorkCenterId != null || currentReworkOrder?.work_center_id != null) {
+        standardValues.work_center_id = nextWorkCenterId;
+      } else {
+        delete standardValues.work_center_id;
+      }
+      delete standardValues.work_center_name;
       standardValues.extension_payload = buildHeaderExtensionPayload(
         values,
         reworkFormProfile,
@@ -2168,7 +2331,7 @@ const ReworkOrdersPage: React.FC = () => {
       {!isFormPage ? (
         <ListPageTemplate>
       <UniTable<ReworkOrder>
-        columnPersistenceId="apps.kuaizhizao.pages.production-execution.rework-orders-width-v2"
+        columnPersistenceId="apps.kuaizhizao.pages.production-execution.rework-orders-width-v4"
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.reworkOrder)}
         headerTitle={t('app.kuaizhizao.reworkOrder.title')}
@@ -2524,6 +2687,33 @@ const ReworkOrdersPage: React.FC = () => {
         </Row>
         <Row gutter={16}>
           <Col span={12}>
+            <ProFormDatePicker
+              name="rework_date"
+              label={t('app.kuaizhizao.reworkOrder.colReworkDate')}
+              placeholder={t('app.kuaizhizao.reworkOrder.formReworkDatePlaceholder')}
+              fieldProps={{ allowClear: false, style: { width: '100%' } }}
+            />
+          </Col>
+          <Col span={12}>
+            <ProFormItem
+              name="department_id"
+              label={t('field.document.department')}
+              normalize={(v) => (typeof v === 'number' && v > 0 ? v : undefined)}
+            >
+              <UniDropdown
+                placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+                showSearch
+                allowClear
+                loading={reworkDepartmentOptions.loading}
+                options={reworkDepartmentOptions.options}
+                getPopupContainer={getPopupContainerInModal}
+                style={{ width: '100%' }}
+              />
+            </ProFormItem>
+          </Col>
+        </Row>
+        <Row gutter={16}>
+          <Col span={12}>
             <ProFormDependency name={['original_work_order_id']}>
               {({ original_work_order_id }) =>
                 original_work_order_id ? (
@@ -2812,6 +3002,20 @@ const ReworkOrdersPage: React.FC = () => {
           <>
             <Row gutter={16}>
               <Col span={12}>
+                <ProFormItem
+                  name="work_center_id"
+                  label={t('app.kuaizhizao.reworkOrder.colWorkCenter')}
+                  normalize={(v) => (typeof v === 'number' && v > 0 ? v : undefined)}
+                >
+                  <WorkCenterSelectDropdown
+                    placeholder={t('app.kuaizhizao.reworkOrder.formWorkCenterPlaceholder')}
+                    style={{ width: '100%' }}
+                  />
+                </ProFormItem>
+              </Col>
+            </Row>
+            <Row gutter={16}>
+              <Col span={12}>
                 <ProFormDatePicker
                   name="planned_start_date"
                   label={t('app.kuaizhizao.reworkOrder.formPlannedStart')}
@@ -2825,38 +3029,6 @@ const ReworkOrdersPage: React.FC = () => {
                   label={t('app.kuaizhizao.reworkOrder.formPlannedEnd')}
                   placeholder={t('app.kuaizhizao.reworkOrder.formPlannedEndPlaceholder')}
                   fieldProps={{ showTime: true, style: { width: '100%' } }}
-                />
-              </Col>
-            </Row>
-            <Row gutter={16}>
-              <Col span={8}>
-                <ProFormDigit
-                  name="completed_quantity"
-                  label={t('app.kuaizhizao.reworkOrder.formCompletedQty')}
-                  placeholder={t('app.kuaizhizao.reworkOrder.formCompletedQty')}
-                  initialValue={0}
-                  min={0}
-                  fieldProps={{ precision: 2 }}
-                />
-              </Col>
-              <Col span={8}>
-                <ProFormDigit
-                  name="qualified_quantity"
-                  label={t('app.kuaizhizao.reworkOrder.formQualifiedQty')}
-                  placeholder={t('app.kuaizhizao.reworkOrder.formQualifiedQty')}
-                  initialValue={0}
-                  min={0}
-                  fieldProps={{ precision: 2 }}
-                />
-              </Col>
-              <Col span={8}>
-                <ProFormDigit
-                  name="unqualified_quantity"
-                  label={t('app.kuaizhizao.reworkOrder.formUnqualifiedQty')}
-                  placeholder={t('app.kuaizhizao.reworkOrder.formUnqualifiedQty')}
-                  initialValue={0}
-                  min={0}
-                  fieldProps={{ precision: 2 }}
                 />
               </Col>
             </Row>
@@ -3445,6 +3617,7 @@ const ReworkOrdersPage: React.FC = () => {
               fieldProps={{ showTime: true, style: { width: '100%' } }}
             />
             <ProFormTextArea name="remarks" label={t('common.remark')} fieldProps={{ rows: 2 }} />
+            <DocumentAttachmentsField category="reporting_record_attachments" />
           </>
         ) : null}
       </FormModalTemplate>

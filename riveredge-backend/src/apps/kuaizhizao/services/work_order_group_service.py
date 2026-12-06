@@ -769,7 +769,8 @@ class WorkOrderGroupService(AppBaseService):
                 quantity=Decimal(str(quantity)),
                 production_mode=production_mode or "MTS",
                 sales_order_id=sales_order_id,
-                priority=str(item.get("priority") or "normal"),
+                # 优先级行上带了用行上的；没带不下发，建单时随来源销售订单（都没有落 normal）
+                **({"priority": str(item["priority"])} if item.get("priority") else {}),
                 planned_start_date=planned_start_date,
                 planned_end_date=planned_end_date,
                 process_route_id=int(item_pr) if item_pr is not None else None,

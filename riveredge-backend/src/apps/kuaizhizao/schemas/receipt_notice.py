@@ -139,6 +139,9 @@ class ReceiptNoticeItemBase(BaseSchema):
     warehouse_name: Optional[str] = Field(None, max_length=100, description="行入库仓库名称")
     inspection_required: Optional[bool] = Field(None, description="是否检验（承接采购订单行）")
     quality_requirements: Optional[str] = Field(None, description="质量要求（承接采购订单行）")
+    required_date: Optional[date] = Field(
+        None, description="要求到货日期（未传取来源采购订单行，再没有取表头计划收货日期）"
+    )
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="行附件列表")
     aux_quantity: Optional[float] = Field(None, ge=0, description="副数量")

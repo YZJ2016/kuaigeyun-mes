@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { getDepartmentTree } from '../../../../../services/department';
 import { flattenDepartmentTreeOptions } from '../../../../master-data/utils/flattenDepartmentTreeOptions';
 
-export type WarehouseDepartmentOption = { value: number; label: string };
+export type WarehouseDepartmentOption = { value: number; label: string; uuid?: string };
 
 export function useWarehouseDepartmentOptions(enabled: boolean): {
   options: WarehouseDepartmentOption[];
@@ -26,6 +26,7 @@ export function useWarehouseDepartmentOptions(enabled: boolean): {
           flattenDepartmentTreeOptions(res?.items ?? []).map((d) => ({
             value: d.value,
             label: d.label,
+            uuid: d.uuid,
           })),
         );
       })

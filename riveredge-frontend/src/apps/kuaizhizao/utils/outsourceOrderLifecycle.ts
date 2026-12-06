@@ -210,6 +210,11 @@ function appendOutsourceOrderListDateParams(
     apiParams.created_start_date = created.date_start;
     apiParams.created_end_date = created.date_end ?? created.date_start;
   }
+  const orderDate = parseSalesReportDateRange(searchFormValues ?? {}, ['order_date_range', 'orderDateRange']);
+  if (orderDate.date_start) {
+    apiParams.order_date_from = orderDate.date_start;
+    apiParams.order_date_to = orderDate.date_end ?? orderDate.date_start;
+  }
 }
 
 export function resolveOutsourceOrderListApiParams(
@@ -238,9 +243,17 @@ export function resolveOutsourceOrderListApiParams(
     const operationName = pickSearchString(searchFormValues, 'operation_name');
     const supplierIdRaw = pickSearchString(searchFormValues, 'supplier_id');
     const supplierName = pickSearchString(searchFormValues, 'supplier_name');
+    const productName = pickSearchString(searchFormValues, 'product_name');
+    const customerName = pickSearchString(searchFormValues, 'customer_name');
+    const salesOrderCode = pickSearchString(searchFormValues, 'sales_order_code');
+    const priority = pickSearchString(searchFormValues, 'priority');
     if (code) apiParams.code = code;
     if (workOrderCode) apiParams.work_order_code = workOrderCode;
     if (operationName) apiParams.operation_name = operationName;
+    if (productName) apiParams.product_name = productName;
+    if (customerName) apiParams.customer_name = customerName;
+    if (salesOrderCode) apiParams.sales_order_code = salesOrderCode;
+    if (priority) apiParams.priority = priority;
     if (supplierIdRaw != null && Number.isFinite(Number(supplierIdRaw))) {
       apiParams.supplier_id = Number(supplierIdRaw);
     } else if (supplierName) {

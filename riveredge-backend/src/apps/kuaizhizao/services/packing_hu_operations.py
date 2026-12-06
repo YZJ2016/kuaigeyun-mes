@@ -13,9 +13,17 @@ from typing import Any, Dict, List, Optional, Tuple
 from tortoise.transactions import in_transaction
 
 from apps.common.audit_actor import apply_create_audit, operator_name_from_user
+from apps.kuaizhizao.models.finished_goods_receipt import FinishedGoodsReceipt
 from apps.kuaizhizao.models.packing_binding import PackingBinding
 from apps.kuaizhizao.models.packing_binding_line import PackingBindingLine
 from apps.kuaizhizao.models.packing_profile import PackingProfile
+from apps.kuaizhizao.models.sales_delivery import SalesDelivery
+from apps.kuaizhizao.services.packing_binding_service import (
+    DELIVERY_LINE_CARRY_FIELDS,
+    RECEIPT_LINE_CARRY_FIELDS,
+    source_doc_code_fields,
+    source_line_carry,
+)
 from apps.kuaizhizao.services.packing_profile_service import PackingProfileService
 from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
@@ -122,29 +130,29 @@ async def open_packing_session_core(
         raise BusinessLogicError("当前箱规不允许手工输入箱码")
 
     if source_type == "finished_goods_receipt":
+        source_doc = await FinishedGoodsReceipt.get_or_none(
+            id=source_id, tenant_id=tenant_id, deleted_at__isnull=True
+        )
+        if not source_doc:
+            raise NotFoundError(f"成品入库单不存在: {source_id}")
         line = await svc._resolve_receipt_line(tenant_id, source_id, product_id, source_line_id)
         required = svc._line_required_qty_receipt(line)
         fid, sid = source_id, None
-        product_code, product_name = await svc._resolve_material_snapshot(
-            tenant_id,
-            product_id,
-            code=line.material_code,
-            name=line.material_name,
-            missing_label="产品",
-        )
+        carry_fields = RECEIPT_LINE_CARRY_FIELDS
     elif source_type == "sales_delivery":
+        source_doc = await SalesDelivery.get_or_none(
+            id=source_id, tenant_id=tenant_id, deleted_at__isnull=True
+        )
+        if not source_doc:
+            raise NotFoundError(f"销售出库单不存在: {source_id}")
         line = await svc._resolve_delivery_line(tenant_id, source_id, product_id, source_line_id)
         required = svc._line_required_qty_delivery(line)
         fid, sid = None, source_id
-        product_code, product_name = await svc._resolve_material_snapshot(
-            tenant_id,
-            product_id,
-            code=line.material_code,
-            name=line.material_name,
-            missing_label="产品",
-        )
+        carry_fields = DELIVERY_LINE_CARRY_FIELDS
     else:
         raise ValidationError("source_type 须为 sales_delivery 或 finished_goods_receipt")
+    # 开箱与手工建箱同一口径：产品快照、来源单号、来源行的仓储 / 批次信息都落到箱上
+    product = await svc._load_product_snapshot(tenant_id, product_id, line=line)
 
     await svc._assert_remaining(
         tenant_id,
@@ -172,8 +180,13 @@ async def open_packing_session_core(
         sales_delivery_id=sid,
         source_line_id=int(line.id),
         product_id=product_id,
-        product_code=product_code,
-        product_name=product_name,
+        product_code=product["product_code"],
+        product_name=product["product_name"],
+        product_spec=product["product_spec"],
+        product_model=product["product_model"],
+        product_unit=product["product_unit"],
+        **source_doc_code_fields(source_type, source_doc),
+        **source_line_carry(line, carry_fields),
         product_serial_no=None,
         serial_numbers=None,
         packing_material_id=pm_id,
