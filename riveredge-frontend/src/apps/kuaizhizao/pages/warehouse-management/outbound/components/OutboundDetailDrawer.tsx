@@ -17,6 +17,7 @@ import {
 import { UniLifecycleStepper } from '../../../../../../components/uni-lifecycle';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../../components/document-tracking-panel';
 import { alignDescriptionColumns } from '../../../sales-management/shared/documentFieldAlignment';
+import { DictionaryLabel } from '../../../../../../components/dictionary-label';
 import { formatDateTimeBySiteSetting } from '../../../../../../utils/format';
 import {
   buildDocumentLineAttachmentsDrawerColumn,
@@ -164,6 +165,15 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
               },
             ]
           : []),
+        ...(effective.outbound_type === 'sales_delivery'
+          ? [
+              // 联系人 / 电话随订单带入；业务员 / 部门快照：建出库单时从来源订单带入
+              { title: t('field.customer.contactPerson'), dataIndex: 'customer_contact' as const },
+              { title: t('field.customer.phone'), dataIndex: 'customer_phone' as const },
+              { title: t('app.kuaizhizao.salesOrder.salesman'), dataIndex: 'salesman_name' as const },
+              { title: t('field.document.department'), dataIndex: 'department_name' as const },
+            ]
+          : []),
         ...(effective.supplier_name
           ? [
               {
@@ -238,6 +248,60 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
                     'total_amount',
                   ),
               },
+              // 未税金额 / 税额：出库行金额按行税率拆分汇总（后端派生）
+              {
+                title: t('field.document.untaxedAmount'),
+                dataIndex: 'untaxed_amount' as const,
+                render: (_: unknown, record: OutboundDetailRecord) =>
+                  record.untaxed_amount == null
+                    ? '—'
+                    : renderWarehouseAmountDisplay(
+                        record.untaxed_amount,
+                        'amount',
+                        KUAIZHIZAO_OUTBOUND_FIELD_RESOURCE,
+                        'total_amount',
+                      ),
+              },
+              {
+                title: t('field.document.taxAmount'),
+                dataIndex: 'tax_amount' as const,
+                render: (_: unknown, record: OutboundDetailRecord) =>
+                  record.tax_amount == null
+                    ? '—'
+                    : renderWarehouseAmountDisplay(
+                        record.tax_amount,
+                        'amount',
+                        KUAIZHIZAO_OUTBOUND_FIELD_RESOURCE,
+                        'total_amount',
+                      ),
+              },
+            ]
+          : []),
+        ...(effective.outbound_type === 'sales_delivery'
+          ? [
+              // 物流组：发货方式随订单带入；承运商 / 物流单号出库时填，下推送货单带走
+              {
+                title: t('app.kuaizhizao.salesOrder.shippingMethod'),
+                dataIndex: 'shipping_method' as const,
+                render: (_: unknown, record: OutboundDetailRecord) => {
+                  const val = record.shipping_method;
+                  return val ? (
+                    <DictionaryLabel
+                      dictionaryCode="SHIPPING_METHOD"
+                      value={val}
+                      notFoundPlaceholder={val}
+                    />
+                  ) : (
+                    '—'
+                  );
+                },
+              },
+              { title: t('app.kuaizhizao.deliveryNote.col.carrier'), dataIndex: 'carrier' as const },
+              {
+                title: t('app.kuaizhizao.deliveryNote.col.trackingNumber'),
+                dataIndex: 'tracking_number' as const,
+              },
+              { title: t('app.kuaizhizao.salesOrder.shippingAddress'), dataIndex: 'shipping_address' as const, span: 3 },
             ]
           : []),
         {
@@ -291,10 +355,10 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
           rowKey={(r, idx) => String(r.id ?? r.material_id ?? idx)}
           pagination={false}
           scroll={{
-            // 销售出库行多：行号 56 + 规格 / 型号 / 客户料号 / 客户品名 500
+            // 销售出库行多：行号 56 + 规格 / 型号 / 客户料号 / 客户品名 500 + 属性 140
             x:
               (showLineWorkOrder ? 1180 : 1040) +
-              (effective.outbound_type === 'sales_delivery' ? 556 : 0),
+              (effective.outbound_type === 'sales_delivery' ? 696 : 0),
           }}
           dataSource={items}
           columns={[

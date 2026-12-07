@@ -33,6 +33,10 @@ from apps.kuaizhizao.schemas.quotation import (
 )
 from apps.kuaizhizao.schemas.sales_order import SalesOrderCreate, SalesOrderItemCreate
 from apps.kuaizhizao.utils.gift_line_helper import validate_gift_line_rules
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
+)
 from apps.kuaizhizao.constants import (
     DemandStatus,
     DocumentStatus,
@@ -447,10 +451,14 @@ class QuotationService:
             else getattr(q, "discount_amount", None) or Decimal("0")
         )
         discount, net_amt = self._apply_header_discount(goods_incl, discount_val)
+        from apps.kuaizhizao.utils.sales_header_amount_split import header_amount_split
+
         await Quotation.filter(id=quotation_id).update(
             total_quantity=total_qty,
             total_amount=net_amt,
             discount_amount=discount,
+            # 未税金额 / 税额：报价行金额恒为价税合计，按行税率拆分汇总（折扣前）
+            **header_amount_split(items, stored="inclusive"),
         )
 
     def _quotation_to_response(
@@ -493,11 +501,17 @@ class QuotationService:
             "review_remarks": quotation.review_remarks,
             "salesman_id": quotation.salesman_id,
             "salesman_name": quotation.salesman_name,
+            "department_id": getattr(quotation, "department_id", None),
+            "department_name": getattr(quotation, "department_name", None),
             "shipping_address": quotation.shipping_address,
             "shipping_method": quotation.shipping_method,
             "payment_terms": quotation.payment_terms,
+            "project_name": getattr(quotation, "project_name", None),
             "currency_code": quotation.currency_code or "CNY",
             "exchange_rate": quotation.exchange_rate,
+            # 未税金额 / 税额：建单 / 保存时由明细行拆分汇总后落库
+            "untaxed_amount": getattr(quotation, "untaxed_amount", None),
+            "tax_amount": getattr(quotation, "tax_amount", None),
             "sales_order_id": quotation.sales_order_id,
             "sales_order_code": quotation.sales_order_code,
             "contract_id": getattr(quotation, "contract_id", None),
@@ -750,6 +764,14 @@ class QuotationService:
                 else:
                     q_dict["salesman_id"] = created_by
                     q_dict["salesman_name"] = operator_name
+            # 部门：传了用部门主数据的名称快照，没传取业务员所在部门、再取制单人所在部门
+            q_dict.update(
+                await resolve_department_snapshot(
+                    department_id=q_dict.get("department_id"),
+                    staff_user_id=q_dict.get("salesman_id"),
+                    fallback_user_id=created_by,
+                )
+            )
 
             quotation = await Quotation.create(tenant_id=tenant_id, **q_dict)
             await Quotation.filter(id=quotation.id).update(
@@ -817,10 +839,14 @@ class QuotationService:
 
             discount = Decimal(str(getattr(quotation_data, "discount_amount", None) or 0))
             discount, net_amt = self._apply_header_discount(total_amt, discount)
+            from apps.kuaizhizao.utils.sales_header_amount_split import header_amount_split
+
             await Quotation.filter(id=quotation.id).update(
                 total_quantity=total_qty,
                 total_amount=net_amt,
                 discount_amount=discount,
+                # 未税金额 / 税额：按明细行金额（恒为价税合计）与行税率拆分汇总（折扣前）
+                **header_amount_split(item_rows, stored="inclusive"),
             )
             quotation = await Quotation.get(id=quotation.id)
             should_submit = bool(auto_submit)
@@ -2001,6 +2027,9 @@ class QuotationService:
             upd = quotation_data.model_dump(
                 exclude_unset=True, exclude={"items", *SALES_GOODS_DERIVED_HEADER_FIELDS}
             )
+            if "department_id" in upd:
+                # 部门名称以部门主数据为准重新快照；显式传空表示清掉部门
+                upd.update(await snapshot_department_field(upd.get("department_id")))
             upd["updated_by"] = updated_by
             if upd:
                 await Quotation.filter(id=quotation_id).update(**upd)
@@ -2151,6 +2180,18 @@ class QuotationService:
         if not revision_salesman_id:
             revision_salesman_id = created_by
             revision_salesman_name = operator_name
+        if "department_id" in overrides or "salesman_id" in overrides:
+            # 指定了部门、或换了业务员：部门按新业务员所在部门重新取（指定了部门就用指定的）
+            revision_department = await resolve_department_snapshot(
+                department_id=overrides.get("department_id"),
+                staff_user_id=revision_salesman_id,
+                fallback_user_id=created_by,
+            )
+        else:
+            revision_department = {
+                "department_id": getattr(latest, "department_id", None),
+                "department_name": getattr(latest, "department_name", None),
+            }
 
         async with in_transaction():
             new_row = await Quotation.create(
@@ -2172,6 +2213,9 @@ class QuotationService:
                 customer_phone=overrides.get("customer_phone", latest.customer_phone),
                 total_quantity=overrides.get("total_quantity", latest.total_quantity),
                 total_amount=overrides.get("total_amount", latest.total_amount),
+                # 未税金额 / 税额随明细重算（下方 _refresh_quotation_totals），建行时先沿用上一版
+                untaxed_amount=getattr(latest, "untaxed_amount", None) or Decimal("0"),
+                tax_amount=getattr(latest, "tax_amount", None) or Decimal("0"),
                 discount_amount=overrides.get(
                     "discount_amount", getattr(latest, "discount_amount", None) or Decimal("0")
                 ),
@@ -2184,8 +2228,11 @@ class QuotationService:
                 review_remarks=None,
                 salesman_id=revision_salesman_id,
                 salesman_name=revision_salesman_name,
+                department_id=revision_department["department_id"],
+                department_name=revision_department["department_name"],
                 shipping_address=overrides.get("shipping_address", latest.shipping_address),
                 shipping_method=overrides.get("shipping_method", latest.shipping_method),
+                project_name=getattr(latest, "project_name", None),
                 payment_terms=overrides.get("payment_terms", latest.payment_terms),
                 currency_code=overrides.get("currency_code", latest.currency_code or "CNY"),
                 # 汇率随上一版带过来（修订不重新取汇率）
@@ -3043,8 +3090,13 @@ class QuotationService:
             review_status=ReviewStatus.PENDING,
             salesman_id=quotation.salesman_id,
             salesman_name=quotation.salesman_name,
+            # 部门随报价带到订单
+            department_id=getattr(quotation, "department_id", None),
+            department_name=getattr(quotation, "department_name", None),
             shipping_address=quotation.shipping_address,
             shipping_method=quotation.shipping_method,
+            # 项目名称：报价带到订单
+            project_name=getattr(quotation, "project_name", None),
             payment_terms=quotation.payment_terms,
             currency_code=quotation.currency_code or "CNY",
             exchange_rate=getattr(quotation, "exchange_rate", None) or Decimal("1"),
@@ -3391,6 +3443,11 @@ class QuotationService:
                 quantity=it.quote_quantity or Decimal("0"),
                 unit_price=it.unit_price or Decimal("0"),
                 tax_rate=getattr(it, "tax_rate", 0) or Decimal("0"),
+                # 赠品标记 / 赠品参考单价 / 变体属性 / 行附件随报价行带到评审行，再带到订单行
+                is_gift=bool(getattr(it, "is_gift", False)),
+                gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
+                variant_attributes=getattr(it, "variant_attributes", None),
+                attachments=getattr(it, "attachments", None),
                 delivery_date=it.delivery_date,
                 notes=it.notes,
             )
@@ -3401,7 +3458,11 @@ class QuotationService:
             raise BusinessLogicError("报价单无有效明细数量，无法转为订单评审")
 
         review_date = to_site_date(resolve_business_datetime())
-        project_name = (quotation.notes or "").strip()[:200] or f"报价 {quotation.quotation_code}"
+        # 项目名称读报价单表头；早期报价没有项目名称时用报价单号
+        project_name = (
+            str(getattr(quotation, "project_name", None) or "").strip()
+            or f"报价 {quotation.quotation_code}"
+        )
         create_data = SalesReviewCreate(
             customer_id=quotation.customer_id,
             customer_name=quotation.customer_name,
@@ -3418,6 +3479,9 @@ class QuotationService:
             quotation_code=quotation.quotation_code,
             salesman_id=quotation.salesman_id,
             salesman_name=quotation.salesman_name,
+            # 部门随报价带到评审
+            department_id=getattr(quotation, "department_id", None),
+            department_name=getattr(quotation, "department_name", None),
             # 价类/币种/汇率沿用报价，评审下推销售订单时不再写死
             price_type=quotation.price_type,
             currency_code=quotation.currency_code,

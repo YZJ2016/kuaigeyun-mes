@@ -8,8 +8,10 @@ from apps.kuaicaiwu.services.purchase_settlement import (
     PURCHASE_RECEIPT_COMPUTED_HEADER_FIELDS,
 )
 
-# 销售：行价税合计汇总后的头表数量/金额（整单优惠 discount_amount 仍由用户录入）
-SALES_GOODS_DERIVED_HEADER_FIELDS = frozenset({"total_quantity", "total_amount"})
+# 销售：行价税合计汇总后的头表数量/金额，以及按行金额与行税率拆分的未税金额 / 税额（整单优惠 discount_amount 仍由用户录入）
+SALES_GOODS_DERIVED_HEADER_FIELDS = frozenset(
+    {"total_quantity", "total_amount", "untaxed_amount", "tax_amount"}
+)
 
 __all__ = [
     "PURCHASE_ORDER_COMPUTED_HEADER_FIELDS",

@@ -10,6 +10,9 @@ Date: 2026-02-26
 
 from tortoise import fields
 from core.models.base import BaseModel
+from apps.kuaizhizao.models.mixins.document_line_dual_quantity import (
+    DocumentLineDualQuantityMixin,
+)
 
 
 class AssemblyOrder(BaseModel):
@@ -53,6 +56,10 @@ class AssemblyOrder(BaseModel):
     warehouse_id = fields.IntField(description="仓库ID")
     warehouse_name = fields.CharField(max_length=200, description="仓库名称")
 
+    # 经办部门（id + 名称快照）：没传时取制单人所在部门
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
+
     assembly_date = fields.DatetimeField(description="组装日期")
     status = fields.CharField(max_length=20, default="draft", description="状态（draft/in_progress/completed/cancelled）")
 
@@ -82,7 +89,7 @@ class AssemblyOrder(BaseModel):
         return f"{self.code} - {self.product_material_name}"
 
 
-class AssemblyOrderItem(BaseModel):
+class AssemblyOrderItem(DocumentLineDualQuantityMixin, BaseModel):
     """
     组装单明细模型
 
@@ -90,12 +97,18 @@ class AssemblyOrderItem(BaseModel):
 
     Attributes:
         assembly_order_id: 组装单ID
+        line_no: 行号
         material_id: 组件物料ID
         material_code: 组件物料编码
         material_name: 组件物料名称
+        material_spec: 组件物料规格
+        material_unit: 组件物料单位（数量所用单位，过账按它换算库存单位）
         quantity: 消耗数量
         unit_price: 单价
         amount: 金额
+        warehouse_id / location_id / location_code: 组件出库仓与库位（执行时按它扣减）
+        batch_number: 组件出库批号
+        production_date / expiry_date: 所消耗批号的生产日期 / 有效期快照
         status: 状态（pending/consumed）
     """
 
@@ -112,9 +125,12 @@ class AssemblyOrderItem(BaseModel):
     id = fields.IntField(pk=True, description="主键ID")
     assembly_order_id = fields.IntField(description="组装单ID")
 
+    line_no = fields.IntField(default=1, description="行号")
     material_id = fields.IntField(description="组件物料ID")
     material_code = fields.CharField(max_length=50, description="组件物料编码")
     material_name = fields.CharField(max_length=200, description="组件物料名称")
+    material_spec = fields.CharField(max_length=500, null=True, description="组件物料规格")
+    material_unit = fields.CharField(max_length=20, null=True, description="组件物料单位")
 
     quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="消耗数量")
     unit_price = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="单价")
@@ -122,6 +138,15 @@ class AssemblyOrderItem(BaseModel):
     batch_number = fields.CharField(
         max_length=100, null=True, description="组件出库批号（批号管理物料组装扣减必填）"
     )
+    # 所消耗批号的生产日期 / 有效期快照
+    production_date = fields.DateField(null=True, description="生产日期")
+    expiry_date = fields.DateField(null=True, description="有效期")
+
+    # 组件出库仓与库位（执行组装时按行扣减；没给时取单头仓）
+    warehouse_id = fields.IntField(null=True, description="仓库ID")
+    warehouse_name = fields.CharField(max_length=200, null=True, description="仓库名称")
+    location_id = fields.IntField(null=True, description="库位ID")
+    location_code = fields.CharField(max_length=50, null=True, description="库位编码")
 
     status = fields.CharField(max_length=20, default="pending", description="状态（pending/consumed）")
     remarks = fields.TextField(null=True, description="备注")

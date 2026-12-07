@@ -26,6 +26,10 @@ from apps.kuaizhizao.schemas.material_call import (
 from core.utils.timezone_utils import now_utc, resolve_business_datetime
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
 from infra.services.business_config_service import BusinessConfigService
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
+)
 
 
 def _user_display_name(user: User) -> str:
@@ -90,6 +94,9 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
             deleted_at__isnull=True,
         ).all()
         by_id = {int(m.id): m for m in materials}
+        from apps.kuaizhizao.services.warehouse_service import _load_unit_name_lookup
+
+        unit_lookup = await _load_unit_name_lookup(tenant_id)
 
         hydrated: List[MaterialCallLineCreate] = []
         for line in lines:
@@ -105,6 +112,9 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
                     name = str(getattr(material, "name", "") or "").strip()
                 if not unit:
                     unit = str(getattr(material, "base_unit", "") or "").strip() or None
+            # 单位统一落单位目录名称
+            if unit:
+                unit = unit_lookup.resolve(unit, default="个")
 
             hydrated.append(
                 MaterialCallLineCreate(
@@ -113,6 +123,7 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
                     material_name=name,
                     material_unit=unit,
                     requested_quantity=line.requested_quantity,
+                    remarks=line.remarks,
                 )
             )
         return hydrated
@@ -164,6 +175,7 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
                     material_unit=material_unit,
                     requested_quantity=item.requested_quantity,
                     delivered_quantity=item.delivered_quantity,
+                    remarks=getattr(item, "remarks", None),
                 )
             )
         return lines
@@ -222,6 +234,10 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
             target_warehouse_id=header.target_warehouse_id,
             production_picking_id=getattr(header, "production_picking_id", None),
             priority=header.priority,
+            call_date=getattr(header, "call_date", None),
+            department_id=getattr(header, "department_id", None),
+            department_name=getattr(header, "department_name", None),
+            attachments=getattr(header, "attachments", None),
             needed_at=header.needed_at,
             remarks=header.remarks,
             status=header.status,
@@ -290,6 +306,12 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
 
         async with in_transaction():
             code = self._next_material_call_code()
+            # 部门：传了按部门主数据落快照；没传取发起人所在部门
+            department_snapshot = await resolve_department_snapshot(
+                department_id=create_data.department_id,
+                staff_user_id=None,
+                fallback_user_id=user.id,
+            )
             create_payload = dict(
                 tenant_id=tenant_id,
                 code=code,
@@ -302,8 +324,11 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
                 source_warehouse_id=create_data.source_warehouse_id,
                 target_warehouse_id=create_data.target_warehouse_id,
                 priority=create_data.priority,
+                call_date=create_data.call_date or resolve_business_datetime(),
+                **department_snapshot,
                 needed_at=create_data.needed_at,
                 remarks=create_data.remarks,
+                attachments=create_data.attachments,
                 material_id=None,
                 material_code=None,
                 material_name=None,
@@ -325,6 +350,7 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
                     material_unit=line.material_unit,
                     requested_quantity=line.requested_quantity,
                     delivered_quantity=Decimal("0"),
+                    remarks=line.remarks,
                 )
             await self._sync_header_from_items(tenant_id, call_req.id)
             call_req = await MaterialCallRequest.get(id=call_req.id, tenant_id=tenant_id)
@@ -431,64 +457,32 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
     async def _resolve_warehouses_for_material_call(
         self, tenant_id: int, call_req: MaterialCallRequest, wo
     ) -> Tuple[int, str, int, str]:
-        """解析主仓（扣减）与线边仓（增存）；优先叫料单显式字段，其次车间/工作中心关联。"""
-        from apps.master_data.models.warehouse import Warehouse
+        """解析主仓（扣减）与线边仓（增存）。
 
-        src_id = call_req.source_warehouse_id
-        src_name = ""
-        if src_id:
-            wh = await Warehouse.get_or_none(id=src_id, tenant_id=tenant_id, deleted_at__isnull=True)
-            if wh:
-                src_name = wh.name or ""
-            else:
-                src_id = None
-        if not src_id:
-            qn = Warehouse.filter(
-                tenant_id=tenant_id, is_active=True, deleted_at__isnull=True, warehouse_type="normal"
+        叫料单表头记了来源仓 / 目标线边仓就以表头为准（显式真源）；没记按工单车间 / 工作中心关联仓、
+        租户唯一的候选仓解析，关联到多个即报错让用户在叫料单上指定，不再按 id 取「首个启用仓」顶替。
+        """
+        from apps.kuaizhizao.utils.warehouse_resolver import (
+            resolve_line_side_warehouse_for_work_order,
+            resolve_source_warehouse_for_work_order,
+        )
+
+        try:
+            src_id, src_name = await resolve_source_warehouse_for_work_order(
+                tenant_id, wo, call_req.source_warehouse_id
             )
-            wh = None
-            if wo and getattr(wo, "workshop_id", None):
-                wh = await qn.filter(workshop_id=wo.workshop_id).order_by("id").first()
-            if not wh:
-                wh = await qn.order_by("id").first()
-            if not wh:
-                wh = (
-                    await Warehouse.filter(
-                        tenant_id=tenant_id,
-                        is_active=True,
-                        deleted_at__isnull=True,
-                        warehouse_type__in=["normal", "wip"],
-                    )
-                    .order_by("id")
-                    .first()
-                )
-            if wh:
-                src_id, src_name = wh.id, wh.name or ""
-        if not src_id:
+        except BusinessLogicError as err:
             raise BusinessLogicError(
-                "补料过账需要来源仓库：请在补料单指定 source_warehouse_id，或维护普通仓"
-            )
-
-        tgt_id = call_req.target_warehouse_id
-        tgt_name = ""
-        if tgt_id:
-            wh = await Warehouse.get_or_none(id=tgt_id, tenant_id=tenant_id, deleted_at__isnull=True)
-            if wh:
-                tgt_name = wh.name or ""
-            else:
-                tgt_id = None
-        if not tgt_id:
-            from apps.kuaizhizao.utils.warehouse_resolver import (
-                resolve_line_side_warehouse_for_work_order,
-            )
-
+                f"补料过账需要来源仓库：{err}", details=err.details
+            ) from err
+        try:
             tgt_id, tgt_name = await resolve_line_side_warehouse_for_work_order(
-                tenant_id, wo, explicit_target_id=None
+                tenant_id, wo, call_req.target_warehouse_id
             )
-        if not tgt_id:
+        except BusinessLogicError as err:
             raise BusinessLogicError(
-                "补料过账需要线边仓：请指定 target_warehouse_id，或维护 warehouse_type=line_side 的仓库"
-            )
+                f"补料过账需要线边仓：{err}", details=err.details
+            ) from err
         if int(src_id) == int(tgt_id):
             raise BusinessLogicError("来源仓库与线边仓不能相同")
         return int(src_id), src_name, int(tgt_id), tgt_name
@@ -507,7 +501,16 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
         from apps.kuaizhizao.models.work_order import WorkOrder
         from apps.kuaizhizao.models.line_side_inventory import LineSideInventory
         from apps.kuaizhizao.services.inventory_service import InventoryService
-        from apps.master_data.models.material import Material
+        from apps.kuaizhizao.services.warehouse_service import (
+            _convert_line_to_posting_quantities,
+            _inventory_posting_call_kwargs,
+            _load_materials_by_ids,
+        )
+        from apps.kuaizhizao.utils.document_batch_snapshot import (
+            load_batch_date_snapshots,
+            normalize_batch_date_key,
+        )
+        from apps.kuaizhizao.utils.document_line_location import resolve_inbound_posting_location
 
         # 历史版本曾写 production_picking_id；新版本用线边来源防重
         if getattr(call_req, "production_picking_id", None):
@@ -542,9 +545,38 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
         src_wh_id, src_wh_name, tgt_wh_id, tgt_wh_name = await self._resolve_warehouses_for_material_call(
             tenant_id, call_req, wo
         )
+        # 解析出的来源仓 / 目标线边仓记回表头：过账用的是哪个仓，单据上就查得到
+        if (
+            call_req.source_warehouse_id != src_wh_id
+            or call_req.target_warehouse_id != tgt_wh_id
+        ):
+            call_req.source_warehouse_id = src_wh_id
+            call_req.target_warehouse_id = tgt_wh_id
+            await call_req.save()
 
         biz_config = await BusinessConfigService().get_business_config(tenant_id)
         enforce_fifo = bool(biz_config.get("parameters", {}).get("warehouse", {}).get("fifo", False))
+
+        operator_name = (user.full_name or user.username or "").strip() or None
+        # 物料、批号档案一次查出：过账数量按行单位换算，所备批号的生产日期 / 有效期带到线边台账
+        materials = await _load_materials_by_ids(
+            tenant_id, sorted({int(it.material_id) for it, _ in lines_to_move})
+        )
+        batch_keys = []
+        for it, _dq in lines_to_move:
+            for confirmed_raw, _qty in (batch_by_item_id or {}).get(it.id) or []:
+                key = normalize_batch_date_key(it.material_id, confirmed_raw)
+                if key:
+                    batch_keys.append(key)
+        batch_dates = await load_batch_date_snapshots(tenant_id, batch_keys)
+        # 线边仓入库库位：叫料单明细不选库位，按仓库默认库位（同仓只解析一次）
+        target_location_cache: Dict[int, Tuple[int, str]] = {}
+        tgt_loc_id, tgt_loc_code = await resolve_inbound_posting_location(
+            tenant_id,
+            tgt_wh_id,
+            material_label="",
+            default_cache=target_location_cache,
+        )
 
         batch_map = batch_by_item_id or {}
         for it, dq in lines_to_move:
@@ -554,26 +586,41 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
             elif len(moves) == 1 and moves[0][1] <= 0:
                 # 旧客户端只传批号、不分摊数量：整量记在该批
                 moves = [(moves[0][0], Decimal(str(dq)))]
-            mat = await Material.get_or_none(
-                tenant_id=tenant_id, id=it.material_id, deleted_at__isnull=True
-            )
-            batch_managed = bool(mat and getattr(mat, "batch_managed", False))
+            mat = materials.get(int(it.material_id))
+            if not mat:
+                raise BusinessLogicError(
+                    f"物料不存在或已删除: {it.material_code or it.material_name or it.id}"
+                )
+            batch_managed = bool(getattr(mat, "batch_managed", False))
             for move_idx, (confirmed_raw, move_qty) in enumerate(moves):
                 qty = Decimal(str(move_qty or 0))
                 if qty <= 0:
                     continue
                 confirmed = (confirmed_raw or "").strip()
                 inv_batch_no = confirmed if batch_managed else None
-                await InventoryService.decrease_stock(
+                if batch_managed and not inv_batch_no and not enforce_fifo:
+                    raise ValidationError(
+                        f"物料 {it.material_code or it.material_name} 启用批号管理，请指定批号"
+                    )
+                # 行数量是行单位数量：按物料多单位规则换算成库存单位数量再过账
+                posting_kwargs = _inventory_posting_call_kwargs(
+                    _convert_line_to_posting_quantities(
+                        quantity=qty,
+                        material_unit=(it.material_unit or "").strip() or None,
+                        material=mat,
+                    )
+                )
+                production_date, expiry_date = batch_dates.get(
+                    normalize_batch_date_key(it.material_id, inv_batch_no), (None, None)
+                )
+                staging_common = dict(
                     tenant_id=tenant_id,
                     material_id=it.material_id,
-                    quantity=qty,
-                    warehouse_id=src_wh_id,
+                    **posting_kwargs,
                     batch_no=inv_batch_no,
                     source_type="material_call",
                     source_doc_id=call_req.id,
                     source_doc_code=call_req.code,
-                    enforce_fifo=enforce_fifo,
                     work_order_id=wo.id,
                     work_order_code=wo.code,
                     movement_type="staging_to_line",
@@ -582,27 +629,24 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
                     to_warehouse_id=tgt_wh_id,
                     to_warehouse_name=tgt_wh_name or None,
                     operator_id=user.id,
-                    operator_name=(user.full_name or user.username or "").strip() or None,
+                    operator_name=operator_name,
+                )
+                # 已在叫料单的事务里：扣减与增存用非独立事务的过账入口，中途失败整体回滚，不留半单。
+                # 来源仓按仓级扣减（明细不选库位，允许同批号跨库位分摊）
+                await InventoryService._decrease_stock_no_atomic(
+                    **staging_common,
+                    warehouse_id=src_wh_id,
+                    enforce_fifo=enforce_fifo,
+                    location_scoped=False,
                     idempotency_key=f"material_call:{call_req.id}:dec:{it.id}:{move_idx}:{inv_batch_no or 'DEFAULT'}",
                 )
-                await InventoryService.increase_stock(
-                    tenant_id=tenant_id,
-                    material_id=it.material_id,
-                    quantity=qty,
+                await InventoryService._increase_stock_no_atomic(
+                    **staging_common,
                     warehouse_id=tgt_wh_id,
-                    batch_no=inv_batch_no,
-                    source_type="material_call",
-                    source_doc_id=call_req.id,
-                    source_doc_code=call_req.code,
-                    work_order_id=wo.id,
-                    work_order_code=wo.code,
-                    movement_type="staging_to_line",
-                    from_warehouse_id=src_wh_id,
-                    from_warehouse_name=src_wh_name or None,
-                    to_warehouse_id=tgt_wh_id,
-                    to_warehouse_name=tgt_wh_name or None,
-                    operator_id=user.id,
-                    operator_name=(user.full_name or user.username or "").strip() or None,
+                    location_id=tgt_loc_id,
+                    location_code=tgt_loc_code,
+                    ledger_production_date=production_date,
+                    ledger_expiry_date=expiry_date,
                     idempotency_key=f"material_call:{call_req.id}:inc:{it.id}:{move_idx}:{inv_batch_no or 'DEFAULT'}",
                 )
 
@@ -783,6 +827,9 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
 
             data = update_data.model_dump(exclude_unset=True)
             data.pop("completion_batches", None)
+            # 部门：请求体显式传了才改（传空即清空），名称按部门主数据快照
+            if "department_id" in data:
+                data.update(await snapshot_department_field(data.pop("department_id")))
 
             becoming_completed = (
                 data.get("status") == "completed" and call_req.status != "completed"

@@ -53,6 +53,12 @@ class SalesDelivery(BaseModel):
     deliverer_id = fields.IntField(null=True, description="出库人ID")
     deliverer_name = fields.CharField(max_length=100, null=True, description="出库人姓名")
 
+    # 来源订单的业务员 / 部门快照：建出库单时带过来并落库
+    salesman_id = fields.IntField(null=True, description="业务员ID（来源销售订单）")
+    salesman_name = fields.CharField(max_length=100, null=True, description="业务员姓名快照")
+    department_id = fields.IntField(null=True, description="部门ID（来源销售订单）")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
+
     # 审核信息
     reviewer_id = fields.IntField(null=True, description="审核人ID")
     reviewer_name = fields.CharField(max_length=100, null=True, description="审核人姓名")
@@ -64,6 +70,9 @@ class SalesDelivery(BaseModel):
     status = fields.CharField(max_length=20, default="待出库", description="出库状态")
     total_quantity = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="总出库数量")
     total_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="总金额")
+    # 未税金额 / 税额：按出库行金额与行税率拆分汇总，由明细派生
+    untaxed_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="未税金额（明细行拆分汇总）")
+    tax_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="税额（明细行拆分汇总）")
     price_type = fields.CharField(
         max_length=20,
         default="tax_inclusive",
@@ -87,6 +96,7 @@ class SalesDelivery(BaseModel):
 
     # 物流信息
     shipping_method = fields.CharField(max_length=50, null=True, description="发货方式")
+    carrier = fields.CharField(max_length=100, null=True, description="承运商")
     tracking_number = fields.CharField(max_length=100, null=True, description="物流单号")
     shipping_address = fields.TextField(null=True, description="收货地址")
 

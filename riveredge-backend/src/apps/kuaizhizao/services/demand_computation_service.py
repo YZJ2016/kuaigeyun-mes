@@ -7689,6 +7689,7 @@ class DemandComputationService(AppBaseService):
             item_data: Dict[str, Any] = {
                 "tenant_id": tenant_id,
                 "order_id": purchase_order.id,
+                "line_no": 1,
                 "material_id": item.material_id,
                 "material_code": item.material_code,
                 "material_name": item.material_name,
@@ -8140,11 +8141,11 @@ class DemandComputationService(AppBaseService):
             apply_create_audit(order_data, user)
             purchase_order = await PurchaseOrder.create(**order_data)
             
-            # 创建采购订单明细并计算总金额
+            # 创建采购订单明细并计算总金额；行号按明细顺序落行
             total_quantity = Decimal(0)
             total_amount = Decimal(0)
             
-            for item in items:
+            for line_no, item in enumerate(items, start=1):
                 # 从物料来源配置获取采购价格（物料来源控制增强）
                 unit_price = Decimal(0)
                 if item.material_source_type == "Buy" and item.material_source_config:
@@ -8171,6 +8172,7 @@ class DemandComputationService(AppBaseService):
                 item_data: Dict[str, Any] = {
                     "tenant_id": tenant_id,
                     "order_id": purchase_order.id,
+                    "line_no": line_no,
                     "material_id": item.material_id,
                     "material_code": item.material_code,
                     "material_name": item.material_name,

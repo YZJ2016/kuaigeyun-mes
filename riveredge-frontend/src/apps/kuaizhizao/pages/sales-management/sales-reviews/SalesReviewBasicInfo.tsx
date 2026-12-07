@@ -48,6 +48,12 @@ export const SALES_REVIEW_BASIC_FIELD_RANK = {
   currency_code: 34,
   exchange_rate: 35,
   total_amount: 36,
+  // 未税金额 / 税额：评审行金额按行税率拆分汇总（后端派生）
+  untaxed_amount: 36.4,
+  tax_amount: 36.5,
+  // 送货地点 / 运输方式随报价带来，下推销售订单落到收货地址 / 发货方式
+  delivery_location: 37,
+  transport_method: 38,
   urgency: 40,
   risk_level: 41,
   status: 42,
@@ -111,6 +117,20 @@ export function buildSalesReviewBasicColumns(
       render: (_, row) => (row.delivery_date ? formatBusinessDateOnly(row.delivery_date) : '—'),
     },
     {
+      title: t('app.kuaizhizao.salesOrder.shippingAddress'),
+      dataIndex: 'delivery_location',
+      render: (_, row) => dash(row.delivery_location),
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.shippingMethod'),
+      dataIndex: 'transport_method',
+      render: (_, row) => {
+        const text = String(row.transport_method ?? '').trim();
+        if (!text) return '—';
+        return <DictionaryLabel dictionaryCode="SHIPPING_METHOD" value={text} notFoundPlaceholder={text} />;
+      },
+    },
+    {
       title: t('app.kuaizhizao.salesOrder.settlementTerms'),
       dataIndex: 'settlement_method',
       render: (_, row) => formatSalesReviewSettlementDisplay(t, row.settlement_method),
@@ -163,6 +183,18 @@ export function buildSalesReviewBasicColumns(
       dataIndex: 'total_amount',
       render: (_, row) =>
         renderDocumentAmountDisplay(row.total_amount, SALES_REVIEW_FIELD, 'total_amount', row.currency_code),
+    },
+    {
+      title: t('field.document.untaxedAmount'),
+      dataIndex: 'untaxed_amount',
+      render: (_, row) =>
+        renderDocumentAmountDisplay(row.untaxed_amount, SALES_REVIEW_FIELD, 'untaxed_amount', row.currency_code),
+    },
+    {
+      title: t('field.document.taxAmount'),
+      dataIndex: 'tax_amount',
+      render: (_, row) =>
+        renderDocumentAmountDisplay(row.tax_amount, SALES_REVIEW_FIELD, 'tax_amount', row.currency_code),
     },
     {
       title: t('app.kuaizhizao.salesReview.fieldUrgency'),

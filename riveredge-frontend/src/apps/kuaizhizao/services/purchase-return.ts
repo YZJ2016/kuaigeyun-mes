@@ -31,6 +31,15 @@ export interface PurchaseReturn {
   purchase_order_code?: string;
   supplier_id?: number;
   supplier_name?: string;
+  /** 供应商联系人 / 电话：随来源采购订单带入 */
+  supplier_contact?: string | null;
+  supplier_phone?: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
+  currency?: string;
+  exchange_rate?: number;
+  buyer_id?: number | null;
+  buyer_name?: string | null;
   warehouse_id?: number;
   warehouse_name?: string;
   return_time?: string;
@@ -47,6 +56,9 @@ export interface PurchaseReturn {
   status?: string;
   total_quantity?: number;
   total_amount?: number;
+  // 行税率不全时为 null（税额未知）；字段权限隐藏金额时同为 null
+  tax_amount?: number | null;
+  net_amount?: number | null;
   shipping_method?: string;
   tracking_number?: string;
   shipping_address?: string;
@@ -94,16 +106,40 @@ export interface PurchaseReturnDetail extends PurchaseReturn {
 
 export interface PurchaseReturnItem {
   id?: number;
+  line_no?: number;
+  material_id?: number;
   material_code?: string;
   material_name?: string;
+  material_spec?: string;
+  material_model?: string;
+  material_unit?: string;
+  purchase_receipt_item_id?: number | null;
+  purchase_order_item_id?: number | null;
+  aux_quantity?: number;
+  aux_unit?: string;
+  unit_conversion_rate?: number;
+  partner_material_code?: string;
+  partner_material_name?: string;
   return_quantity?: number;
+  /** 未税口径单价 */
   unit_price?: number;
+  /** 含税录入单价：承接入库行 / 采购订单行，只有含税录入的订单才有值 */
+  display_unit_price?: number | null;
   total_amount?: number;
+  tax_rate?: number | null;
+  /** 行退货出库仓库：确认退货只认行仓库 */
+  warehouse_id?: number | null;
+  warehouse_name?: string | null;
+  location_id?: number | null;
+  location_code?: string;
   batch_number?: string;
   expiry_date?: string;
-  location_code?: string;
+  manufacturing_date?: string;
+  inspection_required?: boolean | null;
+  quality_requirements?: string | null;
   serial_numbers?: string[];
   notes?: string;
+  attachments?: Array<{ uid?: string; name?: string; url?: string }>;
 }
 
 export interface PurchaseReturnListParams {

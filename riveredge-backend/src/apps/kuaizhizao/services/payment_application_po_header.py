@@ -10,6 +10,7 @@ from apps.kuaicaiwu.constants.payment_method import (
     BANK_ACCEPTANCE_PAYMENT_METHOD,
     BANK_TRANSFER_PAYMENT_METHOD,
     CASH_PAYMENT_METHOD,
+    EMPLOYEE_ADVANCE_PAYMENT_METHOD,
     NOTE_PAYMENT_METHOD,
 )
 from apps.kuaicaiwu.services.finance_payment_method import (
@@ -23,6 +24,9 @@ from apps.kuaizhizao.models.purchase_order import PurchaseOrder, PurchaseOrderIt
 from apps.kuaizhizao.services.payment_application_service import (
     PAYMENT_APPLICATION_INVOICE_STATUSES,
 )
+from apps.master_data.config.partner_settlement_codes import (
+    PARTNER_EMPLOYEE_ADVANCE_PAYMENT_METHOD,
+)
 from apps.master_data.config.payment_method_mix import (
     PARTNER_MIXED_PAYMENT_METHOD,
     format_payment_method_mix_label_zh,
@@ -33,6 +37,7 @@ _PARTNER_PAYMENT_METHOD_ZH = {
     "bank_transfer": BANK_TRANSFER_PAYMENT_METHOD,
     "bank_acceptance": BANK_ACCEPTANCE_PAYMENT_METHOD,
     "commercial_acceptance": NOTE_PAYMENT_METHOD,
+    PARTNER_EMPLOYEE_ADVANCE_PAYMENT_METHOD: EMPLOYEE_ADVANCE_PAYMENT_METHOD,
     "other": "其他",
 }
 
@@ -123,4 +128,8 @@ async def payment_application_header_from_purchase_order(
     }
     if payment_method:
         payload["payment_method"] = payment_method
+        # 订单是员工垫付的，领款人随订单带入（付款申请的员工垫付同样必须指定领款人）
+        if payment_method == EMPLOYEE_ADVANCE_PAYMENT_METHOD and getattr(order, "advance_payee_id", None):
+            payload["advance_payee_id"] = int(order.advance_payee_id)
+            payload["advance_payee_name"] = getattr(order, "advance_payee_name", None)
     return payload

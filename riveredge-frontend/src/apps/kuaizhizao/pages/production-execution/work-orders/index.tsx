@@ -1352,6 +1352,64 @@ function renderWorkOrderTreeChildTags(record: WorkOrder, tagStyle: React.CSSProp
   )
 }
 
+function isWorkOrderSerialTracking(record: WorkOrder): boolean {
+  const mode = String(record.tracking_mode ?? '').toLowerCase()
+  return mode === 'serial' || mode === 'both'
+}
+
+function shouldWorkOrderSerialSnOnOwnLine(record: WorkOrder): boolean {
+  return (record.row_kind || 'work_order') === 'split'
+}
+
+function renderWorkOrderSerialSnDisplay(
+  record: WorkOrder,
+  tagStyle: React.CSSProperties,
+  layout: 'inline' | 'stacked',
+): React.ReactNode {
+  if (!isWorkOrderSerialTracking(record)) return null
+  const { serial } = resolveWorkOrderBatchSerialParts(record)
+  const inner = (
+    <>
+      <Tag color="blue" variant="filled" style={{ margin: 0, flexShrink: 0, ...tagStyle }}>
+        SN
+      </Tag>
+      {serial ? (
+        <Typography.Text
+          type={layout === 'stacked' ? 'secondary' : undefined}
+          ellipsis={{ tooltip: serial }}
+          style={{
+            fontSize: 12,
+            ...(layout === 'stacked' ? { flex: '1 1 auto', minWidth: 0 } : { maxWidth: 160 }),
+          }}
+        >
+          {serial}
+        </Typography.Text>
+      ) : null}
+    </>
+  )
+  if (layout === 'stacked') {
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          columnGap: 6,
+          minWidth: 0,
+          width: '100%',
+          lineHeight: 1.2,
+        }}
+      >
+        {inner}
+      </div>
+    )
+  }
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0, flexShrink: 1 }}>
+      {inner}
+    </span>
+  )
+}
+
 const WorkOrderProductCodeCell = React.memo(function WorkOrderProductCodeCell({
   record,
   primaryExtra,
@@ -1362,25 +1420,76 @@ const WorkOrderProductCodeCell = React.memo(function WorkOrderProductCodeCell({
   const { token } = theme.useToken()
   const secondaryTextStyle = getWorkOrderStackedSecondaryTextStyle(token)
   const secondaryTagStyle = getWorkOrderStackedSecondaryTagStyle(token)
+  const primaryTagStyle = getWorkOrderStackedPrimaryTagStyle(token)
+  const serialSnOwnLine = shouldWorkOrderSerialSnOnOwnLine(record)
+  const serialSnLine = serialSnOwnLine
+    ? renderWorkOrderSerialSnDisplay(record, primaryTagStyle, 'stacked')
+    : null
+  const serialSnInline = !serialSnOwnLine
+    ? renderWorkOrderSerialSnDisplay(record, primaryTagStyle, 'inline')
+    : null
+  const productName = String(record.product_name ?? record.product_code ?? '').trim() || '-'
+  const secondaryExtraNode = (
+    <>
+      {renderWorkOrderPriorityTag(record.priority, secondaryTagStyle)}
+      {renderWorkOrderTreeChildTags(record, secondaryTagStyle)}
+      {record.is_frozen ? (
+        <Tag color="warning" style={secondaryTagStyle}>
+          已冻结
+        </Tag>
+      ) : null}
+    </>
+  )
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-      <UniTableStackedPrimaryCell
-        primary={String(record.product_name ?? record.product_code ?? '').trim() || '-'}
-        secondary={String(record.code ?? '')}
-        primaryExtra={primaryExtra}
-        secondaryExtra={
-          <>
-            {renderWorkOrderPriorityTag(record.priority, secondaryTagStyle)}
-            {renderWorkOrderTreeChildTags(record, secondaryTagStyle)}
-            {record.is_frozen ? (
-              <Tag color="warning" style={secondaryTagStyle}>
-                已冻结
-              </Tag>
-            ) : null}
-          </>
-        }
-      />
+      {serialSnLine ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 0, minWidth: 0 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              columnGap: 6,
+              flexWrap: 'nowrap',
+              minWidth: 0,
+              width: '100%',
+            }}
+          >
+            <Typography.Text
+              ellipsis={{ tooltip: productName }}
+              style={{
+                fontWeight: 500,
+                minWidth: 0,
+                margin: 0,
+                lineHeight: 1.25,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                ...(primaryExtra
+                  ? { flex: '0 1 auto', maxWidth: '100%' }
+                  : { flex: '1 1 auto', width: '100%' }),
+              }}
+            >
+              {productName}
+            </Typography.Text>
+            {primaryExtra}
+          </div>
+          {serialSnLine}
+          {renderWorkOrderCodeSecondaryRow(record, token, secondaryExtraNode)}
+        </div>
+      ) : (
+        <UniTableStackedPrimaryCell layout="stack"
+          primary={productName}
+          secondary={String(record.code ?? '')}
+          primaryExtra={
+            <>
+              {serialSnInline}
+              {primaryExtra}
+            </>
+          }
+          secondaryExtra={secondaryExtraNode}
+        />
+      )}
       {renderWorkOrderBatchSerialLine(record, secondaryTextStyle)}
       {renderWorkOrderSourceOrderLine(record, secondaryTextStyle)}
     </div>
@@ -1524,7 +1633,7 @@ const WorkOrderListPrimaryCell = React.memo(function WorkOrderListPrimaryCell({
     const groupCode = String(record.group_code ?? record.code ?? '').trim() || '-'
     const title = String(record.product_name ?? groupCode).trim() || '-'
     return (
-      <UniTableStackedPrimaryCell
+      <UniTableStackedPrimaryCell layout="stack"
         primary={title}
         primaryExtra={
           <>
@@ -1546,7 +1655,7 @@ const WorkOrderListPrimaryCell = React.memo(function WorkOrderListPrimaryCell({
       String(record.rework_operation_names ?? '').trim() || '起始工序'
     const reworkCode = String(record.code ?? '').trim() || '-'
     return (
-      <UniTableStackedPrimaryCell
+      <UniTableStackedPrimaryCell layout="stack"
         primary={operationLabel}
         primaryExtra={
           <>
@@ -1567,7 +1676,7 @@ const WorkOrderListPrimaryCell = React.memo(function WorkOrderListPrimaryCell({
       String(record.operation_name ?? record.name ?? record.product_name ?? '').trim() || '-'
     const outsourceCode = String(record.code ?? '').trim() || '-'
     return (
-      <UniTableStackedPrimaryCell
+      <UniTableStackedPrimaryCell layout="stack"
         primary={operationName}
         primaryExtra={
           <>
@@ -1610,13 +1719,34 @@ const WorkOrderTreeProductCodeCell = React.memo(function WorkOrderTreeProductCod
   const { token } = theme.useToken()
   const secondaryTextStyle = getWorkOrderStackedSecondaryTextStyle(token)
   const secondaryTagStyle = getWorkOrderStackedSecondaryTagStyle(token)
+  const primaryTagStyle = getWorkOrderStackedPrimaryTagStyle(token)
+  const serialSnOwnLine = shouldWorkOrderSerialSnOnOwnLine(record)
+  const serialSnLine = serialSnOwnLine
+    ? renderWorkOrderSerialSnDisplay(record, primaryTagStyle, 'stacked')
+    : null
+  const serialSnInline = !serialSnOwnLine
+    ? renderWorkOrderSerialSnDisplay(record, primaryTagStyle, 'inline')
+    : null
+  const productName = String(record.product_name ?? record.product_code ?? '').trim() || '-'
+  const priorityTag = renderWorkOrderPriorityTag(record.priority, secondaryTagStyle)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-      <UniTableStackedPrimaryCell
-        primary={String(record.product_name ?? record.product_code ?? '').trim() || '-'}
-        secondary={String(record.code ?? '')}
-        secondaryExtra={renderWorkOrderPriorityTag(record.priority, secondaryTagStyle)}
-      />
+      {serialSnLine ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 0, minWidth: 0 }}>
+          <Typography.Text ellipsis={{ tooltip: productName }} style={{ fontWeight: 500 }}>
+            {productName}
+          </Typography.Text>
+          {serialSnLine}
+          {renderWorkOrderCodeSecondaryRow(record, token, priorityTag)}
+        </div>
+      ) : (
+        <UniTableStackedPrimaryCell layout="stack"
+          primary={productName}
+          secondary={String(record.code ?? '')}
+          primaryExtra={serialSnInline}
+          secondaryExtra={priorityTag}
+        />
+      )}
       {renderWorkOrderBatchSerialLine(record, secondaryTextStyle)}
     </div>
   )
@@ -1630,7 +1760,7 @@ const WorkOrderPlannedRangeCell = React.memo(function WorkOrderPlannedRangeCell(
   const { t } = useTranslation()
   const overdue = isWorkOrderPlannedEndOverdue(record)
   return (
-    <UniTableStackedPrimaryCell
+    <UniTableStackedPrimaryCell layout="stack"
       primary={formatDateTimeBySiteSetting(record.planned_start_date)}
       secondary={formatDateTimeBySiteSetting(record.planned_end_date)}
       primaryBadge={t('common.start')}
@@ -8934,7 +9064,7 @@ const WorkOrdersPage: React.FC = () => {
         )
       },
     },
-    ...buildDocumentAuditColumns<WorkOrder>(t).map((col) => ({
+    ...buildDocumentAuditColumns<WorkOrder>(t, { layout: 'stack' }).map((col) => ({
       ...col,
       render: (text: any, record: WorkOrder, index: number, action: any) => {
         if (isWorkOrderGroupListRow(record)) return null

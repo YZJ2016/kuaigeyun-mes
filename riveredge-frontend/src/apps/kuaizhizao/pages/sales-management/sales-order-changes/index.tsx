@@ -395,6 +395,9 @@ const SalesOrderChangesPage: React.FC = () => {
         after_quantity: item.after_quantity,
         before_aux_quantity: item.before_aux_quantity ?? null,
         after_aux_quantity: item.after_aux_quantity ?? null,
+        // 新增行的副单位 / 赠品标记：生效时随副数量一起落到新订单行
+        after_aux_unit: item.after_aux_unit ?? undefined,
+        after_is_gift: item.change_type === 'LINE_ADD' ? Boolean(item.after_is_gift) : undefined,
         before_unit_price: item.before_unit_price,
         after_unit_price: item.after_unit_price,
         tax_rate: item.tax_rate ?? undefined,
@@ -981,6 +984,9 @@ const SalesOrderChangesPage: React.FC = () => {
         render: (_, record) =>
           renderDocumentPartyNameDisplay(record.customer_name, SALES_ORDER_CHANGE_RESOURCE, 'customer_name'),
       },
+      // 业务员 / 部门：建变更单时从来源订单带来并落库
+      { title: t('app.kuaizhizao.salesOrder.salesman'), dataIndex: 'salesman_name' },
+      { title: t('field.document.department'), dataIndex: 'department_name' },
       {
         title: t('app.kuaizhizao.salesOrderChange.colCategory'),
         dataIndex: 'change_category',
@@ -1135,6 +1141,26 @@ const SalesOrderChangesPage: React.FC = () => {
           code={record.source_order_code}
         />
       ),
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.salesman'),
+      dataIndex: 'salesman_name',
+      width: 96,
+      minWidth: 96,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+    },
+    {
+      title: t('field.document.department'),
+      dataIndex: 'department_name',
+      width: 120,
+      minWidth: 120,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
     },
     {
       title: t('app.kuaizhizao.salesOrderChange.colCategory'),

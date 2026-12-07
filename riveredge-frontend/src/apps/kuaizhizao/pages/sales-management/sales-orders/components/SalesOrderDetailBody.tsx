@@ -506,23 +506,32 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
   const noteColumns = useMemo(
     () =>
       alignDescriptionColumns<SalesOrder>([
-        { title: '', dataIndex: 'notes', span: 3 },
+        { title: t('common.remark'), dataIndex: 'notes', span: 2 },
       ] as ProDescriptionsItemProps<SalesOrder>[]),
-    [],
+    [t],
   );
   const documentItems = useDetailDrawerDescriptionItems(groupedColumns.document, order, 'sales_order');
   const customerItems = useDetailDrawerDescriptionItems(groupedColumns.customer, order, 'sales_order');
   const settlementItems = useDetailDrawerDescriptionItems(groupedColumns.settlement, order, 'sales_order');
   const amountItems = useDetailDrawerDescriptionItems(groupedColumns.amount, order, 'sales_order');
   const noteItems = useDetailDrawerDescriptionItems(noteColumns, order, 'sales_order');
+  const headerItems = useMemo(
+    () => [...documentItems, ...customerItems, ...amountItems, ...settlementItems, ...noteItems],
+    [amountItems, customerItems, documentItems, noteItems, settlementItems],
+  );
 
   return (
-    <div className="sales-order-basic-groups">
+    <div className="sales-order-basic-groups sales-order-basic-groups--table">
+      <Descriptions
+        className="sales-order-basic-table"
+        bordered
+        size="small"
+        column={2}
+        colon={false}
+        styles={{ label: { width: 132 } }}
+        items={headerItems}
+      />
       {showBasicStamps ? <SalesOrderBasicStamps order={order} /> : null}
-      <SalesOrderBasicInfoGroup title={t('app.kuaizhizao.salesOrder.detailPage.groupDocument')} items={documentItems} />
-      <SalesOrderBasicInfoGroup title={t('app.kuaizhizao.salesOrder.detailPage.groupCustomer')} items={customerItems} />
-      <SalesOrderBasicInfoGroup title={t('app.kuaizhizao.salesOrder.detailPage.groupAmount')} items={amountItems} />
-      <SalesOrderBasicInfoGroup title={t('app.kuaizhizao.salesOrder.detailPage.groupSettlement')} items={settlementItems} />
       {showCustomFields ? (
         <CustomFieldsDetailSection customFields={customFields} customFieldValues={customFieldValues} />
       ) : null}
@@ -539,7 +548,6 @@ export const SalesOrderDetailBasicPane: React.FC = () => {
           />
         </>
       ) : null}
-      <SalesOrderBasicInfoGroup title={t('common.remark')} items={noteItems} colon={false} />
     </div>
   );
 };
@@ -734,7 +742,7 @@ export const SalesOrderDetailCollaborationPane: React.FC = () => {
   );
 };
 
-export const SalesOrderDetailLinesPane: React.FC = () => {
+export const SalesOrderDetailLinesPane: React.FC<{ showTitle?: boolean }> = ({ showTitle = false }) => {
   const { t } = useTranslation();
   const { order, feeTypeOptions } = useSalesOrderDetailContext();
   const orderMoneyPrefix = resolveDocumentCurrencyInputPrefix(order.currency_code);
@@ -793,6 +801,7 @@ export const SalesOrderDetailLinesPane: React.FC = () => {
           <div ref={lineAnchorRef}>
           <Table<SalesOrderItem>
             className="document-detail-line-table"
+            title={showTitle ? () => t('app.uniDetail.sectionLines') : undefined}
             size="small"
             scroll={{ x: 'max-content' }}
             sticky={

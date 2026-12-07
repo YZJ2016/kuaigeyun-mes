@@ -14,7 +14,7 @@ import { ActionConfirmPopconfirm } from '../../../../../components/action-confir
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { LinkedDocumentCode } from '../../../../../components/linked-document-code';
-import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormText, ProFormDatePicker, ProFormTextArea, ProFormItem } from '@ant-design/pro-components';
+import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormText, ProFormDatePicker, ProFormDigit, ProFormTextArea, ProFormItem } from '@ant-design/pro-components';
 import {
   App,
   Button,
@@ -99,6 +99,10 @@ import {
   buildMaterialModelSpecColumns,
   buildPartnerMaterialLineColumns,
 } from '../../sales-management/shared/materialLineColumns';
+import {
+  buildDocumentLineAttachmentsDrawerColumn,
+  buildDocumentLineAttachmentsFormColumn,
+} from '../../../components/documentLineAttachmentsColumns';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { useDocumentFormCommitAndSubmitReview } from '../../../../../hooks/useDocumentFormCommitAndSubmitReview';
@@ -116,7 +120,12 @@ import { SimpleSparkline } from '../../../../../components';
 import { UniLifecycle, UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../components/document-tracking-panel';
 import { WarehouseTraceBriefPrimaryActions } from '../../warehouse-management/WarehouseTraceBriefFooter';
-import { receiptNoticeApi, type ReceiptNotice, type ReceiptNoticeNotifyPreviewResponse } from '../../../services/receipt-notice';
+import {
+  receiptNoticeApi,
+  type ReceiptNotice,
+  type ReceiptNoticeItem,
+  type ReceiptNoticeNotifyPreviewResponse,
+} from '../../../services/receipt-notice';
 import {
   PurchaseDepartmentFormField,
   resolvePurchaseDepartmentPayload,
@@ -181,7 +190,11 @@ import {
   documentAttachmentsFromRecord,
   hasDocumentAttachments,
 } from '../../../components/DocumentAttachmentsReadonly';
-import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments';
+import {
+  mapAttachmentsToUploadList,
+  normalizeDocumentAttachments,
+  type DocumentAttachmentFile,
+} from '../../../utils/documentAttachments';
 import { formatBusinessDateOnly, formatDateTime, formatQuantity, formatPrice, formatAmount } from '../../../../../utils/format';
 import {
   QuantityWithUnitDisplay,
@@ -190,7 +203,7 @@ import {
 import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 interface ReceiptNoticeDetail extends ReceiptNotice {
-  items?: { id?: number; material_code: string; material_name: string; material_unit: string; notice_quantity: number; unit_price?: number; total_amount?: number }[];
+  items?: ReceiptNoticeItem[];
 }
 
 type ReceiptNoticeItemRow = {
@@ -543,10 +556,13 @@ const ReceiptNoticesPage: React.FC = () => {
         department_name: detail.department_name ?? undefined,
         warehouse_id: detail.warehouse_id,
         warehouse_name: detail.warehouse_name,
+        currency: detail.currency,
+        exchange_rate: detail.exchange_rate,
         planned_receipt_date: dayjs(),
         notes: detail.notes,
         items: items.length
           ? items.map((it) => ({
+              line_no: it.line_no,
               material_id: it.material_id,
               material_code: it.material_code || '',
               material_name: it.material_name || '',
@@ -555,6 +571,12 @@ const ReceiptNoticesPage: React.FC = () => {
               material_unit: it.material_unit || defaultUnit,
               notice_quantity: Number(it.notice_quantity) || 0,
               unit_price: Number(it.unit_price) || 0,
+              tax_rate: it.tax_rate,
+              inspection_required: it.inspection_required,
+              quality_requirements: it.quality_requirements,
+              aux_quantity: it.aux_quantity,
+              aux_unit: it.aux_unit,
+              unit_conversion_rate: it.unit_conversion_rate,
               partner_material_code: it.partner_material_code,
               partner_material_name: it.partner_material_name,
               purchase_order_item_id: it.purchase_order_item_id,
@@ -699,33 +721,25 @@ const ReceiptNoticesPage: React.FC = () => {
       setFormPageLoading(true);
       try {
         const detail = (await receiptNoticeApi.get(String(id))) as ReceiptNoticeDetail;
-        const itemsForm = (detail.items || []).map(
-          (it: {
-            material_id?: number;
-            material_code?: string;
-            material_name?: string;
-            material_spec?: string;
-            material_model?: string;
-            material_unit?: string;
-            notice_quantity?: number;
-            unit_price?: number;
-            partner_material_code?: string;
-            partner_material_name?: string;
-            notes?: string;
-          }) => ({
-            material_id: it.material_id,
-            material_code: it.material_code || '',
-            material_name: it.material_name || '',
-            material_spec: it.material_spec,
-            material_model: it.material_model,
-            material_unit: it.material_unit || defaultUnit,
-            notice_quantity: Number(it.notice_quantity) || 0,
-            unit_price: Number(it.unit_price) || 0,
-            partner_material_code: it.partner_material_code,
-            partner_material_name: it.partner_material_name,
-            notes: it.notes,
-          }),
-        );
+        const itemsForm = (detail.items || []).map((it) => ({
+          line_no: it.line_no,
+          material_id: it.material_id,
+          material_code: it.material_code || '',
+          material_name: it.material_name || '',
+          material_spec: it.material_spec,
+          material_model: it.material_model,
+          material_unit: it.material_unit || defaultUnit,
+          notice_quantity: Number(it.notice_quantity) || 0,
+          unit_price: Number(it.unit_price) || 0,
+          display_unit_price: it.display_unit_price,
+          tax_rate: it.tax_rate,
+          quality_requirements: it.quality_requirements,
+          warehouse_name: it.warehouse_name,
+          attachments: it.attachments,
+          partner_material_code: it.partner_material_code,
+          partner_material_name: it.partner_material_name,
+          notes: it.notes,
+        }));
         setEditingId(id);
         setEditingBusinessStatus(String(detail.status || '待收货'));
         setEditingReviewStatus(String(detail.review_status || '草稿'));
@@ -741,6 +755,9 @@ const ReceiptNoticesPage: React.FC = () => {
           department_name: detail.department_name ?? undefined,
           warehouse_id: detail.warehouse_id,
           warehouse_name: detail.warehouse_name,
+          notice_date: detail.notice_date ? dayjs(detail.notice_date) : undefined,
+          currency: detail.currency,
+          exchange_rate: detail.exchange_rate,
           planned_receipt_date: detail.planned_receipt_date ? dayjs(detail.planned_receipt_date) : undefined,
           notes: detail.notes,
           attachments: mapAttachmentsToUploadList(detail.attachments),
@@ -1033,6 +1050,17 @@ const ReceiptNoticesPage: React.FC = () => {
             />
           );
         },
+      },
+      {
+        title: t('app.kuaizhizao.receiptNotice.noticeDate'),
+        dataIndex: 'notice_date',
+        valueType: 'date',
+        width: 120,
+        minWidth: 120,
+        uniTableKeepWidth: true,
+        resizable: false,
+        sorter: true,
+        hideInSearch: true,
       },
       {
         title: t('app.kuaizhizao.receiptNotice.plannedReceiptDate'),
@@ -1350,6 +1378,13 @@ const ReceiptNoticesPage: React.FC = () => {
   const receiptNoticeFormItemColumns = useMemo(
     () => [
       {
+        // 行标识：行号按当前明细顺序保存，从订单行带入的沿用订单行行号
+        title: t('app.kuaizhizao.salesOrder.lineNo'),
+        dataIndex: 'line_no',
+        width: 56,
+        render: (_: unknown, __: unknown, index: number) => index + 1,
+      },
+      {
         title: t('app.kuaizhizao.shipmentNotice.import.materialName'),
         dataIndex: 'material_id',
         width: DOCUMENT_DETAIL_COL_WIDTH.material,
@@ -1422,7 +1457,8 @@ const ReceiptNoticesPage: React.FC = () => {
         columnSpread: DOCUMENT_DETAIL_NUM_COL,
       }),
       {
-        title: t('app.kuaizhizao.shipmentNotice.import.unitPrice'),
+        // 通知行单价固定未税口径；订单按含税录入时含税录入价由下推带给入库单，这里不录
+        title: t('app.kuaizhizao.receiptNotice.untaxedUnitPrice'),
         dataIndex: 'unit_price',
         width: DOCUMENT_DETAIL_COL_WIDTH.unitPrice,
         ...DOCUMENT_DETAIL_NUM_COL,
@@ -1438,7 +1474,31 @@ const ReceiptNoticesPage: React.FC = () => {
           </AntForm.Item>
         ),
       },
+      {
+        // 行税率必填：通知仓库生成入库草稿时只读通知行税率，不再回查订单行
+        title: t('app.kuaizhizao.purchaseOrder.form.taxRatePercent'),
+        dataIndex: 'tax_rate',
+        width: DOCUMENT_DETAIL_COL_WIDTH.taxRate,
+        ...DOCUMENT_DETAIL_NUM_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item
+            name={[index, 'tax_rate']}
+            style={{ margin: 0 }}
+            rules={[{ required: true, message: t('app.kuaizhizao.receiptNotice.taxRateRequired') }]}
+          >
+            <InputNumber
+              placeholder="0"
+              min={0}
+              max={100}
+              precision={2}
+              style={{ width: '100%' }}
+              size={DOCUMENT_DETAIL_CONTROL_SIZE}
+            />
+          </AntForm.Item>
+        ),
+      },
       ...buildDocumentDetailPartnerMaterialFormColumns(t, 'supplier'),
+      buildDocumentLineAttachmentsFormColumn(t, 'receipt_notice_attachments'),
       buildDocumentDetailLineNotesFormColumn(t),
     ],
     [quantityDecimals, priceDecimals, t],
@@ -1446,6 +1506,11 @@ const ReceiptNoticesPage: React.FC = () => {
 
   const receiptNoticeReadonlyItemColumns = useMemo(
     () => [
+      {
+        title: t('app.kuaizhizao.salesOrder.lineNo'),
+        dataIndex: 'line_no',
+        width: 56,
+      },
       {
         title: t('app.kuaizhizao.shipmentNotice.import.materialCode'),
         dataIndex: 'material_code',
@@ -1473,15 +1538,51 @@ const ReceiptNoticesPage: React.FC = () => {
         ),
       },
       {
-        title: t('app.kuaizhizao.shipmentNotice.import.unitPrice'),
+        title: t('app.kuaizhizao.receiptNotice.untaxedUnitPrice'),
         dataIndex: 'unit_price',
         width: DOCUMENT_DETAIL_COL_WIDTH.unitPrice,
         align: 'right' as const,
         render: (val: unknown) => formatPrice(val),
       },
+      {
+        // 含税录入价只在来源订单按含税录入时有值
+        title: t('app.kuaizhizao.receiptNotice.inclusiveUnitPrice'),
+        dataIndex: 'display_unit_price',
+        width: DOCUMENT_DETAIL_COL_WIDTH.unitPrice,
+        align: 'right' as const,
+        render: (val: unknown) => (val == null ? '-' : formatPrice(val)),
+      },
+      {
+        title: t('app.kuaizhizao.purchaseOrder.form.taxRatePercent'),
+        dataIndex: 'tax_rate',
+        width: DOCUMENT_DETAIL_COL_WIDTH.taxRate,
+        align: 'right' as const,
+        render: (val: unknown) => (val == null ? '-' : `${val}%`),
+      },
+      {
+        // 行仓库：下推时可按行选仓，表头仓库是单据默认仓
+        title: t('app.kuaizhizao.receiptNotice.inboundWarehouse'),
+        dataIndex: 'warehouse_name',
+        width: 140,
+        ellipsis: true,
+      },
       ...buildPartnerMaterialLineColumns(t, 'supplier', {
         width: DOCUMENT_DETAIL_COL_WIDTH.spec,
       }),
+      {
+        title: t('app.kuaizhizao.purchaseOrder.form.qualityRequirements'),
+        dataIndex: 'quality_requirements',
+        width: DOCUMENT_DETAIL_COL_WIDTH.notes,
+        ellipsis: true,
+      },
+      {
+        // 是否检验承接采购订单行，转采购入库时供仓库核对
+        title: t('app.kuaizhizao.purchaseOrder.col.inspectionRequired'),
+        dataIndex: 'inspection_required',
+        width: 96,
+        align: 'center' as const,
+        render: (val: unknown) => (val == null ? '-' : val ? t('common.yes') : t('common.no')),
+      },
       {
         title: t('app.kuaizhizao.purchaseOrder.form.lineNotes'),
         dataIndex: 'notes',
@@ -1497,6 +1598,7 @@ const ReceiptNoticesPage: React.FC = () => {
   const detailItemColumns = useMemo(
     () => [
       ...receiptNoticeReadonlyItemColumns,
+      buildDocumentLineAttachmentsDrawerColumn(t, 'receipt_notice_attachments') as Record<string, unknown>,
       {
         title: t('app.kuaizhizao.shipmentNotice.amount'),
         dataIndex: 'total_amount',
@@ -1668,17 +1770,28 @@ const ReceiptNoticesPage: React.FC = () => {
       supplier_phone: order.supplier_phone,
       department_id: order.department_id ?? undefined,
       department_name: order.department_name ?? undefined,
+      // 币种、汇率与来源采购订单一致
+      currency: order.currency,
+      exchange_rate: order.exchange_rate,
     });
     if (order.items && order.items.length > 0) {
-      const items = order.items.map((it: any) => ({
+      const items = order.items.map((it: any, index: number) => ({
+        line_no: it.line_no ?? index + 1,
         material_id: it.material_id ?? it.materialId,
         material_code: it.material_code || it.materialCode || '',
         material_name: it.material_name || it.materialName || '',
         material_spec: it.material_spec || it.materialSpec,
         material_model: it.material_model || it.materialModel,
         material_unit: it.unit || it.material_unit || it.materialUnit || defaultUnit,
+        aux_quantity: it.aux_quantity,
+        aux_unit: it.aux_unit,
+        unit_conversion_rate: it.unit_conversion_rate,
         notice_quantity: Number(it.ordered_quantity ?? it.quantity) || 0,
+        // 通知行单价固定未税口径：取订单行的未税单价
         unit_price: Number(it.unit_price ?? it.unitPrice) || 0,
+        tax_rate: it.tax_rate,
+        inspection_required: it.inspection_required,
+        quality_requirements: it.quality_requirements,
         partner_material_code: it.partner_material_code ?? it.partnerMaterialCode,
         partner_material_name: it.partner_material_name ?? it.partnerMaterialName,
         purchase_order_item_id: it.id ?? it.purchase_order_item_id,
@@ -1738,10 +1851,14 @@ const ReceiptNoticesPage: React.FC = () => {
         ),
         warehouse_id: values.warehouse_id,
         warehouse_name: values.warehouse_name,
+        notice_date: values.notice_date ? formatDateTime(values.notice_date, 'YYYY-MM-DD') : undefined,
+        currency: values.currency,
+        exchange_rate: values.exchange_rate,
         planned_receipt_date: values.planned_receipt_date ? formatDateTime(values.planned_receipt_date, 'YYYY-MM-DD') : undefined,
         notes: values.notes,
         attachments: normalizeDocumentAttachments(values.attachments),
         items: validItems.map((it: any) => ({
+          line_no: it.line_no,
           material_id: it.material_id,
           material_code: it.material_code,
           material_name: it.material_name,
@@ -1750,7 +1867,12 @@ const ReceiptNoticesPage: React.FC = () => {
           material_unit: it.material_unit || defaultUnit,
           ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
           notice_quantity: Number(it.notice_quantity) || 0,
+          // 通知行单价固定未税口径
           unit_price: it.unit_price || 0,
+          tax_rate: it.tax_rate,
+          inspection_required: it.inspection_required,
+          quality_requirements: it.quality_requirements,
+          attachments: normalizeDocumentAttachments(it.attachments as DocumentAttachmentFile[] | undefined),
           partner_material_code: it.partner_material_code,
           partner_material_name: it.partner_material_name,
           purchase_order_item_id: it.purchase_order_item_id,
@@ -1792,6 +1914,9 @@ const ReceiptNoticesPage: React.FC = () => {
             department_name: values.department_name,
             warehouse_id: values.warehouse_id,
             warehouse_name: values.warehouse_name,
+            notice_date: values.notice_date,
+            currency: values.currency,
+            exchange_rate: values.exchange_rate,
             planned_receipt_date: values.planned_receipt_date,
             notes: values.notes,
             attachments: normalizeDocumentAttachments(values.attachments),
@@ -1834,6 +1959,9 @@ const ReceiptNoticesPage: React.FC = () => {
         ),
         warehouse_id: values.warehouse_id,
         warehouse_name: values.warehouse_name,
+        notice_date: values.notice_date ? formatDateTime(values.notice_date, 'YYYY-MM-DD') : undefined,
+        currency: values.currency,
+        exchange_rate: values.exchange_rate,
         planned_receipt_date: values.planned_receipt_date ? formatDateTime(values.planned_receipt_date, 'YYYY-MM-DD') : undefined,
         notes: values.notes,
         attachments: normalizeDocumentAttachments(values.attachments),
@@ -1883,7 +2011,22 @@ const ReceiptNoticesPage: React.FC = () => {
         { title: t('field.supplier.contactPerson'), dataIndex: 'supplier_contact' },
         { title: t('field.supplier.phone'), dataIndex: 'supplier_phone' },
         { title: t('app.kuaizhizao.receiptNotice.inboundWarehouse'), dataIndex: 'warehouse_name' },
+        {
+          title: t('app.kuaizhizao.receiptNotice.noticeDate'),
+          dataIndex: 'notice_date',
+          valueType: 'date',
+        },
         { title: t('app.kuaizhizao.receiptNotice.plannedReceiptDate'), dataIndex: 'planned_receipt_date', valueType: 'date' },
+        // 币种、汇率与来源采购订单一致；key 借用通用币种段位
+        {
+          key: 'currency_code',
+          title: t('app.kuaizhizao.purchaseOrder.form.currency'),
+          dataIndex: 'currency',
+        },
+        {
+          title: t('app.kuaizhizao.purchaseOrder.form.exchangeRate'),
+          dataIndex: 'exchange_rate',
+        },
         { title: t('app.kuaizhizao.shipmentNotice.notifiedAt'), dataIndex: 'notified_at', valueType: 'dateTime' },
         {
           title: t('app.kuaizhizao.receiptNotice.linkedInboundReceipt'),
@@ -1960,9 +2103,17 @@ const ReceiptNoticesPage: React.FC = () => {
             />
           </Col>
           <Col {...receiptNoticeFifthCol(1)}>
-            <ProFormDatePicker name="planned_receipt_date" label={t('app.kuaizhizao.receiptNotice.plannedReceiptDate')} fieldProps={buildFutureDateShortcutFieldProps({ getForm: () => createFormRef.current, fieldName: 'planned_receipt_date', t })} />
+            <ProFormDatePicker
+              name="notice_date"
+              label={t('app.kuaizhizao.receiptNotice.noticeDate')}
+              initialValue={dayjs()}
+              rules={[{ required: true, message: t('app.kuaizhizao.receiptNotice.noticeDateRequired') }]}
+            />
           </Col>
           <Col {...receiptNoticeFifthCol(2)}>
+            <ProFormDatePicker name="planned_receipt_date" label={t('app.kuaizhizao.receiptNotice.plannedReceiptDate')} fieldProps={buildFutureDateShortcutFieldProps({ getForm: () => createFormRef.current, fieldName: 'planned_receipt_date', t })} />
+          </Col>
+          <Col {...receiptNoticeFifthCol(3)}>
             <PurchaseDepartmentFormField
               options={departmentOptions}
               loading={departmentOptionsLoading}
@@ -1970,6 +2121,25 @@ const ReceiptNoticesPage: React.FC = () => {
           </Col>
         </Row>
       </PurchaseSupplierPartnerDetailBridge>
+      <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+        <Col {...receiptNoticeFifthCol(0)}>
+          <ProFormText
+            name="currency"
+            label={t('app.kuaizhizao.purchaseOrder.form.currency')}
+            placeholder={t('app.kuaizhizao.receiptNotice.currencyFollowOrderPlaceholder')}
+            disabled
+          />
+        </Col>
+        <Col {...receiptNoticeFifthCol(1)}>
+          <ProFormDigit
+            name="exchange_rate"
+            label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}
+            tooltip={t('app.kuaizhizao.purchaseOrder.form.exchangeRateHint')}
+            fieldProps={{ precision: 6, style: { width: '100%' } }}
+            disabled
+          />
+        </Col>
+      </Row>
       <ProFormText name="warehouse_name" hidden />
         </div>
       </div>
@@ -2069,12 +2239,35 @@ const ReceiptNoticesPage: React.FC = () => {
       <ProFormText name="supplier_id" hidden />
       <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
         <Col {...receiptNoticeFifthCol(0)}>
-          <ProFormDatePicker name="planned_receipt_date" label={t('app.kuaizhizao.receiptNotice.plannedReceiptDate')} fieldProps={buildFutureDateShortcutFieldProps({ getForm: () => editFormRef.current, fieldName: 'planned_receipt_date', t })} />
+          <ProFormDatePicker
+            name="notice_date"
+            label={t('app.kuaizhizao.receiptNotice.noticeDate')}
+            rules={[{ required: true, message: t('app.kuaizhizao.receiptNotice.noticeDateRequired') }]}
+          />
         </Col>
         <Col {...receiptNoticeFifthCol(1)}>
+          <ProFormDatePicker name="planned_receipt_date" label={t('app.kuaizhizao.receiptNotice.plannedReceiptDate')} fieldProps={buildFutureDateShortcutFieldProps({ getForm: () => editFormRef.current, fieldName: 'planned_receipt_date', t })} />
+        </Col>
+        <Col {...receiptNoticeFifthCol(2)}>
           <PurchaseDepartmentFormField
             options={departmentOptions}
             loading={departmentOptionsLoading}
+          />
+        </Col>
+        <Col {...receiptNoticeFifthCol(3)}>
+          <ProFormText
+            name="currency"
+            label={t('app.kuaizhizao.purchaseOrder.form.currency')}
+            disabled
+          />
+        </Col>
+        <Col {...receiptNoticeFifthCol(4)}>
+          <ProFormDigit
+            name="exchange_rate"
+            label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}
+            tooltip={t('app.kuaizhizao.purchaseOrder.form.exchangeRateHint')}
+            fieldProps={{ precision: 6, style: { width: '100%' } }}
+            disabled
           />
         </Col>
       </Row>

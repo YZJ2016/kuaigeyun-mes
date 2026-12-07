@@ -78,5 +78,8 @@ def test_amount_kind_includes_unit_price():
     cols = columns_for_kind(FIELD_KIND_AMOUNT)
     assert "unit_price" in cols
     assert "total_amount" in cols
+    # 价税合计与含税录入价同样是金额：隐藏金额时不能经这两列看到单价 / 合计
+    assert "net_amount" in cols
+    assert "display_unit_price" in cols
     assert resolve_policy_kind("unit_price") == FIELD_KIND_AMOUNT
     assert resolve_policy_kind("party_name") == FIELD_KIND_PARTY_NAME

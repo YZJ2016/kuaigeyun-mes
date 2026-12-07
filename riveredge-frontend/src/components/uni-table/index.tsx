@@ -63,6 +63,7 @@ import {
   QuestionCircleOutlined,
   ProjectOutlined,
 } from '@ant-design/icons'
+import { Maximize2, Minimize2, RefreshCw, Settings, type LucideIcon } from 'lucide-react'
 import { isPinyinKeyword, matchPinyinInitialsAsync } from '../../utils/pinyin'
 import {
   resolveLinkedDocumentColumn,
@@ -134,8 +135,8 @@ const useProTableSearch = () => {
 }
 import { useConfigStore } from '../../stores/configStore'
 import { useListPageStatCardsContext } from '../layout-templates/listPageStatCardsContext'
-import { useUserPreferenceStore } from '../../stores/userPreferenceStore'
-import { readExplicitPreferenceTablePageSize } from '../../utils/resolveDefaultTablePageSize'
+import { readUiTablePreferenceEntry, useUserPreferenceStore } from '../../stores/userPreferenceStore'
+import { readExplicitPreferenceTablePageSize, readPositiveTablePageSize } from '../../utils/resolveDefaultTablePageSize'
 import { TableContext } from '@ant-design/pro-table/es/Store/Provide'
 /* 布局 CSS 唯一入口：global.less @import uni-table.less（禁止本文件再引一份） */
 import { formatDateBySiteSetting, formatDateTimeBySiteSetting } from '../../utils/format'
@@ -228,6 +229,8 @@ import {
   uniTableColumnWidthPreferenceField,
 } from './uniTableColumnWidthPreference'
 import { useUniTableAntdResizableHeader } from './useUniTableAntdResizableHeader'
+import { measureUniTableContentColumnWidths } from './measureUniTableContentColumnWidths'
+import { getAntdMessage } from '../../utils/antdAppApis'
 import {
   ensureUniTablePreferenceMigrated,
   readAccountViewTypeWithMigration,
@@ -465,6 +468,77 @@ function withToolbarItemKeys(nodes: ReactNode[], keyPrefix: string): ReactNode[]
   })
 }
 
+/** 刷新 / 列设置 / 全屏共用同一套 Lucide 线框，避免三套图标字形不在一条中线上 */
+function UniTableToolbarLucideIcon({ icon: Icon }: { icon: LucideIcon }) {
+  return <Icon size={16} strokeWidth={2} className="uni-table-toolbar-lucide" aria-hidden />
+}
+
+const uniTableReloadIcon = <UniTableToolbarLucideIcon icon={RefreshCw} />
+/**
+ * 列设置的点击挂在 Tooltip 的子节点上。
+ * 工具栏这一格的原生可点区域是 `> span`（铺满整格），不能把点击只留在 16px 的 SVG 上。
+ */
+const UniTableSettingTrigger = React.forwardRef<HTMLSpanElement, React.HTMLAttributes<HTMLSpanElement>>(
+  function UniTableSettingTrigger(props, ref) {
+    const { className, ...rest } = props
+    return (
+      <span
+        ref={ref}
+        {...rest}
+        className={className ? `uni-table-setting-trigger ${className}` : 'uni-table-setting-trigger'}
+      >
+        <Settings size={16} strokeWidth={2} className="uni-table-toolbar-lucide" aria-hidden />
+      </span>
+    )
+  },
+)
+const uniTableSettingIcon = <UniTableSettingTrigger />
+
+function reactComponentName(type: unknown): string {
+  if (typeof type === 'function') return type.name
+  if (type && typeof type === 'object' && 'type' in type) {
+    return reactComponentName((type as { type: unknown }).type)
+  }
+  return ''
+}
+
+function isProTableFullscreenOption(node: React.ReactElement): boolean {
+  const child = (node.props as { children?: React.ReactNode }).children
+  return React.isValidElement(child) && reactComponentName(child.type) === 'FullScreenIcon'
+}
+
+function UniTableFullscreenLucideIcon() {
+  const { t } = useTranslation()
+  const [fullscreen, setFullscreen] = useState(false)
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement != null)
+    sync()
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
+  return (
+    <Tooltip title={fullscreen ? t('ui.fullscreen.exit') : t('ui.fullscreen.enter')}>
+      <span className="uni-table-toolbar-lucide-hit">
+        <UniTableToolbarLucideIcon icon={fullscreen ? Minimize2 : Maximize2} />
+      </span>
+    </Tooltip>
+  )
+}
+
+function withLucideFullscreenOption(
+  defaultDom: React.ReactNode[],
+  pageOptionsRender?: (props: unknown, dom: React.ReactNode[]) => React.ReactNode[],
+  toolbarProps?: unknown,
+): React.ReactNode[] {
+  const next = defaultDom.map((node) => {
+    if (React.isValidElement(node) && isProTableFullscreenOption(node)) {
+      return React.cloneElement(node, undefined, <UniTableFullscreenLucideIcon />)
+    }
+    return node
+  })
+  return pageOptionsRender ? pageOptionsRender(toolbarProps, next) : next
+}
+
 function TableZebraStripeSwitch({
   checked,
   onChange,
@@ -501,6 +575,16 @@ function TableColumnResetButton({
   return (
     <Button type="link" size="small" className="uni-table-column-setting-reset" onClick={handleClick}>
       {t('common.reset', '重置')}
+    </Button>
+  )
+}
+
+/** 列设置：按当前页内容测量可拖列宽，并写入该用户的列宽偏好 */
+function TableColumnMeasureButton({ onMeasure }: { onMeasure: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <Button type="link" size="small" className="uni-table-column-setting-measure" onClick={onMeasure}>
+      {t('components.uniTable.measureColumnWidths')}
     </Button>
   )
 }
@@ -1465,8 +1549,20 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   // 全局 Alt+N：只要传入 onCreate 即注册（含 showCreateButton=false、自定义工具栏新建）
   useNewShortcut(onCreate);
 
-  // 分页大小：显式 Prop > 个人偏好（仅显式设置）> 站点 ui.default_page_size > 20
-  // 订阅 store 切片，保证站点设置保存后已打开列表能跟上，而非只吃首帧非受控 defaultPageSize
+  // 分页大小：显式 Prop > 本表云端 pageSize > 个人偏好（仅显式设置）> 站点 ui.default_page_size > 20
+  // 订阅 store 切片，保证站点设置或云端每页条数到达后已打开列表能跟上
+  const tableIdForPageSize =
+    typeof columnPersistenceId === 'string' && columnPersistenceId.trim()
+      ? columnPersistenceId.trim()
+      : typeof headerTitle === 'string' && headerTitle.trim()
+        ? headerTitle.trim()
+        : undefined
+  const tableCloudPageSize = useUserPreferenceStore((s) => {
+    if (!tableIdForPageSize) return undefined
+    return readPositiveTablePageSize(
+      readUiTablePreferenceEntry(s.preferences, tableIdForPageSize)?.pageSize,
+    )
+  })
   const preferencePageSize = useUserPreferenceStore((s) =>
     readExplicitPreferenceTablePageSize(s.preferences),
   )
@@ -1477,7 +1573,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   const defaultPageSize =
     defaultPageSizeProp != null && Number(defaultPageSizeProp) > 0
       ? Math.floor(Number(defaultPageSizeProp))
-      : (preferencePageSize ?? configPageSize)
+      : (tableCloudPageSize ?? preferencePageSize ?? configPageSize)
 
   const serverZebraStripe = useUserPreferenceStore((s) => {
     const ui = s.preferences?.ui as Record<string, unknown> | undefined
@@ -1505,7 +1601,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     },
     [updatePreferences],
   )
-  
+
   const loadingDelay = loadingDelayProp ?? getConfig('ui.table_loading_delay', 0)
 
   /** 已 patch @ant-design/pro-table：`debounceTime != null ? debounceTime : 30`，0 为同步触发 */
@@ -1541,6 +1637,8 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   const [displayedBodyRowCount, setDisplayedBodyRowCount] = useState(0)
   const [containerLayoutWidth, setContainerLayoutWidth] = useState(0)
   const [fillViewportMeasuredScrollY, setFillViewportMeasuredScrollY] = useState<number | undefined>()
+  /** 表格浏览器全屏时的表体限高；非全屏为 undefined，沿用页面视口公式 */
+  const [fullscreenMeasuredScrollY, setFullscreenMeasuredScrollY] = useState<number | undefined>()
   const [listFixedSummaryChromePx, setListFixedSummaryChromePx] = useState(0)
   const [reportMeasuredScrollY, setReportMeasuredScrollY] = useState<number | undefined>()
   const reportMeasuredScrollYRef = React.useRef<number | undefined>(undefined)
@@ -1550,6 +1648,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   const [currentPageSize, setCurrentPageSize] = useState<number>(defaultPageSize)
   const userChangedPageSizeRef = useRef(false)
   const prevResolvedPageSizeRef = useRef(defaultPageSize)
+  const pageSizeSyncRef = useRef<number | undefined>(undefined)
 
   // ⭐ 关键：使用 useProTableSearch Hook 管理搜索参数
   const { searchParamsRef: hookSearchParamsRef, formRef: hookFormRef, actionRef: hookActionRef } =
@@ -1765,7 +1864,11 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   const loadingDelayTimerRef = useRef<NodeJS.Timeout | null>(null)
   const isLoadingRef = useRef(false)
   const columnsSyncDebounceRef = useRef<NodeJS.Timeout | null>(null)
-  /** 卸载时 flush，避免 800ms 防抖被 clearTimeout 丢掉导致只留本机 LS */
+  const columnsWriteEpochRef = useRef(0)
+  const columnsAckEpochRef = useRef(0)
+  const columnsSyncingRef = useRef(false)
+  const flushPendingColumnsSyncRef = useRef<() => void>(() => {})
+  /** 卸载 / 关页时 flush，避免防抖未发出就刷新，云端仍是旧的「显示」 */
   const pendingColumnsSyncRef = useRef<{
     tableId: string
     field: string
@@ -1913,7 +2016,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
           },
         }
       }
-      /** 列表头表进度列：全局 80px，禁止页面/持久化漂移 */
+      /** 列表头表进度列：全局 90px，禁止页面/持久化漂移 */
       if (isUniTableProgressColumn(col)) {
         const { width: _w, minWidth: _mw, ...progressRest } = col
         return {
@@ -2006,7 +2109,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
           ellipsis: col.ellipsis === true,
         }
       }
-      /** 非流程 MarkerTag 窄列（启用/类型等）：与 lifecycle 同宽 80px */
+      /** 非流程 MarkerTag 窄列（启用/类型等）：与 lifecycle 同宽 90px */
       if (isUniTableMarkerBadgeColumn(col)) {
         const { width: _w, minWidth: _mw, ...markerRest } = col
         const userOnCell = markerRest.onCell
@@ -2136,13 +2239,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   ])
 
   // 列宽：引擎三桶为默认；ContentKeepWidth 列支持表头拖宽，个人宽度进云端 preferences.columnsWidth*。
-  // 仅字符串可作为偏好 key；ReactNode headerTitle 不得回落为 tableId（否则 .match 崩溃）
-  const tableId =
-    typeof columnPersistenceId === 'string' && columnPersistenceId.trim()
-      ? columnPersistenceId.trim()
-      : typeof headerTitle === 'string' && headerTitle.trim()
-        ? headerTitle.trim()
-        : undefined
+  const tableId = tableIdForPageSize
 
   React.useEffect(() => {
     if (!tableId) return
@@ -2284,17 +2381,13 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   /** 账号偏好中的列快照（登录后拉取 / 他端同步后写入）；与视图偏好同一真源 */
   const serverColumnsPreference = useUserPreferenceStore((s) => {
     if (!tableId) return undefined
-    const tablePref = s.preferences?.ui?.tables?.[tableId]
-    if (!tablePref || typeof tablePref !== 'object') return undefined
-    const cols = tablePref[columnsPreferenceField]
+    const cols = readUiTablePreferenceEntry(s.preferences, tableId)?.[columnsPreferenceField]
     return cols && typeof cols === 'object' ? cols : undefined
   })
 
   const serverColumnsWidth = useUserPreferenceStore((s) => {
     if (!tableId) return undefined
-    const tablePref = s.preferences?.ui?.tables?.[tableId]
-    if (!tablePref || typeof tablePref !== 'object') return undefined
-    const widths = (tablePref as Record<string, unknown>)[columnsWidthPreferenceField]
+    const widths = readUiTablePreferenceEntry(s.preferences, tableId)?.[columnsWidthPreferenceField]
     if (widths && typeof widths === 'object' && !Array.isArray(widths)) {
       return widths as Record<string, number>
     }
@@ -2447,9 +2540,10 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     [effectiveTableColumns, scheduleColumnWidthSync],
   )
 
-  /** 服务端列偏好到达或变更后灌入表格（勿依赖本地 columnsState，避免编辑中被旧云端快照打回） */
+  /** 服务端列偏好到达或变更后灌入表格。用户刚改过且尚未写完云端时，不用旧快照打回勾选。 */
   React.useEffect(() => {
     if (!tableId || serverColumnsPreference === undefined) return
+    if (columnsWriteEpochRef.current !== columnsAckEpochRef.current) return
     const stripped = stripColumnsStateForPersistence(
       serverColumnsPreference as Record<string, ColumnsState>,
       effectiveTableColumns,
@@ -2483,6 +2577,43 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     })
   }, [tableId, serverColumnsPreference, effectiveTableColumns, columnsPersistenceFullKey])
 
+  const flushPendingColumnsSync = React.useCallback(() => {
+    if (columnsSyncingRef.current) return
+    if (columnsSyncDebounceRef.current) {
+      clearTimeout(columnsSyncDebounceRef.current)
+      columnsSyncDebounceRef.current = null
+    }
+    const pending = pendingColumnsSyncRef.current
+    if (!pending) return
+    pendingColumnsSyncRef.current = null
+    columnsSyncingRef.current = true
+    const epoch = columnsWriteEpochRef.current
+    useUserPreferenceStore
+      .getState()
+      .syncTablePreference(pending.tableId, {
+        [pending.field]: pending.columns,
+      })
+      .then(() => {
+        if (columnsWriteEpochRef.current === epoch) {
+          columnsAckEpochRef.current = epoch
+        }
+      })
+      .catch((err) => {
+        console.error('[UniTable] sync column preference failed', err)
+      })
+      .finally(() => {
+        columnsSyncingRef.current = false
+        if (pendingColumnsSyncRef.current) flushPendingColumnsSyncRef.current()
+      })
+  }, [])
+  flushPendingColumnsSyncRef.current = flushPendingColumnsSync
+
+  React.useEffect(() => {
+    const flush = () => flushPendingColumnsSyncRef.current()
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
+  }, [])
+
   /** columnsState：持久化 show/order；fixed 由代码契约注入（禁止 LS overlay + remount） */
   const mergedColumnsStateProp = React.useMemo(() => {
     const columnDefaults = buildDefaultColumnsStateMap(effectiveTableColumns)
@@ -2511,6 +2642,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
           merged,
           effectiveTableColumns,
         ) as Record<string, Partial<ColumnsState>>
+        columnsWriteEpochRef.current += 1
         pendingColumnsSyncRef.current = {
           tableId,
           field: columnsPreferenceField,
@@ -2519,15 +2651,8 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
         if (columnsSyncDebounceRef.current) clearTimeout(columnsSyncDebounceRef.current)
         columnsSyncDebounceRef.current = setTimeout(() => {
           columnsSyncDebounceRef.current = null
-          const pending = pendingColumnsSyncRef.current
-          pendingColumnsSyncRef.current = null
-          if (!pending) return
-          syncTablePreference(pending.tableId, {
-            [pending.field]: pending.columns,
-          }).catch((err) => {
-            console.error('[UniTable] sync column preference failed', err)
-          })
-        }, 800)
+          flushPendingColumnsSyncRef.current()
+        }, 200)
       },
       // UniTable 自管 LS（仅 show/order）；禁止 ProTable 再读写含 fixed 的 persistence
       persistenceKey: undefined,
@@ -2540,8 +2665,29 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     columnsStateValue,
     columnsPersistenceFullKey,
     columnsPreferenceField,
-    syncTablePreference,
   ])
+
+  const handleMeasureColumnWidths = React.useCallback(() => {
+    const root = containerRef.current
+    if (!root || !tableId) return
+    const measured = measureUniTableContentColumnWidths(
+      root,
+      effectiveTableColumns as Record<string, unknown>[],
+    )
+    if (Object.keys(measured).length === 0) {
+      getAntdMessage().warning(t('components.uniTable.measureColumnWidthsEmpty'))
+      return
+    }
+    setUserColumnWidths((prev) => {
+      const next = normalizeColumnWidthMap(
+        { ...persistedUserColumnWidthsRef.current, ...prev, ...measured },
+        effectiveTableColumns as Record<string, unknown>[],
+      )
+      scheduleColumnWidthSync(next)
+      return next
+    })
+    getAntdMessage().success(t('components.uniTable.measureColumnWidthsDone'))
+  }, [tableId, effectiveTableColumns, scheduleColumnWidthSync, t])
 
   const handleColumnReset = React.useCallback(() => {
     const defaults = buildDefaultColumnsStateMap(effectiveTableColumns)
@@ -2554,17 +2700,30 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     }
     pendingColumnWidthSyncRef.current = null
     resetResizableHeaderRef.current?.(false)
+    if (columnsSyncDebounceRef.current) {
+      clearTimeout(columnsSyncDebounceRef.current)
+      columnsSyncDebounceRef.current = null
+    }
+    pendingColumnsSyncRef.current = null
     if (tableId) {
       try {
         localStorage.removeItem(`ui.tables.${tableId}.columnsWidth`)
       } catch (_) {}
+      columnsWriteEpochRef.current += 1
+      const epoch = columnsWriteEpochRef.current
       syncTablePreference(tableId, {
         [columnsPreferenceField]: {},
         columnsWidth: {},
         columnsWidthDetailTable: {},
-      }).catch((err) => {
-        console.error('[UniTable] reset column preference failed', err)
       })
+        .then(() => {
+          if (columnsWriteEpochRef.current === epoch) {
+            columnsAckEpochRef.current = epoch
+          }
+        })
+        .catch((err) => {
+          console.error('[UniTable] reset column preference failed', err)
+        })
     }
   }, [
     tableId,
@@ -2681,6 +2840,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
         clearTimeout(columnWidthSyncDebounceRef.current)
         columnWidthSyncDebounceRef.current = null
       }
+      flushPendingColumnsSyncRef.current()
       const pendingColumnWidths = pendingColumnWidthSyncRef.current
       pendingColumnWidthSyncRef.current = null
       if (pendingColumnWidths) {
@@ -3323,7 +3483,9 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     if (rightButtons.length === 0) return undefined
 
     return (
-      <UniTableListToolbarRightActions menuOnly={menuOnly}>{rightButtons}</UniTableListToolbarRightActions>
+      <UniTableListToolbarRightActions menuOnly={menuOnly} iconOnly={showIconOnly}>
+        {rightButtons}
+      </UniTableListToolbarRightActions>
     )
   }
 
@@ -3391,24 +3553,28 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
         listsHeight: 360,
         checkedReset: false,
         ...pageSettingRest,
+        settingIcon: uniTableSettingIcon,
         extra: (
           <>
             {tableId ? <UniTableColumnWidthResizeHelp /> : null}
             <TableZebraStripeSwitch checked={zebraStripeEnabled} onChange={handleZebraStripeChange} />
             {pageSettingExtra as React.ReactNode}
+            {tableId ? <TableColumnMeasureButton onMeasure={handleMeasureColumnWidths} /> : null}
             <TableColumnResetButton onResetResizable={handleColumnReset} />
           </>
         ),
       },
-      fullScreen: false,
       ...restToolbarOptions,
-      /** 密度固定为紧凑（small），不展示工具栏密度切换；置后以免被传入 options 覆盖 */
+      reloadIcon: uniTableReloadIcon,
       density: false,
+      /** 工具栏展示全屏；须写在页面 options 之后，库内合并会先把 fullScreen 盖成 false */
+      fullScreen: true,
       reload: handleToolbarReload,
     }
   }, [
     mergedToolbarOptions,
     handleColumnReset,
+    handleMeasureColumnWidths,
     handleToolbarReload,
     zebraStripeEnabled,
     handleZebraStripeChange,
@@ -3517,6 +3683,19 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
 
   const handleClearSelection = clearAllRowSelection
 
+  const commitTablePageSize = useCallback((size: number) => {
+    const next = readPositiveTablePageSize(size)
+    if (next == null || next === currentPageSize) return
+    userChangedPageSizeRef.current = true
+    setCurrentPageSize(next)
+    if (!tableId || pageSizeSyncRef.current === next) return
+    pageSizeSyncRef.current = next
+    syncTablePreference(tableId, { pageSize: next }).catch((err) => {
+      if (pageSizeSyncRef.current === next) pageSizeSyncRef.current = undefined
+      console.error('[UniTable] sync page size preference failed', err)
+    })
+  }, [currentPageSize, tableId, syncTablePreference])
+
   const memoizedPagination = React.useMemo(() => {
     if (restProps.pagination === false) return false
 
@@ -3548,22 +3727,18 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       showTotal: (total: number, range: [number, number]) =>
         t('components.uniTable.paginationTotal', { total, start: range[0], end: range[1] }),
       ...restPagination,
-      // 受控 pageSize：站点/偏好变更可生效；用户改条数后标记不再被配置覆盖
+      // 受控 pageSize：本表云端条数优先于站点默认；改条数写入 ui.tables[tableId].pageSize
       pageSize: currentPageSize,
       onChange: (page: number, size: number) => {
-        if (size !== currentPageSize) {
-          userChangedPageSizeRef.current = true
-          setCurrentPageSize(size)
-        }
+        commitTablePageSize(size)
         restOnChange?.(page, size)
       },
       onShowSizeChange: (page: number, size: number) => {
-        userChangedPageSizeRef.current = true
-        setCurrentPageSize(size)
+        commitTablePageSize(size)
         restOnShowSizeChange?.(page, size)
       },
     }
-  }, [currentPageSize, t, restProps.pagination])
+  }, [commitTablePageSize, currentPageSize, t, restProps.pagination])
   const effectiveTableAlertRender = (restProps as any).tableAlertRender ?? false
   const restTableVirtual = (restProps as any).virtual === true
   const restTableScrollY = (restProps as any).scroll?.y
@@ -3818,6 +3993,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   )
 
   const listPageScrollY = React.useMemo(() => {
+    if (fullscreenMeasuredScrollY != null) return fullscreenMeasuredScrollY
     if (!proTableBodyScrollYEnabled) return undefined
     if (reportLayout) return reportMeasuredScrollY
     if (fillViewportBody && fillViewportMeasuredScrollY != null) {
@@ -3833,6 +4009,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     }
     return `calc(100vh - var(--uni-table-scroll-offset, ${LIST_PAGE_TABLE_SCROLL.DEFAULT_FALLBACK_OFFSET_PX}px)${summaryScrollDeduction} + (${LIST_PAGE_TABLE_SCROLL.HEADER_HEIGHT_PX}px - var(--header-height, ${LIST_PAGE_TABLE_SCROLL.HEADER_HEIGHT_PX}px)))`
   }, [
+    fullscreenMeasuredScrollY,
     proTableBodyScrollYEnabled,
     reportLayout,
     reportMeasuredScrollY,
@@ -3849,6 +4026,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     fillViewportBody,
     proTableBodyScrollYEnabled,
     setFillViewportMeasuredScrollY,
+    setFullscreenMeasuredScrollY,
     setListFixedSummaryChromePx,
     reportLayout,
     reportHasFixedSummary,
@@ -4416,7 +4594,14 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
               })()}
               size="small"
               options={memoizedOptions}
-              optionsRender={(restProps as any).optionsRender}
+              optionsRender={(toolbarProps, defaultDom) =>
+                withLucideFullscreenOption(
+                  defaultDom,
+                  (restProps as { optionsRender?: (props: unknown, dom: React.ReactNode[]) => React.ReactNode[] })
+                    .optionsRender,
+                  toolbarProps,
+                )
+              }
               revalidateOnFocus={false}
               />
               {enableRowSelection && selectedRowKeys.length > 0 ? (

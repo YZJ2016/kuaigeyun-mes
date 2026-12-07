@@ -15,6 +15,10 @@ import {
   isMaterialSerialEntryEnabled,
   useWarehouseTrackingFlags,
 } from '../shared/warehouseTrackingFlags';
+import {
+  resolveWarehouseDepartmentName,
+  useWarehouseDepartmentOptions,
+} from '../shared/warehouseDepartmentOptions';
 import { materialApi } from '../../../../master-data/services/material';
 import type { Material } from '../../../../master-data/types/material';
 import {
@@ -133,6 +137,8 @@ interface InventoryTransfer {
   total_amount?: number;
   transfer_reason?: string;
   remarks?: string;
+  department_id?: number;
+  department_name?: string;
   executed_by?: number;
   executed_by_name?: string;
   executed_at?: string;
@@ -146,6 +152,7 @@ interface InventoryTransferItem {
   id?: number;
   uuid?: string;
   transfer_id?: number;
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
@@ -161,6 +168,8 @@ interface InventoryTransferItem {
   to_location_id?: number;
   to_location_code?: string;
   batch_no?: string;
+  production_date?: string;
+  expiry_date?: string;
   serial_numbers?: string[];
   quantity?: number;
   unit_price?: number;
@@ -234,6 +243,9 @@ const InventoryTransferPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const { message: messageApi } = App.useApp();
   const actionRef = useRef<ActionType>(null);
+  const departmentOptions = useWarehouseDepartmentOptions(isFormPage);
+  /** 编辑前单据上的部门：没改动就不随保存回传（部门后来被删时也不会把原值打回去报错） */
+  const editOriginalDepartmentRef = useRef<number | undefined>(undefined);
   const deepLinkOpenedRef = useRef(false);
   const deepLinkFilterRef = useRef<{ id?: number; uuid?: string }>({});
 
@@ -567,6 +579,10 @@ const InventoryTransferPage: React.FC = () => {
     createFromWarehouseRef.current = detail.from_warehouse_id;
     setCreateTransferMode(mode);
     setSelectedCreateWarehouseId(detail.from_warehouse_id);
+    editOriginalDepartmentRef.current =
+      detail.department_id != null && Number(detail.department_id) > 0
+        ? Number(detail.department_id)
+        : undefined;
     const fieldFormValues =
       detail.id != null ? await loadInventoryTransferFormFieldValues(detail.id) : {};
     formRef.current?.resetFields();
@@ -577,6 +593,7 @@ const InventoryTransferPage: React.FC = () => {
       _from_warehouse_name: detail.from_warehouse_name,
       _to_warehouse_name: detail.to_warehouse_name,
       transfer_date: detail.transfer_date ? dayjs(detail.transfer_date) : dayjs(),
+      department_id: editOriginalDepartmentRef.current,
       transfer_reason: detail.transfer_reason,
       remarks: detail.remarks,
       attachments: detail.attachments,
@@ -845,6 +862,16 @@ const InventoryTransferPage: React.FC = () => {
         from_warehouse_id: standardValues.from_warehouse_id,
         to_warehouse_id: standardValues.to_warehouse_id,
       };
+      // 部门 id + 名称快照：名称以部门选项为准，没选不传（服务端取制单人所在部门）
+      const departmentId =
+        standardValues.department_id != null && Number(standardValues.department_id) > 0
+          ? Number(standardValues.department_id)
+          : undefined;
+      const departmentPayload = {
+        // 编辑时清空部门传 null（显式清空）；新建没选不传（服务端取制单人所在部门）
+        department_id: departmentId ?? (isEditPage ? null : undefined),
+        department_name: resolveWarehouseDepartmentName(departmentOptions.options, departmentId),
+      };
 
       if (isEditPage && editingTransferId) {
         await inventoryTransferApi.update(editingTransferId.toString(), {
@@ -857,6 +884,7 @@ const InventoryTransferPage: React.FC = () => {
           remarks: standardValues.remarks,
           attachments: normalizeDocumentAttachments(standardValues.attachments),
           allow_same_warehouse: mode === 'bin_relocation',
+          ...(departmentId === editOriginalDepartmentRef.current ? {} : departmentPayload),
         });
 
         const originalItems = editOriginalItemsRef.current;
@@ -911,6 +939,7 @@ const InventoryTransferPage: React.FC = () => {
         remarks: standardValues.remarks,
         attachments: normalizeDocumentAttachments(standardValues.attachments),
         allow_same_warehouse: mode === 'bin_relocation',
+        ...departmentPayload,
         items: validItems.map((it) => buildItemPayload(it, header)),
       };
       const created =
@@ -1366,6 +1395,7 @@ const InventoryTransferPage: React.FC = () => {
       { title: t('app.kuaizhizao.warehouseReports.colFromWarehouse'), dataIndex: 'from_warehouse_name' },
       { title: t('app.kuaizhizao.warehouseReports.colToWarehouse'), dataIndex: 'to_warehouse_name' },
       { title: t('app.kuaizhizao.inventoryTransfer.colTransferDate'), dataIndex: 'transfer_date', valueType: 'date' },
+      { title: t('app.kuaizhizao.warehouseCommon.colDepartment'), dataIndex: 'department_name' },
       {
         title: t('common.status'),
         dataIndex: 'status',
@@ -1397,6 +1427,7 @@ const InventoryTransferPage: React.FC = () => {
     () =>
       filterWarehouseTrackingColumns(
         [
+          { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 56 },
           { title: t('app.kuaizhizao.warehouseCommon.colMaterialCode'), dataIndex: 'material_code', width: 120 },
           { title: t('app.kuaizhizao.warehouseReports.colMaterialName'), dataIndex: 'material_name', width: 150 },
           { title: t('common.unit'), dataIndex: 'material_unit', width: 72 },
@@ -1437,6 +1468,18 @@ const InventoryTransferPage: React.FC = () => {
             render: (value: number | string) => formatCurrencyAmount(value),
           },
           { title: t('app.kuaizhizao.warehouseReports.colBatchNo'), dataIndex: 'batch_no', width: 100 },
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+            dataIndex: 'production_date',
+            width: 110,
+            render: (val: unknown) => (val ? String(val).slice(0, 10) : '—'),
+          },
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+            dataIndex: 'expiry_date',
+            width: 110,
+            render: (val: unknown) => (val ? String(val).slice(0, 10) : '—'),
+          },
           {
             title: t('app.kuaizhizao.warehouseInbound.col.serialNo'),
             dataIndex: 'serial_numbers',
@@ -1642,7 +1685,20 @@ const InventoryTransferPage: React.FC = () => {
               fieldProps={{ style: { width: '100%' } }}
             />
           </Col>
-          <Col span={12} />
+          <Col span={12}>
+            <ProFormSelect
+              name="department_id"
+              label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}
+              placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+              options={departmentOptions.options}
+              fieldProps={{
+                showSearch: true,
+                optionFilterProp: 'label',
+                allowClear: true,
+                loading: departmentOptions.loading,
+              }}
+            />
+          </Col>
         </Row>
         <div className="uni-table-detail" style={{ width: '100%' }}>
           <UniTableDetailHeader title={t('app.kuaizhizao.inventoryTransfer.detailItemsTitle')} required />
@@ -1650,6 +1706,12 @@ const InventoryTransferPage: React.FC = () => {
             <AntForm.List name="items">
               {(fields, { add, remove }) => {
                 const baseCols = [
+                  {
+                    title: t('app.kuaizhizao.salesOrder.lineNo'),
+                    dataIndex: 'line_no',
+                    width: 56,
+                    render: (_: unknown, __: unknown, index: number) => index + 1,
+                  },
                   {
                     title: t('app.kuaizhizao.warehouseCommon.colMaterial'),
                     dataIndex: 'material_id',

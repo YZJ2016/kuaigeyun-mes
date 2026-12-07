@@ -31,6 +31,12 @@ class MaterialReturn(BaseModel):
     # 归还人信息
     returner_id = fields.IntField(null=True, description="归还人ID")
     returner_name = fields.CharField(max_length=100, null=True, description="归还人姓名")
+    # 经办部门（id + 名称快照）：没传时取来源借料单的部门
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
+    # 经办人（收料人，id + 姓名快照）：没传时取制单人
+    operator_id = fields.IntField(null=True, description="经办人ID")
+    operator_name = fields.CharField(max_length=100, null=True, description="经办人姓名")
     return_time = fields.DatetimeField(null=True, description="实际归还时间")
 
     # 审核信息

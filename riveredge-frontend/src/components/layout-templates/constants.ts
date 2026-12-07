@@ -327,17 +327,16 @@ export const CANVAS_PAGE_LAYOUT = {
 } as const;
 
 /**
- * 全项目画板视觉基线（主流画板色 + 点状格栅 + 系统默认框线）
+ * 全项目画板视觉基线，对齐 n8n 编辑画布。
+ * 底色浅色 neutral-125、深色 neutral-950；圆点半径 1px、间距 16px；
+ * 点色浅色 neutral-500、深色 neutral-700。
  */
 export const CANVAS_VISUAL_BASE = {
-  // 主流画板底色：明确与容器拉开层级（浅色更灰、深色更暗）
-  BACKGROUND_COLOR:
-    'color-mix(in srgb, var(--ant-color-bg-container, #ffffff) 70%, var(--ant-color-fill-secondary, #eef1f4) 30%)',
-  // 点阵再提升一档对比，避免与容器/底色混在一起
-  DOT_COLOR: 'color-mix(in srgb, var(--ant-color-text-tertiary, #94a3b8) 82%, transparent)',
-  DOT_SIZE_PX: 1, // 统一点大小
-  DOT_GAP_PX: 24, // 统一点间距
-  BORDER_COLOR: 'var(--ant-color-border-secondary, #d9d9d9)', // 系统默认边框色（主题自适应）
+  BACKGROUND_COLOR: 'light-dark(hsl(0, 0%, 96%), oklch(20.46% 0 0))',
+  DOT_COLOR: 'light-dark(oklch(68.3% 0 0), oklch(38.67% 0 0))',
+  DOT_SIZE_PX: 1,
+  DOT_GAP_PX: 16,
+  BORDER_COLOR: 'var(--ant-color-border-secondary, #d9d9d9)',
   /** 跟随 BasicLayout 注入的 --ant-borderRadiusLG，与 Card / 按钮等容器圆角一致 */
   BORDER_RADIUS: 'var(--ant-borderRadiusLG, var(--ant-border-radius-lg, 8px))',
 } as const;
@@ -346,17 +345,21 @@ export const CANVAS_GRID_STYLE: CSSProperties = {
   backgroundColor: CANVAS_VISUAL_BASE.BACKGROUND_COLOR,
   backgroundImage: `radial-gradient(circle, ${CANVAS_VISUAL_BASE.DOT_COLOR} ${CANVAS_VISUAL_BASE.DOT_SIZE_PX}px, transparent ${CANVAS_VISUAL_BASE.DOT_SIZE_PX}px)`,
   backgroundSize: `${CANVAS_VISUAL_BASE.DOT_GAP_PX}px ${CANVAS_VISUAL_BASE.DOT_GAP_PX}px`,
+  backgroundRepeat: 'repeat',
+  backgroundPosition: '0 0',
   border: `1px solid ${CANVAS_VISUAL_BASE.BORDER_COLOR}`,
   borderRadius: CANVAS_VISUAL_BASE.BORDER_RADIUS,
   boxSizing: 'border-box',
   overflow: 'hidden',
 };
 
-/** FlowGraph（G6 background 插件）点阵：与单据全链路追溯画板一致，较 CANVAS_GRID_STYLE 更密、圆点略细 */
+/** 流程图插件背景，与 CANVAS_GRID_STYLE 同一套点阵，不含画板描边。 */
 export const CANVAS_FLOW_GRAPH_GRID_STYLE = {
-  backgroundColor: CANVAS_VISUAL_BASE.BACKGROUND_COLOR,
-  backgroundImage: `radial-gradient(circle, ${CANVAS_VISUAL_BASE.DOT_COLOR} 0.75px, transparent 0.75px)`,
-  backgroundSize: '18px 18px',
+  backgroundColor: CANVAS_GRID_STYLE.backgroundColor,
+  backgroundImage: CANVAS_GRID_STYLE.backgroundImage,
+  backgroundSize: CANVAS_GRID_STYLE.backgroundSize,
+  backgroundRepeat: CANVAS_GRID_STYLE.backgroundRepeat,
+  backgroundPosition: CANVAS_GRID_STYLE.backgroundPosition,
 } as const;
 
 /**

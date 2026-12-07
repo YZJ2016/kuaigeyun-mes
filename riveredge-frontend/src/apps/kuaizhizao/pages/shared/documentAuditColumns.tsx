@@ -4,6 +4,7 @@ import {
   UniTableStackedPrimaryCell,
   UNI_TABLE_STACKED_AUDIT_COLUMN_DEFAULTS,
 } from '../../../../components/uni-table/stackedPrimaryColumn';
+import { UNI_TABLE_UPDATED_AT_FLAT_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns';
 import { formatDateTime } from '../../../../utils/format';
 
 type Dict = Record<string, unknown>;
@@ -53,23 +54,46 @@ export function resolveDocumentPreferredAudit(record: Dict): { operator: string;
 
 export function buildDocumentAuditColumns<T extends Dict>(
   t: (key: string) => string,
+  options?: { layout?: 'inline' | 'stack' },
 ): ProColumns<T>[] {
+  if (options?.layout === 'stack') {
+    return [
+      {
+        title: t('common.updatedAt'),
+        dataIndex: 'updated_at',
+        ...UNI_TABLE_STACKED_AUDIT_COLUMN_DEFAULTS,
+        render: (_, record) => {
+          const preferred = resolveDocumentPreferredAudit(record as Dict);
+          return (
+            <UniTableStackedPrimaryCell
+              layout="stack"
+              primary={preferred.operator}
+              secondary={preferred.time}
+              secondaryCopyable={false}
+              primaryBold={false}
+            />
+          );
+        },
+      },
+    ];
+  }
   return [
+    {
+      title: t('common.updatedBy'),
+      dataIndex: 'updated_by_name',
+      key: 'updated_by_name',
+      width: 104,
+      minWidth: 104,
+      uniTableKeepWidth: true,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, record) => resolveDocumentPreferredAudit(record as Dict).operator,
+    },
     {
       title: t('common.updatedAt'),
       dataIndex: 'updated_at',
-      ...UNI_TABLE_STACKED_AUDIT_COLUMN_DEFAULTS,
-      render: (_, record) => {
-        const preferred = resolveDocumentPreferredAudit(record as Dict);
-        return (
-          <UniTableStackedPrimaryCell
-            primary={preferred.operator}
-            secondary={preferred.time}
-            secondaryCopyable={false}
-            primaryBold={false}
-          />
-        );
-      },
+      ...UNI_TABLE_UPDATED_AT_FLAT_COLUMN_DEFAULTS,
+      render: (_, record) => resolveDocumentPreferredAudit(record as Dict).time,
     },
   ];
 }

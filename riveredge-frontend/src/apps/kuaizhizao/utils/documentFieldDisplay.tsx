@@ -55,6 +55,8 @@ export function renderDocumentAmountDisplay(
     | 'amount'
     | 'tax_amount'
     | 'untaxed_amount'
+    | 'net_amount'
+    | 'display_unit_price'
     | 'total_request_amount'
     | 'remaining_amount'
     | 'paid_amount'

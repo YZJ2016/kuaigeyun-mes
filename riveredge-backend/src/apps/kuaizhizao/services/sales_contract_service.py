@@ -58,8 +58,16 @@ from apps.kuaizhizao.services.document_action_policy.sales_contract import (
     assert_sales_contract_capability,
 )
 from apps.kuaizhizao.services.sales_contract_term_service import SalesContractTermService
+from apps.kuaizhizao.utils.gift_line_helper import (
+    assert_material_giftable,
+    normalize_gift_line_amounts,
+)
 from apps.kuaizhizao.utils.material_dual_quantity_utils import (
     document_line_dual_quantity_for_push,
+)
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
 )
 from core.utils.timezone_utils import resolve_business_datetime, to_api_isoformat
 
@@ -178,11 +186,13 @@ class SalesContractService(AppBaseService[SalesContract]):
             return Decimal("0")
         from apps.kuaizhizao.utils.sales_price_amount import stored_sales_line_amount
 
+        # 赠品行释放金额为 0（订单补签合同、合同释放到订单两向都带赠品标记）
         return stored_sales_line_amount(
             release_qty,
             item.unit_price or 0,
             item.tax_rate or 0,
             price_type,
+            is_gift=bool(getattr(item, "is_gift", False)),
         )
 
     @staticmethod
@@ -269,6 +279,10 @@ class SalesContractService(AppBaseService[SalesContract]):
             "valid_to": contract.valid_to,
             "total_quantity": contract.total_quantity,
             "total_amount": contract.total_amount,
+            "project_name": getattr(contract, "project_name", None),
+            # 未税金额 / 税额：落明细时由行金额拆分汇总到表头
+            "untaxed_amount": getattr(contract, "untaxed_amount", None),
+            "tax_amount": getattr(contract, "tax_amount", None),
             "discount_amount": getattr(contract, "discount_amount", None) or Decimal("0"),
             "released_quantity": contract.released_quantity,
             "released_amount": contract.released_amount,
@@ -286,6 +300,8 @@ class SalesContractService(AppBaseService[SalesContract]):
             "review_remarks": contract.review_remarks,
             "salesman_id": contract.salesman_id,
             "salesman_name": contract.salesman_name,
+            "department_id": getattr(contract, "department_id", None),
+            "department_name": getattr(contract, "department_name", None),
             "shipping_address": contract.shipping_address,
             "shipping_method": contract.shipping_method,
             "payment_terms": contract.payment_terms,
@@ -331,7 +347,10 @@ class SalesContractService(AppBaseService[SalesContract]):
                     unit_price=it.unit_price,
                     tax_rate=it.tax_rate,
                     total_amount=it.total_amount,
+                    is_gift=bool(getattr(it, "is_gift", False)),
+                    gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
                     variant_attributes=it.variant_attributes,
+                    attachments=getattr(it, "attachments", None),
                     delivery_date=it.delivery_date,
                     notes=it.notes,
                     created_at=it.created_at,
@@ -421,10 +440,47 @@ class SalesContractService(AppBaseService[SalesContract]):
             partner_id=int(customer_id or 0) or None,
             lines=rows,
         )
+        # 赠品行只允许可赠送物料（与销售订单行同一规则）
+        from apps.master_data.models.material import Material
+
+        gift_material_ids = sorted({
+            int(it.material_id) for it in items if bool(getattr(it, "is_gift", False))
+        })
+        gift_materials = {
+            int(m.id): m
+            for m in (
+                await Material.filter(
+                    tenant_id=tenant_id, id__in=gift_material_ids, deleted_at__isnull=True
+                )
+                if gift_material_ids
+                else []
+            )
+        }
+        split_lines: List[Dict[str, Any]] = []
         for line_idx, (it, row) in enumerate(zip(items, rows), start=1):
             spec = row.get("material_spec") if row.get("material_spec") else it.material_spec
-            line_amt = SalesContractService._line_release_amount(
-                it, Decimal(str(it.contract_quantity or 0)), price_type
+            qty = Decimal(str(it.contract_quantity or 0))
+            is_gift = bool(getattr(it, "is_gift", False))
+            if is_gift:
+                assert_material_giftable(
+                    it.material_id,
+                    gift_materials,
+                    material_code=it.material_code,
+                    material_name=it.material_name,
+                )
+            # 赠品行单价归零、行金额为 0，正数单价转作参考价
+            line_unit_price, _, gift_ref = normalize_gift_line_amounts(
+                is_gift=is_gift,
+                unit_price=Decimal(str(it.unit_price or 0)),
+                gift_ref_unit_price=(
+                    Decimal(str(it.gift_ref_unit_price))
+                    if getattr(it, "gift_ref_unit_price", None) is not None
+                    else None
+                ),
+            )
+            line_amt = SalesContractService._line_release_amount(it, qty, price_type)
+            split_lines.append(
+                {"total_amount": line_amt, "tax_rate": it.tax_rate or Decimal("0")}
             )
             await SalesContractItem.create(
                 tenant_id=tenant_id,
@@ -436,16 +492,25 @@ class SalesContractService(AppBaseService[SalesContract]):
                 material_spec=spec,
                 material_unit=it.material_unit,
                 contract_quantity=it.contract_quantity,
-                unit_price=it.unit_price,
+                unit_price=line_unit_price,
                 tax_rate=it.tax_rate or Decimal("0"),
                 total_amount=line_amt,
+                is_gift=is_gift,
+                gift_ref_unit_price=gift_ref,
                 variant_attributes=it.variant_attributes,
+                attachments=it.attachments,
                 delivery_date=it.delivery_date,
                 notes=it.notes,
                 # 行双计量：表头明细表录入的副数量三字段要落行，否则保存即丢
                 **document_line_dual_quantity_write_kwargs(it),
                 **snapshot_kwargs_for_orm(row),
             )
+        # 未税金额 / 税额：明细行是唯一写入点，落行后同步拆分到表头（按行金额与行税率，折扣前）
+        from apps.kuaizhizao.utils.sales_header_amount_split import header_amount_split
+
+        await SalesContract.filter(tenant_id=tenant_id, id=contract_id).update(
+            **header_amount_split(split_lines, price_type=price_type)
+        )
 
     @staticmethod
     def _sum_items(
@@ -632,6 +697,13 @@ class SalesContractService(AppBaseService[SalesContract]):
     ) -> SalesContractResponse:
         async with in_transaction():
             operator_name = await self.get_user_name(created_by)
+            # 部门：传了用部门主数据的名称快照，没传取业务员所在部门、再取制单人所在部门
+            salesman_id = data.salesman_id or created_by
+            department = await resolve_department_snapshot(
+                department_id=getattr(data, "department_id", None),
+                staff_user_id=salesman_id,
+                fallback_user_id=created_by,
+            )
             contract = await SalesContract.create(
                 tenant_id=tenant_id,
                 contract_code=contract_code,
@@ -639,8 +711,11 @@ class SalesContractService(AppBaseService[SalesContract]):
                 enter_line_items=bool(getattr(data, "enter_line_items", True)),
                 customer_id=data.customer_id,
                 customer_name=data.customer_name,
-                customer_contact=None,
-                customer_phone=None,
+                # 联系人 / 电话 / 收货地址 / 发货方式：按请求体落库（此前写死 None，页面传了也被丢），
+                # 下推订单与条款模板占位都取这几个值
+                customer_contact=getattr(data, "customer_contact", None),
+                customer_phone=getattr(data, "customer_phone", None),
+                project_name=getattr(data, "project_name", None),
                 contract_date=data.contract_date,
                 valid_from=data.valid_from or data.contract_date,
                 valid_to=data.valid_to,
@@ -654,11 +729,14 @@ class SalesContractService(AppBaseService[SalesContract]):
                 review_status=ReviewStatus.PENDING,
                 # 销售员未指定时回填创建人：数据范围/列表「我的」均按销售员口径过滤，
                 # 销售员为空的单据对创建人不可见（报价单同类事故）
-                salesman_id=data.salesman_id or created_by,
+                salesman_id=salesman_id,
                 salesman_name=data.salesman_name or operator_name,
-                shipping_address=None,
-                shipping_method=None,
-                payment_terms=None,
+                department_id=department["department_id"],
+                department_name=department["department_name"],
+                shipping_address=getattr(data, "shipping_address", None),
+                shipping_method=getattr(data, "shipping_method", None),
+                # 付款条件按请求体落库（此前写死 None，订单补签合同带来的账期被丢）
+                payment_terms=getattr(data, "payment_terms", None),
                 term_group_id=None,
                 term_group_name=None,
                 contract_terms=None,
@@ -945,6 +1023,8 @@ class SalesContractService(AppBaseService[SalesContract]):
                 raise ValidationError("字段「合同明细」不允许在审核中修改")
 
         async with in_transaction():
+            # 联系人 / 电话 / 收货地址 / 发货方式 / 付款条件随保存落库（此前被排除在更新字段之外，改了不存）；
+            # 审核中这几项也允许改（上面的可编辑字段校验同样放行）
             update_fields = data.model_dump(
                 exclude_unset=True,
                 exclude={
@@ -952,11 +1032,6 @@ class SalesContractService(AppBaseService[SalesContract]):
                     "milestones",
                     "contract_terms",
                     "term_group_id",
-                    "shipping_address",
-                    "shipping_method",
-                    "payment_terms",
-                    "customer_contact",
-                    "customer_phone",
                     "total_amount",
                     "total_quantity",
                 },
@@ -965,6 +1040,11 @@ class SalesContractService(AppBaseService[SalesContract]):
                 raise BusinessLogicError("仅草稿状态可切换「录入明细」模式")
             for k, v in update_fields.items():
                 setattr(contract, k, v)
+            if "department_id" in update_fields:
+                # 部门名称以部门主数据为准重新快照；显式传空表示清掉部门
+                department = await snapshot_department_field(update_fields.get("department_id"))
+                contract.department_id = department["department_id"]
+                contract.department_name = department["department_name"]
             contract.updated_by = updated_by
 
             enter_line_items = self._normalize_enter_line_items(
@@ -1817,6 +1897,7 @@ class SalesContractService(AppBaseService[SalesContract]):
                     "delivery_date": (
                         it.delivery_date.isoformat() if it.delivery_date else None
                     ),
+                    "is_gift": bool(getattr(it, "is_gift", False)),
                 }
             )
         if not preview_items:
@@ -1885,7 +1966,12 @@ class SalesContractService(AppBaseService[SalesContract]):
                     unit_price=it.unit_price,
                     tax_rate=getattr(it, "tax_rate", None) or Decimal("0"),
                     total_amount=it.total_amount,
+                    # 赠品标记随订单行带到合同行，合同释放到订单时带回
+                    is_gift=bool(getattr(it, "is_gift", False)),
+                    gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
                     variant_attributes=getattr(it, "variant_attributes", None),
+                    # 行附件随订单行带到合同行，合同释放到订单时带回
+                    attachments=getattr(it, "attachments", None),
                     delivery_date=it.delivery_date,
                     notes=getattr(it, "notes", None),
                 )
@@ -1907,8 +1993,13 @@ class SalesContractService(AppBaseService[SalesContract]):
             exchange_rate=getattr(order, "exchange_rate", None) or Decimal("1"),
             salesman_id=order.salesman_id,
             salesman_name=order.salesman_name,
+            # 部门随订单带到补建的合同
+            department_id=getattr(order, "department_id", None),
+            department_name=getattr(order, "department_name", None),
             shipping_address=order.shipping_address,
             shipping_method=order.shipping_method,
+            # 项目名称：订单补签合同两向都带
+            project_name=getattr(order, "project_name", None),
             payment_terms=order.payment_terms,
             discount_amount=getattr(order, "discount_amount", None) or Decimal("0"),
             notes=order.notes or f"由销售订单 {order.order_code} 补建框架合同",
@@ -2046,7 +2137,11 @@ class SalesContractService(AppBaseService[SalesContract]):
                 delivery_date=it.delivery_date or delivery_date,
                 unit_price=it.unit_price,
                 tax_rate=it.tax_rate or Decimal("0"),
+                # 赠品标记与参考单价随合同行带到订单行（赠品行金额为 0）；行附件随合同行带回订单行
+                is_gift=bool(getattr(it, "is_gift", False)),
+                gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
                 variant_attributes=it.variant_attributes,
+                attachments=getattr(it, "attachments", None),
                 item_amount=self._line_release_amount(
                     it, qty, contract.price_type or DEFAULT_SALES_PRICE_TYPE
                 ),
@@ -2077,8 +2172,13 @@ class SalesContractService(AppBaseService[SalesContract]):
             review_status=ReviewStatus.PENDING,
             salesman_id=contract.salesman_id,
             salesman_name=contract.salesman_name,
+            # 部门随合同带到订单
+            department_id=getattr(contract, "department_id", None),
+            department_name=getattr(contract, "department_name", None),
             shipping_address=contract.shipping_address,
             shipping_method=contract.shipping_method,
+            # 项目名称：合同释放到订单时带走
+            project_name=getattr(contract, "project_name", None),
             payment_terms=contract.payment_terms,
             contract_id=contract.id,
             contract_code=contract.contract_code,

@@ -6,6 +6,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { App, Button, Descriptions, Divider, Empty, Result, Space, Table, Typography } from 'antd';
+import type { ColumnType as TableColumnType } from 'antd/es/table';
 import { PrinterOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -325,6 +326,19 @@ export const PurchaseOrderDetailDrawer: React.FC<PurchaseOrderDetailDrawerProps>
             render: (_, entity) => formatCurrencyAmount(resolvePurchaseOrderDisplayAmount(entity)),
           },
           {
+            // 采购订单表头口径：net_amount 是价税合计，total_amount 是未税金额
+            title: t('field.document.untaxedAmount'),
+            dataIndex: 'total_amount',
+            render: (text) =>
+              text != null && Number.isFinite(Number(text)) ? formatCurrencyAmount(text) : '-',
+          },
+          {
+            title: t('field.document.taxAmount'),
+            dataIndex: 'tax_amount',
+            render: (text) =>
+              text != null && Number.isFinite(Number(text)) ? formatCurrencyAmount(text) : '-',
+          },
+          {
             title: t('app.kuaizhizao.purchaseOrder.totalFeeAmount'),
             dataIndex: 'total_fee_amount',
             render: (text) => (text != null && Number(text) > 0 ? formatCurrencyAmount(text) : '-'),
@@ -543,6 +557,12 @@ export const PurchaseOrderDetailDrawer: React.FC<PurchaseOrderDetailDrawerProps>
               style={{ minWidth: DETAIL_ITEMS_MIN_WIDTH }}
               columns={[
                 {
+                  // 行号：后端按明细顺序落行，下推来的沿用来源行号
+                  title: t('app.kuaizhizao.salesOrder.lineNo'),
+                  dataIndex: 'line_no',
+                  width: 56,
+                },
+                {
                   title: t('app.kuaizhizao.purchaseOrder.col.materialCode'),
                   dataIndex: 'material_code',
                   width: 120,
@@ -668,6 +688,12 @@ export const PurchaseOrderDetailDrawer: React.FC<PurchaseOrderDetailDrawerProps>
                   width: col.width,
                   ellipsis: true,
                 })),
+                {
+                  title: t('app.kuaizhizao.purchaseOrder.form.qualityRequirements'),
+                  dataIndex: 'quality_requirements',
+                  width: 120,
+                  ellipsis: true,
+                } as TableColumnType<Record<string, unknown>>,
                 { title: t('app.kuaizhizao.purchaseOrder.form.lineNotes'), dataIndex: 'notes', width: 120, ellipsis: true },
                 buildDocumentLineAttachmentsDrawerColumn(
                   t,

@@ -199,9 +199,11 @@ def test_purchase_receipt_settlement_uses_qty_times_price_not_po_proportion():
     """入库行金额只按数量×录入单价。PO 行未税 8849.56 不得把价税合计改成 10000.00。"""
     receipt = SimpleNamespace(tax_rate=Decimal("13"))
     poi = SimpleNamespace(ordered_quantity=Decimal("1000"), total_price=Decimal("8849.56"))
+    # 入库行税率必填且落库非空：结算只认行上税率，不再回查订单行 / 入库单头
     line = SimpleNamespace(
         receipt_quantity=Decimal("1000"),
         unit_price=Decimal("8.8496"),
+        tax_rate=Decimal("13"),
         purchase_order_item_id=1,
         total_amount=Decimal("8849.56"),
         display_unit_price=None,
@@ -322,12 +324,14 @@ def test_receipt_settlement_gross_aligns_with_purchase_order_rollup():
         SimpleNamespace(
             receipt_quantity=Decimal("8"),
             unit_price=Decimal("22.5660"),
+            tax_rate=Decimal("13"),
             purchase_order_item_id=101,
             total_amount=Decimal("180.5280"),
         ),
         SimpleNamespace(
             receipt_quantity=Decimal("12"),
             unit_price=Decimal("22.8940"),
+            tax_rate=Decimal("13"),
             purchase_order_item_id=102,
             total_amount=Decimal("274.7280"),
         ),

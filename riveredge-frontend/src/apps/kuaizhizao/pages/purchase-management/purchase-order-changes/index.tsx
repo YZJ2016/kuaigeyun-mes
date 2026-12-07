@@ -6,8 +6,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next';
 import { rowActionKind, rowActionLabelKeep } from '../../../../../components/uni-action';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormTextArea } from '@ant-design/pro-components';
-import { App, Alert, Button, Descriptions, Form, Space, Spin, Typography } from 'antd';
+import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormDatePicker, ProFormTextArea } from '@ant-design/pro-components';
+import { App, Alert, Button, Col, Descriptions, Form, Row, Space, Spin, Typography } from 'antd';
 import { ArrowLeftOutlined, EditOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
@@ -93,7 +93,7 @@ import {
 import { formatOrderChangeCategory, ORDER_CHANGE_CATEGORY_LABELS } from '../../../utils/orderChangeCategory';
 import { formatAmount, formatBusinessDateOnly, formatDateTime, formatNumber } from '../../../../../utils/format';
 import { extractProTableSort } from '../../../../../utils/tableQueryKey';
-import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
+import { formDateRangeFormItemProps, toApiDateString } from '../../../../../utils/formDate';
 import {
   KUAIZHIZAO_DOC_HOST,
   loadSupplierFormReferenceList,
@@ -299,6 +299,8 @@ const PurchaseOrderChangesPage: React.FC = () => {
     setEditItems((full.items ?? []).map((row) => normalizePurchaseOrderChangeLineAux(row)));
     editForm.setFieldsValue({
       change_reason: full.change_reason,
+      change_date: full.change_date ? dayjs(full.change_date) : undefined,
+      effective_date: full.effective_date ? dayjs(full.effective_date) : undefined,
       notes: full.notes,
       attachments: mapAttachmentsToUploadList(full.attachments),
     });
@@ -319,6 +321,8 @@ const PurchaseOrderChangesPage: React.FC = () => {
     }
     const payload = {
       change_reason: values.change_reason,
+      change_date: toApiDateString(values.change_date),
+      effective_date: toApiDateString(values.effective_date) ?? null,
       notes: values.notes,
       attachments: normalizeDocumentAttachments(values.attachments),
       items: (editItems ?? []).map((item, idx) => normalizePurchaseOrderChangeLineAux({
@@ -330,16 +334,26 @@ const PurchaseOrderChangesPage: React.FC = () => {
         material_code: item.material_code,
         material_name: item.material_name,
         material_spec: item.material_spec,
+        material_model: item.material_model,
+        partner_material_code: item.partner_material_code,
+        partner_material_name: item.partner_material_name,
         material_unit: item.material_unit,
         before_quantity: item.before_quantity,
         after_quantity: item.after_quantity,
         before_aux_quantity: item.before_aux_quantity,
         after_aux_quantity: item.after_aux_quantity,
+        after_aux_unit: item.after_aux_unit,
+        after_unit_conversion_rate: item.after_unit_conversion_rate,
         before_unit_price: item.before_unit_price,
         after_unit_price: item.after_unit_price,
+        // 税率（%）：变更行上生效后的行税率；没填时后端沿用原订单行
+        tax_rate: item.tax_rate,
+        after_quality_requirements: item.after_quality_requirements,
+        after_inspection_required: item.after_inspection_required,
         before_delivery_date: item.before_delivery_date,
         after_delivery_date: item.after_delivery_date,
         notes: item.notes,
+        attachments: normalizeDocumentAttachments(item.attachments),
       })),
     };
     if (!editingId) {
@@ -792,6 +806,16 @@ const PurchaseOrderChangesPage: React.FC = () => {
           render: (_, record) => renderDeltaAmount(record.delta_amount),
         },
         {
+          title: t('app.kuaizhizao.salesOrderChange.fieldChangeDate'),
+          dataIndex: 'change_date',
+          valueType: 'date',
+        },
+        {
+          title: t('app.kuaizhizao.salesOrderChange.fieldEffectiveDate'),
+          dataIndex: 'effective_date',
+          valueType: 'date',
+        },
+        {
           title: t('app.kuaizhizao.purchaseOrderChange.colAppliedAt'),
           dataIndex: 'applied_at',
           valueType: 'dateTime',
@@ -929,6 +953,16 @@ const PurchaseOrderChangesPage: React.FC = () => {
         hideInSearch: true,
         align: 'right',
         render: (_, r) => renderDeltaAmount(r.delta_amount),
+      },
+      {
+        title: t('app.kuaizhizao.salesOrderChange.fieldChangeDate'),
+        dataIndex: 'change_date',
+        width: 112,
+        minWidth: 112,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        render: (_, r) => (r.change_date ? formatBusinessDateOnly(String(r.change_date)) : '-'),
       },
       ...buildDocumentAuditColumns<PurchaseOrderChange>(t),
       {
@@ -1204,6 +1238,22 @@ const PurchaseOrderChangesPage: React.FC = () => {
                       <Alert type="info" title={t('app.kuaizhizao.purchaseOrderChange.submitNoChangesHint')} />
                     </FormModalGridBlock>
                   ) : null}
+                  <Row gutter={16} style={{ marginBottom: 20 }}>
+                    <Col span={8}>
+                      <ProFormDatePicker
+                        name="change_date"
+                        label={t('app.kuaizhizao.salesOrderChange.fieldChangeDate')}
+                        fieldProps={{ style: { width: '100%' } }}
+                      />
+                    </Col>
+                    <Col span={8}>
+                      <ProFormDatePicker
+                        name="effective_date"
+                        label={t('app.kuaizhizao.salesOrderChange.fieldEffectiveDate')}
+                        fieldProps={{ style: { width: '100%' } }}
+                      />
+                    </Col>
+                  </Row>
                   <ProFormTextArea
                     name="change_reason"
                     label={t('app.kuaizhizao.purchaseOrderChange.colChangeReason')}

@@ -3,6 +3,7 @@
  */
 
 import { apiRequest } from '../../../services/api';
+import type { DocumentAttachmentFile } from '../utils/documentAttachments';
 
 export type SalesReviewStatus =
   | 'draft'
@@ -31,6 +32,13 @@ export interface SalesReviewItem {
   /** 税率（%），下推销售订单时读行上这个值 */
   tax_rate?: number | string;
   amount?: number | string | null;
+  /** 赠品行：单价与金额为 0，参考价单独存 */
+  is_gift?: boolean;
+  gift_ref_unit_price?: number | string | null;
+  /** 变体属性（配置件），下推销售订单时随行带走 */
+  variant_attributes?: Record<string, unknown> | string | null;
+  /** 行附件（来源报价行），下推销售订单时随行带走 */
+  attachments?: DocumentAttachmentFile[] | null;
   /** 行交期；评审没填行交期时取评审头交期 */
   delivery_date?: string | null;
   tech_requirements?: string | null;
@@ -105,6 +113,9 @@ export interface SalesReview {
   sales_order_code?: string | null;
   total_quantity?: number | string;
   total_amount?: number | string;
+  /** 未税金额 / 税额：明细行金额按行税率拆分汇总，后端派生 */
+  untaxed_amount?: number | string | null;
+  tax_amount?: number | string | null;
   items?: SalesReviewItem[];
   review_dept_plan?: SalesReviewDeptPlanItem[];
   dept_opinions?: SalesReviewDeptOpinion[];
@@ -183,6 +194,10 @@ export interface SalesReviewItemInput {
   aux_quantity?: number | string | null;
   aux_unit?: string | null;
   unit_conversion_rate?: number | string | null;
+  is_gift?: boolean;
+  gift_ref_unit_price?: number | string | null;
+  variant_attributes?: Record<string, unknown> | null;
+  attachments?: DocumentAttachmentFile[] | null;
 }
 
 export interface SalesReviewCreatePayload {

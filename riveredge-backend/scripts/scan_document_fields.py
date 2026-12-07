@@ -52,8 +52,10 @@ RESPONSE_ONLY_TOKENS = {
     "doc_code", "doc_status", "review", "doc_version", "line_status", "executed_qty", "remaining_qty",
     "total_quantity", "total_amount", "net_amount", "tax_amount", "discount_amount", "fee_amount", "settled_amount", "total_items",
 }
+# 表单 / 列字段：Form.Item 的 name、表格列的 dataIndex，以及把字段名交给通用组件接管的属性
+# （payeeIdField="advancePayeeId"、statusField="status"、partnerIdField="supplierId" 这类 *Field）
 PAGE_TOKEN_RE = re.compile(
-    r"""\b(?P<kind>name|dataIndex)\s*[=:]\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|\{(?P<brace>[^{}]*)\}|\[(?P<bracket>[^\]]*)\])"""
+    r"""\b(?P<kind>name|dataIndex|[A-Za-z]+Field)\s*[=:]\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|\{(?P<brace>[^{}]*)\}|\[(?P<bracket>[^\]]*)\])"""
 )
 STRING_LITERAL_RE = re.compile(r"""["'`](?P<value>[^"'`]+)["'`]""")
 # 整块接管某个字段的通用组件：页面源码用到即视为该字段已在页面上结构化使用（字段名写在组件内部）
@@ -70,17 +72,26 @@ _PARTNER_MATERIAL_MARKERS = (
     "buildDocumentDetailPartnerMaterialFormColumns",
     "buildPartnerMaterialLineColumns",
 )
+# 规格 / 型号两列由同一个通用构件给出（只读，选料时按物料资料回填）
+_SPEC_MODEL_MARKERS = ("buildDocumentDetailSpecModelFormColumns",)
 COMPONENT_FIELD_EVIDENCE = {
     "header": {
         "attachments": ("DocumentAttachmentsField", "DocumentAttachmentsReadonly"),
     },
     "line": {
-        "attachments": ("LineAttachmentsUpload", "buildDocumentLineAttachmentsDrawerColumn"),
+        "attachments": (
+            "LineAttachmentsUpload",
+            "buildDocumentLineAttachmentsFormColumn",
+            "buildDocumentLineAttachmentsDrawerColumn",
+        ),
         "aux_quantity": _DUAL_QUANTITY_MARKERS,
         "aux_unit": _DUAL_QUANTITY_MARKERS,
         "unit_conversion_rate": _DUAL_QUANTITY_MARKERS,
         "partner_material_code": _PARTNER_MATERIAL_MARKERS,
         "partner_material_name": _PARTNER_MATERIAL_MARKERS,
+        "material_spec": _SPEC_MODEL_MARKERS,
+        "material_model": _SPEC_MODEL_MARKERS,
+        "variant_attributes": ("buildLineVariantAttributesColumn",),
     },
 }
 GAP_CODES = ("M", "A录", "A返", "U", "U?")
@@ -274,19 +285,37 @@ def self_prefixes_of(model_name: str) -> tuple[str, ...]:
 class ModelViews:
     """按需缓存每个模型各层的归类结果，并提供「按键找列」。"""
 
-    def __init__(self, dictionary: Dictionary, models: list[dict], self_prefix_overrides: dict[str, tuple[str, ...]] | None = None):
+    def __init__(
+        self,
+        dictionary: Dictionary,
+        models: list[dict],
+        self_prefix_overrides: dict[str, tuple[str, ...]] | None = None,
+        field_meanings: dict[str, dict[str, dict[str, str]]] | None = None,
+    ):
         self.dictionary = dictionary
         self.models = {model["class"]: model for model in models}
         self.self_prefix_overrides = self_prefix_overrides or {}
+        # 逐单据的列含义改判：{模型名: {层: {列名: 概念键}}}。
+        # 同名列在不同单据上含义可能相反：采购订单 total_amount 存未税、net_amount 存价税合计。
+        self.field_meanings = field_meanings or {}
         self._views: dict[tuple[str, str], dict[str, dict]] = {}
 
     def view(self, model_name: str, layer: str) -> dict[str, dict]:
         cache_key = (model_name, layer)
         if cache_key not in self._views:
             self_prefixes = self_prefixes_of(model_name) + self.self_prefix_overrides.get(model_name, ())
-            self._views[cache_key] = {
+            view = {
                 field: self.dictionary.view(field, layer, self_prefixes) for field in self.models[model_name]["fields"]
             }
+            for field, key in self.field_meanings.get(model_name, {}).get(layer, {}).items():
+                spec = self.dictionary.concepts[layer].get(key)
+                if field in view and spec is not None:
+                    view[field] = {
+                        "cls": {"kind": "concept", "key": key, "group": spec["group"], "how": "concept"},
+                        "s01": False,
+                        "line_key": None,
+                    }
+            self._views[cache_key] = view
         return self._views[cache_key]
 
     def fields_for_keys(self, model_name: str, layer: str, keys: set[str]) -> list[str]:
@@ -353,22 +382,45 @@ def load_schema_classes() -> dict[str, set[str]]:
     return {name: resolve(name) for name in own_fields}
 
 
-def schema_classes_for(schema_classes: dict[str, set[str]], model_names: list[str]) -> list[tuple[str, str, set[str]]]:
-    """按「最长模型名前缀」把 schema 类归到 (模型名, 类名, 字段)。"""
-    ordered = sorted(set(model_names), key=len, reverse=True)
+def schema_classes_for(
+    schema_classes: dict[str, set[str]],
+    model_names: list[str],
+    all_model_names: list[str] | None = None,
+) -> list[tuple[str, str, set[str]]]:
+    """把 schema 类归到 (模型名, 类名, 字段)：类名以本单据的某个模型名开头，剩余部分须以大写起头（驼峰边界）。
+
+    别的单据已登记了更长的模型名前缀时不算本单据的：PaymentApplication* 的接口类不归到 Payment 名下，
+    SalesOrderChangeOrder* 不归到 SalesOrder 名下。all_model_names 给全部已登记模型名，用来判断这种更长前缀。
+    """
+    own = set(model_names)
+    ordered = sorted(own, key=len, reverse=True)
+    foreign = sorted({name for name in (all_model_names or own) if name not in own}, key=len, reverse=True)
     matched: list[tuple[str, str, set[str]]] = []
     for class_name, fields in schema_classes.items():
         for model_name in ordered:
-            if class_name == model_name or class_name.startswith(model_name):
+            if class_name == model_name:
                 matched.append((model_name, class_name, fields))
                 break
+            if not class_name.startswith(model_name):
+                continue
+            remainder = class_name[len(model_name):]
+            if not remainder[:1].isupper():
+                continue
+            if any(
+                len(other) > len(model_name) and class_name.startswith(other)
+                for other in foreign
+            ):
+                continue
+            matched.append((model_name, class_name, fields))
+            break
     return matched
 
 
 def page_tokens(page_dir: Path) -> tuple[set[str], set[str], dict[str, set[str]]]:
     """页面目录的 (结构化字段名, 源码里出现过的全部标识符, 通用组件接管的字段 {层: {字段名}})。
 
-    结构化字段名 = Form.Item 的 name 与表格列的 dataIndex（含 name={[...]} / dataIndex=[...] 里的字面量）；
+    结构化字段名 = Form.Item 的 name 与表格列的 dataIndex（含 name={[...]} / dataIndex=[...] 里的字面量），
+    以及经 *Field 属性交给通用组件接管的字段名（payeeIdField="advancePayeeId" 这类）；
     全部标识符用来兜底：字段名只要在页面源码里以 snake_case 或 camelCase 出现过，就不算「页面完全没用到」。
     """
     structured: set[str] = set()
@@ -499,9 +551,24 @@ def scan(args: argparse.Namespace) -> None:
         for doc in spec["documents"].values()
         if doc.get("self_prefixes")
     }
-    views = ModelViews(dictionary, models, self_prefix_overrides)
+    # 逐单据的列含义改判：header 段落到表头模型，line 段落到全部表身模型
+    field_meanings: dict[str, dict[str, dict[str, str]]] = {}
+    for doc in spec["documents"].values():
+        for layer_key, mapping in (doc.get("field_meanings") or {}).items():
+            targets = [doc["header"]] if layer_key == "header" else list(doc.get("lines", []))
+            for model_name in targets:
+                field_meanings.setdefault(model_name, {})[layer_key] = mapping
+    views = ModelViews(dictionary, models, self_prefix_overrides, field_meanings)
     schema_classes = load_schema_classes()
     aliases = spec.get("aliases", {})
+    # 登记表里出现过的全部模型名（表头 / 表身 / 子表），接口类归类时用来排除别处更长的模型名前缀
+    registered_model_names = sorted(
+        {
+            name
+            for doc in spec["documents"].values()
+            for name in [doc["header"]] + list(doc.get("lines", [])) + list(doc.get("children", []))
+        }
+    )
 
     # 应用级共享组件：字段名只在这里出现时标「U?共享」，留给人工确认
     shared_structured: set[str] = set()
@@ -556,7 +623,11 @@ def scan(args: argparse.Namespace) -> None:
         input_fields: set[str] = set()
         output_fields: set[str] = set()
         schema_class_names: list[str] = []
-        for _, class_name, fields in schema_classes_for(schema_classes, [header_name] + line_names + doc.get("schemas", [])):
+        for _, class_name, fields in schema_classes_for(
+            schema_classes,
+            [header_name] + line_names + doc.get("schemas", []),
+            registered_model_names,
+        ):
             schema_class_names.append(class_name)
             if INPUT_CLASS_RE.search(class_name):
                 input_fields |= fields

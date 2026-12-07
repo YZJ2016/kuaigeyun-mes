@@ -3242,6 +3242,13 @@ const PurchaseRequisitionsPage: React.FC = () => {
           )}
           columns={[
                   {
+                    // 行标识：行号由后端按明细顺序落行，新建时按当前顺序显示
+                    title: t('app.kuaizhizao.salesOrder.lineNo'),
+                    dataIndex: 'line_no',
+                    width: 56,
+                    render: (_: unknown, __: unknown, index: number) => index + 1,
+                  },
+                  {
                     title: t('app.kuaizhizao.purchaseRequisition.form.material'),
                     dataIndex: 'material_id',
                     width: 220,

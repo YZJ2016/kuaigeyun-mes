@@ -110,16 +110,23 @@ import {
 import {
   assertBankAccountForPaymentMethod,
   BANK_TRANSFER_PAYMENT_METHOD,
+  filterBankAccountsForPaymentMethod,
+  formatBankAccountOptionLabel,
   formatPaymentMethod,
   getPaymentMethodOptions,
   EMPLOYEE_ADVANCE_PAYMENT_METHOD,
   hidesSupplierPayeeAccount,
+  isCashPaymentMethod,
   isEmployeeAdvancePaymentMethod,
+  isNotePaymentMethod,
+  isPrepaymentOffsetPaymentMethod,
 } from '../../../../kuaicaiwu/utils/financeSharedOptions';
+import { formatPayeeAccountFields } from '../../../utils/partnerPayeeAccounts';
 import {
   PaymentAdvancePayeeField,
   resolveAdvancePayeeName,
 } from '../../../../kuaicaiwu/pages/finance-management/shared/PaymentAdvancePayeeField';
+import { getDictionaryOptions } from '../../../../master-data/services/supply-chain';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import { loadUserFormReferenceOptions } from '../../../../../utils/documentFormReferenceLoad';
 import { useQuery } from '@tanstack/react-query';
@@ -203,6 +210,7 @@ const paymentApplicationFifthCol = (slotIndex: number) => ({
 
 /** 详情明细列宽：来源类型最长「其他费用支出」，来源单号按采购单号整段展示 */
 const PAYMENT_APPLICATION_DETAIL_LINE_WIDTH = {
+  lineNo: 56,
   sourceType: 128,
   sourceCode: 200,
   lineMaterials: 280,
@@ -485,8 +493,122 @@ function resolvePaymentApplicationLinkedDocType(sourceType: string): string {
   return st;
 }
 
-const PaymentApplicationsPage: React.FC = () => {
+function isBaseCurrency(currency: unknown): boolean {
+  return String(currency ?? 'CNY').trim().toUpperCase() === 'CNY';
+}
+
+/** 付款账户标签：与付款单入账账户同一展示口径 */
+function resolvePaymentApplicationBankAccountLabel(
+  accounts: BankAccount[],
+  id?: number | null,
+): string {
+  if (id == null) return '—';
+  const account = accounts.find((a) => a.id === Number(id));
+  return account ? formatBankAccountOptionLabel(account) : `#${id}`;
+}
+
+/** 付款账户：按付款方式过滤银行账户 / 库存现金；票据、预付抵扣没有出账账户 */
+function PaymentApplicationBankAccountField({ accounts }: { accounts: BankAccount[] }) {
   const { t } = useTranslation();
+  const form = ProForm.useFormInstance();
+  const method = ProForm.useWatch('paymentMethod', form);
+  const bankAccountId = ProForm.useWatch('bankAccountId', form);
+
+  useEffect(() => {
+    if (method == null || bankAccountId == null || bankAccountId === '') return;
+    const validIds = new Set(
+      filterBankAccountsForPaymentMethod(accounts, method).map((a) => a.id),
+    );
+    if (!validIds.has(Number(bankAccountId))) {
+      form.setFieldValue('bankAccountId', undefined);
+    }
+  }, [accounts, bankAccountId, form, method]);
+
+  return (
+    <ProFormDependency name={['paymentMethod']}>
+      {({ paymentMethod: currentMethod }) => {
+        if (isNotePaymentMethod(currentMethod) || isPrepaymentOffsetPaymentMethod(currentMethod)) {
+          return null;
+        }
+        const filtered = filterBankAccountsForPaymentMethod(accounts, currentMethod);
+        const cash = isCashPaymentMethod(currentMethod);
+        return (
+          <ProFormSelect
+            name="bankAccountId"
+            label={t('app.kuaizhizao.paymentApplication.paymentAccount')}
+            options={filtered.map((a) => ({ label: formatBankAccountOptionLabel(a), value: a.id }))}
+            placeholder={
+              filtered.length === 0
+                ? cash
+                  ? t('app.kuaicaiwu.common.noCashAccountHint')
+                  : t('app.kuaicaiwu.common.noBankAccountHint')
+                : undefined
+            }
+            showSearch
+            allowClear
+            fieldProps={{ optionFilterProp: 'label', optionLabelProp: 'label' }}
+          />
+        );
+      }}
+    </ProFormDependency>
+  );
+}
+
+/** 采购员（id + 姓名快照）：随来源订单带入，选项里没有的用姓名快照回显 */
+function PaymentApplicationBuyerField({
+  userOptions,
+}: {
+  userOptions: Array<{ label: string; value: number | string }>;
+}) {
+  const { t } = useTranslation();
+  const form = Form.useFormInstance();
+  const buyerId = Form.useWatch('buyerId', form);
+  const buyerName = Form.useWatch('buyerName', form);
+
+  const options = useMemo(() => {
+    const base = userOptions.map((o) => ({ label: o.label, value: o.value }));
+    if (
+      buyerId != null
+      && buyerId !== ''
+      && !base.some((o) => Number(o.value) === Number(buyerId))
+    ) {
+      const label = String(buyerName ?? '').trim() || `#${buyerId}`;
+      return [{ label, value: buyerId }, ...base];
+    }
+    return base;
+  }, [buyerId, buyerName, userOptions]);
+
+  return (
+    <>
+      <ProFormSelect
+        name="buyerId"
+        label={t('app.kuaizhizao.purchaseOrder.form.buyer')}
+        placeholder={t('app.kuaizhizao.purchaseOrder.form.buyerPlaceholder')}
+        options={options}
+        showSearch
+        allowClear
+        fieldProps={{
+          optionFilterProp: 'label',
+          onChange: (
+            _value: unknown,
+            option: { label?: unknown } | { label?: unknown }[] | undefined,
+          ) => {
+            const picked = Array.isArray(option) ? option[0] : option;
+            form.setFieldsValue({
+              buyerName: picked?.label == null ? undefined : String(picked.label),
+            });
+          },
+        }}
+      />
+      <Form.Item name="buyerName" hidden>
+        <Input />
+      </Form.Item>
+    </>
+  );
+}
+
+const PaymentApplicationsPage: React.FC = () => {
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const isCreatePage = location.pathname.endsWith('/payment-applications/new');
@@ -580,6 +702,22 @@ const PaymentApplicationsPage: React.FC = () => {
     ],
     [t],
   );
+  const [currencyOptions, setCurrencyOptions] = useState<
+    Awaited<ReturnType<typeof getDictionaryOptions>>
+  >([]);
+  const [currencyOptionsLoading, setCurrencyOptionsLoading] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setCurrencyOptionsLoading(true);
+    void getDictionaryOptions('CURRENCY').then((options) => {
+      if (cancelled) return;
+      setCurrencyOptions(options);
+      setCurrencyOptionsLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [i18n.language]);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
 
   const selectedApplicationsForBatch = useMemo(
@@ -928,6 +1066,12 @@ const PaymentApplicationsPage: React.FC = () => {
           advancePayeeId: full.advancePayeeId,
           applicationKind: formApplicationKind(full.applicationKind),
           invoiceStatus: full.invoiceStatus,
+          currency: full.currency || 'CNY',
+          exchangeRate: full.exchangeRate ?? 1,
+          bankAccountId: full.bankAccountId ?? undefined,
+          buyerId: full.buyerId ?? undefined,
+          buyerName: full.buyerName ?? undefined,
+          paymentTerms: full.paymentTerms,
           supplierAccountName: full.supplierAccountName,
           supplierBankName: full.supplierBankName,
           supplierBankAccount: full.supplierBankAccount,
@@ -1125,7 +1269,12 @@ const PaymentApplicationsPage: React.FC = () => {
             resizable: false,
             hideInSearch: true,
             render: (_, r) =>
-              renderDocumentAmountDisplay(r.totalRequestAmount, RESOURCE, 'total_request_amount'),
+              renderDocumentAmountDisplay(
+                r.totalRequestAmount,
+                RESOURCE,
+                'total_request_amount',
+                r.currency,
+              ),
           },
           {
             title: t('app.kuaizhizao.paymentApplication.remainingAmount'),
@@ -1138,7 +1287,7 @@ const PaymentApplicationsPage: React.FC = () => {
             resizable: false,
             hideInSearch: true,
             render: (_, r) =>
-              renderDocumentAmountDisplay(r.remainingAmount, RESOURCE, 'remaining_amount'),
+              renderDocumentAmountDisplay(r.remainingAmount, RESOURCE, 'remaining_amount', r.currency),
           },
           {
             title: t('app.kuaizhizao.paymentApplication.applicationDate'),
@@ -1355,6 +1504,15 @@ const PaymentApplicationsPage: React.FC = () => {
       applicationDate: toApiDateString(values.applicationDate),
       expectedPaymentDate: toApiDateString(values.expectedPaymentDate),
       paymentMethod: values.paymentMethod,
+      currency: String(values.currency ?? 'CNY').trim() || 'CNY',
+      exchangeRate:
+        values.exchangeRate != null && values.exchangeRate !== ''
+          ? Number(values.exchangeRate)
+          : undefined,
+      bankAccountId: values.bankAccountId ?? undefined,
+      buyerId: values.buyerId ?? undefined,
+      buyerName: values.buyerName ?? undefined,
+      paymentTerms: String(values.paymentTerms ?? '').trim() || undefined,
       advancePayeeId: employeeAdvance ? values.advancePayeeId : undefined,
       advancePayeeName: employeeAdvance
         ? resolveAdvancePayeeName(values.advancePayeeId, advancePayeeUserOptions)
@@ -1481,6 +1639,12 @@ const PaymentApplicationsPage: React.FC = () => {
         advancePayeeId: full.advancePayeeId,
         applicationKind: formApplicationKind(full.applicationKind),
         invoiceStatus: full.invoiceStatus,
+        currency: full.currency || 'CNY',
+        exchangeRate: full.exchangeRate ?? 1,
+        bankAccountId: full.bankAccountId ?? undefined,
+        buyerId: full.buyerId ?? undefined,
+        buyerName: full.buyerName ?? undefined,
+        paymentTerms: full.paymentTerms,
         supplierAccountName: full.supplierAccountName,
         supplierBankName: full.supplierBankName,
         supplierBankAccount: full.supplierBankAccount,
@@ -1759,6 +1923,64 @@ const PaymentApplicationsPage: React.FC = () => {
             );
           }}
         </ProFormDependency>
+        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+          <Col {...paymentApplicationFifthCol(0)}>
+            <ProFormSelect
+              name="currency"
+              label={t('app.kuaizhizao.purchaseOrder.form.currency')}
+              placeholder={t('app.kuaizhizao.purchaseOrder.form.currencyPlaceholder')}
+              initialValue="CNY"
+              options={currencyOptions}
+              fieldProps={{
+                showSearch: true,
+                loading: currencyOptionsLoading,
+                optionFilterProp: 'label',
+                onChange: (value: unknown) => {
+                  if (isBaseCurrency(value)) {
+                    formRef.current?.setFieldValue('exchangeRate', 1);
+                  }
+                },
+              }}
+            />
+          </Col>
+          <Col {...paymentApplicationFifthCol(1)}>
+            <ProFormDependency name={['currency']}>
+              {({ currency }) => (
+                <ProFormDigit
+                  name="exchangeRate"
+                  label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}
+                  tooltip={t('app.kuaizhizao.purchaseOrder.form.exchangeRateHint')}
+                  initialValue={1}
+                  min={0.000001}
+                  max={9999.999999}
+                  fieldProps={{
+                    precision: 6,
+                    disabled: isBaseCurrency(currency),
+                    style: { width: '100%' },
+                  }}
+                  rules={
+                    isBaseCurrency(currency)
+                      ? []
+                      : [{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.exchangeRateRequired') }]
+                  }
+                />
+              )}
+            </ProFormDependency>
+          </Col>
+          <Col {...paymentApplicationFifthCol(2)}>
+            <PaymentApplicationBankAccountField accounts={bankAccounts} />
+          </Col>
+          <Col {...paymentApplicationFifthCol(3)}>
+            <PaymentApplicationBuyerField userOptions={advancePayeeUserOptions} />
+          </Col>
+          <Col {...paymentApplicationFifthCol(4)}>
+            <ProFormText
+              name="paymentTerms"
+              label={t('app.kuaizhizao.paymentApplication.paymentTerms')}
+              fieldProps={{ maxLength: 200 }}
+            />
+          </Col>
+        </Row>
         <ProFormDependency name={['paymentMethod']}>
           {({ paymentMethod: method }) =>
             method === EMPLOYEE_ADVANCE_PAYMENT_METHOD ? (
@@ -2222,6 +2444,12 @@ const PaymentApplicationsPage: React.FC = () => {
               <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.reviewerName')}>
                 {detail.reviewerName || '—'}
               </Descriptions.Item>
+              <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.form.buyer')}>
+                {detail.buyerName?.trim() || '—'}
+              </Descriptions.Item>
+              <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.paymentTerms')}>
+                {detail.paymentTerms?.trim() || '—'}
+              </Descriptions.Item>
               <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.applicationDate')}>
                 {detail.applicationDate ? formatDateBySiteSetting(detail.applicationDate) : '—'}
               </Descriptions.Item>
@@ -2230,15 +2458,27 @@ const PaymentApplicationsPage: React.FC = () => {
                   ? formatDateBySiteSetting(detail.expectedPaymentDate)
                   : '—'}
               </Descriptions.Item>
+              <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.form.currency')}>
+                {detail.currency || 'CNY'}
+              </Descriptions.Item>
+              <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}>
+                {detail.exchangeRate != null ? String(Number(detail.exchangeRate)) : '—'}
+              </Descriptions.Item>
               <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.totalRequestAmount')}>
                 {renderDocumentAmountDisplay(
                   detail.totalRequestAmount,
                   RESOURCE,
                   'total_request_amount',
+                  detail.currency,
                 )}
               </Descriptions.Item>
               <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.remainingAmount')}>
-                {renderDocumentAmountDisplay(detail.remainingAmount, RESOURCE, 'remaining_amount')}
+                {renderDocumentAmountDisplay(
+                  detail.remainingAmount,
+                  RESOURCE,
+                  'remaining_amount',
+                  detail.currency,
+                )}
               </Descriptions.Item>
               <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.paymentMethod')}>
                 {formatPaymentMethod(detail.paymentMethod, t)}
@@ -2247,6 +2487,9 @@ const PaymentApplicationsPage: React.FC = () => {
                 {formApplicationKind(detail.applicationKind) === 'prepayment'
                   ? t('app.kuaizhizao.paymentApplication.applicationKind.prepayment')
                   : t('app.kuaizhizao.paymentApplication.applicationKind.goods')}
+              </Descriptions.Item>
+              <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.paymentAccount')}>
+                {resolvePaymentApplicationBankAccountLabel(bankAccounts, detail.bankAccountId)}
               </Descriptions.Item>
               {isEmployeeAdvancePaymentMethod(detail.paymentMethod) ? (
                 <Descriptions.Item label={t('app.kuaicaiwu.payment.advancePayee')}>
@@ -2343,7 +2586,7 @@ const PaymentApplicationsPage: React.FC = () => {
                 {detail.purchaseOrderSources.map((po) => (
                   <div key={po.id} style={{ marginTop: 12 }}>
                     <Descriptions size="small" column={3} bordered>
-                      <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.col.code')}>
+                      <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.col.orderCode')}>
                         {canOpenLinkedDocumentDetail('purchase_order') ? (
                           <Button
                             type="link"
@@ -2439,6 +2682,12 @@ const PaymentApplicationsPage: React.FC = () => {
                 style={{ minWidth: PAYMENT_APPLICATION_DETAIL_LINES_MIN_WIDTH }}
                 dataSource={detail.items}
                 columns={[
+                  {
+                    title: t('app.kuaizhizao.salesOrder.lineNo'),
+                    dataIndex: 'lineNo',
+                    width: PAYMENT_APPLICATION_DETAIL_LINE_WIDTH.lineNo,
+                    render: (_, row) => row.lineNo ?? '—',
+                  },
                   {
                     title: t('app.kuaizhizao.paymentApplication.sourceType'),
                     key: 'sourceType',
@@ -2540,7 +2789,9 @@ const PaymentApplicationsPage: React.FC = () => {
         formRef={pushPaymentFormRef}
         initialValues={{
           payment_method: detail?.paymentMethod || BANK_TRANSFER_PAYMENT_METHOD,
-          payment_date: dayjs(),
+          // 没改的话沿用申请的期望付款日与付款账户
+          payment_date: coerceFormDate(detail?.expectedPaymentDate) ?? dayjs(),
+          bank_account_id: detail?.bankAccountId ?? undefined,
           notes: detail
             ? t('app.kuaizhizao.paymentApplication.pushPaymentDefaultNotes', {
                 code: detail.applicationCode,

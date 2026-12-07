@@ -9,7 +9,7 @@ Date: 2025-01-04
 
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from decimal import Decimal
 
 from tortoise.queryset import Q
@@ -34,7 +34,17 @@ from apps.kuaizhizao.schemas.stocktaking import (
 )
 
 from apps.common.base_service import AppBaseService
-from apps.kuaizhizao.services.warehouse_service import _resolve_warehouse_name_by_id
+from apps.kuaizhizao.services.warehouse_service import (
+    _UnitNameLookup,
+    _canonical_material_unit,
+    _load_document_line_materials,
+    _load_unit_name_lookup,
+    _resolve_warehouse_name_by_id,
+)
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
+)
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
 from infra.services.business_config_service import BusinessConfigService
 from core.utils.timezone_utils import resolve_business_datetime, today_site_str
@@ -125,6 +135,13 @@ class StocktakingService(AppBaseService[Stocktaking]):
             # 获取创建人信息
             user_info = await self.get_user_info(created_by)
 
+            # 部门：传了按部门主数据落快照；没传取制单人所在部门
+            department_snapshot = await resolve_department_snapshot(
+                department_id=getattr(stocktaking_data, "department_id", None),
+                staff_user_id=None,
+                fallback_user_id=created_by,
+            )
+
             # 创建盘点单
             stocktaking = await Stocktaking.create(
                 tenant_id=tenant_id,
@@ -132,6 +149,7 @@ class StocktakingService(AppBaseService[Stocktaking]):
                 code=code,
                 warehouse_id=stocktaking_data.warehouse_id,
                 warehouse_name=warehouse_name,
+                **department_snapshot,
                 stocktaking_date=stocktaking_data.stocktaking_date,
                 stocktaking_type=stocktaking_data.stocktaking_type,
                 line_granularity=stocktaking_data.line_granularity,
@@ -142,6 +160,7 @@ class StocktakingService(AppBaseService[Stocktaking]):
                 total_differences=0,
                 total_difference_amount=Decimal("0"),
                 remarks=stocktaking_data.remarks,
+                attachments=stocktaking_data.attachments,
                 created_by=created_by,
                 created_by_name=user_info["name"],
                 updated_by=created_by,
@@ -281,6 +300,13 @@ class StocktakingService(AppBaseService[Stocktaking]):
                 stocktaking.include_zero_stock = stocktaking_data.include_zero_stock
             if stocktaking_data.remarks is not None:
                 stocktaking.remarks = stocktaking_data.remarks
+            # 部门：显式传了（含传空）按请求体落快照；没传保留原值。附件同理
+            if "department_id" in stocktaking_data.model_fields_set:
+                department_snapshot = await snapshot_department_field(stocktaking_data.department_id)
+                stocktaking.department_id = department_snapshot["department_id"]
+                stocktaking.department_name = department_snapshot["department_name"]
+            if stocktaking_data.attachments is not None:
+                stocktaking.attachments = stocktaking_data.attachments
 
             stocktaking.updated_by = updated_by
             stocktaking.updated_by_name = user_info["name"]
@@ -343,19 +369,26 @@ class StocktakingService(AppBaseService[Stocktaking]):
                 if not snapshot_lines:
                     raise ValidationError("该仓库无可盘点库存，无法开始全盘")
 
+                # 快照行带上库位 / 批次日期 / 单位 / 规格：盘点差异调整库存时按库位定位台账行
                 bulk_items = [
                     StocktakingItemCreate(
                         stocktaking_id=stocktaking_id,
+                        line_no=line_no,
                         material_id=line.material_id,
                         material_code=line.material_code,
                         material_name=line.material_name,
+                        material_spec=line.material_spec,
+                        material_unit=line.material_unit,
                         warehouse_id=line.warehouse_id,
+                        location_id=line.location_id,
                         location_code=line.location_code,
                         batch_no=line.batch_no,
+                        production_date=line.production_date,
+                        expiry_date=line.expiry_date,
                         book_quantity=line.book_quantity,
                         unit_price=line.unit_price,
                     )
-                    for line in snapshot_lines
+                    for line_no, line in enumerate(snapshot_lines, start=1)
                 ]
                 await self._create_stocktaking_items_internal(
                     tenant_id=tenant_id,
@@ -426,6 +459,7 @@ class StocktakingService(AppBaseService[Stocktaking]):
                 item_data=item_data,
                 created_by=created_by,
                 user_name=user_info["name"],
+                line_no=item_data.line_no or await self._next_line_no(tenant_id, stocktaking_id),
             )
 
             # 更新盘点单的物料总数
@@ -490,6 +524,10 @@ class StocktakingService(AppBaseService[Stocktaking]):
                 assert_amount(item.difference_amount, "差异金额")
             if item_data.remarks is not None:
                 item.remarks = item_data.remarks
+            # 旧盘点明细没记库位、而批次按库位分行记账时，在此补录库位（完成盘点按它定位台账行）
+            if "location_id" in item_data.model_fields_set or "location_code" in item_data.model_fields_set:
+                item.location_id = item_data.location_id
+                item.location_code = item_data.location_code
 
             item.updated_by = updated_by
             item.updated_by_name = user_info["name"]
@@ -762,12 +800,17 @@ class StocktakingService(AppBaseService[Stocktaking]):
             from apps.kuaizhizao.services.inventory_service import InventoryService
 
             for item in diff_items:
+                location_code = getattr(item, "location_code", None)
+                if location_code is None and item.batch_no:
+                    await self._assert_adjustable_without_location(tenant_id, item)
                 await InventoryService.adjust_inventory(
                     tenant_id=tenant_id,
                     material_id=item.material_id,
                     quantity=item.actual_quantity,
                     warehouse_id=item.warehouse_id,
                     batch_no=item.batch_no,
+                    # 库位编码是台账行的定位键：带库位的明细只调整该库位行
+                    location_code=location_code,
                     reason="stocktaking",
                 )
 
@@ -803,6 +846,27 @@ class StocktakingService(AppBaseService[Stocktaking]):
             await stocktaking.save()
 
             return StocktakingResponse.model_validate(stocktaking)
+
+    @staticmethod
+    async def _assert_adjustable_without_location(tenant_id: int, item: StocktakingItem) -> None:
+        """没记库位的盘点明细，遇到批次在本仓按库位分行记账时不能盲调（原先落到任意一行）。"""
+        from apps.kuaizhizao.services.inventory_service import InventoryService
+        from apps.master_data.models.material_batch import MaterialBatch
+
+        batch_no = InventoryService._normalize_batch_no_for_ledger(item.batch_no)
+        warehouse_id = InventoryService._normalize_main_warehouse_id(item.warehouse_id)
+        located_rows = await MaterialBatch.filter(
+            tenant_id=tenant_id,
+            material_id=item.material_id,
+            batch_no=batch_no,
+            warehouse_id=warehouse_id,
+            deleted_at__isnull=True,
+        ).exclude(location_code="").count()
+        if located_rows:
+            raise ValidationError(
+                f"物料 {item.material_code} 批号 {item.batch_no} 在本仓按库位分 {located_rows} 行记账，"
+                f"该盘点明细未记录库位，无法确定要调整的库存行；请先在明细上补录库位，再完成盘点"
+            )
 
     async def withdraw_stocktaking(
         self,
@@ -879,6 +943,10 @@ class StocktakingService(AppBaseService[Stocktaking]):
         item_data: StocktakingItemCreate,
         created_by: int,
         user_name: str,
+        *,
+        line_no: int = 1,
+        materials: Optional[Dict[int, Any]] = None,
+        unit_lookup: Optional[_UnitNameLookup] = None,
     ) -> StocktakingItem:
         warehouse_id = item_data.warehouse_id or stocktaking.warehouse_id
         book_quantity = await self._resolve_book_quantity(
@@ -888,16 +956,17 @@ class StocktakingService(AppBaseService[Stocktaking]):
             batch_no=item_data.batch_no,
             book_quantity=item_data.book_quantity,
         )
-        material_unit = str(getattr(item_data, "material_unit", None) or "").strip() or None
-        if not material_unit:
-            from apps.master_data.models.material import Material
-
-            material = await Material.get_or_none(
-                tenant_id=tenant_id,
-                id=item_data.material_id,
-                deleted_at__isnull=True,
-            )
-            material_unit = str(getattr(material, "base_unit", None) or "个") if material else "个"
+        # 单位统一落单位目录名称（行上没给取物料主数据），规格没给取物料主数据
+        material = (materials or {}).get(int(item_data.material_id))
+        material_unit = await _canonical_material_unit(
+            tenant_id,
+            unit=getattr(item_data, "material_unit", None),
+            material=material,
+            unit_lookup=unit_lookup,
+        )
+        material_spec = str(getattr(item_data, "material_spec", None) or "").strip() or (
+            str(getattr(material, "specification", None) or "").strip() or None if material else None
+        )
         assert_quantity(book_quantity, "账面数量")
         assert_quantity(item_data.actual_quantity, "实际数量")
         assert_price(item_data.unit_price or Decimal("0"), "盘点单价")
@@ -905,14 +974,18 @@ class StocktakingService(AppBaseService[Stocktaking]):
             tenant_id=tenant_id,
             uuid=str(uuid.uuid4()),
             stocktaking_id=stocktaking.id,
+            line_no=line_no,
             material_id=item_data.material_id,
             material_code=item_data.material_code,
             material_name=item_data.material_name,
+            material_spec=material_spec,
             material_unit=material_unit,
             warehouse_id=warehouse_id,
             location_id=item_data.location_id,
             location_code=item_data.location_code,
             batch_no=item_data.batch_no,
+            production_date=item_data.production_date,
+            expiry_date=item_data.expiry_date,
             book_quantity=book_quantity,
             actual_quantity=item_data.actual_quantity,
             difference_quantity=Decimal("0"),
@@ -926,6 +999,16 @@ class StocktakingService(AppBaseService[Stocktaking]):
             updated_by_name=user_name,
         )
 
+    @staticmethod
+    async def _next_line_no(tenant_id: int, stocktaking_id: int) -> int:
+        """单据内下一个行号：从已有明细的最大行号顺延（撤回后旧行软删，不占号段）。"""
+        existing = await StocktakingItem.filter(
+            tenant_id=tenant_id,
+            stocktaking_id=stocktaking_id,
+            deleted_at__isnull=True,
+        ).values_list("line_no", flat=True)
+        return max((int(v or 0) for v in existing), default=0) + 1
+
     async def _create_stocktaking_items_internal(
         self,
         tenant_id: int,
@@ -934,8 +1017,13 @@ class StocktakingService(AppBaseService[Stocktaking]):
         created_by: int,
     ) -> List[StocktakingItem]:
         user_info = await self.get_user_info(created_by)
+        material_by_id = await _load_document_line_materials(
+            tenant_id, [int(it.material_id) for it in items], alive_only=True
+        )
+        unit_lookup = await _load_unit_name_lookup(tenant_id)
+        next_line_no = await self._next_line_no(tenant_id, stocktaking.id)
         created_items: List[StocktakingItem] = []
-        for item_data in items:
+        for index, item_data in enumerate(items):
             item_data.stocktaking_id = stocktaking.id
             created_items.append(
                 await self._create_single_item_record(
@@ -944,6 +1032,9 @@ class StocktakingService(AppBaseService[Stocktaking]):
                     item_data=item_data,
                     created_by=created_by,
                     user_name=user_info["name"],
+                    line_no=item_data.line_no or (next_line_no + index),
+                    materials=material_by_id,
+                    unit_lookup=unit_lookup,
                 )
             )
         return created_items

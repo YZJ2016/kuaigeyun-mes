@@ -33,6 +33,10 @@ class OtherInbound(BaseModel):
     receiver_id = fields.IntField(null=True, description="入库人ID")
     receiver_name = fields.CharField(max_length=100, null=True, description="入库人姓名")
 
+    # 经办部门（id + 名称快照）：没传时取入库人、其次制单人所在部门
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
+
     # 审核信息
     reviewer_id = fields.IntField(null=True, description="审核人ID")
     reviewer_name = fields.CharField(max_length=100, null=True, description="审核人姓名")

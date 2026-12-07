@@ -408,12 +408,15 @@ export function UniTableListToolbarLeftActions({
 export type UniTableListToolbarRightActionsProps = {
   children: React.ReactNode
   menuOnly?: boolean
+  /** 宽度不足：打印/导入/导出/同步/指标卡以及同簇能力按钮只留图标 */
+  iconOnly?: boolean
 }
 
 /** 右侧打印/导入/导出：宽度不足时 icon-only；仍不够则收入一个「更多」下拉 */
 export function UniTableListToolbarRightActions({
   children,
   menuOnly = false,
+  iconOnly = false,
 }: UniTableListToolbarRightActionsProps) {
   const { t } = useTranslation()
   const nodes = useMemo(() => React.Children.toArray(children), [children])
@@ -421,7 +424,7 @@ export function UniTableListToolbarRightActions({
 
   if (!menuOnly) {
     return (
-      <UniTableDataActionIconOnlyContext.Provider value={false}>
+      <UniTableDataActionIconOnlyContext.Provider value={iconOnly}>
         <Space className="uni-table-data-actions" size="small" wrap={false}>
           {nodes}
         </Space>

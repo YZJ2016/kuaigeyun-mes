@@ -22,12 +22,7 @@ import {
 import { UniTableColumnSettingSwitch } from '../../../../../components/uni-table/UniTableColumnSettingSwitch';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
-import {
-  UniTableStackedPrimaryCell,
-  UniTableStackedLineBadge,
-  UNI_TABLE_STACKED_BADGE_DATE_COLUMN_DEFAULTS,
-  MaterialStackedCell,
-} from '../../../../../components/uni-table/stackedPrimaryColumn';
+import { UniTableStackedLineBadge } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { renderExternalSyncPrimaryExtra } from '../../../../../components/external-sync-source/ExternalSyncSourceIcon';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
@@ -73,10 +68,16 @@ import {
 } from '../../../../../components/linked-document-detail/documentDetailTab';
 import {
   alignProColumns,
+  DOC_PINNED_TEXT_COLUMN_FLAGS,
   getSalesCommonFormLabels,
   GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK,
   SALES_DOC_LIST_FIELD_RANK,
 } from '../shared/documentFieldAlignment';
+import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
+import {
+  buildSalesOrderPriorityOptions,
+  renderSalesOrderPriorityMarkerTag,
+} from '../shared/salesOrderPriorityPresentation';
 import {
   buildDocumentMaterialLineExtensionColumns,
   buildPartnerMaterialLineColumns,
@@ -148,7 +149,6 @@ import {
   resolveDocumentCurrencyInputPrefix,
 } from '../../../utils/documentCurrencyDisplay';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
-import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell';
 import { createListAuditPhaseColumn } from '../shared/listAuditPhaseColumn';
 import {
@@ -419,7 +419,6 @@ import { useNumericPrecision, getNumericAbsMax, buildNumericFormRules } from '..
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDeferAfterPaint } from '../../../../../hooks/useDeferAfterPaint';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
-import { isManualAuditEnabled } from '../../../../../utils/auditMode';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
@@ -948,7 +947,7 @@ const SalesOrdersPage: React.FC = () => {
     invoice: true,
   };
   // 与 UniTable viewTypes 同步：table=订单维度；其余视图键（明细表格、帮助）走明细数据维度
-  const salesOrderListPersistenceId = 'apps.kuaizhizao.pages.sales-management.sales-orders-width-v4';
+  const salesOrderListPersistenceId = 'apps.kuaizhizao.pages.sales-management.sales-orders-width-v6';
   const [viewTypeState, setViewTypeState] = useState<'table' | 'help'>(() =>
     readPersistedUniTableViewType(salesOrderListPersistenceId, 'table', [
       'table',
@@ -2088,6 +2087,9 @@ const SalesOrdersPage: React.FC = () => {
       }
       const headerCustomerOrderNo = String(values.customer_order_no ?? '').trim();
       values.customer_order_no = headerCustomerOrderNo || undefined;
+      // 项目名称 / 优先级：项目名称去空白，空串不落库；优先级清空时落正常（列非空）
+      values.project_name = String(values.project_name ?? '').trim() || undefined;
+      values.priority = values.priority || 'normal';
 
       // 销售员：后端只需 salesman_id 和 salesman_name
       // salesman_id 已经在表单中了，salesman_name 也在表单中（隐藏域）
@@ -2372,12 +2374,6 @@ const SalesOrdersPage: React.FC = () => {
       }
     }
   };
-
-  /**
-   * 处理撤销审核
-   * 改由 UniWorkflowActions 组件内部管理，保留空壳防止报错或直接删除
-   * （在组件级别已经由 UniWorkflowActions 全面接管了审核和提交操作按钮）
-   */
 
   /** 下推预览弹窗状态 */
   const [pushPreviewOpen, setPushPreviewOpen] = useState(false);
@@ -3570,14 +3566,20 @@ const SalesOrdersPage: React.FC = () => {
       {
         title: t('app.kuaizhizao.salesOrder.materialName'),
         dataIndex: 'material_name',
+        width: 160,
         ellipsis: true,
-        render: (_: unknown, record: SalesContractSalesOrderPullLine) => (
-          <MaterialStackedCell
-            material_name={record.material_name}
-            material_code={record.material_code}
-            material_spec={record.material_spec}
-          />
-        ),
+      },
+      {
+        title: t('app.kuaizhizao.salesOrder.materialCode'),
+        dataIndex: 'material_code',
+        width: 140,
+        ellipsis: true,
+      },
+      {
+        title: t('app.kuaizhizao.salesOrder.materialSpec'),
+        dataIndex: 'material_spec',
+        width: 140,
+        ellipsis: true,
       },
       {
         title: t('components.uniPullQuery.documentDateColumn'),
@@ -3620,14 +3622,20 @@ const SalesOrdersPage: React.FC = () => {
       {
         title: t('app.kuaizhizao.salesOrder.materialName'),
         dataIndex: 'material_name',
+        width: 160,
         ellipsis: true,
-        render: (_: unknown, record: SalesReviewSalesOrderPullLine) => (
-          <MaterialStackedCell
-            material_name={record.material_name}
-            material_code={record.material_code}
-            material_spec={record.material_spec}
-          />
-        ),
+      },
+      {
+        title: t('app.kuaizhizao.salesOrder.materialCode'),
+        dataIndex: 'material_code',
+        width: 140,
+        ellipsis: true,
+      },
+      {
+        title: t('app.kuaizhizao.salesOrder.materialSpec'),
+        dataIndex: 'material_spec',
+        width: 140,
+        ellipsis: true,
       },
       {
         title: t('components.uniPullQuery.documentDateColumn'),
@@ -4619,6 +4627,9 @@ const SalesOrdersPage: React.FC = () => {
             salesman_name: data.salesman_name,
             shipping_address: data.shipping_address,
             shipping_method: data.shipping_method,
+            // 复制新建带上项目名称与优先级
+            project_name: data.project_name,
+            priority: data.priority,
             payment_method_code: data.payment_method_code,
             settlement_terms_code: data.settlement_terms_code,
             payment_terms_days: data.payment_terms_days,
@@ -4738,28 +4749,35 @@ const SalesOrdersPage: React.FC = () => {
   const salesOrderCustomFieldColumns = generateSalesOrderCustomFieldColumns();
   const orderColumns: ProColumns<SalesOrder>[] = [
     {
-      title: t('app.kuaizhizao.salesOrder.colOrderPrimary'),
+      title: t('app.kuaizhizao.salesOrder.orderCode'),
       key: 'order_code',
       dataIndex: 'order_code',
-      width: 240,
-      minWidth: 240,
+      width: 168,
+      minWidth: 168,
       uniTableKeepWidth: true,
-      uniTablePrimaryFlex: false,
       resizable: false,
       fixed: 'left' as const,
       sorter: true,
+      ellipsis: true,
       hideInSearch: false,
       fieldProps: { placeholder: t('app.kuaizhizao.salesOrder.orderCode') },
+      render: (_: unknown, record: SalesOrder) => (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0, maxWidth: '100%' }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{record.order_code}</span>
+          {renderExternalSyncPrimaryExtra(record as unknown as Record<string, unknown>)}
+        </span>
+      ),
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.customerName'),
+      key: 'customer_name',
+      dataIndex: 'customer_name',
+      width: 160,
+      ellipsis: true,
+      hideInSearch: true,
       render: (_: unknown, record: SalesOrder) => {
         const party = resolveDocumentStackedPartyPrimary(SO, record);
-        return (
-          <UniTableStackedPrimaryCell
-            primary={party?.primary ?? ''}
-            primaryContent={party?.primaryContent}
-            secondary={String(record.order_code ?? '')}
-            primaryExtra={renderExternalSyncPrimaryExtra(record as unknown as Record<string, unknown>)}
-          />
-        );
+        return party?.primaryContent ?? party?.primary ?? '-';
       },
     },
     {
@@ -4769,6 +4787,16 @@ const SalesOrdersPage: React.FC = () => {
       width: 140,
       uniTableKeepWidth: true,
       ellipsis: true,
+      defaultShow: false,
+    },
+    {
+      // 优先级：订单评审的紧急程度按档带来（低 / 正常 / 高 / 紧急），订单上可改
+      title: t('field.document.priority'),
+      dataIndex: 'priority',
+      key: 'priority',
+      hideInSearch: true,
+      ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
+      render: (_, row) => renderSalesOrderPriorityMarkerTag(t, row.priority),
     },
     {
       title: t('app.kuaizhizao.salesOrder.customerName'),
@@ -4793,31 +4821,34 @@ const SalesOrdersPage: React.FC = () => {
     },
     {
       title: t('app.kuaizhizao.salesOrder.orderDate'),
-      key: 'order_date_delivery_date_stacked',
+      key: 'order_date',
       dataIndex: 'order_date',
-      ...UNI_TABLE_STACKED_BADGE_DATE_COLUMN_DEFAULTS,
+      width: 112,
+      uniTableKeepWidth: true,
       sorter: true,
       hideInSearch: true,
+      render: (_: unknown, record: SalesOrder) =>
+        record.order_date ? formatDateTime(record.order_date, 'YYYY-MM-DD') : '-',
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.deliveryDate'),
+      key: 'delivery_date',
+      dataIndex: 'delivery_date',
+      width: 148,
+      uniTableKeepWidth: true,
+      hideInSearch: true,
       render: (_: unknown, record: SalesOrder) => {
-        const orderDateText = record.order_date ? formatDateTime(record.order_date, 'YYYY-MM-DD') : '-';
         const deliveryDateText = record.delivery_date ? formatDateTime(record.delivery_date, 'YYYY-MM-DD') : '-';
         const overdue = isSalesOrderDeliveryOverdue(record, auditEnabled);
         return (
-          <UniTableStackedPrimaryCell
-            primary={orderDateText}
-            secondary={deliveryDateText}
-            secondaryCopyable={false}
-            uniformText
-            primaryBadge={t('common.start')}
-            secondaryBadge={t('common.end')}
-            secondaryExtra={
-              overdue ? (
-                <UniTableStackedLineBadge tone="danger">
-                  {t('app.kuaizhizao.salesOrder.overdueBadge')}
-                </UniTableStackedLineBadge>
-              ) : null
-            }
-          />
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            {deliveryDateText}
+            {overdue ? (
+              <UniTableStackedLineBadge tone="danger">
+                {t('app.kuaizhizao.salesOrder.overdueBadge')}
+              </UniTableStackedLineBadge>
+            ) : null}
+          </span>
         );
       },
     },
@@ -4874,7 +4905,18 @@ const SalesOrdersPage: React.FC = () => {
       render: (_: unknown, record: SalesOrder) => normalizeUserDisplayName(record.salesman_name) || '-',
     },
     {
+      // 部门快照：建单时按业务员所在部门（没有则制单人所在部门）落库
+      title: t('field.document.department'),
+      dataIndex: 'department_name',
+      width: 120,
+      minWidth: 120,
+      ...DOC_PINNED_TEXT_COLUMN_FLAGS,
+      hideInSearch: true,
+      ellipsis: true,
+    },
+    {
       title: t('app.kuaizhizao.salesOrder.deliveryDate'),
+      key: 'delivery_date_search',
       dataIndex: 'delivery_date',
       width: 132,
       minWidth: 132,
@@ -5006,39 +5048,12 @@ const SalesOrdersPage: React.FC = () => {
       hideInSearch: true,
       render: (_: any, record: SalesOrder) => {
         const canEdit = record.capabilities?.update?.allowed === true && salesOrderPerms.canUpdate;
-        const canDelete = record.capabilities?.delete?.allowed === true && salesOrderPerms.canDelete;
         const parts: React.ReactNode[] = [
           <Button {...rowActionKind('read')} key="detail" onClick={() => handleDetail([record.id!])} />,
         ];
         if (canEdit) {
           parts.push(<Button {...rowActionKind('update')} key="edit" onClick={() => handleEdit([record.id!])} />);
         }
-        parts.push(
-          <UniWorkflowActions {...rowActionKind('skip')}
-            key="workflow-actions"
-            record={record}
-            entityName={t('app.kuaizhizao.salesOrder.entityName')}
-            entityType="sales_order"
-            unifiedAudit
-            resourcePrefix="kuaizhizao:sales-order"
-            theme="link"
-            size="small"
-            onSuccess={() => {
-              if (drawerVisible && currentSalesOrder?.id === record.id && record.id != null) {
-                void refreshDrawerOrder(record.id);
-              } else {
-                invalidateMenuBadge();
-                invalidateStatistics();
-    actionRef.current?.reload();
-              }
-            }}
-            confirmMessages={{
-              submit: isManualAuditEnabled(record.audit)
-                ? t('app.kuaizhizao.salesOrder.submitConfirmAudit')
-                : t('app.kuaizhizao.salesOrder.submitConfirmAuto'),
-            }}
-          />
-        );
         return parts;
       },
     },
@@ -5048,26 +5063,28 @@ const SalesOrdersPage: React.FC = () => {
   const detailColumns: ProColumns<SalesOrderItemRow>[] = alignProColumns(
     [
     {
-      title: t('app.kuaizhizao.salesOrder.colOrderPrimary'),
+      title: t('app.kuaizhizao.salesOrder.orderCode'),
       key: 'order_code',
       dataIndex: 'order_code',
-      width: 240,
-      minWidth: 240,
+      width: 168,
+      minWidth: 168,
       uniTableKeepWidth: true,
-      uniTablePrimaryFlex: false,
       resizable: false,
       fixed: 'left' as const,
+      ellipsis: true,
       hideInSearch: false,
       fieldProps: { placeholder: t('app.kuaizhizao.salesOrder.orderCode') },
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.customerName'),
+      key: 'customer_name',
+      dataIndex: 'customer_name',
+      width: 160,
+      ellipsis: true,
+      hideInSearch: true,
       render: (_, record) => {
         const party = resolveDocumentStackedPartyPrimary(SO, record);
-        return (
-          <UniTableStackedPrimaryCell
-            primary={party?.primary ?? ''}
-            primaryContent={party?.primaryContent}
-            secondary={String(record.order_code ?? '')}
-          />
-        );
+        return party?.primaryContent ?? party?.primary ?? '-';
       },
     },
     {
@@ -5098,35 +5115,47 @@ const SalesOrdersPage: React.FC = () => {
       hideInSearch: true,
     },
     {
-      title: t('app.kuaizhizao.salesOrder.material'),
-      key: 'material_display',
+      title: t('app.kuaizhizao.salesOrder.materialName'),
+      key: 'material_name',
       dataIndex: 'material_name',
-      // 明细视图：物料叠列为 RemainderFlex（无头表明细预览列）
       minWidth: 160,
-      uniTablePrimaryFlex: true,
       uniTableRemainderFlex: true,
-      resizable: false,
-      ellipsis: false,
-      render: (_, record) => (
-        <MaterialStackedCell
-          material_name={record.material_name}
-          material_code={record.material_code}
-          material_spec={record.material_spec}
-        />
-      ),
+      ellipsis: true,
+      hideInSearch: true,
     },
     {
       title: t('app.kuaizhizao.salesOrder.materialCode'),
+      key: 'material_code',
+      dataIndex: 'material_code',
+      width: 140,
+      uniTableKeepWidth: true,
+      ellipsis: true,
+      hideInSearch: true,
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.materialSpec'),
+      key: 'material_spec',
+      dataIndex: 'material_spec',
+      width: 140,
+      uniTableKeepWidth: true,
+      ellipsis: true,
+      hideInSearch: true,
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.materialCode'),
+      key: 'material_code_search',
       dataIndex: 'material_code',
       hideInTable: true,
     },
     {
       title: t('app.kuaizhizao.salesOrder.materialName'),
+      key: 'material_name_search',
       dataIndex: 'material_name',
       hideInTable: true,
     },
     {
       title: t('app.kuaizhizao.salesOrder.materialSpec'),
+      key: 'material_spec_search',
       dataIndex: 'material_spec',
       hideInTable: true,
     },
@@ -5285,6 +5314,7 @@ const SalesOrdersPage: React.FC = () => {
       width: 140,
       uniTableKeepWidth: true,
       ellipsis: true,
+      defaultShow: false,
     },
     ...buildPartnerMaterialLineColumns(t, 'customer'),
     {
@@ -5748,6 +5778,28 @@ const SalesOrdersPage: React.FC = () => {
               placeholder={t('app.kuaizhizao.salesOrder.shippingAddressPlaceholder')}
             />
           </Col>
+        </Row>
+        {/* 关联与优先：项目名称随报价 / 订单评审 / 合同带来；优先级由订单评审的紧急程度按档带来，可改 */}
+        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            <ProFormText
+              name="project_name"
+              label={t('field.document.projectName')}
+              fieldProps={{ maxLength: 200 }}
+            />
+          </Col>
+          <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            <ProFormSelect
+              name="priority"
+              label={t('field.document.priority')}
+              initialValue="normal"
+              options={buildSalesOrderPriorityOptions(t)}
+              fieldProps={{ style: { width: '100%' } }}
+            />
+          </Col>
+          <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
+          <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
+          <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
         </Row>
       </SalesCustomerPartnerDetailBridge>
           </div>

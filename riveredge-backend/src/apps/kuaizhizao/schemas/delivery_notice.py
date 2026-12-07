@@ -18,12 +18,13 @@ from apps.kuaizhizao.services.document_action_policy.types import (
 from apps.kuaizhizao.schemas.document_line_dual_quantity import (
     DocumentLineDualQuantitySchemaMixin,
 )
+from apps.kuaizhizao.schemas.document_staff import DocumentStaffSchemaMixin
 from apps.kuaizhizao.schemas.warehouse import DocumentLineMaterialPreview
 
 
 # === 送货单 ===
 
-class DeliveryNoticeBase(BaseSchema):
+class DeliveryNoticeBase(DocumentStaffSchemaMixin, BaseSchema):
     """送货单基础schema"""
     notice_code: Optional[str] = Field(None, max_length=50, description="通知单编码（可选，不提供则自动生成）")
     sales_delivery_id: Optional[int] = Field(None, description="销售出库单ID")
@@ -34,6 +35,8 @@ class DeliveryNoticeBase(BaseSchema):
     customer_name: str = Field(..., max_length=200, description="客户名称")
     customer_contact: Optional[str] = Field(None, max_length=100, description="客户联系人")
     customer_phone: Optional[str] = Field(None, max_length=50, description="客户电话")
+    # 来源订单的客户订单号：建单时没传就从来源出库单（其次销售订单）带入并落库，客户按它对单
+    customer_order_no: Optional[str] = Field(None, max_length=100, description="客户订单号（来源销售订单）")
     planned_delivery_date: Optional[date] = Field(None, description="预计送达日期")
     notice_date: Optional[date] = Field(None, description="送货日期（单据日期，不填取出库日期/当天）")
     carrier: Optional[str] = Field(None, max_length=100, description="承运商/物流方式")
@@ -52,6 +55,8 @@ class DeliveryNoticeCreate(DeliveryNoticeBase):
 class DeliveryNoticeUpdate(DeliveryNoticeBase):
     """送货单更新schema"""
     notice_code: Optional[str] = Field(None, max_length=50, description="通知单编码")
+    # 明细整单重建（待发送状态）；不传只改表头
+    items: Optional[List["DeliveryNoticeItemCreate"]] = Field(None, description="通知明细列表（传了则整单重建并重算合计）")
 
 
 class DeliveryNoticeSign(BaseSchema):
@@ -110,6 +115,8 @@ class DeliveryNoticeItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     notice_quantity: float = Field(..., gt=0, description="通知数量")
     unit_price: float = Field(0, ge=0, description="单价")
     total_amount: Optional[float] = Field(None, ge=0, description="金额")
+    is_gift: bool = Field(False, description="是否赠品（建单时从来源出库行带入；赠品行金额为 0）")
+    variant_attributes: Optional[dict] = Field(None, description="属性（配置件专用，随来源出库行带入）")
     delivery_item_id: Optional[int] = Field(None, description="销售出库明细ID")
     notes: Optional[str] = Field(None, description="备注")
 
@@ -157,6 +164,8 @@ class DeliveryNoticePullPreviewLine(DocumentLineDualQuantitySchemaMixin, BaseSch
     pushed_quantity: float = Field(0, description="已通知数量")
     max_push_quantity: float = Field(..., description="可通知数量")
     unit_price: float = Field(0, description="单价")
+    is_gift: bool = Field(False, description="来源出库行是否赠品")
+    variant_attributes: Optional[dict] = Field(None, description="来源出库行的属性（配置件专用）")
 
 
 class DeliveryNoticePullPreviewResponse(BaseSchema):
@@ -167,10 +176,13 @@ class DeliveryNoticePullPreviewResponse(BaseSchema):
     customer_name: str = Field(..., description="客户名称")
     customer_contact: Optional[str] = Field(None, description="客户联系人")
     customer_phone: Optional[str] = Field(None, description="客户电话")
+    customer_order_no: Optional[str] = Field(None, description="客户订单号（来源销售订单）")
     sales_order_id: Optional[int] = Field(None, description="销售订单ID")
     sales_order_code: Optional[str] = Field(None, description="销售订单编码")
     planned_delivery_date: Optional[date] = Field(None, description="预计送达日期")
     shipping_address: Optional[str] = Field(None, description="收货地址")
+    carrier: Optional[str] = Field(None, description="承运商（来源出库单）")
+    tracking_number: Optional[str] = Field(None, description="运单号（来源出库单）")
     items: List[DeliveryNoticePullPreviewLine] = Field(default_factory=list, description="可通知明细")
     message: Optional[str] = Field(None, description="提示信息")
 

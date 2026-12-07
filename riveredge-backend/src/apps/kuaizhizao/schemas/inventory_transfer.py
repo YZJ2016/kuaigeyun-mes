@@ -7,11 +7,14 @@ Author: Luigi Lu
 Date: 2026-01-15
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, List
 from pydantic import BaseModel, Field, ConfigDict
 from decimal import Decimal
 
+from apps.kuaizhizao.schemas.document_line_dual_quantity import (
+    DocumentLineDualQuantitySchemaMixin,
+)
 from apps.kuaizhizao.schemas.warehouse import DocumentLineMaterialPreview
 
 
@@ -31,21 +34,24 @@ class InventoryTransferBase(BaseModel):
     transfer_reason: Optional[str] = Field(None, description="调拨原因")
     remarks: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
+    department_id: Optional[int] = Field(None, description="部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
 
 
 class InventoryTransferCreate(InventoryTransferBase):
     """
     库存调拨单创建Schema
 
-    用于创建新库存调拨单的数据验证。
+    用于新建库存调拨单的数据验证。
     """
     allow_same_warehouse: bool = Field(False, description="是否允许同仓调拨（用于库内移位）")
 
 
-class InventoryTransferItemInput(BaseModel):
+class InventoryTransferItemInput(DocumentLineDualQuantitySchemaMixin, BaseModel):
     """创建调拨单时嵌套的明细行（不含 transfer_id）"""
     model_config = ConfigDict(from_attributes=True)
 
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., description="物料编码")
     material_name: str = Field(..., description="物料名称")
@@ -61,6 +67,8 @@ class InventoryTransferItemInput(BaseModel):
     to_location_id: Optional[int] = Field(None, description="调入库位ID")
     to_location_code: Optional[str] = Field(None, description="调入库位编码")
     batch_no: Optional[str] = Field(None, description="批次号（可选）")
+    production_date: Optional[date] = Field(None, description="生产日期（不传按批号档案取快照）")
+    expiry_date: Optional[date] = Field(None, description="有效期（不传按批号档案取快照）")
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
     quantity: Decimal = Field(..., gt=0, description="调拨数量")
     unit_price: Decimal = Field(default=0, description="单价")
@@ -88,6 +96,8 @@ class InventoryTransferUpdate(BaseModel):
     transfer_reason: Optional[str] = Field(None, description="调拨原因")
     remarks: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
+    department_id: Optional[int] = Field(None, description="部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     allow_same_warehouse: Optional[bool] = Field(None, description="是否允许同仓调拨（用于库内移位）")
 
 
@@ -139,6 +149,7 @@ class InventoryTransferItemBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     transfer_id: int = Field(..., description="调拨单ID")
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., description="物料编码")
     material_name: str = Field(..., description="物料名称")
@@ -154,6 +165,8 @@ class InventoryTransferItemBase(BaseModel):
     to_location_id: Optional[int] = Field(None, description="调入库位ID（可选）")
     to_location_code: Optional[str] = Field(None, description="调入库位编码（可选）")
     batch_no: Optional[str] = Field(None, description="批次号（可选）")
+    production_date: Optional[date] = Field(None, description="生产日期")
+    expiry_date: Optional[date] = Field(None, description="有效期")
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
     quantity: Decimal = Field(..., description="调拨数量")
     aux_quantity: Optional[Decimal] = Field(None, ge=0, description="副数量")
@@ -172,7 +185,7 @@ class InventoryTransferItemCreate(InventoryTransferItemBase):
     pass
 
 
-class InventoryTransferItemUpdate(BaseModel):
+class InventoryTransferItemUpdate(DocumentLineDualQuantitySchemaMixin, BaseModel):
     """
     库存调拨明细更新Schema
 
@@ -180,6 +193,7 @@ class InventoryTransferItemUpdate(BaseModel):
     """
     model_config = ConfigDict(from_attributes=True)
 
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     material_id: Optional[int] = Field(None, description="物料ID")
     material_code: Optional[str] = Field(None, description="物料编码")
     material_name: Optional[str] = Field(None, description="物料名称")
@@ -197,6 +211,8 @@ class InventoryTransferItemUpdate(BaseModel):
     to_location_id: Optional[int] = Field(None, description="调入库位ID")
     to_location_code: Optional[str] = Field(None, description="调入库位编码")
     batch_no: Optional[str] = Field(None, description="批次号")
+    production_date: Optional[date] = Field(None, description="生产日期")
+    expiry_date: Optional[date] = Field(None, description="有效期")
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
     remarks: Optional[str] = Field(None, description="备注")
 
@@ -207,6 +223,7 @@ class InventoryTransferItemResponse(InventoryTransferItemBase):
 
     用于API响应的数据格式。
     """
+    line_no: int = Field(..., description="行号")
     id: int = Field(..., description="调拨明细ID")
     uuid: str = Field(..., description="业务ID")
     amount: Decimal = Field(..., description="金额")

@@ -96,6 +96,8 @@ import {
 } from '../shared/warehouseTrackingFlags';
 import OutboundSerialPickerField from '../outbound/OutboundSerialPickerField';
 import { useWarehouseLocationOptions } from '../../../hooks/useWarehouseLocationOptions';
+import { EquipmentPersonSelect, resolveUserUuidById } from '../../../components/EquipmentPersonSelect';
+import { useWarehouseDepartmentOptions } from '../shared/warehouseDepartmentOptions';
 import { runInboundHubConfirmFromRecord } from '../inbound/inboundHubRunConfirm';
 import { formatApiErrorDetail } from '../../../../../services/api';
 import { useCustomFields } from '../../../../../hooks/useCustomFields';
@@ -118,6 +120,12 @@ interface MaterialReturn {
   warehouse_name?: string;
   returner_id?: number;
   returner_name?: string;
+  /** 经办部门（id + 名称快照；没传时取来源借料单的部门） */
+  department_id?: number;
+  department_name?: string;
+  /** 经办人（收料人，id + 姓名快照；没传时取制单人） */
+  operator_id?: number;
+  operator_name?: string;
   return_time?: string;
   status?: string;
   total_quantity?: number;
@@ -135,26 +143,34 @@ interface MaterialReturnDetail extends MaterialReturn {
 
 interface MaterialReturnItem {
   id?: number;
+  line_no?: number;
   borrow_item_id?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
   material_unit?: string;
   return_quantity?: number;
+  warehouse_id?: number;
+  warehouse_name?: string;
   location_id?: number;
   location_code?: string;
   batch_number?: string;
+  /** 随借料行带回的生产日期 / 有效期 */
+  production_date?: string;
+  expiry_date?: string;
   status?: string;
 }
 
 interface BorrowItemForReturn {
   id: number;
+  line_no?: number;
   material_id: number;
   material_code: string;
   material_name: string;
   material_unit: string;
   borrow_quantity: number;
   returned_quantity: number;
+  /** 借出仓：还料行归还到该仓（多仓借料时各行不同） */
   warehouse_id: number;
   warehouse_name: string;
   location_id?: number;
@@ -203,16 +219,16 @@ const MaterialReturnsPage: React.FC = () => {
   const formRef = useRef<ProFormInstance | undefined>(undefined);
   const [borrowList, setBorrowList] = useState<any[]>([]);
   const [borrowLoading, setBorrowLoading] = useState(false);
-  const [selectedBorrowDetail, setSelectedBorrowDetail] = useState<{ borrow_id: number; borrow_code: string; warehouse_id: number; warehouse_name: string; items: BorrowItemForReturn[] } | null>(null);
+  const [selectedBorrowDetail, setSelectedBorrowDetail] = useState<{ borrow_id: number; borrow_code: string; department_id?: number; warehouse_id: number; warehouse_name: string; items: BorrowItemForReturn[] } | null>(null);
   const [returnQuantities, setReturnQuantities] = useState<Record<number, number>>({});
   const [returnLineSerial, setReturnLineSerial] = useState<Record<number, string[]>>({});
   const [returnLineTracking, setReturnLineTracking] = useState<Record<number, ReturnLineTrackingDraft>>({});
   const trackingFlags = useWarehouseTrackingFlags();
   const {
-    locationOptions,
-    updateSelectedWarehouseId,
-    resetSelectedWarehouseId,
-  } = useWarehouseLocationOptions();
+    options: departmentOptions,
+    loading: departmentLoading,
+  } = useWarehouseDepartmentOptions(isFormPage);
+  const { locationOptionsFor } = useWarehouseLocationOptions();
 
   const {
     customFields: materialReturnFormCustomFields,
@@ -287,14 +303,13 @@ const MaterialReturnsPage: React.FC = () => {
       setReturnQuantities({});
       setReturnLineSerial({});
       setReturnLineTracking({});
-      resetSelectedWarehouseId();
       return;
     }
     try {
       const detail = await warehouseApi.materialBorrow.get(borrowId.toString());
       const items = (detail as any).items || [];
-      const whId = (detail as any).warehouse_id;
-      updateSelectedWarehouseId(whId);
+      const whId = Number((detail as any).warehouse_id);
+      const whName = String((detail as any).warehouse_name ?? '');
       const borrowItems: BorrowItemForReturn[] = await Promise.all(
         items.map(async (it: any) => {
           const materialId = Number(it.material_id);
@@ -307,14 +322,16 @@ const MaterialReturnsPage: React.FC = () => {
               : [];
           return {
             id: it.id,
+            line_no: it.line_no,
             material_id: it.material_id,
             material_code: it.material_code,
             material_name: it.material_name,
             material_unit: it.material_unit,
             borrow_quantity: it.borrow_quantity ?? 0,
             returned_quantity: it.returned_quantity ?? 0,
-            warehouse_id: it.warehouse_id ?? whId,
-            warehouse_name: it.warehouse_name ?? (detail as any).warehouse_name,
+            // 归还仓取借料行的仓库（借出行仓库必填；多仓借料时各行不同），不取借料单表头
+            warehouse_id: Number(it.warehouse_id),
+            warehouse_name: String(it.warehouse_name ?? ''),
             location_id: it.location_id ?? undefined,
             location_code: it.location_code ?? undefined,
             batch_number: it.batch_number ?? undefined,
@@ -324,13 +341,19 @@ const MaterialReturnsPage: React.FC = () => {
           };
         }),
       );
+      const borrowDepartmentId = Number((detail as any).department_id) || undefined;
       setSelectedBorrowDetail({
         borrow_id: (detail as any).id,
         borrow_code: (detail as any).borrow_code,
+        department_id: borrowDepartmentId,
         warehouse_id: whId,
-        warehouse_name: (detail as any).warehouse_name,
+        warehouse_name: whName,
         items: borrowItems,
       });
+      // 经办部门默认取来源借料单的部门（借料单没登记部门时保持表单现状）
+      if (borrowDepartmentId) {
+        formRef.current?.setFieldsValue({ department_id: borrowDepartmentId });
+      }
       const qtyMap: Record<number, number> = {};
       const serialMap: Record<number, string[]> = {};
       const trackMap: Record<number, ReturnLineTrackingDraft> = {};
@@ -357,16 +380,13 @@ const MaterialReturnsPage: React.FC = () => {
       messageApi.error(t('app.kuaizhizao.warehouseMaterialReturn.msg.loadBorrowDetailFailed'));
       setSelectedBorrowDetail(null);
       setReturnLineTracking({});
-      resetSelectedWarehouseId();
     }
   }, [
     messageApi,
-    resetSelectedWarehouseId,
     resolveBorrowItemBatchManaged,
     resolveBorrowItemSerialManaged,
     t,
     trackingFlags,
-    updateSelectedWarehouseId,
   ]);
 
   const handleDetail = async (record: MaterialReturn) => {
@@ -471,15 +491,13 @@ const MaterialReturnsPage: React.FC = () => {
     setSelectedBorrowDetail(null);
     setReturnQuantities({});
     setReturnLineTracking({});
-    resetSelectedWarehouseId();
-  }, [isCreatePage, isFormPage, resetMaterialReturnFormFieldValues, resetSelectedWarehouseId]);
+  }, [isCreatePage, isFormPage, resetMaterialReturnFormFieldValues]);
 
   const loadEditingReturnForm = useCallback(
     async (returnId: number) => {
       setSelectedBorrowDetail(null);
       setReturnQuantities({});
       setReturnLineTracking({});
-      resetSelectedWarehouseId();
       try {
         const detail = (await warehouseApi.materialReturn.get(String(returnId))) as MaterialReturnDetail;
         if (detail.status !== '待归还') {
@@ -487,6 +505,10 @@ const MaterialReturnsPage: React.FC = () => {
           leaveMaterialReturnFormPage();
           return;
         }
+        const [returnerUuid, operatorUuid] = await Promise.all([
+          resolveUserUuidById(detail.returner_id),
+          resolveUserUuidById(detail.operator_id),
+        ]);
         await onBorrowSelect(Number(detail.borrow_id));
         const qtyMap: Record<number, number> = {};
         const trackMap: Record<number, ReturnLineTrackingDraft> = {};
@@ -505,8 +527,13 @@ const MaterialReturnsPage: React.FC = () => {
         formRef.current?.setFieldsValue({
           return_code: detail.return_code,
           borrow_id: detail.borrow_id,
+          returner_uuid: returnerUuid,
           returner_id: detail.returner_id,
           returner_name: detail.returner_name,
+          department_id: detail.department_id ?? undefined,
+          operator_uuid: operatorUuid,
+          operator_id: detail.operator_id ?? undefined,
+          operator_name: detail.operator_name ?? undefined,
           notes: detail.notes,
           attachments: detail.attachments,
         });
@@ -522,7 +549,6 @@ const MaterialReturnsPage: React.FC = () => {
       loadMaterialReturnFormFieldValues,
       messageApi,
       onBorrowSelect,
-      resetSelectedWarehouseId,
       t,
     ],
   );
@@ -618,8 +644,9 @@ const MaterialReturnsPage: React.FC = () => {
           material_name: it.material_name,
           material_unit: it.material_unit,
           return_quantity: returnQty,
-          warehouse_id: selectedBorrowDetail.warehouse_id,
-          warehouse_name: selectedBorrowDetail.warehouse_name,
+          // 归还仓 = 该借料行的借出仓；批号 / 生产日期 / 双计量没填时由后端随借料行带回
+          warehouse_id: it.warehouse_id,
+          warehouse_name: it.warehouse_name,
           location_id: track.location_id ?? it.location_id,
           location_code: locationCode,
           batch_number: batch || undefined,
@@ -641,6 +668,15 @@ const MaterialReturnsPage: React.FC = () => {
         warehouse_name: selectedBorrowDetail.warehouse_name,
         returner_id: standardValues.returner_id != null ? Number(standardValues.returner_id) : undefined,
         returner_name: standardValues.returner_name,
+        // 新建没选部门时不传（后端取来源借料单的部门）；编辑清空则显式传 null
+        department_id:
+          standardValues.department_id != null && Number(standardValues.department_id) > 0
+            ? Number(standardValues.department_id)
+            : editingReturnId != null
+              ? null
+              : undefined,
+        operator_id: standardValues.operator_id != null ? Number(standardValues.operator_id) : undefined,
+        operator_name: standardValues.operator_name,
         notes: standardValues.notes,
         attachments: normalizeDocumentAttachments(standardValues.attachments),
         items: validItems,
@@ -818,6 +854,30 @@ const MaterialReturnsPage: React.FC = () => {
           r.returner_name != null && r.returner_name !== '' ? String(r.returner_name) : '-',
       },
       {
+        title: t('app.kuaizhizao.warehouseCommon.colOperator'),
+        dataIndex: 'operator_name',
+        width: 100,
+        minWidth: 100,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) =>
+          r.operator_name != null && r.operator_name !== '' ? String(r.operator_name) : '-',
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colDepartment'),
+        dataIndex: 'department_name',
+        width: 100,
+        minWidth: 100,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) =>
+          r.department_name != null && r.department_name !== '' ? String(r.department_name) : '-',
+      },
+      {
         title: t('app.kuaizhizao.warehouseMaterialReturn.col.returnTime'),
         dataIndex: 'return_time',
         width: 132,
@@ -899,6 +959,8 @@ const MaterialReturnsPage: React.FC = () => {
       { title: t('app.kuaizhizao.warehouseMaterialReturn.col.borrowCode'), dataIndex: 'borrow_code' },
       { title: t('app.kuaizhizao.warehouseMaterialReturn.col.warehouse'), dataIndex: 'warehouse_name' },
       { title: t('app.kuaizhizao.warehouseMaterialReturn.col.returner'), dataIndex: 'returner_name' },
+      { title: t('app.kuaizhizao.warehouseCommon.colOperator'), dataIndex: 'operator_name' },
+      { title: t('app.kuaizhizao.warehouseCommon.colDepartment'), dataIndex: 'department_name' },
       {
         title: t('common.status'),
         dataIndex: 'status',
@@ -923,6 +985,11 @@ const MaterialReturnsPage: React.FC = () => {
       filterWarehouseTrackingColumns(
         [
           {
+            title: t('app.kuaizhizao.salesOrder.lineNo'),
+            dataIndex: 'line_no',
+            width: 56,
+          },
+          {
             title: t('app.kuaizhizao.warehouseMaterialReturn.col.materialCode'),
             dataIndex: 'material_code',
             width: 120,
@@ -945,6 +1012,18 @@ const MaterialReturnsPage: React.FC = () => {
             dataIndex: 'batch_number',
             width: 100,
             render: (v) => (v ? String(v) : '-'),
+          },
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+            dataIndex: 'production_date',
+            width: 110,
+            render: (v) => (v ? String(v).slice(0, 10) : '-'),
+          },
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+            dataIndex: 'expiry_date',
+            width: 110,
+            render: (v) => (v ? String(v).slice(0, 10) : '-'),
           },
           buildDocumentDetailSerialReadonlyColumn(t),
           {
@@ -977,10 +1056,22 @@ const MaterialReturnsPage: React.FC = () => {
     );
   }, [returnDetail, t]);
 
+  // 借料单各行仓库不一致时才在归还明细里显示仓库列（归还仓 = 借出仓）
+  const borrowLinesMultiWarehouse = useMemo(() => {
+    const items = selectedBorrowDetail?.items ?? [];
+    return new Set(items.map((it) => Number(it.warehouse_id))).size > 1;
+  }, [selectedBorrowDetail]);
+
   const createFormItemColumns = useMemo(
     () =>
       filterWarehouseTrackingColumns(
         [
+          {
+            title: t('app.kuaizhizao.salesOrder.lineNo'),
+            dataIndex: 'line_no',
+            width: 56,
+            render: (_: unknown, record: BorrowItemForReturn, index: number) => record.line_no ?? index + 1,
+          },
           {
             title: t('app.kuaizhizao.warehouseMaterialReturn.col.materialCode'),
             dataIndex: 'material_code',
@@ -992,34 +1083,52 @@ const MaterialReturnsPage: React.FC = () => {
             width: 150,
           },
           { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
+          ...(borrowLinesMultiWarehouse
+            ? [
+                {
+                  title: t('app.kuaizhizao.warehouseMaterialReturn.col.warehouse'),
+                  dataIndex: 'warehouse_name',
+                  width: 120,
+                  render: (_: unknown, record: BorrowItemForReturn) => (
+                    <Typography.Text ellipsis>{record.warehouse_name || '-'}</Typography.Text>
+                  ),
+                },
+              ]
+            : []),
           {
             title: t('app.kuaizhizao.warehouseOutbound.col.location'),
             key: 'location',
             width: 130,
-            render: (_: unknown, record: BorrowItemForReturn) => (
-              <Select
-                size="small"
-                style={{ width: '100%' }}
-                showSearch
-                optionFilterProp="label"
-                options={locationOptions}
-                value={returnLineTracking[record.id]?.location_code ?? record.location_code}
-                placeholder={t('app.kuaizhizao.warehouseOutbound.field.selectLocation')}
-                getPopupContainer={getPopupContainerInModal}
-                onChange={(code) => {
-                  setReturnLineTracking((prev) => ({
-                    ...prev,
-                    [record.id]: {
-                      ...prev[record.id],
-                      location_code: code,
-                      location_id: prev[record.id]?.location_id ?? record.location_id,
-                      batch_number: prev[record.id]?.batch_number ?? record.batch_number,
-                      batch_managed: prev[record.id]?.batch_managed ?? record.batch_managed,
-                    },
-                  }));
-                }}
-              />
-            ),
+            render: (_: unknown, record: BorrowItemForReturn) => {
+              // 库位选项按该借料行的仓库取（多仓借料时各行不同）
+              const lineLocationOptions = locationOptionsFor(record.warehouse_id);
+              return (
+                <Select
+                  size="small"
+                  style={{ width: '100%' }}
+                  showSearch
+                  optionFilterProp="label"
+                  options={lineLocationOptions}
+                  value={returnLineTracking[record.id]?.location_code ?? record.location_code}
+                  placeholder={t('app.kuaizhizao.warehouseOutbound.field.selectLocation')}
+                  getPopupContainer={getPopupContainerInModal}
+                  onChange={(code) => {
+                    const picked = lineLocationOptions.find((o) => o.value === code);
+                    setReturnLineTracking((prev) => ({
+                      ...prev,
+                      [record.id]: {
+                        ...prev[record.id],
+                        location_code: code,
+                        // 库位 id 与编码成对落，换库位后不再带着借料行的旧库位 id
+                        location_id: picked?.id,
+                        batch_number: prev[record.id]?.batch_number ?? record.batch_number,
+                        batch_managed: prev[record.id]?.batch_managed ?? record.batch_managed,
+                      },
+                    }));
+                  }}
+                />
+              );
+            },
           },
           {
             title: t('app.kuaizhizao.warehouseOutbound.col.batchNo'),
@@ -1100,7 +1209,15 @@ const MaterialReturnsPage: React.FC = () => {
         ],
         trackingFlags,
       ),
-    [locationOptions, returnLineSerial, returnLineTracking, returnQuantities, t, trackingFlags],
+    [
+      borrowLinesMultiWarehouse,
+      locationOptionsFor,
+      returnLineSerial,
+      returnLineTracking,
+      returnQuantities,
+      t,
+      trackingFlags,
+    ],
   );
 
   const timeconfigBasicItems = useDetailDrawerDescriptionItems(
@@ -1234,7 +1351,7 @@ const MaterialReturnsPage: React.FC = () => {
         )}
         <Form.Item name="returner_id" hidden />
         <Row gutter={16}>
-          <Col span={12}>
+          <Col span={8}>
             <UniUserSelect
               name="returner_uuid"
               label={t('app.kuaizhizao.warehouseMaterialReturn.field.returner')}
@@ -1249,7 +1366,31 @@ const MaterialReturnsPage: React.FC = () => {
             />
             <Form.Item name="returner_name" hidden />
           </Col>
-          <Col span={12} />
+          <Col span={8}>
+            <ProFormItem
+              name="department_id"
+              label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}
+            >
+              <UniDropdown
+                placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+                options={departmentOptions}
+                loading={departmentLoading}
+                showSearch
+                optionFilterProp="label"
+                allowClear
+              />
+            </ProFormItem>
+          </Col>
+          <Col span={8}>
+            <EquipmentPersonSelect
+              uuidFieldName="operator_uuid"
+              idFieldName="operator_id"
+              nameFieldName="operator_name"
+              label={t('app.kuaizhizao.warehouseCommon.fieldOperator')}
+              placeholder={t('app.kuaizhizao.warehouseCommon.selectOperator')}
+              formRef={formRef}
+            />
+          </Col>
         </Row>
         <CustomFieldsFormSection
           customFields={materialReturnFormCustomFields}

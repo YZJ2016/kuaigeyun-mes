@@ -54,6 +54,8 @@ from apps.kuaizhizao.schemas.sales_order import (
     SalesOrderItemUpdate,
     SalesOrderItemResponse,
     SalesOrderRemindCreate,
+    SalesOrderFundContextResponse,
+    SalesOrderMaterialContextResponse,
     SalesOrderTrackingResponse,
 )
 from apps.kuaizhizao.schemas.quote import QuoteBreakdownResponse
@@ -872,6 +874,52 @@ async def get_sales_order(
     except Exception as e:
         logger.exception("获取销售订单详情失败: {}", e)
         raise _http_exception_with_trace(http_status.HTTP_500_INTERNAL_SERVER_ERROR, "获取销售订单详情失败", "/sales-orders/{sales_order_id}", tenant_id)
+
+
+@router.get(
+    "/{sales_order_id}/fund-context",
+    response_model=SalesOrderFundContextResponse,
+    summary="Sales order receivables, invoices and receipts for the fund tab",
+)
+async def get_sales_order_fund_context(
+    sales_order_id: int = Path(..., description="销售订单ID"),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        return await sales_order_service.get_sales_order_fund_context(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+        )
+    except NotFoundError as e:
+        raise _http_exception_with_trace(
+            http_status.HTTP_404_NOT_FOUND,
+            str(e),
+            "/sales-orders/{sales_order_id}/fund-context",
+            tenant_id,
+        )
+
+
+@router.get(
+    "/{sales_order_id}/material-context",
+    response_model=SalesOrderMaterialContextResponse,
+    summary="Sales order material fulfillment for the material tab",
+)
+async def get_sales_order_material_context(
+    sales_order_id: int = Path(..., description="销售订单ID"),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    try:
+        return await sales_order_service.get_sales_order_material_context(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+        )
+    except NotFoundError as e:
+        raise _http_exception_with_trace(
+            http_status.HTTP_404_NOT_FOUND,
+            str(e),
+            "/sales-orders/{sales_order_id}/material-context",
+            tenant_id,
+        )
 
 
 @router.get("/{sales_order_id}/tracking", response_model=SalesOrderTrackingResponse, summary="Sales order trace view")

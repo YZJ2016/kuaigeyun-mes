@@ -9,7 +9,7 @@
  */
 
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
-import { Space, Typography, Spin, Tooltip } from 'antd';
+import { Space, Typography, Spin, Tooltip, theme } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import {
@@ -179,9 +179,40 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
     void loadWeatherRef.current(false);
   }, [configInitialized, locationKey, i18n.language]);
 
+  const { token } = theme.useToken();
   const iconBox = mini ? 48 : 56;
   const tempSize = mini ? 16 : compact ? 24 : 20;
   const metaSize = mini ? 11 : compact ? 12 : 13;
+  const itemGap = compact ? token.marginXS : token.margin;
+  const cityLabel = localizedCity ?? displayWeather?.city ?? '';
+  const rootRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  const iconWidthRef = useRef(iconBox);
+  const [showIcon, setShowIcon] = useState(true);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const text = textRef.current;
+    if (!root || !text) return;
+
+    const measure = () => {
+      const available = root.clientWidth;
+      if (available <= 0) return;
+      const iconEl = root.querySelector<HTMLElement>('[data-weather-icon]');
+      if (iconEl) iconWidthRef.current = iconEl.offsetWidth;
+      let textNeeded = 0;
+      text.querySelectorAll<HTMLElement>('[data-weather-fixed]').forEach((el) => {
+        textNeeded = Math.max(textNeeded, el.scrollWidth);
+      });
+      const fits = available >= iconWidthRef.current + itemGap + textNeeded;
+      setShowIcon((prev) => (prev === fits ? prev : fits));
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [iconBox, itemGap, displayWeather, cityLabel]);
 
   const tc =
     tone === 'light'
@@ -227,26 +258,33 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
     );
   }
 
-  // 获取天气图标
   const weatherIcon = getWeatherIcon(
     displayWeather.iconCode,
     displayWeather.description,
     iconBox,
   );
-  const cityLabel = localizedCity ?? displayWeather.city;
 
   return (
-    <Space 
-      size={compact ? 'small' : 'middle'}
-      style={style}
+    <div
+      ref={rootRef}
+      style={{
+        ...style,
+        display: 'flex',
+        alignItems: 'center',
+        gap: itemGap,
+        width: '100%',
+        minWidth: 0,
+      }}
     >
-      {/* 天气图标 */}
-      <div style={{ fontSize: iconBox, lineHeight: 1, flexShrink: 0 }}>
-        {weatherIcon}
-      </div>
+      {showIcon ? (
+        <div data-weather-icon style={{ fontSize: iconBox, lineHeight: 1, flexShrink: 0 }}>
+          {weatherIcon}
+        </div>
+      ) : null}
       
       {/* 天气信息 */}
       <div
+        ref={textRef}
         style={{
           display: 'flex',
           flexDirection: 'column',
@@ -256,6 +294,7 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 1, lineHeight: 1.1 }}>
           <Text
+            data-weather-fixed
             style={{
               color: tc.primary,
               fontSize: tempSize,
@@ -270,6 +309,7 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
           {displayWeather.feelsLike !== undefined &&
             displayWeather.feelsLike !== displayWeather.temperature && (
               <Text
+                data-weather-fixed
                 style={{
                   color: tc.muted,
                   fontSize: mini ? 10 : compact ? 11 : 12,
@@ -321,7 +361,7 @@ export const WeatherWidget: React.FC<WeatherWidgetProps> = ({
           />
         </Tooltip>
       )}
-    </Space>
+    </div>
   );
 };
 

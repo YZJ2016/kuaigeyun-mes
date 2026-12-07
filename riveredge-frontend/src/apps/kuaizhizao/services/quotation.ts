@@ -78,8 +78,13 @@ export interface Quotation {
   customer_name?: string;
   customer_contact?: string;
   customer_phone?: string;
+  /** 项目名称：随报价带到订单评审与销售订单 */
+  project_name?: string | null;
   total_quantity?: number;
   total_amount?: number;
+  /** 未税金额 / 税额：明细行金额按行税率拆分汇总（折扣前），后端派生 */
+  untaxed_amount?: number | null;
+  tax_amount?: number | null;
   /** 整单优惠金额（从价税合计扣减，不改明细单价） */
   discount_amount?: number;
   /** 与销售订单一致：tax_inclusive 含税单价 / tax_exclusive 不含税单价 */
@@ -92,6 +97,9 @@ export interface Quotation {
   review_remarks?: string;
   salesman_id?: number;
   salesman_name?: string;
+  /** 部门快照：没传取业务员所在部门，再取制单人所在部门 */
+  department_id?: number | null;
+  department_name?: string | null;
   shipping_address?: string;
   shipping_method?: string;
   payment_terms?: string;

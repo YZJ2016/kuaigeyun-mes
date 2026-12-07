@@ -30,6 +30,10 @@ from apps.kuaizhizao.services.payment_application_tax import (
     payment_application_line_tax_percent,
     sync_header_tax_rate_from_lines,
 )
+from apps.kuaizhizao.services.payment_application_source_context import (
+    PaymentApplicationSourceContext,
+    load_payment_application_source_context,
+)
 from core.utils.timezone_utils import resolve_business_datetime, to_site_date
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
 from infra.services.business_config_service import BusinessConfigService
@@ -57,6 +61,32 @@ def _assert_payment_application_department(
     if did <= 0 or not name:
         raise ValidationError("请选择申请部门")
     return did, name
+
+
+_PAYEE_ACCOUNT_KEYS = (
+    "supplier_account_name",
+    "supplier_bank_name",
+    "supplier_bank_account",
+)
+
+
+def _payee_account_missing(values: Dict[str, Any]) -> bool:
+    """收款账户三要素一个都没填。"""
+    return not any(str(values.get(key) or "").strip() for key in _PAYEE_ACCOUNT_KEYS)
+
+
+async def _supplier_default_payee_account(tenant_id: int, supplier_id: int) -> Dict[str, str]:
+    """供应商主数据登记的默认结算账户，申请没填收款账户时在写路径带入；没有或三要素不齐返回空。"""
+    from apps.master_data.models.supplier import Supplier
+    from apps.master_data.services.supply_chain_service import default_partner_settlement_account
+
+    supplier = await Supplier.get_or_none(tenant_id=tenant_id, id=supplier_id, deleted_at__isnull=True)
+    if supplier is None:
+        return {}
+    account = default_partner_settlement_account(supplier)
+    if not account:
+        return {}
+    return {key: account[source] for key, source in zip(_PAYEE_ACCOUNT_KEYS, ("account_name", "bank_name", "bank_account"))}
 
 
 def _apply_payment_application_approval_filter(query, approval_phase: Optional[str]):
@@ -236,6 +266,123 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
             audit_enabled=True,
         )
 
+    async def _expand_items_with_source_materials(
+        self, tenant_id: int, items: List[Any]
+    ) -> List[PaymentApplicationLineCreate]:
+        """无物料快照的应付行：若应付来源为入库，展开为入库明细行。"""
+        from apps.kuaizhizao.services.payment_application_line_materials import lines_for_payable
+
+        out: List[PaymentApplicationLineCreate] = []
+        expanded_any = False
+        for item in items:
+            if isinstance(item, PaymentApplicationLineCreate):
+                line = item
+            elif isinstance(item, dict):
+                line = PaymentApplicationLineCreate.model_validate(item)
+            else:
+                line = PaymentApplicationLineCreate.model_validate(
+                    item.model_dump(by_alias=False) if hasattr(item, "model_dump") else item
+                )
+            if line.material_name or line.source_line_id:
+                out.append(line)
+                continue
+            if not line.payable_id:
+                out.append(line)
+                continue
+            payable = await Payable.get_or_none(
+                tenant_id=tenant_id, id=int(line.payable_id), deleted_at__isnull=True
+            )
+            if not payable:
+                out.append(line)
+                continue
+            expanded = await lines_for_payable(
+                tenant_id=tenant_id,
+                payable=payable,
+                request_amount=Decimal(str(line.request_amount)),
+                source_type=str(line.source_type or "payable"),
+                source_id=line.source_id,
+                source_code=line.source_code,
+                line_kind=str(line.line_kind or "goods"),
+            )
+            expanded_any = True
+            out.extend(expanded)
+        if expanded_any:
+            # 一行展开成多行后，请求里带的行号对不上位置，整批改按明细顺序编号
+            out = [row.model_copy(update={"line_no": None}) for row in out]
+        return out
+
+    async def _resolve_header_carry(
+        self,
+        tenant_id: int,
+        data: PaymentApplicationCreate,
+        source_ctx: PaymentApplicationSourceContext,
+    ) -> Dict[str, Any]:
+        """建单表头随来源带入的字段：请求体显式传了的用请求体的，否则取来源单据，再没有才留空 / 取默认。"""
+        from apps.kuaicaiwu.constants.payment_method import requires_supplier_payee_account
+        from apps.kuaicaiwu.services.finance_payment_terms import (
+            resolve_supplier_payable_payment_terms,
+        )
+
+        source_pair = source_ctx.currency_and_rate()
+        currency = str(data.currency or "").strip().upper()
+        if not currency:
+            currency, exchange_rate = source_pair or ("CNY", Decimal("1"))
+        elif data.exchange_rate is not None:
+            exchange_rate = data.exchange_rate
+        elif source_pair is not None and source_pair[0] == currency:
+            exchange_rate = source_pair[1]
+        else:
+            # 币种不是来源的币种，来源的汇率不能沿用
+            exchange_rate = Decimal("1")
+
+        source_buyer = source_ctx.first_buyer()
+        buyer_id = data.buyer_id
+        if buyer_id is None and source_buyer is not None:
+            buyer_id = source_buyer[0]
+        buyer_name = str(data.buyer_name or "").strip() or None
+        if buyer_id is not None and not buyer_name:
+            if source_buyer is not None and source_buyer[0] == int(buyer_id):
+                buyer_name = source_buyer[1]
+            if not buyer_name:
+                from infra.services.user_service import UserService
+
+                user = await UserService().get_user_by_id(int(buyer_id), tenant_id=tenant_id)
+                if not user:
+                    raise ValidationError(f"采购员不存在: {buyer_id}")
+                buyer_name = getattr(user, "full_name", None) or user.username
+
+        bank_account_id = data.bank_account_id
+        if bank_account_id is None and any(
+            str(self._line_value(item, "line_kind") or "") == "prepayment" for item in data.items
+        ):
+            bank_account_id = source_ctx.prepayment_bank_account_id()
+
+        payment_terms = str(data.payment_terms or "").strip() or None
+        if payment_terms is None:
+            payment_terms = source_ctx.first_payment_terms()
+        if payment_terms is None:
+            first_order = source_ctx.orders[0] if source_ctx.orders else None
+            # 与应付单落库同一个解析器：订单没登记时取供应商账期
+            payment_terms = await resolve_supplier_payable_payment_terms(
+                tenant_id,
+                supplier_id=int(data.supplier_id),
+                purchase_order_id=int(first_order.id) if first_order is not None else None,
+            )
+
+        payee = {key: getattr(data, key) for key in _PAYEE_ACCOUNT_KEYS}
+        if requires_supplier_payee_account(data.payment_method) and _payee_account_missing(payee):
+            payee.update(await _supplier_default_payee_account(tenant_id, int(data.supplier_id)))
+
+        return {
+            "currency": currency,
+            "exchange_rate": exchange_rate,
+            "buyer_id": buyer_id,
+            "buyer_name": buyer_name,
+            "bank_account_id": bank_account_id,
+            "payment_terms": payment_terms,
+            **payee,
+        }
+
     async def create_application(
         self,
         tenant_id: int,
@@ -255,10 +402,15 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
             advance_payee_id=data.advance_payee_id,
             advance_payee_name=data.advance_payee_name,
         )
+        expanded_items = await self._expand_items_with_source_materials(tenant_id, list(data.items))
+        data = data.model_copy(update={"items": expanded_items})
         total = await self._validate_lines(tenant_id, data.supplier_id, data.items)
         dept_id, dept_name = _assert_payment_application_department(
             data.department_id, data.department_name
         )
+        # 收款账户没填时取供应商默认结算账户；币种 / 汇率 / 采购员 / 付款条件 / 付款账户没传时随来源带入
+        source_ctx = await load_payment_application_source_context(tenant_id, data.items)
+        carry = await self._resolve_header_carry(tenant_id, data, source_ctx)
         async with in_transaction():
             code = data.application_code or await self._generate_code(tenant_id)
             user = await self.get_user_info(created_by)
@@ -274,14 +426,19 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
                 applicant_name=data.applicant_name or user["name"],
                 department_id=dept_id,
                 department_name=dept_name,
+                currency=carry["currency"],
+                exchange_rate=carry["exchange_rate"],
+                bank_account_id=carry["bank_account_id"],
+                buyer_id=carry["buyer_id"],
+                buyer_name=carry["buyer_name"],
                 total_request_amount=total,
                 paid_amount=Decimal("0"),
                 remaining_amount=total,
                 status="草稿",
                 review_status=ReviewStatus.PENDING.value,
-                supplier_account_name=data.supplier_account_name,
-                supplier_bank_name=data.supplier_bank_name,
-                supplier_bank_account=data.supplier_bank_account,
+                supplier_account_name=carry["supplier_account_name"],
+                supplier_bank_name=carry["supplier_bank_name"],
+                supplier_bank_account=carry["supplier_bank_account"],
                 payment_reason=data.payment_reason,
                 payment_method=data.payment_method,
                 advance_payee_id=data.advance_payee_id,
@@ -290,7 +447,7 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
                     data.invoice_status, allow_default=True
                 ),
                 tax_rate=sync_header_tax_rate_from_lines(data.items),
-                payment_terms=data.payment_terms,
+                payment_terms=carry["payment_terms"],
                 notes=data.notes,
                 require_payment_voucher=bool(data.require_payment_voucher),
                 attachments=data.attachments,
@@ -309,7 +466,7 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
                 await PaymentApplicationLine.create(
                     tenant_id=tenant_id,
                     application_id=app.id,
-                    line_no=idx,
+                    line_no=item.line_no or idx,
                     source_type=item.source_type,
                     source_id=item.source_id,
                     source_code=item.source_code,
@@ -459,6 +616,26 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
         )
 
         merged_method = dump.get("payment_method", app.payment_method)
+        # 收款账户仍未填且该付款方式需要：取供应商默认结算账户（写了任一项都算用户自己填）
+        merged_payee = {
+            "supplier_account_name": dump.get("supplier_account_name", app.supplier_account_name),
+            "supplier_bank_name": dump.get("supplier_bank_name", app.supplier_bank_name),
+            "supplier_bank_account": dump.get("supplier_bank_account", app.supplier_bank_account),
+        }
+        from apps.kuaicaiwu.constants.payment_method import (
+            assert_supplier_payee_account,
+            requires_supplier_payee_account,
+        )
+
+        if requires_supplier_payee_account(merged_method) and _payee_account_missing(merged_payee):
+            merged_supplier_id = int(dump.get("supplier_id") or app.supplier_id)
+            dump.update(await _supplier_default_payee_account(tenant_id, merged_supplier_id))
+        assert_supplier_payee_account(
+            payment_method=merged_method,
+            account_name=dump.get("supplier_account_name", app.supplier_account_name),
+            bank_name=dump.get("supplier_bank_name", app.supplier_bank_name),
+            bank_account=dump.get("supplier_bank_account", app.supplier_bank_account),
+        )
         merged_payee_id = dump.get("advance_payee_id", app.advance_payee_id)
         merged_payee_name = dump.get("advance_payee_name", app.advance_payee_name)
         assert_payment_application_payee_fields(
@@ -490,7 +667,7 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
                     await PaymentApplicationLine.create(
                         tenant_id=tenant_id,
                         application_id=application_id,
-                        line_no=idx,
+                        line_no=item.get("line_no") or idx,
                         source_type=item["source_type"],
                         source_id=item.get("source_id"),
                         source_code=item.get("source_code"),

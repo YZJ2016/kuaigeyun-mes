@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from apps.kuaizhizao.constants.price_type import DEFAULT_PURCHASE_PRICE_TYPE, normalize_price_type
 from apps.kuaizhizao.services.document_action_policy.types import PurchaseInquiryCapabilities
 from core.schemas.base import BaseSchema
 
@@ -17,15 +18,20 @@ from core.schemas.base import BaseSchema
 class PurchaseInquiryItemBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     material_id: int
     material_code: str
     material_name: str
     material_spec: Optional[str] = None
+    material_model: Optional[str] = Field(None, max_length=200, description="物料型号")
+    partner_material_code: Optional[str] = Field(None, max_length=100, description="供应商料号")
+    partner_material_name: Optional[str] = Field(None, max_length=200, description="供应商品名")
     unit: str = "件"
     quantity: Decimal = Field(..., gt=0)
     required_date: Optional[date] = None
     source_requisition_item_id: Optional[int] = None
     notes: Optional[str] = None
+    attachments: Optional[List[dict]] = Field(None, description="行附件列表")
     aux_quantity: Optional[Decimal] = Field(None, ge=0, description="副数量")
     aux_unit: Optional[str] = Field(None, max_length=20, description="副单位")
     unit_conversion_rate: Optional[Decimal] = Field(None, gt=0, description="行换算率")
@@ -144,6 +150,10 @@ class PurchaseInquiryCreate(BaseModel):
     payment_method: Optional[str] = None
     payment_terms: Optional[str] = None
     trade_mode: Optional[str] = None
+    price_type: str = Field(
+        default=DEFAULT_PURCHASE_PRICE_TYPE,
+        description="价格类型（含税/未税）：供应商报价单价的口径",
+    )
     source_type: Optional[str] = None
     source_id: Optional[int] = None
     source_code: Optional[str] = None
@@ -160,6 +170,10 @@ class PurchaseInquiryCreate(BaseModel):
         None,
         alias="documentFlowRequisitionItemIds",
     )
+
+    @field_validator("price_type", mode="before")
+    def validate_price_type(cls, v):
+        return normalize_price_type(v, fallback=DEFAULT_PURCHASE_PRICE_TYPE)
 
 
 class PurchaseInquiryUpdate(BaseModel):
@@ -180,10 +194,20 @@ class PurchaseInquiryUpdate(BaseModel):
     payment_method: Optional[str] = None
     payment_terms: Optional[str] = None
     trade_mode: Optional[str] = None
+    price_type: Optional[str] = Field(
+        None,
+        description="价格类型（含税/未税）：供应商报价单价的口径",
+    )
     notes: Optional[str] = None
     attachments: Optional[list] = None
     items: Optional[List[PurchaseInquiryItemCreate]] = None
     vendors: Optional[List[PurchaseInquiryVendorCreate]] = None
+
+    @field_validator("price_type", mode="before")
+    def validate_price_type(cls, v):
+        if v is None:
+            return None
+        return normalize_price_type(v, fallback=DEFAULT_PURCHASE_PRICE_TYPE)
 
 
 class PurchaseInquiryResponse(BaseSchema):
@@ -209,6 +233,7 @@ class PurchaseInquiryResponse(BaseSchema):
     payment_method: Optional[str] = None
     payment_terms: Optional[str] = None
     trade_mode: Optional[str] = None
+    price_type: Optional[str] = None
     source_type: Optional[str] = None
     source_id: Optional[int] = None
     source_code: Optional[str] = None

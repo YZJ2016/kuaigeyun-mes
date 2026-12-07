@@ -1,6 +1,5 @@
 import type { TFunction } from 'i18next';
 import type { ProColumns } from '@ant-design/pro-components';
-import React from 'react';
 import {
   extractProTableSort,
   pickListSearchKeyword,
@@ -10,10 +9,7 @@ import {
 import { parseSalesReportDateRange } from '../../kuaizhizao/services/reports';
 import { formatDateTime } from '../../../utils/format';
 import { formDateRangeFormItemProps } from '../../../utils/formDate';
-import {
-  UniTableStackedPrimaryCell,
-  UNI_TABLE_STACKED_AUDIT_COLUMN_DEFAULTS,
-} from '../../../components/uni-table/stackedPrimaryColumn';
+import { UNI_TABLE_UPDATED_AT_FLAT_COLUMN_DEFAULTS } from '../../../utils/uniTableLayoutColumns';
 
 export const FINANCE_DOC_PINNED_STATUS_FIELD = 'status';
 
@@ -200,23 +196,26 @@ export function financeDocCodePartnerSearchColumns(options: {
   ];
 }
 
-/** 统一审计列：表内仅一列「更新时间」（操作人 + 时间堆叠）；搜索区保留创建/更新日期范围。 */
+/** 统一审计列：更新人、更新时间各一列；搜索区保留创建/更新日期范围。 */
 export function financeDocCreatedUpdatedColumns<T extends object>(t: TFunction): ProColumns<T>[] {
   return [
     {
+      title: t('common.updatedBy'),
+      dataIndex: 'updated_by_name',
+      key: 'updated_by_name',
+      width: 104,
+      minWidth: 104,
+      uniTableKeepWidth: true,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) => resolveFinancePreferredAudit(r as Record<string, unknown>).operator,
+    } as ProColumns<T>,
+    {
       title: t('common.updatedAt'),
       dataIndex: 'updated_at',
-      ...UNI_TABLE_STACKED_AUDIT_COLUMN_DEFAULTS,
+      ...UNI_TABLE_UPDATED_AT_FLAT_COLUMN_DEFAULTS,
       sorter: true,
-      render: (_, r) => {
-        const preferred = resolveFinancePreferredAudit(r as Record<string, unknown>);
-        return React.createElement(UniTableStackedPrimaryCell, {
-          primary: preferred.operator,
-          secondary: preferred.time,
-          secondaryCopyable: false,
-          primaryBold: false,
-        });
-      },
+      render: (_, r) => resolveFinancePreferredAudit(r as Record<string, unknown>).time,
     } as ProColumns<T>,
     {
       title: t('common.createdAt'),

@@ -9,7 +9,6 @@ from apps.kuaicaiwu.models.payable import Payable
 from apps.kuaicaiwu.services.purchase_settlement import (
     normalize_po_tax_rate_to_percent,
     resolve_purchase_line_tax_rate_percent,
-    resolve_receipt_line_tax_rate_percent,
 )
 from apps.kuaizhizao.models.purchase_order import PurchaseOrder
 from apps.kuaizhizao.models.sales_order import SalesOrder
@@ -35,12 +34,8 @@ async def lines_from_purchase_receipt_items(
     line_kind: str = "goods",
     source_type: str = "purchase_receipt",
 ) -> List[PaymentApplicationLineCreate]:
-    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
     from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
 
-    receipt = await PurchaseReceipt.get_or_none(
-        tenant_id=tenant_id, id=receipt_id, deleted_at__isnull=True
-    )
     items = (
         await PurchaseReceiptItem.filter(
             tenant_id=tenant_id,
@@ -50,20 +45,7 @@ async def lines_from_purchase_receipt_items(
         .order_by("id")
         .all()
     )
-    poi_by_id: dict[int, object] = {}
-    if items and receipt:
-        poi_ids = {
-            int(getattr(it, "purchase_order_item_id", 0) or 0)
-            for it in items
-            if int(getattr(it, "purchase_order_item_id", 0) or 0) > 0
-        }
-        if poi_ids:
-            from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem
 
-            po_items = await PurchaseOrderItem.filter(
-                tenant_id=tenant_id, id__in=list(poi_ids)
-            ).all()
-            poi_by_id = {int(p.id): p for p in po_items}
     if not items:
         return [
             PaymentApplicationLineCreate(
@@ -84,16 +66,9 @@ async def lines_from_purchase_receipt_items(
     for it, amt in zip(items, amounts):
         if amt <= 0:
             continue
-        tax_pct = (
-            resolve_receipt_line_tax_rate_percent(
-                receipt=receipt,
-                purchase_order_item_id=int(getattr(it, "purchase_order_item_id", 0) or 0),
-                poi_by_id=poi_by_id,
-                receipt_line=it,
-            )
-            if receipt
-            else normalize_po_tax_rate_to_percent(getattr(it, "tax_rate", None))
-        )
+        # 入库行税率只认入库行自己的（建单时已承接订单行 / 通知行），不再回查采购订单行；
+        # 旧行没税率按列默认 0 记快照，不阻断请款
+        tax_pct = normalize_po_tax_rate_to_percent(getattr(it, "tax_rate", None))
         lines.append(
             PaymentApplicationLineCreate(
                 source_type=source_type,

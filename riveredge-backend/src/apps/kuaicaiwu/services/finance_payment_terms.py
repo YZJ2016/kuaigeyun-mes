@@ -111,9 +111,8 @@ async def resolve_payable_payment_terms_for_source(
     elif st == PAYABLE_SOURCE_ORDER_MILESTONE and sid > 0:
         from apps.kuaizhizao.models.purchase_order_milestone import PurchaseOrderMilestone
 
-        milestone = await PurchaseOrderMilestone.get_or_none(
-            tenant_id=tenant_id, id=sid, deleted_at__isnull=True
-        )
+        # 里程碑模型没有软删列，不按 deleted_at 过滤
+        milestone = await PurchaseOrderMilestone.get_or_none(tenant_id=tenant_id, id=sid)
         if milestone and milestone.purchase_order_id:
             po_id = int(milestone.purchase_order_id)
 

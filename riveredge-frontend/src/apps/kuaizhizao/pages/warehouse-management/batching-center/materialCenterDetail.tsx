@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Descriptions, Table } from 'antd';
+import { Descriptions, Table, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { ProDescriptionsItemProps } from '@ant-design/pro-components';
 import type { TFunction } from 'i18next';
@@ -11,6 +11,11 @@ import {
   WAREHOUSE_DETAIL_TABLE_STYLES,
 } from '../../../../../components/layout-templates';
 import { UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
+import {
+  DocumentAttachmentsReadonly,
+  documentAttachmentsFromRecord,
+  hasDocumentAttachments,
+} from '../../../components/DocumentAttachmentsReadonly';
 import { batchingOrderApi } from '../../../services/batching-order';
 import {
   outsourceMaterialIssueApi,
@@ -129,7 +134,15 @@ function buildBasicColumns(
             renderDocumentStatusTag(getBatchingOrderStageName(String(r.status ?? '')), String(r.status ?? '')),
         },
         { title: t('app.kuaizhizao.warehouseCommon.colMaterialKindCount'), dataIndex: 'total_items' },
+        {
+          // 合计数量由明细派生；明细单位一致时带出单位
+          title: t('app.kuaizhizao.warehouseCommon.colTotalQuantity'),
+          dataIndex: 'total_quantity',
+          render: (_, r) =>
+            `${formatQuantity(r.total_quantity)} ${String(r.quantity_unit ?? '')}`.trim() || '-',
+        },
         { title: t('app.kuaizhizao.warehouseCommon.colTargetLineSideWarehouse'), dataIndex: 'target_warehouse_name' },
+        { title: t('app.kuaizhizao.warehouseCommon.colDepartment'), dataIndex: 'department_name' },
         { title: t('common.remark'), dataIndex: 'remarks', span: 2 },
         { title: t('app.kuaizhizao.warehouseCommon.colExecutor'), dataIndex: 'executed_by_name' },
         { title: t('app.kuaizhizao.warehouseCommon.colExecutedAt'), dataIndex: 'executed_at', render: (_, r) => formatDateTime(r.executed_at) },
@@ -139,12 +152,18 @@ function buildBasicColumns(
         { title: t('app.kuaizhizao.warehouseCommon.colCode'), dataIndex: 'code' },
         { title: t('app.kuaizhizao.warehouseCommon.colWorkOrder'), dataIndex: 'work_order_code' },
         {
+          title: t('app.kuaizhizao.batchingCenter.colCallDate'),
+          dataIndex: 'call_date',
+          render: (_, r) => formatDateTime(r.call_date),
+        },
+        {
           title: t('common.status'),
           dataIndex: 'status',
           render: (_, r) =>
             renderDocumentStatusTag(resolveMaterialCallStatusLabel(t, String(r.status ?? '')), String(r.status ?? '')),
         },
         { title: t('app.kuaizhizao.batchingCenter.colCaller'), dataIndex: 'caller_name' },
+        { title: t('app.kuaizhizao.warehouseCommon.colDepartment'), dataIndex: 'department_name' },
         { title: t('app.kuaizhizao.batchingCenter.colHandler'), dataIndex: 'handler_name' },
         { title: t('app.kuaizhizao.warehouseCommon.colNeededAt'), dataIndex: 'needed_at', render: (_, r) => formatDateTime(r.needed_at) },
         { title: t('app.kuaizhizao.warehouseCommon.colPriority'), dataIndex: 'priority' },
@@ -235,10 +254,63 @@ function buildBasicColumns(
 function buildLineColumns(t: TFunction, kind: MaterialCenterDetailKind): ColumnsType<Record<string, unknown>> {
   if (kind === 'batching_order') {
     return [
+      { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 60 },
       { title: t('app.kuaizhizao.warehouseCommon.colMaterialCode'), dataIndex: 'material_code', width: 120 },
       { title: t('app.kuaizhizao.warehouseCommon.colMaterialName'), dataIndex: 'material_name', width: 150 },
-      { title: t('app.kuaizhizao.batchingCenter.requiredQty'), dataIndex: 'required_quantity', width: 100, align: 'right', render: formatQuantity },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colSpec'),
+        dataIndex: 'material_spec',
+        width: 120,
+        render: (v: unknown) => (v ? String(v) : '—'),
+      },
+      {
+        title: t('app.kuaizhizao.batchingCenter.requiredQty'),
+        dataIndex: 'required_quantity',
+        width: 120,
+        align: 'right',
+        render: (v: unknown, r: Record<string, unknown>) =>
+          `${formatQuantity(v)} ${String(r.unit ?? '')}`.trim(),
+      },
       { title: t('app.kuaizhizao.warehouseCommon.colPickedQty'), dataIndex: 'picked_quantity', width: 100, align: 'right', render: formatQuantity },
+      {
+        title: t('common.auxQuantity'),
+        dataIndex: 'aux_quantity',
+        width: 110,
+        align: 'right',
+        render: (v: unknown, r: Record<string, unknown>) =>
+          v != null ? `${formatQuantity(v)} ${String(r.aux_unit ?? '')}`.trim() : '—',
+      },
+      // 拣选仓库 / 库位：确认备料时从这里扣减
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colWarehouse'),
+        dataIndex: 'warehouse_name',
+        width: 110,
+        render: (v: unknown) => (v ? String(v) : '—'),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.col.location'),
+        dataIndex: 'location_code',
+        width: 100,
+        render: (v: unknown) => (v ? String(v) : '—'),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colBatchNo'),
+        dataIndex: 'batch_no',
+        width: 120,
+        render: (v: unknown) => (v ? String(v) : '—'),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+        dataIndex: 'production_date',
+        width: 110,
+        render: (v: unknown) => (v ? String(v).slice(0, 10) : '—'),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+        dataIndex: 'expiry_date',
+        width: 110,
+        render: (v: unknown) => (v ? String(v).slice(0, 10) : '—'),
+      },
       {
         title: t('common.status'),
         dataIndex: 'status',
@@ -252,14 +324,24 @@ function buildLineColumns(t: TFunction, kind: MaterialCenterDetailKind): Columns
           return renderDocumentStatusTag(label, status);
         },
       },
+      { title: t('common.remark'), dataIndex: 'remarks' },
     ];
   }
   if (kind === 'material_call') {
     return [
+      { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 60 },
       { title: t('app.kuaizhizao.warehouseCommon.colMaterialCode'), dataIndex: 'material_code', width: 120 },
       { title: t('app.kuaizhizao.warehouseCommon.colMaterialName'), dataIndex: 'material_name', width: 150 },
-      { title: t('app.kuaizhizao.batchingCenter.requiredQty'), dataIndex: 'requested_quantity', width: 100, align: 'right', render: formatQuantity },
+      {
+        title: t('app.kuaizhizao.batchingCenter.requiredQty'),
+        dataIndex: 'requested_quantity',
+        width: 120,
+        align: 'right',
+        render: (v: unknown, r: Record<string, unknown>) =>
+          `${formatQuantity(v)} ${String(r.material_unit ?? '')}`.trim(),
+      },
       { title: t('app.kuaizhizao.warehouseCommon.colDeliveredQty'), dataIndex: 'delivered_quantity', width: 100, align: 'right', render: formatQuantity },
+      { title: t('common.remark'), dataIndex: 'remarks' },
     ];
   }
   return [];
@@ -350,15 +432,47 @@ export function MaterialCenterDetailDrawer({
     basicColumns, detail
   );
 
-  const supplementary =
-    kind === 'batching_order'
-    && detail
-    && hasCustomFieldsDetailContent(batchingListCustomFields, batchingDetailCustomFieldValues) ? (
-      <CustomFieldsDetailSection
-        customFields={batchingListCustomFields}
-        customFieldValues={batchingDetailCustomFieldValues}
-      />
-    ) : undefined;
+  const attachments = useMemo(
+    () =>
+      kind === 'batching_order' || kind === 'material_call'
+        ? documentAttachmentsFromRecord(detail as { attachments?: unknown } | null)
+        : [],
+    [detail, kind],
+  );
+
+  const supplementary = useMemo(() => {
+    const customFieldsSection =
+      kind === 'batching_order'
+      && detail
+      && hasCustomFieldsDetailContent(batchingListCustomFields, batchingDetailCustomFieldValues) ? (
+        <CustomFieldsDetailSection
+          customFields={batchingListCustomFields}
+          customFieldValues={batchingDetailCustomFieldValues}
+        />
+      ) : null;
+    const attachmentsSection = hasDocumentAttachments(attachments) ? (
+      <div>
+        <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
+          {t('common.attachments')}
+        </Typography.Text>
+        <DocumentAttachmentsReadonly attachments={attachments} />
+      </div>
+    ) : null;
+    if (!customFieldsSection && !attachmentsSection) return undefined;
+    return (
+      <>
+        {customFieldsSection}
+        {attachmentsSection}
+      </>
+    );
+  }, [
+    attachments,
+    batchingDetailCustomFieldValues,
+    batchingListCustomFields,
+    detail,
+    kind,
+    t,
+  ]);
 
   return (
     <DetailDrawerTemplate
@@ -392,6 +506,7 @@ export function MaterialCenterDetailDrawer({
               columns={lineColumns}
               dataSource={linesRows}
               pagination={false}
+              scroll={kind === 'batching_order' ? { x: 1500 } : undefined}
             />
           </>
         ) : undefined

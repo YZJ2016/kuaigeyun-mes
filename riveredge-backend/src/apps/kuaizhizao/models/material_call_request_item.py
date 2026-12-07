@@ -27,6 +27,7 @@ class MaterialCallRequestItem(BaseModel):
     delivered_quantity = fields.DecimalField(
         max_digits=12, decimal_places=4, default=0, description="已送达数量"
     )
+    remarks = fields.TextField(null=True, description="行备注")
 
     class Meta:
         table = "apps_kuaizhizao_material_call_request_items"

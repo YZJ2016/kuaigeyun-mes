@@ -74,6 +74,20 @@ function measureElementHeight(el: Element | null | undefined): number {
   return el.getBoundingClientRect().height
 }
 
+/**
+ * 表格自身进入浏览器全屏时的表体限高。
+ * 全屏元素已盖住顶栏和页签，不能再走页面 `100vh - offset`；只扣全屏元素内部的工具栏、表头、合计和分页。
+ */
+export function measureUniTableFullscreenBodyScrollY(
+  container: HTMLElement | null,
+): number | undefined {
+  if (!container || typeof document === 'undefined') return undefined
+  const fullscreen = document.fullscreenElement
+  if (!(fullscreen instanceof HTMLElement)) return undefined
+  if (fullscreen !== container && !container.contains(fullscreen)) return undefined
+  return measureFillViewportTableBodyScrollY(fullscreen)
+}
+
 /** 含 margin-block 的占位高度（分页区须计入 margin，否则 scroll.y 过大裁切分页） */
 function measureElementBlockHeight(el: Element | null | undefined): number {
   if (!el || !(el instanceof HTMLElement)) return 0

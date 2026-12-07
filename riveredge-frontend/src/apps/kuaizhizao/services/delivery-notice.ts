@@ -18,6 +18,10 @@ export type DeliveryNoticePullPreviewLine = {
   pushed_quantity: number;
   max_push_quantity: number;
   unit_price: number;
+  /** 来源出库行是赠品：建单时带到送货单行，金额为 0 */
+  is_gift?: boolean;
+  /** 来源出库行的属性（配置件专用）：建单时带到送货单行 */
+  variant_attributes?: Record<string, unknown> | string | null;
   aux_quantity?: number | string | null;
   aux_unit?: string | null;
   unit_conversion_rate?: number | string | null;
@@ -30,10 +34,13 @@ export type DeliveryNoticePullPreview = {
   customer_name: string;
   customer_contact?: string | null;
   customer_phone?: string | null;
+  customer_order_no?: string | null;
   sales_order_id?: number | null;
   sales_order_code?: string | null;
   planned_delivery_date?: string | null;
   shipping_address?: string | null;
+  carrier?: string | null;
+  tracking_number?: string | null;
   items: DeliveryNoticePullPreviewLine[];
   message?: string | null;
 };
@@ -72,6 +79,10 @@ export type DeliveryNoticePullLine = {
   pushed_quantity?: number;
   remaining_quantity?: number;
   required_date?: string | null;
+  /** 来源出库行是赠品 */
+  is_gift?: boolean;
+  /** 来源出库行的属性（配置件专用） */
+  variant_attributes?: Record<string, unknown> | string | null;
   /** 开口行副数量块（原出库行启用了双计量时才有） */
   aux_unit?: string | null;
   suggested_aux_quantity?: number | null;

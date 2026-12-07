@@ -1326,7 +1326,7 @@ const WorkOrderReadinessPopoverContent: React.FC<{
                   ellipsis: false,
                   width: 200,
                   render: (_: unknown, row: WhRow) => (
-                    <UniTableStackedPrimaryCell
+                    <UniTableStackedPrimaryCell layout="stack"
                       primary={row.materialName || row.materialCode || '—'}
                       secondary={row.materialCode}
                       secondaryCopyable={Boolean(row.materialCode?.trim())}
@@ -1614,7 +1614,7 @@ const WorkOrderReadinessPopoverContent: React.FC<{
                           key: 'mn',
                           ellipsis: false,
                           render: (_: unknown, it) => (
-                            <UniTableStackedPrimaryCell
+                            <UniTableStackedPrimaryCell layout="stack"
                               primary={String(it.material_name ?? '').trim() || String(it.material_code ?? '').trim() || '—'}
                               secondary={String(it.material_code ?? '')}
                               secondaryCopyable={Boolean(String(it.material_code ?? '').trim())}
@@ -1657,7 +1657,7 @@ const WorkOrderReadinessPopoverContent: React.FC<{
                   width: '34%',
                   ellipsis: false,
                   render: (_: unknown, r: Record<string, unknown>) => (
-                    <UniTableStackedPrimaryCell
+                    <UniTableStackedPrimaryCell layout="stack"
                       primary={String(r.material_name ?? '').trim() || String(r.material_code ?? '').trim() || '—'}
                       secondary={String(r.material_code ?? '')}
                       secondaryCopyable={Boolean(String(r.material_code ?? '').trim())}

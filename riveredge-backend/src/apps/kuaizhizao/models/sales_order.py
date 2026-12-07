@@ -36,7 +36,16 @@ class SalesOrder(BaseModel):
 
     # 金额信息（与 core.utils.decimal_limits DECIMAL(18,4) 对齐）
     total_quantity = fields.DecimalField(max_digits=18, decimal_places=4, default=0, description="总数量")
+    # 项目名称：随报价 → 评审 / 合同带到订单（评审的项目名称、合同的项目名称）
+    project_name = fields.CharField(max_length=200, null=True, description="项目名称")
+    # 优先级四档（与工单 / 叫料单同一套取值）：评审的紧急程度带到订单，订单上可改
+    priority = fields.CharField(
+        max_length=20, default="normal", description="优先级 low/normal/high/urgent"
+    )
     total_amount = fields.DecimalField(max_digits=18, decimal_places=4, default=0, description="总金额")
+    # 未税金额 / 税额：按明细行金额与行税率拆分汇总（折扣前），由明细派生
+    untaxed_amount = fields.DecimalField(max_digits=18, decimal_places=4, default=0, description="未税金额（明细行拆分汇总）")
+    tax_amount = fields.DecimalField(max_digits=18, decimal_places=4, default=0, description="税额（明细行拆分汇总）")
     price_type = fields.CharField(max_length=20, default=DEFAULT_SALES_PRICE_TYPE, description="价格类型：含税/不含税")
     discount_amount = fields.DecimalField(max_digits=18, decimal_places=4, default=0, description="整单优惠金额")
 
@@ -57,6 +66,9 @@ class SalesOrder(BaseModel):
     # 销售信息
     salesman_id = fields.IntField(null=True, description="销售员ID")
     salesman_name = fields.CharField(max_length=100, null=True, description="销售员姓名")
+    # 部门快照：建单时取业务员所在部门（没有则取制单人所在部门）；通知 / 出库 / 退货 / 送货单 / 变更单沿用
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
 
     # 物流信息
     shipping_address = fields.TextField(null=True, description="收货地址")

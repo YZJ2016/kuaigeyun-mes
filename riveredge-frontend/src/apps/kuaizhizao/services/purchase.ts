@@ -200,6 +200,8 @@ export type PurchaseOrderPaymentSettlement = 'unpaid' | 'partial' | 'paid';
 
 export interface PurchaseOrderItem {
   id?: number;
+  /** 行号：后端按明细顺序落行，请购 / 询价下推沿用来源行号 */
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
@@ -223,6 +225,8 @@ export interface PurchaseOrderItem {
   over_receipt_tolerance_pct?: number;
   required_date?: string;
   actual_delivery_date?: string;
+  /** 质量要求（行级，随订单行带到收货检验） */
+  quality_requirements?: string | null;
   source_id?: number;
   notes?: string;
   /** 副数量（与主数量双计量） */

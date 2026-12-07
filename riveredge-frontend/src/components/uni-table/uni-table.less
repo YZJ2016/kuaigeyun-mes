@@ -370,6 +370,21 @@
  * scroll.y 的表头/表体双表结构错位。宽度真源见 utils/uniTableLayoutColumns.ts。
  * 「更多」下拉与 Tooltip 走 portal，不受此裁剪影响。
  */
+.uni-table-container .ant-table-tbody > tr > td:not(.uni-table-operation-cell):not(.ant-table-selection-column):not(.ant-table-row-expand-icon-cell):not(.ant-table-cell-fix-start-shadow):not(.ant-table-cell-fix-end-shadow),
+.uni-table-container .ant-table-thead > tr > th:not(.uni-table-operation-cell):not(.ant-table-selection-column):not(.ant-table-row-expand-icon-cell):not(.ant-table-cell-fix-start-shadow):not(.ant-table-cell-fix-end-shadow) {
+  overflow: hidden;
+}
+/* 固定列交界阴影画在单元格 ::after，伸出列外。格子不能裁它；文字仍由 .ant-table-cell-content 省略。 */
+.uni-table-container .ant-table-thead > tr > th.ant-table-cell-fix-start-shadow,
+.uni-table-container .ant-table-thead > tr > th.ant-table-cell-fix-end-shadow,
+.uni-table-container .ant-table-tbody > tr > td.ant-table-cell-fix-start-shadow,
+.uni-table-container .ant-table-tbody > tr > td.ant-table-cell-fix-end-shadow {
+  overflow: visible;
+}
+.uni-table-container .ant-table-wrapper .ant-table-cell-ellipsis .ant-table-cell-content {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .uni-table-container .ant-table-tbody > tr > td.uni-table-operation-cell,
 .uni-table-container .ant-table-thead > tr > th.uni-table-operation-cell {
   overflow: hidden;
@@ -407,23 +422,41 @@
   box-sizing: border-box;
 }
 
-/* 流程状态徽章列（审核/执行/付款）：SystemFixed 80px，与 uniTableLayoutColumns 真源一致 */
+/* 流程状态徽章列（审核/执行/付款）：SystemFixed 90px，与 uniTableLayoutColumns 真源一致 */
 .uni-table-container .ant-table-thead > tr > th.uni-table-flow-status-badge-cell,
 .uni-table-container .ant-table-tbody > tr > td.uni-table-flow-status-badge-cell,
 .uni-table-container .ant-table-thead > tr > th.uni-table-lifecycle-cell,
 .uni-table-container .ant-table-tbody > tr > td.uni-table-lifecycle-cell {
-  width: 80px;
-  min-width: 80px;
-  max-width: 80px;
+  width: 90px;
+  min-width: 90px;
+  max-width: 90px;
   box-sizing: border-box;
 }
 
-/* MarkerTag 窄列（启用/类型等）：与 lifecycle 同宽 80px，禁止被拉伸 */
+/*
+ * 徽章是 inline-block。单元格行高会留一条基线 strut，vertical-align:middle
+ * 相对这条基线对齐，盒子会比旁边的块级进度条高几个像素。
+ * 表体把 strut 压掉，徽章盒由单元格 vertical-align 居中，与进度条同一中线。
+ */
+.uni-table-container .ant-table-tbody > tr > td.uni-table-flow-status-badge-cell,
+.uni-table-container .ant-table-tbody > tr > td.uni-table-lifecycle-cell,
+.uni-table-container .ant-table-tbody > tr > td.uni-table-marker-badge-cell {
+  line-height: 0;
+}
+
+.uni-table-container .ant-table-tbody > tr > td.uni-table-flow-status-badge-cell .ant-tag,
+.uni-table-container .ant-table-tbody > tr > td.uni-table-lifecycle-cell .ant-tag,
+.uni-table-container .ant-table-tbody > tr > td.uni-table-marker-badge-cell .ant-tag {
+  line-height: var(--ant-line-height, 1.5715) !important;
+  vertical-align: top;
+}
+
+/* MarkerTag 窄列（启用/类型等）：与 lifecycle 同宽 90px，禁止被拉伸 */
 .uni-table-container .ant-table-thead > tr > th.uni-table-marker-badge-cell,
 .uni-table-container .ant-table-tbody > tr > td.uni-table-marker-badge-cell {
-  width: 80px;
-  min-width: 80px;
-  max-width: 80px;
+  width: 90px;
+  min-width: 90px;
+  max-width: 90px;
   box-sizing: border-box;
 }
 
@@ -431,8 +464,8 @@
  * 堆叠主列：单元格与叠列根必须裁剪，避免左固定列或不带 primary-flex 的 keepWidth 列
  * 把长客商名/单号画到邻列。主行、次行超出列宽用省略号；悬停 title 保留全文。
  */
-.uni-table-container .ant-table-tbody > tr > td.uni-table-primary-flex-cell,
-.uni-table-container .ant-table-tbody > tr > td:has(.uni-table-stacked-primary-cell) {
+.uni-table-container .ant-table-tbody > tr > td.uni-table-primary-flex-cell:not(.ant-table-cell-fix-start-shadow):not(.ant-table-cell-fix-end-shadow),
+.uni-table-container .ant-table-tbody > tr > td:has(.uni-table-stacked-primary-cell):not(.ant-table-cell-fix-start-shadow):not(.ant-table-cell-fix-end-shadow) {
   overflow: hidden;
 }
 
@@ -474,6 +507,29 @@
 /* 功能区按钮：左右内边距 8px，按钮与按钮间距 8px */
 @uni-table-toolbar-action-padding-inline: 8px;
 @uni-table-toolbar-action-gap: 8px;
+
+.uni-table-toolbar-lucide {
+  display: block;
+}
+
+/* 列设置触发器铺满工具栏这一格；不要改 width/height 为 auto，否则点击会缩回图标本身 */
+.ant-pro-table-list-toolbar-setting-item > .uni-table-setting-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ant-control-height);
+  height: var(--ant-control-height);
+}
+
+/* 列设置浮层点击后直接出现。默认 zoom-big 从透明缩放入场，看起来像打开延迟 */
+.ant-pro-table-column-setting-overlay.ant-zoom-big-enter,
+.ant-pro-table-column-setting-overlay.ant-zoom-big-appear,
+.ant-pro-table-column-setting-overlay.ant-zoom-big-enter-active,
+.ant-pro-table-column-setting-overlay.ant-zoom-big-appear-active {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
 
 .uni-table-container .ant-pro-table-list-toolbar {
   position: relative;
@@ -761,15 +817,24 @@
   width: 100%;
 }
 
+.ant-pro-table-column-setting-title .uni-table-column-setting-measure.ant-btn-link,
 .ant-pro-table-column-setting-title .uni-table-column-setting-reset.ant-btn-link {
   height: 22px;
   padding: 0;
-  margin-inline-start: auto;
   line-height: 22px;
   font-size: 14px;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
+}
+
+.ant-pro-table-column-setting-title .uni-table-column-setting-measure.ant-btn-link,
+.ant-pro-table-column-setting-title .uni-table-column-setting-reset.ant-btn-link {
+  margin-inline-start: auto;
+}
+
+.ant-pro-table-column-setting-title .uni-table-column-setting-measure + .uni-table-column-setting-reset.ant-btn-link {
+  margin-inline-start: 12px;
 }
 
 .ant-pro-table-column-setting-title .uni-table-zebra-stripe-switch,
@@ -1016,7 +1081,9 @@
     width: 9px;
     height: 100%;
     cursor: col-resize;
-    z-index: calc(var(--ant-z-index-table-fixed, 2) + 12);
+    /* 必须低于 antd 固定列（--z-offset-reverse + zIndexTableFixed，最低 2）。
+       高于 1 时把手会盖住滑到固定列下面的表头。 */
+    z-index: 1;
     display: flex;
     justify-content: center;
     align-items: stretch;

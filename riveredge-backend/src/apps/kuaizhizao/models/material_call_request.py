@@ -51,11 +51,17 @@ class MaterialCallRequest(BaseModel):
     caller_name = fields.CharField(max_length=100, description="发起人姓名")
     handler_id = fields.IntField(null=True, description="处理人/配料人ID")
     handler_name = fields.CharField(max_length=100, null=True, description="处理人姓名")
-    
+    # 发起部门：没传时取发起人所在部门
+    department_id = fields.IntField(null=True, description="发起部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
+
+    # 单据日期：没传取发起时间（存量回填为创建时间）
+    call_date = fields.DatetimeField(null=True, description="叫料单据日期")
     needed_at = fields.DatetimeField(null=True, description="期望送达时间")
     completed_at = fields.DatetimeField(null=True, description="完成时间")
     
     remarks = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(null=True, description="附件列表")
     is_active = fields.BooleanField(default=True, description="是否有效")
     deleted_at = fields.DatetimeField(null=True, description="删除时间")
 

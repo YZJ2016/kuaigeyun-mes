@@ -8,7 +8,10 @@ export type MaterialWarehouseStockLine = {
 /** 单据明细行总库存（分仓明细，与仓储即时库存同口径） */
 export async function getMaterialLineWarehouseStock(
   materialIds: number[],
-): Promise<{ by_material: Record<string, MaterialWarehouseStockLine[]> }> {
+): Promise<{
+  by_material: Record<string, MaterialWarehouseStockLine[]>;
+  available_by_material?: Record<string, number>;
+}> {
   if (!materialIds.length) {
     return { by_material: {} };
   }

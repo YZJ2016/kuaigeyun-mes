@@ -132,8 +132,10 @@ export const WAREHOUSE_DOC_LIST_FIELD_RANK: Record<string, number> = {
   deliverer_name: 70,
   receiver_name: 70,
   borrower_name: 70,
+  operator_name: 70,
   caller_name: 70,
   department: 76,
+  department_name: 76,
   carrier: 77,
   tracking_number: 78,
 
@@ -169,7 +171,11 @@ export const WAREHOUSE_DOC_LIST_FIELD_RANK: Record<string, number> = {
   lifecycle: 91,
 
   // 审计
+  updated_by_name: 91.9,
+  updatedByName: 91.9,
   updated_at: 92,
+  created_by_name: 92.9,
+  createdByName: 92.9,
   created_at: 93,
   updatedAt: 92,
   createdAt: 93,

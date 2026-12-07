@@ -2,12 +2,15 @@
 客户来料登记 / 代工来料数据验证 Schema
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from decimal import Decimal
 
 from apps.kuaizhizao.services.document_action_policy.types import CustomerMaterialRegistrationCapabilities
+from apps.kuaizhizao.schemas.document_line_dual_quantity import (
+    DocumentLineDualQuantitySchemaMixin,
+)
 from apps.kuaizhizao.schemas.warehouse import DocumentLineMaterialPreview
 
 
@@ -73,19 +76,26 @@ class BarcodeMappingRuleListResponse(BarcodeMappingRuleResponse):
     pass
 
 
-class CustomerMaterialRegistrationItemBase(BaseModel):
+class CustomerMaterialRegistrationItemBase(DocumentLineDualQuantitySchemaMixin, BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传按提交顺序）")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., description="物料编码")
     material_name: str = Field(..., description="物料名称")
     material_spec: Optional[str] = Field(None, description="物料规格")
     material_unit: Optional[str] = Field(None, description="物料单位")
     quantity: Decimal = Field(..., gt=0, description="来料数量")
+    warehouse_id: Optional[int] = Field(None, description="入库仓库ID（没给取表头仓库）")
+    warehouse_name: Optional[str] = Field(None, max_length=200, description="入库仓库名称")
+    location_id: Optional[int] = Field(None, description="库位ID")
+    location_code: Optional[str] = Field(None, max_length=50, description="库位编码")
     barcode: Optional[str] = Field(None, description="客户条码")
     barcode_type: str = Field("1d", description="条码类型")
     mapping_rule_id: Optional[int] = Field(None, description="映射规则ID")
     batch_number: Optional[str] = Field(None, description="批号")
+    production_date: Optional[date] = Field(None, description="生产日期（来料批次的快照）")
+    expiry_date: Optional[date] = Field(None, description="有效期（来料批次的快照）")
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
     remarks: Optional[str] = Field(None, description="备注")
 
@@ -98,6 +108,7 @@ class CustomerMaterialRegistrationItemResponse(CustomerMaterialRegistrationItemB
     id: int = Field(..., description="明细ID")
     uuid: str = Field(..., description="业务ID")
     registration_id: int = Field(..., description="代工来料单ID")
+    line_no: int = Field(..., description="行号")
     status: str = Field(..., description="状态")
     created_at: datetime = Field(..., description="创建时间")
     updated_at: datetime = Field(..., description="更新时间")
@@ -130,6 +141,11 @@ class CustomerMaterialRegistrationBase(BaseModel):
     material_name: Optional[str] = Field(None, description="物料名称")
     remarks: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
+    # 经办人 / 部门：没传时经办人取登记人、部门取登记人所在部门
+    operator_id: Optional[int] = Field(None, description="经办人ID")
+    operator_name: Optional[str] = Field(None, max_length=100, description="经办人姓名")
+    department_id: Optional[int] = Field(None, description="部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
 
 
 class CustomerMaterialRegistrationCreate(CustomerMaterialRegistrationBase):
@@ -150,6 +166,11 @@ class CustomerMaterialRegistrationUpdate(BaseModel):
     remarks: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
     items: Optional[List[CustomerMaterialRegistrationItemCreate]] = Field(None, description="明细行")
+    # 显式传了才改：部门传空即清空；经办人传空不改
+    operator_id: Optional[int] = Field(None, description="经办人ID")
+    operator_name: Optional[str] = Field(None, max_length=100, description="经办人姓名")
+    department_id: Optional[int] = Field(None, description="部门ID")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
 
 
 class CustomerMaterialRegistrationResponse(CustomerMaterialRegistrationBase):

@@ -59,6 +59,9 @@ export interface OutboundHubOrder {
   total_quantity?: number;
   quantity_unit?: string | null;
   total_amount?: number;
+  /** 销售出库：未税金额 / 税额（出库行金额按行税率拆分汇总，后端派生） */
+  untaxed_amount?: number | null;
+  tax_amount?: number | null;
   total_items?: number;
   /** 列表「明细」列预览（仅 material_name） */
   items?: { material_name?: string | null }[];
@@ -78,6 +81,18 @@ export interface OutboundHubOrder {
   picking_rank_band?: string | null;
   notes?: string;
   attachments?: { uid?: string; name?: string; url?: string }[];
+  /** 销售出库：业务员 / 部门快照（建单时从来源订单带入） */
+  salesman_id?: number | null;
+  salesman_name?: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
+  /** 销售出库：客户联系人 / 电话与物流组（详情接口随出库单返回） */
+  customer_contact?: string | null;
+  customer_phone?: string | null;
+  shipping_method?: string | null;
+  carrier?: string | null;
+  tracking_number?: string | null;
+  shipping_address?: string | null;
   created_at?: string;
   updated_at?: string;
   capabilities?: {

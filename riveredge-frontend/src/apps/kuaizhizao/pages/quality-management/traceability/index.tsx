@@ -203,9 +203,7 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
         {
           type: 'background',
           key: 'traceability-flow-bg',
-          backgroundColor: CANVAS_FLOW_GRAPH_GRID_STYLE.backgroundColor,
-          backgroundImage: CANVAS_FLOW_GRAPH_GRID_STYLE.backgroundImage,
-          backgroundSize: CANVAS_FLOW_GRAPH_GRID_STYLE.backgroundSize,
+          ...CANVAS_FLOW_GRAPH_GRID_STYLE,
         },
       ],
       labelField: 'label',
@@ -495,7 +493,7 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
             borderRadius: CANVAS_VISUAL_BASE.BORDER_RADIUS,
             overflow: 'hidden',
             marginBottom: 16,
-            backgroundColor: CANVAS_FLOW_GRAPH_GRID_STYLE.backgroundColor,
+            ...CANVAS_FLOW_GRAPH_GRID_STYLE,
           }}
         >
           {(showFlowLoading || showSankeyLoading) && (

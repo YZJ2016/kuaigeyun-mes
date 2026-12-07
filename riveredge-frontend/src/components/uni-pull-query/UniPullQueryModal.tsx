@@ -21,6 +21,7 @@ import {
   pullQueryColumnDataIndex,
   resolvePullCurrentStockInsertIndex,
 } from './pullQueryColumnUtils';
+import { expandUniTableSplitColumns } from './pullQueryStackedColumns';
 import type { UniPullQueryModalProps } from './types';
 
 function shouldAppendPullCurrentStockColumn(columns: UniPullQueryModalProps<object>['columns']): boolean {
@@ -33,11 +34,12 @@ function withPullCurrentStockColumn<T extends object>(
   columns: TableColumnsType<T>,
   t: (key: string, defaultValue?: string) => string,
 ): TableColumnsType<T> {
+  const expanded = expandUniTableSplitColumns(columns);
   const stockRender = buildPullQueryCurrentStockColumn<T>(t).render;
-  const mapped = columns.map((col) =>
+  const mapped = expanded.map((col) =>
     pullQueryColumnDataIndex(col) === 'current_stock' ? { ...col, render: stockRender } : col,
   );
-  if (!shouldAppendPullCurrentStockColumn(columns)) return mapped;
+  if (!shouldAppendPullCurrentStockColumn(expanded)) return mapped;
   const stockCol = buildPullQueryCurrentStockColumn<T>(t);
   const insertAt = resolvePullCurrentStockInsertIndex(mapped as TableColumnsType<unknown>);
   const next = [...mapped];

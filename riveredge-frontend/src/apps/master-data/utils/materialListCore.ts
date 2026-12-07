@@ -277,19 +277,25 @@ export function masterCrudCreatedOnlyColumns<
 >(t: TFunction): ProColumns<T>[] {
   return [
     {
+      title: t('common.createdBy'),
+      dataIndex: 'created_by_name',
+      key: 'created_by_name',
+      width: 104,
+      minWidth: 104,
+      uniTableKeepWidth: true,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) =>
+        resolveMaterialOperatorName(r as Record<string, unknown>, 'created'),
+    },
+    {
       title: t('common.createdAt'),
       dataIndex: 'createdAt',
-      width: 156,
-      uniTableKeepWidth: true,
+      ...UNI_TABLE_UPDATED_AT_FLAT_COLUMN_DEFAULTS,
       sorter: true,
       hideInSearch: true,
       render: (_, r) =>
-        React.createElement(UniTableStackedPrimaryCell, {
-          primary: resolveMaterialOperatorName(r as Record<string, unknown>, 'created'),
-          secondary: formatMasterDateTimeCell((r as Record<string, unknown>).createdAt ?? (r as Record<string, unknown>).created_at),
-          secondaryCopyable: false,
-          primaryBold: false,
-        }),
+        formatMasterDateTimeCell((r as Record<string, unknown>).createdAt ?? (r as Record<string, unknown>).created_at),
     },
     {
       title: t('common.createdAt'),
@@ -305,7 +311,7 @@ export function masterCrudCreatedOnlyColumns<
 export function masterCrudCreatedUpdatedSnakeColumns<
   T extends Record<string, unknown>,
 >(t: TFunction, options?: { stackedAudit?: boolean }): ProColumns<T>[] {
-  const stackedAudit = options?.stackedAudit !== false;
+  const stackedAudit = options?.stackedAudit === true;
   const auditTableColumns: ProColumns<T>[] = stackedAudit
     ? [
         {
@@ -335,7 +341,7 @@ export function masterCrudCreatedUpdatedSnakeColumns<
           ellipsis: true,
           hideInSearch: true,
           render: (_, r) =>
-            resolveMaterialOperatorName(r as Record<string, unknown>, 'updated'),
+            resolveMaterialPreferredAudit(r as Record<string, unknown>).operator,
         },
         {
           title: t('common.updatedAt'),

@@ -66,6 +66,10 @@ class PurchaseOrder(BaseModel):
     department_id = fields.IntField(null=True, description="部门ID")
     department_name = fields.CharField(max_length=100, null=True, description="部门名称")
 
+    # 默认入库仓库（下推收货通知 / 入库时明细仓库的真源，下推弹窗可逐行改）
+    warehouse_id = fields.IntField(null=True, description="默认入库仓库ID")
+    warehouse_name = fields.CharField(max_length=100, null=True, description="默认入库仓库名称")
+
     # 订单基本信息
     order_date = fields.DateField(description="订单日期")
     delivery_date = fields.DateField(description="要求到货日期")
@@ -169,6 +173,8 @@ class PurchaseOrderItem(
     记录采购订单中每个物料的详细信息
     """
     tenant_id = fields.IntField(description="租户ID")
+    # 行号：手工建单按明细顺序落行；由请购 / 询价下推时沿用来源行号，下推收货通知时带走
+    line_no = fields.IntField(null=True, description="行号")
 
     # 关联订单（ForeignKeyField 会自动创建 order_id 字段）
     order: fields.ForeignKeyRelation[PurchaseOrder] = fields.ForeignKeyField(

@@ -1,10 +1,10 @@
-import React, { useCallback, useMemo } from 'react';
-import { Button, DatePicker, InputNumber, Space, Table, Typography } from 'antd';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { Button, Checkbox, DatePicker, InputNumber, Space, Table, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined, RollbackOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import { UniMaterialSelect } from '../../../../components/uni-material-select';
-import { fetchMaterialForUnitSelectCache } from '../../../../components/material-unit-select';
+import { MaterialUnitSelect, fetchMaterialForUnitSelectCache } from '../../../../components/material-unit-select';
 import type { Material } from '../../../master-data/types/material';
 import type { OrderChangeItem } from '../../services/sales-order-change';
 import { formatDateTime } from '../../../../utils/format';
@@ -66,10 +66,17 @@ function auxQuantityChanged(before?: number | null, after?: number | null): bool
   return b !== a;
 }
 
-/** 变更行副数量：仅当原单行已启用（变更前有副数量）时可编辑；新增行没有原单行，不录副数量 */
+/** 变更行副数量：新增行可录（先选副单位）；原有行仅当原单行已启用双计量（变更前有副数量）时可编辑 */
 function changeLineAuxEditable(row: OrderChangeItem): boolean {
-  if (row.change_type === 'LINE_ADD') return false;
+  if (row.change_type === 'LINE_ADD') return true;
   return normAuxQuantityValue(row.before_aux_quantity ?? undefined) != null;
+}
+
+/** 新增行没选副单位时不保留副数量：订单行不能只有副数量、没有副单位 */
+function isNewLineAuxUnitMissing(row: OrderChangeItem): boolean {
+  return (
+    row.change_type === 'LINE_ADD' && !String(row.after_aux_unit ?? '').trim()
+  );
 }
 
 /** 与后端 diff_sales_item / diff_purchase_item 一致：按 before/after 推断变更维度 */
@@ -117,12 +124,21 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
   const { t } = useTranslation();
   const side = pricing?.side ?? sideProp;
 
+  // 行数据的最新值：选完物料后的异步取价回来时，渲染时的 items 已过期，
+  // 基于它续写会把刚写进去的物料字段冲掉（表现为选了物料却不显示）
+  const latestItemsRef = useRef(items);
+  latestItemsRef.current = items;
+
+  // 新增行选料：物料下拉只在绑定表单字段时才回显选中值，本表是状态行，所以选完后用文本回显，
+  // 点「更换」再出下拉（此前选完仍显示「选择物料」占位）
+  const [repickingMaterialIndex, setRepickingMaterialIndex] = useState<number | null>(null);
+
   const updateItem = (index: number, patch: Partial<OrderChangeItem>) => {
     if (!onChange) return;
-    const next = items.map((row, i) => {
+    const next = latestItemsRef.current.map((row, i) => {
       if (i !== index) return row;
       const merged = { ...row, ...patch };
-      if (!changeLineAuxEditable(merged)) {
+      if (!changeLineAuxEditable(merged) || isNewLineAuxUnitMissing(merged)) {
         merged.after_aux_quantity = null;
       }
       const inferredType =
@@ -135,6 +151,7 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
         delta_amount: calcDelta(merged),
       };
     });
+    latestItemsRef.current = next;
     onChange(next);
   };
 
@@ -177,6 +194,7 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
         after_quantity: 1,
         before_unit_price: 0,
         after_unit_price: 0,
+        after_is_gift: false,
         after_delivery_date: formatDateTime(dayjs(), 'YYYY-MM-DD'),
         delta_amount: 0,
       },
@@ -215,6 +233,8 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
     if (!material) return;
     const row = items[index];
     const qty = Number(row?.after_quantity ?? 1) || 1;
+    // 字段名跟物料主数据：规格是 specification、单位是基础单位 baseUnit、编码优先主编码
+    // （此前取的是不存在的 spec / unit，新增行落库后没有单位，生效出的订单行也没有单位）
     updateItem(index, {
       material_id: material.id,
       material_code: material.mainCode ?? material.code,
@@ -222,6 +242,10 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
       material_spec: material.specification,
       material_model: material.model,
       material_unit: material.baseUnit,
+      // 新增行税率必填：行上还没填时取物料默认税率（与销售订单 / 发货通知的新行同口径）
+      ...(row?.tax_rate == null && material.defaults?.defaultTaxRate != null
+        ? { tax_rate: material.defaults.defaultTaxRate }
+        : {}),
     });
     void repriceLineIfAllowed(index, material, qty);
   };
@@ -234,13 +258,32 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
         width: 220,
         render: (_: unknown, row: OrderChangeItem, index: number) => {
           if (row.change_type === 'LINE_ADD' && editable) {
+            if (row.material_id && repickingMaterialIndex !== index) {
+              return (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <Typography.Text ellipsis style={{ flex: '1 1 0', minWidth: 0 }}>
+                    {String(row.material_code || row.material_name || row.material_id)}
+                  </Typography.Text>
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0, height: 'auto', flex: 'none' }}
+                    onClick={() => setRepickingMaterialIndex(index)}
+                  >
+                    {t('app.kuaizhizao.orderChange.repickMaterial')}
+                  </Button>
+                </div>
+              );
+            }
             return (
               <UniMaterialSelect
                 label=""
                 placeholder={t('common.selectMaterial')}
                 formItemProps={{ style: { margin: 0, width: '100%' } }}
-                value={row.material_id}
-                onChange={(_id, material) => onMaterialPick(index, material as Material)}
+                onChange={(_id, material) => {
+                  onMaterialPick(index, material as Material);
+                  setRepickingMaterialIndex(null);
+                }}
               />
             );
           }
@@ -329,13 +372,44 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
       {
         title: t('app.kuaizhizao.orderChange.colAfterAuxQuantity'),
         dataIndex: 'after_aux_quantity',
-        width: 120,
+        // 新增行里放「副单位 + 副数量」两个控件
+        width: 196,
         render: (v: number | null | undefined, row: OrderChangeItem, index: number) => {
           if (!editable || row.change_type === 'LINE_CANCEL') {
-            return v == null ? '-' : v;
+            const unit = row.change_type === 'LINE_ADD' ? String(row.after_aux_unit ?? '').trim() : '';
+            return v == null ? '-' : unit ? `${v} ${unit}` : v;
           }
           if (!changeLineAuxEditable(row)) {
             return '—';
+          }
+          if (row.change_type === 'LINE_ADD') {
+            // 新增行没有原单行可沿用：先选副单位再录副数量，生效时一起落到新订单行
+            const unit = String(row.after_aux_unit ?? '').trim();
+            return (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <div style={{ flex: '0 0 92px' }}>
+                  <MaterialUnitSelect
+                    materialId={row.material_id}
+                    value={unit || undefined}
+                    size="small"
+                    allowCatalogUnits={false}
+                    placeholder={t('app.kuaizhizao.salesOrderChange.newLineAuxUnitPlaceholder')}
+                    onChange={(value) => updateItem(index, { after_aux_unit: value || undefined })}
+                  />
+                </div>
+                <InputNumber
+                  min={0}
+                  disabled={!unit}
+                  value={v ?? undefined}
+                  style={{ flex: 1 }}
+                  onChange={(val) =>
+                    updateItem(index, {
+                      after_aux_quantity: val === null || val === undefined ? null : val,
+                    })
+                  }
+                />
+              </div>
+            );
           }
           return (
             <InputNumber
@@ -360,9 +434,36 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
       {
         title: t('app.kuaizhizao.orderChange.colAfterUnitPrice'),
         dataIndex: 'after_unit_price',
-        width: 110,
+        // 销售侧新增行带赠品勾选
+        width: side === 'sales' ? 210 : 110,
         render: (v: number, row: OrderChangeItem, index: number) => {
           if (!editable || row.change_type === 'LINE_CANCEL') return v ?? '-';
+          if (row.change_type === 'LINE_ADD' && side === 'sales') {
+            // 新增行可勾选赠品：赠品行单价 0、金额 0，生效时带赠品标记落到订单行
+            const isGift = Boolean(row.after_is_gift);
+            return (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <InputNumber
+                  min={0}
+                  value={v}
+                  disabled={isGift}
+                  style={{ flex: 1 }}
+                  onChange={(val) => updateItem(index, { after_unit_price: val ?? undefined })}
+                />
+                <Checkbox
+                  checked={isGift}
+                  onChange={(e) =>
+                    updateItem(index, {
+                      after_is_gift: e.target.checked,
+                      after_unit_price: e.target.checked ? 0 : undefined,
+                    })
+                  }
+                >
+                  {t('app.kuaizhizao.sales.isGift')}
+                </Checkbox>
+              </div>
+            );
+          }
           return (
             <InputNumber
               min={0}
@@ -486,8 +587,8 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
           size="small"
           pagination={false}
           scroll={{
-            // 销售侧多一列税率（96）；副数量两列销售、采购都有
-            x: side === 'purchase' ? 1524 : side === 'sales' ? 1708 : 1612,
+            // 销售侧多一列税率（96）；副数量两列销售、采购都有（新增行里是副单位 + 副数量）；销售新增行单价带赠品勾选
+            x: side === 'purchase' ? 1600 : side === 'sales' ? 1874 : 1688,
             ...(bodyMaxHeight != null ? { y: bodyMaxHeight } : {}),
           }}
           dataSource={items}

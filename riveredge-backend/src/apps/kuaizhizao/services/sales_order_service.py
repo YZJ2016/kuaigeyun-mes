@@ -64,6 +64,11 @@ from apps.kuaizhizao.services.document_action_policy.enricher import (
     enrich_sales_order_capabilities_on_response,
 )
 from apps.kuaizhizao.utils.gift_line_helper import validate_gift_line_rules
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
+    staff_snapshot_kwargs,
+)
 from apps.kuaizhizao.services.document_action_policy.sales_order import (
     assert_sales_order_capability,
 )
@@ -533,6 +538,41 @@ class SalesOrderService:
 
         return quantize_business_amount(Decimal(str(value or 0)), 2)
 
+    async def _sync_sales_order_header_from_items(
+        self,
+        tenant_id: int,
+        sales_order_id: int,
+        *,
+        price_type: Optional[str] = None,
+    ) -> None:
+        """头表数量/金额唯一直源于明细行汇总（整单覆盖金额仅在改明细时按比例分摊到行）。
+
+        未税金额 / 税额同样由明细派生：按行上已存金额与行税率、订单价格类型拆分后求和。
+        """
+        items = await SalesOrderItem.filter(
+            tenant_id=tenant_id, sales_order_id=sales_order_id
+        ).order_by("id")
+        total_qty = sum(
+            (Decimal(str(getattr(it, "order_quantity", 0) or 0)) for it in items),
+            start=Decimal("0"),
+        )
+        total_amt = sum(
+            (Decimal(str(getattr(it, "total_amount", 0) or 0)) for it in items),
+            start=Decimal("0"),
+        )
+        if price_type is None:
+            stored = await SalesOrder.filter(tenant_id=tenant_id, id=sales_order_id).values_list(
+                "price_type", flat=True
+            )
+            price_type = stored[0] if stored else None
+        from apps.kuaizhizao.utils.sales_header_amount_split import header_amount_split
+
+        await SalesOrder.filter(tenant_id=tenant_id, id=sales_order_id).update(
+            total_quantity=total_qty,
+            total_amount=self._money(total_amt),
+            **header_amount_split(items, price_type=price_type),
+        )
+
     @staticmethod
     def _merged_delivery_progress(
         order: SalesOrder,
@@ -559,28 +599,6 @@ class SalesOrderService:
         ship = Decimal(str(shipped_qty or 0))
         p_ship = float(min(Decimal("100"), (ship / total_qty) * Decimal("100"))) if ship > 0 else 0.0
         return round(max(p_line, p_ship), 1)
-
-    async def _sync_sales_order_header_from_items(
-        self,
-        tenant_id: int,
-        sales_order_id: int,
-    ) -> None:
-        """头表数量/金额唯一直源于明细行汇总（整单覆盖金额仅在改明细时按比例分摊到行）。"""
-        items = await SalesOrderItem.filter(
-            tenant_id=tenant_id, sales_order_id=sales_order_id
-        ).order_by("id")
-        total_qty = sum(
-            (Decimal(str(getattr(it, "order_quantity", 0) or 0)) for it in items),
-            start=Decimal("0"),
-        )
-        total_amt = sum(
-            (Decimal(str(getattr(it, "total_amount", 0) or 0)) for it in items),
-            start=Decimal("0"),
-        )
-        await SalesOrder.filter(tenant_id=tenant_id, id=sales_order_id).update(
-            total_quantity=total_qty,
-            total_amount=self._money(total_amt),
-        )
 
     async def _shipped_qty_by_sales_order(
         self,
@@ -1003,6 +1021,16 @@ class SalesOrderService:
                 "material_name": (it.material_name or "")[:200],
                 "material_spec": (getattr(it, "material_spec", None) or None),
                 "material_unit": (getattr(it, "material_unit", None) or None),
+                # 行快照与双计量：变更单等下游按轻量视图初始化明细，缺了这些列会丢行上的值
+                "line_no": getattr(it, "line_no", None),
+                "material_model": getattr(it, "material_model", None),
+                "partner_material_code": getattr(it, "partner_material_code", None),
+                "partner_material_name": getattr(it, "partner_material_name", None),
+                "aux_quantity": getattr(it, "aux_quantity", None),
+                "aux_unit": getattr(it, "aux_unit", None),
+                "unit_conversion_rate": getattr(it, "unit_conversion_rate", None),
+                "variant_attributes": getattr(it, "variant_attributes", None),
+                "notes": getattr(it, "notes", None),
                 "required_quantity": order_qty,
                 "delivery_date": getattr(it, "delivery_date", None) or date.today(),
                 "unit_price": getattr(it, "unit_price", None) or Decimal("0"),
@@ -1058,10 +1086,17 @@ class SalesOrderService:
             ),
             "total_quantity": order.total_quantity if order.total_quantity is not None else Decimal("0"),
             "total_amount": order.total_amount if order.total_amount is not None else Decimal("0"),
+            # 未税金额 / 税额：由明细行拆分汇总后落库
+            "untaxed_amount": getattr(order, "untaxed_amount", None),
+            "tax_amount": getattr(order, "tax_amount", None),
+            "project_name": getattr(order, "project_name", None),
+            "priority": getattr(order, "priority", None) or "normal",
             "status": order.status,
             "review_status": normalized_review_status,
             "salesman_id": getattr(order, "salesman_id", None),
             "salesman_name": getattr(order, "salesman_name", None),
+            "department_id": getattr(order, "department_id", None),
+            "department_name": getattr(order, "department_name", None),
             "shipping_address": getattr(order, "shipping_address", None),
             "is_active": order.is_active,
             "created_at": order.created_at,
@@ -1149,6 +1184,11 @@ class SalesOrderService:
                 )
             ),
             "total_amount": order.total_amount if order.total_amount is not None else Decimal("0"),
+            # 未税金额 / 税额：由明细行拆分汇总后落库
+            "untaxed_amount": getattr(order, "untaxed_amount", None),
+            "tax_amount": getattr(order, "tax_amount", None),
+            "project_name": getattr(order, "project_name", None),
+            "priority": getattr(order, "priority", None) or "normal",
             "price_type": getattr(order, "price_type", None) or DEFAULT_SALES_PRICE_TYPE,
             "discount_amount": getattr(order, "discount_amount", None) or Decimal("0"),
             "status": order.status,
@@ -1160,6 +1200,8 @@ class SalesOrderService:
             "review_remarks": getattr(order, "review_remarks", None),
             "salesman_id": getattr(order, "salesman_id", None),
             "salesman_name": getattr(order, "salesman_name", None),
+            "department_id": getattr(order, "department_id", None),
+            "department_name": getattr(order, "department_name", None),
             "shipping_address": order.shipping_address,
             "shipping_method": order.shipping_method,
             "payment_method_code": getattr(order, "payment_method_code", None),
@@ -2218,6 +2260,14 @@ class SalesOrderService:
                 order_dict["salesman_id"] = created_by
                 if not order_dict.get("salesman_name"):
                     order_dict["salesman_name"] = operator_name
+            # 部门：传了用部门主数据的名称快照，没传取业务员所在部门、再取制单人所在部门
+            order_dict.update(
+                await resolve_department_snapshot(
+                    department_id=order_dict.get("department_id"),
+                    staff_user_id=order_dict.get("salesman_id"),
+                    fallback_user_id=created_by,
+                )
+            )
 
             from apps.kuaizhizao.services.document_recognition import ensure_revenue_recognition_on_create
 
@@ -3444,9 +3494,15 @@ class SalesOrderService:
             "customer_order_no": getattr(order, "customer_order_no", None),
             "total_quantity": order.total_quantity,
             "total_amount": order.total_amount,
+            # 未税金额 / 税额：由明细行拆分汇总后落库
+            "untaxed_amount": getattr(order, "untaxed_amount", None),
+            "tax_amount": getattr(order, "tax_amount", None),
+            "project_name": getattr(order, "project_name", None),
+            "priority": getattr(order, "priority", None) or "normal",
             "price_type": order.price_type,
             "discount_amount": getattr(order, "discount_amount", None) or 0,
             "salesman_name": order.salesman_name,
+            "department_name": getattr(order, "department_name", None),
             "shipping_address": order.shipping_address,
             "shipping_method": order.shipping_method,
             "payment_terms": order.payment_terms,
@@ -3511,6 +3567,9 @@ class SalesOrderService:
             upd = sales_order_data.model_dump(
                 exclude_unset=True, exclude=_SALES_ORDER_PERSIST_EXCLUDE
             )
+            if "department_id" in upd:
+                # 部门名称以部门主数据为准重新快照；显式传空表示清掉部门
+                upd.update(await snapshot_department_field(upd.get("department_id")))
             if "customer_order_no" in upd:
                 upd["customer_order_no"] = _normalize_customer_order_no(upd.get("customer_order_no"))
             effective_currency = (
@@ -3752,7 +3811,13 @@ class SalesOrderService:
             "customer_order_no": "客户订单号",
             "total_quantity": "总数量", "total_amount": "总金额", "price_type": "价格类型",
             "discount_amount": "优惠金额", "salesman_name": "销售员", "shipping_address": "收货地址",
-            "shipping_method": "发货方式", "payment_terms": "付款条件", "notes": "备注",
+            "department_name": "部门",
+            "shipping_method": "发货方式",
+            "payment_method_code": "付款方式",
+            "settlement_terms_code": "结算方式",
+            "payment_terms_days": "付款周期（天）",
+            "payment_terms": "付款周期",
+            "notes": "备注",
         }
         if upd:
             for k in upd:
@@ -4801,6 +4866,9 @@ class SalesOrderService:
                 review_time=order.review_time,
                 salesman_id=order.salesman_id,
                 salesman_name=order.salesman_name,
+                # 部门随原订单带过去
+                department_id=getattr(order, "department_id", None),
+                department_name=getattr(order, "department_name", None),
                 shipping_address=order.shipping_address,
                 shipping_method=order.shipping_method,
                 payment_terms=order.payment_terms,
@@ -6580,7 +6648,10 @@ class SalesOrderService:
                 customer_name=order.customer_name or "",
                 customer_contact=order.customer_contact,
                 customer_phone=order.customer_phone,
+                # 客户订单号 / 发货方式随订单带到通知头（下游出库、送货单只读通知头）
+                customer_order_no=order.customer_order_no,
                 shipping_address=order.shipping_address,
+                shipping_method=order.shipping_method,
                 planned_ship_date=order.delivery_date,
                 status="待发货",
                 notes=order.notes,
@@ -6588,12 +6659,15 @@ class SalesOrderService:
                 exchange_rate=so_currency["exchange_rate"],
                 price_type=notice_price_type,
                 attachments=getattr(order, "attachments", None),
+                # 业务员 / 部门随订单带到通知单并落库
+                **staff_snapshot_kwargs(order),
                 created_by=created_by,
                 updated_by=created_by,
             )
             total_qty = Decimal("0")
             total_amt = Decimal("0")
             pushed_line_no = 0
+            split_rows: List[Dict[str, Any]] = []
             for it in items:
                 item_id = int(getattr(it, "id", 0) or 0)
                 base_push = pushable_by_item.get(item_id, Decimal("0"))
@@ -6658,6 +6732,7 @@ class SalesOrderService:
                     total_amount=amt,
                     is_gift=bool(getattr(it, "is_gift", False)),
                     gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
+                    variant_attributes=getattr(it, "variant_attributes", None),
                     sales_order_item_id=it.id,
                     warehouse_id=line_wh_id,
                     warehouse_name=line_wh_name,
@@ -6665,13 +6740,20 @@ class SalesOrderService:
                 )
                 total_qty += qty
                 total_amt += amt
+                split_rows.append(
+                    {"total_amount": amt, "tax_rate": getattr(it, "tax_rate", 0) or 0}
+                )
             if total_qty <= Decimal("0"):
                 raise BusinessLogicError("销售订单无欠发明细，无法下推发货通知单")
+            from apps.kuaizhizao.utils.sales_header_amount_split import header_amount_split
+
             await ShipmentNotice.filter(tenant_id=tenant_id, id=notice.id).update(
                 total_quantity=total_qty,
                 total_amount=total_amt,
                 warehouse_id=header_wh_id,
                 warehouse_name=header_wh_name,
+                # 未税金额 / 税额：按通知行金额与行税率拆分汇总
+                **header_amount_split(split_rows, price_type=notice_price_type),
             )
 
         notice_id = notice.id
@@ -7016,7 +7098,11 @@ class SalesOrderService:
         items = await SalesOrderItem.filter(
             tenant_id=tenant_id, sales_order_id__in=list(order_by_id.keys())
         ).all()
+        from apps.kuaizhizao.utils.pull_open_line_quantity import apply_pull_open_aux_from_pushable_map
+        from apps.kuaizhizao.utils.sales_order_push_qty import batch_pushable_aux_qty_by_order_item
+
         pushable = await batch_pushable_qty_by_order_item(tenant_id, items)
+        pushable_aux = await batch_pushable_aux_qty_by_order_item(tenant_id, items)
         kw = (keyword or "").strip().lower()
         lines: List[Dict[str, Any]] = []
         for item in items:
@@ -7038,24 +7124,32 @@ class SalesOrderService:
                 haystack = " ".join([material_code, material_name, material_spec]).lower()
                 if kw not in haystack:
                     continue
-            lines.append(
-                {
-                    "id": int(item.id),
-                    "sales_order_id": int(item.sales_order_id),
-                    "order_code": order.order_code,
-                    "customer_id": order.customer_id,
-                    "customer_name": order.customer_name,
-                    "material_id": item.material_id,
-                    "material_code": material_code,
-                    "material_name": material_name,
-                    "material_spec": material_spec or None,
-                    "unit": item.material_unit or "件",
-                    "suggested_quantity": qty,
-                    "pushed_quantity": pushed,
-                    "remaining_quantity": remaining,
-                    "required_date": str(item.required_date) if getattr(item, "required_date", None) else None,
-                }
+            aux_rem = pushable_aux.get(int(order.id), {}).get(int(item.id))
+            row: Dict[str, Any] = {
+                "id": int(item.id),
+                "sales_order_id": int(item.sales_order_id),
+                "order_code": order.order_code,
+                "customer_id": order.customer_id,
+                "customer_name": order.customer_name,
+                "material_id": item.material_id,
+                "material_code": material_code,
+                "material_name": material_name,
+                "material_spec": material_spec or None,
+                # 行属性 / 赠品标记随订单行展示：同一物料不同属性是多行，取单时要能分辨
+                "variant_attributes": getattr(item, "variant_attributes", None),
+                "is_gift": bool(getattr(item, "is_gift", False)),
+                "unit": item.material_unit or "件",
+                "required_date": str(item.required_date) if getattr(item, "required_date", None) else None,
+            }
+            apply_pull_open_aux_from_pushable_map(
+                row,
+                item,
+                suggested_primary=qty,
+                pushed_primary=pushed,
+                remaining_primary=remaining,
+                pushable_aux=float(aux_rem) if aux_rem is not None else None,
             )
+            lines.append(row)
         lines.sort(
             key=lambda r: (
                 str(r.get("order_code") or ""),
@@ -7063,7 +7157,9 @@ class SalesOrderService:
                 int(r.get("id") or 0),
             )
         )
-        return {"data": lines[skip : skip + limit], "total": len(lines)}
+        from apps.kuaizhizao.utils.inventory_helper import paginate_pull_lines_with_stock
+
+        return await paginate_pull_lines_with_stock(tenant_id, lines, skip, limit)
 
     async def create_shipment_notices_from_sales_order_items(
         self,
@@ -7142,7 +7238,10 @@ class SalesOrderService:
                     customer_name=primary.customer_name or "",
                     customer_contact=primary.customer_contact,
                     customer_phone=primary.customer_phone,
+                    # 客户订单号 / 发货方式随主订单带到通知头（下游出库、送货单只读通知头）
+                    customer_order_no=primary.customer_order_no,
                     shipping_address=primary.shipping_address,
+                    shipping_method=primary.shipping_method,
                     planned_ship_date=primary.delivery_date,
                     status="待发货",
                     notes=primary.notes,
@@ -7150,12 +7249,15 @@ class SalesOrderService:
                     exchange_rate=so_currency["exchange_rate"],
                     price_type=notice_price_type,
                     attachments=getattr(primary, "attachments", None),
+                    # 业务员 / 部门随主订单带到通知单并落库（同客户合并单与表头其他字段一样取主订单）
+                    **staff_snapshot_kwargs(primary),
                     created_by=created_by,
                     updated_by=created_by,
                 )
                 total_qty = Decimal("0")
                 total_amt = Decimal("0")
                 pushed_line_no = 0
+                split_rows: List[Dict[str, Any]] = []
                 for it in group_items:
                     item_id = int(it.id)
                     remaining_qty = pushable.get(int(it.sales_order_id), {}).get(item_id, Decimal("0"))
@@ -7203,6 +7305,7 @@ class SalesOrderService:
                         total_amount=amt,
                         is_gift=bool(getattr(it, "is_gift", False)),
                         gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
+                        variant_attributes=getattr(it, "variant_attributes", None),
                         sales_order_item_id=it.id,
                         warehouse_id=line_wh_id,
                         warehouse_name=line_wh_name,
@@ -7211,13 +7314,20 @@ class SalesOrderService:
                     total_qty += qty
                     total_amt += amt
                     created_lines += 1
+                    split_rows.append(
+                        {"total_amount": amt, "tax_rate": getattr(it, "tax_rate", 0) or 0}
+                    )
                 if total_qty <= Decimal("0"):
                     raise BusinessLogicError("销售订单无欠发明细，无法下推发货通知单")
+                from apps.kuaizhizao.utils.sales_header_amount_split import header_amount_split
+
                 await ShipmentNotice.filter(tenant_id=tenant_id, id=notice.id).update(
                     total_quantity=total_qty,
                     total_amount=total_amt,
                     warehouse_id=header_wh_id,
                     warehouse_name=header_wh_name,
+                    # 未税金额 / 税额：按通知行金额与行税率拆分汇总
+                    **header_amount_split(split_rows, price_type=notice_price_type),
                 )
             notified = await notice_service.notify_warehouse(
                 tenant_id=tenant_id,
@@ -7876,6 +7986,437 @@ class SalesOrderService:
             "invoice_id": invoice.id,
             "invoice_code": invoice.invoice_code,
         }
+
+    async def get_sales_order_fund_context(self, tenant_id: int, sales_order_id: int):
+        """销售订单资金标签：应收、发票、收款取已落库金额。"""
+        from tortoise.expressions import Q
+
+        from apps.kuaicaiwu.models.invoice import Invoice
+        from apps.kuaicaiwu.models.receipt import Receipt
+        from apps.kuaicaiwu.models.receipt_pull_line import ReceiptPullLine
+        from apps.kuaicaiwu.models.receivable import Receivable
+        from apps.kuaizhizao.models.document_relation import DocumentRelation
+        from apps.kuaizhizao.models.sales_delivery import SalesDelivery
+        from apps.kuaizhizao.models.sales_order_milestone import SalesOrderMilestone
+        from apps.kuaizhizao.schemas.sales_order import (
+            SalesOrderFundContextResponse,
+            SalesOrderFundInvoiceRow,
+            SalesOrderFundReceiptRow,
+            SalesOrderFundReceivableRow,
+        )
+
+        exists = await SalesOrder.filter(
+            tenant_id=tenant_id, id=sales_order_id, deleted_at__isnull=True
+        ).exists()
+        if not exists:
+            raise NotFoundError(f"销售订单不存在: {sales_order_id}")
+
+        delivery_rows = await SalesDelivery.filter(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+            deleted_at__isnull=True,
+        ).values("id")
+        delivery_ids = [int(row["id"]) for row in delivery_rows]
+
+        milestone_rows = await SalesOrderMilestone.filter(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+        ).values("receivable_id")
+        milestone_receivable_ids = [
+            int(row["receivable_id"]) for row in milestone_rows if row["receivable_id"]
+        ]
+
+        receivable_rels = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="sales_order",
+            source_id=sales_order_id,
+            target_type="receivable",
+        ).values("target_id")
+        related_receivable_ids = {
+            int(row["target_id"]) for row in receivable_rels if row["target_id"]
+        }
+        related_receivable_ids.update(milestone_receivable_ids)
+
+        receivable_q = Q(source_type__in=["sales_order", "销售订单"], source_id=sales_order_id)
+        if delivery_ids:
+            receivable_q |= Q(
+                source_type__in=["sales_delivery", "销售出库", "SalesDelivery"],
+                source_id__in=delivery_ids,
+            )
+        if related_receivable_ids:
+            receivable_q |= Q(id__in=list(related_receivable_ids))
+        receivable_rows = await Receivable.filter(
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        ).filter(receivable_q).order_by("business_date", "id").values(
+            "id",
+            "receivable_code",
+            "source_code",
+            "business_date",
+            "due_date",
+            "review_status",
+            "status",
+            "total_amount",
+            "received_amount",
+            "remaining_amount",
+            "invoice_number",
+        )
+        receivable_ids = [int(row["id"]) for row in receivable_rows]
+
+        invoice_rel_q = Q(
+            source_type="sales_order",
+            source_id=sales_order_id,
+            target_type="sales_invoice",
+        )
+        if delivery_ids:
+            invoice_rel_q |= Q(
+                source_type="sales_delivery",
+                source_id__in=delivery_ids,
+                target_type="sales_invoice",
+            )
+        invoice_rels = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+        ).filter(invoice_rel_q).values("target_id")
+        invoice_ids = {int(row["target_id"]) for row in invoice_rels if row["target_id"]}
+
+        invoice_rows: list[dict] = []
+        if invoice_ids or receivable_ids:
+            invoice_q = Q(pk=None)
+            if invoice_ids:
+                invoice_q = Q(id__in=list(invoice_ids))
+            if receivable_ids:
+                receivable_invoice_q = Q(receivable_id__in=receivable_ids)
+                invoice_q = receivable_invoice_q if not invoice_ids else invoice_q | receivable_invoice_q
+            invoice_rows = await Invoice.filter(
+                tenant_id=tenant_id,
+                category="OUT",
+                deleted_at__isnull=True,
+            ).filter(invoice_q).order_by("invoice_date", "id").values(
+                "id",
+                "invoice_code",
+                "invoice_number",
+                "invoice_type",
+                "invoice_date",
+                "status",
+                "review_status",
+                "amount_excluding_tax",
+                "tax_amount",
+                "total_amount",
+                "receivable_id",
+                "receivable_code",
+            )
+
+        receipt_rels = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="sales_order",
+            source_id=sales_order_id,
+            target_type="receipt",
+        ).values("target_id")
+        receipt_ids = {int(row["target_id"]) for row in receipt_rels if row["target_id"]}
+
+        pull_q = Q(source_type="sales_order", source_id=sales_order_id)
+        if receivable_ids:
+            pull_q |= Q(source_type="receivable", source_id__in=receivable_ids)
+        pull_rows = await ReceiptPullLine.filter(
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        ).filter(pull_q).values("receipt_id")
+        receipt_ids.update(int(row["receipt_id"]) for row in pull_rows if row["receipt_id"])
+
+        if receipt_ids:
+            refund_rels = await DocumentRelation.filter(
+                tenant_id=tenant_id,
+                source_type="receipt",
+                source_id__in=list(receipt_ids),
+                target_type="receipt",
+            ).values("target_id")
+            receipt_ids.update(int(row["target_id"]) for row in refund_rels if row["target_id"])
+
+        receipt_rows: list[dict] = []
+        if receipt_ids:
+            receipt_rows = await Receipt.filter(
+                tenant_id=tenant_id,
+                id__in=list(receipt_ids),
+                deleted_at__isnull=True,
+            ).order_by("receipt_date", "id").values(
+                "id",
+                "receipt_code",
+                "receipt_date",
+                "settlement_type",
+                "payment_method",
+                "status",
+                "review_status",
+                "total_amount",
+                "settled_amount",
+                "unsettled_amount",
+            )
+
+        def money(value) -> Decimal:
+            return Decimal(str(value or 0))
+
+        return SalesOrderFundContextResponse(
+            receivable_total=sum((money(row["total_amount"]) for row in receivable_rows), Decimal("0")),
+            received_total=sum((money(row["received_amount"]) for row in receivable_rows), Decimal("0")),
+            remaining_total=sum((money(row["remaining_amount"]) for row in receivable_rows), Decimal("0")),
+            invoiced_total=sum((money(row["total_amount"]) for row in invoice_rows), Decimal("0")),
+            receivables=[
+                SalesOrderFundReceivableRow(
+                    receivable_id=int(row["id"]),
+                    receivable_code=row["receivable_code"] or "",
+                    source_code=row["source_code"] or "",
+                    business_date=row["business_date"],
+                    due_date=row["due_date"],
+                    review_status=row["review_status"] or "",
+                    status=row["status"] or "",
+                    total_amount=money(row["total_amount"]),
+                    received_amount=money(row["received_amount"]),
+                    remaining_amount=money(row["remaining_amount"]),
+                    invoice_number=row["invoice_number"] or "",
+                )
+                for row in receivable_rows
+            ],
+            invoices=[
+                SalesOrderFundInvoiceRow(
+                    invoice_id=int(row["id"]),
+                    invoice_code=row["invoice_code"] or "",
+                    invoice_number=row["invoice_number"] or "",
+                    invoice_type=row["invoice_type"] or "",
+                    invoice_date=row["invoice_date"],
+                    status=row["status"] or "",
+                    review_status=row["review_status"] or "",
+                    amount_excluding_tax=money(row["amount_excluding_tax"]),
+                    tax_amount=money(row["tax_amount"]),
+                    total_amount=money(row["total_amount"]),
+                    receivable_id=int(row["receivable_id"]) if row["receivable_id"] else None,
+                    receivable_code=row["receivable_code"] or "",
+                )
+                for row in invoice_rows
+            ],
+            receipts=[
+                SalesOrderFundReceiptRow(
+                    receipt_id=int(row["id"]),
+                    receipt_code=row["receipt_code"] or "",
+                    receipt_date=row["receipt_date"],
+                    settlement_type=row["settlement_type"] or "",
+                    payment_method=row["payment_method"] or "",
+                    status=row["status"] or "",
+                    review_status=row["review_status"] or "",
+                    total_amount=money(row["total_amount"]),
+                    settled_amount=money(row["settled_amount"]),
+                    unsettled_amount=money(row["unsettled_amount"]),
+                )
+                for row in receipt_rows
+            ],
+        )
+
+    async def get_sales_order_material_context(self, tenant_id: int, sales_order_id: int):
+        """销售订单物料标签：发货、生产、质检按行取已落库的数量和状态。"""
+        from apps.kuaizhizao.models.finished_goods_inspection import FinishedGoodsInspection
+        from apps.kuaizhizao.models.process_inspection import ProcessInspection
+        from apps.kuaizhizao.models.sales_delivery import SalesDelivery
+        from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
+        from apps.kuaizhizao.models.shipment_notice import ShipmentNotice
+        from apps.kuaizhizao.models.shipment_notice_item import ShipmentNoticeItem
+        from apps.kuaizhizao.models.work_order import WorkOrder
+        from apps.kuaizhizao.schemas.sales_order import (
+            SalesOrderMaterialContextResponse,
+            SalesOrderMaterialInspectionRow,
+            SalesOrderMaterialShipmentRow,
+            SalesOrderMaterialWorkOrderRow,
+        )
+
+        exists = await SalesOrder.filter(
+            tenant_id=tenant_id, id=sales_order_id, deleted_at__isnull=True
+        ).exists()
+        if not exists:
+            raise NotFoundError(f"销售订单不存在: {sales_order_id}")
+
+        item_rows = await SalesOrderItem.filter(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+            deleted_at__isnull=True,
+        ).values("id")
+        item_ids = [int(row["id"]) for row in item_rows]
+
+        work_rows = await WorkOrder.filter(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+            deleted_at__isnull=True,
+        ).values(
+            "id",
+            "code",
+            "status",
+            "sales_order_item_id",
+            "product_id",
+            "product_code",
+            "product_name",
+            "quantity",
+            "completed_quantity",
+            "planned_end_date",
+        )
+        work_orders = [
+            SalesOrderMaterialWorkOrderRow(
+                work_order_id=int(row["id"]),
+                work_order_code=row["code"] or "",
+                status=row["status"] or "",
+                sales_order_item_id=row["sales_order_item_id"],
+                product_id=int(row["product_id"]),
+                product_code=row["product_code"] or "",
+                product_name=row["product_name"] or "",
+                quantity=float(row["quantity"] or 0),
+                completed_quantity=float(row["completed_quantity"] or 0),
+                planned_end_date=row["planned_end_date"],
+            )
+            for row in work_rows
+        ]
+
+        shipments: list[SalesOrderMaterialShipmentRow] = []
+        if item_ids:
+            notice_items = await ShipmentNoticeItem.filter(
+                tenant_id=tenant_id,
+                sales_order_item_id__in=item_ids,
+            ).values(
+                "notice_id",
+                "sales_order_item_id",
+                "material_id",
+                "material_code",
+                "material_name",
+                "notice_quantity",
+            )
+            notice_ids = list({int(row["notice_id"]) for row in notice_items})
+            notice_headers = await ShipmentNotice.filter(
+                tenant_id=tenant_id,
+                id__in=notice_ids,
+                deleted_at__isnull=True,
+            ).values("id", "notice_code", "status", "planned_ship_date") if notice_ids else []
+            notice_by_id = {int(row["id"]): row for row in notice_headers}
+            for row in notice_items:
+                header = notice_by_id.get(int(row["notice_id"]))
+                if header is None:
+                    continue
+                shipments.append(SalesOrderMaterialShipmentRow(
+                    document_type="shipment_notice",
+                    document_id=int(header["id"]),
+                    document_code=header["notice_code"] or "",
+                    status=header["status"] or "",
+                    sales_order_item_id=row["sales_order_item_id"],
+                    material_id=row["material_id"],
+                    material_code=row["material_code"] or "",
+                    material_name=row["material_name"] or "",
+                    quantity=float(row["notice_quantity"] or 0),
+                    planned_ship_date=header["planned_ship_date"],
+                ))
+
+            delivery_items = await SalesDeliveryItem.filter(
+                tenant_id=tenant_id,
+                sales_order_item_id__in=item_ids,
+                deleted_at__isnull=True,
+            ).values(
+                "delivery_id",
+                "sales_order_item_id",
+                "material_id",
+                "material_code",
+                "material_name",
+                "delivery_quantity",
+            )
+            delivery_ids = list({int(row["delivery_id"]) for row in delivery_items})
+            delivery_headers = await SalesDelivery.filter(
+                tenant_id=tenant_id,
+                id__in=delivery_ids,
+                deleted_at__isnull=True,
+            ).values("id", "delivery_code", "status", "delivery_time") if delivery_ids else []
+            delivery_by_id = {int(row["id"]): row for row in delivery_headers}
+            for row in delivery_items:
+                header = delivery_by_id.get(int(row["delivery_id"]))
+                if header is None:
+                    continue
+                shipments.append(SalesOrderMaterialShipmentRow(
+                    document_type="sales_delivery",
+                    document_id=int(header["id"]),
+                    document_code=header["delivery_code"] or "",
+                    status=header["status"] or "",
+                    sales_order_item_id=row["sales_order_item_id"],
+                    material_id=row["material_id"],
+                    material_code=row["material_code"] or "",
+                    material_name=row["material_name"] or "",
+                    quantity=float(row["delivery_quantity"] or 0),
+                    delivery_time=header["delivery_time"],
+                ))
+
+        inspections: list[SalesOrderMaterialInspectionRow] = []
+        finished_rows = await FinishedGoodsInspection.filter(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+            deleted_at__isnull=True,
+        ).values(
+            "id",
+            "inspection_code",
+            "status",
+            "inspection_result",
+            "material_id",
+            "material_code",
+            "material_name",
+            "inspection_quantity",
+            "qualified_quantity",
+            "work_order_id",
+            "work_order_code",
+        )
+        for row in finished_rows:
+            inspections.append(SalesOrderMaterialInspectionRow(
+                document_type="finished_goods_inspection",
+                document_id=int(row["id"]),
+                document_code=row["inspection_code"] or "",
+                status=row["status"] or "",
+                inspection_result=row["inspection_result"] or "",
+                material_id=row["material_id"],
+                material_code=row["material_code"] or "",
+                material_name=row["material_name"] or "",
+                inspection_quantity=float(row["inspection_quantity"] or 0),
+                qualified_quantity=float(row["qualified_quantity"] or 0),
+                work_order_id=row["work_order_id"],
+                work_order_code=row["work_order_code"] or "",
+            ))
+
+        work_order_ids = [int(row["id"]) for row in work_rows]
+        if work_order_ids:
+            process_rows = await ProcessInspection.filter(
+                tenant_id=tenant_id,
+                work_order_id__in=work_order_ids,
+                deleted_at__isnull=True,
+            ).values(
+                "id",
+                "inspection_code",
+                "status",
+                "inspection_result",
+                "material_id",
+                "material_code",
+                "material_name",
+                "inspection_quantity",
+                "qualified_quantity",
+                "work_order_id",
+                "work_order_code",
+            )
+            for row in process_rows:
+                inspections.append(SalesOrderMaterialInspectionRow(
+                    document_type="process_inspection",
+                    document_id=int(row["id"]),
+                    document_code=row["inspection_code"] or "",
+                    status=row["status"] or "",
+                    inspection_result=row["inspection_result"] or "",
+                    material_id=row["material_id"],
+                    material_code=row["material_code"] or "",
+                    material_name=row["material_name"] or "",
+                    inspection_quantity=float(row["inspection_quantity"] or 0),
+                    qualified_quantity=float(row["qualified_quantity"] or 0),
+                    work_order_id=row["work_order_id"],
+                    work_order_code=row["work_order_code"] or "",
+                ))
+
+        return SalesOrderMaterialContextResponse(
+            shipments=shipments,
+            work_orders=work_orders,
+            inspections=inspections,
+        )
 
     async def get_sales_order_tracking(
         self, tenant_id: int, sales_order_id: int

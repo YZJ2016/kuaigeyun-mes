@@ -114,7 +114,9 @@ export function detailDrawerDescriptionItems<T extends Record<string, any>>(
     return {
       key: itemKey as Key,
       label: col.title as ReactNode,
-      children: content !== undefined && content !== null ? content : EMPTY_VALUE_PLACEHOLDER,
+      // 空串与 null / undefined 一样按空值显示占位（接口对空文本列两种都返回）
+      children:
+        content !== undefined && content !== null && content !== '' ? content : EMPTY_VALUE_PLACEHOLDER,
       span: col.span ?? 1,
     };
   });

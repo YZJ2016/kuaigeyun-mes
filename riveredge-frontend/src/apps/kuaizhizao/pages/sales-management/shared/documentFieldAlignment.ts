@@ -758,6 +758,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   /** 轻财务发票：税率 / 不含税 / 税额 / 优惠 / 开票（总额 34） */
   tax_rate: 33.4,
   invoice_amount: 33.5,
+  /** 销售链表头未税金额（明细行拆分汇总），排在税额之前 */
+  untaxed_amount: 33.55,
   tax_amount: 33.6,
   /** 采购发票：优惠金额紧挨税额与开票金额 */
   discount_amount: 33.7,
@@ -885,6 +887,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
 
   // —— 60 时间相关 ——
   order_date: 60,
+  /** 收货通知单的通知日期（单据日期） */
+  notice_date: 60,
   quotation_date: 60,
   contract_date: 60,
   calculation_date: 60,
@@ -1054,7 +1058,11 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   isActive: 91.6,
   updatedAt: 92,
   createdAt: 93,
+  updated_by_name: 91.9,
+  updatedByName: 91.9,
   updated_at: 92,
+  created_by_name: 92.9,
+  createdByName: 92.9,
   created_at: 93,
   action: 94,
 } satisfies FieldRankMap
@@ -1150,12 +1158,20 @@ export const GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK = {
   line_delivery_progress: 91.75,
   line_release_progress: 91.76,
   line_receipt_progress: 91.77,
+  updated_by_name: 91.9,
   updated_at: 92,
   action: 94,
   option: 94,
 } satisfies FieldRankMap
 
-export function alignProColumns<T extends object>(
+/**
+ * 定宽文本列（人员 / 部门等）的钉宽标记：展开进列定义即可。
+ * uniTableKeepWidth 不在 ProColumns 类型里，带类型标注的列数组逐列写字面量会各报一条 TS2353；
+ * 展开项不参与对象字面量的多余属性检查。
+ */
+export const DOC_PINNED_TEXT_COLUMN_FLAGS = { uniTableKeepWidth: true, resizable: false } as const
+
+export function alignProColumns<T extends Record<string, unknown>>(
   columns: ProColumns<T>[],
   rankMap: FieldRankMap = GLOBAL_DOC_LIST_FIELD_RANK,
 ): ProColumns<T>[] {
@@ -1236,6 +1252,8 @@ export const GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK = {
   node_type: 20,
   document_type: 21,
   order_date: 11,
+  /** 收货通知单的通知日期（单据日期） */
+  notice_date: 11,
   quotation_date: 11,
   review_date: 11,
   contract_date: 11,
@@ -1441,6 +1459,8 @@ export const GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK = {
   deliverer_name: 50.24,
   borrower_name: 50.25,
   department: 50.26,
+  // 部门快照（业务员 / 部门 id + 名称成对）：紧跟经办人，在仓库 / 物流之前
+  department_name: 50.26,
   processed_by_name: 50.38,
   executed_by_name: 50.42,
   assigned_to_name: 50.5,
@@ -1467,6 +1487,7 @@ export const GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK = {
   payment_terms: 52,
   payment_method: 52.2,
   settlement_type: 52.3,
+  revenue_recognition: 52.4,
   currency_code: 53,
   exchange_rate: 53.2,
 
@@ -1506,6 +1527,8 @@ export const GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK = {
   total_amount: 63,
   total_difference_amount: 63.1,
   tax_rate: 63.2,
+  /** 销售链表头未税金额（明细行拆分汇总），紧挨税额 */
+  untaxed_amount: 63.3,
   tax_amount: 63.4,
   net_amount: 63.6,
   material_cost: 64.2,

@@ -31,12 +31,21 @@ class PurchaseReturn(BaseModel):
     # 供应商信息
     supplier_id = fields.IntField(description="供应商ID")
     supplier_name = fields.CharField(max_length=200, description="供应商名称")
-
+    # 供应商联系人 / 电话：退货发回供应商时用，没传随来源采购订单带入
+    supplier_contact = fields.CharField(max_length=100, null=True, description="供应商联系人")
+    supplier_phone = fields.CharField(max_length=50, null=True, description="供应商电话")
     payable_recognition = fields.CharField(
         max_length=32,
         default="on_receipt",
         description="立账策略（应付确认时点，单据真源）",
     )
+
+    # 币种（与来源采购入库单 / 采购订单同口径）
+    currency = fields.CharField(max_length=10, default="CNY", description="币种")
+    exchange_rate = fields.DecimalField(max_digits=12, decimal_places=6, default=1, description="汇率")
+    # 采购员（id + 姓名快照，随来源单据带入）
+    buyer_id = fields.IntField(null=True, description="采购员ID")
+    buyer_name = fields.CharField(max_length=100, null=True, description="采购员姓名快照")
 
     # 退货信息
     warehouse_id = fields.IntField(description="退货出库仓库ID")
@@ -67,7 +76,10 @@ class PurchaseReturn(BaseModel):
 
     status = fields.CharField(max_length=20, default="待退货", description="退货状态")
     total_quantity = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="总退货数量")
-    total_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="总金额")
+    total_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="总金额（未税合计，由明细派生）")
+    # 税额 / 价税合计由明细行金额按行税率派生；行税率不全时为空（税额未知，不按 0 计）
+    tax_amount = fields.DecimalField(max_digits=14, decimal_places=4, null=True, description="税额（明细行金额按行税率派生；行税率不全时为空）")
+    net_amount = fields.DecimalField(max_digits=14, decimal_places=4, null=True, description="价税合计（未税合计 + 税额；行税率不全时为空）")
 
     # 物流信息
     shipping_method = fields.CharField(max_length=50, null=True, description="退货方式")

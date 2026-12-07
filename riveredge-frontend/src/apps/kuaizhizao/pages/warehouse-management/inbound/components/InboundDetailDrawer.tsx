@@ -42,6 +42,7 @@ import {
   type InboundHubOrder,
 } from '../inboundHubTypes';
 import { resolveInboundHubLineQuantity } from '../inboundHubNormalize';
+import { resolvePurchaseReceiptDisplayAmount } from '../../../purchase-management/shared/purchaseOrderAmounts';
 
 export type InboundDetailRecord = InboundHubOrder & {
   workshop_name?: string;
@@ -276,6 +277,7 @@ export const InboundDetailDrawer: React.FC<InboundDetailDrawerProps> = ({
               {
                 title: t('app.kuaizhizao.purchaseOrder.col.exclAmount'),
                 key: 'purchase_receipt_excl',
+                dataIndex: 'total_amount',
                 render: (_: unknown, record: InboundDetailRecord) =>
                   formatCurrencyAmount(
                     (record as { total_amount?: number }).total_amount ?? 0,
@@ -284,12 +286,30 @@ export const InboundDetailDrawer: React.FC<InboundDetailDrawerProps> = ({
               {
                 title: t('app.kuaizhizao.purchaseOrder.col.inclTotal'),
                 key: 'purchase_receipt_incl',
+                dataIndex: 'net_amount',
+                render: (_: unknown, record: InboundDetailRecord) => {
+                  const incl = resolvePurchaseReceiptDisplayAmount(record);
+                  return incl > 0 ? formatCurrencyAmount(incl) : '—';
+                },
+              },
+              {
+                title: t('field.document.taxAmount'),
+                key: 'purchase_receipt_tax_amount',
+                dataIndex: 'tax_amount',
                 render: (_: unknown, record: InboundDetailRecord) =>
                   formatCurrencyAmount(
-                    (record as { net_amount?: number; total_amount?: number }).net_amount ??
-                      (record as { total_amount?: number }).total_amount ??
-                      0,
+                    (record as { tax_amount?: number }).tax_amount ?? 0,
                   ),
+              },
+              {
+                // 汇率与来源采购订单一致
+                title: t('app.kuaizhizao.purchaseOrder.form.exchangeRate'),
+                key: 'purchase_receipt_exchange_rate',
+                dataIndex: 'exchange_rate',
+                render: (_: unknown, record: InboundDetailRecord) => {
+                  const rate = Number((record as { exchange_rate?: number }).exchange_rate);
+                  return Number.isFinite(rate) && rate > 0 ? String(rate) : '—';
+                },
               },
             ]
           : []),

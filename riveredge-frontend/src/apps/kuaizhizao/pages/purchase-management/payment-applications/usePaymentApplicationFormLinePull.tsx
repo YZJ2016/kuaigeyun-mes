@@ -230,6 +230,22 @@ export function usePaymentApplicationFormLinePull({ formRef, getApplicationKind 
         ) {
           patch.paymentMethod = headerFromPo.paymentMethod;
         }
+        // 币种还是表单默认的本币时随订单带入；汇率只跟着币种一起回填，不覆盖用户填过的汇率
+        const currentCurrency = String(form?.getFieldValue('currency') ?? '').trim();
+        if (
+          headerFromPo.currency
+          && (currentCurrency === '' || currentCurrency.toUpperCase() === 'CNY')
+          && headerFromPo.currency.toUpperCase() !== currentCurrency.toUpperCase()
+        ) {
+          patch.currency = headerFromPo.currency;
+          if (headerFromPo.exchangeRate != null) {
+            patch.exchangeRate = headerFromPo.exchangeRate;
+          }
+        }
+        if (headerFromPo.buyerId && form?.getFieldValue('buyerId') == null) {
+          patch.buyerId = headerFromPo.buyerId;
+          patch.buyerName = headerFromPo.buyerName;
+        }
         if (Object.keys(patch).length > 0) {
           form?.setFieldsValue(patch);
         }

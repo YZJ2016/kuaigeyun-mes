@@ -31,7 +31,10 @@ class SalesReturn(BaseModel):
     # 客户信息
     customer_id = fields.IntField(description="客户ID")
     customer_name = fields.CharField(max_length=200, description="客户名称")
-
+    # 客户联系人 / 电话 / 客户订单号：建单时从来源订单（其次出库单）带入并落库
+    customer_contact = fields.CharField(max_length=100, null=True, description="客户联系人")
+    customer_phone = fields.CharField(max_length=50, null=True, description="客户电话")
+    customer_order_no = fields.CharField(max_length=100, null=True, description="客户订单号（来源销售订单）")
     revenue_recognition = fields.CharField(
         max_length=32,
         default="on_shipment",
@@ -47,6 +50,12 @@ class SalesReturn(BaseModel):
     returner_id = fields.IntField(null=True, description="退货人ID")
     returner_name = fields.CharField(max_length=100, null=True, description="退货人姓名")
 
+    # 来源订单的业务员 / 部门快照：建退货单时带过来并落库
+    salesman_id = fields.IntField(null=True, description="业务员ID（来源销售订单）")
+    salesman_name = fields.CharField(max_length=100, null=True, description="业务员姓名快照")
+    department_id = fields.IntField(null=True, description="部门ID（来源销售订单）")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
+
     # 审核信息
     reviewer_id = fields.IntField(null=True, description="审核人ID")
     reviewer_name = fields.CharField(max_length=100, null=True, description="审核人姓名")
@@ -61,6 +70,9 @@ class SalesReturn(BaseModel):
     status = fields.CharField(max_length=20, default="待退货", description="退货状态")
     total_quantity = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="总退货数量")
     total_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="总金额")
+    # 未税金额 / 税额：按退货行金额与行税率拆分汇总，由明细派生
+    untaxed_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="未税金额（明细行拆分汇总）")
+    tax_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="税额（明细行拆分汇总）")
 
     # 币种（继承销售订单/出库单）
     currency_code = fields.CharField(max_length=20, null=True, default="CNY", description="币种代码")

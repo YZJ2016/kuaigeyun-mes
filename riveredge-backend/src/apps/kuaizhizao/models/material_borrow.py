@@ -28,6 +28,11 @@ class MaterialBorrow(BaseModel):
     borrower_id = fields.IntField(null=True, description="借料人ID")
     borrower_name = fields.CharField(max_length=100, null=True, description="借料人姓名")
     department = fields.CharField(max_length=100, null=True, description="部门")
+    # 部门 id + 名称快照（department 文本列保留作名称快照）
+    department_id = fields.IntField(null=True, description="部门ID")
+    # 经办人（发料人，id + 姓名快照）：没传时取制单人
+    operator_id = fields.IntField(null=True, description="经办人ID")
+    operator_name = fields.CharField(max_length=100, null=True, description="经办人姓名")
     expected_return_date = fields.DateField(null=True, description="预计归还日期")
 
     # 借出时间

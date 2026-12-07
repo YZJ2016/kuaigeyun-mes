@@ -1004,6 +1004,14 @@ const BatchingTaskQueue: React.FC<Props> = ({
         ? [
             { title: t('app.kuaizhizao.warehouseCommon.colMaterial'), key: 'mat', render: (_, it) => `${it.material_code ?? ''} ${it.material_name ?? ''}`.trim() },
             {
+              // 拣选仓库 / 库位在明细行上，确认备料时从这里扣减
+              title: t('app.kuaizhizao.warehouseCommon.colWarehouse'),
+              key: 'line_warehouse',
+              width: 150,
+              render: (_, it) =>
+                [it.warehouse_name, it.location_code].filter(Boolean).join(' / ') || '—',
+            },
+            {
               title: t('app.kuaizhizao.batchingCenter.thisPick'),
               key: 'pick',
               width: 88,

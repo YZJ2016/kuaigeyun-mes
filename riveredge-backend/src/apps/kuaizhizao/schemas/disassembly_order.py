@@ -5,11 +5,14 @@ Author: Luigi Lu
 Date: 2026-02-26
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field, ConfigDict
 from decimal import Decimal
 
+from apps.kuaizhizao.schemas.document_line_dual_quantity import (
+    DocumentLineDualQuantitySchemaMixin,
+)
 from apps.kuaizhizao.schemas.warehouse import DocumentLineMaterialPreview
 
 
@@ -18,6 +21,8 @@ class DisassemblyOrderBase(BaseModel):
 
     warehouse_id: int = Field(..., description="仓库ID")
     warehouse_name: str = Field(..., description="仓库名称")
+    department_id: Optional[int] = Field(None, description="部门ID（没传时取制单人所在部门）")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     disassembly_date: datetime = Field(..., description="拆卸日期")
     product_material_id: int = Field(..., description="成品物料ID")
     product_material_code: str = Field(..., description="成品物料编码")
@@ -37,6 +42,8 @@ class DisassemblyOrderUpdate(BaseModel):
 
     warehouse_id: Optional[int] = None
     warehouse_name: Optional[str] = None
+    department_id: Optional[int] = Field(None, description="部门ID（显式传空即清空）")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     disassembly_date: Optional[datetime] = None
     product_material_id: Optional[int] = None
     product_material_code: Optional[str] = None
@@ -73,16 +80,25 @@ class DisassemblyOrderListResponse(BaseModel):
     total: int = Field(..., description="总数")
 
 
-class DisassemblyOrderItemBase(BaseModel):
+class DisassemblyOrderItemBase(DocumentLineDualQuantitySchemaMixin, BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传按单据内顺序）")
     disassembly_order_id: int = Field(..., description="拆卸单ID")
     material_id: int = Field(..., description="组件物料ID")
     material_code: str = Field(..., description="组件物料编码")
     material_name: str = Field(..., description="组件物料名称")
+    material_spec: Optional[str] = Field(None, max_length=500, description="组件物料规格")
+    material_unit: Optional[str] = Field(None, max_length=20, description="组件物料单位")
     quantity: Decimal = Field(..., description="产出数量")
     unit_price: Decimal = Field(default=0, description="单价")
     batch_number: Optional[str] = Field(None, max_length=100, description="组件入库批号")
+    production_date: Optional[date] = Field(None, description="生产日期（组件入库批号快照）")
+    expiry_date: Optional[date] = Field(None, description="有效期（组件入库批号快照）")
+    warehouse_id: Optional[int] = Field(None, description="仓库ID（不传取单头仓）")
+    warehouse_name: Optional[str] = Field(None, max_length=200, description="仓库名称")
+    location_id: Optional[int] = Field(None, description="库位ID")
+    location_code: Optional[str] = Field(None, max_length=50, description="库位编码")
     remarks: Optional[str] = Field(None, description="备注")
 
 
@@ -90,31 +106,47 @@ class DisassemblyOrderItemCreate(DisassemblyOrderItemBase):
     pass
 
 
-class DisassemblyOrderItemCreateInput(BaseModel):
+class DisassemblyOrderItemCreateInput(DocumentLineDualQuantitySchemaMixin, BaseModel):
     """API 创建明细时的请求体，disassembly_order_id 由路径提供"""
     model_config = ConfigDict(from_attributes=True)
 
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传按单据内顺序）")
     material_id: int = Field(..., description="组件物料ID")
     material_code: str = Field(..., description="组件物料编码")
     material_name: str = Field(..., description="组件物料名称")
+    material_spec: Optional[str] = Field(None, max_length=500, description="组件物料规格")
+    material_unit: Optional[str] = Field(None, max_length=20, description="组件物料单位")
     quantity: Decimal = Field(..., description="产出数量")
     unit_price: Decimal = Field(default=0, description="单价")
     batch_number: Optional[str] = Field(None, max_length=100, description="组件入库批号")
+    production_date: Optional[date] = Field(None, description="生产日期（组件入库批号快照）")
+    expiry_date: Optional[date] = Field(None, description="有效期（组件入库批号快照）")
+    warehouse_id: Optional[int] = Field(None, description="仓库ID（不传取单头仓）")
+    warehouse_name: Optional[str] = Field(None, max_length=200, description="仓库名称")
+    location_id: Optional[int] = Field(None, description="库位ID")
+    location_code: Optional[str] = Field(None, max_length=50, description="库位编码")
     remarks: Optional[str] = Field(None, description="备注")
 
 
-class DisassemblyOrderItemUpdate(BaseModel):
+class DisassemblyOrderItemUpdate(DocumentLineDualQuantitySchemaMixin, BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     quantity: Optional[Decimal] = None
     unit_price: Optional[Decimal] = None
     batch_number: Optional[str] = None
     remarks: Optional[str] = None
+    material_spec: Optional[str] = None
+    material_unit: Optional[str] = None
+    warehouse_id: Optional[int] = None
+    warehouse_name: Optional[str] = None
+    location_id: Optional[int] = None
+    location_code: Optional[str] = None
 
 
 class DisassemblyOrderItemResponse(DisassemblyOrderItemBase):
     id: int = Field(..., description="明细ID")
     uuid: str = Field(..., description="业务ID")
+    line_no: int = Field(..., description="行号")
     amount: Decimal = Field(..., description="金额")
     status: str = Field(..., description="状态")
     created_at: datetime = Field(..., description="创建时间")

@@ -31,7 +31,7 @@ import {
   ProFormTextArea,
   type ProFormInstance,
 } from '@ant-design/pro-components';
-import { App, Button, Tag, Space, Modal, Table, Form as AntForm, InputNumber, Input, Row, Col, Select, Typography, Descriptions, Spin } from 'antd';
+import { App, Button, Tag, Space, Modal, Table, Form as AntForm, InputNumber, Input, Row, Col, Select, Typography, Descriptions, Spin, DatePicker } from 'antd';
 import { PlusOutlined, EyeOutlined, CheckCircleOutlined, DeleteOutlined, ThunderboltOutlined, ShoppingOutlined, RollbackOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import {
   UniCapabilityExclusiveBatchButton,
@@ -139,6 +139,11 @@ import { useToolbarSyncPushFlags } from '../../../../../hooks/useToolbarSyncPush
 import OtherInboundDocumentPushPanel from './OtherInboundDocumentPushPanel';
 import { runInboundHubConfirmFromRecord } from '../inbound/inboundHubRunConfirm';
 import { formatApiErrorDetail } from '../../../../../services/api';
+import { toApiDateString } from '../../../../../utils/formDate';
+import {
+  resolveWarehouseDepartmentName,
+  useWarehouseDepartmentOptions,
+} from '../shared/warehouseDepartmentOptions';
 
 const REASON_TYPES_FALLBACK = [
   { value: '盘盈', label: '盘盈' },
@@ -334,6 +339,8 @@ interface OtherInbound {
   status?: string;
   receiver_id?: number;
   receiver_name?: string;
+  department_id?: number;
+  department_name?: string;
   receipt_time?: string;
   total_quantity?: number;
   total_items?: number;
@@ -352,6 +359,7 @@ interface OtherInboundDetail extends OtherInbound {
 
 interface OtherInboundItem {
   id?: number;
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
@@ -365,6 +373,8 @@ interface OtherInboundItem {
   unit_price?: number;
   total_amount?: number;
   batch_number?: string;
+  production_date?: string;
+  expiry_date?: string;
   notes?: string;
 }
 
@@ -388,6 +398,8 @@ const defaultInboundItem = {
   location_id: undefined as number | undefined,
   location_code: undefined,
   batch_number: undefined,
+  production_date: undefined as unknown,
+  expiry_date: undefined as unknown,
   serial_numbers: undefined,
 };
 
@@ -419,6 +431,7 @@ const OtherInboundPage: React.FC = () => {
   }, []);
   const { message: messageApi } = App.useApp();
   const actionRef = useRef<ActionType>(null);
+  const departmentOptions = useWarehouseDepartmentOptions(isFormPage);
 
   const invalidateMenuBadgeCounts = useInvalidateMenuBadgeCounts();
   const toolbarSyncPush = useToolbarSyncPushFlags('kuaizhizao:other-inbound');
@@ -970,6 +983,12 @@ const OtherInboundPage: React.FC = () => {
         reason_desc: standardValues.reason_desc,
         warehouse_id: headerWhId,
         warehouse_name: headerWhName,
+        // 部门 id + 名称快照：名称以部门选项为准，没选不传（服务端取制单人所在部门）
+        department_id: standardValues.department_id ?? undefined,
+        department_name: resolveWarehouseDepartmentName(
+          departmentOptions,
+          standardValues.department_id,
+        ),
         notes: standardValues.notes,
         attachments: normalizeDocumentAttachments(standardValues.attachments),
         items: validItems.map((it: any) => {
@@ -988,6 +1007,8 @@ const OtherInboundPage: React.FC = () => {
             inbound_quantity: Number(it.inbound_quantity) || 0,
             unit_price: Number(it.unit_price) || 0,
             batch_number: it.batch_number || undefined,
+            production_date: toApiDateString(it.production_date),
+            expiry_date: toApiDateString(it.expiry_date),
             serial_numbers: it.serial_numbers || undefined,
           };
         }),
@@ -1132,6 +1153,7 @@ const OtherInboundPage: React.FC = () => {
         },
       },
       { title: t('app.kuaizhizao.warehouseOtherInbound.col.receiver'), dataIndex: 'receiver_name' },
+      { title: t('app.kuaizhizao.warehouseCommon.colDepartment'), dataIndex: 'department_name' },
       { title: t('app.kuaizhizao.warehouseOtherInbound.col.receiptTime'), dataIndex: 'receipt_time', valueType: 'dateTime' },
     ]),
     [t],
@@ -1148,6 +1170,7 @@ const OtherInboundPage: React.FC = () => {
 
   const detailItemColumns = useMemo(
     () => [
+      { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 56 },
       { title: t('app.kuaizhizao.warehouseOtherInbound.col.materialCode'), dataIndex: 'material_code', width: 120 },
       { title: t('app.kuaizhizao.warehouseOtherInbound.col.materialName'), dataIndex: 'material_name', width: 150 },
       {
@@ -1171,6 +1194,18 @@ const OtherInboundPage: React.FC = () => {
         },
       },
       { title: t('app.kuaizhizao.warehouseOtherInbound.col.batchNo'), dataIndex: 'batch_number', width: 120, ellipsis: true },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+        dataIndex: 'production_date',
+        width: 110,
+        render: (val: unknown) => (val ? String(val).slice(0, 10) : '—'),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+        dataIndex: 'expiry_date',
+        width: 110,
+        render: (val: unknown) => (val ? String(val).slice(0, 10) : '—'),
+      },
       {
         title: t('app.kuaizhizao.warehouseOtherInbound.col.serialNo'),
         dataIndex: 'serial_numbers',
@@ -1334,6 +1369,18 @@ const OtherInboundPage: React.FC = () => {
               context={{}}
             />
           </Col>
+          <Col span={12}>
+            <ProFormItem name="department_id" label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}>
+              <UniDropdown
+                placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+                showSearch
+                allowClear
+                loading={departmentOptions.loading}
+                style={{ width: '100%' }}
+                options={departmentOptions.options}
+              />
+            </ProFormItem>
+          </Col>
         </Row>
         <Row gutter={16}>
           <Col span={12}>
@@ -1370,6 +1417,12 @@ const OtherInboundPage: React.FC = () => {
               {(fields, { add, remove }) => {
                 const cols = filterWarehouseTrackingColumns(
                   [
+                  {
+                    title: t('app.kuaizhizao.salesOrder.lineNo'),
+                    dataIndex: 'line_no',
+                    width: 56,
+                    render: (_: unknown, __: unknown, index: number) => index + 1,
+                  },
                   {
                     title: t('app.kuaizhizao.warehouseOtherInbound.col.material'),
                     dataIndex: 'material_id',
@@ -1492,6 +1545,36 @@ const OtherInboundPage: React.FC = () => {
                             </Space>
                           );
                         }}
+                      </AntForm.Item>
+                    ),
+                  },
+                  {
+                    title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+                    dataIndex: 'production_date',
+                    width: 140,
+                    ...DOCUMENT_DETAIL_TEXT_COL,
+                    render: (_: unknown, __: unknown, index: number) => (
+                      <AntForm.Item name={[index, 'production_date']} style={{ margin: 0 }}>
+                        <DatePicker
+                          size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                          style={{ width: '100%' }}
+                          getPopupContainer={getPopupContainerInModal}
+                        />
+                      </AntForm.Item>
+                    ),
+                  },
+                  {
+                    title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+                    dataIndex: 'expiry_date',
+                    width: 140,
+                    ...DOCUMENT_DETAIL_TEXT_COL,
+                    render: (_: unknown, __: unknown, index: number) => (
+                      <AntForm.Item name={[index, 'expiry_date']} style={{ margin: 0 }}>
+                        <DatePicker
+                          size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                          style={{ width: '100%' }}
+                          getPopupContainer={getPopupContainerInModal}
+                        />
                       </AntForm.Item>
                     ),
                   },

@@ -18,6 +18,7 @@ import {
   Space,
   Spin,
   Table,
+  Tag,
   Typography,
 } from 'antd';
 import { ArrowLeftOutlined, DeleteOutlined, EditOutlined, PlusOutlined, PrinterOutlined } from '@ant-design/icons';
@@ -122,6 +123,8 @@ import {
 } from './DeptOpinionsPanel';
 import { buildSalesReviewBasicColumns, buildSalesReviewLineSnapshotColumns } from './SalesReviewBasicInfo';
 import { buildDocumentLineAuxQuantityDetailColumn } from '../../../../../components/quantity-with-unit';
+import { buildLineVariantAttributesColumn } from '../shared/materialLineColumns';
+import { buildDocumentLineAttachmentsDrawerColumn } from '../../../components/documentLineAttachmentsColumns';
 
 type SalesReviewBatchRecord = SalesReviewListItem & {
   capabilities: {
@@ -1019,9 +1022,26 @@ const SalesReviewsPage: React.FC = () => {
     () => [
       { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 64 },
       { title: t('app.kuaizhizao.salesReview.colMaterialCode'), dataIndex: 'material_code', width: 120, ellipsis: true },
-      { title: t('app.kuaizhizao.salesReview.colMaterialName'), dataIndex: 'material_name', ellipsis: true },
+      {
+        title: t('app.kuaizhizao.salesReview.colMaterialName'),
+        dataIndex: 'material_name',
+        ellipsis: true,
+        // 赠品行（来源报价行是赠品）标出来，单价与金额为 0
+        render: (value: unknown, row: SalesReviewItem) => (
+          <span>
+            {String(value ?? '')}
+            {row.is_gift ? (
+              <Tag color="orange" style={{ marginLeft: 6 }}>{t('app.kuaizhizao.sales.isGift')}</Tag>
+            ) : null}
+          </span>
+        ),
+      },
       // 物料快照：规格 / 型号 / 客户料号 / 客户品名（下推销售订单沿用）
       ...buildSalesReviewLineSnapshotColumns(t),
+      // 变体属性（配置件）：随评审行带到销售订单行
+      buildLineVariantAttributesColumn(t) as ColumnsType<SalesReviewItem>[number],
+      // 行附件：来源报价行随行带来，随评审行带到销售订单行
+      buildDocumentLineAttachmentsDrawerColumn(t, 'sales_review_attachments') as ColumnsType<SalesReviewItem>[number],
       {
         title: t('common.quantity'),
         dataIndex: 'quantity',

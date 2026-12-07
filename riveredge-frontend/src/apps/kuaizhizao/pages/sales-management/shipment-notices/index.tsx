@@ -18,8 +18,8 @@ import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidate
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useDocumentHighlightDeepLink } from '../../../../../hooks/useDocumentHighlightDeepLink';
 import { LinkedDocumentCode } from '../../../../../components/linked-document-code';
-import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormText, ProFormDatePicker, ProFormTextArea, ProFormItem } from '@ant-design/pro-components';
-import { App, Button, Space, Modal, Table, Form as AntForm, Select, InputNumber, Input, Row, Col, Typography, Dropdown, Spin, Empty, Descriptions, Alert } from 'antd';
+import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormText, ProFormDatePicker, ProFormTextArea, ProFormItem, ProFormInstance } from '@ant-design/pro-components';
+import { App, Button, Space, Modal, Table, Form as AntForm, Select, InputNumber, Input, Row, Col, Typography, Dropdown, Spin, Empty, Descriptions, Alert, Tag } from 'antd';
 import { ArrowLeftOutlined, PlusOutlined, EyeOutlined, EditOutlined, DeleteOutlined, SendOutlined, AppstoreAddOutlined, ImportOutlined, MoreOutlined, DownOutlined, PrinterOutlined } from '@ant-design/icons';
 import { theme as AntdTheme } from 'antd';
 import dayjs from 'dayjs';
@@ -60,6 +60,7 @@ import { SALES_FORM_ROW_GUTTER } from '../shared/salesFormLayout';
 import {
   buildMaterialModelSpecColumns,
   buildPartnerMaterialLineColumns,
+  buildLineVariantAttributesColumn,
 } from '../shared/materialLineColumns';
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
@@ -93,6 +94,7 @@ import {
   DocumentDetailTableStyles,
 } from '../../../components/document-detail-table/documentDetailTable';
 import { OrderLineVariantAttributesCell } from '../../../../master-data/components/OrderLineVariantAttributesCell';
+import { parseVariantAttributesValue } from '../../../../master-data/components/VariantAttributeFields';
 import {
   ListPageTemplate,
   DetailDrawerSection,
@@ -107,11 +109,15 @@ import {
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
+import { DictionarySelect } from '../../../../../components/dictionary-select';
+import { DictionaryLabel } from '../../../../../components/dictionary-label';
+import { buildPullQueryMaterialIdentityWithVariantAttributes } from '../../../components/PullQueryMaterialIdentityWithVariantAttributes';
 import {
   UniPullQueryModal,
   isPullableScope,
   renderPullCapabilityTag,
   useUniPullQuery,
+  buildPullQueryPartnerDocumentColumn,
 } from '../../../../../components/uni-pull-query';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
 import { shipmentNoticeApi, type ShipmentNotice, type ShipmentNoticeItem, type ShipmentNoticeNotifyPreviewResponse, type ShipmentNoticeNotifyPreviewPayload, type ShipmentNoticeListParams } from '../../../services/shipment-notice';
@@ -334,6 +340,7 @@ const ShipmentNoticesPage: React.FC = () => {
       notice_quantity: 1,
       unit_price: 0,
       tax_rate: 0,
+      is_gift: false,
     }),
     [defaultUnit],
   );
@@ -721,6 +728,27 @@ const ShipmentNoticesPage: React.FC = () => {
           />
         ),
       },
+      // 业务员 / 部门：建通知单时从销售订单带来并落库，手工建单取制单人
+      {
+        title: t('app.kuaizhizao.salesOrder.salesman'),
+        dataIndex: 'salesman_name',
+        width: 96,
+        minWidth: 96,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+      },
+      {
+        title: t('field.document.department'),
+        dataIndex: 'department_name',
+        width: 120,
+        minWidth: 120,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+      },
       {
         title: t('app.kuaizhizao.shipmentNotice.deliveryConversion'),
       key: 'shipment_outbound_conversion',
@@ -1053,6 +1081,8 @@ const ShipmentNoticesPage: React.FC = () => {
           notice_quantity: Number(it.notice_quantity) || 0,
           unit_price: Number(it.unit_price) || 0,
           tax_rate: Number(it.tax_rate) || 0,
+          is_gift: Boolean(it.is_gift),
+          variant_attributes: parseVariantAttributesValue(it.variant_attributes),
         }));
         setEditingId(id);
         setEditingBusinessStatus(String(detail.status || '待发货'));
@@ -1065,10 +1095,12 @@ const ShipmentNoticesPage: React.FC = () => {
           customer_name: detail.customer_name,
           customer_contact: detail.customer_contact,
           customer_phone: detail.customer_phone,
+          customer_order_no: detail.customer_order_no,
           warehouse_id: detail.warehouse_id,
           warehouse_name: detail.warehouse_name,
           planned_ship_date: detail.planned_ship_date ? dayjs(detail.planned_ship_date) : undefined,
           shipping_address: detail.shipping_address,
+          shipping_method: detail.shipping_method,
           currency_code: String((detail as { currency_code?: string }).currency_code || 'CNY').trim().toUpperCase() || 'CNY',
           exchange_rate: Number((detail as { exchange_rate?: number }).exchange_rate ?? 1) || 1,
           price_type: (detail as { price_type?: string | null }).price_type ?? undefined,
@@ -1126,10 +1158,12 @@ const ShipmentNoticesPage: React.FC = () => {
         customer_name: detail.customer_name,
         customer_contact: detail.customer_contact,
         customer_phone: detail.customer_phone,
+        customer_order_no: detail.customer_order_no,
         warehouse_id: detail.warehouse_id,
         warehouse_name: detail.warehouse_name,
         planned_ship_date: dayjs(),
         shipping_address: detail.shipping_address,
+        shipping_method: detail.shipping_method,
         currency_code: String((detail as { currency_code?: string }).currency_code || 'CNY').trim().toUpperCase() || 'CNY',
         exchange_rate: Number((detail as { exchange_rate?: number }).exchange_rate ?? 1) || 1,
         price_type: (detail as { price_type?: string | null }).price_type ?? undefined,
@@ -1145,6 +1179,8 @@ const ShipmentNoticesPage: React.FC = () => {
               notice_quantity: Number(it.notice_quantity) || 0,
               unit_price: Number(it.unit_price) || 0,
               tax_rate: Number(it.tax_rate) || 0,
+              is_gift: Boolean(it.is_gift),
+              variant_attributes: parseVariantAttributesValue(it.variant_attributes),
               sales_order_item_id: it.sales_order_item_id,
             }))
           : [defaultNoticeItem],
@@ -1468,24 +1504,13 @@ const ShipmentNoticesPage: React.FC = () => {
 
   const pullSalesOrderColumns = useMemo(
     () => [
-      {
-        title: t('app.kuaizhizao.shipmentNotice.salesOrderCode'),
-        dataIndex: 'order_code',
-        width: 168,
-        ellipsis: true,
-      },
-      {
-        title: t('app.kuaizhizao.salesOrder.materialName'),
-        dataIndex: 'material_name',
-        ellipsis: true,
-        render: (_: unknown, record: PullSalesOrderCandidate) => (
-          <MaterialStackedCell
-            material_name={record.material_name}
-            material_code={record.material_code}
-            material_spec={record.material_spec}
-          />
-        ),
-      },
+      buildPullQueryPartnerDocumentColumn<PullSalesOrderCandidate>(t, {
+        titleKey: 'app.kuaizhizao.shipmentNotice.salesOrderCode',
+        codeDataIndex: 'order_code',
+        partnerField: 'customer_name',
+      }),
+      // 订单行属性（配置件）随物料名第二行显示：同一物料不同属性是多行，取单时要能分辨
+      buildPullQueryMaterialIdentityWithVariantAttributes<PullSalesOrderCandidate>(t),
       {
         title: t('common.quantity'),
         dataIndex: 'suggested_quantity',
@@ -1626,7 +1651,10 @@ const ShipmentNoticesPage: React.FC = () => {
       customer_name: custName,
       customer_contact: order.customer_contact || cust?.contactPerson || (cust as any)?.contact,
       customer_phone: order.customer_phone || cust?.phone,
+      // 客户订单号 / 发货方式随销售订单带到通知头
+      customer_order_no: order.customer_order_no,
       shipping_address: order.shipping_address || cust?.address,
+      shipping_method: order.shipping_method,
       currency_code: String(order.currency_code || order.currency || 'CNY').trim().toUpperCase() || 'CNY',
       exchange_rate: Number(order.exchange_rate ?? 1) || 1,
       // 价格类型随销售订单带到通知头；行税率、行号随订单行落到通知行，通知仓库时出库单只读通知单
@@ -1646,6 +1674,10 @@ const ShipmentNoticesPage: React.FC = () => {
             notice_quantity: orderQty,
             unit_price: Number((it.unit_price ?? it.unitPrice) || (order.items && order.items[index]?.unit_price)) || 0,
             tax_rate: Number(it.tax_rate) || 0,
+            // 赠品标记随订单行带到通知行：赠品行金额为 0，通知仓库时出库只读通知行
+            is_gift: Boolean(it.is_gift),
+            // 属性（配置件）随订单行带到通知行
+            variant_attributes: parseVariantAttributesValue(it.variant_attributes),
             sales_order_item_id: it.id ?? it.sales_order_item_id,
             // 订单行的副数量三字段随行带到通知行（选单时是整行数量）
             ...documentLineDualQuantityForPush(it, {
@@ -1693,10 +1725,14 @@ const ShipmentNoticesPage: React.FC = () => {
       notice_quantity: Number(it.notice_quantity) || 0,
       unit_price: Number(it.unit_price) || 0,
       tax_rate: Number(it.tax_rate) || 0,
-      total_amount: computeSimpleDocumentLineTotal(
-        Number(it.notice_quantity) || 0,
-        Number(it.unit_price) || 0,
-      ),
+      is_gift: Boolean(it.is_gift),
+      variant_attributes: parseVariantAttributesValue(it.variant_attributes),
+      total_amount: Boolean(it.is_gift)
+        ? 0
+        : computeSimpleDocumentLineTotal(
+            Number(it.notice_quantity) || 0,
+            Number(it.unit_price) || 0,
+          ),
       ...(it.sales_order_item_id != null && Number(it.sales_order_item_id) > 0
         ? { sales_order_item_id: Number(it.sales_order_item_id) }
         : {}),
@@ -1734,12 +1770,14 @@ const ShipmentNoticesPage: React.FC = () => {
         customer_name: customerName,
         customer_contact: standardValues.customer_contact ?? values.customer_contact,
         customer_phone: standardValues.customer_phone ?? values.customer_phone,
+        customer_order_no: standardValues.customer_order_no ?? values.customer_order_no,
         warehouse_id: values.warehouse_id != null && values.warehouse_id !== ''
           ? Number(values.warehouse_id)
           : undefined,
         warehouse_name: values.warehouse_name || undefined,
         planned_ship_date: values.planned_ship_date ? formatDateTime(values.planned_ship_date, 'YYYY-MM-DD') : undefined,
         shipping_address: standardValues.shipping_address ?? values.shipping_address,
+        shipping_method: standardValues.shipping_method ?? values.shipping_method,
         currency_code: String(standardValues.currency_code || values.currency_code || 'CNY').trim().toUpperCase() || 'CNY',
         exchange_rate: Number(standardValues.exchange_rate ?? values.exchange_rate ?? 1) || 1,
         price_type: values.price_type || undefined,
@@ -1817,10 +1855,12 @@ const ShipmentNoticesPage: React.FC = () => {
         customer_name: cust?.name || cust?.customer_name || values.customer_name,
         customer_contact: standardValues.customer_contact ?? values.customer_contact,
         customer_phone: standardValues.customer_phone ?? values.customer_phone,
+        customer_order_no: standardValues.customer_order_no ?? values.customer_order_no,
         warehouse_id: standardValues.warehouse_id ?? values.warehouse_id,
         warehouse_name: standardValues.warehouse_name ?? values.warehouse_name,
         planned_ship_date: values.planned_ship_date ? formatDateTime(values.planned_ship_date, 'YYYY-MM-DD') : undefined,
         shipping_address: standardValues.shipping_address ?? values.shipping_address,
+        shipping_method: standardValues.shipping_method ?? values.shipping_method,
         currency_code: String(standardValues.currency_code || values.currency_code || 'CNY').trim().toUpperCase() || 'CNY',
         exchange_rate: Number(standardValues.exchange_rate ?? values.exchange_rate ?? 1) || 1,
         notes: standardValues.notes ?? values.notes,
@@ -1859,8 +1899,25 @@ const ShipmentNoticesPage: React.FC = () => {
     { title: t('app.kuaizhizao.quotation.form.customer'), dataIndex: 'customer_name' },
     { title: t('field.customer.contactPerson'), dataIndex: 'customer_contact' },
     { title: t('field.customer.phone'), dataIndex: 'customer_phone' },
+    // 客户订单号：建通知单时从销售订单带来并落库
+    { title: t('app.kuaizhizao.salesOrder.customerOrderNo'), dataIndex: 'customer_order_no' },
+    // 业务员 / 部门：建通知单时从销售订单带来并落库
+    { title: t('app.kuaizhizao.salesOrder.salesman'), dataIndex: 'salesman_name' },
+    { title: t('field.document.department'), dataIndex: 'department_name' },
     { title: t('app.kuaizhizao.shipmentNotice.outboundWarehouse'), dataIndex: 'warehouse_name' },
     { title: t('app.kuaizhizao.shipmentNotice.plannedShipDate'), dataIndex: 'planned_ship_date', valueType: 'date' },
+    {
+      title: t('app.kuaizhizao.salesOrder.shippingMethod'),
+      dataIndex: 'shipping_method',
+      render: (_: unknown, record: ShipmentNoticeDetail) => {
+        const val = record.shipping_method;
+        return val ? (
+          <DictionaryLabel dictionaryCode="SHIPPING_METHOD" value={val} notFoundPlaceholder={val} />
+        ) : (
+          '—'
+        );
+      },
+    },
     {
       title: t('app.kuaizhizao.quotation.form.currency'),
       dataIndex: 'currency_code',
@@ -1868,6 +1925,25 @@ const ShipmentNoticesPage: React.FC = () => {
         String((record as any)?.currency_code || 'CNY').trim().toUpperCase() || 'CNY',
     },
     { title: t('app.kuaizhizao.salesOrder.exchangeRate'), dataIndex: 'exchange_rate' },
+    // 金额：行金额合计与它的未税 / 税额拆分（通知行按行税率拆分汇总，后端派生）
+    {
+      title: t('app.kuaizhizao.shipmentNotice.amount'),
+      dataIndex: 'total_amount',
+      render: (value: unknown, record: ShipmentNoticeDetail) =>
+        renderDocumentAmountDisplay(value, SN_FIELD, 'total_amount', record?.currency_code),
+    },
+    {
+      title: t('field.document.untaxedAmount'),
+      dataIndex: 'untaxed_amount',
+      render: (value: unknown, record: ShipmentNoticeDetail) =>
+        renderDocumentAmountDisplay(value, SN_FIELD, 'untaxed_amount', record?.currency_code),
+    },
+    {
+      title: t('field.document.taxAmount'),
+      dataIndex: 'tax_amount',
+      render: (value: unknown, record: ShipmentNoticeDetail) =>
+        renderDocumentAmountDisplay(value, SN_FIELD, 'tax_amount', record?.currency_code),
+    },
     {
       title: t('app.kuaizhizao.salesOrder.priceType'),
       dataIndex: 'price_type',
@@ -2087,7 +2163,25 @@ const ShipmentNoticesPage: React.FC = () => {
                 })}
               />
             </Col>
-            <Col flex="3 1 0" style={{ minWidth: 0 }}>
+            <Col flex="1 1 0" style={{ minWidth: 0 }}>
+              <ProFormText
+                name="customer_order_no"
+                label={t('app.kuaizhizao.salesOrder.customerOrderNo')}
+                fieldProps={{ maxLength: 100 }}
+              />
+            </Col>
+            <Col flex="1 1 0" style={{ minWidth: 0 }}>
+              <DictionarySelect
+                dictionaryCode="SHIPPING_METHOD"
+                name="shipping_method"
+                label={t('app.kuaizhizao.salesOrder.shippingMethod')}
+                placeholder={t('app.kuaizhizao.salesOrder.selectShippingMethod')}
+                formRef={createFormRef}
+                hostResource={SHIPMENT_NOTICE_RESOURCE}
+                valueEqualsLabel={false}
+              />
+            </Col>
+            <Col flex="2 1 0" style={{ minWidth: 0 }}>
               <ProFormText
                 name="shipping_address"
                 label={t('app.kuaizhizao.salesOrder.shippingAddress')}
@@ -2170,6 +2264,15 @@ const ShipmentNoticesPage: React.FC = () => {
                             <AntForm.Item name={[index, 'sales_order_item_id']} hidden>
                               <Input />
                             </AntForm.Item>
+                            {/* 赠品标记随订单行带入，行上只读：登记成表单字段，提交与重置才跟着行走 */}
+                            <AntForm.Item
+                              name={[index, 'is_gift']}
+                              hidden
+                              getValueProps={(v) => ({ value: v ? 1 : 0 })}
+                              getValueFromEvent={(v) => Boolean(v)}
+                            >
+                              <Input />
+                            </AntForm.Item>
                             <UniMaterialSelect
                               name={[index, 'material_id']}
                               label=""
@@ -2241,26 +2344,40 @@ const ShipmentNoticesPage: React.FC = () => {
                     </AntForm.Item>
                   ),
                   dataIndex: 'unit_price',
-                  width: 100,
+                  width: 148,
                   align: 'right' as const,
                   render: (_: any, __: any, index: number) => (
                     <AntForm.Item
                       noStyle
-                      shouldUpdate={(prev: any, curr: any) => prev?.currency_code !== curr?.currency_code}
+                      shouldUpdate={(prev: any, curr: any) =>
+                        prev?.currency_code !== curr?.currency_code
+                        || prev?.items?.[index]?.is_gift !== curr?.items?.[index]?.is_gift
+                      }
                     >
                       {({ getFieldValue }: any) => {
                         const moneyPrefix = resolveDocumentCurrencyInputPrefix(getFieldValue('currency_code'));
+                        // 赠品行（随订单行带入）：单价旁标赠品，金额为 0
+                        const isGift = Boolean(getFieldValue(['items', index, 'is_gift']));
                         return (
-                          <AntForm.Item name={[index, 'unit_price']} style={{ margin: 0 }}>
-                            <InputNumber
-                              placeholder="0"
-                              min={0}
-                              precision={priceDecimals}
-                              prefix={moneyPrefix}
-                              style={{ width: '100%' }}
-                              size={DOCUMENT_DETAIL_CONTROL_SIZE}
-                            />
-                          </AntForm.Item>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
+                            <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                              <AntForm.Item name={[index, 'unit_price']} style={{ margin: 0 }}>
+                                <InputNumber
+                                  placeholder="0"
+                                  min={0}
+                                  precision={priceDecimals}
+                                  prefix={moneyPrefix}
+                                  style={{ width: '100%' }}
+                                  size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                                />
+                              </AntForm.Item>
+                            </div>
+                            {isGift ? (
+                              <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                                {t('app.kuaizhizao.sales.isGift')}
+                              </Tag>
+                            ) : null}
+                          </div>
                         );
                       }}
                     </AntForm.Item>
@@ -2362,7 +2479,25 @@ const ShipmentNoticesPage: React.FC = () => {
                 })}
               />
             </Col>
-            <Col flex="4 1 0" style={{ minWidth: 0 }}>
+            <Col flex="1 1 0" style={{ minWidth: 0 }}>
+              <ProFormText
+                name="customer_order_no"
+                label={t('app.kuaizhizao.salesOrder.customerOrderNo')}
+                fieldProps={{ maxLength: 100 }}
+              />
+            </Col>
+            <Col flex="1 1 0" style={{ minWidth: 0 }}>
+              <DictionarySelect
+                dictionaryCode="SHIPPING_METHOD"
+                name="shipping_method"
+                label={t('app.kuaizhizao.salesOrder.shippingMethod')}
+                placeholder={t('app.kuaizhizao.salesOrder.selectShippingMethod')}
+                formRef={editFormRef}
+                hostResource={SHIPMENT_NOTICE_RESOURCE}
+                valueEqualsLabel={false}
+              />
+            </Col>
+            <Col flex="2 1 0" style={{ minWidth: 0 }}>
               <ProFormText
                 name="shipping_address"
                 label={t('app.kuaizhizao.salesOrder.shippingAddress')}
@@ -2402,7 +2537,20 @@ const ShipmentNoticesPage: React.FC = () => {
                 columns={[
                   { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 64 },
                   { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120 },
-                  { title: t('app.kuaizhizao.salesOrder.materialName'), dataIndex: 'material_name', width: 150 },
+                  {
+                    title: t('app.kuaizhizao.salesOrder.materialName'),
+                    dataIndex: 'material_name',
+                    width: 150,
+                    render: (text: unknown, row: { is_gift?: boolean }) => (
+                      <span>
+                        {String(text ?? '')}
+                        {row.is_gift ? (
+                          <Tag color="orange" style={{ marginLeft: 6 }}>{t('app.kuaizhizao.sales.isGift')}</Tag>
+                        ) : null}
+                      </span>
+                    ),
+                  },
+                  buildLineVariantAttributesColumn(t),
                   { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
                   { title: t('common.quantity'), dataIndex: 'notice_quantity', width: 90, align: 'right', render: formatQuantity },
                   {
@@ -2960,7 +3108,20 @@ const ShipmentNoticesPage: React.FC = () => {
                 columns={[
                   { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 64 },
                   { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120 },
-                  { title: t('app.kuaizhizao.salesOrder.materialName'), dataIndex: 'material_name', width: 150 },
+                  {
+                    title: t('app.kuaizhizao.salesOrder.materialName'),
+                    dataIndex: 'material_name',
+                    width: 150,
+                    render: (text: unknown, row: ShipmentNoticeItem) => (
+                      <span>
+                        {String(text ?? '')}
+                        {row.is_gift ? (
+                          <Tag color="orange" style={{ marginLeft: 6 }}>{t('app.kuaizhizao.sales.isGift')}</Tag>
+                        ) : null}
+                      </span>
+                    ),
+                  },
+                  buildLineVariantAttributesColumn(t),
                   { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
                   { title: t('common.quantity'), dataIndex: 'notice_quantity', width: 90, align: 'right', render: formatQuantity },
                   buildDocumentLineAuxQuantityDetailColumn({ t, width: 120 }),

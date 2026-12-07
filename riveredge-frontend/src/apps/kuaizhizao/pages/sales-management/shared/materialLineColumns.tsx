@@ -1,5 +1,9 @@
 import type { ProColumns } from '@ant-design/pro-components';
 import type { TFunction } from 'i18next';
+import {
+  formatVariantAttributesSummary,
+  parseVariantAttributesValue,
+} from '../../../../master-data/components/VariantAttributeFields';
 
 export type PartnerMaterialLineKind = 'customer' | 'supplier';
 
@@ -74,4 +78,26 @@ export function buildDocumentMaterialLineExtensionColumns<T extends Record<strin
   options?: { readOnly?: boolean },
 ): ProColumns<T>[] {
   return buildMaterialModelSpecColumns(t, options);
+}
+
+/**
+ * 行属性（配置件专用）只读列：属性随来源行带到发货通知 / 出库 / 退货 / 送货单的行上，下游只展示不可改。
+ * 页面自己有属性录入格（OrderLineVariantAttributesCell）的表单不要用这一列。
+ * 用在 antd Table 的明细只读表里，所以返回宽松类型（同 buildDocumentLineAuxQuantityDetailColumn）。
+ */
+export function buildLineVariantAttributesColumn(
+  t: TFunction,
+  options?: { width?: number },
+): Record<string, unknown> {
+  return {
+    title: t('app.kuaizhizao.salesOrder.variantAttributes', '属性'),
+    dataIndex: 'variant_attributes',
+    key: 'variant_attributes',
+    width: options?.width ?? 140,
+    ellipsis: true,
+    render: (value: unknown) => {
+      const summary = formatVariantAttributesSummary(parseVariantAttributesValue(value));
+      return summary || '-';
+    },
+  };
 }

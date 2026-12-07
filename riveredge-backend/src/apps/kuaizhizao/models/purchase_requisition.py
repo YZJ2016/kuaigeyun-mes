@@ -73,6 +73,8 @@ class PurchaseRequisitionItem(
     """
     tenant_id = fields.IntField(description="租户ID")
     requisition_id = fields.IntField(description="采购申请ID")
+    # 行号：后端按明细顺序落行（保存时重排），拆出来的未转行沿用原行的行号
+    line_no = fields.IntField(default=1, description="行号")
 
     # 物料信息
     material_id = fields.IntField(description="物料ID")

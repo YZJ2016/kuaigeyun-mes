@@ -19,6 +19,13 @@ class ReceiptNotice(BaseModel):
     """
     tenant_id = fields.IntField(description="租户ID")
     notice_code = fields.CharField(max_length=50, db_index=True, description="通知单编码")  # 租户内未删除唯一，见迁移 462
+    notice_date = fields.DateField(null=True, description="通知日期（单据日期）")
+
+    # 币种与汇率：与来源采购订单同口径。行单价固定为未税单价，含税录入价随行承接订单行
+    currency = fields.CharField(max_length=10, default="CNY", description="币种")
+    exchange_rate = fields.DecimalField(
+        max_digits=12, decimal_places=6, default=1, description="汇率"
+    )
 
     # 关联单据
     purchase_order_id = fields.IntField(description="采购订单ID")

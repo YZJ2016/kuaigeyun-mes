@@ -2,7 +2,10 @@
  * UniTable 列宽用户偏好（拖宽）。与列显隐共用 preferences.ui.tables.{tableId}。
  */
 
-import { useUserPreferenceStore } from '../../stores/userPreferenceStore'
+import {
+  readUiTablePreferenceEntry,
+  useUserPreferenceStore,
+} from '../../stores/userPreferenceStore'
 import {
   clampUniTableUserColumnWidthPx,
   getProColumnStateKey,
@@ -93,10 +96,17 @@ export function readAccountColumnWidths(
   if (!tableId) return {}
   const field = fieldOverride ?? uniTableColumnWidthPreferenceField(isDetailTable)
   const getPreference = useUserPreferenceStore.getState().getPreference
-  const fromPref = getPreference<Record<string, number> | undefined>(
-    uniTableColumnWidthPreferencePath(tableId, field),
-    undefined,
-  )
+  const fromEntry = readUiTablePreferenceEntry(
+    useUserPreferenceStore.getState().preferences,
+    tableId,
+  )?.[field]
+  const fromPref =
+    fromEntry && typeof fromEntry === 'object'
+      ? (fromEntry as Record<string, number>)
+      : getPreference<Record<string, number> | undefined>(
+          uniTableColumnWidthPreferencePath(tableId, field),
+          undefined,
+        )
   if (!isColumnWidthPreferenceEmpty(fromPref)) {
     return { ...(fromPref as Record<string, number>) }
   }

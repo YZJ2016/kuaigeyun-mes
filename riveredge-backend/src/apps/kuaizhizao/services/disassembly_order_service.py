@@ -10,7 +10,7 @@ Date: 2026-02-26
 
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 from decimal import Decimal
 
 from tortoise.transactions import in_transaction
@@ -29,6 +29,23 @@ from apps.kuaizhizao.schemas.disassembly_order import (
 )
 
 from apps.common.base_service import AppBaseService
+from apps.kuaizhizao.services.warehouse_service import (
+    _convert_line_to_posting_quantities,
+    _document_line_dual_quantity_update_fields,
+    _inventory_posting_call_kwargs,
+    _load_materials_by_ids,
+)
+from apps.kuaizhizao.utils.assembly_line_fields import (
+    apply_component_line_warehouse_update,
+    batch_date_pair,
+    next_component_line_no,
+    resolve_component_line_write_fields,
+)
+from apps.kuaizhizao.utils.document_line_location import resolve_inbound_posting_location
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
+)
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
 from infra.services.business_config_service import BusinessConfigService
 from core.utils.timezone_utils import resolve_business_datetime, today_site_str
@@ -56,6 +73,12 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
                 prefix=f"CXD{today}"
             )
             user_info = await self.get_user_info(created_by)
+            # 部门：传了按部门主数据落快照；没传取制单人所在部门
+            department_snapshot = await resolve_department_snapshot(
+                department_id=order_data.department_id,
+                staff_user_id=None,
+                fallback_user_id=created_by,
+            )
 
             order = await DisassemblyOrder.create(
                 tenant_id=tenant_id,
@@ -63,6 +86,7 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
                 code=code,
                 warehouse_id=order_data.warehouse_id,
                 warehouse_name=order_data.warehouse_name,
+                **department_snapshot,
                 disassembly_date=order_data.disassembly_date,
                 status="draft",
                 product_material_id=order_data.product_material_id,
@@ -74,6 +98,7 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
                 total_quantity=order_data.total_quantity or Decimal("0"),
                 total_items=0,
                 remarks=order_data.remarks,
+                attachments=order_data.attachments,
                 created_by=created_by,
                 created_by_name=user_info["name"],
                 updated_by=created_by,
@@ -128,7 +153,13 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
 
             user_info = await self.get_user_info(updated_by)
 
-            for field, value in order_data.model_dump(exclude_unset=True).items():
+            update_fields = order_data.model_dump(exclude_unset=True)
+            update_fields.pop("department_id", None)
+            update_fields.pop("department_name", None)
+            # 部门：显式传了（含传空）按请求体落快照；没传保留原值
+            if "department_id" in order_data.model_fields_set:
+                update_fields.update(await snapshot_department_field(order_data.department_id))
+            for field, value in update_fields.items():
                 setattr(order, field, value)
 
             order.updated_by = updated_by
@@ -226,6 +257,15 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
 
             amount = item_data.quantity * item_data.unit_price
 
+            line_fields = await resolve_component_line_write_fields(
+                tenant_id,
+                item_data,
+                order=order,
+                line_no=item_data.line_no
+                or await next_component_line_no(
+                    DisassemblyOrderItem, tenant_id, fk_field="disassembly_order_id", header_id=order_id
+                ),
+            )
             item = await DisassemblyOrderItem.create(
                 tenant_id=tenant_id,
                 uuid=str(uuid.uuid4()),
@@ -241,6 +281,7 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
                 else None,
                 status="pending",
                 remarks=item_data.remarks,
+                **line_fields,
             )
 
             await self._update_order_statistics(tenant_id, order_id)
@@ -269,9 +310,26 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
             if item_data.unit_price is not None:
                 item.unit_price = item_data.unit_price
             if item_data.batch_number is not None:
-                item.batch_number = str(item_data.batch_number).strip() or None
+                new_batch = str(item_data.batch_number).strip() or None
+                if new_batch != (item.batch_number or None):
+                    # 换了批号：生产日期 / 有效期跟着新批号走
+                    item.production_date, item.expiry_date = await batch_date_pair(
+                        tenant_id, int(item.material_id), new_batch
+                    )
+                item.batch_number = new_batch
             if item_data.remarks is not None:
                 item.remarks = item_data.remarks
+            # 规格 / 单位 / 仓库 / 库位 / 副数量：请求体显式带了才改
+            fields_set = item_data.model_fields_set
+            for field in ("material_spec", "material_unit"):
+                if field in fields_set:
+                    setattr(item, field, getattr(item_data, field) or None)
+            await apply_component_line_warehouse_update(
+                tenant_id, item, item_data,
+                order_model=DisassemblyOrder, order_fk_field="disassembly_order_id",
+            )
+            for key, value in _document_line_dual_quantity_update_fields(item_data).items():
+                setattr(item, key, value)
 
             item.amount = item.quantity * item.unit_price
             await item.save()
@@ -340,13 +398,13 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
             if not items:
                 raise ValidationError("拆卸单没有待产出的明细")
 
-            # 调用统一库存服务：消耗成品、增加组件
+            # 调用统一库存服务：消耗成品、增加组件（已在外层事务内，用非独立事务的过账入口）
             from apps.kuaizhizao.services.inventory_service import InventoryService
 
             user_info = await self.get_user_info(executed_by)
             operator_name = user_info["name"]
 
-            await InventoryService.decrease_stock(
+            await InventoryService._decrease_stock_no_atomic(
                 tenant_id=tenant_id,
                 material_id=order.product_material_id,
                 quantity=order.total_quantity,
@@ -367,12 +425,41 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
                 if getattr(order.disassembly_date, "date", None)
                 else None
             )
+            # 行数量是行单位数量：按物料多单位规则换算成库存单位数量再加账
+            material_by_id = await _load_materials_by_ids(
+                tenant_id, [int(item.material_id) for item in items]
+            )
+            # 入库库位：行上选了就校验归属本仓，没选按仓库默认库位（同仓只解析一次）
+            inbound_location_cache: Dict[int, Tuple[int, str]] = {}
             for item in items:
-                await InventoryService.increase_stock(
+                wh_id = getattr(item, "warehouse_id", None)
+                if not wh_id:
+                    raise ValidationError(
+                        f"组件 {item.material_code} 未选择入库仓库，无法执行拆卸"
+                    )
+                posting = _convert_line_to_posting_quantities(
+                    quantity=item.quantity,
+                    material_unit=getattr(item, "material_unit", None),
+                    material=material_by_id.get(int(item.material_id)),
+                    item=item,
+                )
+                loc_id, loc_code = await resolve_inbound_posting_location(
+                    tenant_id,
+                    int(wh_id),
+                    location_id=getattr(item, "location_id", None),
+                    location_code=getattr(item, "location_code", None),
+                    material_label=item.material_code or str(item.material_id),
+                    default_cache=inbound_location_cache,
+                )
+                item.location_id = loc_id
+                item.location_code = loc_code
+                await InventoryService._increase_stock_no_atomic(
                     tenant_id=tenant_id,
                     material_id=item.material_id,
-                    quantity=item.quantity,
-                    warehouse_id=order.warehouse_id,
+                    **_inventory_posting_call_kwargs(posting),
+                    warehouse_id=wh_id,
+                    location_id=loc_id,
+                    location_code=loc_code,
                     batch_no=(str(item.batch_number).strip() or None)
                     if item.batch_number
                     else None,
@@ -380,8 +467,9 @@ class DisassemblyOrderService(AppBaseService[DisassemblyOrder]):
                     source_doc_id=order_id,
                     source_doc_code=order.code,
                     movement_type="disassembly_receipt",
-                    to_warehouse_id=order.warehouse_id,
-                    ledger_production_date=ledger_date,
+                    to_warehouse_id=wh_id,
+                    ledger_production_date=getattr(item, "production_date", None) or ledger_date,
+                    ledger_expiry_date=getattr(item, "expiry_date", None),
                     operator_id=executed_by,
                     operator_name=operator_name,
                 )

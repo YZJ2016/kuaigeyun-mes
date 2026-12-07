@@ -17,6 +17,7 @@ from apps.kuaizhizao.models.mixins.document_line_partner_material import (
 from apps.kuaizhizao.models.mixins.document_line_dual_quantity import (
     DocumentLineDualQuantityMixin,
 )
+from apps.kuaizhizao.constants.price_type import DEFAULT_PURCHASE_PRICE_TYPE
 from apps.kuaizhizao.constants.purchase_inquiry import (
     PurchaseInquiryStatus,
     PurchaseInquiryVendorStatus,
@@ -61,6 +62,11 @@ class PurchaseInquiry(BaseModel):
     payment_method = fields.CharField(max_length=50, null=True, description="付款方式")
     payment_terms = fields.CharField(max_length=100, null=True, description="付款条件")
     trade_mode = fields.CharField(max_length=50, null=True, description="成交方式")
+    price_type = fields.CharField(
+        max_length=20,
+        default=DEFAULT_PURCHASE_PRICE_TYPE,
+        description="价格类型（含税/未税）：供应商报价单价的口径，转单时带给采购订单",
+    )
 
     source_type = fields.CharField(max_length=50, null=True, description="来源类型")
     source_id = fields.IntField(null=True, description="来源ID")
@@ -105,6 +111,7 @@ class PurchaseInquiryItem(
     tenant_id = fields.IntField(description="租户ID")
     inquiry_id = fields.IntField(description="询价单ID")
 
+    line_no = fields.IntField(default=1, description="行号")
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
     material_name = fields.CharField(max_length=200, description="物料名称")
@@ -119,6 +126,7 @@ class PurchaseInquiryItem(
     purchase_order_id = fields.IntField(null=True, description="转单后采购订单ID")
     purchase_order_item_id = fields.IntField(null=True, description="转单后采购订单行ID")
     notes = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(null=True, description="行附件列表")
 
     class Meta:
         table = "apps_kuaizhizao_purchase_inquiry_items"

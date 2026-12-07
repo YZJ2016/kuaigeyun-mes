@@ -29,6 +29,7 @@ class PurchaseReceiptItem(
     """
     tenant_id = fields.IntField(description="租户ID")
     receipt_id = fields.IntField(description="入库单ID")
+    line_no = fields.IntField(default=1, description="行号")
 
     # 采购订单明细关联
     purchase_order_item_id = fields.IntField(null=True, description="采购订单明细ID（空白建单可空）")
@@ -77,6 +78,9 @@ class PurchaseReceiptItem(
     qualified_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="合格数量")
     unqualified_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="不合格数量")
     quality_status = fields.CharField(max_length=20, default="合格", description="质量状态")
+    # 质量要求承接采购订单行 / 收货通知行，入库验收时据此核对
+    inspection_required = fields.BooleanField(null=True, description="是否检验（承接采购订单行 / 收货通知行）")
+    quality_requirements = fields.TextField(null=True, description="质量要求（承接采购订单行 / 收货通知行）")
 
     # 行级入库仓库（可与表头不同；确认入库过账时优先于表头）
     warehouse_id = fields.IntField(null=True, description="行入库仓库ID")

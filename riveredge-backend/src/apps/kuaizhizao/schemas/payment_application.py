@@ -12,6 +12,7 @@ from core.schemas.base import BaseSchema, UuidStrCoerceMixin
 
 
 class PaymentApplicationLineBase(BaseModel):
+    line_no: Optional[int] = Field(None, ge=1, alias="lineNo", description="行号（没传时按明细顺序编号）")
     source_type: str = Field(..., max_length=50, alias="sourceType", description="来源类型")
     source_id: Optional[int] = Field(None, alias="sourceId", description="来源ID")
     source_code: Optional[str] = Field(None, max_length=50, alias="sourceCode", description="来源编码")
@@ -68,9 +69,9 @@ class PaymentApplicationPurchaseOrderSource(BaseModel):
 
 class PaymentApplicationLineResponse(PaymentApplicationLineBase):
     id: int
-    line_no: int
-    paid_amount: Optional[Decimal] = None
-    max_request_amount: Optional[Decimal] = None
+    line_no: int = Field(..., alias="lineNo")
+    paid_amount: Optional[Decimal] = Field(None, alias="paidAmount")
+    max_request_amount: Optional[Decimal] = Field(None, alias="maxRequestAmount")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -86,6 +87,8 @@ class PaymentApplicationCreate(BaseModel):
     applicant_name: Optional[str] = Field(None, alias="applicantName")
     department_id: Optional[int] = Field(None, alias="departmentId")
     department_name: Optional[str] = Field(None, max_length=200, alias="departmentName")
+    buyer_id: Optional[int] = Field(None, alias="buyerId")
+    buyer_name: Optional[str] = Field(None, max_length=100, alias="buyerName")
     supplier_account_name: Optional[str] = Field(None, alias="supplierAccountName")
     supplier_bank_name: Optional[str] = Field(None, alias="supplierBankName")
     supplier_bank_account: Optional[str] = Field(None, alias="supplierBankAccount")
@@ -102,6 +105,10 @@ class PaymentApplicationCreate(BaseModel):
         description="税率百分比（与采购订单行一致）",
     )
     payment_terms: Optional[str] = Field(None, alias="paymentTerms")
+    # 币种 / 汇率 / 付款账户：没传时随来源采购订单带入
+    currency: Optional[str] = Field(None, min_length=1, max_length=10, alias="currency")
+    exchange_rate: Optional[Decimal] = Field(None, gt=0, alias="exchangeRate")
+    bank_account_id: Optional[int] = Field(None, alias="bankAccountId", description="付款账户（本方出款银行账户ID）")
     notes: Optional[str] = None
     require_payment_voucher: bool = Field(
         False,
@@ -129,6 +136,8 @@ class PaymentApplicationUpdate(BaseModel):
     expected_payment_date: Optional[date] = Field(None, alias="expectedPaymentDate")
     department_id: Optional[int] = Field(None, alias="departmentId")
     department_name: Optional[str] = Field(None, max_length=200, alias="departmentName")
+    buyer_id: Optional[int] = Field(None, alias="buyerId")
+    buyer_name: Optional[str] = Field(None, max_length=100, alias="buyerName")
     supplier_account_name: Optional[str] = Field(None, alias="supplierAccountName")
     supplier_bank_name: Optional[str] = Field(None, alias="supplierBankName")
     supplier_bank_account: Optional[str] = Field(None, alias="supplierBankAccount")
@@ -139,6 +148,9 @@ class PaymentApplicationUpdate(BaseModel):
     invoice_status: Optional[str] = Field(None, alias="invoiceStatus")
     tax_rate: Optional[Decimal] = Field(None, ge=0, le=100, alias="taxRate")
     payment_terms: Optional[str] = Field(None, alias="paymentTerms")
+    currency: Optional[str] = Field(None, min_length=1, max_length=10, alias="currency")
+    exchange_rate: Optional[Decimal] = Field(None, gt=0, alias="exchangeRate")
+    bank_account_id: Optional[int] = Field(None, alias="bankAccountId")
     notes: Optional[str] = None
     require_payment_voucher: Optional[bool] = Field(
         None,
@@ -172,9 +184,13 @@ class PaymentApplicationResponse(UuidStrCoerceMixin, BaseSchema):
     applicant_name: Optional[str] = Field(None, alias="applicantName")
     department_id: Optional[int] = Field(None, alias="departmentId")
     department_name: Optional[str] = Field(None, max_length=200, alias="departmentName")
+    buyer_id: Optional[int] = Field(None, alias="buyerId")
+    buyer_name: Optional[str] = Field(None, alias="buyerName")
     total_request_amount: Optional[Decimal] = Field(None, alias="totalRequestAmount")
     paid_amount: Optional[Decimal] = Field(None, alias="paidAmount")
     remaining_amount: Optional[Decimal] = Field(None, alias="remainingAmount")
+    currency: str = Field("CNY", alias="currency")
+    exchange_rate: Optional[Decimal] = Field(None, alias="exchangeRate")
     status: str
     review_status: str = Field(..., alias="reviewStatus")
     reviewer_id: Optional[int] = Field(None, alias="reviewerId")
@@ -186,6 +202,7 @@ class PaymentApplicationResponse(UuidStrCoerceMixin, BaseSchema):
     supplier_bank_account: Optional[str] = Field(None, alias="supplierBankAccount")
     payment_reason: Optional[str] = Field(None, alias="paymentReason")
     payment_method: Optional[str] = Field(None, alias="paymentMethod")
+    bank_account_id: Optional[int] = Field(None, alias="bankAccountId")
     advance_payee_id: Optional[int] = Field(None, alias="advancePayeeId")
     advance_payee_name: Optional[str] = Field(None, alias="advancePayeeName")
     invoice_status: Optional[str] = Field(None, alias="invoiceStatus")

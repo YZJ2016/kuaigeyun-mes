@@ -21,6 +21,7 @@ from apps.kuaizhizao.services.document_action_policy.types import ReceiptNoticeC
 class ReceiptNoticeBase(BaseSchema):
     """收货通知单基础schema"""
     notice_code: Optional[str] = Field(None, max_length=50, description="通知单编码（可选，不提供则自动生成）")
+    notice_date: Optional[date] = Field(None, description="通知日期（不传取创建当天）")
     purchase_order_id: int = Field(..., description="采购订单ID")
     purchase_order_code: str = Field(..., max_length=50, description="采购订单编码")
     supplier_id: int = Field(..., description="供应商ID")
@@ -32,6 +33,8 @@ class ReceiptNoticeBase(BaseSchema):
     warehouse_id: Optional[int] = Field(None, description="入库仓库ID")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="入库仓库名称")
     planned_receipt_date: Optional[date] = Field(None, description="计划收货日期")
+    currency: str = Field("CNY", max_length=10, description="币种（未传取来源采购订单）")
+    exchange_rate: float = Field(1, gt=0, description="汇率（未传取来源采购订单）")
     status: str = Field("待收货", max_length=20, description="通知状态")
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
@@ -45,6 +48,7 @@ class ReceiptNoticeCreate(ReceiptNoticeBase):
 class ReceiptNoticeUpdate(BaseSchema):
     """收货通知单更新 schema（字段均可选，与 service exclude_unset 部分更新一致）。"""
     notice_code: Optional[str] = Field(None, max_length=50, description="通知单编码")
+    notice_date: Optional[date] = Field(None, description="通知日期")
     purchase_order_id: Optional[int] = Field(None, description="采购订单ID")
     purchase_order_code: Optional[str] = Field(None, max_length=50, description="采购订单编码")
     supplier_id: Optional[int] = Field(None, description="供应商ID")
@@ -56,6 +60,8 @@ class ReceiptNoticeUpdate(BaseSchema):
     warehouse_id: Optional[int] = Field(None, description="入库仓库ID")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="入库仓库名称")
     planned_receipt_date: Optional[date] = Field(None, description="计划收货日期")
+    currency: Optional[str] = Field(None, max_length=10, description="币种")
+    exchange_rate: Optional[float] = Field(None, gt=0, description="汇率")
     status: Optional[str] = Field(None, max_length=20, description="通知状态")
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
@@ -114,18 +120,30 @@ class ReceiptNoticeStatisticsResponse(BaseSchema):
 
 class ReceiptNoticeItemBase(BaseSchema):
     """收货通知单明细基础schema"""
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
     material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
+    material_model: Optional[str] = Field(None, max_length=200, description="物料型号")
+    partner_material_code: Optional[str] = Field(None, max_length=100, description="供应商料号")
+    partner_material_name: Optional[str] = Field(None, max_length=200, description="供应商品名")
     material_unit: str = Field(..., max_length=20, description="物料单位")
     notice_quantity: float = Field(..., gt=0, description="通知数量")
-    unit_price: float = Field(0, ge=0, description="单价")
-    total_amount: Optional[float] = Field(None, ge=0, description="金额")
+    unit_price: float = Field(0, ge=0, description="未税单价")
+    display_unit_price: Optional[float] = Field(None, ge=0, description="含税录入单价（承接采购订单行）")
+    tax_rate: Optional[float] = Field(None, ge=0, description="行税率（%），未传取来源采购订单行")
+    total_amount: Optional[float] = Field(None, ge=0, description="未税金额")
     purchase_order_item_id: Optional[int] = Field(None, description="采购订单明细ID")
     warehouse_id: Optional[int] = Field(None, description="行入库仓库ID")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="行入库仓库名称")
+    inspection_required: Optional[bool] = Field(None, description="是否检验（承接采购订单行）")
+    quality_requirements: Optional[str] = Field(None, description="质量要求（承接采购订单行）")
     notes: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[dict]] = Field(None, description="行附件列表")
+    aux_quantity: Optional[float] = Field(None, ge=0, description="副数量")
+    aux_unit: Optional[str] = Field(None, max_length=20, description="副单位")
+    unit_conversion_rate: Optional[float] = Field(None, gt=0, description="行换算率")
 
 
 class ReceiptNoticeItemCreate(ReceiptNoticeItemBase):

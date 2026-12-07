@@ -213,7 +213,7 @@ export const WorkOrderOperationsEditTable: React.FC<WorkOrderOperationsEditTable
       title: t('app.kuaizhizao.workOrder.opColOperation'),
       width: 156,
       render: (_: unknown, row: WorkOrderOperationFormRow) => (
-        <UniTableStackedPrimaryCell
+        <UniTableStackedPrimaryCell layout="stack"
           primary={row.operation_name?.trim() || row.operation_code?.trim() || '—'}
           secondary={[
             row.operation_code?.trim(),

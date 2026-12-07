@@ -27,7 +27,11 @@ class SalesContractItemCreate(BaseModel):
     unit_price: Decimal
     tax_rate: Decimal = Field(..., ge=0, le=100, description="税率（%，必填）")
     total_amount: Decimal
+    is_gift: bool = Field(False, description="是否赠品（赠品行单价与行金额为 0）")
+    gift_ref_unit_price: Optional[Decimal] = Field(None, ge=0, description="赠品参考单价")
     variant_attributes: Optional[dict] = None
+    # 行附件：订单补签合同时从订单行带入，合同释放到订单时带回
+    attachments: Optional[List[dict]] = Field(None, description="行附件列表")
     delivery_date: Optional[date] = None
     notes: Optional[str] = None
     aux_quantity: Optional[Decimal] = Field(None, ge=0, description="副数量")
@@ -38,6 +42,7 @@ class SalesContractItemCreate(BaseModel):
 class SalesContractItemResponse(SalesContractItemCreate):
     unit_price: Optional[Decimal] = None
     total_amount: Optional[Decimal] = None
+    gift_ref_unit_price: Optional[Decimal] = None
     id: int
     uuid: str
     tenant_id: int
@@ -93,12 +98,15 @@ class SalesContractCreate(BaseModel):
     exchange_rate: Decimal = Field(default=Decimal("1"), gt=0, description="汇率（1 外币 = N 本位币，默认 1）")
     salesman_id: Optional[int] = None
     salesman_name: Optional[str] = None
+    department_id: Optional[int] = None
+    department_name: Optional[str] = None
     shipping_address: Optional[str] = None
     shipping_method: Optional[str] = None
     payment_terms: Optional[str] = None
     term_group_id: Optional[int] = None
     contract_terms: Optional[List[SalesContractTermSnapshot]] = None
     quotation_id: Optional[int] = None
+    project_name: Optional[str] = Field(None, max_length=200, description="项目名称（释放到订单时带走）")
     total_amount: Optional[Decimal] = Field(
         None,
         description="合同总金额（金额总框必填；数量框架可由明细汇总）",
@@ -125,11 +133,14 @@ class SalesContractUpdate(BaseModel):
     exchange_rate: Optional[Decimal] = Field(None, gt=0, description="汇率（1 外币 = N 本位币）")
     salesman_id: Optional[int] = None
     salesman_name: Optional[str] = None
+    department_id: Optional[int] = None
+    department_name: Optional[str] = None
     shipping_address: Optional[str] = None
     shipping_method: Optional[str] = None
     payment_terms: Optional[str] = None
     term_group_id: Optional[int] = None
     contract_terms: Optional[List[SalesContractTermSnapshot]] = None
+    project_name: Optional[str] = Field(None, max_length=200, description="项目名称")
     total_amount: Optional[Decimal] = Field(
         None,
         description="合同总金额（金额总框可手填）",
@@ -159,6 +170,10 @@ class SalesContractResponse(BaseSchema):
     total_quantity: Decimal
     total_amount: Optional[Decimal] = None
     discount_amount: Optional[Decimal] = None
+    # 未税金额 / 税额：由明细行拆分汇总，只读返回（建单 / 保存接口不收）
+    untaxed_amount: Optional[Decimal] = Field(Decimal("0"), description="未税金额（明细行拆分汇总，折扣前）")
+    tax_amount: Optional[Decimal] = Field(Decimal("0"), description="税额（明细行拆分汇总）")
+    project_name: Optional[str] = None
     released_quantity: Decimal
     released_amount: Optional[Decimal] = None
     released_sales_order_codes: List[str] = Field(
@@ -178,6 +193,8 @@ class SalesContractResponse(BaseSchema):
     review_remarks: Optional[str] = None
     salesman_id: Optional[int] = None
     salesman_name: Optional[str] = None
+    department_id: Optional[int] = None
+    department_name: Optional[str] = None
     shipping_address: Optional[str] = None
     shipping_method: Optional[str] = None
     payment_terms: Optional[str] = None

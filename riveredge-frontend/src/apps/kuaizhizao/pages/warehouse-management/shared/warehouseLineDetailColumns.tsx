@@ -3,9 +3,15 @@
  */
 
 import type { ReactNode } from 'react';
+import { Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { TFunction } from 'i18next';
 import { formatCurrencyAmount, formatCurrencyPrice, formatQuantity } from '../../../../../utils/format';
+import { buildDocumentLineAuxQuantityDetailColumn } from '../../../../../components/quantity-with-unit';
+import {
+  formatVariantAttributesSummary,
+  parseVariantAttributesValue,
+} from '../../../../master-data/components/VariantAttributeFields';
 import { purchaseReceiptDetailUnitPriceIncl } from '../../purchase-management/shared/purchaseOrderAmounts';
 import {
   buildDocumentLineAttachmentsDrawerColumn,
@@ -231,6 +237,13 @@ export function buildInboundHubDetailLineColumns(
   if (receiptType === 'purchase') {
     return withTracking(
       [
+        {
+          // 行号：下推 / 取单沿用来源行行号，手工建单按明细顺序
+          title: t('app.kuaizhizao.salesOrder.lineNo'),
+          dataIndex: 'line_no',
+          width: 56,
+          render: (v: unknown) => dash(v),
+        },
         ...materialCols,
         {
           title: t('app.kuaizhizao.warehouseInbound.col.actualQty'),
@@ -246,10 +259,27 @@ export function buildInboundHubDetailLineColumns(
           render: (_: unknown, row) => renderUnitCell(row),
         },
         ...buildPurchaseReceiptDetailFinanceColumns(t),
+        {
+          // 是否检验、质量要求承接收货通知行 / 订单行
+          title: t('app.kuaizhizao.purchaseOrder.form.qualityRequirements'),
+          dataIndex: 'quality_requirements',
+          width: 140,
+          ellipsis: true,
+          render: (v: unknown) => dash(v),
+        },
+        {
+          title: t('app.kuaizhizao.purchaseOrder.col.inspectionRequired'),
+          dataIndex: 'inspection_required',
+          width: 96,
+          align: 'center' as const,
+          render: (v: unknown) =>
+            v == null ? dash(v) : v ? t('common.yes') : t('common.no'),
+        },
+        // 行附件列是按宽松行类型声明的共用构件，这里按入库明细行类型收窄
         buildDocumentLineAttachmentsDrawerColumn(
           t,
           DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.purchaseReceipt,
-        ),
+        ) as ColumnsType<InboundHubDetailLineRow>[number],
       ],
       -3,
     );
@@ -428,7 +458,20 @@ export function buildOutboundHubDetailLineColumns(
         [
           { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 56 },
           { title: t('app.kuaizhizao.warehouseOutbound.col.materialCode'), dataIndex: 'material_code', width: 120 },
-          { title: t('app.kuaizhizao.warehouseOutbound.col.materialName'), dataIndex: 'material_name', width: 150 },
+          {
+            title: t('app.kuaizhizao.warehouseOutbound.col.materialName'),
+            dataIndex: 'material_name',
+            width: 150,
+            // 赠品行（来源订单行 / 通知行是赠品）标出来，金额为 0
+            render: (value: unknown, row: Record<string, unknown>) => (
+              <span>
+                {String(value ?? '')}
+                {row.is_gift ? (
+                  <Tag color="orange" style={{ marginLeft: 6 }}>{t('app.kuaizhizao.sales.isGift')}</Tag>
+                ) : null}
+              </span>
+            ),
+          },
           // 物料快照：规格 / 型号 / 客户料号 / 客户品名（沿用来源订单行、通知行的快照）
           {
             title: t('app.kuaizhizao.warehouseCommon.colSpec'),
@@ -464,6 +507,15 @@ export function buildOutboundHubDetailLineColumns(
             width: 120,
             ellipsis: true,
             render: (v: unknown) => dash(v),
+          },
+          {
+            // 属性（配置件）：随来源通知行 / 订单行带到出库行
+            title: t('app.kuaizhizao.salesOrder.variantAttributes'),
+            dataIndex: 'variant_attributes',
+            width: 140,
+            ellipsis: true,
+            render: (v: unknown) =>
+              dash(formatVariantAttributesSummary(parseVariantAttributesValue(v)) || null),
           },
           {
             title: t('app.kuaizhizao.warehouseOutbound.col.deliveryQty'),

@@ -13,6 +13,7 @@ import {
   Row,
   Space,
   Spin,
+  Tag,
   Tooltip,
   Typography,
 } from 'antd';
@@ -44,6 +45,7 @@ import {
   DocumentFormPageHeaderActions,
   DocumentFormPageLayout,
 } from '../../../../../components/layout-templates';
+import { DictionarySelect } from '../../../../../components/dictionary-select';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
@@ -59,6 +61,7 @@ import {
   buildDocumentLineAttachmentsFormColumn,
   DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY,
 } from '../../../components/documentLineAttachmentsColumns';
+import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
 import {
   DOCUMENT_DETAIL_COL_WIDTH,
   DOCUMENT_DETAIL_CONTROL_SIZE,
@@ -77,6 +80,10 @@ import {
   lineLocationSelectionRequired,
 } from '../../../../../components/uni-wh-dropdown';
 import { CustomerSelectDropdown } from '../../../../master-data/components/CustomerSelectDropdown';
+import {
+  formatVariantAttributesSummary,
+  parseVariantAttributesValue,
+} from '../../../../master-data/components/VariantAttributeFields';
 import { partnerPaymentMethodSelectOptions } from '../../../../master-data/utils/partner-static-labels';
 import { PaymentMethodWithMixFormItems } from '../../../components/PaymentMethodWithMixFormItems';
 import { validatePaymentMethodMix } from '../../../../master-data/utils/paymentMethodMix';
@@ -165,6 +172,10 @@ const defaultLineItem = {
   batch_managed: false,
   serial_managed: false,
   material_uuid: undefined as string | undefined,
+  // 赠品标记 / 参考价 / 属性随来源行带到出库行：行上只读，登记成表单字段，提交与重置才跟着行走
+  is_gift: false,
+  gift_ref_unit_price: undefined as number | undefined,
+  variant_attributes: undefined as Record<string, unknown> | undefined,
   serial_numbers: undefined as string[] | undefined,
   aux_quantity: undefined,
   aux_unit: undefined,
@@ -989,6 +1000,12 @@ export const SalesDeliveryCreateModal: React.FC = () => {
               line.partner_material_name != null ? String(line.partner_material_name) : '',
             customer_order_no:
               line.customer_order_no != null ? String(line.customer_order_no) : undefined,
+            is_gift: Boolean(line.is_gift),
+            gift_ref_unit_price:
+              line.gift_ref_unit_price != null && Number.isFinite(Number(line.gift_ref_unit_price))
+                ? Number(line.gift_ref_unit_price)
+                : undefined,
+            variant_attributes: parseVariantAttributesValue(line.variant_attributes),
             material_unit: String(line.material_unit ?? ''),
             delivery_quantity: Number(line.delivery_quantity) || 1,
             unit_price: Number(line.unit_price) || 0,
@@ -1031,6 +1048,11 @@ export const SalesDeliveryCreateModal: React.FC = () => {
           customer_phone: detail.customer_phone != null ? String(detail.customer_phone) : undefined,
           shipping_address:
             detail.shipping_address != null ? String(detail.shipping_address) : undefined,
+          shipping_method:
+            detail.shipping_method != null ? String(detail.shipping_method) : undefined,
+          carrier: detail.carrier != null ? String(detail.carrier) : undefined,
+          tracking_number:
+            detail.tracking_number != null ? String(detail.tracking_number) : undefined,
           revenue_recognition:
             detail.revenue_recognition ?? orgRevenueRecognitionDefault,
           deliverer_id: detailDelivererId ?? defaultPerson.id,
@@ -1040,6 +1062,9 @@ export const SalesDeliveryCreateModal: React.FC = () => {
           currency_code: String(detail.currency_code ?? 'CNY').trim() || 'CNY',
           exchange_rate: Number(detail.exchange_rate) > 0 ? Number(detail.exchange_rate) : 1,
           notes: String(detail.notes ?? ''),
+          attachments: mapAttachmentsToUploadList(
+            detail.attachments as Parameters<typeof mapAttachmentsToUploadList>[0],
+          ),
           items: items.length ? items : [{ ...defaultLineItem }],
         });
         editLineIdsRef.current = items.map((row) => Number(row.id) || 0);
@@ -1191,6 +1216,52 @@ export const SalesDeliveryCreateModal: React.FC = () => {
       },
       ...buildDocumentDetailSpecModelFormColumns(t),
       ...buildDocumentDetailPartnerMaterialFormColumns(t, 'customer'),
+      {
+        // 属性（配置件）与赠品标记：随来源订单行 / 通知行带到出库行，这里只读
+        title: t('app.kuaizhizao.salesOrder.variantAttributes'),
+        dataIndex: 'variant_attributes',
+        width: 148,
+        ...DOCUMENT_DETAIL_TEXT_COL,
+        render: (_: unknown, __: unknown, index: number) => (
+          <AntForm.Item
+            noStyle
+            shouldUpdate={(prev, curr) =>
+              prev?.items?.[index]?.variant_attributes !== curr?.items?.[index]?.variant_attributes ||
+              prev?.items?.[index]?.is_gift !== curr?.items?.[index]?.is_gift
+            }
+          >
+            {({ getFieldValue }) => {
+              const row = getFieldValue(['items', index]) ?? {};
+              const summary = formatVariantAttributesSummary(
+                parseVariantAttributesValue(row.variant_attributes),
+              );
+              return (
+                <span>
+                  <AntForm.Item name={[index, 'is_gift']} hidden getValueProps={(v) => ({ value: v ? 1 : 0 })} getValueFromEvent={(v) => Boolean(v)}>
+                    <Input />
+                  </AntForm.Item>
+                  <AntForm.Item name={[index, 'gift_ref_unit_price']} hidden>
+                    <InputNumber />
+                  </AntForm.Item>
+                  <AntForm.Item
+                    name={[index, 'variant_attributes']}
+                    hidden
+                    getValueProps={(v) => ({ value: v == null ? '' : JSON.stringify(v) })}
+                  >
+                    <Input />
+                  </AntForm.Item>
+                  {row.is_gift ? (
+                    <Tag color="orange" style={{ marginRight: summary ? 6 : 0 }}>
+                      {t('app.kuaizhizao.sales.isGift')}
+                    </Tag>
+                  ) : null}
+                  {summary || (row.is_gift ? '' : '-')}
+                </span>
+              );
+            }}
+          </AntForm.Item>
+        ),
+      },
       {
         title: t('app.kuaizhizao.salesOrder.customerOrderNo'),
         dataIndex: 'customer_order_no',
@@ -1811,7 +1882,13 @@ export const SalesDeliveryCreateModal: React.FC = () => {
         await warehouseApi.salesDelivery.update(String(editingId), {
           customer_id: customerId,
           customer_name: String(values.customer_name ?? '').trim(),
+          customer_contact: String(values.customer_contact ?? '').trim() || undefined,
+          customer_phone: String(values.customer_phone ?? '').trim() || undefined,
+          customer_order_no: String(values.customer_order_no ?? '').trim() || undefined,
           shipping_address: String(values.shipping_address ?? '').trim() || undefined,
+          shipping_method: String(values.shipping_method ?? '').trim() || undefined,
+          carrier: String(values.carrier ?? '').trim() || undefined,
+          tracking_number: String(values.tracking_number ?? '').trim() || undefined,
           warehouse_id: headerWhId,
           warehouse_name: headerWhName,
           delivery_time: deliveryTime,
@@ -1826,6 +1903,7 @@ export const SalesDeliveryCreateModal: React.FC = () => {
               ? Number(values.payment_acceptance_percent)
               : undefined,
           notes: String(values.notes ?? '').trim() || undefined,
+          attachments: normalizeDocumentAttachments(values.attachments as any),
           price_type: String(values.price_type ?? DEFAULT_SALES_PRICE_TYPE),
           items: validItems.map((it) => {
             const qty = Number(it.delivery_quantity) || 0;
@@ -1877,6 +1955,9 @@ export const SalesDeliveryCreateModal: React.FC = () => {
           customer_contact: String(values.customer_contact ?? '').trim() || undefined,
           customer_phone: String(values.customer_phone ?? '').trim() || undefined,
           shipping_address: String(values.shipping_address ?? '').trim() || undefined,
+          shipping_method: String(values.shipping_method ?? '').trim() || undefined,
+          carrier: String(values.carrier ?? '').trim() || undefined,
+          tracking_number: String(values.tracking_number ?? '').trim() || undefined,
           revenue_recognition: values.revenue_recognition,
           // 表头仓仅列表汇总：取首行；真源在明细行
           warehouse_id: headerWhId,
@@ -1895,6 +1976,7 @@ export const SalesDeliveryCreateModal: React.FC = () => {
               ? Number(values.payment_acceptance_percent)
               : undefined,
           notes: String(values.notes ?? '').trim() || undefined,
+          attachments: normalizeDocumentAttachments(values.attachments as any),
           price_type: String(values.price_type ?? DEFAULT_SALES_PRICE_TYPE),
           items: validItems.flatMap((it) => {
             const qty = Number(it.delivery_quantity) || 0;
@@ -1924,6 +2006,13 @@ export const SalesDeliveryCreateModal: React.FC = () => {
                 it.unit_conversion_rate != null ? Number(it.unit_conversion_rate) : undefined,
               unit_price: price,
               tax_rate: taxRate,
+              // 赠品标记 / 参考价 / 属性随来源行带到出库行（后端没收到时也会从来源行带入）
+              is_gift: Boolean(it.is_gift),
+              gift_ref_unit_price:
+                it.gift_ref_unit_price != null && Number.isFinite(Number(it.gift_ref_unit_price))
+                  ? Number(it.gift_ref_unit_price)
+                  : undefined,
+              variant_attributes: it.variant_attributes ?? undefined,
               warehouse_id: lineWhId,
               warehouse_name: String(it.warehouse_name ?? '').trim() || undefined,
               location_id:
@@ -2188,6 +2277,34 @@ export const SalesDeliveryCreateModal: React.FC = () => {
           </Col>
         </Row>
       </SalesCustomerPartnerDetailBridge>
+      {/* 物流组：发货方式随订单带入可改；承运商 / 物流单号出库时填，下推送货单带走 */}
+      <Row gutter={16} wrap={false}>
+        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <DictionarySelect
+            dictionaryCode="SHIPPING_METHOD"
+            name="shipping_method"
+            label={t('app.kuaizhizao.salesOrder.shippingMethod')}
+            placeholder={t('app.kuaizhizao.salesOrder.selectShippingMethod')}
+            formRef={formRef}
+            hostResource={OUTBOUND_HOST_RESOURCE}
+            valueEqualsLabel={false}
+          />
+        </Col>
+        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <ProFormText
+            name="carrier"
+            label={t('app.kuaizhizao.deliveryNote.col.carrier')}
+            fieldProps={{ maxLength: 100 }}
+          />
+        </Col>
+        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <ProFormText
+            name="tracking_number"
+            label={t('app.kuaizhizao.deliveryNote.col.trackingNumber')}
+            fieldProps={{ maxLength: 100 }}
+          />
+        </Col>
+      </Row>
           </div>
         </div>
       </DetailDrawerSection>
@@ -2212,6 +2329,9 @@ export const SalesDeliveryCreateModal: React.FC = () => {
           />
         </Col>
       </Row>
+      <DetailDrawerSection titleAccent title={t('app.uniDetail.sectionAttachments')} marginBottom={0}>
+        <DocumentAttachmentsField category="sales_delivery_attachments" label={false} />
+      </DetailDrawerSection>
         </ProForm>
       </Spin>
     </DocumentFormPageLayout>

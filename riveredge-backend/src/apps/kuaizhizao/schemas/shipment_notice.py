@@ -18,13 +18,14 @@ from core.schemas.base import BaseSchema
 from apps.kuaizhizao.schemas.document_line_dual_quantity import (
     DocumentLineDualQuantitySchemaMixin,
 )
+from apps.kuaizhizao.schemas.document_staff import DocumentStaffSchemaMixin
 
 from apps.kuaizhizao.services.document_action_policy.types import ShipmentNoticeCapabilities
 
 
 # === 发货通知单 ===
 
-class ShipmentNoticeBase(BaseSchema):
+class ShipmentNoticeBase(DocumentStaffSchemaMixin, BaseSchema):
     """发货通知单基础schema"""
     notice_code: Optional[str] = Field(None, max_length=50, description="通知单编码（可选，不提供则自动生成）")
     sales_order_id: int = Field(..., description="销售订单ID")
@@ -33,10 +34,13 @@ class ShipmentNoticeBase(BaseSchema):
     customer_name: str = Field(..., max_length=200, description="客户名称")
     customer_contact: Optional[str] = Field(None, max_length=100, description="客户联系人")
     customer_phone: Optional[str] = Field(None, max_length=50, description="客户电话")
+    # 来源订单的客户订单号 / 发货方式：建单时没传就从来源销售订单带入并落库
+    customer_order_no: Optional[str] = Field(None, max_length=100, description="客户订单号（来源销售订单）")
     warehouse_id: Optional[int] = Field(None, description="出库仓库ID")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="出库仓库名称")
     planned_ship_date: Optional[date] = Field(None, description="计划发货日期")
     shipping_address: Optional[str] = Field(None, description="收货地址")
+    shipping_method: Optional[str] = Field(None, max_length=50, description="发货方式（来源销售订单）")
     status: str = Field("待发货", max_length=20, description="通知状态")
     currency_code: Optional[str] = Field("CNY", max_length=20, description="币种代码")
     exchange_rate: Decimal = Field(default=Decimal("1"), gt=0, description="汇率（相对本位币）")
@@ -61,10 +65,12 @@ class ShipmentNoticeUpdate(BaseSchema):
     customer_name: Optional[str] = Field(None, max_length=200, description="客户名称")
     customer_contact: Optional[str] = Field(None, max_length=100, description="客户联系人")
     customer_phone: Optional[str] = Field(None, max_length=50, description="客户电话")
+    customer_order_no: Optional[str] = Field(None, max_length=100, description="客户订单号")
     warehouse_id: Optional[int] = Field(None, description="出库仓库ID")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="出库仓库名称")
     planned_ship_date: Optional[date] = Field(None, description="计划发货日期")
     shipping_address: Optional[str] = Field(None, description="收货地址")
+    shipping_method: Optional[str] = Field(None, max_length=50, description="发货方式")
     status: Optional[str] = Field(None, max_length=20, description="通知状态")
     currency_code: Optional[str] = Field(None, max_length=20, description="币种代码")
     exchange_rate: Optional[Decimal] = Field(None, gt=0, description="汇率（相对本位币）")
@@ -118,6 +124,9 @@ class ShipmentNoticeResponse(ShipmentNoticeBase):
     id: int = Field(..., description="通知单ID")
     tenant_id: int = Field(..., description="租户ID")
     review_status: Optional[str] = Field("草稿", description="审核状态")
+    # 未税金额 / 税额：由通知行拆分汇总，只读返回（建单 / 保存接口不收）
+    untaxed_amount: Optional[float] = Field(None, ge=0, description="未税金额（通知行拆分汇总）")
+    tax_amount: Optional[float] = Field(None, ge=0, description="税额（通知行拆分汇总）")
     notified_at: Optional[datetime] = Field(None, description="通知仓库时间")
     sales_delivery_id: Optional[int] = Field(None, description="销售出库单ID")
     sales_delivery_code: Optional[str] = Field(None, max_length=50, description="销售出库单编码")
@@ -176,6 +185,7 @@ class ShipmentNoticeItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     total_amount: Optional[float] = Field(None, ge=0, description="金额")
     is_gift: bool = Field(False, description="是否赠品")
     gift_ref_unit_price: Optional[float] = Field(None, ge=0, description="赠品参考单价")
+    variant_attributes: Optional[dict] = Field(None, description="属性（配置件专用，随来源销售订单行带入）")
     sales_order_item_id: Optional[int] = Field(None, description="销售订单明细ID")
     warehouse_id: Optional[int] = Field(None, description="行出库仓库ID")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="行出库仓库名称")

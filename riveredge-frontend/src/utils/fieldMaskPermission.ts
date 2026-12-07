@@ -14,6 +14,9 @@ const AMOUNT_COLUMNS = new Set([
   'total_amount',
   'tax_amount',
   'untaxed_amount',
+  // 价税合计与含税录入价同样是金额：隐藏金额时不能经这两列看到单价 / 合计
+  'net_amount',
+  'display_unit_price',
   'unit_price',
   'price',
   'amount_with_tax',

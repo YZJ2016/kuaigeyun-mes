@@ -29,7 +29,7 @@ import {
   ProFormSwitch,
   type ProFormInstance,
 } from '@ant-design/pro-components';
-import { App, Button, Tag, Space, Modal, Spin, Table, Row, Col, InputNumber, Descriptions, Typography, Form } from 'antd';
+import { App, Button, Tag, Space, Modal, Spin, Table, Row, Col, InputNumber, Descriptions, Typography, Form, Select } from 'antd';
 import { ArrowLeftOutlined, PlusOutlined, EyeOutlined, PlayCircleOutlined, CheckCircleOutlined, DatabaseOutlined, RollbackOutlined, SaveOutlined } from '@ant-design/icons';
 import { rowActionKind, rowActionLabelKeep } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
@@ -94,6 +94,9 @@ import {
   CustomFieldsDetailSection,
   hasCustomFieldsDetailContent,
 } from '../../../../../components/custom-fields';
+import { useWarehouseDepartmentOptions } from '../shared/warehouseDepartmentOptions';
+import { useWarehouseLocationOptions } from '../../../hooks/useWarehouseLocationOptions';
+import { formatApiErrorDetail } from '../../../../../services/api';
 
 const STOCKTAKING_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_stocktakings';
 
@@ -105,6 +108,9 @@ interface Stocktaking {
   kingdee_deficit_bill_no?: string | null;
   warehouse_id?: number;
   warehouse_name?: string;
+  /** 经办部门（id + 名称快照；没传时取制单人所在部门） */
+  department_id?: number;
+  department_name?: string;
   stocktaking_date?: string;
   status?: string;
   stocktaking_type?: string;
@@ -124,14 +130,20 @@ interface StocktakingItem {
   id?: number;
   uuid?: string;
   stocktaking_id?: number;
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
+  material_spec?: string;
   material_unit?: string;
   warehouse_id?: number;
   location_id?: number;
-  location_code?: string;
+  /** null = 旧明细没记库位；'' = 快照时该批次行未分库位 */
+  location_code?: string | null;
   batch_no?: string;
+  /** 所盘点批次的生产日期 / 有效期快照 */
+  production_date?: string;
+  expiry_date?: string;
   book_quantity?: number;
   actual_quantity?: number;
   difference_quantity?: number;
@@ -217,6 +229,13 @@ const StocktakingPage: React.FC = () => {
   const [savingItemId, setSavingItemId] = useState<number | null>(null);
   const [bulkSaving, setBulkSaving] = useState(false);
   const [editingActualQty, setEditingActualQty] = useState<Record<number, number>>({});
+  /** 没记库位的旧盘点明细：按库位分行记账的批次，完成盘点前在此补录库位 */
+  const [editingLocation, setEditingLocation] = useState<Record<number, { id?: number; code?: string }>>({});
+  const {
+    options: departmentOptions,
+    loading: departmentLoading,
+  } = useWarehouseDepartmentOptions(isFormPage);
+  const { locationOptionsFor } = useWarehouseLocationOptions();
 
   const [currentStocktakingForItem, setCurrentStocktakingForItem] = useState<Stocktaking | null>(null);
   const [inventoryRows, setInventoryRows] = useState<any[]>([]);
@@ -267,6 +286,10 @@ const StocktakingPage: React.FC = () => {
         stocktaking_type: standardValues.stocktaking_type || 'full',
         line_granularity: standardValues.line_granularity || 'batch',
         include_zero_stock: Boolean(standardValues.include_zero_stock),
+        department_id:
+          standardValues.department_id != null && Number(standardValues.department_id) > 0
+            ? Number(standardValues.department_id)
+            : undefined,
         remarks: standardValues.remarks,
         attachments: normalizeDocumentAttachments(standardValues.attachments),
       });
@@ -316,6 +339,7 @@ const StocktakingPage: React.FC = () => {
     setDetailLoading(true);
     setCurrentStocktaking(null);
     setEditingActualQty({});
+    setEditingLocation({});
     resetStocktakingDetailFieldValues();
     try {
       await refreshCurrentDetail(record.id);
@@ -496,11 +520,30 @@ const StocktakingPage: React.FC = () => {
     }
   };
 
+  /** 没记库位的旧明细上补录的库位先落库：完成盘点按库位编码定位要调整的台账行 */
+  const persistEditedLocation = useCallback(
+    async (item: StocktakingItem) => {
+      const draft = item.id != null ? editingLocation[item.id] : undefined;
+      if (!currentStocktaking?.id || item.id == null || !draft) return;
+      await stocktakingApi.updateItem(currentStocktaking.id.toString(), item.id.toString(), {
+        location_id: draft.id,
+        location_code: draft.code,
+      });
+      setEditingLocation((prev) => {
+        const next = { ...prev };
+        delete next[item.id as number];
+        return next;
+      });
+    },
+    [currentStocktaking, editingLocation],
+  );
+
   const handleSaveActualQuantity = async (item: StocktakingItem) => {
     if (!currentStocktaking?.id || !item.id) return;
     const actualQty = resolveItemActualQty(item);
     setSavingItemId(item.id);
     try {
+      await persistEditedLocation(item);
       await stocktakingApi.executeItem(
         currentStocktaking.id.toString(),
         item.id.toString(),
@@ -532,6 +575,7 @@ const StocktakingPage: React.FC = () => {
     try {
       for (const item of pending) {
         try {
+          await persistEditedLocation(item);
           await stocktakingApi.executeItem(
             stocktakingId.toString(),
             item.id.toString(),
@@ -582,9 +626,14 @@ const StocktakingPage: React.FC = () => {
             await refreshCurrentDetail(record.id!);
           }
         } catch (error: any) {
-          messageApi.error(error.message || t('app.kuaizhizao.stocktaking.msgCompleteFailed'));
+          // 后端的阻断原因要原样透出（如：旧明细没记库位、批次按库位分行记账，需先补录库位）
+          messageApi.error(
+            formatApiErrorDetail(error?.response?.data?.detail)
+              || error.message
+              || t('app.kuaizhizao.stocktaking.msgCompleteFailed'),
+          );
         }
-  };
+    };
 
   const executeWithdraw = async (record: Stocktaking) => {
     try {
@@ -852,6 +901,7 @@ const StocktakingPage: React.FC = () => {
       title: t('app.kuaizhizao.warehouseReports.colWarehouse'),
       dataIndex: 'warehouse_name',
     },
+    { title: t('app.kuaizhizao.warehouseCommon.colDepartment'), dataIndex: 'department_name' },
     {
       title: t('app.kuaizhizao.stocktaking.colStocktakingDate'),
       dataIndex: 'stocktaking_date',
@@ -878,6 +928,10 @@ const StocktakingPage: React.FC = () => {
         cancelled: { text: t('app.kuaizhizao.warehouseCommon.statusCancelled'), status: 'error' },
       },
     },
+    { title: t('app.kuaizhizao.stocktaking.colCompletedBy'), dataIndex: 'completed_by_name' },
+    { title: t('app.kuaizhizao.stocktaking.colCompletedAt'), dataIndex: 'completed_at', valueType: 'dateTime' },
+    { title: t('app.kuaizhizao.stocktaking.colApprovedBy'), dataIndex: 'approved_by_name' },
+    { title: t('app.kuaizhizao.stocktaking.colApprovedAt'), dataIndex: 'approved_at', valueType: 'dateTime' },
     {
       title: t('app.kuaizhizao.stocktaking.colTotalItems'),
       dataIndex: 'total_items',
@@ -926,6 +980,11 @@ const StocktakingPage: React.FC = () => {
 
   const detailItemColumns = useMemo(() => [
     {
+      title: t('app.kuaizhizao.salesOrder.lineNo'),
+      dataIndex: 'line_no',
+      width: 56,
+    },
+    {
       title: t('app.kuaizhizao.warehouseReports.colMaterialCode'),
       dataIndex: 'material_code',
       width: 120,
@@ -934,6 +993,12 @@ const StocktakingPage: React.FC = () => {
       title: t('app.kuaizhizao.warehouseReports.colMaterialName'),
       dataIndex: 'material_name',
       width: 150,
+    },
+    {
+      title: t('app.kuaizhizao.warehouseCommon.colSpec'),
+      dataIndex: 'material_spec',
+      width: 120,
+      render: (v: string) => v || '-',
     },
     {
       title: t('common.unit'),
@@ -945,6 +1010,61 @@ const StocktakingPage: React.FC = () => {
       dataIndex: 'batch_no',
       width: 100,
       render: (v: string) => v || '-',
+    },
+    {
+      // 库位是台账行的定位键：同一批次按库位分多行记账时，盘点差异只调整该库位行
+      title: t('app.kuaizhizao.warehouseOutbound.col.location'),
+      dataIndex: 'location_code',
+      width: 150,
+      render: (_: unknown, item: StocktakingItem) => {
+        const itemId = item.id!;
+        const draft = editingLocation[itemId];
+        const code = draft ? draft.code : item.location_code;
+        // 旧明细没记库位（null）且带批号：盘点中可补录（'' = 该批次不按库位记账）
+        const canPickLocation =
+          currentStocktaking?.status === 'in_progress' &&
+          item.status === 'pending' &&
+          canUpdate &&
+          !!item.batch_no &&
+          item.location_code == null;
+        if (!canPickLocation) {
+          return code ? <Typography.Text>{code}</Typography.Text> : '-';
+        }
+        const options = [
+          { label: t('app.kuaizhizao.stocktaking.optionUnlocated'), value: '' },
+          ...locationOptionsFor(currentStocktaking?.warehouse_id),
+        ];
+        return (
+          <Select
+            size="small"
+            style={{ width: '100%' }}
+            showSearch
+            optionFilterProp="label"
+            options={options}
+            value={draft ? draft.code : undefined}
+            placeholder={t('app.kuaizhizao.warehouseOutbound.field.selectLocation')}
+            onChange={(value: string) => {
+              const picked = options.find((o) => o.value === value);
+              setEditingLocation((prev) => ({
+                ...prev,
+                [itemId]: { code: value, id: picked && 'id' in picked ? picked.id : undefined },
+              }));
+            }}
+          />
+        );
+      },
+    },
+    {
+      title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+      dataIndex: 'production_date',
+      width: 110,
+      render: (v: string) => (v ? String(v).slice(0, 10) : '-'),
+    },
+    {
+      title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+      dataIndex: 'expiry_date',
+      width: 110,
+      render: (v: string) => (v ? String(v).slice(0, 10) : '-'),
     },
     {
       title: t('app.kuaizhizao.warehouseCommon.colSerialNo'),
@@ -1043,7 +1163,7 @@ const StocktakingPage: React.FC = () => {
         ) : null
       ),
     },
-  ], [t, currentStocktaking, editingActualQty, savingItemId, bulkSaving, canUpdate, resolveItemActualQty, quantityDecimals]);
+  ], [t, currentStocktaking, editingActualQty, editingLocation, locationOptionsFor, savingItemId, bulkSaving, canUpdate, resolveItemActualQty, quantityDecimals]);
 
   const detailCollaboration = useMemo(() => {
     if (!currentStocktaking) return undefined;
@@ -1175,7 +1295,16 @@ const StocktakingPage: React.FC = () => {
                 <Col span={12}>
                   <ProFormSwitch name="include_zero_stock" label={t('app.kuaizhizao.stocktaking.formIncludeZeroStock')} />
                 </Col>
-                <Col span={12} />
+                <Col span={12}>
+                  <ProFormSelect
+                    name="department_id"
+                    label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}
+                    placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+                    options={departmentOptions}
+                    fieldProps={{ loading: departmentLoading, showSearch: true, optionFilterProp: 'label' }}
+                    allowClear
+                  />
+                </Col>
               </Row>
               <CustomFieldsFormSection
                 customFields={stocktakingFormCustomFields}
@@ -1377,6 +1506,7 @@ const StocktakingPage: React.FC = () => {
           setDetailDrawerVisible(false);
           setCurrentStocktaking(null);
           setEditingActualQty({});
+          setEditingLocation({});
           setBulkSaving(false);
           resetStocktakingDetailFieldValues();
         }}

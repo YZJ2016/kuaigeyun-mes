@@ -21,6 +21,10 @@ import { buildDocumentLineAuxQuantityDetailColumn } from '../../../../../../comp
 import { formatQuantity } from '../../../../../../utils/format';
 import { getDeliveryNoticeLifecycle } from '../../../../utils/deliveryNoticeLifecycle';
 import {
+  formatVariantAttributesSummary,
+  parseVariantAttributesValue,
+} from '../../../../../master-data/components/VariantAttributeFields';
+import {
   KUAIZHIZAO_DELIVERY_NOTICE_FIELD_RESOURCE,
   renderWarehousePartyNameDisplay,
 } from '../../shared/warehouseAmountDisplay';
@@ -36,6 +40,13 @@ export type DeliveryNoticeDetailRecord = {
   customer_name?: string;
   customer_contact?: string;
   customer_phone?: string;
+  /** 来源销售订单的客户订单号：建单时带入 */
+  customer_order_no?: string | null;
+  /** 业务员 / 部门快照：建单时从来源出库单（其次订单）带入 */
+  salesman_id?: number | null;
+  salesman_name?: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
   planned_delivery_date?: string;
   /** 送货日期（单据日期） */
   notice_date?: string | null;
@@ -54,6 +65,9 @@ export type DeliveryNoticeDetailRecord = {
     material_model?: string | null;
     partner_material_code?: string | null;
     partner_material_name?: string | null;
+    is_gift?: boolean;
+    /** 行属性（配置件）：随来源出库行带入 */
+    variant_attributes?: Record<string, unknown> | string | null;
     material_unit?: string;
     notice_quantity?: number;
     unit_price?: number;
@@ -149,6 +163,9 @@ export const DeliveryNoticeDetailDrawer: React.FC<DeliveryNoticeDetailDrawerProp
         },
         { title: t('app.kuaizhizao.deliveryNote.field.contact'), dataIndex: 'customer_contact' },
         { title: t('app.kuaizhizao.deliveryNote.field.phone'), dataIndex: 'customer_phone' },
+        { title: t('app.kuaizhizao.salesOrder.customerOrderNo'), dataIndex: 'customer_order_no' },
+        { title: t('app.kuaizhizao.salesOrder.salesman'), dataIndex: 'salesman_name' },
+        { title: t('field.document.department'), dataIndex: 'department_name' },
         {
           title: t('app.kuaizhizao.deliveryNote.col.noticeDate'),
           dataIndex: 'notice_date',
@@ -180,8 +197,29 @@ export const DeliveryNoticeDetailDrawer: React.FC<DeliveryNoticeDetailDrawerProp
     () => [
       { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 64 },
       { title: t('app.kuaizhizao.warehouseOutbound.col.materialCode'), dataIndex: 'material_code', width: 120 },
-      { title: t('app.kuaizhizao.warehouseOutbound.col.materialName'), dataIndex: 'material_name', width: 150 },
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.col.materialName'),
+        dataIndex: 'material_name',
+        width: 150,
+        // 赠品行（来源出库行是赠品）标出来，金额为 0
+        render: (value: unknown, record: { is_gift?: boolean }) => (
+          <span>
+            {String(value ?? '')}
+            {record.is_gift ? (
+              <Tag color="orange" style={{ marginLeft: 6 }}>{t('app.kuaizhizao.sales.isGift')}</Tag>
+            ) : null}
+          </span>
+        ),
+      },
       ...buildDeliveryNoticeLineSnapshotColumns(t),
+      {
+        title: t('app.kuaizhizao.salesOrder.variantAttributes', '属性'),
+        dataIndex: 'variant_attributes',
+        width: 140,
+        ellipsis: true,
+        render: (value: unknown) =>
+          formatVariantAttributesSummary(parseVariantAttributesValue(value)) || '—',
+      },
       { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
       {
         title: t('common.quantity'),

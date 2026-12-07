@@ -24,6 +24,7 @@ from apps.kuaicaiwu.services.purchase_receipt_finance_pull_lines import (
 @pytest.mark.asyncio
 async def test_receipt_detail_lines_max_push_is_line_gross():
     receipt = SimpleNamespace(id=1, tax_rate=Decimal("13"), receipt_code="RK-001")
+    # 入库行税率必填且落库非空：结算只认行上税率，不再回查订单行 / 入库单头
     item = SimpleNamespace(
         id=10,
         invoice_receipt_complete=False,
@@ -34,6 +35,7 @@ async def test_receipt_detail_lines_max_push_is_line_gross():
         receipt_quantity=Decimal("10"),
         unit_price=Decimal("176.99"),
         total_amount=Decimal("1769.91"),
+        tax_rate=Decimal("13"),
         purchase_order_item_id=None,
     )
 
@@ -79,6 +81,7 @@ async def test_receipt_detail_lines_omit_fully_invoiced_line():
         receipt_quantity=Decimal("1"),
         unit_price=Decimal("100"),
         total_amount=Decimal("100"),
+        tax_rate=Decimal("13"),
         purchase_order_item_id=None,
     )
     closed_item = SimpleNamespace(
@@ -91,6 +94,7 @@ async def test_receipt_detail_lines_omit_fully_invoiced_line():
         receipt_quantity=Decimal("1"),
         unit_price=Decimal("10"),
         total_amount=Decimal("10"),
+        tax_rate=Decimal("13"),
         purchase_order_item_id=None,
     )
 
@@ -130,6 +134,7 @@ async def test_receipt_detail_lines_expose_invoiced_quantity_from_occupancy():
         receipt_quantity=Decimal("11"),
         unit_price=Decimal("66"),
         total_amount=Decimal("726"),
+        tax_rate=Decimal("13"),
         purchase_order_item_id=None,
     )
 

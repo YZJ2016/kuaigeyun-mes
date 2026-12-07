@@ -27,15 +27,35 @@ class OrderChangeItemBase(BaseModel):
     after_aux_unit: Optional[str] = Field(
         None, max_length=20, description="变更后副单位（新增行生效时落到订单行）"
     )
+    after_unit_conversion_rate: Optional[Decimal] = Field(
+        None, gt=0, description="变更后行换算率（采购变更新增行生效时落到订单行）"
+    )
+    after_is_gift: Optional[bool] = Field(
+        None, description="新增行是否赠品（生效时落到订单行；赠品行金额为 0）"
+    )
+    after_variant_attributes: Optional[Dict[str, Any]] = Field(
+        None, description="新增行属性（配置件专用，生效时落到订单行）"
+    )
     before_unit_price: Optional[Decimal] = None
     after_unit_price: Optional[Decimal] = None
     tax_rate: Optional[Decimal] = Field(None, ge=0, le=100, description="税率（%），默认取原订单行")
+    before_tax_rate: Optional[Decimal] = Field(None, ge=0, le=100, description="变更前行税率（%）")
+    after_tax_rate: Optional[Decimal] = Field(None, ge=0, le=100, description="变更后行税率（%），生效时写回订单行")
     before_delivery_date: Optional[date] = None
     after_delivery_date: Optional[date] = None
     before_amount: Optional[Decimal] = None
     after_amount: Optional[Decimal] = None
     delta_amount: Optional[Decimal] = None
+    after_quality_requirements: Optional[str] = Field(
+        None, description="变更后质量要求（采购变更新增行生效时落到订单行）"
+    )
+    after_inspection_required: Optional[bool] = Field(
+        None, description="变更后是否检验（采购变更新增行生效时落到订单行）"
+    )
     notes: Optional[str] = None
+    attachments: Optional[List[dict]] = Field(
+        None, description="行附件（采购变更新增行生效时落到订单行）"
+    )
 
 
 class OrderChangeItemCreate(OrderChangeItemBase):
@@ -68,7 +88,7 @@ class OrderChangeListLinePreview(BaseSchema):
 class OrderChangeOrderBase(BaseModel):
     change_reason: str = Field(..., min_length=1)
     change_category: Optional[str] = "MIXED"
-    # 变更申请日期：销售变更单落库（不传取当天）；采购变更单暂无此列，批次 2 补
+    # 变更申请日期：销售 / 采购变更单都落库（不传取创建当天）
     change_date: Optional[date] = None
     effective_date: Optional[date] = None
     header_changes: Optional[Dict[str, Any]] = None
@@ -113,6 +133,9 @@ class OrderChangeListResponse(BaseSchema):
     created_by_name: Optional[str] = None
     updated_by: Optional[int] = None
     updated_by_name: Optional[str] = None
+    # 变更申请日期 / 计划生效日期（列表与详情都带，列表按申请日期展示）
+    change_date: Optional[date] = None
+    effective_date: Optional[date] = None
     lifecycle: Optional[Dict[str, Any]] = None
     partner_name: Optional[str] = None
     capabilities: Optional[SalesOrderChangeCapabilities] = Field(
@@ -126,6 +149,11 @@ class OrderChangeListResponse(BaseSchema):
 class SalesOrderChangeListResponse(OrderChangeListResponse):
     customer_id: int
     customer_name: str
+    # 来源销售订单的业务员 / 部门快照（建变更单时带过来落库）
+    salesman_id: Optional[int] = None
+    salesman_name: Optional[str] = None
+    department_id: Optional[int] = None
+    department_name: Optional[str] = None
 
 
 class SalesOrderChangePagedListResponse(BaseModel):
@@ -170,6 +198,10 @@ class OrderChangeWithItemsResponse(OrderChangeListResponse):
 class SalesOrderChangeWithItemsResponse(OrderChangeWithItemsResponse):
     customer_id: int
     customer_name: str
+    salesman_id: Optional[int] = None
+    salesman_name: Optional[str] = None
+    department_id: Optional[int] = None
+    department_name: Optional[str] = None
 
 
 class PurchaseOrderChangeWithItemsResponse(OrderChangeWithItemsResponse):

@@ -44,6 +44,11 @@ class SalesContract(BaseModel):
 
     total_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="合同总数量")
     total_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="合同总金额")
+    # 项目名称：合同释放到订单、订单补签合同两向都带
+    project_name = fields.CharField(max_length=200, null=True, description="项目名称")
+    # 未税金额 / 税额：按明细行金额与行税率拆分汇总（折扣前），由明细派生；金额总框合同没有行，两列为 0
+    untaxed_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="未税金额（明细行拆分汇总）")
+    tax_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="税额（明细行拆分汇总）")
     discount_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="整单优惠金额")
     released_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="已释放数量")
     released_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="已释放金额")
@@ -65,6 +70,9 @@ class SalesContract(BaseModel):
 
     salesman_id = fields.IntField(null=True, description="销售员ID")
     salesman_name = fields.CharField(max_length=100, null=True, description="销售员姓名")
+    # 部门快照：建单时取业务员所在部门（没有则取制单人所在部门），下游订单沿用
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
 
     shipping_address = fields.TextField(null=True, description="收货地址")
     shipping_method = fields.CharField(max_length=50, null=True, description="发货方式")

@@ -320,6 +320,12 @@ export const PurchaseRequisitionDetailDrawer: React.FC<PurchaseRequisitionDetail
               dataSource={detailDisplayItems}
               columns={[
                 {
+                  // 行号：后端按明细顺序落行；合并显示的逻辑行取首行的行号
+                  title: t('app.kuaizhizao.salesOrder.lineNo'),
+                  dataIndex: 'line_no',
+                  width: 56,
+                },
+                {
                   title: t('app.kuaizhizao.purchaseRequisition.col.materialCode'),
                   dataIndex: 'material_code',
                   width: 120,

@@ -10,6 +10,7 @@ import {
   measureTableBodyOverflowsViewport,
   measureFillViewportTableBodyScrollY,
   measureTableFixedSummaryChromePx,
+  measureUniTableFullscreenBodyScrollY,
 } from './uniTableScrollPolicy'
 import { LIST_PAGE_TABLE_SCROLL } from '../layout-templates/constants'
 import { resolveUniReportTableBodyScrollY } from '../uni-report/uniReportScrollPolicy'
@@ -42,6 +43,7 @@ export type UseUniTableLayoutEffectsParams = {
   fillViewportBody: boolean
   proTableBodyScrollYEnabled: boolean
   setFillViewportMeasuredScrollY: React.Dispatch<React.SetStateAction<number | undefined>>
+  setFullscreenMeasuredScrollY: React.Dispatch<React.SetStateAction<number | undefined>>
   setListFixedSummaryChromePx: React.Dispatch<React.SetStateAction<number>>
   reportLayout: boolean
   reportHasFixedSummary: boolean
@@ -81,6 +83,7 @@ export function useUniTableLayoutEffects(p: UseUniTableLayoutEffectsParams): voi
     fillViewportBody,
     proTableBodyScrollYEnabled,
     setFillViewportMeasuredScrollY,
+    setFullscreenMeasuredScrollY,
     setListFixedSummaryChromePx,
     reportLayout,
     reportHasFixedSummary,
@@ -139,6 +142,41 @@ export function useUniTableLayoutEffects(p: UseUniTableLayoutEffectsParams): voi
     showDelayedLoading,
     tableDataLength,
     setListFixedSummaryChromePx,
+  ])
+
+  React.useLayoutEffect(() => {
+    const root = containerRef.current
+    if (!root) return
+
+    const measure = () => {
+      const next = measureUniTableFullscreenBodyScrollY(root)
+      setFullscreenMeasuredScrollY((prev) => (prev === next ? prev : next))
+    }
+
+    measure()
+    document.addEventListener('fullscreenchange', measure)
+    const stop = observeLayoutTargets(
+      [
+        root.querySelector('.uni-table-pro-table'),
+        root.querySelector('.ant-pro-table-list-toolbar'),
+        root.querySelector('.ant-table-header'),
+        root.querySelector('.ant-table-summary'),
+        root.querySelector('.ant-table-pagination'),
+      ],
+      measure,
+    )
+    return () => {
+      document.removeEventListener('fullscreenchange', measure)
+      stop()
+    }
+  }, [
+    containerRef,
+    setFullscreenMeasuredScrollY,
+    tableDataLength,
+    showDelayedLoading,
+    columnStructureSig,
+    tableSummaryProp,
+    currentViewType,
   ])
 
   React.useLayoutEffect(() => {
@@ -399,23 +437,37 @@ export function useUniTableLayoutEffects(p: UseUniTableLayoutEffectsParams): voi
         ? iconOnlyDataActionsWidthRef.current || measureOccupiedWidth(dataActions) || 0
         : iconOnlyDataActionsWidthRef.current || 0
 
-      const leftNeed = measureOccupiedWidth(left)
       const optionsWidth = measureOccupiedWidth(settings)
       const toolbarWidth = toolbar.clientWidth
-      const chromeWidth = optionsWidth + TOOLBAR_CLUSTER_GAP * 2
       const rightHost = toolbar.querySelector(
         '.ant-pro-table-list-toolbar-right',
       ) as HTMLElement | null
       const rightColumnWidth = rightHost
         ? rightHost.clientWidth
-        : Math.max(0, toolbarWidth - leftNeed - TOOLBAR_CLUSTER_GAP)
-      /** 打印/导入/导出/同步与表格设定同在右簇：只按右列剩余宽度判定 icon-only */
-      const rightLabeledBudget = Math.max(0, rightColumnWidth - optionsWidth - TOOLBAR_CLUSTER_GAP)
+        : Math.max(0, toolbarWidth - measureOccupiedWidth(left) - TOOLBAR_CLUSTER_GAP)
+      /**
+       * 右列是 flex:0，宽度会跟着文案变宽，不能拿它判断放不放得下。
+       * 用左侧按钮的固有宽度（离屏测量条）从整条工具栏里扣掉，剩下的才是右侧文案预算。
+       */
+      const leftMeasure = toolbar.querySelector('.uni-table-list-toolbar-measure') as HTMLElement | null
+      const leftIntrinsic = measureOccupiedWidth(leftMeasure)
+      let searchWidth = 0
+      if (left) {
+        left
+          .querySelectorAll('.uni-search-fuzzy-input, .uni-table-toolbar-search, .uni-toolbar-inline-controls')
+          .forEach((node) => {
+            searchWidth = Math.max(searchWidth, measureOccupiedWidth(node as HTMLElement))
+          })
+      }
+      const rightLabeledBudget =
+        toolbarWidth > 0 && leftIntrinsic > 0
+          ? Math.max(0, toolbarWidth - leftIntrinsic - searchWidth - optionsWidth - TOOLBAR_CLUSTER_GAP * 2)
+          : Math.max(0, rightColumnWidth - optionsWidth - TOOLBAR_CLUSTER_GAP)
 
       const prevIconOnly = dataActionIconOnlyRef.current
       const nextIconOnly =
         labeledNeed > 0 &&
-        rightLabeledBudget > 0 &&
+        toolbarWidth > 0 &&
         (prevIconOnly
           ? labeledNeed > rightLabeledBudget - ICON_ONLY_EXIT_SLACK
           : labeledNeed > rightLabeledBudget + ICON_ONLY_ENTER_SLACK)

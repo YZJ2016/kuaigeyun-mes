@@ -10,6 +10,7 @@ Date: 2026-02-19
 from typing import List, Dict, Any, Optional, Sequence, Tuple
 from datetime import date, datetime
 from decimal import Decimal
+import logging
 from tortoise.transactions import in_transaction
 from tortoise.expressions import Q
 
@@ -36,9 +37,16 @@ from apps.kuaizhizao.utils.document_line_material_snapshot import (
 from apps.kuaizhizao.utils.material_dual_quantity_utils import (
     document_line_dual_quantity_for_push,
 )
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    STAFF_SNAPSHOT_FIELDS,
+    resolve_staff_snapshot_for_create,
+    snapshot_department_field,
+)
 from infra.exceptions.exceptions import NotFoundError, BusinessLogicError, ValidationError
 from infra.services.business_config_service import BusinessConfigService
 from core.utils.timezone_utils import resolve_business_datetime, today_site_str, to_site_date
+
+logger = logging.getLogger(__name__)
 
 
 class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
@@ -55,7 +63,11 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
         *,
         sales_delivery_item: Any = None,
         price_type: Optional[str] = None,
+        is_gift: bool = False,
     ) -> Decimal:
+        if is_gift or bool(getattr(sales_delivery_item, "is_gift", False)):
+            # 赠品行不收费：金额为 0
+            return Decimal("0")
         if sales_delivery_item is not None and price_type is not None:
             from apps.kuaizhizao.constants.price_type import normalize_price_type
             from apps.kuaizhizao.utils.sales_price_amount import stored_sales_line_amount
@@ -65,11 +77,19 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                 unit_price,
                 getattr(sales_delivery_item, "tax_rate", 0) or 0,
                 normalize_price_type(price_type),
-                is_gift=bool(getattr(sales_delivery_item, "is_gift", False)),
             )
         from apps.kuaizhizao.utils.document_amount_write import line_total_qty_unit_price
 
         return line_total_qty_unit_price(qty, unit_price)
+
+    @staticmethod
+    def _resolve_notice_line_gift(item_data: Any, delivery_line: Any = None) -> bool:
+        """行上传了赠品标记用行的；没传时取关联的销售出库行；都没有为非赠品。"""
+        if "is_gift" in (getattr(item_data, "model_fields_set", set()) or set()):
+            return bool(getattr(item_data, "is_gift", False))
+        if delivery_line is not None:
+            return bool(getattr(delivery_line, "is_gift", False))
+        return False
 
     async def batch_sales_deliveries_have_notice(
         self,
@@ -277,6 +297,7 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                 **partner_snapshot_fields_from_source_line(item),
                 "unit": item.material_unit or "个",
                 "required_date": sales_delivery_reference_date_str(delivery),
+                "is_gift": bool(getattr(item, "is_gift", False)),
             }
             lines.append(
                 enrich_pull_line_from_source_item(
@@ -298,6 +319,36 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
         from apps.kuaizhizao.utils.inventory_helper import paginate_pull_lines_with_stock
 
         return await paginate_pull_lines_with_stock(tenant_id, lines, skip, limit)
+
+    @staticmethod
+    async def _link_source_delivery(
+        tenant_id: int,
+        delivery: SalesDelivery,
+        notice: DeliveryNotice,
+        created_by: int,
+    ) -> None:
+        """给来源出库单建一条「出库 → 送货单」单据关联；合并多张出库单时每张都建，保证可追溯。"""
+        try:
+            from apps.kuaizhizao.schemas.document_relation import DocumentRelationCreate
+            from apps.kuaizhizao.services.document_relation_new_service import DocumentRelationNewService
+
+            await DocumentRelationNewService().create_relation(
+                tenant_id=tenant_id,
+                relation_data=DocumentRelationCreate(
+                    source_type="sales_delivery",
+                    source_id=int(delivery.id),
+                    source_code=delivery.delivery_code,
+                    target_type="delivery_notice",
+                    target_id=int(notice.id),
+                    target_code=notice.notice_code,
+                    relation_type="source",
+                    relation_mode="push",
+                    relation_desc="销售出库单下推送货单",
+                ),
+                created_by=created_by,
+            )
+        except Exception as rel_err:
+            logger.warning("建立销售出库→送货单关联失败: %s", rel_err)
 
     async def create_delivery_notices_from_sales_delivery_items(
         self,
@@ -371,6 +422,9 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                             item, source_primary_qty=item.delivery_quantity, push_primary_qty=qty
                         ),
                         unit_price=float(item.unit_price or 0),
+                        is_gift=bool(getattr(item, "is_gift", False)),
+                        # 属性（配置件）随出库行带到送货单行
+                        variant_attributes=getattr(item, "variant_attributes", None),
                         delivery_item_id=int(item.id),
                         notes=getattr(item, "notes", None),
                     )
@@ -379,6 +433,18 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                 raise BusinessLogicError("所选明细已全部通知，无法创建送货单")
             primary = delivery_by_id[int(remaining_items[0].delivery_id)]
             planned = sales_delivery_reference_date(primary) or to_site_date(resolve_business_datetime())
+            # 跨出库单合并成一张时，表头只挂第一张：全部来源单号写进备注、并逐张建单据关联，
+            # 全链路跟踪与下游都能找全；来源出库单的备注同时带到送货单
+            source_delivery_ids = list(dict.fromkeys(int(row.delivery_id) for row in remaining_items))
+            notes_parts: List[str] = []
+            if len(source_delivery_ids) > 1:
+                merged_codes = "、".join(
+                    str(delivery_by_id[did].delivery_code or "") for did in source_delivery_ids
+                )
+                notes_parts.append(f"合并自销售出库单 {merged_codes}")
+            source_notes = str(getattr(primary, "notes", None) or "").strip()
+            if source_notes:
+                notes_parts.append(source_notes)
             # 送货日期（单据日期）取来源出库单的出库日期；承运与运单号随出库单带过来
             created = await self.create_delivery_notice(
                 tenant_id,
@@ -391,15 +457,19 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                     customer_name=str(primary.customer_name or ""),
                     customer_contact=getattr(primary, "customer_contact", None),
                     customer_phone=getattr(primary, "customer_phone", None),
+                    customer_order_no=getattr(primary, "customer_order_no", None),
                     planned_delivery_date=planned,
                     notice_date=planned,
-                    carrier=getattr(primary, "shipping_method", None),
+                    carrier=self._carrier_from_source(primary),
                     tracking_number=getattr(primary, "tracking_number", None),
                     shipping_address=getattr(primary, "shipping_address", None),
+                    notes="；".join(notes_parts) or None,
                     items=notice_items,
                 ),
                 created_by,
             )
+            for did in source_delivery_ids:
+                await self._link_source_delivery(tenant_id, delivery_by_id[did], created, created_by)
             notices_out.append(
                 {
                     "notice_id": created.id,
@@ -530,6 +600,8 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                     pushed_quantity=0.0,
                     max_push_quantity=qty,
                     unit_price=float(item.unit_price or 0),
+                    is_gift=bool(getattr(item, "is_gift", False)),
+                    variant_attributes=getattr(item, "variant_attributes", None),
                     **document_line_dual_quantity_for_push(
                         item, source_primary_qty=item.delivery_quantity, push_primary_qty=qty
                     ),
@@ -548,10 +620,13 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
             customer_name=str(delivery.customer_name or ""),
             customer_contact=getattr(delivery, "customer_contact", None),
             customer_phone=getattr(delivery, "customer_phone", None),
+            customer_order_no=getattr(delivery, "customer_order_no", None),
             sales_order_id=delivery.sales_order_id,
             sales_order_code=delivery.sales_order_code,
             planned_delivery_date=sales_delivery_reference_date(delivery),
             shipping_address=getattr(delivery, "shipping_address", None),
+            carrier=getattr(delivery, "carrier", None),
+            tracking_number=getattr(delivery, "tracking_number", None),
             items=preview_lines,
             message=message,
         )
@@ -619,6 +694,19 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                 dump["notice_date"] = to_site_date(resolve_business_datetime())
 
             user_info = await self.get_user_info(created_by)
+            # 业务员 / 部门：请求体传了用请求体的，否则随来源出库单带过来并落库；空白建单回填制单人及其部门
+            for field in STAFF_SNAPSHOT_FIELDS:
+                dump.pop(field, None)
+            dump.update(
+                await resolve_staff_snapshot_for_create(
+                    data=notice_data,
+                    source=source_delivery,
+                    created_by=created_by,
+                    created_by_name=user_info["name"],
+                )
+            )
+            # 联系人 / 电话 / 客户订单号 / 收货地址 / 承运商 / 运单号：传了用传的，没传从来源出库单带入并落库
+            dump.update(self._notice_logistics_kwargs(notice_data, source_delivery))
             notice = await DeliveryNotice.create(
                 tenant_id=tenant_id,
                 notice_code=code,
@@ -648,6 +736,40 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
             )
             notice = await DeliveryNotice.get(tenant_id=tenant_id, id=notice.id)
             return DeliveryNoticeResponse.model_validate(notice)
+
+    @staticmethod
+    def _carrier_from_source(delivery: Any) -> Optional[str]:
+        """送货单「承运商/物流方式」：来源出库单填了承运商用承运商，没填用它的发货方式。"""
+        carrier = str(getattr(delivery, "carrier", None) or "").strip()
+        if carrier:
+            return carrier
+        return str(getattr(delivery, "shipping_method", None) or "").strip() or None
+
+    def _notice_logistics_kwargs(
+        self,
+        notice_data: Any,
+        source_delivery: Any,
+    ) -> Dict[str, Any]:
+        """送货单物流组：请求体传了用请求体的，否则从来源出库单表头带入。"""
+        from apps.kuaizhizao.utils.document_logistics_carry import logistics_kwargs
+
+        inherited = logistics_kwargs(
+            notice_data,
+            source_delivery,
+            fields=(
+                "customer_contact",
+                "customer_phone",
+                "customer_order_no",
+                "shipping_address",
+                "tracking_number",
+            ),
+        )
+        provided_carrier = str(getattr(notice_data, "carrier", None) or "").strip()
+        if provided_carrier:
+            inherited["carrier"] = provided_carrier
+        elif source_delivery is not None:
+            inherited["carrier"] = self._carrier_from_source(source_delivery)
+        return inherited
 
     async def _write_notice_items(
         self,
@@ -690,11 +812,14 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
             qty = Decimal(str(item_data.notice_quantity))
             di_id = int(getattr(item_data, "delivery_item_id", 0) or 0)
             delivery_line = delivery_line_by_id.get(di_id) if di_id > 0 else None
+            # 赠品标记落在行上：行上传了用行的，没传取关联出库行的
+            line_is_gift = self._resolve_notice_line_gift(item_data, delivery_line)
             amt = self._delivery_notice_line_amount(
                 qty,
                 item_data.unit_price,
                 sales_delivery_item=delivery_line,
                 price_type=price_type,
+                is_gift=line_is_gift,
             )
             line_values: Dict[str, Any] = dict(
                 item_data.model_dump(
@@ -702,6 +827,7 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                     exclude={"notice_quantity", "unit_price", "total_amount", "line_no"},
                 )
             )
+            line_values["is_gift"] = line_is_gift
             if delivery_line is not None:
                 for key, src_val in partner_snapshot_fields_from_source_line(delivery_line).items():
                     if not str(line_values.get(key) or "").strip():
@@ -709,6 +835,11 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
                 for key in ("aux_quantity", "aux_unit", "unit_conversion_rate"):
                     if line_values.get(key) is None:
                         line_values[key] = getattr(delivery_line, key, None)
+                # 属性（配置件）随关联出库行带到送货单行
+                if line_values.get("variant_attributes") is None:
+                    line_values["variant_attributes"] = getattr(
+                        delivery_line, "variant_attributes", None
+                    )
             snapshot = snapshots.get(int(item_data.material_id)) if item_data.material_id else None
             if snapshot is not None:
                 apply_snapshot_to_line_dict(line_values, snapshot)
@@ -854,6 +985,9 @@ class DeliveryNoticeService(AppBaseService[DeliveryNotice]):
 
         async with in_transaction():
             dump = notice_data.model_dump(exclude_unset=True, exclude={"notice_code", "items"})
+            if "department_id" in dump:
+                # 部门名称以部门主数据为准重新快照；显式传空表示清掉部门
+                dump.update(await snapshot_department_field(dump.get("department_id")))
             user_info = await self.get_user_info(updated_by)
             dump["updated_by"] = updated_by
             dump["updated_by_name"] = user_info["name"]

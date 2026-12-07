@@ -26,6 +26,9 @@ from apps.kuaizhizao.services.payment_application_po_header import (
     payment_application_header_from_purchase_order,
 )
 from apps.kuaizhizao.services.payment_application_service import PaymentApplicationService
+from apps.kuaizhizao.services.payment_application_source_context import (
+    load_payment_application_source_context,
+)
 from infra.exceptions.exceptions import NotFoundError, BusinessLogicError, ValidationError
 
 
@@ -38,21 +41,16 @@ def _department_payload_from_model(model: Any, *, label: str) -> Dict[str, Any]:
 
 
 async def _department_payload_from_payable(tenant_id: int, payable: Payable) -> Dict[str, Any]:
-    """从应付来源入库单/采购订单解析申请部门。"""
-    src_type = str(payable.source_type or "").strip()
-    src_id = int(payable.source_id or 0)
-    if _is_purchase_receipt_payable_source(src_type) and src_id:
-        receipt = await PurchaseReceipt.get_or_none(
-            tenant_id=tenant_id, id=src_id, deleted_at__isnull=True
-        )
-        if receipt:
-            return _department_payload_from_model(receipt, label="采购入库单")
-    if _is_purchase_order_payable_source(src_type) and src_id:
-        order = await PurchaseOrder.get_or_none(
-            tenant_id=tenant_id, id=src_id, deleted_at__isnull=True
-        )
-        if order:
-            return _department_payload_from_model(order, label="采购订单")
+    """从应付来源（采购入库单 / 订单里程碑 / 采购订单）解析申请部门。
+
+    订单里程碑应付的 source_id 是里程碑 id，须经里程碑找到所属订单，不能直接当订单 id 查。
+    """
+    source_ctx = await load_payment_application_source_context(
+        tenant_id, [{"payable_id": payable.id}]
+    )
+    department = source_ctx.first_department()
+    if department:
+        return department
     code = str(payable.payable_code or payable.id)
     raise BusinessLogicError(
         f"应付单 {code} 无法解析申请部门，请从采购入库或采购订单来源下推"
@@ -84,12 +82,16 @@ def _payment_reason_for_purchase_orders(order_codes: Sequence[str]) -> str:
     return f"采购订单 {head} 预付请款"
 
 
+def _camel(key: str) -> str:
+    head, *rest = key.split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+
+
 def _preview_po_header_aliases(header: Dict[str, Any]) -> Dict[str, Any]:
+    """订单带入的表头字段同时给 snake（建单用）与 camel（表单取单回填用）两种键。"""
     out = dict(header)
-    if "invoice_status" in header:
-        out["invoiceStatus"] = header["invoice_status"]
-    if "payment_method" in header:
-        out["paymentMethod"] = header["payment_method"]
+    for key, value in header.items():
+        out.setdefault(_camel(key), value)
     return out
 
 
@@ -427,6 +429,11 @@ class PaymentApplicationPullService:
             ),
             "supplier_id": order.supplier_id,
             "supplier_name": order.supplier_name,
+            # 表单取单时回填表头的币种 / 汇率 / 采购员（建单时后端同样按来源订单带入）
+            "currency": getattr(order, "currency", None) or "CNY",
+            "exchangeRate": float(getattr(order, "exchange_rate", None) or 1),
+            "buyerId": getattr(order, "buyer_id", None),
+            "buyerName": getattr(order, "buyer_name", None),
             **_preview_po_header_aliases(
                 await payment_application_header_from_purchase_order(
                     tenant_id, order, application_kind="prepayment"
@@ -939,6 +946,8 @@ class PaymentApplicationPullService:
                     "supplier_id": int(app.supplier_id or 0) or None,
                     "supplier_name": app.supplier_name,
                     "remaining_amount": float(app.remaining_amount or 0),
+                    # 付款单取单时回填付款账户（没选时后端下推也按申请的付款账户）
+                    "bank_account_id": getattr(app, "bank_account_id", None),
                     "capabilities": {
                         "pull_payment": {"allowed": True, "reason": None},
                     },
@@ -985,6 +994,10 @@ class PaymentApplicationPullService:
             "tip": "付款金额不可超过申请单待付余额；确认过账后回写申请单已付金额。",
             "max_push_total": pushable,
             "require_payment_voucher": bool(getattr(app, "require_payment_voucher", False)),
+            "expected_payment_date": (
+                app.expected_payment_date.isoformat() if app.expected_payment_date else None
+            ),
+            "bank_account_id": getattr(app, "bank_account_id", None),
             "counterparty_account_name": getattr(app, "supplier_account_name", None),
             "counterparty_bank_name": getattr(app, "supplier_bank_name", None),
             "counterparty_bank_account": getattr(app, "supplier_bank_account", None),

@@ -102,6 +102,41 @@ const preferenceStorage: any = { // 使用 any 暂时规避类型检查，或者
 };
 
 /**
+ * 读取 preferences.ui.tables 下某一张表。
+ * tableId 含点（apps.kuaizhizao.pages...），必须作为 ui.tables 的一个键。
+ * 旧写入把点拆成了嵌套对象。整键上的新字段盖过嵌套里的同名字段，其余字段仍从嵌套补齐。
+ */
+export function readUiTablePreferenceEntry(
+  preferences: Record<string, unknown> | undefined | null,
+  tableId: string,
+): Record<string, unknown> | undefined {
+  const tables = (preferences as { ui?: { tables?: Record<string, unknown> } } | undefined)?.ui
+    ?.tables
+  if (!tables || typeof tables !== 'object') return undefined
+  let nested: unknown = tables
+  for (const part of tableId.split('.')) {
+    if (!nested || typeof nested !== 'object' || Array.isArray(nested)) {
+      nested = undefined
+      break
+    }
+    nested = (nested as Record<string, unknown>)[part]
+  }
+  const nestedEntry =
+    nested && typeof nested === 'object' && !Array.isArray(nested)
+      ? (nested as Record<string, unknown>)
+      : undefined
+  const flat = tables[tableId]
+  const flatEntry =
+    flat && typeof flat === 'object' && !Array.isArray(flat)
+      ? (flat as Record<string, unknown>)
+      : undefined
+  if (!nestedEntry && !flatEntry) return undefined
+  if (!flatEntry) return nestedEntry
+  if (!nestedEntry) return flatEntry
+  return mergePreferencesPatch(nestedEntry, flatEntry)
+}
+
+/**
  * 将偏好中的表格视图设置同步到 localStorage。
  * 列 show/order 仅由 UniTable writePersistedColumnsState 写入（带布局契约裁剪），
  * 禁止把云端原始 columns 灌进 ui.tables.*.columns，避免与合并逻辑竞争。
@@ -403,11 +438,10 @@ export const useUserPreferenceStore = create<UserPreferenceState>()(
       },
       
       syncTablePreference: async (tableId: string, state: Record<string, any>) => {
-        // 防抖或节流逻辑应在组件层或此处实现，避免频繁调用 API
-        // 这里简单实现直接更新
-        const key = `ui.tables.${tableId}`;
-        // 仅更新该表格的配置
-        await get().updatePreferences({ [key]: state });
+        // tableId 含点，必须作为 ui.tables 的一个键。只提交本次字段，避免整段快照盖住并发写入的列宽。
+        await get().updatePreferences({
+          ui: { tables: { [tableId]: state } },
+        })
       }
     }),
     {

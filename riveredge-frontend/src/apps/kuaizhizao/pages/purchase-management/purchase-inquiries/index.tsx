@@ -131,6 +131,9 @@ import {
 import { coerceFormDate } from '../../../../../utils/formDate';
 import { normalizeFormListItems } from '../../../../../utils/formListItems';
 import { SALES_FORM_ROW_GUTTER, salesFormEqualColSpans } from '../../sales-management/shared/salesFormLayout';
+import PriceTypeSwitch from '../../../../../components/price-type-switch/PriceTypeSwitch';
+import { setFormPriceType } from '../../../../../utils/priceTypeSwitch';
+import { DEFAULT_PURCHASE_PRICE_TYPE, purchaseFormPriceType } from '../shared/purchasePriceType';
 import {
   approvePurchaseInquiry,
   awardInquiryQuotes,
@@ -155,6 +158,10 @@ import {
 } from '../../../services/purchase-inquiry';
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
 import { buildDocumentAttachmentsListColumn } from '../../../components/documentAttachmentsListColumn';
+import {
+  buildDocumentLineAttachmentsDrawerColumn,
+  buildDocumentLineAttachmentsFormColumn,
+} from '../../../components/documentLineAttachmentsColumns';
 import {
   appendDocumentAttachmentsToSupplementary,
   documentAttachmentsFromRecord,
@@ -232,6 +239,7 @@ function mapPurchaseInquiryItemsForForm(items: PurchaseInquiryItem[] | undefined
   const rows = (items ?? []).map((item) => ({
     ...item,
     required_date: item.required_date != null ? coerceFormDate(item.required_date) : undefined,
+    attachments: mapAttachmentsToUploadList(item.attachments),
   }));
   return rows.length > 0 ? rows : [{ ...INITIAL_PURCHASE_INQUIRY_FORM_ITEM }];
 }
@@ -285,6 +293,8 @@ const PurchaseInquiriesPage: React.FC = () => {
   const [detail, setDetail] = useState<PurchaseInquiry | null>(null);
   const [inquiryTrackingRefreshKey, setInquiryTrackingRefreshKey] = useState(0);
   const [editForm] = Form.useForm();
+  // 价格类型：供应商报价单价的口径（含税/未税），转采购订单时带过去
+  const inquiryPriceType = purchaseFormPriceType(Form.useWatch('price_type'));
   const [editVendors, setEditVendors] = useState<PurchaseInquiryVendor[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingReviewStatus, setEditingReviewStatus] = useState<string | null>(null);
@@ -523,6 +533,7 @@ const PurchaseInquiriesPage: React.FC = () => {
         trade_mode: full.trade_mode,
         notes: full.notes,
         attachments: mapAttachmentsToUploadList(full.attachments),
+        price_type: purchaseFormPriceType(full.price_type),
         items: mapPurchaseInquiryItemsForForm(full.items),
       });
     },
@@ -573,6 +584,14 @@ const PurchaseInquiriesPage: React.FC = () => {
         material_code: String(item.material_code ?? ''),
         material_name: String(item.material_name ?? ''),
         material_spec: item.material_spec != null ? String(item.material_spec) : undefined,
+        material_model: item.material_model != null ? String(item.material_model) : undefined,
+        partner_material_code:
+          item.partner_material_code != null ? String(item.partner_material_code) : undefined,
+        partner_material_name:
+          item.partner_material_name != null ? String(item.partner_material_name) : undefined,
+        attachments: normalizeDocumentAttachments(
+          item.attachments as DocumentAttachmentFile[] | undefined,
+        ),
         unit: String(item.unit ?? '件'),
         quantity: Number(item.quantity),
         required_date: requiredDate?.format('YYYY-MM-DD') ?? undefined,
@@ -616,6 +635,7 @@ const PurchaseInquiriesPage: React.FC = () => {
       payment_method: values.payment_method,
       payment_terms: values.payment_terms,
       trade_mode: values.trade_mode,
+      price_type: purchaseFormPriceType(values.price_type),
       notes: values.notes,
       attachments: normalizeDocumentAttachments(values.attachments),
       items: itemsPayload,
@@ -711,6 +731,10 @@ const PurchaseInquiriesPage: React.FC = () => {
             quote_deadline: draftQuoteDeadline ? dayjs(draftQuoteDeadline as string) : undefined,
             notes: draftNotes,
             attachments: [],
+            // 草稿带的币种/汇率/价类落表单；税率草稿里只是占位值，留给用户按实际填
+            currency: handoffDraft.currency || 'CNY',
+            exchange_rate: handoffDraft.exchange_rate ?? 1,
+            price_type: purchaseFormPriceType(handoffDraft.price_type),
             items: mapPurchaseInquiryItemsForForm(items),
           });
           clearDocumentFormDraft(inquiryFormDraftKey);
@@ -736,6 +760,7 @@ const PurchaseInquiriesPage: React.FC = () => {
       inquiry_date: dayjs(),
       currency: 'CNY',
       exchange_rate: 1,
+      price_type: DEFAULT_PURCHASE_PRICE_TYPE,
       tax_rate_percent: 13,
       invoice_type: '增值税专用发票',
       attachments: [],
@@ -1722,6 +1747,13 @@ const PurchaseInquiriesPage: React.FC = () => {
   const purchaseInquiryDetailColumns = useMemo(
     () => [
       {
+        // 行标识：行号由后端落行（请购下推沿用申请行行号），保存时按当前明细顺序
+        title: t('app.kuaizhizao.salesOrder.lineNo'),
+        dataIndex: 'line_no',
+        width: 56,
+        render: (_: unknown, __: unknown, index: number) => index + 1,
+      },
+      {
         title: t('app.kuaizhizao.purchaseInquiry.material'),
         dataIndex: 'material_id',
         width: DOCUMENT_DETAIL_COL_WIDTH.material,
@@ -1809,6 +1841,7 @@ const PurchaseInquiriesPage: React.FC = () => {
         ),
       },
       buildDocumentDetailLineNotesFormColumn(t),
+      buildDocumentLineAttachmentsFormColumn(t, 'purchase_inquiry_attachments'),
     ],
     [editForm, t],
   );
@@ -1865,11 +1898,13 @@ const PurchaseInquiriesPage: React.FC = () => {
 
   const detailItemColumns = useMemo(
     () => [
+      { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 56 },
       { title: t('app.kuaizhizao.purchaseInquiry.colMaterialCode'), dataIndex: 'material_code', width: 120 },
       { title: t('app.kuaizhizao.purchaseInquiry.colMaterialName'), dataIndex: 'material_name' },
       { title: t('common.quantity'), dataIndex: 'quantity', width: 90, render: formatQuantity },
       { title: t('common.unit'), dataIndex: 'unit', width: 60 },
       { title: t('app.kuaizhizao.purchaseInquiry.requiredDate'), dataIndex: 'required_date', width: 110, render: (v: string) => (v ? formatDateBySiteSetting(v) : '-') },
+      buildDocumentLineAttachmentsDrawerColumn(t, 'purchase_inquiry_attachments') as Record<string, unknown>,
     ],
     [t],
   );
@@ -1915,6 +1950,14 @@ const PurchaseInquiriesPage: React.FC = () => {
         {
           title: t('app.kuaizhizao.purchaseInquiry.currency'),
           dataIndex: 'currency',
+        },
+        {
+          title: t('app.kuaizhizao.salesOrder.priceType'),
+          dataIndex: 'price_type',
+          render: (_, r) =>
+            r?.price_type === 'tax_exclusive'
+              ? t('app.kuaizhizao.purchaseOrder.form.taxExcl')
+              : t('app.kuaizhizao.purchaseOrder.form.taxIncl'),
         },
         {
           title: t('app.kuaizhizao.purchaseInquiry.exchangeRate'),
@@ -2046,7 +2089,12 @@ const PurchaseInquiriesPage: React.FC = () => {
         ),
       },
       {
-        title: t('app.kuaizhizao.purchaseInquiry.unitPrice'),
+        // 报价单价按询价单的价格类型录入（含税/未税），列头写明口径
+        title: `${t('app.kuaizhizao.purchaseInquiry.unitPrice')}（${
+          detail?.price_type === 'tax_exclusive'
+            ? t('app.kuaizhizao.purchaseOrder.form.taxExcl')
+            : t('app.kuaizhizao.purchaseOrder.form.taxIncl')
+        }）`,
         width: 120,
         render: (_: unknown, item: PurchaseInquiryItem) => (
           <Form.Item
@@ -2068,7 +2116,7 @@ const PurchaseInquiriesPage: React.FC = () => {
         ),
       },
     ],
-    [t, quantityDecimals, priceDecimals],
+    [t, quantityDecimals, priceDecimals, detail?.price_type],
   );
 
   const compareColumns = useMemo(
@@ -2378,6 +2426,22 @@ const PurchaseInquiriesPage: React.FC = () => {
             ]}
           />
         </Col>
+        <Col {...purchaseInquiryFifthCol(4)}>
+          <ProFormText name="price_type" hidden />
+          <Form.Item label={t('app.kuaizhizao.salesOrder.priceType')}>
+            {/* 开关不挂在 Form.Item 的 name 上（否则会把布尔值写进 price_type），值由隐藏域保存 */}
+            <div style={{ display: 'flex', alignItems: 'center', height: 32 }}>
+              <PriceTypeSwitch
+                checked={inquiryPriceType === 'tax_inclusive'}
+                checkedChildren={t('app.kuaizhizao.purchaseOrder.form.taxIncl')}
+                unCheckedChildren={t('app.kuaizhizao.purchaseOrder.form.taxExcl')}
+                onChange={(nextChecked) =>
+                  setFormPriceType(editForm, nextChecked ? 'tax_inclusive' : 'tax_exclusive')
+                }
+              />
+            </div>
+          </Form.Item>
+        </Col>
       </Row>
         </div>
       </div>
@@ -2490,6 +2554,7 @@ const PurchaseInquiriesPage: React.FC = () => {
                         inquiry_date: dayjs(),
                         currency: 'CNY',
                         exchange_rate: 1,
+                        price_type: DEFAULT_PURCHASE_PRICE_TYPE,
                         tax_rate_percent: 13,
                         invoice_type: '增值税专用发票',
                         attachments: [],

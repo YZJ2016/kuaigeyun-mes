@@ -47,6 +47,10 @@ from apps.kuaizhizao.services.document_action_policy.enricher import (
 )
 from infra.services.business_config_service import BusinessConfigService
 from apps.kuaizhizao.utils.inventory_helper import get_material_available_quantity
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    STAFF_SNAPSHOT_FIELDS,
+    staff_snapshot_kwargs,
+)
 from apps.kuaizhizao.services.kuaizhizao_data_scope import (
     apply_sales_order_child_list_scope,
     assert_sales_order_child_row_visible,
@@ -626,7 +630,11 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
 
             dump = notice_data.model_dump(
                 exclude_unset=True,
-                exclude={"items", "notice_code", "review_status", "price_type"},
+                exclude={
+                    "items", "notice_code", "review_status", "price_type",
+                    # 业务员 / 部门在下方显式写入（请求体传了用请求体的，否则取来源订单）
+                    *STAFF_SNAPSHOT_FIELDS,
+                },
             )
             dump.update(so_currency)
             dump["price_type"] = notice_price_type
@@ -639,6 +647,24 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
             else:
                 dump["status"] = "待发货"
                 dump["review_status"] = "已通过"
+            # 业务员 / 部门随来源订单带到通知单并落库
+            dump.update(staff_snapshot_kwargs(source_order, notice_data))
+            # 联系人 / 电话 / 客户订单号 / 收货地址 / 发货方式：传了用传的，没传从来源订单带入并落库
+            from apps.kuaizhizao.utils.document_logistics_carry import logistics_kwargs
+
+            dump.update(
+                logistics_kwargs(
+                    notice_data,
+                    source_order,
+                    fields=(
+                        "customer_contact",
+                        "customer_phone",
+                        "customer_order_no",
+                        "shipping_address",
+                        "shipping_method",
+                    ),
+                )
+            )
 
             user_info = await self.get_user_info(created_by)
             notice = await ShipmentNotice.create(
@@ -654,6 +680,7 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
             items = getattr(notice_data, "items", None) or []
             total_quantity = Decimal(0)
             total_amount = Decimal(0)
+            split_rows: List[Dict[str, Any]] = []
             from apps.kuaizhizao.utils.document_line_material_snapshot import (
                 enrich_line_dicts_with_partner_snapshots,
                 snapshot_kwargs_for_orm,
@@ -687,7 +714,26 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                     line_tax_rate = (
                         Decimal(str(so_item.tax_rate or 0)) if so_item is not None else Decimal("0")
                     )
-                is_gift = bool(getattr(item_data, "is_gift", False))
+                # 赠品标记与赠品参考单价同理：传了用传的，否则从来源订单行带过来并落在通知行上
+                item_fields_set = getattr(item_data, "model_fields_set", set()) or set()
+                if "is_gift" in item_fields_set:
+                    is_gift = bool(getattr(item_data, "is_gift", False))
+                else:
+                    is_gift = bool(getattr(so_item, "is_gift", False)) if so_item is not None else False
+                if "gift_ref_unit_price" in item_fields_set:
+                    gift_ref_unit_price = getattr(item_data, "gift_ref_unit_price", None)
+                else:
+                    gift_ref_unit_price = (
+                        getattr(so_item, "gift_ref_unit_price", None) if so_item is not None else None
+                    )
+                # 属性（配置件）同理：传了用传的，否则从来源订单行带过来并落在通知行上。
+                # 空字典 / 空值等同没传：没配置属性的行前端本来就不带值。
+                if "variant_attributes" in item_fields_set and getattr(item_data, "variant_attributes", None):
+                    variant_attributes = getattr(item_data, "variant_attributes", None)
+                else:
+                    variant_attributes = (
+                        getattr(so_item, "variant_attributes", None) if so_item is not None else None
+                    )
                 amt = self._shipment_notice_line_amount(
                     qty,
                     item_data.unit_price,
@@ -704,6 +750,9 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                         "unit_price",
                         "tax_rate",
                         "total_amount",
+                        "is_gift",
+                        "gift_ref_unit_price",
+                        "variant_attributes",
                         # 下方显式写入，避免与 **dump 关键字重复
                         "line_no",
                         "material_spec",
@@ -720,6 +769,9 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                     notice_quantity=qty,
                     unit_price=Decimal(str(item_data.unit_price or 0)),
                     tax_rate=line_tax_rate,
+                    is_gift=is_gift,
+                    gift_ref_unit_price=gift_ref_unit_price,
+                    variant_attributes=variant_attributes,
                     total_amount=amt,
                     **dump,
                     material_spec=spec,
@@ -727,10 +779,15 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 )
                 total_quantity += qty
                 total_amount += amt
+                split_rows.append({"total_amount": amt, "tax_rate": line_tax_rate})
+
+            # 未税金额 / 税额：按通知行金额与行税率、通知价格类型拆分汇总
+            from apps.kuaizhizao.utils.sales_header_amount_split import header_amount_split
 
             await ShipmentNotice.filter(tenant_id=tenant_id, id=notice.id).update(
                 total_quantity=total_quantity,
-                total_amount=total_amount
+                total_amount=total_amount,
+                **header_amount_split(split_rows, price_type=notice_price_type),
             )
             notice = await ShipmentNotice.get(tenant_id=tenant_id, id=notice.id)
             if audit_required and (notice.status or "").strip() == "待审核":
@@ -916,6 +973,16 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
             dump["updated_by"] = updated_by
             dump["updated_by_name"] = user_info["name"]
             await ShipmentNotice.filter(tenant_id=tenant_id, id=notice_id).update(**dump)
+            if "price_type" in dump:
+                # 价类变了：行金额不动，表头未税金额 / 税额按新价类重新拆分
+                from apps.kuaizhizao.utils.sales_header_amount_split import header_amount_split
+
+                notice_lines = await ShipmentNoticeItem.filter(
+                    tenant_id=tenant_id, notice_id=notice_id
+                )
+                await ShipmentNotice.filter(tenant_id=tenant_id, id=notice_id).update(
+                    **header_amount_split(notice_lines, price_type=dump["price_type"])
+                )
             updated = await ShipmentNotice.get(tenant_id=tenant_id, id=notice_id)
             resp = ShipmentNoticeResponse.model_validate(updated)
             return await self._enrich_notice_response(tenant_id, updated, resp)
@@ -1650,6 +1717,8 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                             if getattr(item, "gift_ref_unit_price", None) is not None
                             else None
                         ),
+                        # 属性（配置件）随通知行带到出库行
+                        variant_attributes=getattr(item, "variant_attributes", None),
                         warehouse_id=int(wh_id),
                         warehouse_name=wh_name,
                         location_id=int(loc_id) if loc_id is not None and int(loc_id) > 0 else None,
@@ -1673,15 +1742,19 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 customer_name=notice.customer_name,
                 customer_contact=getattr(notice, "customer_contact", None),
                 customer_phone=getattr(notice, "customer_phone", None),
+                customer_order_no=getattr(notice, "customer_order_no", None),
                 warehouse_id=wh_id,
                 warehouse_name=wh_name,
                 delivery_time=notice.planned_ship_date,
                 shipping_address=getattr(notice, "shipping_address", None),
+                shipping_method=getattr(notice, "shipping_method", None),
                 notes=getattr(notice, "notes", None),
                 currency_code=getattr(notice, "currency_code", None) or "CNY",
                 exchange_rate=getattr(notice, "exchange_rate", None) or Decimal("1"),
                 price_type=price_type,
                 attachments=getattr(notice, "attachments", None),
+                # 业务员 / 部门随通知单带到出库单并落库
+                **staff_snapshot_kwargs(notice),
                 items=delivery_items,
                 status="待出库",
             )

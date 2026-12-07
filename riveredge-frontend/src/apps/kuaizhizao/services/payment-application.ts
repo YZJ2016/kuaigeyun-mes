@@ -56,9 +56,15 @@ export interface PaymentApplication {
   applicantName?: string;
   departmentId?: number;
   departmentName?: string;
+  /** 采购员（id + 姓名快照；没填时随来源采购订单带入） */
+  buyerId?: number | null;
+  buyerName?: string | null;
   totalRequestAmount: number;
   paidAmount: number;
   remainingAmount: number;
+  /** 币种 / 汇率：没填时随来源采购订单带入 */
+  currency?: string;
+  exchangeRate?: number | null;
   status: string;
   reviewStatus: string;
   reviewerName?: string;
@@ -69,6 +75,8 @@ export interface PaymentApplication {
   supplierBankAccount?: string;
   paymentReason?: string;
   paymentMethod?: string;
+  /** 付款账户（本方出款银行账户ID；预付类没填时取来源订单的预付款账户） */
+  bankAccountId?: number | null;
   advancePayeeId?: number;
   advancePayeeName?: string;
   invoiceStatus?: string;

@@ -49,6 +49,19 @@ def _assert_purchase_order_department(
     if did <= 0 or not name:
         raise ValidationError("请选择部门")
     return did, name
+
+
+async def _resolve_purchase_order_warehouse(
+    tenant_id: int, warehouse_id: Any
+) -> tuple[Optional[int], Optional[str]]:
+    """表头默认入库仓库：没选即清空；选了按仓库主数据落名称快照（不存在 / 已停用报错）。"""
+    from apps.kuaizhizao.services.warehouse_service import _resolve_warehouse_name_by_id
+
+    wid = int(warehouse_id or 0)
+    if wid <= 0:
+        return None, None
+    return wid, await _resolve_warehouse_name_by_id(tenant_id, wid)
+
 from infra.services.business_config_service import BusinessConfigService
 from apps.kuaizhizao.services.document_action_policy.enricher import (
     enrich_purchase_order_detail_capabilities,
@@ -256,6 +269,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             return quantize_money(item_data.total_price)
 
         price_type = str(order_price_type or "tax_exclusive")
+        # 行税率显式 0% 有效，不得回退表头（与采购入库同一口径）
         line_tax_pct = resolve_purchase_line_tax_rate_percent(
             line_tax_rate=getattr(item_data, "tax_rate", None),
             header_tax_rate=header_tax_rate,
@@ -356,6 +370,10 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 )
                 order_data.department_id = dept_id
                 order_data.department_name = dept_name
+            # 默认入库仓库：下推收货通知 / 入库时明细仓库的真源，名称按仓库主数据落快照
+            order_data.warehouse_id, order_data.warehouse_name = await _resolve_purchase_order_warehouse(
+                tenant_id, order_data.warehouse_id
+            )
 
             # 流程设置强执行：必须先有采购申请才可下采购单
             config_service = BusinessConfigService()
@@ -505,11 +523,13 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             )
             from apps.kuaicaiwu.services.purchase_settlement import (
                 coerce_purchase_order_display_unit_price,
+                normalize_po_tax_rate_to_percent,
                 resolve_purchase_line_tax_rate_percent,
             )
 
             line_excl_and_tax: list[tuple] = []
-            for item_data in order_data.items:
+            # 行号：下推带了来源行号用来源的，否则按明细顺序落行
+            for idx, item_data in enumerate(order_data.items, start=1):
                 # 验证物料
                 material = await Material.get_or_none(tenant_id=tenant_id, id=item_data.material_id)
                 if not material:
@@ -542,6 +562,9 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 )
 
                 item_dict = item_data.model_dump()
+                # 行号：请求体没带（手工建单 / 整单保存）就按明细顺序落行
+                if not item_dict.get("line_no"):
+                    item_dict["line_no"] = idx
                 if (
                     item_dict.get("source_type") == "sales_forecast_item"
                     and not item_dict.get("sales_forecast_item_id")
@@ -1125,6 +1148,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                     "notes",
                     "order_date",
                     "delivery_date",
+                    "warehouse_name",
                     "total_amount",
                 },
             )
@@ -1803,6 +1827,12 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
 
             await self._resolve_buyer_fields(update_dict)
 
+            # 默认入库仓库：请求体显式传了才改（传空即清空），名称按仓库主数据落快照
+            if "warehouse_id" in order_data.model_fields_set:
+                update_dict["warehouse_id"], update_dict["warehouse_name"] = (
+                    await _resolve_purchase_order_warehouse(tenant_id, update_dict.get("warehouse_id"))
+                )
+
             next_supplier_id = update_dict.get("supplier_id", order.supplier_id)
             next_status = update_dict.get("status", order.status)
             eff_dept_id = update_dict.get("department_id", order.department_id)
@@ -1903,12 +1933,12 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 )
                 from apps.kuaicaiwu.services.purchase_settlement import (
                     coerce_purchase_order_display_unit_price,
+                    normalize_po_tax_rate_to_percent,
                     resolve_purchase_line_tax_rate_percent,
                 )
 
                 line_excl_and_tax: list[tuple] = []
                 header_tax_fallback = order_data.tax_rate if order_data.tax_rate is not None else order.tax_rate
-
                 line_snapshots = await resolve_line_material_snapshots(
                     tenant_id,
                     partner_type="supplier",
@@ -1917,7 +1947,8 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                         it.material_id for it in order_data.items if it.material_id
                     ],
                 )
-                for item_data in order_data.items:
+                # 行号：下推带了来源行号用来源的，否则按明细顺序落行
+                for idx, item_data in enumerate(order_data.items, start=1):
                     material = await Material.get_or_none(tenant_id=tenant_id, id=item_data.material_id)
                     if not material:
                         raise NotFoundError(f"物料不存在: {item_data.material_id}")
@@ -1952,6 +1983,9 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
 
                     item_dict = item_data.model_dump()
                     item_dict.pop("id", None)
+                    # 行号：请求体没带（手工保存）就按明细顺序落行
+                    if not item_dict.get("line_no"):
+                        item_dict["line_no"] = idx
                     if (
                         item_dict.get("source_type") == "sales_forecast_item"
                         and not item_dict.get("sales_forecast_item_id")
@@ -3107,8 +3141,9 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         item: PurchaseOrderItem,
         *,
         line_warehouses: Optional[Dict[int, int]] = None,
-        material_fallback: Optional[Dict[int, Dict[str, str]]] = None,
+        document_warehouse_id: Optional[int] = None,
     ) -> tuple[int, str]:
+        """下推行的入库仓库：下推弹窗每行所选 → 所在订单表头的入库仓库 → 物料默认仓 → 租户唯一的启用普通仓。"""
         from apps.kuaizhizao.services.warehouse_service import _resolve_warehouse_name_by_id
         from apps.kuaizhizao.utils.warehouse_resolver import resolve_inbound_warehouse_for_purchase_push
 
@@ -3116,11 +3151,18 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         explicit_wh: Optional[int] = None
         if line_warehouses and item_id in line_warehouses:
             explicit_wh = int(line_warehouses[item_id])
-        line_wh_id, line_wh_name = await resolve_inbound_warehouse_for_purchase_push(
-            tenant_id,
-            material_id=int(item.material_id) if item.material_id else None,
-            explicit_warehouse_id=explicit_wh,
-        )
+        try:
+            line_wh_id, line_wh_name = await resolve_inbound_warehouse_for_purchase_push(
+                tenant_id,
+                material_id=int(item.material_id) if item.material_id else None,
+                explicit_warehouse_id=explicit_wh,
+                document_warehouse_id=document_warehouse_id,
+            )
+        except ValidationError as err:
+            raise ValidationError(
+                f"物料 {item.material_code or item.material_name or item.id}：{err}",
+                details=err.details,
+            ) from err
         if not line_wh_name:
             line_wh_name = await _resolve_warehouse_name_by_id(tenant_id, line_wh_id) or ""
         return line_wh_id, line_wh_name
@@ -3212,8 +3254,13 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         self,
         tenant_id: int,
         preview_items: List[Dict[str, Any]],
+        *,
+        document_warehouse_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """为采购下推预览行补全入库仓库（物料默认 → 租户默认仓）。"""
+        """为采购下推预览行预填入库仓库（订单表头入库仓库 → 物料默认仓 → 租户唯一的启用普通仓）。
+
+        都定不了就不预填，由用户在下推弹窗逐行选择。
+        """
         from apps.kuaizhizao.utils.warehouse_resolver import resolve_inbound_warehouse_for_purchase_push
 
         enriched: List[Dict[str, Any]] = []
@@ -3222,11 +3269,12 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             line_wh_id: Optional[int] = None
             line_wh_name: Optional[str] = None
             material_id = item.get("material_id")
-            if material_id:
+            if material_id or document_warehouse_id:
                 try:
                     line_wh_id, line_wh_name = await resolve_inbound_warehouse_for_purchase_push(
                         tenant_id,
-                        material_id=int(material_id),
+                        material_id=int(material_id) if material_id else None,
+                        document_warehouse_id=document_warehouse_id,
                     )
                 except ValidationError:
                     line_wh_id = None
@@ -3248,7 +3296,11 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         preview_items, order_items = await self._build_outstanding_push_preview_items(
             tenant_id, order_id, subtract_noticed=True
         )
-        preview_items = await self._enrich_po_push_preview_items_with_warehouse(tenant_id, preview_items)
+        preview_items = await self._enrich_po_push_preview_items_with_warehouse(
+            tenant_id,
+            preview_items,
+            document_warehouse_id=getattr(order_model, "warehouse_id", None),
+        )
         has_raw_outstanding = any(float(effective_po_item_outstanding(i)) > 0 for i in order_items)
         has_pushable = bool(preview_items)
         assert_purchase_order_capability(
@@ -3296,7 +3348,11 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         preview_items, order_items = await self._build_outstanding_push_preview_items(
             tenant_id, order_id, subtract_draft_occupied=True
         )
-        preview_items = await self._enrich_po_push_preview_items_with_warehouse(tenant_id, preview_items)
+        preview_items = await self._enrich_po_push_preview_items_with_warehouse(
+            tenant_id,
+            preview_items,
+            document_warehouse_id=getattr(order_model, "warehouse_id", None),
+        )
         has_raw_outstanding = any(float(effective_po_item_outstanding(i)) > 0 for i in order_items)
         has_pushable = bool(preview_items)
         assert_purchase_order_capability(
@@ -3841,7 +3897,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             created_by: 创建人ID
             receipt_quantities: 入库数量字典 {item_id: quantity}，如果不提供则使用订单数量
             batch_numbers: 预生成批号字典 {item_id: batch_number}（可选，来自预览时使用以避免重复生成）
-            warehouse_id: 入库单表头仓库 ID（可选；未传则取行级或第一个可用仓库）
+            warehouse_id: 入库单表头仓库 ID（可选；未传则取订单表头入库仓库或行级仓库）
             line_warehouses: 行级仓库 {purchase_order_item_id: warehouse_id}
             line_location_ids: 行级库位 {purchase_order_item_id: location_id}
             line_location_codes: 行级库位编码 {purchase_order_item_id: location_code}
@@ -3857,11 +3913,13 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             PurchaseReceiptService,
             occupied_purchase_receipt_qty_by_po_item_ids,
             sync_purchase_order_receipt_quantities,
-            _resolve_warehouse_name_by_id,
         )
         from apps.kuaizhizao.schemas.warehouse import PurchaseReceiptCreate, PurchaseReceiptItemCreate
         from apps.kuaizhizao.utils.material_dual_quantity_utils import (
             document_line_dual_quantity_for_push,
+        )
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            partner_snapshot_fields_from_source_line,
         )
         from decimal import Decimal
         
@@ -3941,11 +3999,31 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 push_primary_qty=receipt_quantity,
             )
 
-            line_wh: Optional[int] = None
-            if line_warehouses and item.id in line_warehouses:
-                line_wh = int(line_warehouses[item.id])
-            elif warehouse_id is not None:
-                line_wh = int(warehouse_id)
+            # 行仓库：弹窗每行所选 → 整单指定仓 → 订单表头入库仓库 → 物料默认仓 → 租户唯一的启用普通仓
+            from apps.kuaizhizao.utils.warehouse_resolver import (
+                resolve_inbound_warehouse_for_purchase_push,
+            )
+
+            try:
+                line_wh, line_wh_name = await resolve_inbound_warehouse_for_purchase_push(
+                    tenant_id,
+                    material_id=int(item.material_id) if item.material_id else None,
+                    explicit_warehouse_id=(
+                        int(line_warehouses[item.id])
+                        if line_warehouses and item.id in line_warehouses
+                        else None
+                    ),
+                    document_warehouse_id=(
+                        int(warehouse_id)
+                        if warehouse_id is not None
+                        else getattr(order, "warehouse_id", None)
+                    ),
+                )
+            except ValidationError as err:
+                raise ValidationError(
+                    f"物料 {item.material_code or item.material_name or item.id}：{err}",
+                    details=err.details,
+                ) from err
 
             line_loc_id: Optional[int] = None
             line_loc_code: Optional[str] = None
@@ -3956,12 +4034,11 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 if raw_code and str(raw_code).strip():
                     line_loc_code = str(raw_code).strip()
 
-            line_wh_name: Optional[str] = None
-            if line_wh is not None:
-                line_wh_name = await _resolve_warehouse_name_by_id(tenant_id, line_wh)
-
             line_display_unit = getattr(item, "display_unit_price", None)
+            # 含税录入价只在订单按含税录入时承接；未税订单的行单价即录入价
+            carries_display_price = str(getattr(order, "price_type", "") or "") == "tax_inclusive"
             receipt_items.append(PurchaseReceiptItemCreate(
+                line_no=item.line_no or len(receipt_items) + 1,
                 purchase_order_item_id=item.id,
                 material_id=item.material_id,
                 material_code=snapshot["material_code"],
@@ -3970,9 +4047,13 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 receipt_quantity=receipt_quantity,
                 unit_price=item.unit_price,
                 display_unit_price=(
-                    float(line_display_unit) if line_display_unit is not None else None
+                    float(line_display_unit)
+                    if carries_display_price and line_display_unit is not None
+                    else None
                 ),
-                tax_rate=float(getattr(item, "tax_rate", 0) or 0),
+                tax_rate=float(item.tax_rate),
+                inspection_required=bool(item.inspection_required),
+                quality_requirements=item.quality_requirements,
                 total_amount=line_total_qty_unit_price(receipt_quantity, item.unit_price),
                 qualified_quantity=receipt_quantity,  # 默认全部合格，后续可通过检验调整
                 unqualified_quantity=Decimal('0'),  # 默认无不合格数量
@@ -3982,6 +4063,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 location_id=line_loc_id,
                 location_code=line_loc_code,
                 **dual_for_push,
+                **partner_snapshot_fields_from_source_line(item),
             ))
         
         if not receipt_items:
@@ -3989,22 +4071,20 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
 
         from apps.master_data.models.warehouse import Warehouse
 
-        header_wh_id = warehouse_id
-        if header_wh_id is None and line_warehouses:
+        # 表头仓库：整单指定仓 → 订单表头入库仓库 → 首个入库行的仓库（行上一定有仓库）
+        header_wh_id = warehouse_id if warehouse_id is not None else getattr(order, "warehouse_id", None)
+        if header_wh_id is None:
             for ri in receipt_items:
                 if getattr(ri, "warehouse_id", None):
                     header_wh_id = int(ri.warehouse_id)
                     break
-
-        wh_query = Warehouse.filter(tenant_id=tenant_id, deleted_at__isnull=True, is_active=True)
-        if header_wh_id is not None:
-            wh = await wh_query.filter(id=int(header_wh_id)).first()
-            if not wh:
-                raise BusinessLogicError(f"仓库不存在或已停用: {header_wh_id}")
-        else:
-            wh = await wh_query.order_by("id").first()
-            if not wh:
-                raise BusinessLogicError("未配置可用仓库，无法生成采购入库单。请先在主数据维护仓库。")
+        if header_wh_id is None:
+            raise BusinessLogicError("未指定入库仓库，无法生成采购入库单")
+        wh = await Warehouse.filter(
+            tenant_id=tenant_id, deleted_at__isnull=True, is_active=True, id=int(header_wh_id)
+        ).first()
+        if not wh:
+            raise BusinessLogicError(f"仓库不存在或已停用: {header_wh_id}")
         wh_name = str(getattr(wh, "name", None) or getattr(wh, "code", None) or "").strip()
         if not wh_name:
             raise BusinessLogicError(f"仓库名称未配置: {wh.id}")
@@ -4019,10 +4099,13 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             order_type=normalize_purchase_order_type(getattr(order, "order_type", None)),
             supplier_id=int(order.supplier_id),
             supplier_name=str(order.supplier_name or ""),
+            buyer_id=getattr(order, "buyer_id", None),
+            buyer_name=getattr(order, "buyer_name", None),
             department_id=getattr(order, "department_id", None),
             department_name=getattr(order, "department_name", None),
             tax_rate=float(po_tax_percent),
             currency=str(getattr(order, "currency", None) or "CNY").strip() or "CNY",
+            exchange_rate=order.exchange_rate,
             warehouse_id=int(wh.id),
             warehouse_name=wh_name,
             status="草稿",
@@ -4271,6 +4354,15 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             noticed_qty_by_po_item_ids,
             sync_purchase_order_receipt_quantities,
         )
+        from apps.kuaizhizao.utils.document_attachment_count import (
+            normalize_document_attachments_for_carry,
+        )
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            partner_snapshot_fields_from_source_line,
+        )
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_for_push,
+        )
         from decimal import Decimal
 
         order_model = await PurchaseOrder.get_or_none(tenant_id=tenant_id, id=order_id)
@@ -4326,10 +4418,13 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             except (TypeError, ValueError):
                 return base
 
-        header_wh_id: Optional[int] = None
-        header_wh_name: Optional[str] = None
+        # 表头入库仓库：订单表头的入库仓库（明细可逐行改），没有则取首个通知行的
+        header_wh_id: Optional[int] = getattr(order, "warehouse_id", None) or None
+        header_wh_name: Optional[str] = getattr(order, "warehouse_name", None) or None
+        # 通知行单价固定未税口径；订单按含税录入时，含税录入价随行承接给入库单
+        carries_display_price = str(getattr(order, "price_type", "") or "") == "tax_inclusive"
         items = []
-        for item in order_items:
+        for idx, item in enumerate(order_items, start=1):
             qty = _resolve_notice_qty(item)
             if qty <= 0:
                 continue
@@ -4350,14 +4445,16 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 tenant_id,
                 item,
                 line_warehouses=line_warehouses,
-                material_fallback=material_fallback,
+                document_warehouse_id=getattr(order, "warehouse_id", None),
             )
             if header_wh_id is None:
                 header_wh_id = line_wh_id
                 header_wh_name = line_wh_name
 
             material_code, material_name = self._resolve_po_item_material_display(item, material_fallback)
+            line_display_unit = getattr(item, "display_unit_price", None)
             items.append(ReceiptNoticeItemCreate(
+                line_no=item.line_no or idx,
                 material_id=item.material_id,
                 material_code=material_code,
                 material_name=material_name,
@@ -4365,10 +4462,24 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 material_unit=str(item.unit or "件"),
                 notice_quantity=qty,
                 unit_price=unit_price,
+                display_unit_price=(
+                    float(line_display_unit)
+                    if carries_display_price and line_display_unit is not None
+                    else None
+                ),
+                tax_rate=float(item.tax_rate),
                 total_amount=line_total_qty_unit_price(qty, unit_price),
+                inspection_required=bool(item.inspection_required),
+                quality_requirements=item.quality_requirements,
+                attachments=normalize_document_attachments_for_carry(item.attachments),
+                notes=item.notes,
                 purchase_order_item_id=item.id,
                 warehouse_id=line_wh_id,
                 warehouse_name=line_wh_name,
+                **document_line_dual_quantity_for_push(
+                    item, source_primary_qty=item.ordered_quantity, push_primary_qty=qty
+                ),
+                **partner_snapshot_fields_from_source_line(item),
             ))
 
         if not items:
@@ -4386,6 +4497,9 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             warehouse_id=header_wh_id,
             warehouse_name=header_wh_name,
             planned_receipt_date=order.delivery_date,
+            currency=order.currency,
+            exchange_rate=order.exchange_rate,
+            attachments=normalize_document_attachments_for_carry(order.attachments),
             status="待收货",
             notes=f"从采购订单 {order.order_code} 下推",
             items=items,
@@ -4499,6 +4613,15 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             noticed_qty_by_po_item_ids,
             sync_purchase_order_receipt_quantities_batch,
         )
+        from apps.kuaizhizao.utils.document_attachment_count import (
+            normalize_document_attachments_for_carry,
+        )
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            partner_snapshot_fields_from_source_line,
+        )
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_for_push,
+        )
 
         selected_ids = [int(v) for v in item_ids if v is not None]
         if not selected_ids:
@@ -4513,6 +4636,16 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         order_by_id = {int(o.id): o for o in orders}
         if len(order_by_id) != len(order_ids):
             raise NotFoundError("采购订单不存在")
+        # 同一张通知单只有一个表头币种/汇率：币种或汇率不同的订单行不能合并
+        group_currencies = {
+            (
+                str(getattr(o, "currency", "") or ""),
+                Decimal(str(getattr(o, "exchange_rate", 1))),
+            )
+            for o in orders
+        }
+        if len(group_currencies) > 1:
+            raise BusinessLogicError("所选采购订单行的币种或汇率不一致，无法合并为一张收货通知单，请分开转单")
         await sync_purchase_order_receipt_quantities_batch(tenant_id, order_ids)
         noticed_raw = await noticed_qty_by_po_item_ids(tenant_id, order_ids)
         noticed_by_item = {int(k): float(v) for k, v in noticed_raw.items()}
@@ -4548,6 +4681,14 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             source_codes = " ".join(order_by_id[oid].order_code for oid in source_order_ids)
             header_wh_id: Optional[int] = None
             header_wh_name: Optional[str] = None
+            # 合并的各张订单表头入库仓库一致时，通知表头沿用；否则取首个通知行的
+            source_header_warehouses = {
+                (int(o.warehouse_id), o.warehouse_name or "")
+                for o in (order_by_id[oid] for oid in source_order_ids)
+                if getattr(o, "warehouse_id", None)
+            }
+            if len(source_header_warehouses) == 1:
+                header_wh_id, header_wh_name = next(iter(source_header_warehouses))
             notice_items = []
             for item in group_items:
                 qty = _max_notice_qty(item)
@@ -4564,14 +4705,18 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 line_wh_id, line_wh_name = await self._resolve_po_push_line_warehouse(
                     tenant_id,
                     item,
-                    material_fallback=material_fallback,
+                    document_warehouse_id=getattr(order_by_id[int(item.order_id)], "warehouse_id", None),
                 )
                 if header_wh_id is None:
                     header_wh_id = line_wh_id
                     header_wh_name = line_wh_name
                 material_code, material_name = self._resolve_po_item_material_display(item, material_fallback)
+                # 通知行单价固定未税口径；订单按含税录入时，含税录入价随行承接给入库单
+                item_order = order_by_id[int(item.order_id)]
+                line_display_unit = getattr(item, "display_unit_price", None)
                 notice_items.append(
                     ReceiptNoticeItemCreate(
+                        line_no=item.line_no or len(notice_items) + 1,
                         material_id=item.material_id,
                         material_code=material_code,
                         material_name=material_name,
@@ -4579,10 +4724,25 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                         material_unit=str(item.unit or "件"),
                         notice_quantity=qty,
                         unit_price=unit_price,
+                        display_unit_price=(
+                            float(line_display_unit)
+                            if str(getattr(item_order, "price_type", "") or "") == "tax_inclusive"
+                            and line_display_unit is not None
+                            else None
+                        ),
+                        tax_rate=float(item.tax_rate),
                         total_amount=line_total_qty_unit_price(qty, unit_price),
+                        inspection_required=bool(item.inspection_required),
+                        quality_requirements=item.quality_requirements,
+                        attachments=normalize_document_attachments_for_carry(item.attachments),
+                        notes=item.notes,
                         purchase_order_item_id=item.id,
                         warehouse_id=line_wh_id,
                         warehouse_name=line_wh_name,
+                        **document_line_dual_quantity_for_push(
+                            item, source_primary_qty=item.ordered_quantity, push_primary_qty=qty
+                        ),
+                        **partner_snapshot_fields_from_source_line(item),
                     )
                 )
             if not notice_items:
@@ -4599,6 +4759,9 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 warehouse_id=header_wh_id,
                 warehouse_name=header_wh_name,
                 planned_receipt_date=primary.delivery_date,
+                currency=primary.currency,
+                exchange_rate=primary.exchange_rate,
+                attachments=normalize_document_attachments_for_carry(primary.attachments),
                 status="待收货",
                 notes=f"从采购订单 {source_codes} 下推",
                 items=notice_items,

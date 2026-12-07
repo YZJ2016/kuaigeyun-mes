@@ -11,6 +11,7 @@ import {
   ProForm,
   ProFormDatePicker,
   ProFormDependency,
+  ProFormDigit,
   ProFormItem,
   ProFormText,
   ProFormTextArea,
@@ -222,6 +223,12 @@ function mapPurchaseReceiptDetailLineToForm(
       line.unit_conversion_rate != null ? Number(line.unit_conversion_rate) : undefined,
     purchase_order_item_id: positiveId(line.purchase_order_item_id) ?? undefined,
     receipt_notice_item_id: positiveId(line.receipt_notice_item_id) ?? undefined,
+    line_no: positiveId(line.line_no) ?? undefined,
+    // 是否检验、质量要求承接收货通知行 / 订单行，入库验收时核对
+    inspection_required:
+      line.inspection_required === true ? true : line.inspection_required === false ? false : undefined,
+    quality_requirements:
+      line.quality_requirements != null ? String(line.quality_requirements).trim() || undefined : undefined,
     serial_numbers_json: serials.length ? JSON.stringify(serials) : '',
     serial_numbers: serials.length ? serials : undefined,
     unqualified_quantity: Number(line.unqualified_quantity) || 0,
@@ -243,6 +250,9 @@ const defaultLineItem = {
   receipt_quantity: 1,
   unit_price: 0,
   tax_rate: 13,
+  line_no: undefined as number | undefined,
+  inspection_required: undefined as boolean | undefined,
+  quality_requirements: undefined as string | undefined,
   warehouse_id: undefined as number | undefined,
   warehouse_name: undefined as string | undefined,
   location_id: undefined as number | undefined,
@@ -695,6 +705,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
       pay_mode: undefined,
       price_type: 'tax_inclusive',
       currency: 'CNY',
+      exchange_rate: 1,
       buyer_id: defaultPerson.id,
       buyer_name: defaultPerson.name,
       receiver_id: defaultPerson.id,
@@ -966,6 +977,11 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             });
             formItems.push({
               purchase_order_item_id: lineId,
+              line_no: it.line_no ?? undefined,
+              inspection_required:
+                (it as { inspection_required?: boolean | null }).inspection_required ?? undefined,
+              quality_requirements:
+                (it as { quality_requirements?: string | null }).quality_requirements?.trim() || undefined,
               material_id: it.material_id,
               material_code: String(it.material_code ?? ''),
               material_name: String(it.material_name ?? ''),
@@ -1054,6 +1070,8 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             advance_payee_name: poPayment.advance_payee_name,
             price_type: purchaseReceiptFormPriceType(headerTaxPct),
             currency: String(primary.currency ?? 'CNY').trim() || 'CNY',
+            // 汇率与来源采购订单一致
+            exchange_rate: primary.exchange_rate ?? 1,
             notes: notesText,
             attachments: [],
             items: formItems.length ? formItems : [{ ...defaultLineItem }],
@@ -1134,6 +1152,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             advance_payee_name: (detail as { advance_payee_name?: string }).advance_payee_name ?? undefined,
             price_type: headerPriceType,
             currency: String(detail.currency ?? 'CNY'),
+            exchange_rate: detail.exchange_rate ?? 1,
             notes: String(detail.notes ?? ''),
             attachments: mapAttachmentsToUploadList(
               (detail as { attachments?: Parameters<typeof mapAttachmentsToUploadList>[0] }).attachments,
@@ -1251,6 +1270,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             paymentFromPo.advance_payee_name,
           price_type: headerPriceType,
           currency: String(detail.currency ?? 'CNY'),
+          exchange_rate: detail.exchange_rate ?? 1,
           notes: String(detail.notes ?? ''),
           attachments: mapAttachmentsToUploadList(
             (detail as { attachments?: Parameters<typeof mapAttachmentsToUploadList>[0] }).attachments,
@@ -1294,6 +1314,13 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
 
   const buildFormItemColumns = useCallback(
     (showTaxColumns: boolean) => [
+      {
+        // 行标识：行号按当前明细顺序保存，下推 / 取单带入的沿用来源行行号
+        title: t('app.kuaizhizao.salesOrder.lineNo'),
+        dataIndex: 'line_no',
+        width: 56,
+        render: (_: unknown, __: unknown, index: number) => index + 1,
+      },
       {
         title: t('app.kuaizhizao.shipmentNotice.import.materialName'),
         dataIndex: 'material_id',
@@ -1713,6 +1740,26 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
               ),
             },
           ]),
+      {
+        // 是否检验、质量要求承接收货通知行 / 订单行，入库验收时据此核对
+        title: t('app.kuaizhizao.purchaseOrder.col.inspectionRequired'),
+        dataIndex: 'inspection_required',
+        width: 96,
+        align: 'center' as const,
+        render: (_: unknown, row: { inspection_required?: boolean | null }) =>
+          row.inspection_required == null
+            ? '-'
+            : row.inspection_required
+              ? t('common.yes')
+              : t('common.no'),
+      },
+      {
+        title: t('app.kuaizhizao.purchaseOrder.form.qualityRequirements'),
+        dataIndex: 'quality_requirements',
+        width: DOCUMENT_DETAIL_COL_WIDTH.notes,
+        ellipsis: true,
+      },
+      buildDocumentDetailLineNotesFormColumn(t),
       buildDocumentLineAttachmentsFormColumn(
         t,
         DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.purchaseReceipt,
@@ -1933,6 +1980,10 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
           return pct;
         })(),
         currency: String(values.currency ?? 'CNY').trim() || 'CNY',
+        exchange_rate:
+          values.exchange_rate != null && Number(values.exchange_rate) > 0
+            ? Number(values.exchange_rate)
+            : undefined,
         receiver_id: values.receiver_id != null ? Number(values.receiver_id) : undefined,
         receiver_name: String(values.receiver_name ?? '').trim() || undefined,
         warehouse_id: headerWhId > 0 ? headerWhId : null,
@@ -1984,6 +2035,11 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
           return {
             purchase_order_item_id: positiveId(it.purchase_order_item_id),
             receipt_notice_item_id: positiveId(it.receipt_notice_item_id),
+            line_no: positiveId(it.line_no),
+            inspection_required:
+              it.inspection_required === true ? true : it.inspection_required === false ? false : undefined,
+            quality_requirements:
+              it.quality_requirements != null ? String(it.quality_requirements).trim() || undefined : undefined,
             material_id: Number(it.material_id),
             material_code: String(it.material_code ?? ''),
             material_name: String(it.material_name ?? ''),
@@ -2179,6 +2235,7 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             items: [{ ...defaultLineItem }],
             pay_mode: undefined,
             currency: 'CNY',
+            exchange_rate: 1,
             buyer_id: defaultPerson.id,
             buyer_name: defaultPerson.name,
             receiver_id: defaultPerson.id,
@@ -2350,6 +2407,16 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             label={t('app.kuaizhizao.warehouseInbound.field.currency')}
             initialValue="CNY"
             rules={[{ required: true, message: t('app.kuaizhizao.warehouseInbound.field.currencyRequired') }]}
+          />
+        </Col>
+        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <ProFormDigit
+            name="exchange_rate"
+            label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}
+            tooltip={t('app.kuaizhizao.purchaseOrder.form.exchangeRateHint')}
+            initialValue={1}
+            min={0.000001}
+            fieldProps={{ precision: 6, style: { width: '100%' } }}
           />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>

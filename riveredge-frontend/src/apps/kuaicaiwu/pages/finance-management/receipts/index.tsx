@@ -289,6 +289,14 @@ const ReceiptsPage: React.FC = () => {
     void loadDetail(record.id);
   }, [loadDetail]);
 
+  useEffect(() => {
+    if (isFormPage) return;
+    const openReceiptId = (location.state as { openReceiptId?: number } | null)?.openReceiptId;
+    if (!openReceiptId) return;
+    openDetail({ id: openReceiptId } as ReceiptVoucher);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [isFormPage, location.pathname, location.state, navigate, openDetail]);
+
   const closeDetail = () => {
     setDetailOpen(false);
     setDetailRecord(null);

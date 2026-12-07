@@ -49,6 +49,8 @@ class SalesDeliveryItem(
     gift_ref_unit_price = fields.DecimalField(
         max_digits=12, decimal_places=4, null=True, description="赠品参考单价"
     )
+    # 属性（配置件专用）：随来源发货通知行 / 订单行带到出库行
+    variant_attributes = fields.JSONField(null=True, description="属性（配置件专用，来源通知行 / 订单行）")
 
     # 出库仓库/库位（对齐金蝶 im_saloutbill 分录 warehouse / location）
     warehouse_id = fields.IntField(null=True, description="行出库仓库ID（可与表头不同）")

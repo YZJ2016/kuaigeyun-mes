@@ -9,7 +9,7 @@ Date: 2026-01-15
 
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from decimal import Decimal
 
 from tortoise.queryset import Q
@@ -17,8 +17,22 @@ from tortoise.transactions import in_transaction
 from tortoise.expressions import F
 
 from apps.kuaizhizao.models.inventory_transfer import InventoryTransfer, InventoryTransferItem
-from apps.kuaizhizao.services.warehouse_service import _parse_serial_numbers
-from apps.kuaizhizao.utils.material_unit_utils import convert_to_base_quantity
+from apps.kuaizhizao.services.warehouse_service import (
+    _convert_line_to_posting_quantities,
+    _document_line_dual_quantity_update_fields,
+    _document_line_dual_quantity_write_kwargs,
+    _inventory_posting_call_kwargs,
+    _parse_serial_numbers,
+)
+from apps.kuaizhizao.utils.document_batch_snapshot import (
+    apply_batch_date_snapshot,
+    load_batch_date_snapshots,
+    normalize_batch_date_key,
+)
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
+)
 from apps.kuaizhizao.utils.stock_posting import (
     reuse_or_begin_transaction,
     serialize_stock_document,
@@ -122,6 +136,8 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
         item_data: InventoryTransferItemInput | InventoryTransferItemCreate,
         *,
         transfer_id: Optional[int] = None,
+        line_no: Optional[int] = None,
+        batch_dates: Optional[Dict[Tuple[int, str], Tuple[Any, Any]]] = None,
     ) -> InventoryTransferItem:
         from apps.master_data.models.material import Material
         from apps.kuaizhizao.services.warehouse_service import _resolve_material_snapshot_fields
@@ -155,10 +171,22 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
         assert_price(item_data.unit_price or Decimal("0"), "调拨单价")
         amount = item_data.quantity * (item_data.unit_price or Decimal("0"))
         assert_amount(amount, "调拨金额")
+
+        # 所调批号的生产日期 / 有效期：行上没给时按批号档案取快照落到行上
+        date_snapshot: Dict[str, Any] = {
+            "production_date": getattr(item_data, "production_date", None),
+            "expiry_date": getattr(item_data, "expiry_date", None),
+        }
+        batch_key = normalize_batch_date_key(item_data.material_id, getattr(item_data, "batch_no", None))
+        if batch_key is not None and batch_dates is None:
+            batch_dates = await load_batch_date_snapshots(tenant_id, [batch_key])
+        apply_batch_date_snapshot(date_snapshot, batch_key, batch_dates or {})
+
         return await InventoryTransferItem.create(
             tenant_id=tenant_id,
             uuid=str(uuid.uuid4()),
             transfer_id=transfer_id or transfer.id,
+            line_no=line_no or 1,
             material_id=item_data.material_id,
             material_code=material_code,
             material_name=material_name,
@@ -174,10 +202,13 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
             to_location_id=getattr(item_data, "to_location_id", None),
             to_location_code=getattr(item_data, "to_location_code", None),
             batch_no=getattr(item_data, "batch_no", None),
+            production_date=date_snapshot["production_date"],
+            expiry_date=date_snapshot["expiry_date"],
             serial_numbers=_normalize_item_serial_numbers(
                 getattr(item_data, "serial_numbers", None)
             ),
             quantity=item_data.quantity,
+            **_document_line_dual_quantity_write_kwargs(item_data),
             unit_price=item_data.unit_price,
             amount=amount,
             status="pending",
@@ -233,7 +264,12 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
                 to_warehouse_name=transfer_data.to_warehouse_name,
             )
 
-            # 创建调拨单
+            # 创建调拨单（附件此前没有落库：接口收了、服务没写）
+            department_snapshot = await resolve_department_snapshot(
+                department_id=getattr(transfer_data, "department_id", None),
+                staff_user_id=None,
+                fallback_user_id=created_by,
+            )
             transfer = await InventoryTransfer.create(
                 tenant_id=tenant_id,
                 uuid=str(uuid.uuid4()),
@@ -249,6 +285,8 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
                 total_amount=Decimal("0"),
                 transfer_reason=transfer_data.transfer_reason,
                 remarks=transfer_data.remarks,
+                attachments=transfer_data.attachments,
+                **department_snapshot,
                 created_by=created_by,
                 created_by_name=user_info["name"],
                 updated_by=created_by,
@@ -259,9 +297,20 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
             if line_items is None and isinstance(transfer_data, InventoryTransferCreateWithItems):
                 line_items = transfer_data.items
             if line_items:
-                for item_data in line_items:
+                batch_dates = await load_batch_date_snapshots(
+                    tenant_id,
+                    [
+                        (it.material_id, getattr(it, "batch_no", None))
+                        for it in line_items
+                    ],
+                )
+                for line_no, item_data in enumerate(line_items, start=1):
                     await self._create_transfer_item_record(
-                        tenant_id, transfer, item_data
+                        tenant_id,
+                        transfer,
+                        item_data,
+                        line_no=item_data.line_no or line_no,
+                        batch_dates=batch_dates,
                     )
                 await self._update_transfer_statistics(tenant_id, transfer.id)
 
@@ -391,6 +440,12 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
                 transfer.transfer_reason = transfer_data.transfer_reason
             if transfer_data.remarks is not None:
                 transfer.remarks = transfer_data.remarks
+            if transfer_data.attachments is not None:
+                transfer.attachments = transfer_data.attachments
+            if "department_id" in transfer_data.model_fields_set:
+                # 部门改了：名称以部门主数据为准（快照），传空即清空
+                for key, value in (await snapshot_department_field(transfer_data.department_id)).items():
+                    setattr(transfer, key, value)
 
             from_wh_name, to_wh_name = await self._resolve_header_warehouse_names(
                 tenant_id,
@@ -542,8 +597,16 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
             if transfer.status not in ['draft', 'in_progress']:
                 raise ValidationError(f"调拨单状态为{transfer.status}，不能添加明细")
 
+            existing_line_nos = await InventoryTransferItem.filter(
+                transfer_id=transfer_id, tenant_id=tenant_id, deleted_at__isnull=True
+            ).values_list("line_no", flat=True)
+            next_line_no = max((int(v or 0) for v in existing_line_nos), default=0) + 1
             item = await self._create_transfer_item_record(
-                tenant_id, transfer, item_data, transfer_id=transfer_id
+                tenant_id,
+                transfer,
+                item_data,
+                transfer_id=transfer_id,
+                line_no=item_data.line_no or next_line_no,
             )
 
             await self._update_transfer_statistics(tenant_id, transfer_id)
@@ -663,8 +726,31 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
                 item.to_location_id = item_data.to_location_id
             if item_data.to_location_code is not None:
                 item.to_location_code = item_data.to_location_code
+            previous_batch_no = item.batch_no
             if item_data.batch_no is not None:
                 item.batch_no = item_data.batch_no or None
+            if item_data.line_no is not None:
+                item.line_no = item_data.line_no
+            # 请求体显式带了副数量字段的才写（尊重 exclude_unset）
+            for key, value in _document_line_dual_quantity_update_fields(item_data).items():
+                setattr(item, key, value)
+            if item_data.production_date is not None:
+                item.production_date = item_data.production_date
+            if item_data.expiry_date is not None:
+                item.expiry_date = item_data.expiry_date
+            if (
+                item_data.batch_no is not None
+                and item_data.production_date is None
+                and item_data.expiry_date is None
+            ):
+                # 传了批号没传日期：行上还没有日期、或批号换了，按新批号从批号档案取快照
+                batch_key = normalize_batch_date_key(item.material_id, item.batch_no)
+                batch_changed = (previous_batch_no or None) != (item.batch_no or None)
+                if batch_key is not None and (batch_changed or not item.production_date):
+                    dates = await load_batch_date_snapshots(tenant_id, [batch_key])
+                    item.production_date, item.expiry_date = dates.get(
+                        batch_key, (None if batch_changed else item.production_date, None if batch_changed else item.expiry_date)
+                    )
             if item_data.serial_numbers is not None:
                 item.serial_numbers = _normalize_item_serial_numbers(item_data.serial_numbers)
             if item_data.remarks is not None:
@@ -843,13 +929,24 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
                 qty = Decimal(str(item.quantity or 0))
                 if qty <= 0:
                     continue
-                base_qty = convert_to_base_quantity(
-                    material_by_id.get(item.material_id),
-                    qty,
-                    from_unit=getattr(item, "material_unit", None),
+                # 与其他出入库同一套过账数量换算（库存单位数量 + 基本数量 + 手录副数量增量）
+                posting_kwargs = _inventory_posting_call_kwargs(
+                    _convert_line_to_posting_quantities(
+                        quantity=qty,
+                        material_unit=getattr(item, "material_unit", None),
+                        material=material_by_id.get(item.material_id),
+                        item=item,
+                    )
                 )
                 item_batch_no = getattr(item, "batch_no", None)
                 item_serials = _parse_serial_numbers(getattr(item, "serial_numbers", None)) or None
+                # 行上选了库位的按库位扣 / 加（库内移位即靠这两个库位完成），没选的走仓级
+                from_location = InventoryService._normalize_location_kwargs(
+                    item.from_location_id, item.from_location_code
+                )
+                to_location = InventoryService._normalize_location_kwargs(
+                    item.to_location_id, item.to_location_code
+                )
                 ledger_production_date = await InventoryService._resolve_ledger_production_date(
                     tenant_id=tenant_id,
                     material_id=int(item.material_id),
@@ -857,11 +954,11 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
                     warehouse_id=item.from_warehouse_id,
                 )
                 if ledger_production_date is None:
-                    ledger_production_date = transfer_ledger_date
+                    ledger_production_date = getattr(item, "production_date", None) or transfer_ledger_date
                 await InventoryService.decrease_stock(
                     tenant_id=tenant_id,
                     material_id=item.material_id,
-                    quantity=base_qty,
+                    **posting_kwargs,
                     warehouse_id=item.from_warehouse_id,
                     batch_no=getattr(item, "batch_no", None),
                     serial_nos=item_serials,
@@ -872,13 +969,15 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
                     from_warehouse_id=item.from_warehouse_id,
                     to_warehouse_id=item.to_warehouse_id,
                     idempotency_key=f"inventory_transfer:{transfer_id}:dec:{item.id}",
+                    **from_location,
+                    location_scoped=bool(from_location.get("location_id")),
                     operator_id=executed_by,
                     operator_name=None,
                 )
                 await InventoryService.increase_stock(
                     tenant_id=tenant_id,
                     material_id=item.material_id,
-                    quantity=base_qty,
+                    **posting_kwargs,
                     warehouse_id=item.to_warehouse_id,
                     batch_no=item_batch_no,
                     serial_nos=item_serials,
@@ -888,7 +987,10 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
                     movement_type="transfer",
                     from_warehouse_id=item.from_warehouse_id,
                     to_warehouse_id=item.to_warehouse_id,
+                    **to_location,
+                    # 所调批号的生产日期 / 有效期带到调入仓台账（此前调入仓台账不记有效期）
                     ledger_production_date=ledger_production_date,
+                    ledger_expiry_date=getattr(item, "expiry_date", None),
                     idempotency_key=f"inventory_transfer:{transfer_id}:inc:{item.id}",
                     operator_id=executed_by,
                     operator_name=None,

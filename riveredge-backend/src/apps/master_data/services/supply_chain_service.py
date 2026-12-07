@@ -395,6 +395,21 @@ def _partner_settlement_accounts_for_response(
     return rows
 
 
+def default_partner_settlement_account(
+    entity: Customer | Supplier,
+) -> Optional[Dict[str, Any]]:
+    """伙伴登记的默认结算账户（户名 / 开户行 / 账号三要素齐全才算），供下游单据建单时带入。
+
+    取标了默认的那条，都没标时取第一条（与前端 pickDefaultPartnerPayeeAccount 同口径）。
+    """
+    rows = _partner_settlement_accounts_for_response(entity)
+    picked = next((row for row in rows if row.get("is_default")), rows[0] if rows else None)
+    if not picked:
+        return None
+    complete = all(str(picked.get(key) or "").strip() for key in ("account_name", "bank_name", "bank_account"))
+    return dict(picked) if complete else None
+
+
 def _normalize_partner_address_row(row: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(row, dict):
         return None

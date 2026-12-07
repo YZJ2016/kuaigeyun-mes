@@ -38,7 +38,7 @@ const Canvas: React.FC<CanvasProps> = ({ id, children, components }) => {
       ref={setNodeRef}
       style={{
         minHeight: '600px',
-        ...(isOver ? { background: '#e6f7ff' } : { ...CANVAS_GRID_STYLE, backgroundColor: '#fff' }),
+        ...(isOver ? { background: '#e6f7ff' } : CANVAS_GRID_STYLE),
         position: 'relative',
         border: isOver ? '2px dashed #1890ff' : `1px solid ${token.colorBorder}`,
         transition: 'all 0.2s',

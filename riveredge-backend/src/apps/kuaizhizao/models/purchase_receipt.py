@@ -86,6 +86,12 @@ class PurchaseReceipt(BaseModel):
         description="税率（百分比，外推明细 taxrate）",
     )
     currency = fields.CharField(max_length=10, null=True, default="CNY", description="币别")
+    exchange_rate = fields.DecimalField(
+        max_digits=12,
+        decimal_places=6,
+        default=1,
+        description="汇率（与来源采购订单一致）",
+    )
 
     # 入库信息（服务采购不过账，仓库可空；标准/资产采购由服务层要求填写）
     warehouse_id = fields.IntField(null=True, description="入库仓库ID（服务采购可空）")

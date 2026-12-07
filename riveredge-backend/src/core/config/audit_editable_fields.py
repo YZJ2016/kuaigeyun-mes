@@ -15,6 +15,8 @@ _FIELD_META: Dict[str, EditableFieldMeta] = {
     "total_amount": {"label": "金额", "type": "number"},
     "discount_amount": {"label": "折扣金额", "type": "number"},
     "salesman_name": {"label": "销售人员", "type": "string"},
+    "department_id": {"label": "部门", "type": "number"},
+    "department_name": {"label": "部门", "type": "string"},
     "shipping_address": {"label": "收货地址", "type": "text"},
     "shipping_method": {"label": "交货方式", "type": "string"},
     "payment_terms": {"label": "付款条件", "type": "string"},
@@ -47,6 +49,8 @@ _FIELD_META: Dict[str, EditableFieldMeta] = {
     "quote_deadline": {"label": "报价截止", "type": "string"},
     "deduct_enabled": {"label": "是否扣款", "type": "boolean"},
     "deduct_amount": {"label": "扣款金额", "type": "number"},
+    "project_name": {"label": "项目名称", "type": "string"},
+    "price_type": {"label": "价格类型", "type": "string"},
 }
 
 
@@ -64,9 +68,13 @@ _EDITABLE_CATALOG: Dict[str, List[EditableFieldMeta]] = {
             "delivery_date",
             "customer_contact",
             "customer_phone",
+            "project_name",
+            "priority",
             "total_amount",
             "discount_amount",
             "salesman_name",
+            "department_id",
+            "department_name",
             "shipping_address",
             "shipping_method",
             "payment_terms",
@@ -84,6 +92,8 @@ _EDITABLE_CATALOG: Dict[str, List[EditableFieldMeta]] = {
             "delivery_date",
             "discount_amount",
             "exchange_rate",
+            "department_id",
+            "department_name",
         ]
     ),
     "demand": _catalog(["priority", "notes", "delivery_date", "demand_date", "items"]),
@@ -94,6 +104,7 @@ _EDITABLE_CATALOG: Dict[str, List[EditableFieldMeta]] = {
             "milestones",
             "customer_contact",
             "customer_phone",
+            "project_name",
             "shipping_address",
             "shipping_method",
             "payment_terms",
@@ -102,6 +113,8 @@ _EDITABLE_CATALOG: Dict[str, List[EditableFieldMeta]] = {
             "attachments",
             "discount_amount",
             "exchange_rate",
+            "department_id",
+            "department_name",
         ]
     ),
     "purchase_request": _catalog(
@@ -142,7 +155,15 @@ _EDITABLE_CATALOG: Dict[str, List[EditableFieldMeta]] = {
         ]
     ),
     "purchase_inquiry": _catalog(
-        ["notes", "items", "vendors", "inquiry_name", "inquiry_date", "quote_deadline"]
+        [
+            "notes",
+            "items",
+            "vendors",
+            "inquiry_name",
+            "inquiry_date",
+            "quote_deadline",
+            "price_type",
+        ]
     ),
     "kuaioa_leave": _catalog(["deduct_amount"]),
 }

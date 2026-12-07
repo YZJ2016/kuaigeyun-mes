@@ -71,6 +71,8 @@ class PurchaseOrderBase(BaseSchema):
     buyer_name: Optional[str] = Field(None, max_length=100, description="归属采购员姓名")
     department_id: Optional[int] = Field(None, description="部门ID")
     department_name: Optional[str] = Field(None, max_length=100, description="部门名称")
+    warehouse_id: Optional[int] = Field(None, description="默认入库仓库ID（下推收货通知 / 入库的明细默认仓）")
+    warehouse_name: Optional[str] = Field(None, max_length=100, description="默认入库仓库名称")
     order_date: date = Field(..., description="订单日期")
     delivery_date: date = Field(..., description="要求到货日期")
     order_type: str = Field("标准采购", max_length=20, description="订单类型")
@@ -321,6 +323,8 @@ class PurchaseOrderItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """采购订单明细基础Schema"""
     model_config = ConfigDict(from_attributes=True)
 
+    # 行号：由请购 / 询价下推时带来源行号；手工建单不传则后端按明细顺序落行
+    line_no: Optional[int] = Field(None, ge=1, description="行号")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")

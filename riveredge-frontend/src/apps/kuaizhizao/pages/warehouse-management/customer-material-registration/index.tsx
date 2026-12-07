@@ -21,8 +21,18 @@ import {
   ProForm,
   type ProFormInstance,
 } from '@ant-design/pro-components';
-import { App, Button, Space, Popconfirm, Row, Col, Spin, Typography, Segmented, Input, InputNumber, Form as AntForm, Table, Descriptions, Tag } from 'antd';
+import { App, Button, DatePicker, Popconfirm, Row, Col, Select, Space, Spin, Typography, Segmented, Input, InputNumber, Form as AntForm, Table, Descriptions, Tag } from 'antd';
 import { ArrowLeftOutlined, EyeOutlined, CheckCircleOutlined, CloseCircleOutlined, ScanOutlined, RollbackOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { EquipmentPersonSelect } from '../../../components/EquipmentPersonSelect';
+import { useWarehouseLocationOptions } from '../../../hooks/useWarehouseLocationOptions';
+import { useWarehouseDepartmentOptions } from '../shared/warehouseDepartmentOptions';
+import { buildDocumentLineAuxQuantityDetailColumn } from '../../../../../components/quantity-with-unit';
+import { DocumentLineDualQuantityFormCell } from '../../../../../components/quantity-with-unit/documentLineDualQuantityColumn';
+import { pickDocumentLineDualQuantityFields } from '../../../../../utils/materialDualQuantity';
+import {
+  appendDocumentAttachmentsToSupplementary,
+  documentAttachmentsFromRecord,
+} from '../../../components/DocumentAttachmentsReadonly';
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
@@ -59,7 +69,7 @@ import { UniTableDetail } from '../../../../../components/uni-table-detail';
 import { CustomerSelectDropdown } from '../../../../master-data/components/CustomerSelectDropdown';
 import { UniWarehouseSelect } from '../../../../../components/uni-warehouse-select';
 import dayjs from 'dayjs';
-import { coerceFormDate, formDateRangeFormItemProps } from '../../../../../utils/formDate';
+import { coerceFormDate, formDateRangeFormItemProps, toApiDateString } from '../../../../../utils/formDate';
 import { formatDateTime, formatQuantity, todaySiteDateString } from '../../../../../utils/format';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import {
@@ -106,14 +116,25 @@ import {
 const CUSTOMER_MATERIAL_REGISTRATION_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_customer_material_registrations';
 
 interface RegistrationItem {
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
   material_spec?: string;
   material_unit?: string;
   quantity?: number;
+  /** 副数量三字段（有副单位的物料按换算率折算库存数量） */
+  aux_quantity?: number | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | null;
+  /** 入库库位：表头仓库是明细的默认仓，行上只单独选库位 */
+  location_id?: number;
+  location_code?: string;
   barcode?: string;
   batch_number?: string;
+  production_date?: string | null;
+  expiry_date?: string | null;
+  remarks?: string;
   serial_numbers?: string[];
   material_uuid?: string;
   batch_managed?: boolean;
@@ -148,6 +169,11 @@ interface CustomerMaterialRegistration {
   total_quantity?: number;
   registration_date?: string;
   registered_by_name?: string;
+  department_id?: number;
+  department_name?: string;
+  operator_id?: number;
+  operator_name?: string;
+  attachments?: unknown;
   warehouse_id?: number;
   warehouse_name?: string;
   sales_order_id?: number;
@@ -230,6 +256,11 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
   });
 
   const customerMaterialCustomFieldColumns = generateCustomerMaterialCustomFieldColumns();
+  const {
+    options: departmentOptions,
+    loading: departmentLoading,
+  } = useWarehouseDepartmentOptions(isFormPage);
+  const { locationOptionsFor } = useWarehouseLocationOptions();
 
   const appendItemsFromMaterials = useCallback(
     async (selected: Material[]) => {
@@ -460,6 +491,13 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
       registration_date: coerceFormDate(values.registration_date)?.format('YYYY-MM-DD HH:mm:ss'),
       warehouse_id: values.warehouse_id,
       warehouse_name: values.warehouse_name,
+      // 部门 / 经办人：没选时后端按登记人及其所在部门落快照
+      department_id:
+        values.department_id != null && Number(values.department_id) > 0
+          ? Number(values.department_id)
+          : undefined,
+      operator_id: values.operator_id != null && Number(values.operator_id) > 0 ? Number(values.operator_id) : undefined,
+      operator_name: values.operator_name || undefined,
       remarks: values.remarks,
       attachments: normalizeDocumentAttachments(values.attachments),
     };
@@ -500,15 +538,23 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
           }
         }
       }
-      payload.items = validItems.map((it: RegistrationItem) => ({
+      payload.items = validItems.map((it: RegistrationItem, idx: number) => ({
+        // 行号按提交顺序；仓库行上不单独指定，后端落表头仓库
+        line_no: idx + 1,
         material_id: it.material_id,
         material_code: it.material_code || '',
         material_name: it.material_name || '',
         material_spec: it.material_spec,
         material_unit: it.material_unit,
         quantity: it.quantity,
+        ...pickDocumentLineDualQuantityFields(it as unknown as Record<string, unknown>),
+        location_id: it.location_id ?? undefined,
+        location_code: it.location_code || undefined,
         barcode: it.barcode,
         batch_number: it.batch_number || undefined,
+        production_date: toApiDateString(it.production_date),
+        expiry_date: toApiDateString(it.expiry_date),
+        remarks: it.remarks?.trim() || undefined,
         serial_numbers: it.serial_numbers || undefined,
       }));
     } else {
@@ -872,6 +918,12 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
       hideInSearch: true,
       render: (_, r) => (r.registration_date ? formatDateTime(r.registration_date) : '-'),
     },
+    {
+      title: t('app.kuaizhizao.warehouseCommon.colDepartment'),
+      dataIndex: 'department_name',
+      hideInSearch: true,
+      render: (_, r) => (r.department_name ? String(r.department_name) : '-'),
+    },
     ...buildDocumentAuditColumns<CustomerMaterialRegistration>(t),
     ...customerMaterialCustomFieldColumns,
     {
@@ -942,6 +994,8 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
     },
     { title: t('app.kuaizhizao.warehouseCommon.colWorkOrder'), dataIndex: 'work_order_code', key: 'linked_work_order_code' },
     { title: t('app.kuaizhizao.warehouseCommon.colSalesOrder'), dataIndex: 'sales_order_code' },
+    { title: t('app.kuaizhizao.warehouseCommon.colDepartment'), dataIndex: 'department_name' },
+    { title: t('app.kuaizhizao.warehouseCommon.colOperator'), dataIndex: 'operator_name' },
     { title: t('app.kuaizhizao.warehouseCommon.colWarehouse'), dataIndex: 'warehouse_name' },
     {
       title: t('app.kuaizhizao.warehouseCommon.colRegistrationDate'),
@@ -980,24 +1034,66 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
     { title: t('common.remark'), dataIndex: 'remarks', span: 3 },
   ]), [t]);
 
-  const detailItemColumns = useMemo(() => [
-    { title: t('app.kuaizhizao.warehouseCommon.colMaterialCode'), dataIndex: 'material_code', width: 120, ellipsis: true },
-    { title: t('app.kuaizhizao.warehouseCommon.colMaterialName'), dataIndex: 'material_name', width: 150, ellipsis: true },
-    { title: t('app.kuaizhizao.warehouseCommon.colSpec'), dataIndex: 'material_spec', width: 100, ellipsis: true },
-    { title: t('common.unit'), dataIndex: 'material_unit', width: 70 },
-    { title: t('common.quantity'), dataIndex: 'quantity', width: 90, align: 'right' as const , render: formatQuantity },
-    { title: t('app.kuaizhizao.warehouseCommon.colBatchNo'), dataIndex: 'batch_number', width: 120, ellipsis: true },
-    {
-      title: t('app.kuaizhizao.warehouseCommon.colSerialNo'),
-      dataIndex: 'serial_numbers',
-      width: 140,
-      ellipsis: true,
-      render: (val: unknown) => {
-        const list = Array.isArray(val) ? val : [];
-        return list.length > 0 ? list.join('、') : t('app.kuaizhizao.warehouseCommon.notApplicable');
-      },
-    },
-  ], [t]);
+  const detailItemColumns = useMemo(
+    () =>
+      filterWarehouseTrackingColumns(
+        [
+          { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 56 },
+          { title: t('app.kuaizhizao.warehouseCommon.colMaterialCode'), dataIndex: 'material_code', width: 120, ellipsis: true },
+          { title: t('app.kuaizhizao.warehouseCommon.colMaterialName'), dataIndex: 'material_name', width: 150, ellipsis: true },
+          { title: t('app.kuaizhizao.warehouseCommon.colSpec'), dataIndex: 'material_spec', width: 100, ellipsis: true },
+          { title: t('common.unit'), dataIndex: 'material_unit', width: 70 },
+          { title: t('common.quantity'), dataIndex: 'quantity', width: 90, align: 'right' as const , render: formatQuantity },
+          buildDocumentLineAuxQuantityDetailColumn({ t }),
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colWarehouse'),
+            dataIndex: 'warehouse_name',
+            width: 110,
+            ellipsis: true,
+            render: (v: unknown) => (v != null && String(v).trim() ? String(v) : '—'),
+          },
+          {
+            title: t('app.kuaizhizao.warehouseOutbound.col.location'),
+            dataIndex: 'location_code',
+            width: 100,
+            ellipsis: true,
+            render: (v: unknown) => (v != null && String(v).trim() ? String(v) : '—'),
+          },
+          { title: t('app.kuaizhizao.warehouseCommon.colBatchNo'), dataIndex: 'batch_number', width: 120, ellipsis: true },
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+            dataIndex: 'production_date',
+            width: 110,
+            render: (val: unknown) => (val ? String(val).slice(0, 10) : '—'),
+          },
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+            dataIndex: 'expiry_date',
+            width: 110,
+            render: (val: unknown) => (val ? String(val).slice(0, 10) : '—'),
+          },
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colSerialNo'),
+            dataIndex: 'serial_numbers',
+            width: 140,
+            ellipsis: true,
+            render: (val: unknown) => {
+              const list = Array.isArray(val) ? val : [];
+              return list.length > 0 ? list.join('、') : t('app.kuaizhizao.warehouseCommon.notApplicable');
+            },
+          },
+          {
+            title: t('common.remark'),
+            dataIndex: 'remarks',
+            width: 160,
+            ellipsis: true,
+            render: (v: unknown) => (v != null && String(v).trim() ? String(v) : '—'),
+          },
+        ],
+        trackingFlags,
+      ),
+    [t, trackingFlags],
+  );
 
   const detailCollaboration = useMemo(() => {
     if (!currentRegistration) return undefined;
@@ -1018,6 +1114,12 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
     () =>
       filterWarehouseTrackingColumns(
         [
+    {
+      title: t('app.kuaizhizao.salesOrder.lineNo'),
+      dataIndex: 'line_no',
+      width: 56,
+      render: (_: unknown, __: unknown, index: number) => index + 1,
+    },
     {
       title: t('app.kuaizhizao.warehouseCommon.colMaterial'),
       dataIndex: 'material_id',
@@ -1116,6 +1218,87 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
       ),
     },
     {
+      title: t('common.auxQuantity'),
+      dataIndex: 'aux_quantity',
+      width: 150,
+      render: (_: unknown, __: unknown, index: number) => (
+        <>
+          {/* 明细表只提交已注册字段：主数量列是独立输入框，副数量三件套在本列注册 */}
+          <AntForm.Item name={[index, 'aux_quantity']} hidden preserve>
+            <Input type="hidden" />
+          </AntForm.Item>
+          <AntForm.Item name={[index, 'aux_unit']} hidden preserve>
+            <Input type="hidden" />
+          </AntForm.Item>
+          <AntForm.Item name={[index, 'unit_conversion_rate']} hidden preserve>
+            <Input type="hidden" />
+          </AntForm.Item>
+          <AntForm.Item
+            noStyle
+            shouldUpdate={(prev, curr) => prev?.items?.[index] !== curr?.items?.[index]}
+          >
+            {({ getFieldValue }) => {
+              const form = formRef.current;
+              if (!form) return null;
+              return (
+                <DocumentLineDualQuantityFormCell
+                  part="aux"
+                  form={form}
+                  listName="items"
+                  rowIndex={index}
+                  quantityField="quantity"
+                  unitField="material_unit"
+                  scenario="inventory"
+                  quantityPrecision={quantityDecimals}
+                  materialId={getFieldValue(['items', index, 'material_id'])}
+                />
+              );
+            }}
+          </AntForm.Item>
+        </>
+      ),
+    },
+    {
+      // 表头仓库是明细的默认仓，行上只单独选库位；选了表头仓库才有库位可选
+      title: t('app.kuaizhizao.warehouseOutbound.col.location'),
+      dataIndex: 'location_code',
+      width: 150,
+      render: (_: unknown, __: unknown, index: number) => (
+        <AntForm.Item
+          noStyle
+          shouldUpdate={(prev, curr) => prev?.warehouse_id !== curr?.warehouse_id}
+        >
+          {({ getFieldValue }) => (
+            <>
+              <AntForm.Item name={[index, 'location_id']} hidden preserve>
+                <Input type="hidden" />
+              </AntForm.Item>
+              <AntForm.Item name={[index, 'location_code']} style={{ margin: 0 }}>
+                <Select
+                  allowClear
+                  showSearch
+                  size="small"
+                  optionFilterProp="label"
+                  options={
+                    getFieldValue('warehouse_id')
+                      ? locationOptionsFor(getFieldValue('warehouse_id'))
+                      : []
+                  }
+                  placeholder={t('app.kuaizhizao.warehouseOutbound.field.selectLocation')}
+                  onChange={(code) => {
+                    const picked = locationOptionsFor(getFieldValue('warehouse_id')).find(
+                      (o) => o.value === code,
+                    );
+                    formRef.current?.setFieldValue(['items', index, 'location_id'], picked?.id);
+                  }}
+                />
+              </AntForm.Item>
+            </>
+          )}
+        </AntForm.Item>
+      ),
+    },
+    {
       title: t('app.kuaizhizao.warehouseCommon.colBatchNo'),
       dataIndex: 'batch_number',
       width: 130,
@@ -1146,6 +1329,53 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
         </AntForm.Item>
       ),
     },
+    // 批次日期随批号管理：租户关总闸时整列不出现，未启用批号管理的物料行显示 —
+    ...(trackingFlags.batchManagement
+      ? [
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+            dataIndex: 'production_date',
+            width: 140,
+            render: (_: unknown, __: unknown, index: number) => (
+              <AntForm.Item
+                noStyle
+                shouldUpdate={(prev, curr) => prev?.items?.[index] !== curr?.items?.[index]}
+              >
+                {({ getFieldValue }) =>
+                  getFieldValue(['items', index, 'batch_managed']) ? (
+                    <AntForm.Item name={[index, 'production_date']} style={{ margin: 0 }}>
+                      <DatePicker size="small" style={{ width: '100%' }} />
+                    </AntForm.Item>
+                  ) : (
+                    t('app.kuaizhizao.warehouseCommon.notApplicable')
+                  )
+                }
+              </AntForm.Item>
+            ),
+          },
+          {
+            title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+            dataIndex: 'expiry_date',
+            width: 140,
+            render: (_: unknown, __: unknown, index: number) => (
+              <AntForm.Item
+                noStyle
+                shouldUpdate={(prev, curr) => prev?.items?.[index] !== curr?.items?.[index]}
+              >
+                {({ getFieldValue }) =>
+                  getFieldValue(['items', index, 'batch_managed']) ? (
+                    <AntForm.Item name={[index, 'expiry_date']} style={{ margin: 0 }}>
+                      <DatePicker size="small" style={{ width: '100%' }} />
+                    </AntForm.Item>
+                  ) : (
+                    t('app.kuaizhizao.warehouseCommon.notApplicable')
+                  )
+                }
+              </AntForm.Item>
+            ),
+          },
+        ]
+      : []),
     {
       title: t('app.kuaizhizao.warehouseCommon.colSerialNo'),
       dataIndex: 'serial_numbers',
@@ -1176,10 +1406,20 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
         </AntForm.Item>
       ),
     },
+    {
+      title: t('common.remark'),
+      dataIndex: 'remarks',
+      width: 160,
+      render: (_: unknown, __: unknown, index: number) => (
+        <AntForm.Item name={[index, 'remarks']} style={{ margin: 0 }}>
+          <Input size="small" placeholder={t('app.kuaizhizao.warehouseCommon.optional')} />
+        </AntForm.Item>
+      ),
+    },
         ],
         trackingFlags,
       ),
-    [t, trackingFlags, generatingBatchIdx, generatingSerialIdx],
+    [t, trackingFlags, generatingBatchIdx, generatingSerialIdx, quantityDecimals, locationOptionsFor],
   );
 
   const timeconfigBasicItems = useDetailDrawerDescriptionItems(
@@ -1292,18 +1532,49 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
               label={t('app.kuaizhizao.customerMaterialRegistration.inboundWarehouse')}
               placeholder={t('app.kuaizhizao.customerMaterialRegistration.selectInboundWarehouse')}
               required
-              onChange={(_val, wh) => formRef.current?.setFieldsValue({ warehouse_name: wh?.name ?? '' })}
+              onChange={(_val, wh) => {
+                // 表头仓库换了：行上已选的库位属于原仓库，一并清掉
+                const items = (formRef.current?.getFieldValue('items') || []) as RegistrationItem[];
+                formRef.current?.setFieldsValue({
+                  warehouse_name: wh?.name ?? '',
+                  ...(items.length
+                    ? {
+                        items: items.map((it) => ({ ...it, location_id: undefined, location_code: undefined })),
+                      }
+                    : {}),
+                });
+              }}
             />
             <AntForm.Item name="warehouse_name" hidden />
           </Col>
         </Row>
         <Row gutter={16}>
-          <Col span={12}>
+          <Col span={8}>
             <ProFormDatePicker
               name="registration_date"
               label={t('app.kuaizhizao.warehouseCommon.colRegistrationDate')}
               rules={[{ required: true }]}
               fieldProps={{ showTime: true, style: { width: '100%' } }}
+            />
+          </Col>
+          <Col span={8}>
+            <ProFormSelect
+              name="department_id"
+              label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}
+              placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+              options={departmentOptions}
+              allowClear
+              fieldProps={{ loading: departmentLoading, showSearch: true, optionFilterProp: 'label' }}
+            />
+          </Col>
+          <Col span={8}>
+            <EquipmentPersonSelect
+              uuidFieldName="operator_uuid"
+              idFieldName="operator_id"
+              nameFieldName="operator_name"
+              label={t('app.kuaizhizao.warehouseCommon.fieldOperator')}
+              placeholder={t('app.kuaizhizao.warehouseCommon.selectOperator')}
+              formRef={formRef}
             />
           </Col>
         </Row>
@@ -1556,15 +1827,18 @@ const CustomerMaterialRegistrationPage: React.FC = () => {
           ) : undefined
         }
         collaboration={detailCollaboration}
-        supplementary={
+        /* 表头附件：登记时上传，详情里只读展示 */
+        supplementary={appendDocumentAttachmentsToSupplementary(
           currentRegistration &&
           hasCustomFieldsDetailContent(customerMaterialListCustomFields, customerMaterialDetailCustomFieldValues) ? (
             <CustomFieldsDetailSection
               customFields={customerMaterialListCustomFields}
               customFieldValues={customerMaterialDetailCustomFieldValues}
             />
-          ) : undefined
-        }
+          ) : undefined,
+          documentAttachmentsFromRecord(currentRegistration),
+          t('common.attachments'),
+        )}
         linesTitle={t('app.kuaizhizao.customerMaterialRegistration.itemsTitle')}
         lines={
           currentRegistration?.items && currentRegistration.items.length > 0 ? (

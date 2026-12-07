@@ -134,12 +134,12 @@ concepts:
     exchange_rate:   {group: H06, label: 汇率, any: [exchange_rate]}
     price_type:      {group: H06, label: 价格类型, any: [price_type]}
     payment_method:  {group: H06, label: 付款方式, any: [payment_method, payment_method_code, payment_wire_percent, payment_acceptance_percent, pay_mode]}
-    settlement_terms: {group: H06, label: 结算方式, any: [settlement_terms_code, settlement_terms, settlement_type, settlement_mode]}
-    payment_terms_days: {group: H06, label: 账期天数, any: [payment_terms_days, payment_terms]}
+    settlement_terms: {group: H06, label: 结算方式, any: [settlement_terms_code, settlement_terms, settlement_type, settlement_mode, settlement_method]}
+    payment_terms_days: {group: H06, label: 账期天数, any: [payment_terms_days, payment_terms, payment_cycle]}
     recognition:     {group: H06, label: 立账策略, any: [revenue_recognition, payable_recognition, ledger_posting_mode]}
     counterparty_bank: {group: H06, label: 对方银行账户, any: [counterparty_bank_name, counterparty_bank_account, counterparty_account_name, drawer_name, acceptor_name, accepting_bank, endorse_to_name, supplier_account_name, supplier_bank_name, supplier_bank_account]}
     invoice_type:    {group: H06, label: 发票类型, any: [invoice_type]}
-    ship_address:    {group: H07, label: 收发货地址, any: [shipping_address, delivery_address, receive_address, receiver_address, site_address]}
+    ship_address:    {group: H07, label: 收发货地址, any: [shipping_address, delivery_address, receive_address, receiver_address, site_address, delivery_location]}
     ship_method:     {group: H07, label: 运输方式, any: [shipping_method, delivery_method, transport_method, transport_type]}
     carrier:         {group: H07, label: 承运商, any: [carrier_id, carrier_name, carrier]}
     tracking_no:     {group: H07, label: 运单号, any: [tracking_number, logistics_no, waybill_no]}
@@ -154,24 +154,25 @@ concepts:
     attachments:     {group: H12, label: 附件, any: [attachments, attachment_uuid, attachment_uuids, attachment_path, file_uuid, file_url, training_refs]}
 
   line:
-    line_no:         {group: L01, label: 行号, any: [line_no, row_no, sequence, item_sequence, order, sort_index]}
+    line_no:         {group: L01, label: 行号, any: [line_no, row_no, sequence, item_sequence, sort_index]}
     material_code:   {group: L02, label: 物料编码, any: [material_code, product_code, item_code, part_code, goods_code, barcode]}
     material_name:   {group: L02, label: 物料名称, any: [material_name, product_name, item_name, part_name, goods_name, spare_part_name]}
     material_spec:   {group: L02, label: 规格型号, any: [material_spec, material_model, spec, specification, model, model_code, brand, manufacturer, drawing_revision, product_line_code, spec_model]}
     partner_material: {group: L02, label: 往来料号, any: [partner_material_code, partner_material_name, customer_material_code, customer_material_name, supplier_material_code, supplier_material_name]}
     variant:         {group: L02, label: 变体属性, any: [variant_attributes, configurable_selections]}
     unit:            {group: L02, label: 计量单位, any: [material_unit, unit, unit_name, uom, downgrade_material_unit]}
-    qty:             {group: L03, label: 交易数量, any: [quantity, qty, required_quantity, notice_quantity, planned_qty, planned_quantity, return_quantity, receipt_quantity, received_quantity, base_quantity, issued_quantity, inbound_quantity, outbound_quantity, counted_quantity, actual_quantity, inspection_quantity, order_quantity, quote_quantity, outsource_quantity, reported_quantity,
+    qty:             {group: L03, label: 交易数量, any: [quantity, qty, required_quantity, notice_quantity, planned_qty, planned_quantity, return_quantity, receipt_quantity, received_quantity, base_quantity, issued_quantity, inbound_quantity, outbound_quantity, counted_quantity, actual_quantity, inspection_quantity, ordered_quantity, order_quantity, quote_quantity, outsource_quantity, reported_quantity,
                   scrap_quantity, forecast_quantity, issue_quantity, settlement_quantity, change_quantity, delivery_quantity, transfer_quantity,
                   sample_quantity, rework_quantity, before_quantity, after_quantity, contract_quantity, settled_quantity]}
     executed_qty:    {group: L03, label: 已执行数量, any: [delivered_quantity, executed_quantity, completed_quantity, finished_quantity, done_quantity, usage_count]}
     remaining_qty:   {group: L03, label: 未执行数量, any: [remaining_quantity, outstanding_quantity, available_inventory, net_requirement, after_quantity]}
-    aux_quantity:    {group: L03, label: 双计量, any: [aux_quantity, aux_unit, unit_conversion_rate, over_report_mode, over_report_value]}
+    aux_quantity:    {group: L03, label: 双计量, any: [aux_quantity, aux_unit, unit_conversion_rate, after_aux_unit, after_unit_conversion_rate, over_report_mode, over_report_value]}
     defect_qty:      {group: L03, label: 不良数量, any: [unqualified_quantity, defect_quantity, scrap_quantity, reject_quantity, difference_quantity]}
     good_qty:        {group: L03, label: 良品数量, any: [qualified_quantity, good_quantity, pass_quantity]}
     unit_price:      {group: L04, label: 单价, any: [unit_price, unit_cost, before_unit_price, after_unit_price, gift_ref_unit_price, price_settlement_unit_price, display_unit_price, provisional_unit_price, suggested_unit_price]}
     tax_rate:        {group: L04, label: 税率, any: [tax_rate, rate]}
     amount:          {group: L04, label: 金额, any: [amount, net_amount, tax_amount, total_amount, price_settlement_amount, price_settlement_net_amount, price_settlement_tax_amount, delta_amount, total_price, landing_cost, additional_fees_details, pricing_snapshot, request_amount, statement_amount, doc_amount]}
+    settled_amount:  {group: L04, label: 已结未结金额, any: [paid_amount, settled_amount, refunded_amount, remaining_amount, received_amount, invoiced_amount, unsettled_amount]}
     is_gift:         {group: L04, label: 赠品, any: [is_gift]}
     line_date:       {group: L05, label: 行交期, any: [delivery_date, required_date, due_date, expected_date, demand_date, forecast_date, before_delivery_date, after_delivery_date]}
     line_actual_date: {group: L05, label: 行实际日期, any: [actual_delivery_date, actual_date, delivered_at, received_at, planned_start_date, planned_end_date]}
@@ -187,13 +188,13 @@ concepts:
     work_center:     {group: L07, label: 工作中心与班组, any: [work_center_id, work_center_name, workstation_id, workstation_name, station_id, station_code, station_name, team_id, team_name]}
     equipment:       {group: L07, label: 设备模具工装, any: [equipment_id, equipment_code, equipment_name, mold_id, mold_code, mold_name, tool_id, tool_code, tool_name, test_equipment]}
     labor:           {group: L07, label: 工时, any: [standard_hours, planned_hours, actual_hours, labor_hours, machine_hours, duration_minutes, work_hours, response_minutes, standard_time, setup_time]}
-    inspection_required: {group: L08, label: 是否检验, any: [inspection_required, is_inspection_required, needs_inspection]}
+    inspection_required: {group: L08, label: 是否检验, any: [inspection_required, is_inspection_required, needs_inspection, after_inspection_required]}
     quality_result:  {group: L08, label: 质量状态与结果, any: [quality_status, inspection_result, conclusion, result, result_value, measured_value, has_abnormality, is_qualified, is_pass, appearance_check, dimension_check, performance_check]}
     quality_qty:     {group: L08, label: 检验数量, any: [sampled_quantity, inspected_quantity]}
-    quality_standard: {group: L08, label: 质量要求与判定标准, any: [inspection_standard, inspection_method, inspection_mode, judgment_standard, acceptance_criteria, requirement, quality_requirements, other_checks, capture_mode, photo_required, method, value_type, numeric_min, numeric_max]}
+    quality_standard: {group: L08, label: 质量要求与判定标准, any: [inspection_standard, inspection_method, inspection_mode, judgment_standard, acceptance_criteria, requirement, quality_requirements, after_quality_requirements, other_checks, capture_mode, photo_required, method, value_type, numeric_min, numeric_max]}
     defect_detail:   {group: L08, label: 缺陷明细与处置, any: [defect_code, defect_name, defect_description, defect_level, defect_type, nonconformance_reason, severity, risk_level, disposition, corrective_action, preventive_action, resolution, fault_level]}
     source_line_ref: {group: L09, label: 来源行回链, any: [source_line_id, source_item_id, source_doc_item_id, source_line_no, sales_order_item_id, sales_delivery_item_id, sales_return_item_id, shipment_notice_item_id, delivery_item_id, purchase_order_item_id, purchase_receipt_item_id, purchase_return_item_id, receipt_notice_item_id, requisition_item_id, quotation_item_id, contract_item_id, sales_review_item_id, demand_item_id, forecast_item_id, bom_line_id, outsource_work_order_id]}
-    notes:           {group: L10, label: 行备注, any: [notes, remarks, remark, note, description, change_reason, change_content, change_summary]}
+    notes:           {group: L10, label: 行备注, any: [notes, remarks, remark, note, description, tech_requirements, change_reason, change_content, change_summary]}
     attachments:     {group: L10, label: 行附件, any: [attachments, attachment_uuid, file_uuid, file_url, evidence, evidence_attachments, supplier_response_attachments, image_url]}
 
   master:

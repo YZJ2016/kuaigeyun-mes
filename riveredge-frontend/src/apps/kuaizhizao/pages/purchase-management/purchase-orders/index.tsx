@@ -2920,6 +2920,7 @@ const PurchaseOrdersPage: React.FC = () => {
         work_order_id: it.work_order_id ?? it.workOrderId ?? null,
         work_order_code: it.work_order_code ?? it.workOrderCode ?? null,
         received_quantity: Number(it.received_quantity ?? it.receivedQuantity) || 0,
+        quality_requirements: it.quality_requirements ?? it.qualityRequirements ?? '',
         notes: it.notes ?? '',
         attachments: mapAttachmentsToUploadList(it.attachments),
       };
@@ -3911,6 +3912,7 @@ const PurchaseOrdersPage: React.FC = () => {
           ),
           tax_rate: headerTaxRatePercent,
           required_date: it.required_date || undefined,
+          quality_requirements: it.quality_requirements ?? '',
           notes: it.notes ?? '',
           attachments: mapAttachmentsToUploadList(it.attachments),
         };
@@ -4177,6 +4179,7 @@ const PurchaseOrdersPage: React.FC = () => {
               ? Number(it.work_order_id)
               : null,
           work_order_code: it.work_order_code || null,
+          quality_requirements: it.quality_requirements || null,
           notes: it.notes || null,
           attachments: normalizeDocumentAttachments(it.attachments),
         };
@@ -4888,6 +4891,14 @@ const PurchaseOrdersPage: React.FC = () => {
                 )}
                 columns={[
                 {
+                  // 行标识：行号由后端按明细顺序落行（下推来的沿用来源行号），表单按当前顺序显示
+                  title: t('app.kuaizhizao.salesOrder.lineNo'),
+                  dataIndex: 'line_no',
+                  width: 56,
+                  ...DOCUMENT_DETAIL_TEXT_COL,
+                  render: (_: unknown, __: unknown, index: number) => index + 1,
+                },
+                {
                   title: t('app.kuaizhizao.purchaseOrder.form.material'),
                   dataIndex: 'material_id',
                   width: DOCUMENT_DETAIL_COL_WIDTH.material,
@@ -5300,6 +5311,21 @@ const PurchaseOrdersPage: React.FC = () => {
                     t,
                     DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.purchaseOrder,
                   ),
+                  {
+                    // 质量要求：行级录入，随订单行带到收货检验
+                    title: t('app.kuaizhizao.purchaseOrder.form.qualityRequirements'),
+                    dataIndex: 'quality_requirements',
+                    width: DOCUMENT_DETAIL_COL_WIDTH.notes,
+                    ...DOCUMENT_DETAIL_TEXT_COL,
+                    render: (_: any, __: any, index: number) => (
+                      <AntForm.Item name={[index, 'quality_requirements']} style={{ margin: 0 }}>
+                        <Input
+                          placeholder={t('app.kuaizhizao.purchaseOrder.form.qualityRequirements')}
+                          size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                        />
+                      </AntForm.Item>
+                    ),
+                  },
                   {
                     title: t('app.kuaizhizao.purchaseOrder.form.lineNotes'),
                     dataIndex: 'notes',

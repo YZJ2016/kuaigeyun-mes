@@ -32,6 +32,9 @@ export const defaultContractItem = {
   contract_quantity: 1,
   unit_price: undefined as number | undefined,
   tax_rate: 0,
+  /** 赠品行标记：勾选后单价落 0，原单价进 gift_ref_unit_price */
+  is_gift: false,
+  gift_ref_unit_price: undefined as number | undefined,
   delivery_date: undefined as string | undefined,
   notes: '',
 };
@@ -125,6 +128,11 @@ export const ContractMaterialSelectCell: React.FC<{
       );
       form.setFieldValue(['items', index, '_masterMaterialUuid'], material.uuid);
       form.setFieldValue(['items', index, 'variant_attributes'], undefined);
+      // 换了物料，能不能赠送要重新判断：先收回赠品标记，价格交给下面的重新取价
+      if (row?.is_gift) {
+        form.setFieldValue(['items', index, 'is_gift'], false);
+        form.setFieldValue(['items', index, 'gift_ref_unit_price'], undefined);
+      }
       void applySalesDocumentLineMaterialPricing(form, index, material, {
         materialList,
         asOfField: 'contract_date',

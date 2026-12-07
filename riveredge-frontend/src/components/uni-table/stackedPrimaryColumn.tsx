@@ -156,6 +156,8 @@ export interface UniTableStackedPrimaryCellProps {
   primaryBadge?: React.ReactNode;
   /** 次行行前徽章（如“结束”） */
   secondaryBadge?: React.ReactNode;
+  /** inline：主次同一行。stack：上下两行。默认 inline；生产工单传 stack。 */
+  layout?: 'inline' | 'stack';
 }
 
 export function UniTableStackedPrimaryCell({
@@ -174,6 +176,7 @@ export function UniTableStackedPrimaryCell({
   primaryBold = true,
   primaryBadge,
   secondaryBadge,
+  layout = 'stack',
 }: UniTableStackedPrimaryCellProps) {
   const { token } = theme.useToken();
   const primaryText = String(primary ?? '').trim() || EMPTY_VALUE_PLACEHOLDER;
@@ -214,11 +217,22 @@ export function UniTableStackedPrimaryCell({
     whiteSpace: 'nowrap',
     maxWidth: '100%',
   };
+  const inline = layout !== 'stack';
 
   return (
     <div
       className={UNI_TABLE_STACKED_PRIMARY_CELL_CLASS}
-      style={{ display: 'flex', flexDirection: 'column', gap: 0, minWidth: 0, maxWidth: '100%', width: '100%' }}
+      style={{
+        display: 'flex',
+        flexDirection: inline ? 'row' : 'column',
+        alignItems: inline ? 'center' : undefined,
+        columnGap: inline ? rowGap : undefined,
+        gap: 0,
+        minWidth: 0,
+        maxWidth: '100%',
+        width: '100%',
+        overflow: 'hidden',
+      }}
     >
       <div
         className={UNI_TABLE_STACKED_PRIMARY_LINE_CLASS}
@@ -227,10 +241,11 @@ export function UniTableStackedPrimaryCell({
           alignItems: 'center',
           columnGap: rowGap,
           flexWrap: 'nowrap',
-          maxWidth: '100%',
           minWidth: 0,
           minHeight: primaryRowHeight,
-          width: '100%',
+          width: inline ? undefined : '100%',
+          flex: inline ? '0 1 auto' : undefined,
+          maxWidth: inline ? '58%' : '100%',
           overflow: 'hidden',
         }}
       >
@@ -250,11 +265,12 @@ export function UniTableStackedPrimaryCell({
           display: 'flex',
           alignItems: 'center',
           columnGap: rowGap,
-          marginTop: 1,
+          marginTop: inline ? 0 : 1,
           flexWrap: 'nowrap',
           minWidth: 0,
-          maxWidth: '100%',
-          width: '100%',
+          maxWidth: inline ? undefined : '100%',
+          width: inline ? undefined : '100%',
+          flex: inline ? '1 1 auto' : undefined,
           overflow: 'hidden',
         }}
       >
@@ -407,6 +423,8 @@ export interface MaterialStackedCellProps {
   material_spec?: string | null;
   secondaryCopyable?: boolean;
   primaryExtra?: React.ReactNode;
+  /** inline：名称与编号规格同一行。stack：上下两行。默认 inline。 */
+  layout?: 'inline' | 'stack';
 }
 
 /** 物料主从堆叠单元格：名称 / 编号·规格（规格过长时中间省略，编号不截断） */
@@ -416,6 +434,7 @@ export function MaterialStackedCell({
   material_spec,
   secondaryCopyable = true,
   primaryExtra,
+  layout = 'stack',
 }: MaterialStackedCellProps) {
   const { token } = theme.useToken();
   const name = String(material_name ?? '').trim() || EMPTY_VALUE_PLACEHOLDER;
@@ -429,11 +448,22 @@ export function MaterialStackedCell({
     whiteSpace: 'nowrap',
     color: token.colorTextSecondary,
   };
+  const inline = layout !== 'stack';
 
   return (
     <div
       className={UNI_TABLE_STACKED_PRIMARY_CELL_CLASS}
-      style={{ display: 'flex', flexDirection: 'column', gap: 0, minWidth: 0, maxWidth: '100%', width: '100%' }}
+      style={{
+        display: 'flex',
+        flexDirection: inline ? 'row' : 'column',
+        alignItems: inline ? 'center' : undefined,
+        columnGap: inline ? 6 : undefined,
+        gap: 0,
+        minWidth: 0,
+        maxWidth: '100%',
+        width: '100%',
+        overflow: 'hidden',
+      }}
     >
       <div
         style={{
@@ -441,10 +471,11 @@ export function MaterialStackedCell({
           alignItems: 'center',
           columnGap: 6,
           flexWrap: 'nowrap',
-          maxWidth: '100%',
           minWidth: 0,
           minHeight: primaryRowHeight,
-          width: '100%',
+          width: inline ? undefined : '100%',
+          flex: inline ? '0 1 auto' : undefined,
+          maxWidth: inline ? '46%' : '100%',
         }}
       >
         <span
@@ -473,12 +504,13 @@ export function MaterialStackedCell({
           display: 'flex',
           alignItems: 'center',
           columnGap: 6,
-          marginTop: 1,
+          marginTop: inline ? 0 : 1,
           flexWrap: 'nowrap',
           minWidth: 0,
-          maxWidth: '100%',
+          maxWidth: inline ? undefined : '100%',
           overflow: 'hidden',
-          width: '100%',
+          width: inline ? undefined : '100%',
+          flex: inline ? '1 1 auto' : undefined,
         }}
       >
         {code ? (

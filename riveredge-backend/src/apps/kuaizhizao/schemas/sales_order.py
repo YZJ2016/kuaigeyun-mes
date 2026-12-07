@@ -10,7 +10,7 @@ Date: 2026-01-19
 from __future__ import annotations
 
 from datetime import datetime, date
-from typing import Any, Optional, List
+from typing import Any, Literal, Optional, List
 from decimal import Decimal
 from pydantic import Field, field_validator, model_validator
 from core.schemas.base import BaseSchema
@@ -138,6 +138,12 @@ class SalesOrderBase(BaseSchema):
     """销售订单基础schema"""
     order_code: Optional[str] = Field(None, max_length=50, description="订单编码（自动生成，无需填写）")
     order_name: Optional[str] = Field(None, max_length=200, description="订单名称（选填，不填时以订单编码作为展示名）")
+    # 项目名称：随报价 → 评审 / 合同带到订单
+    project_name: Optional[str] = Field(None, max_length=200, description="项目名称")
+    # 优先级四档，与工单 / 叫料单同一套取值；评审下推时按档带来。列非空：不传落 normal，传 null 直接拒绝
+    priority: Literal["low", "normal", "high", "urgent"] = Field(
+        "normal", description="优先级 low/normal/high/urgent"
+    )
     order_date: date = Field(..., description="订单日期")
     delivery_date: date = Field(..., description="交货日期")
     
@@ -170,6 +176,8 @@ class SalesOrderBase(BaseSchema):
     # 销售信息
     salesman_id: Optional[int] = Field(None, description="销售员ID")
     salesman_name: Optional[str] = Field(None, max_length=100, description="销售员姓名")
+    department_id: Optional[int] = Field(None, description="部门ID（没传取业务员所在部门，再取制单人所在部门）")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     
     # 物流信息
     shipping_address: Optional[str] = Field(None, description="收货地址")
@@ -300,6 +308,12 @@ class SalesOrderUpdate(BaseSchema):
     discount_amount: Optional[Decimal] = Field(None, ge=0)
     salesman_id: Optional[int] = None
     salesman_name: Optional[str] = Field(None, max_length=100)
+    project_name: Optional[str] = Field(None, max_length=200, description="项目名称")
+    priority: Literal["low", "normal", "high", "urgent"] = Field(
+        "normal", description="优先级 low/normal/high/urgent"
+    )
+    department_id: Optional[int] = None
+    department_name: Optional[str] = Field(None, max_length=100)
     shipping_address: Optional[str] = None
     shipping_method: Optional[str] = Field(None, max_length=50)
     payment_method_code: Optional[str] = Field(None, max_length=50)
@@ -356,6 +370,9 @@ class SalesOrderResponse(SalesOrderBase):
     id: int
     uuid: str
     tenant_id: int
+    # 未税金额 / 税额：由明细行拆分汇总，只读返回（建单 / 保存接口不收）
+    untaxed_amount: Optional[Decimal] = Field(Decimal("0"), description="未税金额（明细行拆分汇总，折扣前）")
+    tax_amount: Optional[Decimal] = Field(Decimal("0"), description="税额（明细行拆分汇总）")
     pushed_to_computation: bool = Field(False, description="是否已下推到需求计算")
     computation_id: Optional[int] = Field(None, description="需求计算ID")
     computation_code: Optional[str] = Field(None, max_length=50, description="需求计算编码")
@@ -479,3 +496,103 @@ class SalesOrderTrackingResponse(BaseSchema):
     work_orders: List[TrackingWorkOrderInfo] = Field(default_factory=list, description="关联生产工单明细")
     deliveries: List[TrackingDeliveryInfo] = Field(default_factory=list, description="关联发货单明细")
     material_shortages: List[TrackingMaterialShortageInfo] = Field(default_factory=list, description="物料缺货明细")
+
+
+class SalesOrderMaterialShipmentRow(BaseSchema):
+    document_type: str
+    document_id: int
+    document_code: str
+    status: str
+    sales_order_item_id: Optional[int] = None
+    material_id: Optional[int] = None
+    material_code: str = ""
+    material_name: str = ""
+    quantity: float
+    planned_ship_date: Optional[date] = None
+    delivery_time: Optional[datetime] = None
+
+
+class SalesOrderMaterialWorkOrderRow(BaseSchema):
+    work_order_id: int
+    work_order_code: str
+    status: str
+    sales_order_item_id: Optional[int] = None
+    product_id: int
+    product_code: str
+    product_name: str
+    quantity: float
+    completed_quantity: float
+    planned_end_date: Optional[datetime] = None
+
+
+class SalesOrderMaterialInspectionRow(BaseSchema):
+    document_type: str
+    document_id: int
+    document_code: str
+    status: str
+    inspection_result: str
+    material_id: Optional[int] = None
+    material_code: str = ""
+    material_name: str = ""
+    inspection_quantity: float
+    qualified_quantity: float
+    work_order_id: Optional[int] = None
+    work_order_code: str = ""
+
+
+class SalesOrderMaterialContextResponse(BaseSchema):
+    shipments: List[SalesOrderMaterialShipmentRow] = Field(default_factory=list)
+    work_orders: List[SalesOrderMaterialWorkOrderRow] = Field(default_factory=list)
+    inspections: List[SalesOrderMaterialInspectionRow] = Field(default_factory=list)
+
+
+class SalesOrderFundReceivableRow(BaseSchema):
+    receivable_id: int
+    receivable_code: str
+    source_code: str = ""
+    business_date: Optional[date] = None
+    due_date: Optional[date] = None
+    review_status: str = ""
+    status: str = ""
+    total_amount: Decimal
+    received_amount: Decimal
+    remaining_amount: Decimal
+    invoice_number: str = ""
+
+
+class SalesOrderFundInvoiceRow(BaseSchema):
+    invoice_id: int
+    invoice_code: str
+    invoice_number: str = ""
+    invoice_type: str = ""
+    invoice_date: Optional[date] = None
+    status: str = ""
+    review_status: str = ""
+    amount_excluding_tax: Decimal
+    tax_amount: Decimal
+    total_amount: Decimal
+    receivable_id: Optional[int] = None
+    receivable_code: str = ""
+
+
+class SalesOrderFundReceiptRow(BaseSchema):
+    receipt_id: int
+    receipt_code: str
+    receipt_date: Optional[date] = None
+    settlement_type: str = ""
+    payment_method: str = ""
+    status: str = ""
+    review_status: str = ""
+    total_amount: Decimal
+    settled_amount: Decimal
+    unsettled_amount: Decimal
+
+
+class SalesOrderFundContextResponse(BaseSchema):
+    receivable_total: Decimal = Decimal("0")
+    received_total: Decimal = Decimal("0")
+    remaining_total: Decimal = Decimal("0")
+    invoiced_total: Decimal = Decimal("0")
+    receivables: List[SalesOrderFundReceivableRow] = Field(default_factory=list)
+    invoices: List[SalesOrderFundInvoiceRow] = Field(default_factory=list)
+    receipts: List[SalesOrderFundReceiptRow] = Field(default_factory=list)

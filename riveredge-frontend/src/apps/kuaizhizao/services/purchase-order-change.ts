@@ -30,8 +30,14 @@ export interface PurchaseOrderChange {
   supplier_id?: number;
   supplier_name?: string;
   partner_name?: string;
+  /** 来源采购订单的部门快照（建变更单时带入） */
+  department_id?: number | null;
+  department_name?: string | null;
   change_category?: string;
   change_reason?: string;
+  /** 变更申请日期（不传取创建当天） */
+  change_date?: string | null;
+  effective_date?: string | null;
   status?: string;
   review_status?: string;
   before_total_quantity?: number;

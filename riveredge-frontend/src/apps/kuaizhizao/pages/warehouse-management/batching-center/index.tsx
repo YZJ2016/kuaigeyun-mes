@@ -63,6 +63,7 @@ import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActi
 import { buildWorkOrderLifecycleValueEnum, translateWorkOrderLifecycleStatus } from '../../../utils/workOrderLifecycle';
 import { useCustomFields } from '../../../../../hooks/useCustomFields';
 import { CustomFieldsFormSection } from '../../../../../components/custom-fields';
+import { useWarehouseDepartmentOptions } from '../shared/warehouseDepartmentOptions';
 
 const MATERIAL_CENTER_RESOURCE = 'kuaizhizao:warehouse-management-batching-center';
 const BATCHING_ORDER_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_batching_orders';
@@ -154,6 +155,10 @@ const BatchingCenterPage: React.FC = () => {
     loadWhenOpen: true,
     open: createModalVisible,
   });
+  const {
+    options: departmentOptions,
+    loading: departmentLoading,
+  } = useWarehouseDepartmentOptions(createModalVisible);
 
   const appendBatchingItemsFromMaterials = useCallback(
     (selected: Material[]) => {
@@ -224,10 +229,13 @@ const BatchingCenterPage: React.FC = () => {
         return;
       }
       try {
+        // 领用部门取表单上的选择；没选时后端按制单人所在部门落快照
+        const departmentId = Number(formRef.current?.getFieldValue('department_id')) || 0;
         for (const row of selected) {
           await batchingOrderApi.pullFromWorkOrder({
             work_order_id: row.id,
             batching_date: nowSiteDateTimeString(),
+            department_id: departmentId > 0 ? departmentId : undefined,
           });
         }
         messageApi.success(t('app.kuaizhizao.batchingCenter.pullFromWorkOrderSuccess'));
@@ -263,6 +271,10 @@ const BatchingCenterPage: React.FC = () => {
         target_warehouse_id: standardValues.target_warehouse_id,
         target_warehouse_name: standardValues._target_warehouse_name || '',
         batching_date: toApiDateTimeString(standardValues.batching_date) ?? nowSiteDateTimeString(),
+        department_id:
+          standardValues.department_id != null && Number(standardValues.department_id) > 0
+            ? Number(standardValues.department_id)
+            : undefined,
         remarks: standardValues.remarks,
         attachments: normalizeDocumentAttachments(standardValues.attachments),
       };
@@ -417,6 +429,14 @@ const BatchingCenterPage: React.FC = () => {
                     {t('app.kuaizhizao.batchingCenter.selectWorkOrder')}
                   </Button>
                 </ProFormItem>
+                <ProFormSelect
+                  name="department_id"
+                  label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}
+                  placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+                  options={departmentOptions}
+                  fieldProps={{ loading: departmentLoading, showSearch: true, optionFilterProp: 'label' }}
+                  allowClear
+                />
               </>
             ) : null
           }
@@ -586,7 +606,16 @@ const BatchingCenterPage: React.FC = () => {
                       fieldProps={{ style: { width: '100%' } }}
                     />
                   </Col>
-                  <Col span={12} />
+                  <Col span={12}>
+                    <ProFormSelect
+                      name="department_id"
+                      label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}
+                      placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+                      options={departmentOptions}
+                      fieldProps={{ loading: departmentLoading, showSearch: true, optionFilterProp: 'label' }}
+                      allowClear
+                    />
+                  </Col>
                 </Row>
                 <CustomFieldsFormSection
                   customFields={batchingFormCustomFields}

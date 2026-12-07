@@ -7,7 +7,7 @@ Author: Luigi Lu
 Date: 2025-01-04
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, List
 from pydantic import BaseModel, Field, ConfigDict
 from decimal import Decimal
@@ -25,6 +25,8 @@ class StocktakingBase(BaseModel):
 
     warehouse_id: int = Field(..., description="仓库ID")
     warehouse_name: str = Field(..., description="仓库名称")
+    department_id: Optional[int] = Field(None, description="部门ID（没传时取制单人所在部门）")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     stocktaking_date: datetime = Field(..., description="盘点日期")
     stocktaking_type: str = Field("full", description="盘点类型（full/partial/cycle）")
     line_granularity: str = Field("batch", description="明细粒度（material/batch）")
@@ -53,6 +55,8 @@ class StocktakingUpdate(BaseModel):
 
     warehouse_id: Optional[int] = Field(None, description="仓库ID")
     warehouse_name: Optional[str] = Field(None, description="仓库名称")
+    department_id: Optional[int] = Field(None, description="部门ID（显式传空即清空）")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     stocktaking_date: Optional[datetime] = Field(None, description="盘点日期")
     stocktaking_type: Optional[str] = Field(None, description="盘点类型")
     line_granularity: Optional[str] = Field(None, description="明细粒度（material/batch）")
@@ -121,15 +125,19 @@ class StocktakingItemBase(BaseModel):
     """
     model_config = ConfigDict(from_attributes=True)
 
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传按单据内顺序）")
     stocktaking_id: int = Field(..., description="盘点单ID")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., description="物料编码")
     material_name: str = Field(..., description="物料名称")
+    material_spec: Optional[str] = Field(None, max_length=500, description="物料规格")
     material_unit: Optional[str] = Field(None, description="物料单位")
     warehouse_id: Optional[int] = Field(None, description="仓库ID（不传则继承盘点单头）")
     location_id: Optional[int] = Field(None, description="库位ID（可选）")
     location_code: Optional[str] = Field(None, description="库位编码（可选）")
     batch_no: Optional[str] = Field(None, description="批次号（可选）")
+    production_date: Optional[date] = Field(None, description="生产日期（所盘点批次的快照）")
+    expiry_date: Optional[date] = Field(None, description="有效期（所盘点批次的快照）")
     book_quantity: Optional[Decimal] = Field(None, description="账面数量（不传则从库存服务自动获取）")
     actual_quantity: Optional[Decimal] = Field(None, description="实际数量")
     unit_price: Decimal = Field(default=0, description="单价")
@@ -138,7 +146,7 @@ class StocktakingItemBase(BaseModel):
 
 class StocktakingItemCreate(StocktakingItemBase):
     """
-    库存盘点明细创建Schema
+    盘点明细创建Schema
 
     用于创建新库存盘点明细的数据验证。
     """
@@ -152,24 +160,27 @@ class StocktakingItemBulkCreate(BaseModel):
 
 class StocktakingItemUpdate(BaseModel):
     """
-    库存盘点明细更新Schema
+    盘点明细更新Schema
 
-    用于更新库存盘点明细的数据验证，主要用于更新实际数量。
+    用于更新库存盘点明细的数据验证，主要用于更新实际数量；没记库位的旧明细可在此补选库位。
     """
     model_config = ConfigDict(from_attributes=True)
 
     actual_quantity: Optional[Decimal] = Field(None, description="实际数量")
     remarks: Optional[str] = Field(None, description="备注")
+    location_id: Optional[int] = Field(None, description="库位ID（补录）")
+    location_code: Optional[str] = Field(None, description="库位编码（补录）")
 
 
 class StocktakingItemResponse(StocktakingItemBase):
     """
-    库存盘点明细响应Schema
+    盘点明细响应Schema
 
     用于API响应的数据格式。
     """
     id: int = Field(..., description="盘点明细ID")
     uuid: str = Field(..., description="业务ID")
+    line_no: int = Field(..., description="行号")
     difference_quantity: Decimal = Field(..., description="差异数量")
     difference_amount: Decimal = Field(..., description="差异金额")
     counted_by: Optional[int] = Field(None, description="盘点人ID")

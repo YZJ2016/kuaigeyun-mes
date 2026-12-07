@@ -59,6 +59,8 @@ class PurchaseRequisitionItemResponse(PurchaseRequisitionItemBase):
     id: int
     requisition_id: int
     tenant_id: int
+    # 行号由后端按明细顺序落行，客户端不传
+    line_no: Optional[int] = Field(None, description="行号")
     demand_computation_item_id: Optional[int] = None
     sales_forecast_item_id: Optional[int] = None
     work_order_id: Optional[int] = None

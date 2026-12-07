@@ -57,6 +57,8 @@ export interface InboundHubOrder {
   pay_mode?: string;
   tax_rate?: number;
   currency?: string;
+  /** 汇率（采购入库，与来源采购订单一致） */
+  exchange_rate?: number;
   customer_id?: number;
   customer_name?: string;
   work_order_id?: number;

@@ -46,6 +46,10 @@ class SalesReturnItem(
     unit_price = fields.DecimalField(max_digits=12, decimal_places=4, description="单价")
     tax_rate = fields.DecimalField(max_digits=6, decimal_places=2, default=0, description="税率（%），来源销售出库行")
     total_amount = fields.DecimalField(max_digits=14, decimal_places=4, description="金额")
+    # 赠品退回：建单时从来源出库行 / 订单行带入并落行；赠品行金额为 0，不生成红字应收
+    is_gift = fields.BooleanField(default=False, description="是否赠品（来源销售出库行 / 订单行）")
+    # 属性（配置件专用）：随来源出库行带到退货行
+    variant_attributes = fields.JSONField(null=True, description="属性（配置件专用，来源出库行 / 订单行）")
 
     # 仓库信息（行退货入库仓，真源在明细；表头仓只作新建行的默认值）
     warehouse_id = fields.IntField(null=True, description="行退货仓库ID")

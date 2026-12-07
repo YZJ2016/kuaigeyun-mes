@@ -13,6 +13,11 @@ from tortoise.transactions import in_transaction
 from apps.common.audit_actor import apply_create_audit
 from apps.kuaicaiwu.models.payment import Payment
 from apps.kuaicaiwu.services.payment_pull_service import PaymentPullService
+from apps.kuaicaiwu.constants.payment_method import (
+    assert_payment_voucher_payee_fields,
+    hides_supplier_payee_account,
+    is_employee_advance_payment_method,
+)
 from apps.kuaizhizao.models.payment_application import PaymentApplication, PaymentApplicationLine
 from apps.kuaizhizao.schemas.payment_application import PushPaymentApplicationToPaymentRequest
 from apps.kuaizhizao.services.document_action_policy.payment_application import (
@@ -79,23 +84,32 @@ class PaymentApplicationPushService:
             or getattr(app, "payment_method", None)
             or "银行转账"
         )
-        from apps.kuaicaiwu.constants.payment_method import (
-            assert_payment_voucher_payee_fields,
-        )
-
-        assert_payment_voucher_payee_fields(
-            payment_method=payment_method,
-            advance_payee_id=getattr(app, "advance_payee_id", None),
-            advance_payee_name=getattr(app, "advance_payee_name", None),
-            settlement_type=settlement_type,
-        )
+        bank_account_id = data.bank_account_id or getattr(app, "bank_account_id", None)
         await BankAccountService().validate_voucher_account(
             tenant_id,
             payment_method=payment_method,
-            bank_account_id=data.bank_account_id,
+            bank_account_id=bank_account_id,
         )
 
-        pay_date = data.payment_date or to_site_date(resolve_business_datetime())
+        # 对方收款账户 / 垫付人随申请带入（与付款单新建同一套校验）；付款日没选时取申请的期望付款日
+        hide_payee = hides_supplier_payee_account(payment_method)
+        advance_payee_id = None
+        advance_payee_name = None
+        if is_employee_advance_payment_method(payment_method):
+            advance_payee_id = app.advance_payee_id
+            advance_payee_name = app.advance_payee_name
+        assert_payment_voucher_payee_fields(
+            payment_method=payment_method,
+            advance_payee_id=advance_payee_id,
+            advance_payee_name=advance_payee_name,
+            settlement_type=settlement_type,
+        )
+
+        pay_date = (
+            data.payment_date
+            or app.expected_payment_date
+            or to_site_date(resolve_business_datetime())
+        )
         code = await allocate_payment_code(tenant_id)
         notes = (data.notes or "").strip() or f"由付款申请 {app.application_code} 下推"
 
@@ -110,16 +124,16 @@ class PaymentApplicationPushService:
                 "unsettled_amount": total,
                 "payment_date": pay_date,
                 "payment_method": payment_method,
-                "bank_account_id": data.bank_account_id,
+                "bank_account_id": bank_account_id,
+                "counterparty_account_name": None if hide_payee else app.supplier_account_name,
+                "counterparty_bank_name": None if hide_payee else app.supplier_bank_name,
+                "counterparty_bank_account": None if hide_payee else app.supplier_bank_account,
+                "advance_payee_id": advance_payee_id,
+                "advance_payee_name": advance_payee_name,
                 "settlement_type": settlement_type,
                 "status": "Draft",
                 "notes": notes,
                 "require_payment_voucher": bool(getattr(app, "require_payment_voucher", False)),
-                "counterparty_account_name": getattr(app, "supplier_account_name", None),
-                "counterparty_bank_name": getattr(app, "supplier_bank_name", None),
-                "counterparty_bank_account": getattr(app, "supplier_bank_account", None),
-                "advance_payee_id": getattr(app, "advance_payee_id", None),
-                "advance_payee_name": getattr(app, "advance_payee_name", None),
             }
             apply_create_audit(payload, current_user)
             payment = await Payment.create(**payload)

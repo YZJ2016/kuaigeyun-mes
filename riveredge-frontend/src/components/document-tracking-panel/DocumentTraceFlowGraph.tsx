@@ -525,15 +525,13 @@ export const DocumentTraceFlowGraph: React.FC<DocumentTraceFlowGraphProps> = ({
     const config: Record<string, unknown> = {
       /** fitView 内边距：适配视口时四周留白 */
       padding: viewportPadding,
-      /** 透出底层点阵背景（底色同 CANVAS_GRID_STYLE，点距/圆点略小） */
+      /** 透出 n8n 式浅灰点阵背景 */
       background: 'transparent',
       plugins: [
         {
           type: 'background',
           key: 'document-trace-flow-bg',
-          backgroundColor: CANVAS_FLOW_GRAPH_GRID_STYLE.backgroundColor,
-          backgroundImage: CANVAS_FLOW_GRAPH_GRID_STYLE.backgroundImage,
-          backgroundSize: CANVAS_FLOW_GRAPH_GRID_STYLE.backgroundSize,
+          ...CANVAS_FLOW_GRAPH_GRID_STYLE,
         },
       ],
       /** 使用 data.label，见 @ant-design/graphs formatLabel(data, labelField) */

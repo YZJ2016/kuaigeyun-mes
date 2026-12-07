@@ -16,6 +16,15 @@ function toPositivePageSize(value: unknown): number | undefined {
   return Math.floor(n);
 }
 
+/** 列表分页上限与接口 Query le=200 一致，超出的云端值不采用 */
+const TABLE_PAGE_SIZE_MAX = 200;
+
+export function readPositiveTablePageSize(value: unknown): number | undefined {
+  const n = toPositivePageSize(value);
+  if (n == null || n > TABLE_PAGE_SIZE_MAX) return undefined;
+  return n;
+}
+
 /** 个人偏好里是否显式写了每页条数（null/undefined 视为跟随站点） */
 export function readExplicitPreferenceTablePageSize(
   preferences: Record<string, unknown> | null | undefined,

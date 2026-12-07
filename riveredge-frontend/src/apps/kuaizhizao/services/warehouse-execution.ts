@@ -78,6 +78,16 @@ export type SalesReturnOrderPullLine = {
   pushed_quantity?: number;
   remaining_quantity?: number;
   required_date?: string | null;
+  /** 退货行价格口径随来源订单行：建单时落在退货行上 */
+  unit_price?: number | string | null;
+  tax_rate?: number | string | null;
+  is_gift?: boolean;
+  /** 行属性（配置件）：建单时从来源行带入落行 */
+  variant_attributes?: Record<string, unknown> | string | null;
+  aux_unit?: string | null;
+  suggested_aux_quantity?: number | null;
+  pushed_aux_quantity?: number | null;
+  remaining_aux_quantity?: number | null;
 };
 
 export type PurchaseReceiptOrderPullLine = {
@@ -182,6 +192,10 @@ export type SalesDeliveryOrderPullLine = {
   tax_rate?: number;
   price_type?: string;
   line_amount?: number;
+  /** 赠品标记 / 赠品参考价 / 行属性：建出库单时从来源行带入落行 */
+  is_gift?: boolean | null;
+  gift_ref_unit_price?: number | string | null;
+  variant_attributes?: Record<string, unknown> | string | null;
   document_date?: string | null;
   order_date?: string | null;
   required_date?: string | null;
@@ -208,6 +222,10 @@ export type SalesDeliveryNoticePullLine = {
   pushed_quantity?: number;
   remaining_quantity?: number;
   price_type?: string;
+  /** 赠品标记 / 赠品参考价 / 行属性：建出库单时从来源行带入落行 */
+  is_gift?: boolean | null;
+  gift_ref_unit_price?: number | string | null;
+  variant_attributes?: Record<string, unknown> | string | null;
 };
 
 export type WorkOrderFinishedGoodsPullLine = {
@@ -316,6 +334,16 @@ export type SalesReturnDeliveryPullLine = {
   pushed_quantity?: number;
   remaining_quantity?: number;
   required_date?: string | null;
+  /** 退货行价格口径随来源出库行：建单时落在退货行上 */
+  unit_price?: number | string | null;
+  tax_rate?: number | string | null;
+  is_gift?: boolean;
+  /** 行属性（配置件）：建单时从来源行带入落行 */
+  variant_attributes?: Record<string, unknown> | string | null;
+  aux_unit?: string | null;
+  suggested_aux_quantity?: number | null;
+  pushed_aux_quantity?: number | null;
+  remaining_aux_quantity?: number | null;
 };
 
 /** 销售出库确认前 OQC ensure 结果 */

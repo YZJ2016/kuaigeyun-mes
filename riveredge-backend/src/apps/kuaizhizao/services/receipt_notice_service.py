@@ -13,7 +13,7 @@ from decimal import Decimal
 from tortoise.transactions import in_transaction
 from tortoise.expressions import Q
 
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import resolve_business_datetime, today_site_str, to_site_date
 from apps.common.base_service import AppBaseService
 from apps.kuaizhizao.models.receipt_notice import ReceiptNotice
 from apps.kuaizhizao.models.receipt_notice_item import ReceiptNoticeItem
@@ -65,6 +65,7 @@ async def _first_storage_location_for_warehouse(
 
 RECEIPT_NOTICE_SORTABLE_FIELDS = frozenset({
     "notice_code",
+    "notice_date",
     "purchase_order_code",
     "supplier_name",
     "warehouse_name",
@@ -274,9 +275,27 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
                 tenant_id=tenant_id,
                 notice_data=notice_data,
                 created_by=created_by,
+                source_order=source_order,
             )
         finally:
             set_current_tenant_id(prev_tenant)
+
+    @staticmethod
+    async def _load_source_po_items(
+        tenant_id: int, items: List[ReceiptNoticeItemCreate]
+    ) -> Dict[int, Any]:
+        """通知行关联的采购订单行（建单时承接行税率、是否检验、质量要求、行附件）。"""
+        from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem
+
+        ids = sorted({
+            int(it.purchase_order_item_id)
+            for it in items
+            if int(getattr(it, "purchase_order_item_id", 0) or 0) > 0
+        })
+        if not ids:
+            return {}
+        rows = await PurchaseOrderItem.filter(tenant_id=tenant_id, id__in=ids).all()
+        return {int(r.id): r for r in rows}
 
     async def _create_receipt_notice_body(
         self,
@@ -284,7 +303,20 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
         tenant_id: int,
         notice_data: ReceiptNoticeCreate,
         created_by: int,
+        source_order: Optional[PurchaseOrder] = None,
     ) -> ReceiptNoticeResponse:
+        from apps.kuaizhizao.services.warehouse_service import _resolve_warehouse_name_by_id
+        from apps.kuaizhizao.utils.document_attachment_count import (
+            normalize_document_attachments_for_carry,
+        )
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            enrich_line_dicts_with_partner_snapshots,
+            snapshot_kwargs_for_orm,
+        )
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_write_kwargs,
+        )
+
         async with in_transaction():
             today = today_site_str()
             code = await self.generate_code(tenant_id, "RECEIPT_NOTICE_CODE", prefix=f"RN{today}")
@@ -295,6 +327,11 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
             )
             if notice_data.notice_code:
                 code = notice_data.notice_code
+            # 单据日期默认创建当天；币种、汇率没传时与来源采购订单同口径
+            dump.setdefault("notice_date", to_site_date(resolve_business_datetime()))
+            if source_order is not None:
+                dump.setdefault("currency", source_order.currency)
+                dump.setdefault("exchange_rate", source_order.exchange_rate)
 
             user_info = await self.get_user_info(created_by)
             notice = await ReceiptNotice.create(
@@ -309,9 +346,26 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
             )
 
             items = getattr(notice_data, "items", None) or []
+            source_po_items = await self._load_source_po_items(tenant_id, items)
+            # 行快照：规格/型号取物料主数据，往来料号取供应商物料映射（请求体已带的保留）
+            line_rows = await enrich_line_dicts_with_partner_snapshots(
+                tenant_id,
+                partner_type="supplier",
+                partner_id=int(notice.supplier_id),
+                lines=[
+                    {
+                        "material_id": it.material_id,
+                        "material_spec": it.material_spec,
+                        "material_model": getattr(it, "material_model", None),
+                        "partner_material_code": getattr(it, "partner_material_code", None),
+                        "partner_material_name": getattr(it, "partner_material_name", None),
+                    }
+                    for it in items
+                ],
+            )
             total_quantity = Decimal(0)
             total_amount = Decimal(0)
-            for item_data in items:
+            for idx, (item_data, row) in enumerate(zip(items, line_rows), start=1):
                 qty = Decimal(str(item_data.notice_quantity))
                 unit_p = Decimal(str(item_data.unit_price or 0))
                 amt = _receipt_notice_line_amount(
@@ -319,25 +373,55 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
                     unit_p,
                     explicit_total=item_data.total_amount,
                 )
-                # 显式字段落库，避免 model_dump **展开带入 Tortoise 未定义字段导致 TypeError（500）
-                spec = item_data.material_spec
-                if spec is not None and str(spec).strip() == "":
-                    spec = None
+                po_item = (
+                    source_po_items.get(int(item_data.purchase_order_item_id))
+                    if item_data.purchase_order_item_id
+                    else None
+                )
+                # 行税率、是否检验、质量要求、行附件：传了用传的，否则从来源订单行带过来并落在通知行上；
+                # 通知仓库生成入库草稿时只读通知行，不再回查订单行
+                line_tax_rate = item_data.tax_rate
+                if line_tax_rate is None and po_item is not None:
+                    line_tax_rate = float(po_item.tax_rate)
+                inspection_required = item_data.inspection_required
+                if inspection_required is None and po_item is not None:
+                    inspection_required = bool(po_item.inspection_required)
+                quality_requirements = item_data.quality_requirements or (
+                    getattr(po_item, "quality_requirements", None) if po_item is not None else None
+                )
+                line_attachments = normalize_document_attachments_for_carry(
+                    item_data.attachments
+                ) or normalize_document_attachments_for_carry(
+                    getattr(po_item, "attachments", None) if po_item is not None else None
+                )
+                # 行仓库：行没指定时承接表头入库仓库（表头仓库是单据默认仓，行可覆盖）
+                line_wh_id = item_data.warehouse_id or notice.warehouse_id
+                line_wh_name = item_data.warehouse_name if item_data.warehouse_id else notice.warehouse_name
+                if line_wh_id and not line_wh_name:
+                    line_wh_name = await _resolve_warehouse_name_by_id(tenant_id, int(line_wh_id))
                 await ReceiptNoticeItem.create(
                     tenant_id=tenant_id,
                     notice_id=notice.id,
+                    line_no=item_data.line_no or idx,
                     material_id=int(item_data.material_id),
                     material_code=str(item_data.material_code or ""),
                     material_name=str(item_data.material_name or ""),
-                    material_spec=spec,
+                    material_spec=row.get("material_spec"),
                     material_unit=str(item_data.material_unit or "件"),
                     notice_quantity=qty,
                     unit_price=unit_p,
+                    display_unit_price=item_data.display_unit_price,
+                    tax_rate=line_tax_rate,
                     total_amount=amt,
+                    inspection_required=inspection_required,
+                    quality_requirements=quality_requirements,
+                    attachments=line_attachments,
                     purchase_order_item_id=item_data.purchase_order_item_id,
-                    warehouse_id=getattr(item_data, "warehouse_id", None),
-                    warehouse_name=getattr(item_data, "warehouse_name", None),
+                    warehouse_id=line_wh_id,
+                    warehouse_name=line_wh_name,
                     notes=item_data.notes,
+                    **snapshot_kwargs_for_orm(row),
+                    **document_line_dual_quantity_write_kwargs(item_data),
                 )
                 total_quantity += qty
                 total_amount += amt
@@ -387,7 +471,11 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
         if not notice:
             raise NotFoundError(f"收货通知单不存在: {notice_id}")
 
-        items = await ReceiptNoticeItem.filter(tenant_id=tenant_id, notice_id=notice_id).all()
+        items = (
+            await ReceiptNoticeItem.filter(tenant_id=tenant_id, notice_id=notice_id)
+            .order_by("line_no", "id")
+            .all()
+        )
         response = ReceiptNoticeWithItemsResponse.model_validate(notice)
         response.items = [ReceiptNoticeItemResponse.model_validate(i) for i in items]
         from apps.kuaizhizao.services.document_lifecycle_service import (
@@ -484,7 +572,7 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
         if include_items and notice_ids:
             all_items = (
                 await ReceiptNoticeItem.filter(tenant_id=tenant_id, notice_id__in=notice_ids)
-                .order_by("notice_id", "id")
+                .order_by("notice_id", "line_no", "id")
                 .all()
             )
             for it in all_items:
@@ -576,9 +664,43 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
             dump["updated_by"] = updated_by
             dump["updated_by_name"] = user_info["name"]
             await ReceiptNotice.filter(tenant_id=tenant_id, id=notice_id).update(**dump)
+            await self._sync_line_warehouses_to_header(
+                tenant_id, notice_id=notice_id, old_header_wh_id=notice.warehouse_id, dump=dump
+            )
             return ReceiptNoticeResponse.model_validate(
                 await ReceiptNotice.get(tenant_id=tenant_id, id=notice_id)
             )
+
+    @staticmethod
+    async def _sync_line_warehouses_to_header(
+        tenant_id: int,
+        *,
+        notice_id: int,
+        old_header_wh_id: Optional[int],
+        dump: Dict[str, Any],
+    ) -> None:
+        """表头入库仓库是单据默认仓：改表头仓库时，跟随旧表头仓的行与未指定仓的行一起改过去。
+
+        行仓库与旧表头仓不同的行是单独指定过的（下推时按行选仓），保持不动。
+        """
+        if "warehouse_id" not in dump:
+            return
+        new_wh_id = dump.get("warehouse_id")
+        if not new_wh_id or new_wh_id == old_header_wh_id:
+            return
+        new_wh_name = dump.get("warehouse_name")
+        if not new_wh_name:
+            from apps.kuaizhizao.services.warehouse_service import _resolve_warehouse_name_by_id
+
+            new_wh_name = await _resolve_warehouse_name_by_id(tenant_id, int(new_wh_id))
+        line_query = ReceiptNoticeItem.filter(tenant_id=tenant_id, notice_id=notice_id)
+        if old_header_wh_id:
+            line_query = line_query.filter(
+                Q(warehouse_id=old_header_wh_id) | Q(warehouse_id=None)
+            )
+        else:
+            line_query = line_query.filter(warehouse_id=None)
+        await line_query.update(warehouse_id=int(new_wh_id), warehouse_name=new_wh_name)
 
     async def delete_receipt_notice(self, tenant_id: int, notice_id: int) -> bool:
         """删除收货通知单"""
@@ -836,7 +958,7 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
 
         notice_items = await ReceiptNoticeItem.filter(
             tenant_id=tenant_id, notice_id=notice_id
-        ).order_by("id").all()
+        ).order_by("line_no", "id").all()
         if not notice_items:
             raise BusinessLogicError("收货通知单无明细，无法通知仓库")
 
@@ -951,13 +1073,16 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
         from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem
         from apps.kuaizhizao.services.warehouse_service import PurchaseReceiptService, _resolve_warehouse_name_by_id
         from apps.kuaizhizao.schemas.warehouse import PurchaseReceiptCreate, PurchaseReceiptItemCreate
-        from apps.master_data.models.warehouse import Warehouse
 
         notice = await ReceiptNotice.get_or_none(tenant_id=tenant_id, id=notice_id, deleted_at__isnull=True)
         if not notice:
             raise NotFoundError(f"收货通知单不存在: {notice_id}")
 
-        notice_items = await ReceiptNoticeItem.filter(tenant_id=tenant_id, notice_id=notice_id).all()
+        notice_items = (
+            await ReceiptNoticeItem.filter(tenant_id=tenant_id, notice_id=notice_id)
+            .order_by("line_no", "id")
+            .all()
+        )
         has_line_warehouse = any(getattr(ni, "warehouse_id", None) for ni in notice_items)
         assert_receipt_notice_capability(
             notice,
@@ -968,20 +1093,18 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
         if not notice_items:
             raise BusinessLogicError("收货通知单无明细，无法生成采购入库单")
 
-        wh_id = notice.warehouse_id
-        wh_name = notice.warehouse_name
-        if not wh_id:
-            for ni in notice_items:
-                if getattr(ni, "warehouse_id", None):
-                    wh_id = int(ni.warehouse_id)
-                    wh_name = getattr(ni, "warehouse_name", None)
-                    break
-        if not wh_id:
-            default_wh = await Warehouse.filter(tenant_id=tenant_id, is_active=True).first()
-            if not default_wh:
-                raise BusinessLogicError("收货通知单未指定仓库，且未找到可用仓库，无法生成采购入库草稿")
-            wh_id = default_wh.id
-            wh_name = default_wh.name
+        # 行仓库是唯一真源（建单/保存时已承接表头默认仓），缺仓就报错，不再取「首个启用仓库」顶替
+        for pos, ni in enumerate(notice_items, start=1):
+            if not getattr(ni, "warehouse_id", None):
+                raise BusinessLogicError(
+                    f"收货通知单第 {ni.line_no or pos} 行（{ni.material_code or ni.material_name}）"
+                    "未指定入库仓库，请先在通知单上选择入库仓库"
+                )
+        # 入库单表头仓库：通知单表头仓库；表头没有时取首行仓库
+        wh_id = notice.warehouse_id or notice_items[0].warehouse_id
+        wh_name = notice.warehouse_name if notice.warehouse_id else notice_items[0].warehouse_name
+        if wh_id and not wh_name:
+            wh_name = await _resolve_warehouse_name_by_id(tenant_id, int(wh_id))
 
         default_loc_by_wh: dict[int, tuple[Optional[int], Optional[str]]] = {}
 
@@ -998,29 +1121,40 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
         from apps.kuaizhizao.services.warehouse_service import (
             occupied_purchase_receipt_qty_by_notice_item_ids,
         )
+        from apps.kuaizhizao.utils.document_attachment_count import (
+            normalize_document_attachments_for_carry,
+        )
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_write_kwargs,
+        )
+        from apps.kuaizhizao.utils.over_qty_tolerance import (
+            OverQtyToleranceResolver,
+            max_remaining_after_tolerance,
+        )
 
         occupied_by_notice_item = await occupied_purchase_receipt_qty_by_notice_item_ids(
             tenant_id, [int(ni.id) for ni in notice_items]
         )
+        # 订单行只用来做通知数量容差校验（已下单/已入库数量）；单价、税率、检验要求一律读通知行
+        po_item_ids = sorted({
+            int(ni.purchase_order_item_id)
+            for ni in notice_items
+            if ni.purchase_order_item_id
+        })
+        po_items_by_id: Dict[int, PurchaseOrderItem] = {}
+        if po_item_ids:
+            rows = await PurchaseOrderItem.filter(tenant_id=tenant_id, id__in=po_item_ids).all()
+            po_items_by_id = {int(r.id): r for r in rows}
+        tolerance_resolver = OverQtyToleranceResolver(tenant_id)
         receipt_items: List[PurchaseReceiptItemCreate] = []
-        for ni in notice_items:
+        for line_idx, ni in enumerate(notice_items, start=1):
             qty = Decimal(str(ni.notice_quantity or 0)) - occupied_by_notice_item.get(int(ni.id), Decimal("0"))
             if qty <= 0:
                 continue
 
-            po_item = None
-            if ni.purchase_order_item_id:
-                po_item = await PurchaseOrderItem.get_or_none(
-                    tenant_id=tenant_id, id=ni.purchase_order_item_id
-                )
+            po_item = po_items_by_id.get(int(ni.purchase_order_item_id)) if ni.purchase_order_item_id else None
             if po_item is not None:
-                from apps.kuaizhizao.utils.over_qty_tolerance import (
-                    OverQtyToleranceResolver,
-                    max_remaining_after_tolerance,
-                )
-
-                resolver = OverQtyToleranceResolver(tenant_id)
-                pct = await resolver.resolve_over_receipt_pct(int(po_item.material_id))
+                pct = await tolerance_resolver.resolve_over_receipt_pct(int(po_item.material_id))
                 max_recv = max_remaining_after_tolerance(
                     Decimal(str(po_item.ordered_quantity or 0)),
                     Decimal(str(po_item.received_quantity or 0)),
@@ -1031,35 +1165,50 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
                         f"物料 {ni.material_code} 的通知数量 {qty} 超过容差后剩余可收 {max_recv}"
                     )
 
-            line_wh_id = int(ni.warehouse_id) if getattr(ni, "warehouse_id", None) else int(wh_id)
-            line_wh_name = getattr(ni, "warehouse_name", None)
+            line_wh_id = int(ni.warehouse_id)
+            line_wh_name = ni.warehouse_name
             if not line_wh_name:
                 line_wh_name = await _resolve_warehouse_name_by_id(tenant_id, line_wh_id)
 
+            # 单价、含税录入价、税率只读通知行（建单/下推时已承接订单行），不再回查订单行
+            if ni.tax_rate is None:
+                raise ValidationError(
+                    f"物料 {ni.material_code or ni.material_name} 的行税率为空，请先补充收货通知单行税率"
+                )
             unit_p = Decimal(str(ni.unit_price or 0))
-            if unit_p <= 0 and po_item is not None:
-                unit_p = po_item.unit_price
             total_amt = _receipt_notice_line_amount(qty, unit_p)
             po_line_id = int(ni.purchase_order_item_id) if ni.purchase_order_item_id else 0
-            material_spec = (getattr(po_item, "material_spec", None) or None) or ni.material_spec
+            display_unit = getattr(ni, "display_unit_price", None)
 
             item_kwargs = dict(
+                line_no=ni.line_no or line_idx,
                 purchase_order_item_id=po_line_id,
                 receipt_notice_item_id=int(ni.id),
                 material_id=int(ni.material_id),
                 material_code=str(ni.material_code or ""),
                 material_name=str(ni.material_name or ""),
-                material_spec=material_spec,
+                material_spec=ni.material_spec,
+                material_model=getattr(ni, "material_model", None),
+                partner_material_code=getattr(ni, "partner_material_code", None),
+                partner_material_name=getattr(ni, "partner_material_name", None),
                 material_unit=str(ni.material_unit or "件"),
                 receipt_quantity=float(qty),
                 unit_price=float(unit_p),
-                tax_rate=float(getattr(po_item, "tax_rate", 0) or 0),
+                display_unit_price=float(display_unit) if display_unit is not None else None,
+                tax_rate=float(ni.tax_rate),
+                inspection_required=getattr(ni, "inspection_required", None),
+                quality_requirements=getattr(ni, "quality_requirements", None),
                 total_amount=float(total_amt),
                 qualified_quantity=float(qty),
                 unqualified_quantity=0.0,
                 status="草稿",
                 warehouse_id=line_wh_id,
                 warehouse_name=line_wh_name,
+                notes=getattr(ni, "notes", None),
+                attachments=normalize_document_attachments_for_carry(
+                    getattr(ni, "attachments", None)
+                ),
+                **document_line_dual_quantity_write_kwargs(ni),
             )
             default_loc_id, default_loc_code = await _default_location_for_warehouse(line_wh_id)
             if default_loc_id is not None:
@@ -1081,8 +1230,12 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
             purchase_order_code=str(notice.purchase_order_code or ""),
             supplier_id=int(notice.supplier_id),
             supplier_name=str(notice.supplier_name or ""),
+            department_id=getattr(notice, "department_id", None),
+            department_name=getattr(notice, "department_name", None),
             warehouse_id=int(wh_id),
             warehouse_name=str(wh_name or ""),
+            currency=notice.currency,
+            exchange_rate=notice.exchange_rate,
             status="草稿",
             review_status="草稿",
             notes=merged_notes,

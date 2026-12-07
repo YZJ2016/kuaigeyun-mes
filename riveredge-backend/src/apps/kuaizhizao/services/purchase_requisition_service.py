@@ -212,26 +212,6 @@ async def _heal_requisition_item_partner_snapshots(
                 await item.update_from_dict(repaired).save()
 
 
-def _supplier_header_contact_fields(sup: Optional[Supplier]) -> Dict[str, str]:
-    """转采购订单草稿头：供应商联系人/电话（contacts 明细首条）。"""
-    if not sup:
-        return {}
-    from apps.master_data.services.supply_chain_service import _partner_contacts_for_response
-
-    rows = _partner_contacts_for_response(sup)
-    if not rows:
-        return {}
-    first = rows[0]
-    out: Dict[str, str] = {}
-    contact = str(first.get("contact_person") or "").strip()
-    phone = str(first.get("phone") or "").strip()
-    if contact:
-        out["supplier_contact"] = contact[:100]
-    if phone:
-        out["supplier_phone"] = phone[:20]
-    return out
-
-
 _DEFAULT_PURCHASE_TAX_RATE_PERCENT = Decimal("13")
 
 
@@ -505,7 +485,8 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 await assert_forecast_push_quantities(
                     tenant_id, forecast_picks, "purchase_requisition"
                 )
-            for item_data, row in zip(data.items, item_rows):
+            # 行号按明细顺序落行（保存时重排）
+            for idx, (item_data, row) in enumerate(zip(data.items, item_rows), start=1):
                 line_supplier_id = _resolve_requisition_line_supplier_id(
                     item_data.supplier_id,
                     material_by_id.get(int(item_data.material_id)),
@@ -516,6 +497,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 await PurchaseRequisitionItem.create(
                     tenant_id=tenant_id,
                     requisition_id=req.id,
+                    line_no=idx,
                     material_id=item_data.material_id,
                     material_code=item_data.material_code,
                     material_name=item_data.material_name,
@@ -711,9 +693,10 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 resource="kuaizhizao:purchase-requisition",
             )
 
+        # 按行号排列：拆出来的未转行紧跟原行
         items = await PurchaseRequisitionItem.filter(
             tenant_id=tenant_id, requisition_id=requisition_id
-        ).all()
+        ).order_by("line_no", "id").all()
         await _heal_requisition_item_partner_snapshots(tenant_id, items)
 
         material_ids = sorted(
@@ -1422,7 +1405,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             material_by_id = await self._material_by_ids(
                 tenant_id, [int(it.material_id) for it in data.items]
             )
-            for item_data, row in zip(data.items, item_rows):
+            for idx, (item_data, row) in enumerate(zip(data.items, item_rows), start=1):
                 line_supplier_id = _resolve_requisition_line_supplier_id(
                     item_data.supplier_id,
                     material_by_id.get(int(item_data.material_id)),
@@ -1433,6 +1416,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 await PurchaseRequisitionItem.create(
                     tenant_id=tenant_id,
                     requisition_id=requisition_id,
+                    line_no=idx,
                     material_id=item_data.material_id,
                     material_code=item_data.material_code,
                     material_name=item_data.material_name,
@@ -2679,6 +2663,9 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             dual_quantity_for_open_requisition_push,
             requisition_pull_display_group_key,
         )
+        from apps.kuaizhizao.utils.purchase_order_header_carry import (
+            supplier_header_contact_fields,
+        )
 
         items_by_group: Dict[Tuple[int, int, str, str], List[PurchaseRequisitionItem]] = {}
         for it in all_req_items:
@@ -2831,6 +2818,8 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             )
             po_items.append(
                 PurchaseOrderItemCreate(
+                    # 行号沿用申请行的行号
+                    line_no=getattr(item, "line_no", None),
                     material_id=item.material_id,
                     material_code=item.material_code,
                     material_name=item.material_name,
@@ -2874,6 +2863,15 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             po_items = [PurchaseOrderItemCreate(**row) for row in enriched_rows]
 
         delivery_date = max(po_line_required_dates, default=today)
+        # 申请表头附件随单带到订单表头（按 uid 去重合并）
+        from apps.kuaizhizao.utils.sales_order_attachment_carry import merge_attachment_lists
+
+        header_attachments = (
+            merge_attachment_lists(
+                *(getattr(r, "attachments", None) or [] for r in requisitions)
+            )
+            or None
+        )
         po_create = PurchaseOrderCreate(
             supplier_id=supplier_id,
             supplier_name=supplier_name,
@@ -2887,8 +2885,9 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             department_id=getattr(primary, "department_id", None),
             department_name=getattr(primary, "department_name", None),
             notes=f"由采购申请{source_codes}转单生成",
+            attachments=header_attachments,
             items=po_items,
-            **_supplier_header_contact_fields(sup),
+            **supplier_header_contact_fields(sup),
         )
         return [
             self._RequisitionPoPlan(
@@ -2962,6 +2961,8 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         await PurchaseRequisitionItem.create(
             tenant_id=tenant_id,
             requisition_id=requisition_id,
+            # 拆出来的未转行沿用原行的行号
+            line_no=getattr(item, "line_no", None) or 1,
             material_id=item.material_id,
             material_code=item.material_code,
             material_name=item.material_name,
@@ -3019,6 +3020,8 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             await PurchaseRequisitionItem.create(
                 tenant_id=tenant_id,
                 requisition_id=int(item.requisition_id),
+                # 拆出来的未转行沿用原行的行号
+                line_no=getattr(item, "line_no", None) or 1,
                 material_id=item.material_id,
                 material_code=item.material_code,
                 material_name=item.material_name,

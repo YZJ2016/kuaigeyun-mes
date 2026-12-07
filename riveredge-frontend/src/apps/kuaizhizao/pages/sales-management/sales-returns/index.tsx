@@ -27,7 +27,7 @@ import {
 } from '../../../../../hooks/useDocumentCapabilities';
 import { useTranslation } from 'react-i18next';
 import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormText, ProFormDatePicker, ProFormTextArea, ProFormDigit, ProFormSelect, ProFormInstance } from '@ant-design/pro-components';
-import { App, Button, Space, Table, Row, Col, Form as AntForm, InputNumber, Input, Select, Dropdown, Typography, Spin, Empty, List, Descriptions } from 'antd';
+import { App, Button, Space, Table, Row, Col, Form as AntForm, InputNumber, Input, Select, Dropdown, Typography, Spin, Empty, List, Descriptions, Tag } from 'antd';
 import { ArrowLeftOutlined, EyeOutlined, CheckCircleOutlined, PlusOutlined, AppstoreAddOutlined, ImportOutlined, MoreOutlined, CopyOutlined, EditOutlined, PrinterOutlined } from '@ant-design/icons';
 import { theme as AntdTheme } from 'antd';
 import { UniTable, readPersistedUniTableViewType, type UniTableRequestMeta} from '../../../../../components/uni-table';
@@ -49,9 +49,12 @@ import {
   UniPullQueryModal,
   isPullableScope,
   renderPullCapabilityTag,
+  renderPullOpenLineAuxQtyCell,
   renderPullQueryDocStatus,
   useUniPullQuery,
+  buildPullQueryPartnerDocumentColumn,
 } from '../../../../../components/uni-pull-query';
+import { buildPullQueryMaterialIdentityWithVariantAttributes } from '../../../components/PullQueryMaterialIdentityWithVariantAttributes';
 import {
   ListPageTemplate,
   DetailDrawerTemplate,
@@ -82,6 +85,12 @@ import { initializeSystemDictionaries } from '../../../../../services/dataDictio
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
+import { ProductScopeColumnTitle } from '../shared/ProductScopeColumnTitle';
+import { buildLineVariantAttributesColumn } from '../shared/materialLineColumns';
+import {
+  formatVariantAttributesSummary,
+  parseVariantAttributesValue,
+} from '../../../../master-data/components/VariantAttributeFields';
 import type { Material } from '../../../../master-data/types/material';
 import {
   collectImportMaterialCodes,
@@ -134,6 +143,7 @@ import { listSalesOrders } from '../../../services/sales-order';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
+import { DictionaryLabel } from '../../../../../components/dictionary-label';
 import { flattenDocumentDetailRows } from '../../shared/detailTableFlatRows';
 import {
   DocumentTrackingTimelineBody,
@@ -183,6 +193,32 @@ import {
   repriceUnlockedSalesDocumentLineIfNeeded,
 } from '../../../../master-data/utils/resolve-partner-material-price';
 import { normalizeFormListItems } from '../../../../../utils/formListItems';
+import {
+  isMaterialSerialEntryEnabled,
+  useWarehouseTrackingFlags,
+} from '../../warehouse-management/shared/warehouseTrackingFlags';
+import {
+  applyMaterialTrackingToFormRow,
+  enrichInboundFormItemsTracking,
+  loadConfirmPreviewMaterialMeta,
+  readMaterialTrackingFromPicker,
+} from '../../warehouse-management/inbound/inboundItemTracking';
+import { buildDocumentDetailSerialNumberColumn } from '../../../components/documentDetailSerialNumberColumn';
+import { useQuery } from '@tanstack/react-query';
+import { UniDropdown } from '../../../../../components/uni-dropdown';
+import { DictionarySelect } from '../../../../../components/dictionary-select';
+import { getBusinessConfig } from '../../../../../services/businessConfig';
+import {
+  buildRevenueLedgerRecognitionOptions,
+  orgFinanceRevenueDefault,
+  revenueLedgerRecognitionLabel,
+} from '../../../../../utils/documentLedgerRecognition';
+import {
+  resolveSalesDocumentExchangeRate,
+  SalesDocumentExchangeRateField,
+  useApplySalesDocumentExchangeRate,
+  useSalesDocumentBaseCurrency,
+} from '../shared/salesDocumentExchangeRate';
 
 function resolveSalesReturnSnapshotName(raw: unknown): string {
   if (typeof raw === 'string') return raw.trim();
@@ -253,6 +289,10 @@ type CustomerOutboundBatchOption = {
   /** 出库行的单价与税率：手工建退货选中出库行时带到退货行 */
   unit_price?: number | string | null;
   tax_rate?: number | string | null;
+  /** 出库行是赠品：退货行带赠品标记，金额为 0 */
+  is_gift?: boolean;
+  /** 出库行属性（配置件）：选批号时带到退货行 */
+  variant_attributes?: Record<string, unknown> | string | null;
 };
 
 /** 手工建退货：按客户+物料加载已出库可退批号 */
@@ -683,6 +723,28 @@ const SalesReturnsPage: React.FC = () => {
   const [pullSourceDeliveryId, setPullSourceDeliveryId] = useState<number | undefined>();
   const [pullSourceDeliveryOptions, setPullSourceDeliveryOptions] = useState<Array<{ value: number; label: string }>>([]);
   const formRef = useRef<ProFormInstance>(null);
+  // 表头价格口径：币种 / 汇率按退货日期带出；立账策略默认值取组织财务配置
+  const salesReturnBaseCurrency = useSalesDocumentBaseCurrency();
+  const applySalesReturnExchangeRate = useApplySalesDocumentExchangeRate({
+    formRef,
+    baseCurrency: salesReturnBaseCurrency,
+    dateField: 'return_time',
+    defaultCurrency: 'CNY',
+  });
+  const { data: financeBusinessConfig } = useQuery({
+    queryKey: ['businessConfigFinanceRecognition'],
+    queryFn: getBusinessConfig,
+    staleTime: 60_000,
+    enabled: isFormPage,
+  });
+  const orgRevenueRecognitionDefault = useMemo(
+    () => orgFinanceRevenueDefault(financeBusinessConfig),
+    [financeBusinessConfig],
+  );
+  const revenueLedgerRecognitionOptions = useMemo(
+    () => buildRevenueLedgerRecognitionOptions(t),
+    [t],
+  );
 
   const {
     customFields: salesReturnFormCustomFields,
@@ -881,6 +943,26 @@ const SalesReturnsPage: React.FC = () => {
         });
         return referenceDisplayToIdOptions(res.items);
       },
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.salesman'),
+      dataIndex: 'salesman_name',
+      width: 96,
+      minWidth: 96,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+    },
+    {
+      title: t('field.document.department'),
+      dataIndex: 'department_name',
+      width: 120,
+      minWidth: 120,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
     },
     {
       title: t('app.kuaizhizao.common.colLineMaterials'),
@@ -1101,7 +1183,11 @@ const SalesReturnsPage: React.FC = () => {
     (items || []).map((it, index: number) => {
       const qty = Number(it.return_quantity ?? 0);
       const price = Number(it.unit_price ?? 0);
-      const total = Number((it.total_amount != null ? it.total_amount : qty * price).toFixed(2));
+      // 赠品退回：金额为 0（后端按赠品标记同样落 0，不生成红字应收）
+      const isGift = Boolean(it.is_gift);
+      const total = isGift
+        ? 0
+        : Number((it.total_amount != null ? it.total_amount : qty * price).toFixed(2));
       return {
         line_no: Number(it.line_no) || index + 1,
         sales_delivery_item_id: it.sales_delivery_item_id ?? undefined,
@@ -1112,10 +1198,13 @@ const SalesReturnsPage: React.FC = () => {
         material_model: it.material_model ?? undefined,
         partner_material_code: it.partner_material_code ?? undefined,
         partner_material_name: it.partner_material_name ?? undefined,
+        // 属性（配置件）随来源行带到退货行
+        variant_attributes: parseVariantAttributesValue(it.variant_attributes),
         material_unit: it.material_unit || t('app.kuaizhizao.salesReturn.defaultUnit'),
         ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
         return_quantity: qty,
         unit_price: price,
+        is_gift: isGift,
         // 行税率：表单里有值才传；没填时不传，后端按来源出库行/订单行带过来落在行上
         ...(it.tax_rate != null && it.tax_rate !== '' ? { tax_rate: Number(it.tax_rate) } : {}),
         total_amount: total,
@@ -1146,12 +1235,18 @@ const SalesReturnsPage: React.FC = () => {
       pendingCreateFormValuesRef.current = {
         customer_id: detail.customer_id,
         customer_name: detail.customer_name,
+        customer_contact: detail.customer_contact,
+        customer_phone: detail.customer_phone,
+        customer_order_no: detail.customer_order_no,
         warehouse_id: detail.warehouse_id,
         warehouse_name: detail.warehouse_name,
         return_time: dayjs(),
         return_reason: detail.return_reason,
         return_type: detail.return_type,
         shipping_method: detail.shipping_method,
+        tracking_number: detail.tracking_number,
+        shipping_address: detail.shipping_address,
+        revenue_recognition: detail.revenue_recognition,
         currency_code: String(detail.currency_code || 'CNY').trim().toUpperCase() || 'CNY',
         exchange_rate: Number(detail.exchange_rate ?? 1) || 1,
         notes: detail.notes,
@@ -1161,6 +1256,8 @@ const SalesReturnsPage: React.FC = () => {
           material_name: it.material_name,
           return_quantity: it.return_quantity,
           unit_price: it.unit_price,
+          is_gift: Boolean(it.is_gift),
+          variant_attributes: parseVariantAttributesValue(it.variant_attributes),
           tax_rate: Number(it.tax_rate) || 0,
           batch_number: it.batch_number,
           location_code: it.location_code,
@@ -1193,24 +1290,13 @@ const SalesReturnsPage: React.FC = () => {
 
   const pullSalesOrderColumns: ProColumns<SalesReturnOrderPullLine>[] = useMemo(
     () => [
-      {
-        title: t('app.kuaizhizao.salesReturn.salesOrderNo'),
-        dataIndex: 'order_code',
-        width: 168,
-        ellipsis: true,
-      },
-      {
-        title: t('app.kuaizhizao.salesOrder.materialName'),
-        dataIndex: 'material_name',
-        ellipsis: true,
-        render: (_: unknown, record: SalesReturnOrderPullLine) => (
-          <MaterialStackedCell
-            material_name={record.material_name}
-            material_code={record.material_code}
-            material_spec={record.material_spec}
-          />
-        ),
-      },
+      buildPullQueryPartnerDocumentColumn<SalesReturnOrderPullLine>(t, {
+        titleKey: 'app.kuaizhizao.salesReturn.salesOrderNo',
+        codeDataIndex: 'order_code',
+        partnerField: 'customer_name',
+      }),
+      // 来源行属性（配置件）随物料名第二行显示：同一物料不同属性是多行，取单时要能分辨
+      buildPullQueryMaterialIdentityWithVariantAttributes<SalesReturnOrderPullLine>(t),
       {
         title: t('common.quantity'),
         dataIndex: 'suggested_quantity',
@@ -1233,10 +1319,12 @@ const SalesReturnsPage: React.FC = () => {
         render: (v) => formatQuantity(v),
       },
       {
-        title: t('app.kuaizhizao.salesReturn.customer'),
-        dataIndex: 'customer_name',
-        width: 140,
-        ellipsis: true,
+        title: t('components.uniPullQuery.openLineQty.auxRemaining'),
+        dataIndex: 'remaining_aux_quantity',
+        width: 104,
+        align: 'right',
+        render: (_: unknown, record: SalesReturnOrderPullLine) =>
+          renderPullOpenLineAuxQtyCell(record, 'remaining'),
       },
       {
         title: t('app.kuaizhizao.salesReturn.deliveryDate'),
@@ -1262,24 +1350,13 @@ const SalesReturnsPage: React.FC = () => {
 
   const pullSalesDeliveryColumns: ProColumns<SalesReturnDeliveryPullLine>[] = useMemo(
     () => [
-      {
-        title: t('app.kuaizhizao.salesReturn.colSalesDeliveryCode'),
-        dataIndex: 'delivery_code',
-        width: 168,
-        ellipsis: true,
-      },
-      {
-        title: t('app.kuaizhizao.salesOrder.materialName'),
-        dataIndex: 'material_name',
-        ellipsis: true,
-        render: (_: unknown, record: SalesReturnDeliveryPullLine) => (
-          <MaterialStackedCell
-            material_name={record.material_name}
-            material_code={record.material_code}
-            material_spec={record.material_spec}
-          />
-        ),
-      },
+      buildPullQueryPartnerDocumentColumn<SalesReturnDeliveryPullLine>(t, {
+        titleKey: 'app.kuaizhizao.salesReturn.colSalesDeliveryCode',
+        codeDataIndex: 'delivery_code',
+        partnerField: 'customer_name',
+      }),
+      // 来源出库行属性（配置件）随物料名第二行显示
+      buildPullQueryMaterialIdentityWithVariantAttributes<SalesReturnDeliveryPullLine>(t),
       {
         title: t('common.quantity'),
         dataIndex: 'suggested_quantity',
@@ -1302,10 +1379,12 @@ const SalesReturnsPage: React.FC = () => {
         render: (v) => formatQuantity(v),
       },
       {
-        title: t('app.kuaizhizao.salesReturn.customer'),
-        dataIndex: 'customer_name',
-        width: 140,
-        ellipsis: true,
+        title: t('components.uniPullQuery.openLineQty.auxRemaining'),
+        dataIndex: 'remaining_aux_quantity',
+        width: 104,
+        align: 'right',
+        render: (_: unknown, record: SalesReturnDeliveryPullLine) =>
+          renderPullOpenLineAuxQtyCell(record, 'remaining'),
       },
       {
         title: t('app.kuaizhizao.warehouseOutbound.pull.colOutboundDate'),
@@ -1481,22 +1560,36 @@ const SalesReturnsPage: React.FC = () => {
         formRef.current?.setFieldsValue({
           customer_id: detail.customer_id,
           customer_name: detail.customer_name,
+          customer_contact: detail.customer_contact,
+          customer_phone: detail.customer_phone,
+          customer_order_no: detail.customer_order_no,
           warehouse_id: detail.warehouse_id,
           warehouse_name: detail.warehouse_name,
           return_time: rt,
           return_reason: detail.return_reason,
           return_type: detail.return_type,
           shipping_method: detail.shipping_method,
+          tracking_number: detail.tracking_number,
+          shipping_address: detail.shipping_address,
+          // 立账策略没解析出来时用组织默认（与销售订单一致）
+          revenue_recognition: detail.revenue_recognition ?? orgRevenueRecognitionDefault,
           currency_code: String(detail.currency_code || 'CNY').trim().toUpperCase() || 'CNY',
           exchange_rate: Number(detail.exchange_rate ?? 1) || 1,
           notes: detail.notes,
           attachments: mapAttachmentsToUploadList(detail.attachments),
+          // 行上的型号 / 往来料号 / 双计量 / 赠品标记随明细回填：编辑整单替换明细时要原样提交回去
           items: (detail.items || []).map((it) => ({
             material_id: it.material_id,
             material_code: it.material_code,
             material_name: it.material_name,
+            material_model: it.material_model,
+            partner_material_code: it.partner_material_code,
+            partner_material_name: it.partner_material_name,
+            ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
             return_quantity: it.return_quantity,
             unit_price: it.unit_price,
+            is_gift: Boolean(it.is_gift),
+            variant_attributes: parseVariantAttributesValue(it.variant_attributes),
             tax_rate: Number(it.tax_rate) || 0,
             batch_number: it.batch_number,
             location_code: it.location_code,
@@ -1521,6 +1614,7 @@ const SalesReturnsPage: React.FC = () => {
       leaveSalesReturnFormPage,
       loadSalesReturnFormFieldValues,
       messageApi,
+      orgRevenueRecognitionDefault,
       t,
       updateSelectedWarehouseId,
     ],
@@ -1575,6 +1669,20 @@ const SalesReturnsPage: React.FC = () => {
     loadSalesReturnEditForm,
   ]);
 
+  // 新建页：立账策略 / 币种 / 汇率的默认值随组织配置到达后补上（配置异步取，晚于表单初始化）
+  useEffect(() => {
+    if (!isFormPage || !isCreatePage || editingId != null) return;
+    const form = formRef.current;
+    if (!form) return;
+    if (!String(form.getFieldValue('revenue_recognition') ?? '').trim()) {
+      form.setFieldValue('revenue_recognition', orgRevenueRecognitionDefault);
+    }
+    if (!String(form.getFieldValue('currency_code') ?? '').trim()) {
+      form.setFieldValue('currency_code', salesReturnBaseCurrency);
+      form.setFieldValue('exchange_rate', 1);
+    }
+  }, [editingId, isCreatePage, isFormPage, orgRevenueRecognitionDefault, salesReturnBaseCurrency]);
+
   // 处理批量删除
   const handleDelete = async (keys: React.Key[]) => {
     if (!keys || keys.length === 0) return;
@@ -1624,6 +1732,16 @@ const SalesReturnsPage: React.FC = () => {
         messageApi.warning(t('app.kuaizhizao.salesReturn.selectWarehouse'));
         return;
       }
+      // 汇率：本位币恒为 1；外币必须是正数
+      const exchangeRate = resolveSalesDocumentExchangeRate({
+        currencyCode: standardValues.currency_code,
+        exchangeRate: standardValues.exchange_rate,
+        baseCurrency: salesReturnBaseCurrency,
+      });
+      if (exchangeRate == null) {
+        messageApi.error(t('app.kuaizhizao.salesOrder.exchangeRateRequired'));
+        return;
+      }
       const saveId = editingId ?? editRouteId;
       let recordId: number | undefined;
       if (saveId) {
@@ -1642,11 +1760,15 @@ const SalesReturnsPage: React.FC = () => {
           return_time: returnTime,
           return_reason: standardValues.return_reason ?? null,
           return_type: standardValues.return_type ?? detail.return_type ?? '质量问题',
+          customer_contact: standardValues.customer_contact ?? null,
+          customer_phone: standardValues.customer_phone ?? null,
+          customer_order_no: standardValues.customer_order_no ?? null,
           shipping_method: standardValues.shipping_method ?? null,
-          tracking_number: detail.tracking_number ?? null,
-          shipping_address: detail.shipping_address ?? null,
+          tracking_number: standardValues.tracking_number ?? null,
+          shipping_address: standardValues.shipping_address ?? null,
+          revenue_recognition: standardValues.revenue_recognition ?? detail.revenue_recognition ?? null,
           currency_code: String(standardValues.currency_code || detail.currency_code || 'CNY').trim().toUpperCase() || 'CNY',
-          exchange_rate: Number(standardValues.exchange_rate ?? detail.exchange_rate ?? 1) || 1,
+          exchange_rate: exchangeRate,
           notes: standardValues.notes ?? null,
           attachments: normalizeDocumentAttachments(standardValues.attachments),
           sales_delivery_id: detail.sales_delivery_id ?? null,
@@ -1664,6 +1786,7 @@ const SalesReturnsPage: React.FC = () => {
           customer_name: customerName,
           warehouse_name: warehouseName,
           return_time: returnTime,
+          exchange_rate: exchangeRate,
           attachments: normalizeDocumentAttachments(standardValues.attachments),
           items: itemsPayload,
         });
@@ -1935,6 +2058,18 @@ const SalesReturnsPage: React.FC = () => {
         render: (_, record) =>
           renderDocumentPartyNameDisplay(record.customer_name, SALES_RETURN_RESOURCE, 'customer_name'),
       },
+      // 客户订单号 / 联系人 / 电话：建单时从来源出库单（其次订单）带入
+      { title: t('app.kuaizhizao.salesOrder.customerOrderNo'), dataIndex: 'customer_order_no' },
+      { title: t('field.customer.contactPerson'), dataIndex: 'customer_contact' },
+      { title: t('field.customer.phone'), dataIndex: 'customer_phone' },
+      {
+        title: t('app.kuaizhizao.salesOrder.salesman'),
+        dataIndex: 'salesman_name',
+      },
+      {
+        title: t('field.document.department'),
+        dataIndex: 'department_name',
+      },
       {
         title: t('app.kuaizhizao.salesReturn.colWarehouse'),
         dataIndex: 'warehouse_name',
@@ -1969,6 +2104,29 @@ const SalesReturnsPage: React.FC = () => {
         dataIndex: 'return_type',
       },
       {
+        title: t('field.document.ledgerRecognition'),
+        dataIndex: 'revenue_recognition',
+        render: (_, record) => revenueLedgerRecognitionLabel(t, record.revenue_recognition),
+      },
+      // 发货方式随来源出库单 / 订单带入，存的是字典码，按字典显示
+      {
+        title: t('app.kuaizhizao.salesOrder.shippingMethod'),
+        dataIndex: 'shipping_method',
+        render: (_, record) => {
+          const text = String(record.shipping_method ?? '').trim();
+          if (!text) return '—';
+          return <DictionaryLabel dictionaryCode="SHIPPING_METHOD" value={text} notFoundPlaceholder={text} />;
+        },
+      },
+      {
+        title: t('app.kuaizhizao.salesReturn.trackingNumber'),
+        dataIndex: 'tracking_number',
+      },
+      {
+        title: t('app.kuaizhizao.salesReturn.shippingAddress'),
+        dataIndex: 'shipping_address',
+      },
+      {
         title: t('app.kuaizhizao.salesReturn.totalQuantity'),
         dataIndex: 'total_quantity',
         render: (_, record) => formatQuantity(record.total_quantity),
@@ -1981,6 +2139,29 @@ const SalesReturnsPage: React.FC = () => {
             record.total_amount,
             SALES_RETURN_RESOURCE,
             'total_amount',
+            record.currency_code,
+          ),
+      },
+      // 未税金额 / 税额：退货行金额按行税率拆分汇总（后端派生）
+      {
+        title: t('field.document.untaxedAmount'),
+        dataIndex: 'untaxed_amount',
+        render: (_, record) =>
+          renderDocumentAmountDisplay(
+            record.untaxed_amount,
+            SALES_RETURN_RESOURCE,
+            'untaxed_amount',
+            record.currency_code,
+          ),
+      },
+      {
+        title: t('field.document.taxAmount'),
+        dataIndex: 'tax_amount',
+        render: (_, record) =>
+          renderDocumentAmountDisplay(
+            record.tax_amount,
+            SALES_RETURN_RESOURCE,
+            'tax_amount',
             record.currency_code,
           ),
       },
@@ -2116,12 +2297,17 @@ const SalesReturnsPage: React.FC = () => {
         resizable: false,
         align: 'right',
         hideInSearch: true,
+        // 赠品退回不收退货款：单价列显示赠品标记，金额为 0
         render: (_, record) =>
-          renderDocumentAmountDisplay(
-            record.unit_price,
-            SALES_RETURN_RESOURCE,
-            'unit_price',
-            record.currency_code,
+          record.is_gift ? (
+            <Tag color="orange">{t('app.kuaizhizao.sales.isGift')}</Tag>
+          ) : (
+            renderDocumentAmountDisplay(
+              record.unit_price,
+              SALES_RETURN_RESOURCE,
+              'unit_price',
+              record.currency_code,
+            )
           ),
       },
       {
@@ -2314,6 +2500,8 @@ const SalesReturnsPage: React.FC = () => {
                   fieldProps={{
                     style: { width: '100%' },
                     onChange: () => {
+                      // 外币汇率按退货日期取
+                      void applySalesReturnExchangeRate();
                       const items = normalizeFormListItems<Record<string, unknown>>(
                         formRef.current?.getFieldValue('items'),
                       );
@@ -2348,6 +2536,27 @@ const SalesReturnsPage: React.FC = () => {
             </Row>
             <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
               <Col {...salesReturnFifthCol(0)}>
+                <ProFormText
+                  name="customer_order_no"
+                  label={t('app.kuaizhizao.salesOrder.customerOrderNo')}
+                  fieldProps={{ maxLength: 100 }}
+                />
+              </Col>
+              <Col {...salesReturnFifthCol(1)}>
+                <ProFormText
+                  name="customer_contact"
+                  label={t('field.customer.contactPerson')}
+                  fieldProps={{ maxLength: 100 }}
+                />
+              </Col>
+              <Col {...salesReturnFifthCol(2)}>
+                <ProFormText
+                  name="customer_phone"
+                  label={t('field.customer.phone')}
+                  fieldProps={{ maxLength: 50 }}
+                />
+              </Col>
+              <Col {...salesReturnFifthCol(3)}>
                 <ProFormSelect
                   name="shipping_method"
                   label={t('app.kuaizhizao.salesOrder.shippingMethod')}
@@ -2356,13 +2565,52 @@ const SalesReturnsPage: React.FC = () => {
                   fieldProps={{ showSearch: true, allowClear: true, loading: dictOptionsLoading }}
                 />
               </Col>
+              <Col {...salesReturnFifthCol(4)}>
+                <ProFormText
+                  name="tracking_number"
+                  label={t('app.kuaizhizao.salesReturn.trackingNumber')}
+                  placeholder={t('app.kuaizhizao.salesReturn.trackingNumberPlaceholder')}
+                  fieldProps={{ maxLength: 100 }}
+                />
+              </Col>
+            </Row>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col {...salesReturnFifthCol(0)}>
+                <DictionarySelect
+                  dictionaryCode="CURRENCY"
+                  name="currency_code"
+                  label={t('app.kuaizhizao.quotation.form.currency')}
+                  placeholder={t('app.kuaizhizao.quotation.form.selectCurrency')}
+                  formRef={formRef}
+                  valueEqualsLabel={false}
+                  onChange={(value) => {
+                    void applySalesReturnExchangeRate(value);
+                  }}
+                />
+              </Col>
+              <Col {...salesReturnFifthCol(1)}>
+                <SalesDocumentExchangeRateField baseCurrency={salesReturnBaseCurrency} />
+              </Col>
+              <Col {...salesReturnFifthCol(2)}>
+                <ProForm.Item
+                  name="revenue_recognition"
+                  label={t('field.document.ledgerRecognition')}
+                  tooltip={t('app.kuaizhizao.salesOrder.revenueRecognitionHelp')}
+                >
+                  <UniDropdown options={revenueLedgerRecognitionOptions} style={{ width: '100%' }} />
+                </ProForm.Item>
+              </Col>
+              <Col span={salesReturnFormColSpans[3] + salesReturnFormColSpans[4]}>
+                <ProFormText
+                  name="shipping_address"
+                  label={t('app.kuaizhizao.salesReturn.shippingAddress')}
+                  placeholder={t('app.kuaizhizao.salesReturn.shippingAddressPlaceholder')}
+                  fieldProps={{ maxLength: 500 }}
+                />
+              </Col>
             </Row>
           </div>
         </div>
-        <ProFormText name="currency_code" hidden initialValue="CNY" />
-        <ProForm.Item name="exchange_rate" hidden initialValue={1}>
-          <InputNumber />
-        </ProForm.Item>
         <CustomFieldsFormSection
           customFields={salesReturnFormCustomFields}
           customFieldValues={salesReturnFormCustomFieldValues}
@@ -2436,6 +2684,30 @@ const SalesReturnsPage: React.FC = () => {
                       ),
                     },
                     ...buildDocumentDetailSpecModelFormColumns(t),
+                    {
+                      // 属性（配置件）：随来源出库行 / 订单行带入退货行，行上只读
+                      title: t('app.kuaizhizao.salesOrder.variantAttributes'),
+                      dataIndex: 'variant_attributes',
+                      width: 140,
+                      ...DOCUMENT_DETAIL_TEXT_COL,
+                      render: (_: unknown, __: unknown, index: number) => (
+                        <AntForm.Item
+                          noStyle
+                          shouldUpdate={(prev, cur) =>
+                            prev?.items?.[index]?.variant_attributes !==
+                            cur?.items?.[index]?.variant_attributes
+                          }
+                        >
+                          {({ getFieldValue }) =>
+                            formatVariantAttributesSummary(
+                              parseVariantAttributesValue(
+                                getFieldValue(['items', index, 'variant_attributes']),
+                              ),
+                            ) || '—'
+                          }
+                        </AntForm.Item>
+                      ),
+                    },
                     /* 数量组 */
                     ...buildDocumentLineDualQuantityFormColumns({
                       t,
@@ -2492,19 +2764,38 @@ const SalesReturnsPage: React.FC = () => {
                                         ? String(picked.batch_number)
                                         : undefined;
                                       row.sales_delivery_item_id = picked?.sales_delivery_item_id;
-                                      // 选中已出库行：行税率与单价随出库行带过来（表单里没填单价时才带）
+                                      // 选中已出库行：行税率 / 单价 / 赠品标记随出库行带过来（表单里没填单价时才带价）
                                       if (picked) {
                                         row.tax_rate = Number(picked.tax_rate) || 0;
                                         if (!Number(row.unit_price)) {
                                           row.unit_price = Number(picked.unit_price) || 0;
                                         }
                                       }
+                                      row.is_gift = Boolean(picked?.is_gift);
+                                      // 属性（配置件）随出库行带到退货行
+                                      row.variant_attributes = picked?.variant_attributes ?? undefined;
                                       items[index] = row;
                                       formRef.current?.setFieldsValue({ items });
                                     }}
                                   />
                                 </AntForm.Item>
                                 <AntForm.Item name={[index, 'sales_delivery_item_id']} hidden>
+                                  <Input />
+                                </AntForm.Item>
+                                {/* 赠品标记随来源出库行带入，行上只读：登记成表单字段，提交与重置才跟着行走 */}
+                                <AntForm.Item
+                                  name={[index, 'is_gift']}
+                                  hidden
+                                  getValueProps={(v) => ({ value: v ? 1 : 0 })}
+                                  getValueFromEvent={(v) => Boolean(v)}
+                                >
+                                  <Input />
+                                </AntForm.Item>
+                                <AntForm.Item
+                                  name={[index, 'variant_attributes']}
+                                  hidden
+                                  getValueProps={(v) => ({ value: v == null ? '' : JSON.stringify(v) })}
+                                >
                                   <Input />
                                 </AntForm.Item>
                               </>
@@ -2554,19 +2845,33 @@ const SalesReturnsPage: React.FC = () => {
                       render: (_: unknown, __: unknown, index: number) => (
                         <AntForm.Item
                           noStyle
-                          shouldUpdate={(prev: any, curr: any) => prev?.currency_code !== curr?.currency_code}
+                          shouldUpdate={(prev: any, curr: any) =>
+                            prev?.currency_code !== curr?.currency_code
+                            || prev?.items?.[index]?.is_gift !== curr?.items?.[index]?.is_gift
+                          }
                         >
                           {({ getFieldValue }) => {
                             const moneyPrefix = resolveDocumentCurrencyInputPrefix(getFieldValue('currency_code'));
+                            // 赠品退回：单价旁标赠品，金额为 0
+                            const isGift = Boolean(getFieldValue(['items', index, 'is_gift']));
                             return (
-                              <AntForm.Item name={[index, 'unit_price']} noStyle>
-                                <InputNumber
-                                  size={DOCUMENT_DETAIL_CONTROL_SIZE}
-                                  style={{ width: '100%' }}
-                                  min={0}
-                                  prefix={moneyPrefix}
-                                />
-                              </AntForm.Item>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
+                                <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                                  <AntForm.Item name={[index, 'unit_price']} noStyle>
+                                    <InputNumber
+                                      size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                                      style={{ width: '100%' }}
+                                      min={0}
+                                      prefix={moneyPrefix}
+                                    />
+                                  </AntForm.Item>
+                                </div>
+                                {isGift ? (
+                                  <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                                    {t('app.kuaizhizao.sales.isGift')}
+                                  </Tag>
+                                ) : null}
+                              </div>
                             );
                           }}
                         </AntForm.Item>
@@ -3161,7 +3466,22 @@ const SalesReturnsPage: React.FC = () => {
                     columns={[
                       { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 64 },
                       { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120 },
-                      { title: t('app.kuaizhizao.salesOrder.materialName'), dataIndex: 'material_name', width: 150 },
+                      {
+                        title: t('app.kuaizhizao.salesOrder.materialName'),
+                        dataIndex: 'material_name',
+                        width: 150,
+                        render: (text: unknown, record: SalesReturnItem) => (
+                          <span>
+                            {String(text ?? '')}
+                            {record.is_gift ? (
+                              <Tag color="orange" style={{ marginLeft: 6 }}>
+                                {t('app.kuaizhizao.sales.isGift')}
+                              </Tag>
+                            ) : null}
+                          </span>
+                        ),
+                      },
+                      buildLineVariantAttributesColumn(t, { width: 140 }),
                       { title: t('app.kuaizhizao.salesReturn.returnQuantity'), dataIndex: 'return_quantity', width: 100, align: 'right', render: formatQuantity },
                       {
                         title: t(

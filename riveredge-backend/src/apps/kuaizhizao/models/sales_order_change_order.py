@@ -31,6 +31,12 @@ class SalesOrderChangeOrder(BaseModel):
     review_time = fields.DatetimeField(null=True, description="审核时间")
     review_remarks = fields.TextField(null=True, description="审核备注")
 
+    # 来源订单的业务员 / 部门快照：建变更单时带过来并落库
+    salesman_id = fields.IntField(null=True, description="业务员ID（来源销售订单）")
+    salesman_name = fields.CharField(max_length=100, null=True, description="业务员姓名快照")
+    department_id = fields.IntField(null=True, description="部门ID（来源销售订单）")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
+
     before_total_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0)
     after_total_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0)
     before_total_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0)
@@ -81,6 +87,9 @@ class SalesOrderChangeItem(DocumentLinePartnerMaterialSnapshotMixin, BaseModel):
     before_aux_quantity = fields.DecimalField(max_digits=18, decimal_places=4, null=True)
     after_aux_quantity = fields.DecimalField(max_digits=18, decimal_places=4, null=True)
     after_aux_unit = fields.CharField(max_length=20, null=True, description="变更后副单位（新增行用）")
+    # 新增行的赠品标记与变体属性：生效时落到新订单行；改行沿用原订单行的值，这里留空
+    after_is_gift = fields.BooleanField(null=True, description="新增行是否赠品")
+    after_variant_attributes = fields.JSONField(null=True, description="新增行属性（配置件专用）")
     before_unit_price = fields.DecimalField(max_digits=12, decimal_places=4, null=True)
     after_unit_price = fields.DecimalField(max_digits=12, decimal_places=4, null=True)
     before_delivery_date = fields.DateField(null=True)

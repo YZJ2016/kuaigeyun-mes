@@ -40,6 +40,12 @@ class SalesReviewItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     delivery_date: Optional[date] = Field(None, description="行交期（不填取表头交期）")
     tech_requirements: Optional[str] = Field(None, description="技术要求")
     notes: Optional[str] = Field(None, description="备注")
+    # 赠品标记 / 赠品参考单价 / 变体属性：报价 → 评审 → 订单沿途带到订单行
+    is_gift: bool = Field(False, description="赠品标记（赠品行单价与金额为 0）")
+    gift_ref_unit_price: Optional[Decimal] = Field(None, description="赠品参考单价（勾选赠品前的单价）")
+    variant_attributes: Optional[dict] = Field(None, description="变体属性（配置件）")
+    # 行附件：报价行的附件随评审行带到订单行
+    attachments: Optional[List[dict]] = Field(None, description="行附件列表")
 
 
 class SalesReviewItemCreate(SalesReviewItemBase):
@@ -234,6 +240,9 @@ class SalesReviewResponse(SalesReviewBase):
     sales_order_code: Optional[str] = None
     total_quantity: Decimal = Decimal("0")
     total_amount: Optional[Decimal] = None
+    # 未税金额 / 税额：由明细行拆分汇总，只读返回（建单 / 保存接口不收）
+    untaxed_amount: Optional[Decimal] = Field(Decimal("0"), description="未税金额（明细行拆分汇总）")
+    tax_amount: Optional[Decimal] = Field(Decimal("0"), description="税额（明细行拆分汇总）")
     items: List[SalesReviewItemResponse] = Field(default_factory=list)
     review_dept_plan: List[SalesReviewDeptPlanItem] = Field(default_factory=list)
     dept_opinions: List[SalesReviewDeptOpinionResponse] = Field(default_factory=list)

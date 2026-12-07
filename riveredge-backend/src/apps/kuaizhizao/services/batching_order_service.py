@@ -9,8 +9,8 @@ Date: 2026-02-28
 """
 
 import uuid
-from datetime import datetime
-from typing import Any, Dict, List, Optional
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional, Tuple
 from decimal import Decimal
 
 from tortoise.transactions import in_transaction
@@ -27,6 +27,25 @@ from apps.kuaizhizao.schemas.batching_order import (
     BatchingOrderWithItemsResponse,
     PullFromWorkOrderRequest,
     BatchingOrderConfirmRequest,
+)
+from apps.kuaizhizao.services.warehouse_service import (
+    _canonical_material_unit,
+    _convert_line_to_posting_quantities,
+    _inventory_posting_call_kwargs,
+    _load_document_line_materials,
+    _load_materials_by_ids,
+    _load_unit_name_lookup,
+)
+from apps.kuaizhizao.utils.assembly_line_fields import next_component_line_no
+from apps.kuaizhizao.utils.document_batch_snapshot import (
+    apply_batch_date_snapshot,
+    load_batch_date_snapshots,
+    normalize_batch_date_key,
+)
+from apps.kuaizhizao.utils.document_line_location import resolve_inbound_posting_location
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
 )
 from apps.kuaizhizao.utils.issue_method_resolver import is_batching_material
 from apps.kuaizhizao.utils.warehouse_resolver import (
@@ -85,6 +104,12 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
                 prefix=f"PL{today}",
             )
             user_info = await self.get_user_info(created_by)
+            # 部门：传了按部门主数据落快照；没传取制单人所在部门
+            department_snapshot = await resolve_department_snapshot(
+                department_id=order_data.department_id,
+                staff_user_id=None,
+                fallback_user_id=created_by,
+            )
 
             order = await BatchingOrder.create(
                 tenant_id=tenant_id,
@@ -95,6 +120,7 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
                 work_order_id=order_data.work_order_id,
                 work_order_code=order_data.work_order_code,
                 production_plan_id=order_data.production_plan_id,
+                **department_snapshot,
                 batching_date=order_data.batching_date,
                 status="draft",
                 total_items=0,
@@ -109,29 +135,102 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
             )
 
             if items:
-                for item_data in items:
-                    await BatchingOrderItem.create(
-                        tenant_id=tenant_id,
-                        uuid=str(uuid.uuid4()),
-                        batching_order_id=order.id,
-                        material_id=item_data.material_id,
-                        material_code=item_data.material_code,
-                        material_name=item_data.material_name,
-                        unit=item_data.unit or "",
-                        required_quantity=item_data.required_quantity,
-                        picked_quantity=Decimal("0"),
-                        warehouse_id=item_data.warehouse_id,
-                        warehouse_name=item_data.warehouse_name,
-                        location_id=item_data.location_id,
-                        location_code=item_data.location_code,
-                        batch_no=item_data.batch_no,
-                        status="pending",
-                        remarks=item_data.remarks,
+                materials = await _load_document_line_materials(
+                    tenant_id, [int(i.material_id) for i in items], alive_only=True
+                )
+                missing = sorted({int(i.material_id) for i in items if int(i.material_id) not in materials})
+                if missing:
+                    raise NotFoundError(f"物料不存在: {', '.join(str(m) for m in missing)}")
+                unit_lookup = await _load_unit_name_lookup(tenant_id)
+                snapshots = await load_batch_date_snapshots(
+                    tenant_id, [normalize_batch_date_key(i.material_id, i.batch_no) for i in items]
+                )
+                line_rows: List[BatchingOrderItem] = []
+                for idx, item_data in enumerate(items, start=1):
+                    batch_no = str(item_data.batch_no or "").strip() or None
+                    line_rows.append(
+                        BatchingOrderItem(
+                            tenant_id=tenant_id,
+                            uuid=str(uuid.uuid4()),
+                            batching_order_id=order.id,
+                            line_no=item_data.line_no or idx,
+                            material_id=item_data.material_id,
+                            material_code=item_data.material_code,
+                            material_name=item_data.material_name,
+                            required_quantity=item_data.required_quantity,
+                            picked_quantity=Decimal("0"),
+                            # 拣选仓库 / 库位记在行上，确认备料时从这里扣减
+                            warehouse_id=item_data.warehouse_id,
+                            warehouse_name=item_data.warehouse_name,
+                            location_id=item_data.location_id,
+                            location_code=item_data.location_code,
+                            batch_no=batch_no,
+                            status="pending",
+                            remarks=item_data.remarks,
+                            **await self._line_write_fields(
+                                tenant_id,
+                                material_id=item_data.material_id,
+                                unit=item_data.unit,
+                                spec=item_data.material_spec,
+                                aux_quantity=item_data.aux_quantity,
+                                aux_unit=item_data.aux_unit,
+                                unit_conversion_rate=item_data.unit_conversion_rate,
+                                production_date=item_data.production_date,
+                                expiry_date=item_data.expiry_date,
+                                batch_no=batch_no,
+                                materials=materials,
+                                unit_lookup=unit_lookup,
+                                snapshots=snapshots,
+                            ),
+                        )
                     )
+                await BatchingOrderItem.bulk_create(line_rows)
                 order.total_items = len(items)
                 await order.save()
 
             return BatchingOrderResponse.model_validate(order)
+
+    async def _line_write_fields(
+        self,
+        tenant_id: int,
+        *,
+        material_id: int,
+        unit: Optional[str],
+        spec: Optional[str],
+        batch_no: Optional[str],
+        materials: Dict[int, Any],
+        unit_lookup: Any,
+        snapshots: Dict[Any, Tuple[Optional[date], Optional[date]]],
+        aux_quantity: Any = None,
+        aux_unit: Any = None,
+        unit_conversion_rate: Any = None,
+        production_date: Any = None,
+        expiry_date: Any = None,
+    ) -> Dict[str, Any]:
+        """配料明细行的单位 / 规格 / 副数量 / 批次日期：行上没给取物料主数据与批号档案。"""
+        material = materials.get(int(material_id))
+        fields: Dict[str, Any] = {
+            "unit": await _canonical_material_unit(
+                tenant_id,
+                unit=str(unit or "").strip() or None,
+                material=material,
+                unit_lookup=unit_lookup,
+            ),
+            "material_spec": str(spec or "").strip() or (
+                str(getattr(material, "specification", None) or "").strip() or None if material else None
+            ),
+            "aux_quantity": aux_quantity,
+            "aux_unit": aux_unit,
+            "unit_conversion_rate": unit_conversion_rate,
+        }
+        if production_date:
+            fields["production_date"] = production_date
+        if expiry_date:
+            fields["expiry_date"] = expiry_date
+        apply_batch_date_snapshot(
+            fields, normalize_batch_date_key(material_id, batch_no), snapshots
+        )
+        return fields
 
     async def _get_pick_shortage_lines(self, tenant_id: int, work_order: WorkOrder):
         from apps.kuaizhizao.services.work_order_service import WorkOrderService
@@ -329,7 +428,9 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
         shortage_lines, _analysis = await self._get_pick_shortage_lines(tenant_id, work_order)
         wh_id = order.warehouse_id
         wh_name = order.warehouse_name
-        if not wh_id:
+        if shortage_lines and not wh_id:
+            # 单头没记拣选仓：按工单车间关联仓 / 租户唯一的启用普通仓解析；都定不了即报错让用户指定，
+            # 不再取「首个启用仓」顶替
             wh_id, wh_name = await resolve_source_warehouse_for_work_order(tenant_id, work_order, None)
 
         existing_items = await BatchingOrderItem.filter(
@@ -340,6 +441,15 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
         existing_by_material = {i.material_id: i for i in existing_items}
 
         async with in_transaction():
+            if shortage_lines and not order.warehouse_id and wh_id:
+                # 解析出的拣选仓记回单头：单头仓库是明细的默认仓
+                order.warehouse_id = wh_id
+                order.warehouse_name = wh_name
+                await order.save()
+            materials = await _load_document_line_materials(
+                tenant_id, [int(item.material_id) for item, _ in shortage_lines], alive_only=True
+            )
+            unit_lookup = await _load_unit_name_lookup(tenant_id)
             for item, shortage in shortage_lines:
                 existing = existing_by_material.get(item.material_id)
                 if existing:
@@ -351,15 +461,28 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
                     tenant_id=tenant_id,
                     uuid=str(uuid.uuid4()),
                     batching_order_id=order.id,
+                    # 单据内已有最大行号顺延
+                    line_no=await next_component_line_no(
+                        BatchingOrderItem, tenant_id, fk_field="batching_order_id", header_id=order.id
+                    ),
                     material_id=item.material_id,
                     material_code=item.material_code,
                     material_name=item.material_name,
-                    unit=item.material_unit or "",
                     required_quantity=shortage,
                     picked_quantity=Decimal("0"),
                     warehouse_id=wh_id,
                     warehouse_name=wh_name,
                     status="pending",
+                    **await self._line_write_fields(
+                        tenant_id,
+                        material_id=item.material_id,
+                        unit=getattr(item, "material_unit", None),
+                        spec=None,
+                        batch_no=None,
+                        materials=materials,
+                        unit_lookup=unit_lookup,
+                        snapshots={},
+                    ),
                 )
 
             total = await BatchingOrderItem.filter(
@@ -466,6 +589,15 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
                 prefix=f"PL{today}",
             )
             user_info = await self.get_user_info(created_by)
+            department_snapshot = await resolve_department_snapshot(
+                department_id=request_data.department_id,
+                staff_user_id=None,
+                fallback_user_id=created_by,
+            )
+            materials = await _load_document_line_materials(
+                tenant_id, [int(item.material_id) for item, _ in shortage_lines], alive_only=True
+            )
+            unit_lookup = await _load_unit_name_lookup(tenant_id)
 
             order = await BatchingOrder.create(
                 tenant_id=tenant_id,
@@ -476,6 +608,7 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
                 work_order_id=work_order.id,
                 work_order_code=work_order.code,
                 production_plan_id=None,
+                **department_snapshot,
                 batching_date=batching_date,
                 status="draft",
                 total_items=len(shortage_lines),
@@ -489,20 +622,30 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
                 updated_by_name=user_info["name"],
             )
 
-            for item, shortage in shortage_lines:
+            for idx, (item, shortage) in enumerate(shortage_lines, start=1):
                 await BatchingOrderItem.create(
                     tenant_id=tenant_id,
                     uuid=str(uuid.uuid4()),
                     batching_order_id=order.id,
+                    line_no=idx,
                     material_id=item.material_id,
                     material_code=item.material_code,
                     material_name=item.material_name,
-                    unit=item.material_unit or "",
                     required_quantity=shortage,
                     picked_quantity=Decimal("0"),
                     warehouse_id=wh_id,
                     warehouse_name=wh_name,
                     status="pending",
+                    **await self._line_write_fields(
+                        tenant_id,
+                        material_id=item.material_id,
+                        unit=getattr(item, "material_unit", None),
+                        spec=None,
+                        batch_no=None,
+                        materials=materials,
+                        unit_lookup=unit_lookup,
+                        snapshots={},
+                    ),
                 )
 
             return await self.get_batching_order_by_id(tenant_id, order.id)
@@ -524,13 +667,19 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
             batching_order_id=order_id,
             tenant_id=tenant_id,
             deleted_at__isnull=True,
-        ).order_by("id")
+        ).order_by("line_no", "id").all()
 
         from apps.kuaizhizao.services.document_lifecycle_service import get_batching_order_lifecycle, get_document_milestones
         milestones = await get_document_milestones(order.tenant_id, "batching_order", order.id)
         
         response = BatchingOrderWithItemsResponse.model_validate(order)
         response.items = [BatchingOrderItemResponse.model_validate(item) for item in items]
+        # 合计数量由明细派生（R7）；明细单位一致时带出单位
+        response.total_quantity = sum(
+            (Decimal(str(item.required_quantity or 0)) for item in items), Decimal("0")
+        )
+        units = {str(item.unit or "").strip() for item in items} - {""}
+        response.quantity_unit = units.pop() if len(units) == 1 else None
         response.lifecycle = get_batching_order_lifecycle(order, milestones=milestones)
         return response
 
@@ -553,7 +702,14 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
 
         user_info = await self.get_user_info(updated_by)
 
-        for field, value in order_data.model_dump(exclude_unset=True).items():
+        update_fields = order_data.model_dump(exclude_unset=True)
+        # 部门：请求体显式传了才改（传空即清空），名称按部门主数据快照
+        department_provided = "department_id" in update_fields or "department_name" in update_fields
+        department_id = update_fields.pop("department_id", None)
+        update_fields.pop("department_name", None)
+        if department_provided:
+            update_fields.update(await snapshot_department_field(department_id))
+        for field, value in update_fields.items():
             setattr(order, field, value)
 
         order.updated_by = updated_by
@@ -599,7 +755,6 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
         confirm_data: Optional[BatchingOrderConfirmRequest] = None,
     ) -> BatchingOrderResponse:
         from apps.kuaizhizao.services.inventory_service import InventoryService
-        from apps.master_data.models.material import Material
         from infra.services.business_config_service import BusinessConfigService
 
         from collections import defaultdict
@@ -653,6 +808,29 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
             use_selective_confirm = bool(confirm_data and confirm_data.item_batches)
             picked_this_round = 0
 
+            # 物料、批号档案一次查出：过账数量按行单位换算，所备批号的生产日期 / 有效期落到行上
+            materials = await _load_materials_by_ids(
+                tenant_id, sorted({int(i.material_id) for i in items})
+            )
+            batch_keys = []
+            for item in items:
+                if use_selective_confirm:
+                    batch_keys.extend(
+                        normalize_batch_date_key(item.material_id, getattr(m, "batch_no", None))
+                        for m in confirm_moves.get(int(item.id), [])
+                    )
+                else:
+                    batch_keys.append(normalize_batch_date_key(item.material_id, item.batch_no))
+            batch_dates = await load_batch_date_snapshots(tenant_id, [k for k in batch_keys if k])
+
+            # 线边仓入库库位：备料单明细的库位是拣选库位，线边侧按目标仓默认库位收（避免无库位维度的台账行）
+            target_location_cache: dict[int, tuple[int, str]] = {}
+            tgt_loc_id, tgt_loc_code = await resolve_inbound_posting_location(
+                tenant_id,
+                int(order.target_warehouse_id),
+                default_cache=target_location_cache,
+            )
+
             for item in items:
                 if item.status == "picked":
                     continue
@@ -669,11 +847,21 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
 
                     moves = [_FullPick()]
 
-                mat = await Material.get_or_none(
-                    tenant_id=tenant_id, id=item.material_id, deleted_at__isnull=True
-                )
-                batch_managed = bool(mat and getattr(mat, "batch_managed", False))
-                src_wh = order.warehouse_id
+                mat = materials.get(int(item.material_id))
+                if not mat:
+                    raise ValidationError(
+                        f"物料不存在或已删除: {item.material_code or item.material_id}"
+                    )
+                batch_managed = bool(getattr(mat, "batch_managed", False))
+                # 拣选仓库在行上（手工建单可逐行指定），不再一律用单头仓
+                src_wh = int(item.warehouse_id or 0)
+                if src_wh <= 0:
+                    raise ValidationError(
+                        f"物料 {item.material_code} 所在明细未指定拣选仓库，无法确认备料"
+                    )
+                # 扣减按行上选的库位；没选库位则按仓级（FIFO）扣减
+                location_kwargs = InventoryService.location_kwargs_from_line_item(item)
+                location_scoped = InventoryService.line_item_location_scoped(item)
                 total_pick = Decimal("0")
                 last_batch_no = None
 
@@ -700,11 +888,23 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
                     if batch_managed and not inv_batch and not enforce_fifo:
                         raise ValidationError(f"物料 {item.material_code} 启用批号管理，请指定批号")
 
-                    await InventoryService.decrease_stock(
+                    # 行数量按行单位换算成库存单位数量（此前直接拿行数量当库存数量）
+                    posting_kwargs = _inventory_posting_call_kwargs(
+                        _convert_line_to_posting_quantities(
+                            quantity=pick_qty,
+                            material_unit=str(item.unit or "").strip() or None,
+                            material=mat,
+                            item=item,
+                        )
+                    )
+                    # 整单在同一个事务里过账：中途失败整体回滚，不留半单
+                    await InventoryService._decrease_stock_no_atomic(
                         tenant_id=tenant_id,
                         material_id=item.material_id,
-                        quantity=pick_qty,
+                        **posting_kwargs,
                         warehouse_id=src_wh,
+                        **location_kwargs,
+                        location_scoped=location_scoped,
                         batch_no=inv_batch,
                         source_type="batching_order",
                         source_doc_id=order.id,
@@ -719,17 +919,25 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
                         operator_id=executed_by,
                         operator_name=None,
                     )
-                    await InventoryService.increase_stock(
+                    production_date, expiry_date = batch_dates.get(
+                        normalize_batch_date_key(item.material_id, inv_batch), (None, None)
+                    )
+                    # 线边仓的台账行沿用所备批号的生产日期 / 有效期
+                    await InventoryService._increase_stock_no_atomic(
                         tenant_id=tenant_id,
                         material_id=item.material_id,
-                        quantity=pick_qty,
+                        **posting_kwargs,
                         warehouse_id=order.target_warehouse_id,
+                        location_id=tgt_loc_id,
+                        location_code=tgt_loc_code,
                         batch_no=inv_batch,
                         source_type="batching_order",
                         source_doc_id=order.id,
                         source_doc_code=order.code,
                         work_order_id=order.work_order_id,
                         work_order_code=wo_code,
+                        ledger_production_date=production_date,
+                        ledger_expiry_date=expiry_date,
                         movement_type="staging_to_line",
                         from_warehouse_id=src_wh,
                         to_warehouse_id=order.target_warehouse_id,
@@ -747,6 +955,12 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
                 item.status = "picked" if total_pick >= item.required_quantity else "pending"
                 if last_batch_no:
                     item.batch_no = last_batch_no
+                    # 行上没记过的批次日期按批号档案补上（多批时取最后一个批号）
+                    production_date, expiry_date = batch_dates.get(
+                        normalize_batch_date_key(item.material_id, last_batch_no), (None, None)
+                    )
+                    item.production_date = item.production_date or production_date
+                    item.expiry_date = item.expiry_date or expiry_date
                 await item.save()
                 picked_this_round += 1
 

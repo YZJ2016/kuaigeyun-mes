@@ -55,10 +55,14 @@ export interface ShipmentNotice {
   customer_name?: string;
   customer_contact?: string;
   customer_phone?: string;
+  /** 来源销售订单的客户订单号：建通知单时带入并落库 */
+  customer_order_no?: string | null;
   warehouse_id?: number;
   warehouse_name?: string;
   planned_ship_date?: string;
   shipping_address?: string;
+  /** 发货方式（字典 SHIPPING_METHOD 的存库值）：随来源销售订单带入 */
+  shipping_method?: string | null;
   status?: string;
   review_status?: string;
   notified_at?: string;
@@ -66,10 +70,18 @@ export interface ShipmentNotice {
   sales_delivery_code?: string;
   total_quantity?: number;
   total_amount?: number;
+  /** 未税金额 / 税额：通知行金额按行税率拆分汇总，后端派生 */
+  untaxed_amount?: number | null;
+  tax_amount?: number | null;
   currency_code?: string;
   exchange_rate?: number;
   /** 价格类型：含税 tax_inclusive / 不含税 tax_exclusive，建单时从销售订单带来 */
   price_type?: string | null;
+  /** 业务员 / 部门快照：建单时从销售订单带入 */
+  salesman_id?: number | null;
+  salesman_name?: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
   notes?: string;
   attachments?: Array<{ uid?: string; name?: string; url?: string }>;
   created_at?: string;
@@ -91,6 +103,10 @@ export interface ShipmentNoticeItem {
   /** 税率（%），建单时从销售订单行带来；通知仓库生成出库时只读行上这个值 */
   tax_rate?: number | string | null;
   total_amount?: number;
+  /** 赠品行：建单时从销售订单行带来，金额为 0；通知仓库生成出库时只读行上这个值 */
+  is_gift?: boolean;
+  /** 属性（配置件专用）：随来源销售订单行带来，通知仓库生成出库时只读行上这个值 */
+  variant_attributes?: Record<string, unknown> | string | null;
   sales_order_item_id?: number;
   notes?: string;
 }

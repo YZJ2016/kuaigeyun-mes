@@ -54,7 +54,44 @@ from apps.kuaizhizao.services.order_change.helpers import (
 )
 from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.services.business_config_service import BusinessConfigService
-from core.utils.timezone_utils import resolve_business_datetime
+from core.utils.timezone_utils import resolve_business_datetime, to_site_date
+
+# 变更单可改的订单表头字段：表头变更只经白名单回写，禁止借 header_changes 改供应商 / 状态 / 金额等任意列
+PURCHASE_ORDER_CHANGE_HEADER_FIELDS = frozenset({"delivery_date", "notes"})
+
+
+def _line_tax_percent(value: Any) -> Optional[Decimal]:
+    """订单行税率（%）→ 变更行税率；行上没有税率时保持为空。"""
+    if value is None:
+        return None
+    from apps.kuaicaiwu.services.purchase_settlement import (
+        normalize_po_tax_rate_to_percent,
+    )
+
+    return normalize_po_tax_rate_to_percent(value)
+
+
+def _sanitize_order_header_changes(raw: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """表头变更：只收白名单字段，日期统一成 YYYY-MM-DD（落订单列时再转 date）。"""
+    if not raw:
+        return None
+    cleaned: Dict[str, Any] = {}
+    for key, val in raw.items():
+        if key not in PURCHASE_ORDER_CHANGE_HEADER_FIELDS:
+            raise ValidationError(f"不支持的表头变更字段：{key}")
+        if key == "delivery_date":
+            cleaned[key] = str(val)[:10] if val not in (None, "") else None
+        else:
+            cleaned[key] = val
+    return cleaned or None
+
+
+def _coerce_order_header_value(field: str, value: Any) -> Any:
+    """表头变更值按订单列类型落：日期列转 date，其余原样。"""
+    if field == "delivery_date":
+        return date.fromisoformat(str(value)[:10]) if value not in (None, "") else None
+    return value
+
 
 PURCHASE_ORDER_CHANGE_SORTABLE_FIELDS = frozenset({
     "change_code",
@@ -184,6 +221,11 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             return True
         if optional_decimals_differ(item.after_aux_quantity, item.before_aux_quantity):
             return True
+        # 只改税率也算有效变更（生效时写回订单行）
+        if optional_decimals_differ(
+            getattr(item, "after_tax_rate", None), getattr(item, "before_tax_rate", None)
+        ):
+            return True
         return False
 
     async def _has_change_content(self, tenant_id: int, doc: PurchaseOrderChangeOrder) -> bool:
@@ -206,15 +248,26 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         drop_ids = [int(i.id) for i in items if i.id is not None and int(i.id) not in kept_ids]
         if drop_ids:
             await PurchaseOrderChangeItem.filter(tenant_id=tenant_id, id__in=drop_ids).delete()
+        # 有原订单行的变更行行号沿用原订单行行号（撤销生效重建行时按它恢复），只给新增行在末尾续编
+        source_line_nos = [
+            int(i.line_no or 0)
+            for i in kept
+            if i.change_type != OrderChangeLineType.LINE_ADD.value
+        ]
+        next_add_line_no = max(source_line_nos, default=0)
+        for item in kept:
+            if item.change_type != OrderChangeLineType.LINE_ADD.value:
+                continue
+            next_add_line_no += 1
+            if int(item.line_no or 0) != next_add_line_no:
+                item.line_no = next_add_line_no
+                await item.save(update_fields=["line_no", "updated_at"])
         before_qty = Decimal("0")
         after_qty = Decimal("0")
         before_amt = Decimal("0")
         after_amt = Decimal("0")
         line_types: list[str] = []
-        for idx, item in enumerate(kept, start=1):
-            if int(item.line_no or 0) != idx:
-                item.line_no = idx
-                await item.save(update_fields=["line_no", "updated_at"])
+        for item in kept:
             before_qty += Decimal(str(item.before_quantity or 0))
             after_qty += Decimal(str(item.after_quantity or 0))
             before_amt += Decimal(str(item.before_amount or 0))
@@ -264,19 +317,30 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             material_code=item.material_code,
             material_name=item.material_name,
             material_spec=item.material_spec,
+            material_model=getattr(item, "material_model", None),
+            partner_material_code=getattr(item, "partner_material_code", None),
+            partner_material_name=getattr(item, "partner_material_name", None),
             material_unit=item.material_unit,
             before_quantity=item.before_quantity,
             after_quantity=item.after_quantity,
             before_aux_quantity=item.before_aux_quantity,
             after_aux_quantity=item.after_aux_quantity,
+            after_aux_unit=getattr(item, "after_aux_unit", None),
+            after_unit_conversion_rate=getattr(item, "after_unit_conversion_rate", None),
             before_unit_price=item.before_unit_price,
             after_unit_price=item.after_unit_price,
+            before_tax_rate=getattr(item, "before_tax_rate", None),
+            after_tax_rate=getattr(item, "after_tax_rate", None),
+            tax_rate=getattr(item, "after_tax_rate", None),
             before_delivery_date=item.before_delivery_date,
             after_delivery_date=item.after_delivery_date,
             before_amount=item.before_amount,
             after_amount=item.after_amount,
             delta_amount=item.delta_amount,
+            after_quality_requirements=getattr(item, "after_quality_requirements", None),
+            after_inspection_required=getattr(item, "after_inspection_required", None),
             notes=item.notes,
+            attachments=getattr(item, "attachments", None),
         )
 
     async def _to_detail(self, doc: PurchaseOrderChangeOrder) -> PurchaseOrderChangeWithItemsResponse:
@@ -291,8 +355,12 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             change_version=doc.change_version,
             supplier_id=doc.supplier_id,
             supplier_name=doc.supplier_name,
+            department_id=getattr(doc, "department_id", None),
+            department_name=getattr(doc, "department_name", None),
             change_category=doc.change_category,
             change_reason=doc.change_reason,
+            change_date=getattr(doc, "change_date", None),
+            effective_date=getattr(doc, "effective_date", None),
             status=doc.status,
             review_status=doc.review_status,
             before_total_quantity=doc.before_total_quantity,
@@ -420,6 +488,19 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             if payload.change_type == OrderChangeLineType.LINE_ADD.value:
                 if not payload.material_id:
                     raise BusinessLogicError("新增行必须选择物料")
+                add_material = None
+                if not (
+                    payload.material_code
+                    and payload.material_name
+                    and (payload.material_unit or "").strip()
+                ):
+                    from apps.master_data.models.material import Material
+
+                    add_material = await Material.get_or_none(
+                        tenant_id=tenant_id, id=payload.material_id, deleted_at__isnull=True
+                    )
+                    if not add_material:
+                        raise NotFoundError(f"物料不存在: {payload.material_id}")
                 change_type, diff = resolve_purchase_line_change(
                     None, payload, price_type=price_type
                 )
@@ -433,16 +514,31 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                     "source_item_id": None,
                     "change_type": change_type,
                     "material_id": payload.material_id,
-                    "material_code": payload.material_code,
-                    "material_name": payload.material_name,
-                    "material_spec": payload.material_spec,
-                    "material_unit": payload.material_unit,
+                    "material_code": payload.material_code or getattr(add_material, "code", None),
+                    "material_name": payload.material_name or getattr(add_material, "name", None),
+                    "material_spec": payload.material_spec or getattr(add_material, "specification", None),
+                    "material_model": payload.material_model or getattr(add_material, "model", None),
+                    "partner_material_code": payload.partner_material_code,
+                    "partner_material_name": payload.partner_material_name,
+                    "material_unit": (payload.material_unit or "").strip()
+                    or getattr(add_material, "base_unit", None),
                     "before_quantity": diff["before_quantity"],
                     "after_quantity": diff["after_quantity"],
                     "before_aux_quantity": getattr(payload, "before_aux_quantity", None)
                     or diff.get("before_aux_quantity"),
                     "after_aux_quantity": getattr(payload, "after_aux_quantity", None)
                     or diff.get("after_aux_quantity"),
+                    "after_aux_unit": getattr(payload, "after_aux_unit", None),
+                    "after_unit_conversion_rate": getattr(payload, "after_unit_conversion_rate", None),
+                    # 新增行税率：没填时建单那一刻取订单表头税率（落变更行，生效时不再回查表头）
+                    "before_tax_rate": None,
+                    "after_tax_rate": (
+                        payload.tax_rate
+                        if payload.tax_rate is not None
+                        else _line_tax_percent(getattr(order, "tax_rate", None))
+                    ),
+                    "after_quality_requirements": getattr(payload, "after_quality_requirements", None),
+                    "after_inspection_required": getattr(payload, "after_inspection_required", None),
                     "before_unit_price": diff["before_unit_price"],
                     "after_unit_price": diff["after_unit_price"],
                     "before_delivery_date": diff["before_delivery_date"],
@@ -451,6 +547,7 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                     "after_amount": a_amt,
                     "delta_amount": a_amt - b_amt,
                     "notes": payload.notes,
+                    "attachments": getattr(payload, "attachments", None),
                 })
                 continue
 
@@ -468,6 +565,7 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             after_qty += diff["after_quantity"]
             before_amt += b_amt
             after_amt += a_amt
+            src_tax = _line_tax_percent(getattr(src, "tax_rate", None))
             rows.append({
                 "line_no": payload.line_no or idx,
                 "source_item_id": src.id,
@@ -476,11 +574,19 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                 "material_code": src.material_code,
                 "material_name": src.material_name,
                 "material_spec": src.material_spec,
+                "material_model": getattr(src, "material_model", None),
+                "partner_material_code": getattr(src, "partner_material_code", None),
+                "partner_material_name": getattr(src, "partner_material_name", None),
                 "material_unit": src.unit,
                 "before_quantity": diff["before_quantity"],
                 "after_quantity": diff["after_quantity"],
                 "before_aux_quantity": diff.get("before_aux_quantity"),
                 "after_aux_quantity": diff.get("after_aux_quantity"),
+                # 变更后税率：没填沿用原订单行税率
+                "before_tax_rate": src_tax,
+                "after_tax_rate": (
+                    payload.tax_rate if payload.tax_rate is not None else src_tax
+                ),
                 "before_unit_price": diff["before_unit_price"],
                 "after_unit_price": diff["after_unit_price"],
                 "before_delivery_date": diff["before_delivery_date"],
@@ -517,19 +623,26 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             b_amt = line_amount(src.ordered_quantity, entered)
             before_qty += Decimal(str(src.ordered_quantity or 0))
             before_amt += b_amt
+            src_tax = _line_tax_percent(getattr(src, "tax_rate", None))
             rows.append({
-                "line_no": idx,
+                # 行号沿用原订单行行号（撤销生效重建行时也按它恢复）
+                "line_no": getattr(src, "line_no", None) or idx,
                 "source_item_id": src.id,
                 "change_type": OrderChangeLineType.QUANTITY.value,
                 "material_id": src.material_id,
                 "material_code": src.material_code,
                 "material_name": src.material_name,
                 "material_spec": src.material_spec,
+                "material_model": getattr(src, "material_model", None),
+                "partner_material_code": getattr(src, "partner_material_code", None),
+                "partner_material_name": getattr(src, "partner_material_name", None),
                 "material_unit": src.unit,
                 "before_quantity": src.ordered_quantity,
                 "after_quantity": src.ordered_quantity,
                 "before_aux_quantity": getattr(src, "aux_quantity", None),
                 "after_aux_quantity": getattr(src, "aux_quantity", None),
+                "before_tax_rate": src_tax,
+                "after_tax_rate": src_tax,
                 "before_unit_price": entered,
                 "after_unit_price": entered,
                 "before_delivery_date": src.required_date,
@@ -553,6 +666,8 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                 department_name=getattr(order, "department_name", None),
                 change_reason=change_reason,
                 change_category="MIXED",
+                # 变更申请日期：没有入口传入时取创建当天
+                change_date=to_site_date(resolve_business_datetime()),
                 status=DocumentStatus.DRAFT.value,
                 review_status=ReviewStatus.PENDING.value,
                 before_total_quantity=before_qty,
@@ -601,19 +716,25 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         entered = read_purchase_line_entered_unit_price(src, price_type)
         b_amt = line_amount(src.ordered_quantity, entered)
         before_qty = Decimal(str(src.ordered_quantity or 0))
+        src_tax = _line_tax_percent(getattr(src, "tax_rate", None))
         row = {
-            "line_no": 1,
+            "line_no": getattr(src, "line_no", None) or 1,
             "source_item_id": src.id,
             "change_type": OrderChangeLineType.DELIVERY_DATE.value,
             "material_id": src.material_id,
             "material_code": src.material_code,
             "material_name": src.material_name,
             "material_spec": src.material_spec,
+            "material_model": getattr(src, "material_model", None),
+            "partner_material_code": getattr(src, "partner_material_code", None),
+            "partner_material_name": getattr(src, "partner_material_name", None),
             "material_unit": src.unit,
             "before_quantity": src.ordered_quantity,
             "after_quantity": src.ordered_quantity,
             "before_aux_quantity": getattr(src, "aux_quantity", None),
             "after_aux_quantity": getattr(src, "aux_quantity", None),
+            "before_tax_rate": src_tax,
+            "after_tax_rate": src_tax,
             "before_unit_price": entered,
             "after_unit_price": entered,
             "before_delivery_date": src.required_date,
@@ -638,6 +759,7 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                 department_name=getattr(order, "department_name", None),
                 change_reason=change_reason,
                 change_category=OrderChangeCategory.DELIVERY.value,
+                change_date=to_site_date(resolve_business_datetime()),
                 status=DocumentStatus.DRAFT.value,
                 review_status=ReviewStatus.PENDING.value,
                 before_total_quantity=before_qty,
@@ -672,6 +794,7 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                 department_name=getattr(order, "department_name", None),
                 change_reason=data.change_reason,
                 change_category=data.change_category or infer_change_category(line_types),
+                change_date=data.change_date or to_site_date(resolve_business_datetime()),
                 effective_date=data.effective_date,
                 status=DocumentStatus.DRAFT.value,
                 review_status=ReviewStatus.PENDING.value,
@@ -680,7 +803,7 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                 before_total_amount=b_amt,
                 after_total_amount=a_amt,
                 delta_amount=a_amt - b_amt,
-                header_changes=data.header_changes,
+                header_changes=_sanitize_order_header_changes(data.header_changes),
                 attachments=data.attachments,
                 notes=data.notes,
                 created_by=created_by,
@@ -750,8 +873,13 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                 doc.delta_amount = a_amt - b_amt
                 doc.change_category = data.change_category or infer_change_category(line_types)
             doc.change_reason = data.change_reason
-            doc.effective_date = data.effective_date
-            doc.header_changes = data.header_changes
+            # 申请日期 / 计划生效日期：没传沿用原值，显式传 null 才清空
+            if "change_date" in data.model_fields_set:
+                doc.change_date = data.change_date
+            if "effective_date" in data.model_fields_set:
+                doc.effective_date = data.effective_date
+            if "header_changes" in data.model_fields_set:
+                doc.header_changes = _sanitize_order_header_changes(data.header_changes)
             doc.attachments = data.attachments
             doc.notes = data.notes
             user_info = await self.get_user_info(updated_by)
@@ -807,10 +935,14 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                 created_by_name=doc.created_by_name,
                 updated_by=doc.updated_by,
                 updated_by_name=doc.updated_by_name,
+                change_date=getattr(doc, "change_date", None),
+                effective_date=getattr(doc, "effective_date", None),
                 lifecycle=lifecycle,
                 supplier_id=doc.supplier_id,
                 supplier_name=doc.supplier_name,
                 partner_name=doc.supplier_name,
+                department_id=getattr(doc, "department_id", None),
+                department_name=getattr(doc, "department_name", None),
                 items=[
                     OrderChangeListLinePreview(
                         material_name=str(i.material_name or ""),
@@ -1301,20 +1433,24 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         async with in_transaction():
             if doc.header_changes:
                 for field, val in doc.header_changes.items():
+                    # 表头变更只回写白名单字段（建单 / 保存已校验，这里再挡一次历史数据）
+                    if field not in PURCHASE_ORDER_CHANGE_HEADER_FIELDS or not hasattr(order, field):
+                        continue
+                    new_val = _coerce_order_header_value(field, val)
                     old_val = getattr(order, field, None)
-                    if str(old_val) != str(val):
+                    if str(old_val) != str(new_val):
                         await PurchaseOrderChange.create(
                             tenant_id=tenant_id,
                             order_id=order.id,
                             change_type="Modify",
                             field_name=field,
-                            old_value=str(old_val),
-                            new_value=str(val),
+                            old_value="" if old_val is None else str(old_val),
+                            new_value="" if new_val is None else str(new_val),
                             reason=doc.change_reason,
                             operator_id=operator_id,
                             operator_name=operator_name,
                         )
-                        setattr(order, field, val)
+                        setattr(order, field, new_val)
 
             for ch in items:
                 if not self._item_has_change_content(ch):
@@ -1342,22 +1478,38 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                         normalize_po_tax_rate_to_percent,
                     )
 
+                    # 税率取变更行上记的变更后税率（建单时已定）；早期变更行没记时才取表头税率
+                    add_tax_rate = getattr(ch, "after_tax_rate", None)
+                    if add_tax_rate is None:
+                        add_tax_rate = normalize_po_tax_rate_to_percent(
+                            getattr(order, "tax_rate", None)
+                        )
+                    add_inspection = getattr(ch, "after_inspection_required", None)
                     created_item = await PurchaseOrderItem.create(
                         tenant_id=tenant_id,
                         order_id=order.id,
+                        # 新增行的行号沿用变更行的行号
+                        line_no=getattr(ch, "line_no", None),
                         material_id=ch.material_id,
                         material_code=ch.material_code or "",
                         material_name=ch.material_name or "",
                         material_spec=ch.material_spec,
+                        material_model=getattr(ch, "material_model", None),
+                        partner_material_code=getattr(ch, "partner_material_code", None),
+                        partner_material_name=getattr(ch, "partner_material_name", None),
                         unit=ch.material_unit or "",
                         ordered_quantity=qty,
+                        aux_quantity=ch.after_aux_quantity,
+                        aux_unit=getattr(ch, "after_aux_unit", None),
+                        unit_conversion_rate=getattr(ch, "after_unit_conversion_rate", None),
                         received_quantity=Decimal("0"),
                         outstanding_quantity=qty,
                         unit_price=Decimal("0"),
                         total_price=Decimal("0"),
-                        tax_rate=normalize_po_tax_rate_to_percent(
-                            getattr(order, "tax_rate", None)
-                        ),
+                        tax_rate=add_tax_rate,
+                        quality_requirements=getattr(ch, "after_quality_requirements", None),
+                        inspection_required=True if add_inspection is None else add_inspection,
+                        attachments=getattr(ch, "attachments", None),
                         required_date=required_date,
                     )
                     await self._write_po_line_pricing_from_entered(
@@ -1457,6 +1609,21 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                         po_item, str(getattr(order, "price_type", None) or "tax_exclusive")
                     )
                 )
+                # 变更后税率写回订单行（没记税率的历史变更行不动订单行税率）
+                after_tax = getattr(ch, "after_tax_rate", None)
+                if after_tax is not None and optional_decimals_differ(after_tax, po_item.tax_rate):
+                    await PurchaseOrderChange.create(
+                        tenant_id=tenant_id,
+                        order_id=order.id,
+                        change_type="Price",
+                        field_name=f"line_{po_item.id}_tax_rate",
+                        old_value="" if po_item.tax_rate is None else str(po_item.tax_rate),
+                        new_value=str(after_tax),
+                        reason=doc.change_reason,
+                        operator_id=operator_id,
+                        operator_name=operator_name,
+                    )
+                    po_item.tax_rate = after_tax
                 await self._write_po_line_pricing_from_entered(
                     tenant_id=tenant_id,
                     order=order,
@@ -1567,6 +1734,9 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         async with in_transaction():
             if doc.header_changes and isinstance(doc.header_changes, dict):
                 for field, after_val in doc.header_changes.items():
+                    # 表头变更只回滚白名单字段；日志里的旧值按订单列类型还原
+                    if field not in PURCHASE_ORDER_CHANGE_HEADER_FIELDS or not hasattr(order, field):
+                        continue
                     log = (
                         await PurchaseOrderChange.filter(
                             tenant_id=tenant_id,
@@ -1585,7 +1755,7 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                         raise BusinessLogicError(
                             f"无法撤销表头字段「{field}」：缺少变更前快照，请新建反向变更单"
                         )
-                    setattr(order, field, log.old_value)
+                    setattr(order, field, _coerce_order_header_value(field, log.old_value))
                     await PurchaseOrderChange.create(
                         tenant_id=tenant_id,
                         order_id=order.id,
@@ -1643,13 +1813,24 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                         normalize_po_tax_rate_to_percent,
                     )
 
+                    # 被取消行按变更行记的变更前税率恢复；早期变更行没记时才取表头税率
+                    restore_tax_rate = getattr(ch, "before_tax_rate", None)
+                    if restore_tax_rate is None:
+                        restore_tax_rate = normalize_po_tax_rate_to_percent(
+                            getattr(order, "tax_rate", None)
+                        )
                     restored = await PurchaseOrderItem.create(
                         tenant_id=tenant_id,
                         order_id=order.id,
+                        # 恢复的被取消行沿用变更行记的原行号
+                        line_no=getattr(ch, "line_no", None),
                         material_id=ch.material_id,
                         material_code=ch.material_code or "",
                         material_name=ch.material_name or "",
                         material_spec=ch.material_spec,
+                        material_model=getattr(ch, "material_model", None),
+                        partner_material_code=getattr(ch, "partner_material_code", None),
+                        partner_material_name=getattr(ch, "partner_material_name", None),
                         unit=ch.material_unit or "",
                         ordered_quantity=before_qty,
                         aux_quantity=ch.before_aux_quantity,
@@ -1657,9 +1838,7 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                         outstanding_quantity=before_qty,
                         unit_price=Decimal("0"),
                         total_price=Decimal("0"),
-                        tax_rate=normalize_po_tax_rate_to_percent(
-                            getattr(order, "tax_rate", None)
-                        ),
+                        tax_rate=restore_tax_rate,
                         required_date=required_date,
                     )
                     await self._write_po_line_pricing_from_entered(
@@ -1733,6 +1912,21 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                         operator_name=operator_name,
                     )
                 po_item.ordered_quantity = before_qty
+                # 变更前税率写回订单行（先于行金额重算）
+                before_tax = getattr(ch, "before_tax_rate", None)
+                if before_tax is not None and optional_decimals_differ(po_item.tax_rate, before_tax):
+                    await PurchaseOrderChange.create(
+                        tenant_id=tenant_id,
+                        order_id=order.id,
+                        change_type="Price",
+                        field_name=f"line_{po_item.id}_tax_rate",
+                        old_value="" if po_item.tax_rate is None else str(po_item.tax_rate),
+                        new_value=str(before_tax),
+                        reason=f"撤销生效：{doc.change_code}",
+                        operator_id=operator_id,
+                        operator_name=operator_name,
+                    )
+                    po_item.tax_rate = before_tax
                 entered_before = (
                     Decimal(str(ch.before_unit_price))
                     if ch.before_unit_price is not None

@@ -56,6 +56,10 @@ import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
 import { UniPullQueryModal, isPullableScope, renderPullCapabilityTag, renderPullOpenLineAuxQtyCell, useUniPullQuery } from '../../../../../components/uni-pull-query';
 import { UniTableDetailHeader } from '../../../../../components/uni-table-detail/UniTableDetail';
 import { deliveryNoticeApi, type DeliveryNoticePullLine } from '../../../services/delivery-notice';
+import {
+  formatVariantAttributesSummary,
+  parseVariantAttributesValue,
+} from '../../../../master-data/components/VariantAttributeFields';
 import { getDeliveryNoticeLifecycle } from '../../../utils/deliveryNoticeLifecycle';
 import { useTranslation } from 'react-i18next';
 import { useNumericPrecision } from '../../../../../hooks/useNumericPrecision';
@@ -153,6 +157,13 @@ interface DeliveryNotice {
   customer_name?: string;
   customer_contact?: string;
   customer_phone?: string;
+  /** 来源销售订单的客户订单号：建单时从来源出库单（其次订单）带入，客户按它对单 */
+  customer_order_no?: string | null;
+  /** 业务员 / 部门快照：建单时从来源出库单（其次订单）带入 */
+  salesman_id?: number | null;
+  salesman_name?: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
   planned_delivery_date?: string;
   /** 送货日期（单据日期）；不填时后端取出库日期/当天 */
   notice_date?: string | null;
@@ -258,7 +269,7 @@ const DeliveryNotesPage: React.FC = () => {
   const formRef = useRef<ProFormInstance | undefined>(undefined);
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false);
   const [customerList, setCustomerList] = useState<any[]>([]);
-  const defaultDeliveryItem = { material_id: undefined, material_code: '', material_name: '', material_unit: '', notice_quantity: 1, unit_price: 0 };
+  const defaultDeliveryItem = { material_id: undefined, material_code: '', material_name: '', material_unit: '', notice_quantity: 1, unit_price: 0, variant_attributes: undefined as Record<string, unknown> | undefined };
   const DeliveryNoticeFormSummary: React.FC = () => (
     <DocumentAmountSummaryWatch variant="basic" quantityField="notice_quantity" />
   );
@@ -388,6 +399,26 @@ const DeliveryNotesPage: React.FC = () => {
       sorter: true,
       hideInSearch: true,
       render: (v: number | null | undefined) => formatAmount(v),
+    },
+    {
+      title: t('app.kuaizhizao.salesOrder.salesman'),
+      dataIndex: 'salesman_name',
+      width: 96,
+      minWidth: 96,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+    },
+    {
+      title: t('field.document.department'),
+      dataIndex: 'department_name',
+      width: 120,
+      minWidth: 120,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
     },
     {
       title: t('app.kuaizhizao.deliveryNote.col.carrier'),
@@ -539,6 +570,8 @@ const DeliveryNotesPage: React.FC = () => {
           material_model: it.material_model || undefined,
           partner_material_code: it.partner_material_code || undefined,
           partner_material_name: it.partner_material_name || undefined,
+          is_gift: Boolean(it.is_gift),
+          variant_attributes: parseVariantAttributesValue(it.variant_attributes),
           ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
           notice_quantity: Number(it.notice_quantity) || 0,
           unit_price: Number(it.unit_price) || 0,
@@ -555,6 +588,7 @@ const DeliveryNotesPage: React.FC = () => {
           customer_name: detail.customer_name,
           customer_contact: detail.customer_contact,
           customer_phone: detail.customer_phone,
+          customer_order_no: detail.customer_order_no,
           planned_delivery_date: detail.planned_delivery_date ? dayjs(detail.planned_delivery_date) : undefined,
           notice_date: detail.notice_date ? dayjs(String(detail.notice_date)) : undefined,
           carrier: detail.carrier,
@@ -950,6 +984,7 @@ const DeliveryNotesPage: React.FC = () => {
         customer_name: cust.name || cust.customer_name || cust.code,
         customer_contact: standardValues.customer_contact,
         customer_phone: standardValues.customer_phone,
+        customer_order_no: standardValues.customer_order_no,
         sales_delivery_id: standardValues.sales_delivery_id,
         sales_delivery_code: standardValues.sales_delivery_code,
         sales_order_id: standardValues.sales_order_id,
@@ -971,6 +1006,8 @@ const DeliveryNotesPage: React.FC = () => {
           material_model: it.material_model || null,
           partner_material_code: it.partner_material_code || null,
           partner_material_name: it.partner_material_name || null,
+          is_gift: Boolean(it.is_gift),
+          variant_attributes: parseVariantAttributesValue(it.variant_attributes),
           ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
         notice_quantity: Number(it.notice_quantity) || 0,
           unit_price: Number(it.unit_price) || 0,
@@ -1013,6 +1050,7 @@ const DeliveryNotesPage: React.FC = () => {
         customer_name: cust?.name || cust?.customer_name || standardValues.customer_name,
         customer_contact: standardValues.customer_contact,
         customer_phone: standardValues.customer_phone,
+        customer_order_no: standardValues.customer_order_no,
         sales_delivery_id: standardValues.sales_delivery_id,
         sales_delivery_code: standardValues.sales_delivery_code,
         sales_order_id: standardValues.sales_order_id,
@@ -1034,6 +1072,8 @@ const DeliveryNotesPage: React.FC = () => {
           material_model: it.material_model || null,
           partner_material_code: it.partner_material_code || null,
           partner_material_name: it.partner_material_name || null,
+          is_gift: Boolean(it.is_gift),
+          variant_attributes: parseVariantAttributesValue(it.variant_attributes),
           ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
         notice_quantity: Number(it.notice_quantity) || 0,
           unit_price: Number(it.unit_price) || 0,
@@ -1077,6 +1117,15 @@ const DeliveryNotesPage: React.FC = () => {
             material_spec={record.material_spec}
           />
         ),
+      },
+      {
+        // 属性（配置件）：同一物料不同属性是多行，取单时要能分辨
+        title: t('app.kuaizhizao.salesOrder.variantAttributes', '属性'),
+        dataIndex: 'variant_attributes',
+        width: 140,
+        ellipsis: true,
+        render: (value: unknown) =>
+          formatVariantAttributesSummary(parseVariantAttributesValue(value)) || '-',
       },
       {
         title: t('common.quantity'),
@@ -1163,7 +1212,11 @@ const DeliveryNotesPage: React.FC = () => {
             <Input placeholder={t('app.kuaizhizao.deliveryNote.field.phone')} />
           </ProFormItem>
         </Col>
-        <Col span={12} />
+        <Col span={12}>
+          <ProFormItem name="customer_order_no" label={t('app.kuaizhizao.salesOrder.customerOrderNo')}>
+            <Input maxLength={100} placeholder={t('app.kuaizhizao.salesOrder.customerOrderNo')} />
+          </ProFormItem>
+        </Col>
       </Row>
       <Row gutter={16}>
         <Col span={12}>
@@ -1330,6 +1383,47 @@ const DeliveryNotesPage: React.FC = () => {
                         );
                       }}
                     </AntForm.Item>
+                  ),
+                },
+                {
+                  // 属性（配置件）：随来源出库行带入，行上只读；登记成表单字段，提交与重置才跟着行走
+                  title: t('app.kuaizhizao.salesOrder.variantAttributes', '属性'),
+                  dataIndex: 'variant_attributes',
+                  width: 140,
+                  render: (_: any, __: any, index: number) => (
+                    <>
+                      <AntForm.Item
+                        noStyle
+                        shouldUpdate={(prev: any, cur: any) =>
+                          prev?.items?.[index]?.variant_attributes !== cur?.items?.[index]?.variant_attributes
+                        }
+                      >
+                        {({ getFieldValue }: any) =>
+                          formatVariantAttributesSummary(
+                            parseVariantAttributesValue(getFieldValue(['items', index, 'variant_attributes'])),
+                          ) || '—'
+                        }
+                      </AntForm.Item>
+                      <AntForm.Item
+                        name={[index, 'variant_attributes']}
+                        hidden
+                        getValueProps={(v) => ({ value: v == null ? '' : JSON.stringify(v) })}
+                      >
+                        <Input />
+                      </AntForm.Item>
+                      {/* 赠品标记与来源出库行回链同理：表单只提交登记过的字段，不登记编辑一次就被清成「非赠品 / 无来源」 */}
+                      <AntForm.Item
+                        name={[index, 'is_gift']}
+                        hidden
+                        getValueProps={(v) => ({ value: v ? 1 : 0 })}
+                        getValueFromEvent={(v) => Boolean(v)}
+                      >
+                        <Input />
+                      </AntForm.Item>
+                      <AntForm.Item name={[index, 'delivery_item_id']} hidden>
+                        <Input />
+                      </AntForm.Item>
+                    </>
                   ),
                 },
                 ...buildDocumentLineDualQuantityPairColumns({

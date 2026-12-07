@@ -31,6 +31,14 @@ class DeliveryNotice(BaseModel):
     customer_name = fields.CharField(max_length=200, description="客户名称")
     customer_contact = fields.CharField(max_length=100, null=True, description="客户联系人")
     customer_phone = fields.CharField(max_length=50, null=True, description="客户电话")
+    # 来源销售订单的客户订单号：建送货单时带过来并落库（客户按它对单）
+    customer_order_no = fields.CharField(max_length=100, null=True, description="客户订单号（来源销售订单）")
+
+    # 来源订单的业务员 / 部门快照：建送货单时带过来并落库
+    salesman_id = fields.IntField(null=True, description="业务员ID（来源销售订单）")
+    salesman_name = fields.CharField(max_length=100, null=True, description="业务员姓名快照")
+    department_id = fields.IntField(null=True, description="部门ID（来源销售订单）")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
 
     # 物流信息
     planned_delivery_date = fields.DateField(null=True, description="预计送达日期")

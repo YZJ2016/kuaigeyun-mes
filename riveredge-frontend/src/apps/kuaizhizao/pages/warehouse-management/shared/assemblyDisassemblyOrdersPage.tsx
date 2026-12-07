@@ -6,6 +6,7 @@ import {
   ProForm,
   ProFormDatePicker,
   ProFormDigit,
+  ProFormSelect,
   ProFormTextArea,
   type ProFormInstance,
 } from '@ant-design/pro-components';
@@ -86,12 +87,16 @@ import {
   isMaterialBatchEntryEnabled,
   useWarehouseTrackingFlags,
 } from './warehouseTrackingFlags';
+import { useWarehouseDepartmentOptions } from './warehouseDepartmentOptions';
+import { useWarehouseLocationOptions } from '../../../hooks/useWarehouseLocationOptions';
 
 type OrderLike = {
   id?: number;
   code?: string;
   warehouse_id?: number;
   warehouse_name?: string;
+  department_id?: number;
+  department_name?: string;
   product_material_id?: number;
   product_material_name?: string;
   product_batch_number?: string;
@@ -108,13 +113,24 @@ type OrderLike = {
 
 type ItemLike = {
   id?: number;
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
+  material_spec?: string | null;
+  material_unit?: string | null;
   quantity?: number;
   unit_price?: number;
   amount?: number;
   batch_number?: string;
+  /** 生产日期 / 有效期：所涉批号在批号档案里的快照 */
+  production_date?: string | null;
+  expiry_date?: string | null;
+  /** 仓库 / 库位：组件行出库（组装）或入库（拆卸）的位置，没单独选时即单头仓 */
+  warehouse_id?: number | null;
+  warehouse_name?: string | null;
+  location_id?: number | null;
+  location_code?: string | null;
   status?: string;
   remarks?: string;
   [key: string]: any;
@@ -236,6 +252,14 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
   const [itemBatchAllocs, setItemBatchAllocs] = useState<OutboundBatchAllocation[]>([]);
   const [itemBatchLoading, setItemBatchLoading] = useState(false);
   const trackingFlags = useWarehouseTrackingFlags();
+  const {
+    options: departmentOptions,
+    loading: departmentLoading,
+  } = useWarehouseDepartmentOptions(isFormPage);
+  const { locationOptionsFor } = useWarehouseLocationOptions();
+  /** 组件行弹窗所属的单据与当前选的行仓库（库位选项、批号库存都按行仓库取；没选时即单头仓） */
+  const [itemModalOrder, setItemModalOrder] = useState<OrderLike | null>(null);
+  const [itemLineWarehouseId, setItemLineWarehouseId] = useState<number | undefined>(undefined);
 
   const {
     customFields: orderFormCustomFields,
@@ -372,6 +396,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
     material: Material | undefined,
     materialId?: number,
     preferBatch?: string,
+    warehouseId?: number,
   ) => {
     if (config.stockConsumeKind !== 'items') {
       setItemBatchManaged(false);
@@ -387,7 +412,13 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
       return;
     }
     const mid = Number(materialId ?? material?.id ?? itemFormRef.current?.getFieldValue('material_id'));
-    const wid = Number(currentOrder?.warehouse_id ?? 0);
+    // 批号库存按组件行的仓库取（弹窗里选的行仓库，没选即单头仓）
+    const wid = Number(
+      warehouseId ??
+        itemFormRef.current?.getFieldValue('warehouse_id') ??
+        itemModalOrder?.warehouse_id ??
+        0,
+    );
     const options = await loadItemBatchOptions(mid, wid);
     const qty = Number(itemFormRef.current?.getFieldValue('quantity') ?? 0);
     const preferred = String(preferBatch ?? itemFormRef.current?.getFieldValue('batch_number') ?? '').trim();
@@ -481,6 +512,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
       warehouse_id: order.warehouse_id,
       warehouse_name: order.warehouse_name,
       _warehouse_name: order.warehouse_name,
+      department_id: order.department_id ?? undefined,
       [config.dateField]: order[config.dateField] ? dayjs(order[config.dateField]) : dayjs(),
       product_material_id: order.product_material_id,
       product_material_code: order.product_material_code,
@@ -563,9 +595,17 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
   const submitCreateOrder = async (values: any) => {
     try {
       const { standardValues, customData } = extractOrderFormValues(values);
+      const editingId = isEditPage && editRouteId ? editRouteId : editingOrder?.id;
       const payload = {
         warehouse_id: standardValues.warehouse_id,
         warehouse_name: standardValues.warehouse_name || standardValues._warehouse_name || '',
+        // 部门：没选时新建不传（后端取制单人所在部门），修改时显式传 null 表示清空
+        department_id:
+          standardValues.department_id != null && Number(standardValues.department_id) > 0
+            ? Number(standardValues.department_id)
+            : editingId
+              ? null
+              : undefined,
         [config.dateField]: toApiDateTimeString(standardValues[config.dateField]) ?? nowSiteDateTimeString(),
         product_material_id: standardValues.product_material_id,
         product_material_code: standardValues.product_material_code || '',
@@ -579,7 +619,6 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
         remarks: standardValues.remarks,
         attachments: normalizeDocumentAttachments(standardValues.attachments),
       };
-      const editingId = isEditPage && editRouteId ? editRouteId : editingOrder?.id;
       if (editingId) {
         await api.update(String(editingId), payload);
         await saveOrderCustomFieldValues(editingId, customData);
@@ -675,7 +714,10 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
 
   const openItemModal = (record: OrderLike, item?: ItemLike) => {
     setCurrentOrderId(record.id ?? null);
+    setItemModalOrder(record);
     setEditingItem(item ?? null);
+    // 行仓库：组件行默认即单头仓，弹窗里可以单独选
+    setItemLineWarehouseId(Number(item?.warehouse_id || record.warehouse_id) || undefined);
     resetItemBatchUi();
     setItemModalVisible(true);
     setTimeout(() => {
@@ -685,14 +727,35 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
           material_id: item.material_id,
           material_code: item.material_code,
           material_name: item.material_name,
+          material_unit: item.material_unit ?? undefined,
+          material_spec: item.material_spec ?? undefined,
+          warehouse_id: item.warehouse_id ?? record.warehouse_id,
+          warehouse_name: item.warehouse_name || record.warehouse_name,
+          location_id: item.location_id ?? undefined,
+          location_code: item.location_code || undefined,
           batch_number: item.batch_number,
           quantity: item.quantity,
           unit_price: item.unit_price,
           remarks: item.remarks,
         });
         void syncItemOutboundBatch(undefined, item.material_id, item.batch_number);
+      } else {
+        itemFormRef.current?.setFieldsValue({
+          warehouse_id: record.warehouse_id,
+          warehouse_name: record.warehouse_name,
+        });
       }
     }, 0);
+  };
+
+  const closeItemModal = () => {
+    setItemModalVisible(false);
+    setCurrentOrderId(null);
+    setItemModalOrder(null);
+    setItemLineWarehouseId(undefined);
+    setEditingItem(null);
+    resetItemBatchUi();
+    itemFormRef.current?.resetFields();
   };
 
   const submitCreateItem = async (values: any) => {
@@ -714,6 +777,18 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
         );
         return;
       }
+      // 行仓库 / 库位：仓库清空表示跟随单头仓（修改时显式传 null，后端落单头仓），库位按所选仓库选
+      const lineWarehouseId =
+        values.warehouse_id != null && Number(values.warehouse_id) > 0
+          ? Number(values.warehouse_id)
+          : editingItem?.id
+            ? null
+            : undefined;
+      const lineMaterialFields = {
+        // 单位 / 规格随物料带出；为空时不传，后端取物料主数据（修改时不覆盖行上已有的）
+        material_unit: values.material_unit || undefined,
+        material_spec: values.material_spec || undefined,
+      };
       if (editingItem?.id) {
         await api.updateItem(String(currentOrderId), String(editingItem.id), {
           quantity: itemQty,
@@ -722,6 +797,12 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
             itemBatchAllocs.length === 1
               ? itemBatchAllocs[0].batchNo
               : values.batch_number || undefined,
+          ...lineMaterialFields,
+          warehouse_id: lineWarehouseId,
+          warehouse_name: values.warehouse_name || undefined,
+          // 库位整对显式传：清空选择即清掉行上的库位
+          location_id: values.location_id ?? null,
+          location_code: values.location_code || null,
           remarks: values.remarks,
         });
         messageApi.success(config.updateItemSuccessText || t('app.kuaizhizao.warehouseCommon.updateItemSuccess', { noun: config.actionNoun }));
@@ -740,15 +821,17 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
             quantity: line.quantity,
             unit_price: Number(values.unit_price || 0),
             batch_number: line.batchNo || undefined,
+            ...lineMaterialFields,
+            warehouse_id: lineWarehouseId,
+            warehouse_name: values.warehouse_name || undefined,
+            location_id: values.location_id ?? undefined,
+            location_code: values.location_code || undefined,
             remarks: values.remarks,
           });
         }
         messageApi.success(config.addItemSuccessText);
       }
-      setItemModalVisible(false);
-      setCurrentOrderId(null);
-      setEditingItem(null);
-      itemFormRef.current?.resetFields();
+      closeItemModal();
       invalidateMenuBadgeCounts();
       reloadList();
       await refreshCurrentOrder(currentOrderId);
@@ -853,6 +936,18 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
       valueType: 'date',
     },
     {
+      title: t('app.kuaizhizao.warehouseCommon.colDepartment'),
+      dataIndex: 'department_name',
+      width: 110,
+      minWidth: 110,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) =>
+        r.department_name != null && r.department_name !== '' ? String(r.department_name) : '-',
+    },
+    {
       title: t('app.kuaizhizao.warehouseCommon.colProductMaterial'),
       dataIndex: 'product_material_name',
       width: 160,
@@ -947,6 +1042,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
     () => alignDescriptionColumns([
     { title: config.orderCodeLabel, dataIndex: 'code' },
     { title: t('app.kuaizhizao.warehouseCommon.colWarehouse'), dataIndex: 'warehouse_name' },
+    { title: t('app.kuaizhizao.warehouseCommon.colDepartment'), dataIndex: 'department_name' },
     { title: config.dateLabel, dataIndex: config.dateField, valueType: 'date' },
     { title: t('app.kuaizhizao.warehouseCommon.colProductMaterial'), dataIndex: 'product_material_name' },
     ...(config.stockConsumeKind === 'product'
@@ -1062,8 +1158,13 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
 
   const detailItemColumns = useMemo(
     () => [
+      { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 60 },
       { title: t('app.kuaizhizao.warehouseCommon.colComponentCode'), dataIndex: 'material_code', width: 120 },
       { title: t('app.kuaizhizao.warehouseCommon.colComponentName'), dataIndex: 'material_name', width: 150 },
+      { title: t('app.kuaizhizao.warehouseCommon.colSpec'), dataIndex: 'material_spec', width: 120, render: (v: unknown) => (v ? String(v) : '—') },
+      // 仓库 / 库位：组件行出库（组装）或入库（拆卸）的位置
+      { title: t('app.kuaizhizao.warehouseCommon.colWarehouse'), dataIndex: 'warehouse_name', width: 110, render: (v: unknown) => (v ? String(v) : '—') },
+      { title: t('app.kuaizhizao.warehouseOutbound.col.location'), dataIndex: 'location_code', width: 100, render: (v: unknown) => (v ? String(v) : '—') },
       ...(config.stockConsumeKind === 'items'
         ? [
             { title: t('app.kuaizhizao.warehouseCommon.colBatchNo'), dataIndex: 'batch_number', width: 120 },
@@ -1078,7 +1179,20 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
             },
           ]
         : []),
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+        dataIndex: 'production_date',
+        width: 110,
+        render: (v: unknown) => (v ? String(v).slice(0, 10) : '—'),
+      },
+      {
+        title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+        dataIndex: 'expiry_date',
+        width: 110,
+        render: (v: unknown) => (v ? String(v).slice(0, 10) : '—'),
+      },
       { title: t('common.quantity'), dataIndex: 'quantity', width: 90, align: 'right' as const, render: formatQuantity },
+      { title: t('common.unit'), dataIndex: 'material_unit', width: 70, render: (v: unknown) => (v ? String(v) : '—') },
       {
         title: t('app.kuaizhizao.warehouseCommon.colUnitPrice'),
         dataIndex: 'unit_price',
@@ -1208,7 +1322,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
               scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
             >
         <Row gutter={16}>
-          <Col span={12}>
+          <Col span={8}>
             <UniWarehouseSelect
               name="warehouse_id"
               label={t('app.kuaizhizao.warehouseCommon.colWarehouse')}
@@ -1227,12 +1341,22 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
               }}
             />
           </Col>
-          <Col span={12}>
+          <Col span={8}>
             <ProFormDatePicker
               name={config.dateField}
               label={config.dateLabel}
               rules={[{ required: true, message: t('app.kuaizhizao.warehouseCommon.selectDate', { label: config.dateLabel }) }]}
               fieldProps={{ style: { width: '100%' } }}
+            />
+          </Col>
+          <Col span={8}>
+            <ProFormSelect
+              name="department_id"
+              label={t('app.kuaizhizao.warehouseCommon.fieldDepartment')}
+              placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+              options={departmentOptions}
+              fieldProps={{ loading: departmentLoading, showSearch: true, optionFilterProp: 'label' }}
+              allowClear
             />
           </Col>
         </Row>
@@ -1390,13 +1514,7 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
       <FormModalTemplate
         title={editingItem ? t('app.kuaizhizao.warehouseCommon.editItemTitle', { noun: config.actionNoun }) : t('app.kuaizhizao.warehouseCommon.addItemTitle', { noun: config.actionNoun })}
         open={itemModalVisible}
-        onClose={() => {
-          setItemModalVisible(false);
-          setCurrentOrderId(null);
-          setEditingItem(null);
-          resetItemBatchUi();
-          itemFormRef.current?.resetFields();
-        }}
+        onClose={closeItemModal}
         onFinish={submitCreateItem}
         formRef={itemFormRef}
         {...MODAL_CONFIG}
@@ -1412,6 +1530,9 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
           fillMapping={{
             material_code: 'mainCode',
             material_name: 'name',
+            // 单位 / 规格随物料带出（行上记的是物料主数据的值）
+            material_unit: 'baseUnit',
+            material_spec: 'specification',
           }}
           onChange={(value, material) => {
             const mid = Array.isArray(value) ? value[0] : value;
@@ -1420,6 +1541,46 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
             void syncItemOutboundBatch(mat, typeof mid === 'number' ? mid : undefined);
           }}
         />
+        <Row gutter={16}>
+          <Col span={12}>
+            <UniWarehouseSelect
+              name="warehouse_id"
+              label={t('app.kuaizhizao.warehouseCommon.colWarehouse')}
+              placeholder={t('app.kuaizhizao.warehouseCommon.selectWarehouse')}
+              allowClear
+              onChange={(value, warehouse) => {
+                const nextId = typeof value === 'number' ? value : undefined;
+                const lineWarehouseId = nextId ?? itemModalOrder?.warehouse_id;
+                setItemLineWarehouseId(lineWarehouseId);
+                // 换了仓库：原仓库的库位、按原仓库取的批号库存都要重选
+                itemFormRef.current?.setFieldsValue({
+                  warehouse_name: warehouse?.name ?? '',
+                  location_id: undefined,
+                  location_code: undefined,
+                });
+                const mid = Number(itemFormRef.current?.getFieldValue('material_id'));
+                if (config.stockConsumeKind === 'items' && mid) {
+                  void syncItemOutboundBatch(undefined, mid, undefined, lineWarehouseId);
+                }
+              }}
+            />
+          </Col>
+          <Col span={12}>
+            <AntForm.Item name="location_code" label={t('app.kuaizhizao.warehouseOutbound.col.location')}>
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder={t('app.kuaizhizao.warehouseOutbound.field.selectLocation')}
+                options={locationOptionsFor(itemLineWarehouseId)}
+                onChange={(code) => {
+                  const picked = locationOptionsFor(itemLineWarehouseId).find((o) => o.value === code);
+                  itemFormRef.current?.setFieldsValue({ location_id: picked?.id });
+                }}
+              />
+            </AntForm.Item>
+          </Col>
+        </Row>
         {config.stockConsumeKind === 'items' && itemBatchManaged ? (
           <AntForm.Item label={t('app.kuaizhizao.warehouseCommon.colBatchNo')} required>
             <AntForm.Item name="batch_number" hidden>
@@ -1439,17 +1600,29 @@ export const AssemblyDisassemblyOrdersPage: React.FC<{
             />
           </AntForm.Item>
         ) : null}
-        <ProFormDigit
-          name="quantity"
-          label={t('common.quantity')}
-          rules={[{ required: true, message: t('app.kuaizhizao.warehouseCommon.enterQuantity') }]}
-          min={0.01}
-          fieldProps={{ precision: 2 }}
-        />
+        <Row gutter={16}>
+          <Col span={12}>
+            <ProFormDigit
+              name="quantity"
+              label={t('common.quantity')}
+              rules={[{ required: true, message: t('app.kuaizhizao.warehouseCommon.enterQuantity') }]}
+              min={0.01}
+              fieldProps={{ precision: 2 }}
+            />
+          </Col>
+          <Col span={12}>
+            <AntForm.Item name="material_unit" label={t('common.unit')}>
+              <Input readOnly />
+            </AntForm.Item>
+          </Col>
+        </Row>
         <ProFormDigit name="unit_price" label={t('app.kuaizhizao.warehouseCommon.colUnitPrice')} min={0} fieldProps={{ precision: 2 }} />
         <ProFormTextArea name="remarks" label={t('common.remark')} placeholder={t('app.kuaizhizao.warehouseCommon.placeholderRemarks')} fieldProps={{ rows: 3 }} />
         <AntForm.Item name="material_code" hidden />
         <AntForm.Item name="material_name" hidden />
+        <AntForm.Item name="material_spec" hidden />
+        <AntForm.Item name="warehouse_name" hidden />
+        <AntForm.Item name="location_id" hidden />
       </FormModalTemplate>
 
       <DetailDrawerTemplate

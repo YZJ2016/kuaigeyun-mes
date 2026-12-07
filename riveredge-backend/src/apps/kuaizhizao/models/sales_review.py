@@ -60,6 +60,9 @@ class SalesReview(BaseModel):
 
     total_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="明细总数量")
     total_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="明细总金额")
+    # 未税金额 / 税额：按明细行金额与行税率拆分汇总，由明细派生
+    untaxed_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="未税金额（明细行拆分汇总）")
+    tax_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="税额（明细行拆分汇总）")
 
     # 价格口径：评审行单价与金额按价类解释，下推销售订单沿用
     price_type = fields.CharField(

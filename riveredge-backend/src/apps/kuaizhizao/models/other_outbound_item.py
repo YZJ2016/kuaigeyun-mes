@@ -22,6 +22,9 @@ class OtherOutboundItem(DocumentLineDualQuantityMixin, BaseModel):
     """
     tenant_id = fields.IntField(description="租户ID")
     outbound_id = fields.IntField(description="出库单ID")
+
+    line_no = fields.IntField(default=1, description="行号")
+
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
     material_name = fields.CharField(max_length=200, description="物料名称")
@@ -44,6 +47,7 @@ class OtherOutboundItem(DocumentLineDualQuantityMixin, BaseModel):
     # 批次信息
     batch_number = fields.CharField(max_length=50, null=True, description="批次号")
     serial_numbers = fields.JSONField(null=True, description="序列号列表（JSON格式，存储多个序列号）")
+    production_date = fields.DateField(null=True, description="生产日期")
     expiry_date = fields.DateField(null=True, description="到期日期")
 
     # 状态

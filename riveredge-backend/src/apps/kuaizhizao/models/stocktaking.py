@@ -67,6 +67,10 @@ class Stocktaking(BaseModel):
     warehouse_id = fields.IntField(description="仓库ID")
     warehouse_name = fields.CharField(max_length=200, description="仓库名称")
 
+    # 经办部门（id + 名称快照）：没传时取制单人所在部门
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
+
     # 盘点信息
     stocktaking_date = fields.DatetimeField(description="盘点日期")
     status = fields.CharField(max_length=20, default="draft", description="状态（draft/in_progress/completed/cancelled）")
@@ -153,16 +157,22 @@ class StocktakingItem(BaseModel):
 
     # 关联信息
     stocktaking_id = fields.IntField(description="盘点单ID（关联Stocktaking）")
+    line_no = fields.IntField(default=1, description="行号")
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
     material_name = fields.CharField(max_length=200, description="物料名称")
+    material_spec = fields.CharField(max_length=500, null=True, description="物料规格")
     material_unit = fields.CharField(max_length=20, null=True, description="物料单位")
 
-    # 仓库和库位信息
+    # 仓库和库位信息（库位是台账行的定位键：批次按库位分行记账时，盘点差异只调整该库位行）
     warehouse_id = fields.IntField(description="仓库ID")
     location_id = fields.IntField(null=True, description="库位ID（可选）")
+    # 空串 = 快照时该批次行未分库位（明确知道是无库位行）；NULL = 旧明细没记库位
     location_code = fields.CharField(max_length=50, null=True, description="库位编码（可选）")
     batch_no = fields.CharField(max_length=100, null=True, description="批次号（可选）")
+    # 所盘点批次的生产日期 / 有效期快照
+    production_date = fields.DateField(null=True, description="生产日期")
+    expiry_date = fields.DateField(null=True, description="有效期")
 
     # 数量信息（与库存账面 DECIMAL(18,4) / decimal_limits 对齐）
     book_quantity = fields.DecimalField(max_digits=18, decimal_places=4, description="账面数量")

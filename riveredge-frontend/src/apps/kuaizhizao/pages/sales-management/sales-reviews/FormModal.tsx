@@ -13,6 +13,7 @@ import {
   InputNumber,
   Row,
   Space,
+  Switch,
   Typography,
 } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -40,6 +41,7 @@ import { UniDropdown } from '../../../../../components/uni-dropdown';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
+import { buildDocumentLineAttachmentsFormColumn } from '../../../components/documentLineAttachmentsColumns';
 import {
   DOCUMENT_DETAIL_COL_WIDTH,
   DOCUMENT_DETAIL_CONTROL_SIZE,
@@ -66,12 +68,26 @@ import {
 import {
   KUAIZHIZAO_DOC_HOST,
   loadCustomerFormReferenceList,
+  resolveMaterialFormReference,
 } from '../../../../../utils/documentFormReferenceLoad';
+import {
+  normalizeFormListItems,
+  resolveFormListFieldForSubmit,
+} from '../../../../../utils/formListItems';
+import type { FormInstance } from 'antd/es/form';
 import { toApiDateString } from '../../../../../utils/formDate';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { useOptionalLinkedDocumentDetail } from '../../../../../components/linked-document-detail';
 import { partnerSettlementTermsSelectOptions } from '../../../../master-data/utils/partner-static-labels';
 import { applyCustomerFormFields } from '../shared/applyCustomerFormFields';
+import { OrderLineVariantAttributesCell } from '../../../../master-data/components/OrderLineVariantAttributesCell';
+import { parseVariantAttributesValue } from '../../../../master-data/components/VariantAttributeFields';
+import type { Material } from '../../../../master-data/types/material';
+import {
+  applyGiftToggleToLine,
+  mapGiftFieldsForSubmit,
+  resolveMaterialGiftable,
+} from '../../../utils/giftLineUi';
 import {
   generateCode,
   getCodeRulePageConfig,
@@ -226,15 +242,28 @@ type LineFormRow = {
   aux_quantity?: number | string | null;
   aux_unit?: string | null;
   unit_conversion_rate?: number | string | null;
+  /** 赠品行：单价与金额为 0，正数单价转作参考价（与报价 / 合同 / 销售订单行同规则） */
+  is_gift?: boolean;
+  gift_ref_unit_price?: number | string | null;
+  /** 变体属性（配置件），随评审行带到销售订单行 */
+  variant_attributes?: Record<string, unknown> | string | null;
+  /** 行附件（来源报价行），随评审行带到销售订单行 */
+  attachments?: unknown[] | null;
 };
 
-/** 评审行回填到表单：物料快照 + 双计量（提交时原样带回，下推销售订单沿用） */
+/** 评审行回填到表单：物料快照 + 双计量 + 赠品 / 变体属性 / 行附件（提交时原样带回，下推销售订单沿用） */
 function reviewLineToFormRow(row: Record<string, unknown>) {
   return {
     material_model: (row.material_model as string | null) ?? undefined,
     partner_material_code: (row.partner_material_code as string | null) ?? undefined,
     partner_material_name: (row.partner_material_name as string | null) ?? undefined,
     ...pickDocumentLineDualQuantityFields(row),
+    is_gift: Boolean(row.is_gift),
+    gift_ref_unit_price: (row.gift_ref_unit_price as number | string | null) ?? undefined,
+    variant_attributes: parseVariantAttributesValue(row.variant_attributes) ?? undefined,
+    attachments: mapAttachmentsToUploadList(
+      row.attachments as Parameters<typeof mapAttachmentsToUploadList>[0],
+    ),
   };
 }
 
@@ -242,8 +271,21 @@ function LineAmountCell({ index }: { index: number }) {
   const row = Form.useWatch(['items', index]) as LineFormRow | undefined;
   const qty = Number(row?.quantity ?? 0);
   const price = Number(row?.unit_price ?? 0);
-  const amount = Number.isFinite(qty) && Number.isFinite(price) ? qty * price : 0;
+  const amount = row?.is_gift ? 0 : Number.isFinite(qty) && Number.isFinite(price) ? qty * price : 0;
   return <span>{formatAmount(amount)}</span>;
+}
+
+/** 赠品行单价恒为 0（原单价在参考价里），不可改 */
+function LineUnitPriceInput({ index }: { index: number }) {
+  const isGift = Form.useWatch(['items', index, 'is_gift']);
+  return (
+    <InputNumber
+      min={0}
+      style={{ width: '100%' }}
+      size={DOCUMENT_DETAIL_CONTROL_SIZE}
+      disabled={Boolean(isGift)}
+    />
+  );
 }
 
 function applyCreateSeedToForm(
@@ -312,6 +354,10 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
   const linkedDetail = useOptionalLinkedDocumentDetail();
   const [form] = Form.useForm();
   const [customers, setCustomers] = useState<any[]>([]);
+  // 物料行缓存：赠品开关看物料是否可赠送、属性组合看物料是否配置件（选料与回填两条路都并入）
+  const [materials, setMaterials] = useState<Material[]>([]);
+  const materialsRef = useRef(materials);
+  materialsRef.current = materials;
   const [submitting, setSubmitting] = useState(false);
   const [previewCode, setPreviewCode] = useState<string | null>(null);
   const [effectiveRuleCode, setEffectiveRuleCode] = useState<string | null>(null);
@@ -361,6 +407,43 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
   const baseSettlementTermsOptions = useMemo(
     () => partnerSettlementTermsSelectOptions(t),
     [t],
+  );
+
+  const mergeMaterialsCache = React.useCallback((rows: Material[]) => {
+    if (!rows.length) return;
+    setMaterials((prev) => {
+      const byId = new Map<number, Material>();
+      for (const m of prev) {
+        const id = Number(m.id);
+        if (Number.isFinite(id) && id > 0) byId.set(id, m);
+      }
+      for (const m of rows) {
+        const id = Number(m.id);
+        if (Number.isFinite(id) && id > 0) byId.set(id, m);
+      }
+      return Array.from(byId.values());
+    });
+  }, []);
+
+  /** 回填的行（编辑 / 取单草稿）物料不在缓存里时按 id 补齐 */
+  const ensureMaterialsByIds = React.useCallback(
+    async (ids: number[]) => {
+      const known = new Set(
+        materialsRef.current
+          .map((m) => Number(m.id))
+          .filter((id) => Number.isFinite(id) && id > 0),
+      );
+      const missing = [
+        ...new Set(
+          ids
+            .map((id) => Number(id))
+            .filter((id) => Number.isFinite(id) && id > 0 && !known.has(id)),
+        ),
+      ];
+      if (!missing.length) return;
+      mergeMaterialsCache(await resolveMaterialFormReference(KUAIZHIZAO_DOC_HOST.salesReview, missing));
+    },
+    [mergeMaterialsCache],
   );
 
   const applyDepartmentFromInitiator = (user: User | User[] | undefined) => {
@@ -443,6 +526,10 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
           partner_material_code: it.partner_material_code ?? undefined,
           partner_material_name: it.partner_material_name ?? undefined,
           ...pickDocumentLineDualQuantityFields(it as unknown as Record<string, unknown>),
+          is_gift: Boolean(it.is_gift),
+          gift_ref_unit_price: it.gift_ref_unit_price ?? undefined,
+          variant_attributes: parseVariantAttributesValue(it.variant_attributes) ?? undefined,
+          attachments: mapAttachmentsToUploadList(it.attachments),
           material_unit: it.material_unit ?? undefined,
           quantity: Number(it.quantity) || 1,
           unit_price: Number(it.unit_price) || 0,
@@ -451,6 +538,11 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
           notes: it.notes ?? undefined,
         })),
       });
+      void ensureMaterialsByIds(
+        (editing.items || [])
+          .map((it) => Number(it.material_id))
+          .filter((id) => Number.isFinite(id) && id > 0),
+      );
       const reviewerIds = planRows
         .map((r) => r.assigned_reviewer_id)
         .filter((id): id is number => typeof id === 'number' && id > 0);
@@ -535,6 +627,14 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
       }
       if (createSeed && !cancelled) {
         applyCreateSeedToForm(form, createSeed);
+        const seedItems = createSeed.items;
+        if (Array.isArray(seedItems)) {
+          void ensureMaterialsByIds(
+            seedItems
+              .map((it) => Number((it as Record<string, unknown>).material_id))
+              .filter((id) => Number.isFinite(id) && id > 0),
+          );
+        }
       }
       if (!cancelled && currentUser) {
         applyDepartmentFromInitiator(currentUser);
@@ -552,15 +652,16 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
     });
   }, [active, registerSubmit]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const buildItems = (rawItems: LineFormRow[]): SalesReviewItemInput[] =>
-    (rawItems || [])
+  const buildItems = (rawItems: unknown): SalesReviewItemInput[] =>
+    normalizeFormListItems<LineFormRow>(rawItems)
       .map((it) => {
         const material_code = String(it.material_code ?? '').trim();
         const material_name = String(it.material_name ?? '').trim();
         if (!material_code || !material_name) return null;
         const quantity = Number(it.quantity);
-        const unit_price = Number(it.unit_price ?? 0);
         if (!Number.isFinite(quantity) || quantity <= 0) return null;
+        const giftFields = mapGiftFieldsForSubmit(it as unknown as Record<string, unknown>);
+        const unitPrice = Number(it.unit_price ?? 0);
         return {
           material_id: it.material_id != null ? Number(it.material_id) : null,
           material_code,
@@ -571,18 +672,29 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
           partner_material_name: it.partner_material_name || null,
           material_unit: it.material_unit || null,
           quantity,
-          unit_price: Number.isFinite(unit_price) && unit_price >= 0 ? unit_price : 0,
+          is_gift: giftFields.is_gift,
+          gift_ref_unit_price: giftFields.is_gift ? giftFields.gift_ref_unit_price : undefined,
+          unit_price: giftFields.is_gift
+            ? 0
+            : Number.isFinite(unitPrice) && unitPrice >= 0
+              ? unitPrice
+              : 0,
           tax_rate: Number(it.tax_rate ?? 0) || 0,
           delivery_date: toApiDateString(it.delivery_date) || null,
           notes: it.notes || null,
           ...pickDocumentLineDualQuantityFields(it as unknown as Record<string, unknown>),
+          // 赠品标记 / 参考价 / 变体属性 / 行附件随评审行带到销售订单行
+          variant_attributes: parseVariantAttributesValue(it.variant_attributes) ?? null,
+          attachments: normalizeDocumentAttachments(
+            it.attachments as Parameters<typeof normalizeDocumentAttachments>[0],
+          ),
         } as SalesReviewItemInput;
       })
       .filter(Boolean) as SalesReviewItemInput[];
 
   const submit = async () => {
     const values = await form.validateFields();
-    const items = buildItems(values.items || []);
+    const items = buildItems(resolveFormListFieldForSubmit({ current: form }, values, 'items'));
     if (!items.length) {
       message.error(t('app.kuaizhizao.salesReview.itemsRequired'));
       return;
@@ -890,6 +1002,27 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
                 slotIndex={editing?.quotation_code ? 3 : 2}
               />
             </Row>
+            {/* 交付：送货地点 / 运输方式随报价带来，下推销售订单落到收货地址 / 发货方式 */}
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col {...salesReviewFifthCol(0)}>
+                <Form.Item
+                  name="delivery_location"
+                  label={t('app.kuaizhizao.salesOrder.shippingAddress')}
+                >
+                  <Input maxLength={200} />
+                </Form.Item>
+              </Col>
+              <Col {...salesReviewFifthCol(1)}>
+                <DictionarySelect
+                  dictionaryCode="SHIPPING_METHOD"
+                  name="transport_method"
+                  label={t('app.kuaizhizao.salesOrder.shippingMethod')}
+                  placeholder={t('app.kuaizhizao.salesOrder.selectShippingMethod')}
+                  formRef={formRef}
+                  valueEqualsLabel={false}
+                />
+              </Col>
+            </Row>
             {/* 价格口径：币种 / 汇率（价类开关在明细表标题左侧）；下推销售订单沿用 */}
             <Form.Item name="price_type" hidden>
               <Input />
@@ -940,7 +1073,9 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
               type="default"
               icon={<PlusOutlined />}
               onClick={() => {
-                const items = [...(form.getFieldValue('items') ?? [])];
+                const items = [
+                  ...normalizeFormListItems<Record<string, unknown>>(form.getFieldValue('items')),
+                ];
                 items.push({
                   material_id: undefined,
                   material_code: '',
@@ -989,6 +1124,9 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
                   })}
                   formItemProps={{ style: { margin: 0 } }}
                   showAdvancedSearch
+                  onChange={(_val, material) => {
+                    if (material && !Array.isArray(material)) mergeMaterialsCache([material]);
+                  }}
                 />
                 <Form.Item name={[index, 'material_code']} hidden>
                   <Input />
@@ -1003,6 +1141,20 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
                   <Input />
                 </Form.Item>
               </>
+            ),
+          },
+          /* 物料组：变体属性（配置件），随评审行带到销售订单行 */
+          {
+            title: t('app.kuaizhizao.salesOrder.variantAttributes'),
+            dataIndex: 'variant_attributes',
+            width: 240,
+            ...DOCUMENT_DETAIL_TEXT_COL,
+            render: (_: unknown, __: unknown, index: number) => (
+              <OrderLineVariantAttributesCell
+                form={form as unknown as FormInstance}
+                rowIndex={index}
+                materials={materials}
+              />
             ),
           },
           ...buildDocumentDetailSpecModelFormColumns(t, {
@@ -1023,14 +1175,14 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
             width: 168,
             columnSpread: DOCUMENT_DETAIL_TEXT_COL,
           }),
-          /* 价格组（简化） */
+          /* 价格组（简化）：赠品行单价为 0、不可改，原单价转作参考价 */
           {
             title: t('app.kuaizhizao.salesReview.colUnitPrice'),
             dataIndex: 'unit_price',
             width: 120,
             render: (_: unknown, __: unknown, index: number) => (
               <Form.Item name={[index, 'unit_price']} style={{ margin: 0 }}>
-                <InputNumber min={0} style={{ width: '100%' }} size={DOCUMENT_DETAIL_CONTROL_SIZE} />
+                <LineUnitPriceInput index={index} />
               </Form.Item>
             ),
           },
@@ -1069,6 +1221,43 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
               </Form.Item>
             ),
           },
+          /* 价格组：赠品开关（物料可赠送才可开），随评审行带到销售订单行 */
+          {
+            title: t('app.kuaizhizao.sales.isGift'),
+            dataIndex: 'is_gift',
+            width: 72,
+            align: 'center' as const,
+            render: (_: unknown, __: unknown, index: number) => (
+              <Form.Item noStyle shouldUpdate={(prev: any, curr: any) => prev?.items !== curr?.items}>
+                {({ getFieldValue }) => {
+                  const items = normalizeFormListItems<LineFormRow>(getFieldValue('items'));
+                  const row = items[index] ?? {};
+                  const material = materials.find((m) => m.id === Number(row.material_id));
+                  const giftable = resolveMaterialGiftable(material);
+                  return (
+                    <Form.Item name={[index, 'is_gift']} valuePropName="checked" style={{ margin: 0 }}>
+                      <Switch
+                        size="small"
+                        disabled={!row.material_id || !giftable}
+                        title={
+                          row.material_id && !giftable
+                            ? t('app.kuaizhizao.sales.materialNotGiftable')
+                            : undefined
+                        }
+                        onChange={(checked) => {
+                          const nextItems = [...items];
+                          nextItems[index] = applyGiftToggleToLine(row, checked, material);
+                          form.setFieldsValue({ items: nextItems });
+                        }}
+                      />
+                    </Form.Item>
+                  );
+                }}
+              </Form.Item>
+            ),
+          },
+          /* 行说明：行附件（来源报价行随行带来），随评审行带到销售订单行 */
+          buildDocumentLineAttachmentsFormColumn(t, 'sales_review_attachments'),
         ]}
       />
         <Form.Item name="remarks" label={t('common.remark')} style={{ marginTop: 16, marginBottom: 0 }}>

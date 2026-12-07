@@ -41,6 +41,28 @@ from apps.kuaizhizao.schemas.customer_material_registration import (
 
 from apps.common.base_service import AppBaseService
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
+from apps.kuaizhizao.services.warehouse_service import (
+    _canonical_material_unit,
+    _convert_line_to_posting_quantities,
+    _document_line_dual_quantity_write_kwargs,
+    _inventory_posting_call_kwargs,
+    _load_active_warehouses_by_ids,
+    _load_materials_by_ids,
+    _load_unit_name_lookup,
+    _resolve_warehouse_name_by_id,
+    _warehouse_name_from_loaded,
+)
+from apps.kuaizhizao.utils.document_batch_snapshot import (
+    apply_batch_date_snapshot,
+    load_batch_date_snapshots,
+    normalize_batch_date_key,
+)
+from apps.kuaizhizao.utils.document_line_location import resolve_inbound_posting_location
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    resolve_operator_snapshot,
+    snapshot_department_field,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +179,7 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
             tenant_id=tenant_id,
             registration_id=registration_id,
             deleted_at__isnull=True,
-        ).all()
+        ).order_by("line_no", "id").all()
 
     @staticmethod
     async def _resolve_customer_name(
@@ -217,11 +239,12 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
         tenant_id: int,
         items_data: List[CustomerMaterialRegistrationItemCreate],
     ) -> List[CustomerMaterialRegistrationItemCreate]:
-        """按物料主数据补齐明细编码/名称（前端未登记隐藏字段时常见为空）。"""
+        """按物料主数据补齐明细编码/名称（前端未登记隐藏字段时常见为空）；单位统一落单位目录名称。"""
         snapshots = await self._material_snapshot_map(
             tenant_id,
             [int(row.material_id) for row in items_data if row.material_id],
         )
+        unit_lookup = await _load_unit_name_lookup(tenant_id)
         normalized: List[CustomerMaterialRegistrationItemCreate] = []
         for row in items_data:
             snap = snapshots.get(int(row.material_id))
@@ -236,8 +259,10 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
             payload["material_name"] = name
             if not str(payload.get("material_spec") or "").strip():
                 payload["material_spec"] = snap.get("material_spec")
-            if not str(payload.get("material_unit") or "").strip():
-                payload["material_unit"] = snap.get("material_unit")
+            payload["material_unit"] = unit_lookup.resolve(
+                str(payload.get("material_unit") or "").strip() or snap.get("material_unit"),
+                default="个",
+            )
             normalized.append(CustomerMaterialRegistrationItemCreate.model_validate(payload))
         return normalized
 
@@ -349,10 +374,14 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
                 tenant_id=registration.tenant_id,
                 uuid=str(uuid.uuid4()),
                 registration_id=registration.id,
+                line_no=1,
                 material_id=registration.mapped_material_id,
                 material_code=registration.mapped_material_code or "",
                 material_name=registration.mapped_material_name or "",
                 quantity=registration.quantity,
+                # 旧单没有明细行：入库位置即单头仓库
+                warehouse_id=registration.warehouse_id,
+                warehouse_name=registration.warehouse_name,
                 barcode=registration.barcode,
                 barcode_type=registration.barcode_type,
                 mapping_rule_id=registration.mapping_rule_id,
@@ -440,33 +469,77 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
     async def _create_items(
         self,
         tenant_id: int,
-        registration_id: int,
+        registration: CustomerMaterialRegistration,
         items_data: List[CustomerMaterialRegistrationItemCreate],
     ) -> List[CustomerMaterialRegistrationItem]:
-        items_data = await self._normalize_item_creates(tenant_id, items_data)
+        """建明细行（入参须已经过 _normalize_item_creates 归一）。
+
+        行号按提交顺序（请求体带了用请求体的）；仓库 / 库位行上没给取表头仓库；
+        生产日期 / 有效期行上没给按（物料, 批号）从批号档案取一次落到行上。
+        """
+        snapshots = await load_batch_date_snapshots(
+            tenant_id,
+            [normalize_batch_date_key(row.material_id, row.batch_number) for row in items_data],
+        )
+        unnamed_warehouse_ids = sorted(
+            {
+                int(row.warehouse_id)
+                for row in items_data
+                if int(row.warehouse_id or 0) > 0 and not str(row.warehouse_name or "").strip()
+            }
+        )
+        wh_by_id = await _load_active_warehouses_by_ids(tenant_id, unnamed_warehouse_ids)
         created: List[CustomerMaterialRegistrationItem] = []
-        for row in items_data:
+        for idx, row in enumerate(items_data, start=1):
             serial_numbers = row.serial_numbers
             serial_numbers_json = None
             if serial_numbers and isinstance(serial_numbers, list):
                 serial_numbers_json = json.dumps(serial_numbers)
+
+            # 入库仓库：行上没给取表头仓库（表头仓库是明细的默认仓）
+            if int(row.warehouse_id or 0) > 0:
+                line_warehouse_id = int(row.warehouse_id)
+                line_warehouse_name = _warehouse_name_from_loaded(
+                    wh_by_id, line_warehouse_id, row.warehouse_name
+                )
+            else:
+                line_warehouse_id = registration.warehouse_id
+                line_warehouse_name = registration.warehouse_name
+
+            fields: Dict[str, Any] = {}
+            if row.production_date:
+                fields["production_date"] = row.production_date
+            if row.expiry_date:
+                fields["expiry_date"] = row.expiry_date
+            apply_batch_date_snapshot(
+                fields, normalize_batch_date_key(row.material_id, row.batch_number), snapshots
+            )
+
             item = await CustomerMaterialRegistrationItem.create(
                 tenant_id=tenant_id,
                 uuid=str(uuid.uuid4()),
-                registration_id=registration_id,
+                registration_id=registration.id,
+                line_no=row.line_no or idx,
                 material_id=row.material_id,
                 material_code=row.material_code,
                 material_name=row.material_name,
                 material_spec=row.material_spec,
                 material_unit=row.material_unit,
                 quantity=row.quantity,
+                warehouse_id=line_warehouse_id,
+                warehouse_name=line_warehouse_name,
+                location_id=row.location_id,
+                location_code=str(row.location_code or "").strip() or None,
                 barcode=row.barcode,
                 barcode_type=row.barcode_type,
                 mapping_rule_id=row.mapping_rule_id,
                 batch_number=row.batch_number,
+                production_date=fields.get("production_date"),
+                expiry_date=fields.get("expiry_date"),
                 serial_numbers=serial_numbers_json,
                 status="pending",
                 remarks=row.remarks,
+                **_document_line_dual_quantity_write_kwargs(row),
             )
             created.append(item)
         return created
@@ -520,14 +593,25 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
                 )
                 mapped_material_name = registration_data.material_name or mat.name
 
-            from apps.kuaizhizao.services.warehouse_service import _resolve_warehouse_name_by_id
-
             code = await self.generate_code(
                 tenant_id=tenant_id,
                 code_type="CUSTOMER_MATERIAL_REGISTRATION_CODE",
                 prefix="CMR",
             )
             user_info = await self.get_user_info(registered_by)
+            # 部门：传了按部门主数据落快照，没传取登记人所在部门；经办人：没传取登记人
+            department_snapshot = await resolve_department_snapshot(
+                department_id=registration_data.department_id,
+                staff_user_id=None,
+                fallback_user_id=registered_by,
+            )
+            operator_snapshot = await resolve_operator_snapshot(
+                tenant_id=tenant_id,
+                operator_id=registration_data.operator_id,
+                operator_name=registration_data.operator_name,
+                fallback_user_id=registered_by,
+                fallback_user_name=user_info["name"],
+            )
 
             customer_name = await self._resolve_customer_name(
                 tenant_id,
@@ -576,6 +660,8 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
                 registration_date=registration_data.registration_date or resolve_business_datetime(),
                 registered_by=registered_by,
                 registered_by_name=user_info["name"],
+                **department_snapshot,
+                **operator_snapshot,
                 created_by=registered_by,
                 created_by_name=user_info["name"],
                 updated_by=registered_by,
@@ -589,6 +675,7 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
                 batch_number=registration_data.batch_number,
                 status="pending",
                 remarks=registration_data.remarks,
+                attachments=registration_data.attachments,
             )
 
             if not normalized_items and not mapped_material_id:
@@ -596,24 +683,27 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
 
             items: List[CustomerMaterialRegistrationItem] = []
             if normalized_items:
-                items = await self._create_items(tenant_id, registration.id, normalized_items)
+                items = await self._create_items(tenant_id, registration, normalized_items)
             elif mapped_material_id and registration_data.quantity:
                 items = await self._create_items(
                     tenant_id,
-                    registration.id,
-                    [
-                        CustomerMaterialRegistrationItemCreate(
-                            material_id=mapped_material_id,
-                            material_code=mapped_material_code or "",
-                            material_name=mapped_material_name or "",
-                            quantity=registration_data.quantity,
-                            barcode=registration_data.barcode,
-                            barcode_type=registration_data.barcode_type,
-                            mapping_rule_id=mapping_rule_id,
-                            batch_number=registration_data.batch_number,
-                            serial_numbers=registration_data.serial_numbers,
-                        )
-                    ],
+                    registration,
+                    await self._normalize_item_creates(
+                        tenant_id,
+                        [
+                            CustomerMaterialRegistrationItemCreate(
+                                material_id=mapped_material_id,
+                                material_code=mapped_material_code or "",
+                                material_name=mapped_material_name or "",
+                                quantity=registration_data.quantity,
+                                barcode=registration_data.barcode,
+                                barcode_type=registration_data.barcode_type,
+                                mapping_rule_id=mapping_rule_id,
+                                batch_number=registration_data.batch_number,
+                                serial_numbers=registration_data.serial_numbers,
+                            )
+                        ],
+                    ),
                 )
 
             return self._to_response(registration, items)
@@ -635,15 +725,38 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
                 raise BusinessLogicError("仅待入库状态的代工来料单可编辑")
 
             fields = update_data.model_dump(exclude_unset=True, exclude={"items"})
+            old_warehouse_id = registration.warehouse_id
+            # 部门：显式传了才改（传空即清空），名称按部门主数据快照；经办人：传了非空的 id 或姓名才改
+            department_provided = "department_id" in fields or "department_name" in fields
+            department_id = fields.pop("department_id", None)
+            fields.pop("department_name", None)
+            if department_provided:
+                fields.update(await snapshot_department_field(department_id))
+            operator_id = fields.pop("operator_id", None)
+            operator_name = fields.pop("operator_name", None)
+            if operator_id or str(operator_name or "").strip():
+                fields.update(
+                    await resolve_operator_snapshot(
+                        tenant_id=tenant_id,
+                        operator_id=operator_id,
+                        operator_name=operator_name,
+                        fallback_user_id=None,
+                        fallback_user_name=None,
+                    )
+                )
             if "warehouse_id" in fields or "warehouse_name" in fields:
-                from apps.kuaizhizao.services.warehouse_service import _resolve_warehouse_name_by_id
-
                 wid = fields.get("warehouse_id", registration.warehouse_id)
-                wname = fields.get("warehouse_name", registration.warehouse_name)
-                if wid is not None:
+                if wid is None:
+                    fields["warehouse_id"] = None
+                    fields["warehouse_name"] = None
+                else:
+                    # 仓库没动才沿用单头上的名称快照；换了仓库按新仓库 id 解析名称
+                    requested_name = fields.get("warehouse_name")
+                    if requested_name is None and wid == registration.warehouse_id:
+                        requested_name = registration.warehouse_name
                     fields["warehouse_id"] = wid
                     fields["warehouse_name"] = await _resolve_warehouse_name_by_id(
-                        tenant_id, wid, wname
+                        tenant_id, wid, requested_name
                     )
             if fields:
                 for k, v in fields.items():
@@ -652,9 +765,12 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
 
             if update_data.items is not None:
                 await CustomerMaterialRegistrationItem.filter(
-                    tenant_id=tenant_id, registration_id=registration_id
+                    tenant_id=tenant_id, registration_id=registration_id,
+                    deleted_at__isnull=True,
                 ).update(deleted_at=resolve_business_datetime())
-                items = await self._create_items(tenant_id, registration_id, update_data.items)
+                items = await self._create_items(
+                    tenant_id, registration, await self._normalize_item_creates(tenant_id, update_data.items)
+                )
                 registration.total_quantity = sum((it.quantity for it in items), Decimal("0"))
                 if items and not registration.mapped_material_id:
                     registration.mapped_material_id = items[0].material_id
@@ -662,6 +778,25 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
                     registration.mapped_material_name = items[0].material_name
                 await registration.save()
             else:
+                # 请求没带明细、表头仓库改了：跟着表头仓库走的明细行（仓库 = 原表头仓）一起改到新仓，
+                # 原仓库的库位不保留；单独指定过别的仓库的行不动
+                new_warehouse_id = registration.warehouse_id
+                if (
+                    old_warehouse_id
+                    and new_warehouse_id
+                    and int(new_warehouse_id) != int(old_warehouse_id)
+                ):
+                    await CustomerMaterialRegistrationItem.filter(
+                        tenant_id=tenant_id,
+                        registration_id=registration_id,
+                        warehouse_id=old_warehouse_id,
+                        deleted_at__isnull=True,
+                    ).update(
+                        warehouse_id=new_warehouse_id,
+                        warehouse_name=registration.warehouse_name,
+                        location_id=None,
+                        location_code=None,
+                    )
                 items = await self._load_items(tenant_id, registration_id)
 
             return self._to_response(registration, items)
@@ -780,23 +915,27 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
         ledger_production_date: date,
     ) -> None:
         from apps.kuaizhizao.services.inventory_service import InventoryService
-        from apps.master_data.models.material import Material
         from apps.kuaizhizao.services.batch_serial_helper import ensure_batch_no_for_item, ensure_serial_nos_for_item
 
-        if not registration.warehouse_id:
-            raise BusinessLogicError("确认入库前必须指定入库仓库")
-
-        for idx, item in enumerate(items):
+        # 物料一次查出：确认入库时按行单位换算库存数量
+        materials = await _load_materials_by_ids(
+            registration.tenant_id, sorted({int(i.material_id) for i in items if i.material_id})
+        )
+        # 入库库位按仓库缓存默认值：同一仓的多行只解析一次
+        inbound_location_cache: Dict[int, Tuple[int, str]] = {}
+        for item in items:
             qty = Decimal(str(item.quantity or 0))
             if qty <= 0:
                 continue
-            material = await Material.get_or_none(
-                tenant_id=registration.tenant_id,
-                id=item.material_id,
-                deleted_at__isnull=True,
-            )
+            material = materials.get(int(item.material_id))
             if not material:
                 raise BusinessLogicError(f"物料不存在: {item.material_id}")
+            # 入库位置在行上（行上没单独指定时建单已落表头仓库），不再一律用表头仓库
+            line_warehouse_id = int(getattr(item, "warehouse_id", 0) or 0)
+            if line_warehouse_id <= 0:
+                raise BusinessLogicError(
+                    f"物料 {item.material_code or item.material_id} 所在明细未指定入库仓库，无法确认入库"
+                )
 
             batch_no = item.batch_number
             if material.batch_managed and not batch_no:
@@ -818,11 +957,38 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
                     item.serial_numbers = json.dumps(serial_nos)
                     await item.save()
 
+            # 行数量按行单位换算成库存单位数量（此前直接拿行数量当库存数量）
+            posting_kwargs = _inventory_posting_call_kwargs(
+                _convert_line_to_posting_quantities(
+                    quantity=qty,
+                    material_unit=getattr(item, "material_unit", None),
+                    material=material,
+                    item=item,
+                )
+            )
+            # 入库库位：行上选了就校验归属本仓，没选按仓库默认库位（避免再造无库位维度的台账行）
+            material_label = item.material_code or str(item.material_id)
+            loc_id, loc_code = await resolve_inbound_posting_location(
+                registration.tenant_id,
+                line_warehouse_id,
+                location_id=getattr(item, "location_id", None),
+                location_code=getattr(item, "location_code", None),
+                material_label=material_label,
+                default_cache=inbound_location_cache,
+            )
+            if getattr(item, "id", None) and (
+                item.location_id != loc_id or item.location_code != loc_code
+            ):
+                item.location_id = loc_id
+                item.location_code = loc_code
+                await item.save()
             await InventoryService._increase_stock_no_atomic(
                 tenant_id=registration.tenant_id,
                 material_id=item.material_id,
-                quantity=qty,
-                warehouse_id=registration.warehouse_id,
+                **posting_kwargs,
+                warehouse_id=line_warehouse_id,
+                location_id=loc_id,
+                location_code=loc_code,
                 batch_no=batch_no or None,
                 serial_nos=serial_nos or None,
                 source_type="customer_material_inbound",
@@ -833,9 +999,11 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
                 ownership_type="customer_provided",
                 customer_id=registration.customer_id,
                 customer_name=registration.customer_name,
-                ledger_production_date=ledger_production_date,
+                # 行上记了来料批次的生产日期 / 有效期就用行上的，没记才用入库当天
+                ledger_production_date=getattr(item, "production_date", None) or ledger_production_date,
+                ledger_expiry_date=getattr(item, "expiry_date", None),
                 movement_type="other_inbound",
-                to_warehouse_id=registration.warehouse_id,
+                to_warehouse_id=line_warehouse_id,
                 operator_id=operator_id,
                 idempotency_key=f"customer_material_inbound:{registration.id}:inc:{item.id if item.id is not None else f'line{idx}'}",
             )
@@ -915,16 +1083,35 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
             items = await self._effective_items(registration)
             from apps.kuaizhizao.services.inventory_service import InventoryService
 
+            # 撤回按入库时的位置回冲：行仓库、库位、行单位换算
+            materials = await _load_materials_by_ids(
+                tenant_id, sorted({int(i.material_id) for i in items if i.material_id})
+            )
             for idx, item in enumerate(items):
                 qty = Decimal(str(item.quantity or 0))
                 if qty <= 0:
                     continue
                 serial_nos = _parse_serial_numbers(getattr(item, "serial_numbers", None))
+                line_warehouse_id = int(getattr(item, "warehouse_id", 0) or 0)
+                if line_warehouse_id <= 0:
+                    raise BusinessLogicError(
+                        f"物料 {item.material_code or item.material_id} 所在明细未指定入库仓库，无法撤回入库"
+                    )
+                posting_kwargs = _inventory_posting_call_kwargs(
+                    _convert_line_to_posting_quantities(
+                        quantity=qty,
+                        material_unit=getattr(item, "material_unit", None),
+                        material=materials.get(int(item.material_id)),
+                        item=item,
+                    )
+                )
                 await InventoryService._decrease_stock_no_atomic(
                     tenant_id=tenant_id,
                     material_id=item.material_id,
-                    quantity=qty,
-                    warehouse_id=registration.warehouse_id,
+                    **posting_kwargs,
+                    warehouse_id=line_warehouse_id,
+                    **InventoryService.location_kwargs_from_line_item(item),
+                    location_scoped=InventoryService.line_item_location_scoped(item),
                     batch_no=item.batch_number or None,
                     serial_nos=serial_nos or None,
                     source_type="customer_material_inbound_revoke",
@@ -933,7 +1120,7 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
                     ownership_type="customer_provided",
                     customer_id=registration.customer_id,
                     movement_type="other_outbound",
-                    from_warehouse_id=registration.warehouse_id,
+                    from_warehouse_id=line_warehouse_id,
                     operator_id=withdrawn_by,
                     idempotency_key=f"customer_material_inbound:{registration.id}:withdraw:{item.id if item.id is not None else f'line{idx}'}",
                 )

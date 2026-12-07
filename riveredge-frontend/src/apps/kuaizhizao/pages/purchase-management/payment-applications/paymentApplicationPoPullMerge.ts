@@ -40,6 +40,11 @@ export function mapPreviewLineToFormRow(
 export type PaymentApplicationPoHeaderFromPreview = {
   invoiceStatus?: string;
   paymentMethod?: string;
+  /** 来源订单的币种 / 汇率 / 采购员，表单还没填时回填 */
+  currency?: string;
+  exchangeRate?: number;
+  buyerId?: number;
+  buyerName?: string;
 };
 
 export type CollectPoPreviewLinesResult = {
@@ -57,9 +62,20 @@ function headerFromPurchaseOrderPreview(
   const paymentMethod = String(
     preview.paymentMethod ?? preview.payment_method ?? '',
   ).trim();
+  const currency = String(preview.currency ?? '').trim();
+  const exchangeRate = Number(preview.exchangeRate);
+  const buyerId = Number(preview.buyerId);
+  const buyerName = String(preview.buyerName ?? '').trim();
   return {
     ...(invoiceStatus ? { invoiceStatus } : {}),
     ...(paymentMethod ? { paymentMethod } : {}),
+    ...(currency ? { currency } : {}),
+    ...(currency && Number.isFinite(exchangeRate) && exchangeRate > 0
+      ? { exchangeRate }
+      : {}),
+    ...(Number.isFinite(buyerId) && buyerId > 0
+      ? { buyerId, buyerName: buyerName || undefined }
+      : {}),
   };
 }
 

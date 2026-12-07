@@ -411,6 +411,132 @@ export default {
   'ui.placeholder.loading': '加载中...',
   'ui.placeholder.searchMenu': '搜索菜单、功能...',
   'ui.search.menuPinyinLoading': '正在匹配菜单，请稍候',
+  'pages.dashboard.updateLog.entries.sales-order-section-table-caption-r01.title': '分段表格标题改成浅底条',
+  'pages.dashboard.updateLog.entries.sales-order-section-table-caption-r01.description':
+    '销售订单详情里发货与出库、生产、质量和资金分段的标题贴在表格上沿，浅灰底、直角。',
+  'pages.dashboard.updateLog.entries.sales-order-line-table-title-r01.title': '明细表加上标题',
+  'pages.dashboard.updateLog.entries.sales-order-line-table-title-r01.description':
+    '销售订单基本信息里的明细表上方显示明细信息。',
+  'pages.dashboard.updateLog.entries.sales-order-line-table-square-header-r01.title': '明细表表头改为直角',
+  'pages.dashboard.updateLog.entries.sales-order-line-table-square-header-r01.description':
+    '销售订单明细表表头去掉圆角，和四周框线对齐。',
+  'pages.dashboard.updateLog.entries.sales-order-basic-stamps-inset-r01.title': '印章与表格顶边右边留白一致',
+  'pages.dashboard.updateLog.entries.sales-order-basic-stamps-inset-r01.description':
+    '销售订单基本信息的印章距表格上沿和右沿同为 12 像素。',
+  'pages.dashboard.updateLog.entries.sales-order-basic-stamps-overlay-r01.title': '印章浮在基本信息表上',
+  'pages.dashboard.updateLog.entries.sales-order-basic-stamps-overlay-r01.description':
+    '销售订单基本信息的审核章和打印章叠在表格右上角，不再单独占一行。',
+  'pages.dashboard.updateLog.entries.sales-order-basic-header-table-r01.title': '销售订单基本信息改成表头格',
+  'pages.dashboard.updateLog.entries.sales-order-basic-header-table-r01.description':
+    '基本信息改成一行两组的边框表，标签格浅灰底，长字段整行显示。',
+  'pages.dashboard.updateLog.entries.canvas-bg-n8n-global-r01.title': '画板统一为浅灰点阵',
+  'pages.dashboard.updateLog.entries.canvas-bg-n8n-global-r01.description':
+    '审批流、工艺、BOM、报表和执行链路等画板共用同一套浅灰底和 16 像素圆点。深色主题用深灰底。',
+  'pages.dashboard.updateLog.entries.sales-order-chain-graph-bg-n8n-r01.title': '流程图背景对齐流程画布点阵',
+  'pages.dashboard.updateLog.entries.sales-order-chain-graph-bg-n8n-r01.description':
+    '执行链路流程图改为浅灰底加 16 像素圆点，深色主题用深灰底和更深的点。不再使用彩色氛围光。',
+  'pages.dashboard.updateLog.entries.sales-order-chain-graph-bg-r01.title': '流程图换成氛围光点阵底',
+  'pages.dashboard.updateLog.entries.sales-order-chain-graph-bg-r01.description':
+    '执行链路流程图的背景改为浅色氛围光，上面叠一层更疏的淡点阵，深色主题同样跟随主题色。',
+  'pages.dashboard.updateLog.entries.sales-order-chain-graph-fill-r01.title': '执行链路图铺满内容区',
+  'pages.dashboard.updateLog.entries.sales-order-chain-graph-fill-r01.description':
+    '销售订单执行链路的流程图按当前标签页剩余高度显示，不再固定在一块较短的区域里。',
+  'pages.dashboard.updateLog.entries.sales-order-changes-tab-penultimate-r01.title': '变更记录排在倒数第二个',
+  'pages.dashboard.updateLog.entries.sales-order-changes-tab-penultimate-r01.description':
+    '销售订单详情的变更记录移到最后一个页签之前。同步信息仍排在最后。',
+  'pages.dashboard.updateLog.entries.sales-order-fund-tab-milestone-filter-r01.title': '资金信息可打开收款计划',
+  'pages.dashboard.updateLog.entries.sales-order-fund-tab-milestone-filter-r01.description':
+    '销售订单资金信息读取收款计划时不再按删除时间过滤，应收、发票和收款可以正常列出。',
+  'pages.dashboard.updateLog.entries.sales-order-fund-tab-r01.title': '资金信息列出应收发票和收款',
+  'pages.dashboard.updateLog.entries.sales-order-fund-tab-r01.description':
+    '销售订单资金信息展示已立应收、已收、应收余额和已开票，并用表格列出收款计划、应收单、销售发票和收款单。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-table-x-fit-r01.title': '未超宽的明细表不再出横条',
+  'pages.dashboard.updateLog.entries.sales-order-detail-table-x-fit-r01.description':
+    '销售订单物料信息里，发货、生产和质量等表在列宽没有超出内容区时不再显示横向滚动条。库存情况超出时仍可横向滚动。',
+  'pages.dashboard.updateLog.entries.sales-order-material-stock-col-order-r01.title': '库存情况列序与明细表对齐',
+  'pages.dashboard.updateLog.entries.sales-order-material-stock-col-order-r01.description':
+    '销售订单物料信息的库存情况表，先显示产品编号、名称、规格、数量和交期，客户订单号与客户料号排在在库数量之后。',
+  'pages.dashboard.updateLog.entries.sales-order-stock-view-segment-r01.title': '库存情况用分段切换两张表',
+  'pages.dashboard.updateLog.entries.sales-order-stock-view-segment-r01.description':
+    '销售订单物料信息里，库存情况和分仓在库改为分段选择，一次只显示一张表。',
+  'pages.dashboard.updateLog.entries.sales-order-material-tab-sales-view-r01.title': '物料信息按销售核对交期和发货',
+  'pages.dashboard.updateLog.entries.sales-order-material-tab-sales-view-r01.description':
+    '销售订单物料信息按订单行展示客户料号、已交、剩余、交货日期、可用数量和各仓在库。发货与出库、生产和质量分别列出单号、状态、时间和数量。',
+  'pages.dashboard.updateLog.entries.sales-order-detail-table-sticky-r01.title': '详情表格表头跟着内容吸顶',
+  'pages.dashboard.updateLog.entries.sales-order-detail-table-sticky-r01.description':
+    '销售订单详情的变更记录、物料信息和分仓在库表格，表头与基本信息明细表一样吸在当前标签内容区顶部。',
+  'pages.dashboard.updateLog.entries.sales-order-material-tab-detail-r01.title': '物料信息补上交期和分仓',
+  'pages.dashboard.updateLog.entries.sales-order-material-tab-detail-r01.description':
+    '销售订单物料信息按订单行展示规格、型号、已交、剩余、交货日期和交货状态，并单列各仓在库。相关单据表补上关联方式、关联时间和关联后是否变更。',
+  'pages.dashboard.updateLog.entries.sales-order-material-tab-tables-r01.title': '物料信息各模块改为表格',
+  'pages.dashboard.updateLog.entries.sales-order-material-tab-tables-r01.description':
+    '销售订单详情的物料信息中，相关销售、采购、生产、质量和库存单据改为表格，列出单据类型、单号、名称和方向。库存情况改到最后，并带上规格和单位。',
+  'pages.dashboard.updateLog.entries.sales-order-change-table-frame-r01.title': '销售订单变更记录表补上外框',
+  'pages.dashboard.updateLog.entries.sales-order-change-table-frame-r01.description':
+    '销售订单详情的变更记录表四周补上与物料明细相同的外框线。',
+  'pages.dashboard.updateLog.entries.detail-line-sticky-header-z-r01.title': '详情明细表头不再被固定列挡住',
+  'pages.dashboard.updateLog.entries.detail-line-sticky-header-z-r01.description':
+    '详情页明细表向下滚动时，吸顶表头盖在固定列上面，序号和操作列不再压住表头文字。',
+  'pages.dashboard.updateLog.entries.table-column-setting-open-r01.title': '列设置点击后立即打开',
+  'pages.dashboard.updateLog.entries.table-column-setting-open-r01.description':
+    '点列表右上角的列设置，面板不再先透明再放大。整颗按钮都能点，不用对准中间的小图标。',
+  'pages.dashboard.updateLog.entries.table-toolbar-right-icon-only-r01.title': '工具栏放不下时右侧只留图标',
+  'pages.dashboard.updateLog.entries.table-toolbar-right-icon-only-r01.description':
+    '列表功能区放不下左侧按钮和右侧文案时，打印、导入、导出、同步、指标卡只显示图标。宽度够了文案会回来。',
+  'pages.dashboard.updateLog.entries.quick-entry-icon-tight-r01.title': '窄栏快捷入口图标缩小一档',
+  'pages.dashboard.updateLog.entries.quick-entry-icon-tight-r01.description':
+    '快捷入口列很窄、默认图标占了大半列时，图标方块从 52 收到 44，图形从 24 收到 20。列宽恢复后仍用原来的尺寸。',
+  'pages.dashboard.updateLog.entries.workplace-weather-hide-icon-tight-r01.title': '窄栏天气不再显示图标',
+  'pages.dashboard.updateLog.entries.workplace-weather-hide-icon-tight-r01.description':
+    '天气区域放不下图标和温度时，不再显示天气图片，避免太阳图标压住旁边的时间。宽度够时图标仍会显示。',
+  'pages.dashboard.updateLog.entries.table-page-size-cloud-r01.title': '每页条数记入云端',
+  'pages.dashboard.updateLog.entries.table-page-size-cloud-r01.description':
+    '列表里改过的每页条数会写入当前账号。刷新或换浏览器后仍按这次选择分页，不再回到站点默认条数。',
+  'pages.dashboard.updateLog.entries.table-resize-handle-under-fixed-r01.title': '固定列挡住列宽拖动手柄',
+  'pages.dashboard.updateLog.entries.table-resize-handle-under-fixed-r01.description':
+    '横向滚动时，列宽蓝色拖动手柄滑到审核状态、执行状态、操作这些固定列下面会被挡住，不再从固定列上穿出来。',
+  'pages.dashboard.updateLog.entries.table-toolbar-lucide-icons-r01.title': '列表工具栏图标改为同一套线框',
+  'pages.dashboard.updateLog.entries.table-toolbar-lucide-icons-r01.description':
+    '刷新、列设置、全屏改用同一套线框图标，三个按钮按同一中线对齐。',
+  'pages.dashboard.updateLog.entries.table-fullscreen-body-height-r01.title': '全屏列表按屏幕高度排表体',
+  'pages.dashboard.updateLog.entries.table-fullscreen-body-height-r01.description':
+    '表格进入全屏后，表体高度按全屏区域扣除工具栏、表头和分页来计算，不再扣掉已经不在画面里的顶栏和页签。',
+  'pages.dashboard.updateLog.entries.table-status-badge-row-center-r01.title': '状态徽章与进度条同一中线',
+  'pages.dashboard.updateLog.entries.table-status-badge-row-center-r01.description':
+    '列表里的审核状态、执行状态徽章按单元格中线对齐，不再比下推进度、交货进度高出几个像素。',
+  'pages.dashboard.updateLog.entries.table-column-visibility-cloud-r01.title': '列显示勾选记入云端',
+  'pages.dashboard.updateLog.entries.table-column-visibility-cloud-r01.description':
+    '列设置里取消或勾选某一列后会写入当前账号的云端偏好。刷新或换浏览器后仍按这次选择显示，客户订单号这类列不会自己冒出来。',
+  'pages.dashboard.updateLog.entries.table-measure-skip-status-r01.title': '状态列不参与自动测量',
+  'pages.dashboard.updateLog.entries.table-measure-skip-status-r01.description':
+    '审核状态、执行状态、付款状态等 90px 状态列保持固定宽度，自动测量列宽不会改它们。',
+  'pages.dashboard.updateLog.entries.table-measure-badge-width-r01.title': '自动测量计入行内徽章宽度',
+  'pages.dashboard.updateLog.entries.table-measure-badge-width-r01.description':
+    '自动测量列宽时保留逾期等徽章的宽度。交货日期这类日期加徽章的列不再只按日期定宽，徽章不再被省略。',
+  'pages.dashboard.updateLog.entries.table-fixed-column-shadow-r01.title': '固定列交界恢复滚动阴影',
+  'pages.dashboard.updateLog.entries.table-fixed-column-shadow-r01.description':
+    '列表横向滚动时，左固定列右侧和右固定列左侧按表格原生规则显示阴影。没有被挡住的内容时阴影收起。',
+  'pages.dashboard.updateLog.entries.table-measure-fixed-left-grow-r01.title': '左固定列重复测量不再越测越宽',
+  'pages.dashboard.updateLog.entries.table-measure-fixed-left-grow-r01.description':
+    '自动测量左固定列时不再把当前列宽算进去。重复测量保持同一宽度，只按文字单行宽度再加 4px。',
+  'pages.dashboard.updateLog.entries.table-measure-column-widths-slack-r01.title': '自动测量列宽按单行留余量',
+  'pages.dashboard.updateLog.entries.table-measure-column-widths-slack-r01.description':
+    '自动测量按当前文字的原字号单行定宽，每列再加 4px，避免差一点就被省略。单列超过 480px 的超长内容仍省略。',
+  'pages.dashboard.updateLog.entries.table-measure-column-widths-r01.title': '列设置可自动测量列宽',
+  'pages.dashboard.updateLog.entries.table-measure-column-widths-r01.description':
+    '表格列设置新增自动测量列宽。按当前页内容为可调列量一次宽度，并记入当前用户的列宽偏好。勾选、状态、进度和操作列保持系统宽度。',
+  'pages.dashboard.updateLog.entries.sales-order-row-audit-actions-r01.title': '销售订单行内不再放审核按钮',
+  'pages.dashboard.updateLog.entries.sales-order-row-audit-actions-r01.description':
+    '销售订单列表操作列只保留详情和编辑。审核、撤回审核、反审核改由顶部功能区统一操作。',
+  'pages.dashboard.updateLog.entries.sales-order-customer-order-no-column-r01.title': '销售订单客户订单号默认隐藏',
+  'pages.dashboard.updateLog.entries.sales-order-customer-order-no-column-r01.description':
+    '销售订单列表的客户订单号默认不显示，可在列设置中自行打开。',
+  'pages.dashboard.updateLog.entries.status-badge-column-width-r01.title': '状态列加宽到 90px',
+  'pages.dashboard.updateLog.entries.status-badge-column-width-r01.description':
+    '审核状态、执行状态、付款状态以及同宽的启用徽章和进度列，默认宽度由 80px 调整为 90px。',
+  'pages.dashboard.updateLog.entries.table-unstack-inline-r01.title': '列表主从信息改为分列',
+  'pages.dashboard.updateLog.entries.table-unstack-inline-r01.description':
+    '更新人与更新时间、取单窗口的往来单位与单号、物料名称与编码与规格改为独立列。销售订单的客户、单号、订单日期、交货日期也分列。生产工单列表仍保持上下两行。',
   'pages.dashboard.updateLog.entries.document-tracking-wrap-r01.title': '操作记录长文案可换行',
   'pages.dashboard.updateLog.entries.document-tracking-wrap-r01.description':
     '操作记录里的审核说明等长句子改为在栏内换行，不再出现横向滚动条。',
@@ -2802,6 +2928,13 @@ export default {
   'components.uniTable.viewStats': '统计',
   'components.uniTable.viewTouch': '触屏',
   'components.uniTable.viewHelp': '帮助',
+  'components.uniTable.columnSetting': '列设置',
+  'components.uniTable.measureColumnWidths': '自动测量列宽',
+  'components.uniTable.measureColumnWidthsDone': '已按当前内容测量列宽，并保存到你的列宽偏好',
+  'components.uniTable.measureColumnWidthsEmpty': '当前没有可测量的列',
+  'components.uniTable.columnWidthResizeHint':
+    '规则：标了定宽的业务列（含左钉的主标识列）表头右缘有蓝拖线可调宽窄（最窄约 48px）。不能拖：勾选、操作、执行状态、进度条、右钉系统列，以及余量伸缩列。列设置里钉住的分组不可拖拽排序。列设置重置会一并清空列宽。',
+  'components.uniTable.columnWidthResizeHintAria': '列宽拖动规则说明',
   'components.uniImport.templateSuffix': '导入模板',
   'components.uniImport.downloadTemplate': '下载模板',
   'components.uniImport.downloadTemplateConfirmTitle': '下载导入模板',
@@ -13832,6 +13965,10 @@ export default {
   'app.haoligo.equipment.documents.acceptance.ledgerMode': '方式',
   'app.haoligo.equipment.documents.acceptance.ledgerModeCreate': '创建台账',
   'app.haoligo.equipment.documents.acceptance.ledgerModeLink': '关联已有设备',
+  'app.haoligo.equipment.documents.acceptance.ledgerLinkExistingOne':
+    '台账已有同名设备 {{label}}，结案将关联该设备并沿用已绑定的点检方案',
+  'app.haoligo.equipment.documents.acceptance.ledgerLinkExistingMany':
+    '台账已有 {{count}} 台同名设备，请选择要关联的一台，避免重复建档',
   'app.haoligo.equipment.documents.acceptance.historyRounds': '历史轮次',
   'app.haoligo.equipment.documents.acceptance.notifyUsers': '提交试产通知人',
   'app.haoligo.equipment.documents.acceptance.trialConclusionNotifyUsers': '试产结论通知人',
@@ -15927,6 +16064,7 @@ export default {
   'app.kuaizhizao.paymentApplication.invoiceStatus.noInvoice': '无发票',
   'app.kuaizhizao.paymentApplication.invoiceStatus.later': '发票后补',
   'app.kuaizhizao.paymentApplication.paymentTerms': '付款条件',
+  'app.kuaizhizao.paymentApplication.paymentAccount': '付款账户',
   'app.kuaizhizao.paymentApplication.supplierAccountName': '收款户名',
   'app.kuaizhizao.paymentApplication.supplierBankName': '收款开户行',
   'app.kuaizhizao.paymentApplication.supplierBankAccount': '收款账号',
@@ -16179,6 +16317,8 @@ export default {
     '已按所选第一张销售订单打开变更单；其余订单请再次取单创建',
   'app.kuaizhizao.salesOrderChange.salesOrderLabel': '销售订单',
   'app.kuaizhizao.salesOrderChange.selectSalesOrderPlaceholder': '请点击右侧选择销售订单',
+  'app.kuaizhizao.salesOrderChange.createTitle': '新建销售变更单',
+  'app.kuaizhizao.salesOrderChange.newLineAuxUnitPlaceholder': '副单位',
   'app.kuaizhizao.salesOrderChange.editTitle': '编辑销售变更单',
   'app.kuaizhizao.salesOrderChange.detailTitle': '销售变更单 - {{code}}',
   'app.kuaizhizao.salesOrderChange.entityName': '销售变更单',
@@ -16535,6 +16675,7 @@ export default {
   'app.kuaizhizao.orderChange.colAmount': '金额',
   'app.kuaizhizao.orderChange.colLineNo': '行号',
   'app.kuaizhizao.orderChange.colMaterial': '物料',
+  'app.kuaizhizao.orderChange.repickMaterial': '更换',
   'app.kuaizhizao.orderChange.colMaterialSpec': '规格',
   'app.kuaizhizao.orderChange.colChangeType': '变更类型',
   'app.kuaizhizao.orderChange.colBeforeQuantity': '变更前数量',
@@ -17003,6 +17144,8 @@ export default {
   'app.kuaizhizao.quotation.form.selectCurrency': '请选择币种',
   'app.kuaizhizao.quotation.form.isTaxInclusive': '是否含税',
   'app.kuaizhizao.quotation.form.linkedSalesOrder': '关联销售订单',
+  'app.kuaizhizao.quotation.form.linkedContract': '关联合同',
+  'app.kuaizhizao.quotation.form.linkedSalesReview': '关联订单评审',
   'app.kuaizhizao.quotation.form.customer': '客户',
   'app.kuaizhizao.quotation.form.quoteQuantity': '报价数量',
   'app.kuaizhizao.quotation.form.itemsTitle': '产品明细',
@@ -18726,6 +18869,40 @@ export default {
   'app.kuaizhizao.salesOrder.detailPage.noProductionDocs': '尚无相关生产单据',
   'app.kuaizhizao.salesOrder.detailPage.qualitySection': '相关质量',
   'app.kuaizhizao.salesOrder.detailPage.noQualityDocs': '尚无相关质量单据',
+  'app.kuaizhizao.salesOrder.detailPage.colDocType': '单据类型',
+  'app.kuaizhizao.salesOrder.detailPage.colDocCode': '单号',
+  'app.kuaizhizao.salesOrder.detailPage.colDocName': '名称',
+  'app.kuaizhizao.salesOrder.detailPage.colDirection': '方向',
+  'app.kuaizhizao.salesOrder.detailPage.directionUpstream': '上游',
+  'app.kuaizhizao.salesOrder.detailPage.directionDownstream': '下游',
+  'app.kuaizhizao.salesOrder.detailPage.colRelationMode': '关联方式',
+  'app.kuaizhizao.salesOrder.detailPage.relationModePush': '下推',
+  'app.kuaizhizao.salesOrder.detailPage.relationModePull': '加载',
+  'app.kuaizhizao.salesOrder.detailPage.relationModeManual': '手动关联',
+  'app.kuaizhizao.salesOrder.detailPage.colLinkedAt': '关联时间',
+  'app.kuaizhizao.salesOrder.detailPage.colCreatedMode': '生成方式',
+  'app.kuaizhizao.salesOrder.detailPage.createdAuto': '自动',
+  'app.kuaizhizao.salesOrder.detailPage.createdManual': '手工',
+  'app.kuaizhizao.salesOrder.detailPage.colChangedAfterLink': '关联后变更',
+  'app.kuaizhizao.salesOrder.detailPage.colDeliveryStatus': '交货状态',
+  'app.kuaizhizao.salesOrder.detailPage.colWorkOrder': '工单号',
+  'app.kuaizhizao.salesOrder.detailPage.warehouseSection': '分仓在库',
+  'app.kuaizhizao.salesOrder.detailPage.colWarehouse': '仓库',
+  'app.kuaizhizao.salesOrder.detailPage.warehouseLoadFailed': '分仓库存加载失败',
+  'app.kuaizhizao.salesOrder.detailPage.materialContextFailed': '发货、生产和质检加载失败',
+  'app.kuaizhizao.salesOrder.detailPage.shipSection': '发货与出库',
+  'app.kuaizhizao.salesOrder.detailPage.noShipments': '尚无发货通知或销售出库',
+  'app.kuaizhizao.salesOrder.detailPage.colShipDate': '发货时间',
+  'app.kuaizhizao.salesOrder.detailPage.productionProgressSection': '生产',
+  'app.kuaizhizao.salesOrder.detailPage.noWorkOrders': '尚无生产工单',
+  'app.kuaizhizao.salesOrder.detailPage.colPlannedEnd': '计划完工',
+  'app.kuaizhizao.salesOrder.detailPage.colPlanQty': '计划数量',
+  'app.kuaizhizao.salesOrder.detailPage.colCompletedQty': '已完成数量',
+  'app.kuaizhizao.salesOrder.detailPage.qualityGateSection': '质量',
+  'app.kuaizhizao.salesOrder.detailPage.noInspections': '尚无检验单',
+  'app.kuaizhizao.salesOrder.detailPage.colInspectionResult': '检验结果',
+  'app.kuaizhizao.salesOrder.detailPage.colInspectionQty': '检验数量',
+  'app.kuaizhizao.salesOrder.detailPage.colQualifiedQty': '合格数量',
   'app.kuaizhizao.salesOrder.detailPage.tabFund': '资金信息',
   'app.kuaizhizao.salesOrder.detailPage.tabChain': '执行链路',
   'app.kuaizhizao.salesOrder.detailPage.tabAttachments': '相关附件',
@@ -18734,6 +18911,17 @@ export default {
   'app.kuaizhizao.salesOrder.detailPage.noPaymentPlan': '未设置收款计划',
   'app.kuaizhizao.salesOrder.detailPage.fundDocs': '下游资金单据',
   'app.kuaizhizao.salesOrder.detailPage.noFundDocs': '尚无资金单据',
+  'app.kuaizhizao.salesOrder.detailPage.fundContextFailed': '账款和发票加载失败',
+  'app.kuaizhizao.salesOrder.detailPage.fundReceivableTotal': '已立应收',
+  'app.kuaizhizao.salesOrder.detailPage.fundReceivedTotal': '已收',
+  'app.kuaizhizao.salesOrder.detailPage.fundRemainingTotal': '应收余额',
+  'app.kuaizhizao.salesOrder.detailPage.fundInvoicedTotal': '已开票',
+  'app.kuaizhizao.salesOrder.detailPage.fundSectionReceivable': '应收',
+  'app.kuaizhizao.salesOrder.detailPage.fundSectionInvoice': '发票',
+  'app.kuaizhizao.salesOrder.detailPage.fundSectionReceipt': '收款',
+  'app.kuaizhizao.salesOrder.detailPage.noReceivables': '尚无应收单',
+  'app.kuaizhizao.salesOrder.detailPage.noInvoices': '尚无销售发票',
+  'app.kuaizhizao.salesOrder.detailPage.noReceipts': '尚无收款单',
   'app.kuaizhizao.salesOrder.detailPage.fundReceivable': '应收单',
   'app.kuaizhizao.salesOrder.detailPage.fundInvoice': '销售发票',
   'app.kuaizhizao.salesOrder.detailPage.fundReceipt': '收款单',
@@ -19519,6 +19707,7 @@ export default {
   'app.kuaizhizao.purchaseOrder.form.currency': '币种',
   'app.kuaizhizao.purchaseOrder.form.currencyPlaceholder': '请选择币种',
   'app.kuaizhizao.purchaseOrder.form.lineNotes': '行备注',
+  'app.kuaizhizao.purchaseOrder.form.qualityRequirements': '质量要求',
   'app.kuaizhizao.purchaseOrder.form.exchangeRate': '汇率',
   'app.kuaizhizao.purchaseOrder.form.exchangeRateHint': '相对本位币，1 单位外币折合的本位币金额；本币订单固定为 1',
   'app.kuaizhizao.purchaseOrder.form.exchangeRateRequired': '外币订单须填写大于 0 的汇率',
@@ -24566,6 +24755,14 @@ export default {
   'app.kuaizhizao.warehouseCommon.statusInbound': '已入库',
   'app.kuaizhizao.warehouseCommon.slaOverdue': '超时',
   'app.kuaizhizao.warehouseCommon.complete': '完成',
+  'app.kuaizhizao.warehouseCommon.colDepartment': '部门',
+  'app.kuaizhizao.warehouseCommon.fieldDepartment': '部门',
+  'app.kuaizhizao.warehouseCommon.selectDepartment': '请选择部门',
+  'app.kuaizhizao.warehouseCommon.colProductionDate': '生产日期',
+  'app.kuaizhizao.warehouseCommon.colExpiryDate': '有效期至',
+  'app.kuaizhizao.warehouseCommon.colOperator': '经办人',
+  'app.kuaizhizao.warehouseCommon.fieldOperator': '经办人',
+  'app.kuaizhizao.warehouseCommon.selectOperator': '请选择经办人',
   'app.kuaizhizao.batchingCenter.tab.lineSidePrep': '线边备料',
   'app.kuaizhizao.batchingCenter.tab.lineSidePrepHint': '左侧备料建议，右侧备料单：选择工单后生成或确认主仓→线边拣选',
   'app.kuaizhizao.batchingCenter.panel.searchPlaceholder': '搜索工单号或产品',
@@ -24644,6 +24841,7 @@ export default {
   'app.kuaizhizao.batchingCenter.materialCallItems': '补料明细',
   'app.kuaizhizao.batchingCenter.colCaller': '叫料人',
   'app.kuaizhizao.batchingCenter.colHandler': '处理人',
+  'app.kuaizhizao.batchingCenter.colCallDate': '叫料日期',
   'app.kuaizhizao.batchingCenter.colCompletedAt': '完成时间',
   'app.kuaizhizao.batchingCenter.colIssuedAt': '发料时间',
   'app.kuaizhizao.batchingCenter.colReceivedAt': '收货时间',
@@ -25709,6 +25907,12 @@ export default {
   'app.kuaizhizao.stocktaking.colCountedItems': '已盘点物料数',
   'app.kuaizhizao.stocktaking.colTotalDiff': '差异总数',
   'app.kuaizhizao.stocktaking.colTotalDiffAmount': '差异总金额',
+  'app.kuaizhizao.stocktaking.colApprovedBy': '审核人',
+  'app.kuaizhizao.stocktaking.colApprovedAt': '审核时间',
+  'app.kuaizhizao.stocktaking.colCompletedBy': '完成人',
+  'app.kuaizhizao.stocktaking.colCompletedAt': '完成时间',
+  'app.kuaizhizao.stocktaking.msgLocationRequiredBeforeComplete': '物料 {{material}} 批号 {{batch}} 的库存按库位分行记账，请先为该盘点明细选择库位',
+  'app.kuaizhizao.stocktaking.optionUnlocated': '未分库位（该批次不按库位记账）',
   'app.kuaizhizao.stocktaking.actionStart': '开始盘点',
   'app.kuaizhizao.stocktaking.actionAddItem': '添加明细',
   'app.kuaizhizao.stocktaking.actionComplete': '完成盘点',
@@ -28804,6 +29008,12 @@ export default {
   'app.kuaizhizao.receiptNotice.purchaseOrder': '采购订单',
   'app.kuaizhizao.receiptNotice.inboundWarehouse': '入库仓库',
   'app.kuaizhizao.receiptNotice.plannedReceiptDate': '计划收货日期',
+  'app.kuaizhizao.receiptNotice.noticeDate': '通知日期',
+  'app.kuaizhizao.receiptNotice.noticeDateRequired': '请选择通知日期',
+  'app.kuaizhizao.receiptNotice.untaxedUnitPrice': '未税单价',
+  'app.kuaizhizao.receiptNotice.inclusiveUnitPrice': '含税单价',
+  'app.kuaizhizao.receiptNotice.taxRateRequired': '请填写行税率',
+  'app.kuaizhizao.receiptNotice.currencyFollowOrderPlaceholder': '选择采购订单后带出',
   'app.kuaizhizao.receiptNotice.receiptConversion': '入库转单',
   'app.kuaizhizao.receiptNotice.pulledToInbound': '已生成入库单',
   'app.kuaizhizao.receiptNotice.notPulled': '未生成入库单',
@@ -29254,6 +29464,7 @@ export default {
   'app.kuaicaiwu.receipt.settlementType.label': '结算类型',
   'app.kuaicaiwu.receipt.settlementType.normal': '普通收款',
   'app.kuaicaiwu.receipt.settlementType.prepayment': '预收款',
+  'app.kuaicaiwu.receipt.settlementType.refund': '退款',
   'app.kuaicaiwu.receipt.createSuccess': '收款单已创建（草稿），请确认后正式入账',
   'app.kuaicaiwu.receipt.confirmSuccess': '确认成功',
   'app.kuaicaiwu.receipt.voidSuccess': '作废成功',
@@ -33998,6 +34209,15 @@ export default {
   'field.customer.bizFunction.receiving': '收货',
   'field.document.ledgerRecognition': '立账策略',
   'field.document.ledgerRecognitionRequired': '请选择立账策略',
+  'field.document.department': '部门',
+  'field.document.untaxedAmount': '未税金额',
+  'field.document.taxAmount': '税额',
+  'field.document.projectName': '项目名称',
+  'field.document.priority': '优先级',
+  'field.document.priorityLow': '低',
+  'field.document.priorityNormal': '正常',
+  'field.document.priorityHigh': '高',
+  'field.document.priorityUrgent': '紧急',
   'field.customer.revenueRecognitionOverride': '应收确认策略',
   'field.customer.revenueRecognitionOverrideDesc':
     '覆盖本组织默认的收入确认时点；不选则与「系统设置 → 参数中心 → 财务」一致。可选出库、销售发票或手工立账（不自动生成应收）。',
@@ -36041,7 +36261,6 @@ export default {
   'pages.system.configCenter.param.automation_manual_create_auto_submit': '手动创建后自动提交',
   'pages.system.configCenter.param.automation_manual_create_auto_submit_desc':
     '全局开关：页面手工新建单据保存后自动提交（有审批流→待审核，无审批流→已确认）。开启后全部单据生效，下方「按单据」分区不再展示；关闭后可按单据单独开启。下推单据不受本开关影响；默认关闭。开启审批流时不会自动过审。',
-    '手工新建保存后是否自动提交；下推是否自动提交仍由上方「下推默认生成方式」控制。有审批流时只提交不过审。',
   'pages.system.configCenter.paramSection.automation_manual_create_docs': '按单据：手动创建后自动提交',
   'pages.system.configCenter.paramSection.automation_manual_create_docs_desc':
     '仅在全局「手动创建后自动提交」关闭时显示。可按单据单独开启；全局开启后本分区隐藏且全部单据生效。仅页面手工新建生效；下推仍由「下推默认生成方式」控制。有审批流则提交为待审核，不会自动过审。',
@@ -40827,7 +41046,6 @@ export default {
   'pages.system.roles.dataGrantUnsavedFunctionTitle': '功能权限尚未保存',
   'pages.system.roles.dataGrantUnsavedFunctionDesc':
     '能看到哪些单据，要等功能权限保存后才会生效。请先在「功能权限」里点「保存权限」，再回来设置。',
-    '金额和名称怎么显示，要等功能权限保存后才会生效。请先在「功能权限」里点「保存权限」，再回来设置。',
   'pages.system.roles.dataGrantFunctionNotGranted':
     '资源 {{resource}} 未授予功能权限。请切换到「功能权限」勾选对应模块（如快财务成本核算）并保存后，再配置数据范围。',
   'pages.system.roles.dataGrantNeedFunction':
@@ -44872,6 +45090,30 @@ export default {
     '卧式注塑机产出单列表可打开',
   'pages.dashboard.updateLog.entries.haoligo-horizontal-injection-output-audit-cols-r01.description':
     '补齐卧式注塑机产出单表审计列，修复列表报错 column updated_by_name does not exist。',
+  'pages.dashboard.updateLog.entries.haoligo-mobile-hr-r01.title':
+    '手机端开放人事登记',
+  'pages.dashboard.updateLog.entries.haoligo-mobile-hr-r01.description':
+    '手机工作台可办理入离职明细、请假出差、月度考勤、休息登记、夜班登记和生活费预支。月度考勤按人逐日填写，导入导出仍在电脑端。',
+  'pages.dashboard.updateLog.entries.haoligo-acceptance-ledger-link-existing-r01.title':
+    '验收结案优先关联已有设备',
+  'pages.dashboard.updateLog.entries.haoligo-acceptance-ledger-link-existing-r01.description':
+    '试流合格后结案时，若台账已有同名设备则默认关联该设备并沿用已绑定点检方案，不再默认新建台账。',
+  'pages.dashboard.updateLog.entries.haoligo-equipment-asset-code-exists-r01.title':
+    '设备编码重复时提示已存在',
+  'pages.dashboard.updateLog.entries.haoligo-equipment-asset-code-exists-r01.description':
+    '新建设备保存时若编码已被占用，提示设备编码已存在，不再展示数据库唯一约束原文。',
+  'pages.dashboard.updateLog.entries.haoligo-attendance-fill-effective-hours-col-r01.title':
+    '月度考勤填报合并有效时长列',
+  'pages.dashboard.updateLog.entries.haoligo-attendance-fill-effective-hours-col-r01.description':
+    '左侧正班与各加班合计等列收成一列有效时长，点击弹出组成明细含请假休息与夜班次数，横向空间让给日期格。',
+  'pages.dashboard.updateLog.entries.haoligo-attendance-fill-day-input-width-r01.title':
+    '月度考勤日格加班框对齐列宽',
+  'pages.dashboard.updateLog.entries.haoligo-attendance-fill-day-input-width-r01.description':
+    '填报表正班与加班数字框与状态下拉同宽，收起步进钮并不再撑出日格列边界。',
+  'pages.dashboard.updateLog.entries.haoligo-attendance-fill-hint-buttons-r01.title':
+    '月度考勤填报提示改为按钮查看',
+  'pages.dashboard.updateLog.entries.haoligo-attendance-fill-hint-buttons-r01.description':
+    '填报页顶部说明、分批加载、筛选、离职不可填、跨月请假等不再整段占位，改为小按钮点开弹窗查看明细，表体区域更高。',
   'pages.dashboard.updateLog.entries.haoligo-attendance-line-roster-r01.title':
     '分产线月度考勤名单匹配',
   'pages.dashboard.updateLog.entries.haoligo-attendance-line-roster-r01.description':
@@ -54661,6 +54903,10 @@ export default {
   'app.kuaizhizao.salesReturn.selectReturnReason': '请选择退货原因',
   'app.kuaizhizao.salesReturn.selectReturnType': '请选择退货类型',
   'app.kuaizhizao.salesReturn.selectShippingMethod': '请选择发货方式',
+  'app.kuaizhizao.salesReturn.trackingNumber': '退货物流单号',
+  'app.kuaizhizao.salesReturn.trackingNumberPlaceholder': '请输入退货物流单号',
+  'app.kuaizhizao.salesReturn.shippingAddress': '退货地址',
+  'app.kuaizhizao.salesReturn.shippingAddressPlaceholder': '请输入客户的退货发货地址',
   'app.kuaizhizao.salesReturn.selectSalesOrder': '请选择销售订单',
   'app.kuaizhizao.salesReturn.selectReturnWarehouse': '请选择退入仓库',
   'app.kuaizhizao.salesReturn.selectReturnWarehouseShort': '请选择退入仓库',
@@ -54783,6 +55029,8 @@ export default {
   'app.kuaizhizao.purchaseReturn.reviewer': '审核人',
   'app.kuaizhizao.purchaseReturn.reviewTime': '审核时间',
   'app.kuaizhizao.purchaseReturn.shippingMethod': '发货方式',
+  'app.kuaizhizao.purchaseReturn.trackingNumber': '物流单号',
+  'app.kuaizhizao.purchaseReturn.shippingAddress': '退货地址',
   'app.kuaizhizao.purchaseReturn.returnTime': '退货时间',
   'app.kuaizhizao.purchaseReturn.totalQuantity': '总数量',
   'app.kuaizhizao.purchaseReturn.totalAmount': '总金额',
@@ -54803,6 +55051,10 @@ export default {
   'app.kuaizhizao.purchaseReturn.returnQuantity': '退货数量',
   'app.kuaizhizao.purchaseReturn.unitPrice': '单价',
   'app.kuaizhizao.purchaseReturn.amount': '金额',
+  'app.kuaizhizao.purchaseReturn.taxAmount': '税额',
+  'app.kuaizhizao.purchaseReturn.netAmount': '价税合计',
+  'app.kuaizhizao.purchaseReturn.productionDate': '生产日期',
+  'app.kuaizhizao.purchaseReturn.expiryDate': '有效期至',
   'app.kuaizhizao.purchaseReturn.emptyItems': '暂无明细',
   'app.kuaizhizao.purchaseReturn.notesPlaceholder': '请输入备注说明',
   'app.kuaizhizao.purchaseReturn.selectWarehouse': '请选择仓库',

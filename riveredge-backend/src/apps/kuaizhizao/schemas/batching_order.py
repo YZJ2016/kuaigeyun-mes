@@ -5,10 +5,14 @@ Author: Luigi Lu
 Date: 2026-02-28
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, List
 from pydantic import BaseModel, Field, ConfigDict
 from decimal import Decimal
+
+from apps.kuaizhizao.schemas.document_line_dual_quantity import (
+    DocumentLineDualQuantitySchemaMixin,
+)
 
 
 class BatchingOrderBase(BaseModel):
@@ -19,6 +23,8 @@ class BatchingOrderBase(BaseModel):
     work_order_id: Optional[int] = Field(None, description="关联工单ID")
     work_order_code: Optional[str] = Field(None, description="关联工单编码")
     production_plan_id: Optional[int] = Field(None, description="关联生产计划ID")
+    department_id: Optional[int] = Field(None, description="部门ID（没传时取制单人所在部门）")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     batching_date: datetime = Field(..., description="配料日期")
     target_warehouse_id: Optional[int] = Field(None, description="目标线边仓ID")
     target_warehouse_name: Optional[str] = Field(None, description="目标线边仓名称")
@@ -43,6 +49,8 @@ class BatchingOrderUpdate(BaseModel):
     work_order_id: Optional[int] = None
     work_order_code: Optional[str] = None
     production_plan_id: Optional[int] = None
+    department_id: Optional[int] = Field(None, description="部门ID（显式传 null 表示清空）")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
     batching_date: Optional[datetime] = None
     target_warehouse_id: Optional[int] = None
     target_warehouse_name: Optional[str] = None
@@ -56,6 +64,10 @@ class BatchingOrderResponse(BatchingOrderBase):
     code: str = Field(..., description="配料单号")
     status: str = Field(..., description="状态")
     total_items: int = Field(..., description="物料种类数")
+    total_quantity: Optional[Decimal] = Field(None, description="需求数量合计（明细 required_quantity 之和，详情返回）")
+    quantity_unit: Optional[str] = Field(
+        None, description="明细单位一致时的单位；不一致或无明细为 null",
+    )
     executed_by: Optional[int] = Field(None, description="执行人ID")
     executed_by_name: Optional[str] = Field(None, description="执行人姓名")
     executed_at: Optional[datetime] = Field(None, description="执行时间")
@@ -71,37 +83,45 @@ class BatchingOrderListResponse(BaseModel):
     total: int = Field(..., description="总数")
 
 
-class BatchingOrderItemBase(BaseModel):
+class BatchingOrderItemBase(DocumentLineDualQuantitySchemaMixin, BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     batching_order_id: int = Field(..., description="配料单ID")
+    line_no: int = Field(1, description="行号")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., description="物料编码")
     material_name: str = Field(..., description="物料名称")
-    unit: str = Field(default="", description="单位")
+    material_spec: Optional[str] = Field(None, description="物料规格（没给取物料主数据）")
+    unit: str = Field(default="", description="单位（没给取物料主数据单位）")
     required_quantity: Decimal = Field(..., description="需求数量")
     picked_quantity: Decimal = Field(default=0, description="已拣数量")
-    warehouse_id: int = Field(..., description="仓库ID")
-    warehouse_name: str = Field(..., description="仓库名称")
-    location_id: Optional[int] = Field(None, description="库位ID")
-    location_code: Optional[str] = Field(None, description="库位编码")
+    warehouse_id: int = Field(..., description="拣选仓库ID（确认备料时从这里扣减）")
+    warehouse_name: str = Field(..., description="拣选仓库名称")
+    location_id: Optional[int] = Field(None, description="拣选库位ID")
+    location_code: Optional[str] = Field(None, description="拣选库位编码")
     batch_no: Optional[str] = Field(None, description="批次号")
+    production_date: Optional[date] = Field(None, description="生产日期（所备批次的快照）")
+    expiry_date: Optional[date] = Field(None, description="有效期（所备批次的快照）")
     remarks: Optional[str] = Field(None, description="备注")
 
 
-class BatchingOrderItemCreate(BaseModel):
+class BatchingOrderItemCreate(DocumentLineDualQuantitySchemaMixin, BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    line_no: Optional[int] = Field(None, ge=1, description="行号（不传按提交顺序）")
     material_id: int = Field(..., description="物料ID")
     material_code: str = Field(..., description="物料编码")
     material_name: str = Field(..., description="物料名称")
-    unit: str = Field(default="", description="单位")
+    material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
+    unit: str = Field(default="", description="单位（空则取物料主数据单位）")
     required_quantity: Decimal = Field(..., description="需求数量")
-    warehouse_id: int = Field(..., description="仓库ID")
-    warehouse_name: str = Field(..., description="仓库名称")
-    location_id: Optional[int] = Field(None, description="库位ID")
-    location_code: Optional[str] = Field(None, description="库位编码")
+    warehouse_id: int = Field(..., description="拣选仓库ID")
+    warehouse_name: str = Field(..., description="拣选仓库名称")
+    location_id: Optional[int] = Field(None, description="拣选库位ID")
+    location_code: Optional[str] = Field(None, description="拣选库位编码")
     batch_no: Optional[str] = Field(None, description="批次号")
+    production_date: Optional[date] = Field(None, description="生产日期")
+    expiry_date: Optional[date] = Field(None, description="有效期")
     remarks: Optional[str] = Field(None, description="备注")
 
 
@@ -119,6 +139,7 @@ class BatchingOrderItemUpdate(BaseModel):
 class BatchingOrderItemResponse(BatchingOrderItemBase):
     id: int = Field(..., description="明细ID")
     uuid: str = Field(..., description="业务ID")
+    line_no: int = Field(..., description="行号")
     status: str = Field(..., description="状态")
     created_at: datetime = Field(..., description="创建时间")
     updated_at: datetime = Field(..., description="更新时间")
@@ -130,6 +151,7 @@ class BatchingOrderWithItemsResponse(BatchingOrderResponse):
 
 class PullFromWorkOrderRequest(BaseModel):
     work_order_id: int = Field(..., description="工单ID")
+    department_id: Optional[int] = Field(None, description="部门ID（没传时取制单人所在部门）")
     warehouse_id: Optional[int] = Field(None, description="拣选源仓库ID，空则按工单解析")
     warehouse_name: Optional[str] = Field(None, description="拣选源仓库名称")
     batching_date: Optional[datetime] = Field(None, description="配料日期")

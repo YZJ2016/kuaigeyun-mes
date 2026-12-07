@@ -3,6 +3,7 @@
  */
 
 import { apiRequest } from '../../../services/api';
+import type { DocumentAttachmentFile } from '../utils/documentAttachments';
 import type { DocumentPushPreview } from './purchase-requisition';
 
 export interface ActionCapability {
@@ -23,10 +24,14 @@ export interface PurchaseInquiryCapabilities {
 export interface PurchaseInquiryItem {
   id?: number;
   inquiry_id?: number;
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
   material_spec?: string;
+  material_model?: string | null;
+  partner_material_code?: string | null;
+  partner_material_name?: string | null;
   unit?: string;
   quantity?: number;
   required_date?: string;
@@ -35,6 +40,8 @@ export interface PurchaseInquiryItem {
   awarded_quote_item_id?: number;
   purchase_order_id?: number;
   notes?: string;
+  /** 行附件（请购下推带入，转采购订单继续带） */
+  attachments?: DocumentAttachmentFile[];
 }
 
 export interface PurchaseInquiryVendor {
@@ -97,6 +104,8 @@ export interface PurchaseInquiry {
   payment_method?: string;
   payment_terms?: string;
   trade_mode?: string;
+  /** 价格类型（含税/未税）：供应商报价单价的口径 */
+  price_type?: string;
   source_type?: string;
   source_id?: number;
   source_code?: string;

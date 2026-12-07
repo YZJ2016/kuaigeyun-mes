@@ -26,8 +26,10 @@ from apps.kuaizhizao.models.material_borrow import MaterialBorrow
 from apps.kuaizhizao.models.material_return import MaterialReturn
 from apps.kuaizhizao.models.demand import Demand
 from apps.kuaizhizao.models.sales_delivery import SalesDelivery
+from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
 from apps.kuaizhizao.models.sales_return import SalesReturn
 from apps.kuaizhizao.models.delivery_notice import DeliveryNotice
+from apps.kuaizhizao.models.delivery_notice_item import DeliveryNoticeItem
 from apps.kuaizhizao.models.shipment_notice import ShipmentNotice
 from apps.kuaizhizao.models.purchase_order import PurchaseOrder
 from apps.kuaizhizao.models.purchase_order_change_order import PurchaseOrderChangeOrder
@@ -1600,12 +1602,32 @@ class DocumentRelationService:
             return []
         downstream = []
 
-        # 查找关联的送货单
-        notices = await DeliveryNotice.filter(
+        # 查找关联的送货单：表头挂本出库单的，加上明细行回链本出库单行的
+        # （跨出库单合并的送货单表头只挂第一张，其余来源只在行上）
+        notice_ids: set = set()
+        header_notice_ids = await DeliveryNotice.filter(
             tenant_id=tenant_id,
             sales_delivery_id=delivery_id,
             deleted_at__isnull=True
-        ).limit(10)
+        ).values_list("id", flat=True)
+        notice_ids.update(int(v) for v in header_notice_ids if v)
+        delivery_item_ids = [
+            int(v) for v in await SalesDeliveryItem.filter(
+                tenant_id=tenant_id, delivery_id=delivery_id, deleted_at__isnull=True
+            ).values_list("id", flat=True) if v
+        ]
+        if delivery_item_ids:
+            linked_notice_ids = await DeliveryNoticeItem.filter(
+                tenant_id=tenant_id, delivery_item_id__in=delivery_item_ids
+            ).values_list("notice_id", flat=True)
+            notice_ids.update(int(v) for v in linked_notice_ids if v)
+        notices = (
+            await DeliveryNotice.filter(
+                tenant_id=tenant_id, id__in=sorted(notice_ids), deleted_at__isnull=True
+            ).order_by("id").limit(10)
+            if notice_ids
+            else []
+        )
         for notice in notices:
             downstream.append({
                 "document_type": "delivery_notice",
@@ -3113,18 +3135,37 @@ class DocumentRelationService:
         tenant_id: int,
         notice_id: int
     ) -> List[Dict[str, Any]]:
-        """获取送货单的上游单据（销售出库单、销售订单）"""
+        """获取送货单的上游单据（销售出库单、销售订单）。
+
+        跨出库单合并的送货单表头只挂第一张出库单，其余来源从明细行的来源行回链（delivery_item_id）取。
+        """
         upstream = []
         notice = await DeliveryNotice.get_or_none(
             tenant_id=tenant_id, id=notice_id, deleted_at__isnull=True
         )
         if not notice:
             return upstream
+        delivery_ids: set = set()
         if notice.sales_delivery_id:
-            delivery = await SalesDelivery.get_or_none(
-                tenant_id=tenant_id, id=notice.sales_delivery_id
+            delivery_ids.add(int(notice.sales_delivery_id))
+        line_delivery_item_ids = [
+            int(v) for v in await DeliveryNoticeItem.filter(
+                tenant_id=tenant_id, notice_id=notice_id
+            ).values_list("delivery_item_id", flat=True) if v
+        ]
+        if line_delivery_item_ids:
+            linked_delivery_ids = await SalesDeliveryItem.filter(
+                tenant_id=tenant_id, id__in=line_delivery_item_ids, deleted_at__isnull=True
+            ).values_list("delivery_id", flat=True)
+            delivery_ids.update(int(v) for v in linked_delivery_ids if v)
+        order_ids: set = set()
+        if notice.sales_order_id:
+            order_ids.add(int(notice.sales_order_id))
+        if delivery_ids:
+            deliveries = await SalesDelivery.filter(
+                tenant_id=tenant_id, id__in=sorted(delivery_ids)
             )
-            if delivery:
+            for delivery in sorted(deliveries, key=lambda row: int(row.id)):
                 upstream.append({
                     "document_type": "sales_delivery",
                     "document_id": delivery.id,
@@ -3133,11 +3174,11 @@ class DocumentRelationService:
                     "status": delivery.status,
                     "created_at": to_api_isoformat(delivery.created_at) if delivery.created_at else None,
                 })
-        if notice.sales_order_id:
-            order = await SalesOrder.get_or_none(
-                tenant_id=tenant_id, id=notice.sales_order_id
-            )
-            if order:
+                if delivery.sales_order_id:
+                    order_ids.add(int(delivery.sales_order_id))
+        if order_ids:
+            orders = await SalesOrder.filter(tenant_id=tenant_id, id__in=sorted(order_ids))
+            for order in sorted(orders, key=lambda row: int(row.id)):
                 upstream.append({
                     "document_type": "sales_order",
                     "document_id": order.id,

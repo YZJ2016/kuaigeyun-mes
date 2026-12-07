@@ -45,6 +45,8 @@ class ShipmentNoticeItem(
     gift_ref_unit_price = fields.DecimalField(
         max_digits=12, decimal_places=4, null=True, description="赠品参考单价"
     )
+    # 属性（配置件专用）：随来源销售订单行带到通知行
+    variant_attributes = fields.JSONField(null=True, description="属性（配置件专用，来源销售订单行）")
 
     sales_order_item_id = fields.IntField(null=True, description="销售订单明细ID（关联）")
 

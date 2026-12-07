@@ -29,6 +29,15 @@ class PaymentApplication(BaseModel):
     department_id = fields.IntField(null=True, description="申请部门ID")
     department_name = fields.CharField(max_length=200, null=True, description="申请部门名称")
 
+    # 币种和汇率（没传时随来源采购订单带入并落库）
+    currency = fields.CharField(max_length=10, default="CNY", description="币种")
+    exchange_rate = fields.DecimalField(max_digits=12, decimal_places=6, default=1, description="汇率")
+    # 付款账户（本方出款银行账户ID；预付类没传时取来源订单的预付款账户）
+    bank_account_id = fields.IntField(null=True, description="付款账户（本方出款银行账户ID）")
+    # 采购员（id + 姓名快照，随来源单据带入）
+    buyer_id = fields.IntField(null=True, description="采购员ID")
+    buyer_name = fields.CharField(max_length=100, null=True, description="采购员姓名快照")
+
     total_request_amount = fields.DecimalField(
         max_digits=16, decimal_places=4, default=0, description="申请总额"
     )

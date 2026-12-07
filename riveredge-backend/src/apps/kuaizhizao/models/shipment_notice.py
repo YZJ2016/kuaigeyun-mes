@@ -29,6 +29,14 @@ class ShipmentNotice(BaseModel):
     customer_name = fields.CharField(max_length=200, description="客户名称")
     customer_contact = fields.CharField(max_length=100, null=True, description="客户联系人")
     customer_phone = fields.CharField(max_length=50, null=True, description="客户电话")
+    # 来源销售订单的客户订单号：建通知单时带过来并落库
+    customer_order_no = fields.CharField(max_length=100, null=True, description="客户订单号（来源销售订单）")
+
+    # 来源订单的业务员 / 部门快照：建通知单时带过来并落库
+    salesman_id = fields.IntField(null=True, description="业务员ID（来源销售订单）")
+    salesman_name = fields.CharField(max_length=100, null=True, description="业务员姓名快照")
+    department_id = fields.IntField(null=True, description="部门ID（来源销售订单）")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
 
     # 出库仓库
     warehouse_id = fields.IntField(null=True, description="出库仓库ID")
@@ -37,6 +45,7 @@ class ShipmentNotice(BaseModel):
     # 计划发货日期
     planned_ship_date = fields.DateField(null=True, description="计划发货日期")
     shipping_address = fields.TextField(null=True, description="收货地址")
+    shipping_method = fields.CharField(max_length=50, null=True, description="发货方式（来源销售订单）")
 
     # 状态：待发货/已通知/已出库。审核看 review_status，已提交不写进 status。
     status = fields.CharField(max_length=20, default="待发货", description="通知状态")
@@ -54,6 +63,9 @@ class ShipmentNotice(BaseModel):
 
     total_quantity = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="总数量")
     total_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="总金额")
+    # 未税金额 / 税额：按通知行金额与行税率拆分汇总，由明细派生
+    untaxed_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="未税金额（明细行拆分汇总）")
+    tax_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="税额（明细行拆分汇总）")
 
     # 币种（继承销售订单）
     currency_code = fields.CharField(max_length=20, null=True, default="CNY", description="币种代码")

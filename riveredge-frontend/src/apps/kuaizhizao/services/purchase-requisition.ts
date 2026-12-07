@@ -33,6 +33,8 @@ export interface PurchaseRequisitionLifecycle {
 
 export interface PurchaseRequisitionItem {
   id?: number;
+  /** 行号：后端按明细顺序落行，拆出的未转行沿用原行行号 */
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;

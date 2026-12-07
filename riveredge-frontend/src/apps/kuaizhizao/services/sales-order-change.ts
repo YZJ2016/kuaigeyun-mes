@@ -1,4 +1,5 @@
 import { apiRequest } from '../../../services/api';
+import type { DocumentAttachmentFile } from '../utils/documentAttachments';
 
 export interface OrderChangeItem {
   id?: number;
@@ -18,16 +19,30 @@ export interface OrderChangeItem {
   before_aux_quantity?: number | null;
   after_aux_quantity?: number | null;
   after_aux_unit?: string | null;
+  /** 变更后行换算率（采购变更新增行生效时落到订单行） */
+  after_unit_conversion_rate?: number | string | null;
+  /** 新增行是否赠品：生效时落到订单行，赠品行金额为 0；改行沿用原订单行的值 */
+  after_is_gift?: boolean | null;
+  /** 新增行属性（配置件专用）：生效时落到订单行 */
+  after_variant_attributes?: Record<string, unknown> | null;
   before_unit_price?: number;
   after_unit_price?: number;
   /** 税率（%）：改单没传沿用原订单行；新增行必填，生效时写入订单行 */
   tax_rate?: number | string | null;
+  /** 变更前 / 变更后行税率（%）（采购变更单落库并回显） */
+  before_tax_rate?: number | string | null;
+  after_tax_rate?: number | string | null;
+  /** 变更后质量要求 / 是否检验（采购变更新增行生效时落到订单行） */
+  after_quality_requirements?: string | null;
+  after_inspection_required?: boolean | null;
   before_delivery_date?: string;
   after_delivery_date?: string;
   before_amount?: number;
   after_amount?: number;
   delta_amount?: number;
   notes?: string;
+  /** 行附件（采购变更新增行生效时落到订单行） */
+  attachments?: DocumentAttachmentFile[];
 }
 
 export interface SalesOrderChange {
@@ -39,6 +54,11 @@ export interface SalesOrderChange {
   customer_id?: number;
   customer_name?: string;
   partner_name?: string;
+  /** 来源销售订单的业务员 / 部门快照（建变更单时带入） */
+  salesman_id?: number | null;
+  salesman_name?: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
   change_category?: string;
   change_reason?: string;
   /** 变更申请日期（不传取当天） */

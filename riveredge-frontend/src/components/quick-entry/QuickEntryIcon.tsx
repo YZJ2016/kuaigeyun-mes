@@ -4,7 +4,7 @@
  * 统一设计风格，无液态玻璃/毛玻璃效果
  */
 
-import React from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { theme } from 'antd';
 import { useThemeStore } from '../../stores/themeStore';
 import { resolveQuickEntryChipVisualFromGradient } from './quickEntryGradients';
@@ -13,10 +13,14 @@ const { useToken } = theme;
 
 /** 图标容器边长 */
 export const QUICK_ENTRY_ICON_BOX_SIZE = 52;
+/** 极窄时边长降一档 */
+export const QUICK_ENTRY_ICON_BOX_SIZE_COMPACT = 44;
 /** 图标容器圆角（固定 8px） */
 export const QUICK_ENTRY_ICON_BORDER_RADIUS = 8;
-/** 图标字号 */
-export const QUICK_ENTRY_ICON_FONT_SIZE = 20;
+/** 图标字号（与菜单图标 size 一致） */
+export const QUICK_ENTRY_ICON_FONT_SIZE = 24;
+/** 极窄时字形降一档 */
+export const QUICK_ENTRY_ICON_FONT_SIZE_COMPACT = 20;
 
 export interface QuickEntryIconProps {
   /** 图标 */
@@ -55,9 +59,32 @@ export const QuickEntryIcon: React.FC<QuickEntryIconProps> = ({
   const chip = resolveQuickEntryChipVisualFromGradient(gradient, isDark, token.colorBgContainer);
   const bgColor = plain ? gradient || token.colorFillTertiary : chip.boxBg;
   const glyphColor = plain ? token.colorPrimary : chip.accent;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [tight, setTight] = useState(false);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const measure = () => {
+      const cell = root.clientWidth;
+      if (cell <= 0) return;
+      const next = cell < QUICK_ENTRY_ICON_BOX_SIZE * 2;
+      setTight((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+  const boxSize = tight ? QUICK_ENTRY_ICON_BOX_SIZE_COMPACT : QUICK_ENTRY_ICON_BOX_SIZE;
+  const glyphSize = tight ? QUICK_ENTRY_ICON_FONT_SIZE_COMPACT : QUICK_ENTRY_ICON_FONT_SIZE;
+  const glyph =
+    tight && React.isValidElement(icon)
+      ? React.cloneElement(icon as React.ReactElement<{ size?: number }>, { size: glyphSize })
+      : icon;
 
   return (
     <div
+      ref={rootRef}
       className={['quick-entry-icon', plain ? 'quick-entry-icon--plain' : ''].filter(Boolean).join(' ')}
       style={{
         position: 'relative',
@@ -80,8 +107,8 @@ export const QuickEntryIcon: React.FC<QuickEntryIconProps> = ({
       <div
         className="quick-entry-icon__box"
         style={{
-          width: QUICK_ENTRY_ICON_BOX_SIZE,
-          height: QUICK_ENTRY_ICON_BOX_SIZE,
+          width: boxSize,
+          height: boxSize,
           flexShrink: 0,
           borderRadius: QUICK_ENTRY_ICON_BORDER_RADIUS,
           background: bgColor,
@@ -108,7 +135,7 @@ export const QuickEntryIcon: React.FC<QuickEntryIconProps> = ({
         <div
           className="quick-entry-icon__glyph"
           style={{
-            fontSize: QUICK_ENTRY_ICON_FONT_SIZE,
+            fontSize: glyphSize,
             color: glyphColor,
             display: 'flex',
             alignItems: 'center',
@@ -117,7 +144,7 @@ export const QuickEntryIcon: React.FC<QuickEntryIconProps> = ({
             lineHeight: 1,
           }}
         >
-          {icon}
+          {glyph}
         </div>
 
         {editable && onDelete && (

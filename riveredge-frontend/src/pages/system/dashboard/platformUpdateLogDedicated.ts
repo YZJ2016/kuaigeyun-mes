@@ -9,6 +9,198 @@ import type { PlatformUpdateLogEntry } from './platformUpdateLog';
 
 export const PLATFORM_UPDATE_LOG_DEDICATED: PlatformUpdateLogEntry[] = [
   {
+    id: 'haoligo-mobile-hr-r01',
+    date: '2026-12-06',
+    type: 'feature',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-mobile-hr-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.haoligo-mobile-hr-r01.description',
+  },
+  {
+    id: 'haoligo-acceptance-ledger-link-existing-r01',
+    date: '2026-12-06',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-acceptance-ledger-link-existing-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-acceptance-ledger-link-existing-r01.description',
+  },
+  {
+    id: 'haoligo-equipment-asset-code-exists-r01',
+    date: '2026-12-06',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-equipment-asset-code-exists-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-equipment-asset-code-exists-r01.description',
+  },
+  {
+    id: 'haoligo-attendance-fill-effective-hours-col-r01',
+    date: '2026-12-02',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-attendance-fill-effective-hours-col-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-attendance-fill-effective-hours-col-r01.description',
+  },
+  {
+    id: 'haoligo-attendance-fill-day-input-width-r01',
+    date: '2026-12-02',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-attendance-fill-day-input-width-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-attendance-fill-day-input-width-r01.description',
+  },
+  {
+    id: 'haoligo-attendance-fill-hint-buttons-r01',
+    date: '2026-12-02',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-attendance-fill-hint-buttons-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-attendance-fill-hint-buttons-r01.description',
+  },
+  {
+    id: 'haoligo-haier-upload-queue-tabs-r01',
+    date: '2026-11-26',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-haier-upload-queue-tabs-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.haoligo-haier-upload-queue-tabs-r01.description',
+  },
+  {
+    id: 'haoligo-haier-upload-queue-countdown-r01',
+    date: '2026-11-26',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-haier-upload-queue-countdown-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-upload-queue-countdown-r01.description',
+  },
+  {
+    id: 'haoligo-haier-upload-queue-active-r01',
+    date: '2026-11-26',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-haier-upload-queue-active-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-upload-queue-active-r01.description',
+  },
+  {
+    id: 'haoligo-haier-upload-queue-unified-table-r01',
+    date: '2026-11-26',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-haier-upload-queue-unified-table-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-upload-queue-unified-table-r01.description',
+  },
+  {
+    id: 'haoligo-haier-data-upload-state-filter-r01',
+    date: '2026-11-26',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-haier-data-upload-state-filter-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-data-upload-state-filter-r01.description',
+  },
+  {
+    id: 'haoligo-haier-scheduled-multi-batch-window-r01',
+    date: '2026-11-26',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-haier-scheduled-multi-batch-window-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-scheduled-multi-batch-window-r01.description',
+  },
+  {
+    id: 'haoligo-haier-upload-cron-sync-r01',
+    date: '2026-11-26',
+    type: 'feature',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-haier-upload-cron-sync-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-upload-cron-sync-r01.description',
+  },
+  {
+    id: 'haoligo-haier-upload-time-requeue-r01',
+    date: '2026-11-26',
+    type: 'feature',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-haier-upload-time-requeue-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-upload-time-requeue-r01.description',
+  },
+  {
+    id: 'haoligo-haier-data-upload-viewport-scroll-r01',
+    date: '2026-11-26',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-data-upload-viewport-scroll-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-data-upload-viewport-scroll-r01.description',
+  },
+  {
+    id: 'haoligo-haier-data-upload-list-perf-r01',
+    date: '2026-11-26',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-data-upload-list-perf-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-data-upload-list-perf-r01.description',
+  },
+  {
+    id: 'haoligo-welfare-employment-formal-only-r01',
+    date: '2026-11-23',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey:
+      'pages.dashboard.updateLog.entries.haoligo-welfare-employment-formal-only-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-welfare-employment-formal-only-r01.description',
+  },
+  {
+    id: 'haoligo-hr-crud-oa-symbol-r01',
+    date: '2026-11-23',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-hr-crud-oa-symbol-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-hr-crud-oa-symbol-r01.description',
+  },
+  {
+    id: 'haoligo-haier-oid-series-prefix-match-r01',
+    date: '2026-11-23',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-oid-series-prefix-match-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-haier-oid-series-prefix-match-r01.description',
+  },
+  {
     id: 'funide-oa-supplier-eval-template-layout-r03',
     date: '2026-11-19',
     type: 'fix',

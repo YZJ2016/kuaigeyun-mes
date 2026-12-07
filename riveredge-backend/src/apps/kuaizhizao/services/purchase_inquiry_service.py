@@ -51,6 +51,7 @@ from apps.kuaizhizao.schemas.purchase_inquiry import (
     ConvertInquiryToPORequest,
     CreateFromRequisitionRequest,
     PurchaseInquiryCreate,
+    PurchaseInquiryItemCreate,
     PurchaseInquiryItemResponse,
     PurchaseInquiryResponse,
     PurchaseInquiryUpdate,
@@ -251,7 +252,9 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         audit_required: Optional[bool] = None,
     ) -> PurchaseInquiryResponse:
         items, vendors, quotes = await asyncio.gather(
-            PurchaseInquiryItem.filter(tenant_id=tenant_id, inquiry_id=inquiry.id).all(),
+            PurchaseInquiryItem.filter(tenant_id=tenant_id, inquiry_id=inquiry.id)
+            .order_by("line_no", "id")
+            .all(),
             PurchaseInquiryVendor.filter(tenant_id=tenant_id, inquiry_id=inquiry.id).all(),
             PurchaseSupplierQuote.filter(
                 tenant_id=tenant_id, inquiry_id=inquiry.id, deleted_at__isnull=True
@@ -329,7 +332,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 await PurchaseInquiryItem.filter(
                     tenant_id=tenant_id, inquiry_id__in=inquiry_ids
                 )
-                .order_by("inquiry_id", "id")
+                .order_by("inquiry_id", "line_no", "id")
                 .all()
             )
             for it in all_items:
@@ -520,6 +523,51 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             "success": True,
         }
 
+    async def _inquiry_item_rows_for_write(
+        self, tenant_id: int, items: Sequence[PurchaseInquiryItemCreate]
+    ) -> List[Dict[str, Any]]:
+        """询价明细落库行（建单与保存共用）。
+
+        行号沿用请求里的行号（请购下推带来源申请行行号），没给时按明细顺序落行；
+        规格/型号以物料主数据为准；
+        副数量三字段与往来料号/品名带请求值（此前这两组只建了列、落库时被丢）。
+        """
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            overwrite_line_spec_model_from_material,
+        )
+
+        rows = await overwrite_line_spec_model_from_material(
+            tenant_id, [item.model_dump() for item in items]
+        )
+        out: List[Dict[str, Any]] = []
+        for idx, row in enumerate(rows, start=1):
+            try:
+                requested_line_no = int(row.get("line_no") or 0)
+            except (TypeError, ValueError):
+                requested_line_no = 0
+            out.append(
+                {
+                    "line_no": requested_line_no if requested_line_no > 0 else idx,
+                    "material_id": row["material_id"],
+                    "material_code": row["material_code"],
+                    "material_name": row["material_name"],
+                    "material_spec": row["material_spec"],
+                    "material_model": row.get("material_model"),
+                    "partner_material_code": row.get("partner_material_code"),
+                    "partner_material_name": row.get("partner_material_name"),
+                    "unit": row["unit"] or "件",
+                    "quantity": row["quantity"],
+                    "required_date": row["required_date"],
+                "source_requisition_item_id": row["source_requisition_item_id"],
+                "notes": row["notes"],
+                "attachments": row.get("attachments"),
+                "aux_quantity": row.get("aux_quantity"),
+                    "aux_unit": row.get("aux_unit"),
+                    "unit_conversion_rate": row.get("unit_conversion_rate"),
+                }
+            )
+        return out
+
     async def create_inquiry(
         self, tenant_id: int, data: PurchaseInquiryCreate, created_by: int
     ) -> PurchaseInquiryResponse:
@@ -567,6 +615,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 payment_method=data.payment_method,
                 payment_terms=data.payment_terms,
                 trade_mode=data.trade_mode,
+                price_type=data.price_type,
                 source_type=data.source_type,
                 source_id=data.source_id,
                 source_code=data.source_code,
@@ -579,19 +628,11 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 updated_by=created_by,
                 updated_by_name=creator_info["name"],
             )
-            for item in data.items:
+            for item_row in await self._inquiry_item_rows_for_write(tenant_id, data.items):
                 await PurchaseInquiryItem.create(
                     tenant_id=tenant_id,
                     inquiry_id=inquiry.id,
-                    material_id=item.material_id,
-                    material_code=item.material_code,
-                    material_name=item.material_name,
-                    material_spec=item.material_spec,
-                    unit=item.unit or "件",
-                    quantity=item.quantity,
-                    required_date=item.required_date,
-                    source_requisition_item_id=item.source_requisition_item_id,
-                    notes=item.notes,
+                    **item_row,
                 )
             for vendor in data.vendors:
                 await PurchaseInquiryVendor.create(
@@ -719,6 +760,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 "payment_method",
                 "payment_terms",
                 "trade_mode",
+                "price_type",
             )
             for field in header_edit_fields:
                 val = getattr(data, field, None)
@@ -780,6 +822,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 "payment_method",
                 "payment_terms",
                 "trade_mode",
+                "price_type",
                 "attachments",
             )
             for field in header_fields:
@@ -795,18 +838,11 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 total_qty = Decimal(0)
                 for item in data.items:
                     total_qty += item.quantity
+                for item_row in await self._inquiry_item_rows_for_write(tenant_id, data.items):
                     await PurchaseInquiryItem.create(
                         tenant_id=tenant_id,
                         inquiry_id=inquiry_id,
-                        material_id=item.material_id,
-                        material_code=item.material_code,
-                        material_name=item.material_name,
-                        material_spec=item.material_spec,
-                        unit=item.unit or "件",
-                        quantity=item.quantity,
-                        required_date=item.required_date,
-                        source_requisition_item_id=item.source_requisition_item_id,
-                        notes=item.notes,
+                        **item_row,
                     )
                 update_fields["total_quantity"] = total_qty
             if data.vendors is not None:
@@ -883,7 +919,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             tenant_id=tenant_id,
             id__in=selected_ids,
             purchase_order_id__isnull=True,
-        ).all()
+        ).order_by("requisition_id", "line_no", "id").all()
         if not pr_items:
             raise BusinessLogicError("没有可询价的申请行")
 
@@ -915,7 +951,13 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         )
         vendor_payload = [{"supplier_id": s.id, "supplier_name": s.name} for s in suppliers]
 
-        from apps.kuaizhizao.schemas.purchase_inquiry import PurchaseInquiryItemCreate, PurchaseInquiryVendorCreate
+        from apps.kuaizhizao.schemas.purchase_inquiry import PurchaseInquiryVendorCreate
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            partner_snapshot_fields_from_source_line,
+        )
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_for_push,
+        )
 
         primary = req_by_id[requisition_ids[0]]
         return PurchaseInquiryCreate(
@@ -930,6 +972,8 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             notes=notes,
             items=[
                 PurchaseInquiryItemCreate(
+                    # 行号、副数量、往来料号沿用申请行
+                    line_no=getattr(i, "line_no", None),
                     material_id=i.material_id,
                     material_code=i.material_code,
                     material_name=i.material_name,
@@ -939,6 +983,13 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                     required_date=i.required_date,
                     source_requisition_item_id=i.id,
                     notes=i.notes,
+                    attachments=getattr(i, "attachments", None),
+                    **document_line_dual_quantity_for_push(
+                        i,
+                        source_primary_qty=i.quantity,
+                        push_primary_qty=i.quantity,
+                    ),
+                    **partner_snapshot_fields_from_source_line(i),
                 )
                 for i in pr_items
             ],
@@ -1690,10 +1741,14 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         if not inq_by_id:
             return {"data": [], "total": 0}
 
-        items = await PurchaseInquiryItem.filter(
-            tenant_id=tenant_id,
-            inquiry_id__in=list(inq_by_id.keys()),
-        ).all()
+        items = (
+            await PurchaseInquiryItem.filter(
+                tenant_id=tenant_id,
+                inquiry_id__in=list(inq_by_id.keys()),
+            )
+            .order_by("inquiry_id", "line_no", "id")
+            .all()
+        )
         item_ids = [int(i.id) for i in items if i.id is not None]
         occupied_po, occupied_po_aux = await self._occupied_purchase_order_qty_by_inquiry_item_ids(
             tenant_id, item_ids
@@ -1744,13 +1799,18 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 "inquiry_code": inquiry.inquiry_code,
                 "document_date": document_date,
                 "inquiry_date": document_date,
+                "line_no": getattr(item, "line_no", None),
                 "material_id": item.material_id,
                 "material_code": material_code,
                 "material_name": material_name,
                 "material_spec": material_spec or None,
+                "material_model": getattr(item, "material_model", None),
+                "partner_material_code": getattr(item, "partner_material_code", None),
+                "partner_material_name": getattr(item, "partner_material_name", None),
                 "unit": item.unit or "件",
                 "required_date": str(item.required_date) if item.required_date else None,
                 "awarded_supplier_id": item.awarded_supplier_id,
+                "notes": item.notes,
             }
             enrich_pull_line_from_source_item(
                 row,
@@ -1808,14 +1868,32 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             id__in=inquiry_ids,
             deleted_at__isnull=True,
         ).all()
-        from apps.kuaizhizao.constants.price_type import DEFAULT_PURCHASE_PRICE_TYPE
+        from apps.kuaizhizao.constants.price_type import (
+            DEFAULT_PURCHASE_PRICE_TYPE,
+            normalize_price_type,
+        )
         from apps.kuaicaiwu.services.purchase_settlement import (
             normalize_po_tax_rate_to_percent,
+        )
+        from apps.kuaizhizao.utils.document_attachment_count import (
+            normalize_document_attachments_for_carry,
+        )
+        from apps.kuaizhizao.utils.document_line_material_snapshot import (
+            partner_snapshot_fields_from_source_line,
+        )
+        from apps.kuaizhizao.utils.material_dual_quantity_utils import (
+            document_line_dual_quantity_for_push,
+        )
+        from apps.kuaizhizao.utils.purchase_order_header_carry import (
+            supplier_header_contact_fields,
         )
         from apps.kuaizhizao.utils.purchase_order_line_amounts import (
             coalesce_purchase_tax_percent,
             load_price_amount_places,
             split_purchase_entered_line,
+        )
+        from apps.kuaizhizao.utils.sales_order_currency_carry import (
+            extract_sales_order_currency,
         )
 
         price_places, amount_places = await load_price_amount_places(tenant_id)
@@ -1824,6 +1902,19 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             raise NotFoundError("询价单不存在")
         for inquiry in inquiries:
             assert_purchase_inquiry_capability(inquiry, "push_purchase_order")
+
+        # 多张询价单合并转一张订单：订单头只有一个币种、一个价类，来源必须一致
+        header_terms = {
+            (
+                extract_sales_order_currency(inq)[0],
+                normalize_price_type(
+                    getattr(inq, "price_type", None), fallback=DEFAULT_PURCHASE_PRICE_TYPE
+                ),
+            )
+            for inq in inquiries
+        }
+        if len(header_terms) > 1:
+            raise BusinessLogicError("所选询价行的币种或价格类型不一致，无法合并为一张采购订单，请分开转单")
 
         awarded_supplier_ids = {
             int(i.awarded_supplier_id)
@@ -1855,12 +1946,46 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         po_items: List[PurchaseOrderItemCreate] = []
         line_inquiry_item_ids: List[int] = []
 
+        # 请购行上的来源回链（销售预测 / 需求计算 / 工单）与采购类型经询价行带回，转单不断链
+        source_req_item_ids = sorted(
+            {int(i.source_requisition_item_id) for i in ordered_items if i.source_requisition_item_id}
+        )
+        req_lineage_by_inquiry_item: Dict[int, Any] = {}
+        primary_order_type: Optional[str] = None
+        if source_req_item_ids:
+            from apps.kuaizhizao.constants.purchase_order_type import normalize_purchase_order_type
+
+            source_req_items = await PurchaseRequisitionItem.filter(
+                tenant_id=tenant_id, id__in=source_req_item_ids
+            ).all()
+            req_item_by_id = {int(r.id): r for r in source_req_items}
+            for item in ordered_items:
+                src = req_item_by_id.get(int(item.source_requisition_item_id or 0))
+                if src is not None and item.id is not None:
+                    req_lineage_by_inquiry_item[int(item.id)] = src
+            source_req_header_ids = sorted({int(r.requisition_id) for r in req_item_by_id.values()})
+            if source_req_header_ids:
+                source_req_headers = await PurchaseRequisition.filter(
+                    tenant_id=tenant_id, id__in=source_req_header_ids
+                ).all()
+                req_header_by_id = {int(r.id): r for r in source_req_headers}
+                # 多张申请合并时以所选首行所在的申请为准
+                for item in ordered_items:
+                    src = req_lineage_by_inquiry_item.get(int(item.id or 0))
+                    header = req_header_by_id.get(int(src.requisition_id)) if src else None
+                    if header is not None:
+                        primary_order_type = normalize_purchase_order_type(
+                            getattr(header, "order_type", None)
+                        )
+                        break
+
         for item in ordered_items:
             line_qty = Decimal(str(item.quantity or 0))
             occupied = occupied_po.get(int(item.id or 0), Decimal("0"))
             remaining = line_qty - occupied
             if remaining <= 0:
                 continue
+            lineage = req_lineage_by_inquiry_item.get(int(item.id or 0))
             quote_item = await PurchaseSupplierQuoteItem.get_or_none(
                 tenant_id=tenant_id, id=item.awarded_quote_item_id
             )
@@ -1876,21 +2001,28 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             delivery = quote_item.delivery_date if quote_item else item.required_date
             inq = inq_by_id[int(item.inquiry_id)]
             raw_tax = getattr(inq, "tax_rate", None)
+            # 税率是询价单的表头商务条款（全单一致），转单落到订单行
             tax_pct = (
                 coalesce_purchase_tax_percent()
                 if raw_tax is None
                 else normalize_po_tax_rate_to_percent(raw_tax)
             )
+            # 报价单价按询价单的价类解读
+            line_price_type = normalize_price_type(
+                getattr(inq, "price_type", None), fallback=DEFAULT_PURCHASE_PRICE_TYPE
+            )
             unit, excl, _tax, _incl = split_purchase_entered_line(
                 qty,
                 unit_price,
                 tax_pct,
-                DEFAULT_PURCHASE_PRICE_TYPE,
+                line_price_type,
                 price_places=price_places,
                 amount_places=amount_places,
             )
             po_items.append(
                 PurchaseOrderItemCreate(
+                    # 行号、副数量、往来料号沿用询价行
+                    line_no=getattr(item, "line_no", None),
                     material_id=item.material_id,
                     material_code=item.material_code,
                     material_name=item.material_name,
@@ -1906,7 +2038,20 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                     required_date=delivery or max_required,
                     source_type="PurchaseInquiry",
                     source_id=item.id,
+                    sales_forecast_item_id=getattr(lineage, "sales_forecast_item_id", None),
+                    demand_computation_item_id=getattr(lineage, "demand_computation_item_id", None),
+                    work_order_id=getattr(lineage, "work_order_id", None),
+                    work_order_code=getattr(lineage, "work_order_code", None),
                     notes=item.notes,
+                    attachments=normalize_document_attachments_for_carry(
+                        getattr(item, "attachments", None)
+                    ),
+                    **document_line_dual_quantity_for_push(
+                        item,
+                        source_primary_qty=line_qty,
+                        push_primary_qty=qty,
+                    ),
+                    **partner_snapshot_fields_from_source_line(item),
                 )
             )
             if item.id is not None:
@@ -1915,20 +2060,30 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         if not po_items:
             raise BusinessLogicError("所选明细的剩余可转数量均为 0，无法生成采购订单")
 
+        # 币种、汇率、价类取询价单表头（上面已校验所选询价单一致）
+        currency_code, exchange_rate = extract_sales_order_currency(primary)
         po_create = PurchaseOrderCreate(
             supplier_id=supplier_id,
             supplier_name=supplier_name,
             order_date=today,
             delivery_date=max_required,
-            order_type="标准采购",
+            # 采购类型沿用来源申请（资产 / 服务采购），没有来源申请时为标准采购
+            order_type=primary_order_type or "标准采购",
             status=DocumentStatus.DRAFT.value,
-            price_type=DEFAULT_PURCHASE_PRICE_TYPE,
+            price_type=normalize_price_type(
+                getattr(primary, "price_type", None), fallback=DEFAULT_PURCHASE_PRICE_TYPE
+            ),
+            currency=currency_code,
+            exchange_rate=exchange_rate,
             source_type="PurchaseInquiry",
             source_id=primary.id,
             department_id=getattr(primary, "department_id", None),
             department_name=getattr(primary, "department_name", None),
             notes=f"由询价单{source_codes}转单生成",
             items=po_items,
+            **supplier_header_contact_fields(
+                supplier_by_id.get(supplier_id) if supplier_id else None
+            ),
         )
         return [
             self._InquiryPoPlan(

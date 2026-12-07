@@ -88,6 +88,10 @@ class InventoryTransfer(BaseModel):
     remarks = fields.TextField(null=True, description="备注")
     attachments = fields.JSONField(null=True, description="附件列表")
 
+    # 经办部门（id + 名称快照）：没传时取制单人所在部门
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
+
     # 执行信息
     executed_by = fields.IntField(null=True, description="执行人ID")
     executed_by_name = fields.CharField(max_length=100, null=True, description="执行人姓名")
@@ -155,6 +159,9 @@ class InventoryTransferItem(DocumentLineDualQuantityMixin, BaseModel):
 
     # 关联信息
     transfer_id = fields.IntField(description="调拨单ID（关联InventoryTransfer）")
+
+    line_no = fields.IntField(default=1, description="行号")
+
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
     material_name = fields.CharField(max_length=200, description="物料名称")
@@ -176,6 +183,9 @@ class InventoryTransferItem(DocumentLineDualQuantityMixin, BaseModel):
 
     # 批次信息
     batch_no = fields.CharField(max_length=100, null=True, description="批次号（可选）")
+    # 所调批号的生产日期 / 有效期快照（建单时按批号档案取，执行调拨时带到调入仓台账）
+    production_date = fields.DateField(null=True, description="生产日期")
+    expiry_date = fields.DateField(null=True, description="有效期")
 
     # 序列号（启用序列号管理的物料调拨时必填；数量须与序列号个数一致）
     serial_numbers = fields.JSONField(null=True, description="序列号列表（JSON格式，存储多个序列号）")

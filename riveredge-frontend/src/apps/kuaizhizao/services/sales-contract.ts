@@ -11,6 +11,7 @@ import { apiRequest } from '../../../services/api';
 import type { DocumentPrintApiResult } from '../../../utils/printResponseHelpers';
 
 import type { BackendLifecycle } from '../utils/backendLifecycle';
+import type { DocumentAttachmentFile } from '../utils/documentAttachments';
 import type { SalesContractTermSnapshot } from './sales-contract-term';
 
 
@@ -41,6 +42,14 @@ export interface SalesContractItem {
   tax_rate?: number;
 
   total_amount: number;
+
+  /** 赠品行：单价与金额落 0，原单价转参考价 */
+  is_gift?: boolean;
+
+  gift_ref_unit_price?: number | string | null;
+
+  /** 行附件：订单补签合同 / 合同释放到订单时随行带走 */
+  attachments?: DocumentAttachmentFile[] | null;
 
   delivery_date?: string;
 
@@ -95,6 +104,9 @@ export interface SalesContract {
 
   customer_phone?: string;
 
+  /** 项目名称：释放到订单时带走，订单补签合同也带过来 */
+  project_name?: string | null;
+
   contract_date?: string;
 
   valid_from?: string;
@@ -104,6 +116,9 @@ export interface SalesContract {
   total_quantity?: number;
 
   total_amount?: number;
+  /** 未税金额 / 税额：明细行金额按行税率拆分汇总（折扣前），后端派生；金额总框合同为 0 */
+  untaxed_amount?: number | null;
+  tax_amount?: number | null;
 
   /** 整单优惠金额（从价税合计扣减，不改明细单价） */
   discount_amount?: number;
@@ -142,6 +157,11 @@ export interface SalesContract {
   salesman_id?: number;
 
   salesman_name?: string;
+
+  /** 部门快照：没传取业务员所在部门，再取制单人所在部门 */
+  department_id?: number | null;
+
+  department_name?: string | null;
 
   notes?: string;
 

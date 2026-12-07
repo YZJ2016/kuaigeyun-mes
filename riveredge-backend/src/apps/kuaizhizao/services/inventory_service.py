@@ -1331,8 +1331,13 @@ class InventoryService:
         base_quantity: Optional[Decimal] = None,
         warehouse_id: Optional[int] = None,
         warehouse_name: Optional[str] = None,
+        location_code: Optional[str] = None,
     ) -> None:
-        """盘点等场景直接设定批次数量；与 increase 相同需处理软删行与并发 insert。"""
+        """盘点等场景直接设定批次数量；与 increase 相同需处理软删行与并发 insert。
+
+        location_code 是台账行唯一键里的库位维度：传了（空串 = 未分库位行）只设定该库位行；
+        同一批次按库位分多行记账时，不传会落到任意一行。
+        """
         from apps.kuaizhizao.utils.ledger_dual_quantity_utils import ledger_aux_quantity_from_base
         from apps.master_data.models.material_batch import MaterialBatch
         from apps.master_data.models.material import Material
@@ -1342,12 +1347,21 @@ class InventoryService:
         wh_name = (str(warehouse_name or "").strip() or None)
         if wh_id > 0 and not wh_name:
             wh_name = await InventoryService._resolve_warehouse_name(wh_id)
-        batch = await MaterialBatch.filter(
-            tenant_id=tenant_id,
-            material_id=material_id,
-            batch_no=bn,
-            warehouse_id=wh_id,
-        ).select_for_update().first()
+        location_filter: Dict[str, Any] = (
+            {"location_code": str(location_code)} if location_code is not None else {}
+        )
+
+        async def _lock_target_row():
+            # 未删除的行优先（deleted_at 升序 NULL 在前），其次按 id，保证多行时取到的是确定的一行
+            return await MaterialBatch.filter(
+                tenant_id=tenant_id,
+                material_id=material_id,
+                batch_no=bn,
+                warehouse_id=wh_id,
+                **location_filter,
+            ).select_for_update().order_by("deleted_at", "id").first()
+
+        batch = await _lock_target_row()
         base_q = base_quantity if base_quantity is not None else quantity
         material = await Material.get_or_none(
             tenant_id=tenant_id, id=material_id, deleted_at__isnull=True
@@ -1380,14 +1394,10 @@ class InventoryService:
                     status="in_stock" if quantity > 0 else "out_stock",
                     warehouse_id=wh_id,
                     warehouse_name=wh_name,
+                    **location_filter,
                 )
         except IntegrityError:
-            batch = await MaterialBatch.filter(
-                tenant_id=tenant_id,
-                material_id=material_id,
-                batch_no=bn,
-                warehouse_id=wh_id,
-            ).select_for_update().first()
+            batch = await _lock_target_row()
             if not batch:
                 raise
             if batch.deleted_at is not None:
@@ -2999,6 +3009,7 @@ class InventoryService:
         warehouse_id: Optional[int] = None,
         batch_no: Optional[str] = None,
         reason: Optional[str] = None,
+        location_code: Optional[str] = None,
     ) -> bool:
         """
         盘点调整库存（直接设置为指定数量，或增减）
@@ -3006,6 +3017,7 @@ class InventoryService:
         Args:
             quantity: 调整后数量（或调整量，由 reason 语义决定，此处为调整后数量）
             reason: 调整原因（如 stocktaking）
+            location_code: 盘点明细记录的库位编码（空串 = 未分库位行）；传了只设定该库位的台账行
 
         Returns:
             是否成功
@@ -3045,6 +3057,7 @@ class InventoryService:
                     quantity=inv_qty,
                     base_quantity=base_qty,
                     warehouse_id=warehouse_id,
+                    location_code=location_code,
                 )
                 logger.info(
                     f"InventoryService.adjust_inventory: tenant={tenant_id} "

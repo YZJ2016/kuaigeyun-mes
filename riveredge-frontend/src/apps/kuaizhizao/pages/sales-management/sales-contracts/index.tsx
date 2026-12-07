@@ -90,6 +90,8 @@ import {
 
   Table,
 
+  Tag,
+
   Tooltip,
 
   Typography,
@@ -268,6 +270,11 @@ import {
   buildMaterialModelSpecColumns,
   buildPartnerMaterialLineColumns,
 } from '../shared/materialLineColumns';
+import {
+  formatVariantAttributesSummary,
+  parseVariantAttributesValue,
+} from '../../../../master-data/components/VariantAttributeFields';
+import { mapGiftFieldsForSubmit } from '../../../utils/giftLineUi';
 import { SalesDocumentSalesmanField } from '../shared/SalesDocumentSalesmanField';
 import { searchUserDisplay, type User } from '../../../../../services/user';
 import { displayItemsToUsers } from '../../../../../utils/userDisplay';
@@ -277,6 +284,7 @@ import { flattenDocumentDetailRows } from '../../shared/detailTableFlatRows';
 import { isAutoGenerateEnabled, getPageRuleCode } from '../../../../../utils/codeRulePage';
 import { testGenerateCode, getCodeRulePageConfig, generateCode } from '../../../../../services/codeRule';
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
+import { buildDocumentLineAttachmentsDrawerColumn } from '../../../components/documentLineAttachmentsColumns';
 import {
   appendDocumentAttachmentsToSupplementary,
   documentAttachmentsFromRecord,
@@ -709,12 +717,21 @@ const SalesContractsPage: React.FC = () => {
 
       if (items[index]) {
 
-        items[index] = {
-          ...items[index],
-          unit_price: up,
-          tax_rate: taxRate,
-          variant_attributes: attrs ?? items[index].variant_attributes,
-        };
+        // 赠品行单价保持 0，取到的价记到参考价上
+
+        items[index] = items[index].is_gift
+          ? {
+              ...items[index],
+              gift_ref_unit_price: up,
+              tax_rate: taxRate,
+              variant_attributes: attrs ?? items[index].variant_attributes,
+            }
+          : {
+              ...items[index],
+              unit_price: up,
+              tax_rate: taxRate,
+              variant_attributes: attrs ?? items[index].variant_attributes,
+            };
 
         formRef.current?.setFieldsValue({ items });
 
@@ -1010,6 +1027,8 @@ const SalesContractsPage: React.FC = () => {
       messageApi.error(t('app.kuaizhizao.salesContract.selectCustomerRequired'));
       throw new Error('contract_customer_name_required');
     }
+    // 联系人 / 电话 / 收货地址 / 发货方式：随合同带到订单，条款模板的占位也取这几个值
+    const headerText = (key: string) => String(values[key] ?? '').trim() || undefined;
 
     const validFrom = toApiDateString(values.valid_from) || contractDate;
     const validTo = toApiDateString(values.valid_to);
@@ -1038,6 +1057,11 @@ const SalesContractsPage: React.FC = () => {
         enter_line_items: false,
         customer_id: customerId,
         customer_name: customerName,
+        customer_contact: headerText('customer_contact'),
+        customer_phone: headerText('customer_phone'),
+        project_name: headerText('project_name'),
+        shipping_address: headerText('shipping_address'),
+        shipping_method: headerText('shipping_method'),
         contract_date: contractDate,
         valid_from: validFrom,
         valid_to: validTo,
@@ -1079,6 +1103,11 @@ const SalesContractsPage: React.FC = () => {
       enter_line_items: true,
       customer_id: customerId,
       customer_name: customerName,
+      customer_contact: headerText('customer_contact'),
+      customer_phone: headerText('customer_phone'),
+      project_name: headerText('project_name'),
+      shipping_address: headerText('shipping_address'),
+      shipping_method: headerText('shipping_method'),
       contract_date: contractDate,
       valid_from: toApiDateString(values.valid_from),
       valid_to: toApiDateString(values.valid_to),
@@ -1095,6 +1124,8 @@ const SalesContractsPage: React.FC = () => {
       discount_amount: Number(values.discount_amount ?? 0) || 0,
       items: validItems.map((it: any) => {
         const resolved = resolveContractLineMaterialFields(it, materialList);
+        const giftFields = mapGiftFieldsForSubmit(it);
+        const giftRefPrice = Number(it.gift_ref_unit_price);
         return {
           material_id: Number(it.material_id),
           material_code: resolved.material_code,
@@ -1106,18 +1137,28 @@ const SalesContractsPage: React.FC = () => {
           material_unit: resolved.material_unit,
           ...pickDocumentLineDualQuantityFields(it as Record<string, unknown>),
           contract_quantity: Number(it.contract_quantity),
-          unit_price: Number(it.unit_price),
+          // 赠品行：单价与金额落 0，原单价进参考价
+          unit_price: Number(giftFields.unit_price),
+          is_gift: giftFields.is_gift,
+          gift_ref_unit_price:
+            giftFields.is_gift && Number.isFinite(giftRefPrice) && giftRefPrice > 0
+              ? giftRefPrice
+              : undefined,
           tax_rate: Number(it.tax_rate ?? 0),
-          total_amount: calcContractLineAmounts(
-            it.contract_quantity,
-            it.unit_price,
-            it.tax_rate,
-            values.price_type,
-            it.item_amount,
-            it.is_gift,
-          ).incl,
+          total_amount: giftFields.is_gift
+            ? 0
+            : calcContractLineAmounts(
+                it.contract_quantity,
+                it.unit_price,
+                it.tax_rate,
+                values.price_type,
+                it.item_amount,
+                it.is_gift,
+              ).incl,
           delivery_date: toApiDateString(it.delivery_date),
           variant_attributes: it.variant_attributes,
+          // 行附件：订单补签合同 / 合同释放到订单时随行带走
+          attachments: normalizeDocumentAttachments(it.attachments),
           notes: it.notes,
         };
       }),
@@ -1146,6 +1187,12 @@ const SalesContractsPage: React.FC = () => {
         enter_line_items: copy ? copy.enter_line_items !== false : true,
         customer_id: copy?.customer_id,
         customer_name: copy?.customer_name,
+        customer_contact: copy?.customer_contact,
+        customer_phone: copy?.customer_phone,
+        project_name: copy?.project_name,
+        payment_terms: copy?.payment_terms,
+        shipping_address: copy?.shipping_address,
+        shipping_method: copy?.shipping_method,
         salesman_id: copy?.salesman_id,
         salesman_name: copy?.salesman_name,
         notes: copy?.notes,
@@ -1157,6 +1204,7 @@ const SalesContractsPage: React.FC = () => {
               ? copiedItems.map((it: Record<string, any>) => ({
                   ...it,
                   delivery_date: it.delivery_date ? dayjs(it.delivery_date) : undefined,
+                  attachments: mapAttachmentsToUploadList(it.attachments),
                 }))
               : [{ ...defaultContractItem }],
       });
@@ -1205,6 +1253,12 @@ const SalesContractsPage: React.FC = () => {
           contract_code: data.contract_code,
           customer_id: data.customer_id,
           customer_name: data.customer_name,
+          customer_contact: data.customer_contact,
+          customer_phone: data.customer_phone,
+          project_name: data.project_name,
+          payment_terms: data.payment_terms,
+          shipping_address: data.shipping_address,
+          shipping_method: data.shipping_method,
           contract_date: data.contract_date ? dayjs(data.contract_date) : undefined,
           valid_from: data.valid_from ? dayjs(data.valid_from) : undefined,
           valid_to: data.valid_to ? dayjs(data.valid_to) : undefined,
@@ -1225,6 +1279,7 @@ const SalesContractsPage: React.FC = () => {
                 ? data.items!.map((it) => ({
                     ...it,
                     delivery_date: it.delivery_date ? dayjs(it.delivery_date) : undefined,
+                    attachments: mapAttachmentsToUploadList(it.attachments),
                   }))
                 : [{ ...defaultContractItem }],
         });
@@ -1600,8 +1655,58 @@ const SalesContractsPage: React.FC = () => {
                   }}
                 />
               </Col>
-              <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
-              <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormText
+                  name="customer_contact"
+                  label={t('field.customer.contactPerson')}
+                  fieldProps={{ maxLength: 100 }}
+                />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormText
+                  name="customer_phone"
+                  label={t('field.customer.phone')}
+                  fieldProps={{ maxLength: 50 }}
+                />
+              </Col>
+            </Row>
+            {/* 交付：收货地址 / 发货方式随合同带到订单（条款模板的联系人 / 地址占位也取这两个值） */}
+            <Row gutter={16} wrap={false}>
+              <Col flex="2 1 0" style={{ minWidth: 0 }}>
+                <ProFormText
+                  name="shipping_address"
+                  label={t('app.kuaizhizao.salesOrder.shippingAddress')}
+                  placeholder={t('app.kuaizhizao.quotation.form.shippingAddressPlaceholder')}
+                  fieldProps={{ maxLength: 500 }}
+                />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <DictionarySelect
+                  dictionaryCode="SHIPPING_METHOD"
+                  name="shipping_method"
+                  label={t('app.kuaizhizao.salesOrder.shippingMethod')}
+                  placeholder={t('app.kuaizhizao.salesOrder.selectShippingMethod')}
+                  formRef={formRef}
+                  valueEqualsLabel={false}
+                />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormText
+                  name="project_name"
+                  label={t('field.document.projectName')}
+                  fieldProps={{ maxLength: 200 }}
+                />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                {/* 付款条件与报价单同口径（字典项显示值即存值），随合同释放带到订单 */}
+                <DictionarySelect
+                  dictionaryCode="PAYMENT_TERMS"
+                  name="payment_terms"
+                  label={t('app.kuaizhizao.salesOrder.paymentTerms')}
+                  placeholder={t('app.kuaizhizao.quotation.form.selectPaymentTerms')}
+                  formRef={formRef}
+                />
+              </Col>
             </Row>
           </div>
         </div>
@@ -2123,6 +2228,13 @@ const SalesContractsPage: React.FC = () => {
           salesContractCopy: {
             customer_id: data.customer_id,
             customer_name: data.customer_name,
+            // 复制新建要把联系人 / 电话 / 收货地址 / 发货方式 / 项目名称一起带过去（此前这几项没进复制状态）
+            customer_contact: data.customer_contact,
+            customer_phone: data.customer_phone,
+            shipping_address: data.shipping_address,
+            shipping_method: data.shipping_method,
+            project_name: data.project_name,
+            payment_terms: data.payment_terms,
             valid_from: data.valid_from,
             valid_to: data.valid_to,
             price_type: data.price_type,
@@ -2376,9 +2488,30 @@ const SalesContractsPage: React.FC = () => {
             secondaryCopyable={false}
             uniformText
             primaryBadge={t('common.start')}
-            secondaryBadge={t('common.end')}
-          />
-        ),
+          secondaryBadge={t('common.end')}
+        />
+      ),
+      },
+
+      {
+        title: t('app.kuaizhizao.salesOrder.salesman'),
+        dataIndex: 'salesman_name',
+        width: 96,
+        minWidth: 96,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+      },
+      {
+        title: t('field.document.department'),
+        dataIndex: 'department_name',
+        width: 120,
+        minWidth: 120,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
       },
 
       {
@@ -2696,11 +2829,41 @@ const SalesContractsPage: React.FC = () => {
 
     { title: t('app.kuaizhizao.salesContract.customer'), dataIndex: 'customer_name' },
 
+    { title: t('field.customer.contactPerson'), dataIndex: 'customer_contact' },
+
+    { title: t('field.customer.phone'), dataIndex: 'customer_phone' },
+
     { title: t('app.kuaizhizao.salesContract.contractDate'), dataIndex: 'contract_date', valueType: 'date' },
 
     { title: t('app.kuaizhizao.salesContract.validFrom'), dataIndex: 'valid_from', valueType: 'date' },
 
     { title: t('app.kuaizhizao.salesContract.validTo'), dataIndex: 'valid_to', valueType: 'date' },
+
+    {
+      title: t('app.kuaizhizao.salesOrder.shippingMethod'),
+      dataIndex: 'shipping_method',
+      render: (_, r) => {
+        const text = String(r.shipping_method ?? '').trim();
+        if (!text) return '—';
+        return <DictionaryLabel dictionaryCode="SHIPPING_METHOD" value={text} notFoundPlaceholder={text} />;
+      },
+    },
+
+    { title: t('app.kuaizhizao.salesOrder.shippingAddress'), dataIndex: 'shipping_address', span: 3 },
+
+    // 项目名称：随合同释放带到订单，订单补签合同也带过来
+    { title: t('field.document.projectName'), dataIndex: 'project_name' },
+
+    {
+      // 付款条件：随合同释放带到订单
+      title: t('app.kuaizhizao.salesOrder.paymentTerms'),
+      dataIndex: 'payment_terms',
+      render: (_, r) => {
+        const text = String(r.payment_terms ?? '').trim();
+        if (!text) return '—';
+        return <DictionaryLabel dictionaryCode="PAYMENT_TERMS" value={text} notFoundPlaceholder={text} />;
+      },
+    },
 
     {
 
@@ -2762,6 +2925,38 @@ const SalesContractsPage: React.FC = () => {
 
     },
 
+    // 未税金额 / 税额：合同行金额按行税率拆分汇总（后端派生；金额总框合同为 0）
+    {
+      title: t('field.document.untaxedAmount'),
+      dataIndex: 'untaxed_amount',
+      render: (_, r) =>
+        r.untaxed_amount == null ? (
+          '—'
+        ) : (
+          <AmountDisplay
+            resource={SC}
+            fieldName="untaxed_amount"
+            value={r.untaxed_amount}
+            prefix={resolveDocumentCurrencyInputPrefix(r.currency_code)}
+          />
+        ),
+    },
+    {
+      title: t('field.document.taxAmount'),
+      dataIndex: 'tax_amount',
+      render: (_, r) =>
+        r.tax_amount == null ? (
+          '—'
+        ) : (
+          <AmountDisplay
+            resource={SC}
+            fieldName="tax_amount"
+            value={r.tax_amount}
+            prefix={resolveDocumentCurrencyInputPrefix(r.currency_code)}
+          />
+        ),
+    },
+
     {
 
       title: t('app.kuaizhizao.salesContract.releasedAmount'),
@@ -2813,6 +3008,9 @@ const SalesContractsPage: React.FC = () => {
     { title: t('app.kuaizhizao.salesOrder.exchangeRate'), dataIndex: 'exchange_rate' },
 
     { title: salesCommonLabels.salesman, dataIndex: 'salesman_name' },
+
+    // 部门快照：建单时按业务员所在部门（没有则制单人所在部门）落库
+    { title: t('field.document.department'), dataIndex: 'department_name' },
 
     { title: t('common.remark'), dataIndex: 'notes', span: 3 },
 
@@ -3236,18 +3434,41 @@ const SalesContractsPage: React.FC = () => {
 
                     { title: t('app.kuaizhizao.salesOrder.materialCode'), dataIndex: 'material_code', width: 120 },
 
-                    { title: t('app.kuaizhizao.salesOrder.materialName'), dataIndex: 'material_name', ellipsis: true },
+                    {
+                      title: t('app.kuaizhizao.salesOrder.materialName'),
+                      dataIndex: 'material_name',
+                      ellipsis: true,
+                      // 赠品行（单价与金额为 0）标出来
+                      render: (value: unknown, record: SalesContractItem) => (
+                        <span>
+                          {String(value ?? '')}
+                          {record.is_gift ? (
+                            <Tag color="orange" style={{ marginLeft: 6 }}>{t('app.kuaizhizao.sales.isGift')}</Tag>
+                          ) : null}
+                        </span>
+                      ),
+                    },
 
                     { title: t('app.kuaizhizao.salesOrder.spec', '规格'), dataIndex: 'material_spec', width: 100, ellipsis: true },
 
                     { title: t('app.master-data.materials.model', '型号'), dataIndex: 'material_model', width: 100, ellipsis: true },
 
+                    // 标题收窄成节点：带着 ProColumns 的函数式标题类型会让本数组后面的列都失去上下文类型
                     ...buildPartnerMaterialLineColumns(t, 'customer', { readOnly: true, width: 110 }).map((col) => ({
-                      title: col.title,
+                      title: col.title as React.ReactNode,
                       dataIndex: col.dataIndex as string,
                       width: col.width,
                       ellipsis: true,
                     })),
+
+                    {
+                      title: t('app.kuaizhizao.salesOrder.variantAttributes', '属性'),
+                      dataIndex: 'variant_attributes',
+                      width: 140,
+                      ellipsis: true,
+                      render: (value: unknown) =>
+                        formatVariantAttributesSummary(parseVariantAttributesValue(value)) || '—',
+                    },
 
                     { title: t('app.kuaizhizao.salesContract.contractQuantity'), dataIndex: 'contract_quantity', width: 100, align: 'right' as const, render: formatQuantity },
 
@@ -3269,6 +3490,9 @@ const SalesContractsPage: React.FC = () => {
                     { title: t('app.kuaizhizao.salesContract.unitPrice'), dataIndex: 'unit_price', width: 100, align: 'right' as const, render: (v) => formatCurrencyPrice(v) },
 
                     { title: t('app.kuaizhizao.salesContract.amount'), dataIndex: 'total_amount', width: 120, align: 'right' as const, render: (v) => formatCurrencyAmount(v) },
+
+                    // 行附件：订单补签合同 / 合同释放到订单时随行带走（明细只读表用宽松列类型，同副数量列）
+                    buildDocumentLineAttachmentsDrawerColumn(t, 'sales_contract_attachments') as Record<string, unknown>,
 
                   ]}
 

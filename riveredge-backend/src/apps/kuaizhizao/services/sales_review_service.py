@@ -47,6 +47,7 @@ from apps.kuaizhizao.utils.document_line_material_snapshot import (
     partner_snapshot_fields_from_source_line,
     snapshot_kwargs_for_orm,
 )
+from apps.kuaizhizao.utils.document_staff_snapshot import resolve_department_snapshot
 from apps.kuaizhizao.utils.material_dual_quantity_utils import (
     document_line_dual_quantity_for_push,
     document_line_dual_quantity_write_kwargs,
@@ -70,6 +71,15 @@ SALES_REVIEW_SORTABLE_FIELDS = frozenset(
         "total_amount",
     }
 )
+
+# 评审紧急程度存 low / normal / high（早期另有 urgent）；订单优先级四档一一对应，normal 不必映射
+_REVIEW_URGENCY_TO_ORDER_PRIORITY = {"low": "low", "high": "high", "urgent": "urgent"}
+
+
+def order_priority_from_review_urgency(urgency: Optional[str]) -> str:
+    """订单评审紧急程度 → 销售订单优先级（评审的「高」不能降成订单的「正常」）。"""
+    key = str(urgency or "").strip().lower()
+    return _REVIEW_URGENCY_TO_ORDER_PRIORITY.get(key, "normal")
 
 def _audit_update_kwargs(user: User) -> Dict[str, Any]:
     """filter().update 用：写入 updated_by + updated_by_name。"""
@@ -209,16 +219,25 @@ class SalesReviewService(AppBaseService):
 
         total_qty = Decimal("0")
         total_amt = Decimal("0")
+        split_lines: list[dict] = []
         for idx, it in enumerate(items, start=1):
             qty = Decimal(str(it.quantity or 0))
             price = Decimal(str(it.unit_price or 0))
             line_tax = Decimal(str(getattr(it, "tax_rate", 0) or 0))
+            # 赠品行：单价归零、行金额为 0，正数单价转作参考价（与合同 / 销售订单行同规则）
+            is_gift = bool(getattr(it, "is_gift", False))
+            gift_ref = getattr(it, "gift_ref_unit_price", None)
+            if is_gift:
+                if gift_ref is None and price > 0:
+                    gift_ref = price
+                price = Decimal("0")
             # 行金额按表头价类落库（含税存价税合计、不含税存未税金额），下推订单口径一致
-            amt = stored_sales_line_amount(qty, price, line_tax, price_type).quantize(
-                Decimal("0.0001"), rounding=ROUND_HALF_UP
-            )
+            amt = stored_sales_line_amount(
+                qty, price, line_tax, price_type, is_gift=is_gift
+            ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
             total_qty += qty
             total_amt += amt
+            split_lines.append({"total_amount": amt, "tax_rate": line_tax})
             line_snapshot = {
                 "material_spec": it.material_spec,
                 "material_model": getattr(it, "material_model", None),
@@ -243,12 +262,22 @@ class SalesReviewService(AppBaseService):
                 unit_price=price,
                 tax_rate=line_tax,
                 amount=amt,
+                is_gift=is_gift,
+                gift_ref_unit_price=gift_ref,
+                variant_attributes=getattr(it, "variant_attributes", None),
+                attachments=it.attachments,
                 # 行交期：行没填时以表头交期作默认值并落在行上，下推销售订单只读行
                 delivery_date=it.delivery_date or header_delivery_date,
                 tech_requirements=it.tech_requirements,
                 notes=it.notes,
                 created_by=created_by,
             )
+        # 未税金额 / 税额：这里是评审行的唯一写入点，落行后同步拆分到表头（折扣前）
+        from apps.kuaizhizao.utils.sales_header_amount_split import header_amount_split
+
+        await SalesReview.filter(id=review_id).update(
+            **header_amount_split(split_lines, price_type=price_type)
+        )
         return total_qty, total_amt
 
     async def _load_items(self, tenant_id: int, review_id: int) -> List[SalesReviewItemResponse]:
@@ -273,6 +302,10 @@ class SalesReviewService(AppBaseService):
                 unit_price=r.unit_price,
                 tax_rate=r.tax_rate,
                 amount=r.amount,
+                is_gift=bool(getattr(r, "is_gift", False)),
+                gift_ref_unit_price=getattr(r, "gift_ref_unit_price", None),
+                variant_attributes=getattr(r, "variant_attributes", None),
+                attachments=getattr(r, "attachments", None),
                 delivery_date=r.delivery_date,
                 tech_requirements=r.tech_requirements,
                 notes=r.notes,
@@ -332,6 +365,9 @@ class SalesReviewService(AppBaseService):
             settlement_method=row.settlement_method,
             payment_cycle=row.payment_cycle,
             delivery_location=row.delivery_location,
+            # 未税金额 / 税额：落明细时由行金额拆分汇总到表头
+            untaxed_amount=getattr(row, "untaxed_amount", None),
+            tax_amount=getattr(row, "tax_amount", None),
             transport_method=row.transport_method,
             material_desc=row.material_desc,
             spec_desc=row.spec_desc,
@@ -499,6 +535,16 @@ class SalesReviewService(AppBaseService):
 
         salesman_id = data.salesman_id or current_user.id
         salesman_name = data.salesman_name or await self.get_user_name(salesman_id)
+        # 发起部门：传了用部门主数据的名称快照，没传取发起人所在部门、再取业务员所在部门
+        department = await resolve_department_snapshot(
+            department_id=(
+                data.department_id
+                if "department_id" in (getattr(data, "model_fields_set", set()) or set())
+                else None
+            ),
+            staff_user_id=current_user.id,
+            fallback_user_id=salesman_id,
+        )
         dept_plan = await self._normalize_review_dept_plan(
             tenant_id, data.review_dept_plan, require_non_empty=False
         )
@@ -535,8 +581,8 @@ class SalesReviewService(AppBaseService):
                 customer_follow_up_id=data.customer_follow_up_id,
                 salesman_id=salesman_id,
                 salesman_name=salesman_name,
-                department_id=data.department_id,
-                department_name=(data.department_name or "").strip() or None,
+                department_id=department["department_id"],
+                department_name=department["department_name"],
                 price_type=data.price_type,
                 currency_code=(data.currency_code or "").strip() or None,
                 exchange_rate=Decimal(str(data.exchange_rate)),
@@ -656,15 +702,27 @@ class SalesReviewService(AppBaseService):
         rows = await SalesReviewItem.filter(tenant_id=tenant_id, sales_review_id=review_id).all()
         total_qty = Decimal("0")
         total_amt = Decimal("0")
+        split_rows: list[dict] = []
         for r in rows:
             qty = Decimal(str(r.quantity or 0))
             amt = stored_sales_line_amount(
-                qty, r.unit_price, r.tax_rate or Decimal("0"), price_type
+                qty,
+                r.unit_price,
+                r.tax_rate or Decimal("0"),
+                price_type,
+                is_gift=bool(getattr(r, "is_gift", False)),
             ).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
             total_qty += qty
             total_amt += amt
+            split_rows.append({"total_amount": amt, "tax_rate": r.tax_rate or Decimal("0")})
             if amt != (r.amount or Decimal("0")):
                 await SalesReviewItem.filter(id=r.id).update(amount=amt)
+        # 价类变了，表头未税金额 / 税额按新价类重新拆分
+        from apps.kuaizhizao.utils.sales_header_amount_split import header_amount_split
+
+        await SalesReview.filter(id=review_id).update(
+            **header_amount_split(split_rows, price_type=price_type)
+        )
         return total_qty, total_amt
 
     async def delete(self, tenant_id: int, review_id: int, current_user: User) -> None:
@@ -1175,6 +1233,12 @@ class SalesReviewService(AppBaseService):
                 # 税率读评审行自己（评审行没填即 0），不再写死
                 tax_rate=Decimal(str(getattr(it, "tax_rate", 0) or 0)),
                 item_amount=it.amount,
+                # 赠品标记 / 赠品参考单价 / 变体属性 / 行附件随评审行带到订单行
+                # （此前评审行没有这些列，赠品行到订单变收费行、配置件属性与行附件丢失）
+                is_gift=bool(getattr(it, "is_gift", False)),
+                gift_ref_unit_price=getattr(it, "gift_ref_unit_price", None),
+                variant_attributes=getattr(it, "variant_attributes", None),
+                attachments=getattr(it, "attachments", None),
                 notes=it.tech_requirements or it.notes,
             )
             for it in items
@@ -1194,8 +1258,14 @@ class SalesReviewService(AppBaseService):
             review_status=ReviewStatus.PENDING,
             salesman_id=row.salesman_id,
             salesman_name=row.salesman_name,
+            # 部门随评审带到订单
+            department_id=getattr(row, "department_id", None),
+            department_name=getattr(row, "department_name", None),
             shipping_address=row.delivery_location,
             shipping_method=row.transport_method,
+            # 项目名称 / 优先级：评审的项目名称与紧急程度带到订单（订单优先级四档，与工单同一套取值）
+            project_name=row.project_name,
+            priority=order_priority_from_review_urgency(row.urgency),
             payment_terms=row.payment_cycle or row.settlement_method,
             currency_code=row.currency_code,
             exchange_rate=row.exchange_rate,

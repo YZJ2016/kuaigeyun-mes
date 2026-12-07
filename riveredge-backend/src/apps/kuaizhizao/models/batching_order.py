@@ -10,6 +10,9 @@ Date: 2026-02-28
 
 from tortoise import fields
 from core.models.base import BaseModel
+from apps.kuaizhizao.models.mixins.document_line_dual_quantity import (
+    DocumentLineDualQuantityMixin,
+)
 
 
 class BatchingOrder(BaseModel):
@@ -58,6 +61,9 @@ class BatchingOrder(BaseModel):
     work_order_id = fields.IntField(null=True, description="关联工单ID")
     work_order_code = fields.CharField(max_length=50, null=True, description="关联工单编码")
     production_plan_id = fields.IntField(null=True, description="关联生产计划ID")
+    # 领用部门：没传时取制单人所在部门
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
 
     batching_date = fields.DatetimeField(description="配料日期")
     status = fields.CharField(max_length=20, default="draft", description="状态（draft/picking/completed/cancelled）")
@@ -80,7 +86,7 @@ class BatchingOrder(BaseModel):
         return f"{self.code} - {self.warehouse_name}"
 
 
-class BatchingOrderItem(BaseModel):
+class BatchingOrderItem(DocumentLineDualQuantityMixin, BaseModel):
     """
     配料单明细模型
 
@@ -88,17 +94,20 @@ class BatchingOrderItem(BaseModel):
 
     Attributes:
         batching_order_id: 配料单ID
+        line_no: 行号
         material_id: 物料ID
         material_code: 物料编码
         material_name: 物料名称
-        unit: 单位
+        material_spec: 物料规格
+        unit: 单位（规范名 material_unit；统一落单位目录名称）
         required_quantity: 需求数量
         picked_quantity: 已拣数量
-        warehouse_id: 仓库ID
-        warehouse_name: 仓库名称
-        location_id: 库位ID（可选）
-        location_code: 库位编码（可选）
+        warehouse_id: 拣选仓库ID（确认备料时从这里扣减）
+        warehouse_name: 拣选仓库名称
+        location_id: 拣选库位ID（可选）
+        location_code: 拣选库位编码（可选）
         batch_no: 批次号（可选）
+        production_date / expiry_date: 所涉批号在批号档案里的快照
         status: 状态（pending/picked）
     """
 
@@ -114,10 +123,12 @@ class BatchingOrderItem(BaseModel):
 
     id = fields.IntField(pk=True, description="主键ID")
     batching_order_id = fields.IntField(description="配料单ID")
+    line_no = fields.IntField(default=1, description="行号")
 
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
     material_name = fields.CharField(max_length=200, description="物料名称")
+    material_spec = fields.CharField(max_length=200, null=True, description="物料规格")
     unit = fields.CharField(max_length=20, default="", description="单位")
 
     required_quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="需求数量")
@@ -129,6 +140,8 @@ class BatchingOrderItem(BaseModel):
     location_code = fields.CharField(max_length=50, null=True, description="库位编码")
 
     batch_no = fields.CharField(max_length=50, null=True, description="批次号")
+    production_date = fields.DateField(null=True, description="生产日期（所备批次的快照）")
+    expiry_date = fields.DateField(null=True, description="有效期（所备批次的快照）")
 
     status = fields.CharField(max_length=20, default="pending", description="状态（pending/picked）")
     remarks = fields.TextField(null=True, description="备注")

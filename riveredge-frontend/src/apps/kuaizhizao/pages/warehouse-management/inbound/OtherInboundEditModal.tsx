@@ -3,11 +3,11 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Input, InputNumber, Select, Space, Table, Typography } from 'antd';
+import { App, Button, Input, InputNumber, Space, Table, Typography, DatePicker } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import dayjs, { type Dayjs } from 'dayjs';
 import { SerialNumbersImportTrigger } from '../../../../../components/serial-numbers-import';
-import { useWarehouseLocationOptions } from '../../../hooks/useWarehouseLocationOptions';
 import { materialBatchApi, materialSerialApi, MATERIAL_SERIAL_GENERATE_MAX_COUNT } from '../../../../master-data/services/material';
 import {
   FormModalTemplate,
@@ -16,11 +16,16 @@ import {
 } from '../../../../../components/layout-templates';
 import { warehouseApi } from '../../../services/production';
 import { formatQuantity } from '../../../../../utils/format';
+import { toApiDateString } from '../../../../../utils/formDate';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
 import {
   appendWarehouseLineAmountColumns,
   KUAIZHIZAO_INBOUND_FIELD_RESOURCE,
 } from '../shared/warehouseAmountDisplay';
+import {
+  resolveWarehouseDepartmentName,
+  useWarehouseDepartmentOptions,
+} from '../shared/warehouseDepartmentOptions';
 import {
   isInboundEditable,
   inboundUpdateCapabilityReasonMessage,
@@ -40,19 +45,44 @@ import {
   loadConfirmPreviewMaterialMeta,
   type ConfirmPreviewMaterialMeta,
 } from './inboundItemTracking';
+import {
+  UniWhDropdown,
+  UniWhLocationDropdown,
+  useWarehouseHasLocations,
+  lineLocationSelectionRequired,
+} from '../../../../../components/uni-wh-dropdown';
+import { getPopupContainerInModal } from '../../../../../utils/modalEventIsolation';
+import { DOCUMENT_DETAIL_CONTROL_SIZE } from '../../../components/document-detail-table/documentDetailTable';
+import { UniDropdown } from '../../../../../components/uni-dropdown';
+
+const OTHER_INBOUND_HOST_RESOURCE = 'kuaizhizao:other-inbound';
+
+type LineWarehouseState = { id: number; name: string };
+type LineLocationState = { id?: number; code: string };
 
 type OtherInboundLineItem = {
   id?: number;
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
+  material_spec?: string;
   material_unit?: string;
+  warehouse_id?: number;
+  warehouse_name?: string;
   inbound_quantity?: number;
   unit_price?: number;
+  location_id?: number;
   location_code?: string;
   batch_number?: string;
+  production_date?: string;
+  expiry_date?: string;
+  notes?: string;
   serial_numbers?: string[];
   status?: string;
+  aux_quantity?: number | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | null;
 };
 
 type OtherInboundDetail = InboundHubOrder & {
@@ -61,6 +91,8 @@ type OtherInboundDetail = InboundHubOrder & {
   reason_desc?: string;
   warehouse_id?: number;
   warehouse_name?: string;
+  department_id?: number;
+  department_name?: string;
   review_status?: string;
   notes?: string;
   attachments?: unknown;
@@ -77,6 +109,61 @@ export type OtherInboundEditModalProps = {
   onSubmittingChange?: (loading: boolean) => void;
   bindPrimarySubmit?: (fn: (() => void) | null) => void;
 };
+
+function OtherInboundEditLocationCell({
+  rowId,
+  materialId,
+  warehouseId,
+  location,
+  onChange,
+  t,
+}: {
+  rowId: number;
+  materialId?: number;
+  warehouseId?: number;
+  location: LineLocationState;
+  onChange: (rowId: number, next: LineLocationState) => void;
+  t: (key: string, opts?: Record<string, unknown>) => string;
+}) {
+  const whId = Number(warehouseId) > 0 ? Number(warehouseId) : 0;
+  const mid = Number(materialId) > 0 ? Number(materialId) : 0;
+  const hasLocations = useWarehouseHasLocations(whId > 0 ? whId : undefined);
+
+  if (hasLocations === false) {
+    return (
+      <span className="uni-wh-whole-location-auto">
+        {t('app.kuaizhizao.warehouseOutbound.pull.wholeLocationAuto')}
+      </span>
+    );
+  }
+
+  return (
+    <UniWhLocationDropdown
+      warehouseId={whId > 0 ? whId : undefined}
+      materialId={mid > 0 ? mid : undefined}
+      hostResource={OTHER_INBOUND_HOST_RESOURCE}
+      showStock={mid > 0}
+      sortByStock={mid > 0}
+      allowUnlocatedStockOption={false}
+      allowClear={false}
+      size={DOCUMENT_DETAIL_CONTROL_SIZE}
+      getPopupContainer={getPopupContainerInModal}
+      value={location.id}
+      disabled={!(whId > 0) || hasLocations === undefined}
+      placeholder={
+        whId > 0
+          ? t('app.kuaizhizao.warehouseOtherInbound.col.location')
+          : t('app.kuaizhizao.warehouseOtherInbound.field.selectWarehouseFirst')
+      }
+      onChange={(value, loc) => {
+        onChange(rowId, {
+          id: value != null && Number(value) > 0 ? Number(value) : undefined,
+          code: loc?.code ?? '',
+        });
+      }}
+    />
+  );
+}
 
 export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
   open,
@@ -95,25 +182,29 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
   const [detail, setDetail] = useState<OtherInboundDetail | null>(null);
   const [reasonDesc, setReasonDesc] = useState('');
   const [notes, setNotes] = useState('');
+  const [departmentId, setDepartmentId] = useState<number | undefined>(undefined);
   const [editableQuantities, setEditableQuantities] = useState<Record<number, number>>({});
   const [editableUnitPrices, setEditableUnitPrices] = useState<Record<number, number>>({});
-  const [editableLocations, setEditableLocations] = useState<Record<number, string>>({});
+  const [editableWarehouse, setEditableWarehouse] = useState<Record<number, LineWarehouseState>>({});
+  const [editableLineLocation, setEditableLineLocation] = useState<Record<number, LineLocationState>>({});
   const [editableBatches, setEditableBatches] = useState<Record<number, string>>({});
+  const [editableProductionDates, setEditableProductionDates] = useState<
+    Record<number, Dayjs | undefined>
+  >({});
+  const [editableExpiryDates, setEditableExpiryDates] = useState<Record<number, Dayjs | undefined>>(
+    {},
+  );
   const [editableSerials, setEditableSerials] = useState<Record<number, string[]>>({});
   const [lineMaterialMeta, setLineMaterialMeta] = useState<Record<number, ConfirmPreviewMaterialMeta>>({});
   const [generatingBatchRowId, setGeneratingBatchRowId] = useState<number | null>(null);
   const [generatingSerialRowId, setGeneratingSerialRowId] = useState<number | null>(null);
   const trackingFlags = useWarehouseTrackingFlags();
-  const {
-    locationOptions,
-    updateSelectedWarehouseId,
-    resetSelectedWarehouseId,
-  } = useWarehouseLocationOptions();
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   const modalActive = embedded ? Boolean(record?.id) : open;
+  const departmentOptions = useWarehouseDepartmentOptions(modalActive);
   const loadKey =
     modalActive && record?.id && record.receipt_type === 'other_inbound'
       ? String(record.id)
@@ -123,14 +214,21 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
     setDetail(null);
     setReasonDesc('');
     setNotes('');
+    setDepartmentId(undefined);
     setEditableQuantities({});
     setEditableUnitPrices({});
-    setEditableLocations({});
+    setEditableWarehouse({});
+    setEditableLineLocation({});
     setEditableBatches({});
+    setEditableProductionDates({});
+    setEditableExpiryDates({});
     setEditableSerials({});
     setLineMaterialMeta({});
-    resetSelectedWarehouseId();
-  }, [resetSelectedWarehouseId]);
+  }, []);
+
+  const handleLineLocationChange = useCallback((rowId: number, next: LineLocationState) => {
+    setEditableLineLocation((prev) => ({ ...prev, [rowId]: next }));
+  }, []);
 
   useEffect(() => {
     if (!embedded && !open) {
@@ -166,31 +264,54 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
           (detailData.items ?? merged.items ?? []) as Record<string, unknown>[],
         );
         setDetail({ ...merged, ...detailData, items: enrichedItems as OtherInboundLineItem[] });
-        if (detailData.warehouse_id != null) {
-          updateSelectedWarehouseId(detailData.warehouse_id);
-        }
         setReasonDesc(String(detailData.reason_desc ?? '').trim());
         setNotes(String(detailData.notes ?? '').trim());
+        setDepartmentId(
+          detailData.department_id != null && Number(detailData.department_id) > 0
+            ? Number(detailData.department_id)
+            : undefined,
+        );
         const qtyMap: Record<number, number> = {};
         const priceMap: Record<number, number> = {};
-        const locMap: Record<number, string> = {};
+        const whMap: Record<number, LineWarehouseState> = {};
+        const locMap: Record<number, LineLocationState> = {};
         const batchMap: Record<number, string> = {};
+        const productionDateMap: Record<number, Dayjs | undefined> = {};
+        const expiryDateMap: Record<number, Dayjs | undefined> = {};
         const serialMap: Record<number, string[]> = {};
         enrichedItems.forEach((it) => {
           if (it?.id == null) return;
           const rid = Number(it.id);
-          qtyMap[rid] = Number(it.inbound_quantity ?? 0);
-          priceMap[rid] = Number(it.unit_price ?? 0);
-          locMap[rid] = String(it.location_code ?? '').trim();
-          batchMap[rid] = String(it.batch_number ?? '').trim();
-          serialMap[rid] = Array.isArray(it.serial_numbers)
-            ? it.serial_numbers.map((s) => String(s).trim()).filter(Boolean)
+          const line = it as OtherInboundLineItem;
+          qtyMap[rid] = Number(line.inbound_quantity ?? 0);
+          priceMap[rid] = Number(line.unit_price ?? 0);
+          const whId = Number(line.warehouse_id ?? 0);
+          const whName = String(line.warehouse_name ?? '').trim();
+          if (whId > 0) {
+            whMap[rid] = { id: whId, name: whName };
+          }
+          locMap[rid] = {
+            id: line.location_id != null && Number(line.location_id) > 0 ? Number(line.location_id) : undefined,
+            code: String(line.location_code ?? '').trim(),
+          };
+          batchMap[rid] = String(line.batch_number ?? '').trim();
+          productionDateMap[rid] = line.production_date
+            ? dayjs(String(line.production_date).slice(0, 10))
+            : undefined;
+          expiryDateMap[rid] = line.expiry_date
+            ? dayjs(String(line.expiry_date).slice(0, 10))
+            : undefined;
+          serialMap[rid] = Array.isArray(line.serial_numbers)
+            ? line.serial_numbers.map((s) => String(s).trim()).filter(Boolean)
             : [];
         });
         setEditableQuantities(qtyMap);
         setEditableUnitPrices(priceMap);
-        setEditableLocations(locMap);
+        setEditableWarehouse(whMap);
+        setEditableLineLocation(locMap);
         setEditableBatches(batchMap);
+        setEditableProductionDates(productionDateMap);
+        setEditableExpiryDates(expiryDateMap);
         setEditableSerials(serialMap);
         const meta = await loadConfirmPreviewMaterialMeta(enrichedItems, new Map());
         setLineMaterialMeta(meta);
@@ -207,7 +328,7 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [loadKey, messageApi, t, updateSelectedWarehouseId]);
+  }, [loadKey, messageApi, t]);
 
   const handleClose = () => {
     resetState();
@@ -221,14 +342,14 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
       messageApi.warning(t('app.kuaizhizao.warehouseInbound.msg.noEditableLines'));
       return;
     }
-    if (!detail.reason_type || !detail.warehouse_id || !detail.warehouse_name) {
+    if (!detail.reason_type) {
       messageApi.error(t('common.saveFailed'));
       return;
     }
 
-    const mappedItems = items
-      .filter((it) => it.material_id != null)
-      .map((it) => {
+    try {
+      const mappedItems = [];
+      for (const it of items.filter((row) => row.material_id != null)) {
         const rowId = Number(it.id);
         const qty = Number(editableQuantities[rowId] ?? it.inbound_quantity ?? 0);
         if (!(qty > 0)) {
@@ -238,15 +359,20 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
             }),
           );
         }
-        const unitPrice = Number(editableUnitPrices[rowId] ?? it.unit_price ?? 0);
-        const locationCode = String(editableLocations[rowId] ?? it.location_code ?? '').trim();
-        if (!locationCode) {
+        const wh = editableWarehouse[rowId];
+        if (!wh?.id) {
+          throw new Error(t('app.kuaizhizao.warehouseOtherInbound.field.selectWarehouse'));
+        }
+        const loc = editableLineLocation[rowId] ?? { code: '' };
+        const needLoc = await lineLocationSelectionRequired(wh.id, loc.id, loc.code);
+        if (needLoc) {
           throw new Error(
             t('app.kuaizhizao.warehouseInbound.msg.selectLocationForMaterial', {
               material: it.material_code || it.material_name || '-',
             }),
           );
         }
+        const unitPrice = Number(editableUnitPrices[rowId] ?? it.unit_price ?? 0);
         const meta = lineMaterialMeta[rowId];
         const batchStr = String(editableBatches[rowId] ?? it.batch_number ?? '').trim();
         if (isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged) && !batchStr) {
@@ -269,28 +395,54 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
             );
           }
         }
-        return {
+        // 编辑不改双计量口径：主数量改了，副数量按原比例跟着缩放
+        const originalQty = Number(it.inbound_quantity ?? 0);
+        const originalAux = Number(it.aux_quantity ?? 0);
+        const auxQuantity =
+          originalQty > 0 && originalAux > 0 ? (originalAux * qty) / originalQty : originalAux || undefined;
+        mappedItems.push({
+          line_no: it.line_no,
           material_id: Number(it.material_id),
           material_code: it.material_code || '',
           material_name: it.material_name || '',
+          material_spec: it.material_spec || undefined,
           material_unit: it.material_unit || '个',
+          aux_quantity: auxQuantity,
+          aux_unit: it.aux_unit || undefined,
+          unit_conversion_rate:
+            it.unit_conversion_rate != null && Number(it.unit_conversion_rate) > 0
+              ? Number(it.unit_conversion_rate)
+              : undefined,
+          warehouse_id: wh.id,
+          warehouse_name: wh.name,
           inbound_quantity: qty,
           unit_price: unitPrice,
           total_amount: computeSimpleDocumentLineTotal(qty, unitPrice),
-          location_code: locationCode,
+          location_id: loc.id != null && loc.id > 0 ? loc.id : undefined,
+          location_code: loc.code || undefined,
           batch_number: batchStr || undefined,
+          production_date: toApiDateString(editableProductionDates[rowId]),
+          expiry_date: toApiDateString(editableExpiryDates[rowId]),
+          notes: String(it.notes ?? '').trim() || undefined,
           serial_numbers: serialList.length ? serialList : undefined,
           status: it.status || detail.status || '待入库',
-        };
-      });
+        });
+      }
 
-    setSaving(true);
-    try {
+      const firstLineWh = mappedItems.find((row) => Number(row.warehouse_id) > 0);
+      setSaving(true);
       await warehouseApi.otherInbound.update(String(detail.id), {
         reason_type: detail.reason_type,
         reason_desc: reasonDesc.trim() || undefined,
-        warehouse_id: Number(detail.warehouse_id),
-        warehouse_name: detail.warehouse_name,
+        warehouse_id: Number(firstLineWh?.warehouse_id ?? 0),
+        warehouse_name: String(firstLineWh?.warehouse_name ?? ''),
+        // 部门没选传 null（显式清空）；名称以部门选项为准
+        department_id: departmentId ?? null,
+        department_name: resolveWarehouseDepartmentName(
+          departmentOptions.options,
+          departmentId,
+          detail.department_name,
+        ),
         status: detail.status || '待入库',
         review_status: detail.review_status || '待审核',
         notes: notes.trim() || undefined,
@@ -362,164 +514,257 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
       filterWarehouseTrackingColumns(
         appendWarehouseLineAmountColumns(
           [
-          {
-            title: t('app.kuaizhizao.warehouseInbound.col.materialCode'),
-            dataIndex: 'material_code',
-            width: 120,
-            ellipsis: true,
-          },
-          {
-            title: t('app.kuaizhizao.warehouseInbound.col.materialName'),
-            dataIndex: 'material_name',
-            width: 150,
-            ellipsis: true,
-          },
-          {
-            title: t('app.kuaizhizao.warehouseOtherInbound.col.inboundQty'),
-            dataIndex: 'inbound_quantity',
-            width: 140,
-            align: 'right' as const,
-            render: (_: unknown, row: OtherInboundLineItem) => {
-              if (row.id == null) return formatQuantity(row.inbound_quantity);
-              const rid = Number(row.id);
-              return (
-                <InputNumber
-                  min={0.01}
-                  precision={quantityDecimals}
-                  value={editableQuantities[rid] ?? Number(row.inbound_quantity ?? 0)}
-                  onChange={(v) =>
-                    setEditableQuantities((prev) => ({ ...prev, [rid]: Number(v) || 0 }))
-                  }
-                  style={{ width: 110 }}
-                  size="small"
-                />
-              );
+            {
+              title: t('app.kuaizhizao.salesOrder.lineNo'),
+              dataIndex: 'line_no',
+              width: 56,
+              render: (_: unknown, __: unknown, index: number) => index + 1,
             },
-          },
-          {
-            title: t('app.kuaizhizao.warehouseOtherInbound.col.unitPrice'),
-            dataIndex: 'unit_price',
-            width: 120,
-            align: 'right' as const,
-            render: (_: unknown, row: OtherInboundLineItem) => {
-              if (row.id == null) return formatQuantity(row.unit_price);
-              const rid = Number(row.id);
-              return (
-                <InputNumber
-                  min={0}
-                  precision={2}
-                  value={editableUnitPrices[rid] ?? Number(row.unit_price ?? 0)}
-                  onChange={(v) =>
-                    setEditableUnitPrices((prev) => ({ ...prev, [rid]: Number(v) || 0 }))
-                  }
-                  style={{ width: 100 }}
-                  size="small"
-                />
-              );
+            {
+              title: t('app.kuaizhizao.warehouseInbound.col.materialCode'),
+              dataIndex: 'material_code',
+              width: 120,
+              ellipsis: true,
             },
-          },
-          {
-            title: t('common.unit'),
-            dataIndex: 'material_unit',
-            width: 72,
-            render: (_: unknown, row: OtherInboundLineItem) => row.material_unit || '-',
-          },
-          {
-            title: t('app.kuaizhizao.warehouseOtherInbound.col.location'),
-            dataIndex: 'location_code',
-            width: 150,
-            render: (_: unknown, row: OtherInboundLineItem) => {
-              if (row.id == null) return row.location_code || '—';
-              const rid = Number(row.id);
-              return (
-                <Select
-                  options={locationOptions}
-                  value={editableLocations[rid] || undefined}
-                  onChange={(v) => setEditableLocations((prev) => ({ ...prev, [rid]: String(v ?? '') }))}
-                  placeholder={t('app.kuaizhizao.warehouseOtherInbound.field.selectLocation')}
-                  style={{ width: '100%' }}
-                  size="small"
-                  showSearch
-                  optionFilterProp="label"
-                  disabled={!detail?.warehouse_id}
-                />
-              );
+            {
+              title: t('app.kuaizhizao.warehouseInbound.col.materialName'),
+              dataIndex: 'material_name',
+              width: 150,
+              ellipsis: true,
             },
-          },
-          {
-            title: t('app.kuaizhizao.warehouseOtherInbound.col.batchNo'),
-            dataIndex: 'batch_number',
-            width: 130,
-            render: (_: unknown, row: OtherInboundLineItem) => {
-              if (row.id == null) return row.batch_number || '—';
-              const rid = Number(row.id);
-              const meta = lineMaterialMeta[rid];
-              if (!isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) return '—';
-              return (
-                <Space size={2}>
-                  <Input
+            {
+              title: t('app.kuaizhizao.warehouseOtherInbound.col.inboundQty'),
+              dataIndex: 'inbound_quantity',
+              width: 140,
+              align: 'right' as const,
+              render: (_: unknown, row: OtherInboundLineItem) => {
+                if (row.id == null) return formatQuantity(row.inbound_quantity);
+                const rid = Number(row.id);
+                return (
+                  <InputNumber
+                    min={0.01}
+                    precision={quantityDecimals}
+                    value={editableQuantities[rid] ?? Number(row.inbound_quantity ?? 0)}
+                    onChange={(v) =>
+                      setEditableQuantities((prev) => ({ ...prev, [rid]: Number(v) || 0 }))
+                    }
+                    style={{ width: 110 }}
                     size="small"
-                    style={{ width: 96 }}
-                    value={editableBatches[rid] ?? ''}
-                    onChange={(e) =>
-                      setEditableBatches((prev) => ({ ...prev, [rid]: e.target.value }))
+                  />
+                );
+              },
+            },
+            {
+              title: t('app.kuaizhizao.warehouseOtherInbound.col.unitPrice'),
+              dataIndex: 'unit_price',
+              width: 120,
+              align: 'right' as const,
+              render: (_: unknown, row: OtherInboundLineItem) => {
+                if (row.id == null) return formatQuantity(row.unit_price);
+                const rid = Number(row.id);
+                return (
+                  <InputNumber
+                    min={0}
+                    precision={2}
+                    value={editableUnitPrices[rid] ?? Number(row.unit_price ?? 0)}
+                    onChange={(v) =>
+                      setEditableUnitPrices((prev) => ({ ...prev, [rid]: Number(v) || 0 }))
+                    }
+                    style={{ width: 100 }}
+                    size="small"
+                  />
+                );
+              },
+            },
+            {
+              title: t('common.unit'),
+              dataIndex: 'material_unit',
+              width: 72,
+              render: (_: unknown, row: OtherInboundLineItem) => row.material_unit || '-',
+            },
+            {
+              title: t('app.kuaizhizao.warehouseOtherInbound.col.warehouse'),
+              dataIndex: 'warehouse_id',
+              width: 200,
+              render: (_: unknown, row: OtherInboundLineItem) => {
+                if (row.id == null) return row.warehouse_name || '—';
+                const rid = Number(row.id);
+                const wh = editableWarehouse[rid];
+                return (
+                  <UniWhDropdown
+                    size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                    hostResource={OTHER_INBOUND_HOST_RESOURCE}
+                    materialId={Number(row.material_id) > 0 ? Number(row.material_id) : undefined}
+                    showStock={Number(row.material_id) > 0}
+                    sortByStock={Number(row.material_id) > 0}
+                    value={wh?.id}
+                    placeholder={t('app.kuaizhizao.warehouseOtherInbound.field.selectWarehouse')}
+                    getPopupContainer={getPopupContainerInModal}
+                    onChange={(id, warehouse) => {
+                      const whId = Number(warehouse?.id ?? id ?? 0);
+                      if (!(whId > 0)) return;
+                      setEditableWarehouse((prev) => ({
+                        ...prev,
+                        [rid]: {
+                          id: whId,
+                          name: String(warehouse?.name ?? prev[rid]?.name ?? ''),
+                        },
+                      }));
+                      setEditableLineLocation((prev) => ({
+                        ...prev,
+                        [rid]: { code: '' },
+                      }));
+                    }}
+                  />
+                );
+              },
+            },
+            {
+              title: t('app.kuaizhizao.warehouseOtherInbound.col.location'),
+              dataIndex: 'location_code',
+              width: 180,
+              render: (_: unknown, row: OtherInboundLineItem) => {
+                if (row.id == null) return row.location_code || '—';
+                const rid = Number(row.id);
+                const wh = editableWarehouse[rid];
+                const loc = editableLineLocation[rid] ?? { code: String(row.location_code ?? '') };
+                return (
+                  <OtherInboundEditLocationCell
+                    rowId={rid}
+                    materialId={row.material_id}
+                    warehouseId={wh?.id}
+                    location={loc}
+                    onChange={handleLineLocationChange}
+                    t={t}
+                  />
+                );
+              },
+            },
+            {
+              title: t('app.kuaizhizao.warehouseOtherInbound.col.batchNo'),
+              dataIndex: 'batch_number',
+              width: 130,
+              render: (_: unknown, row: OtherInboundLineItem) => {
+                if (row.id == null) return row.batch_number || '—';
+                const rid = Number(row.id);
+                const meta = lineMaterialMeta[rid];
+                if (!isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) return '—';
+                return (
+                  <Space size={2}>
+                    <Input
+                      size="small"
+                      style={{ width: 96 }}
+                      value={editableBatches[rid] ?? ''}
+                      onChange={(e) =>
+                        setEditableBatches((prev) => ({ ...prev, [rid]: e.target.value }))
+                      }
+                    />
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<ThunderboltOutlined />}
+                      loading={generatingBatchRowId === rid}
+                      onClick={() => void handleGenerateBatch(rid, meta?.materialUuid)}
+                      style={{ padding: 0 }}
+                    />
+                  </Space>
+                );
+              },
+            },
+            {
+              title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+              dataIndex: 'production_date',
+              width: 150,
+              render: (_: unknown, row: OtherInboundLineItem) => {
+                if (row.id == null) {
+                  return row.production_date ? String(row.production_date).slice(0, 10) : '—';
+                }
+                const rid = Number(row.id);
+                return (
+                  <DatePicker
+                    size="small"
+                    style={{ width: 130 }}
+                    value={editableProductionDates[rid]}
+                    getPopupContainer={getPopupContainerInModal}
+                    onChange={(value) =>
+                      setEditableProductionDates((prev) => ({ ...prev, [rid]: value ?? undefined }))
                     }
                   />
-                  <Button
-                    type="link"
+                );
+              },
+            },
+            {
+              title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+              dataIndex: 'expiry_date',
+              width: 150,
+              render: (_: unknown, row: OtherInboundLineItem) => {
+                if (row.id == null) {
+                  return row.expiry_date ? String(row.expiry_date).slice(0, 10) : '—';
+                }
+                const rid = Number(row.id);
+                return (
+                  <DatePicker
                     size="small"
-                    icon={<ThunderboltOutlined />}
-                    loading={generatingBatchRowId === rid}
-                    onClick={() => void handleGenerateBatch(rid, meta?.materialUuid)}
-                    style={{ padding: 0 }}
+                    style={{ width: 130 }}
+                    value={editableExpiryDates[rid]}
+                    getPopupContainer={getPopupContainerInModal}
+                    onChange={(value) =>
+                      setEditableExpiryDates((prev) => ({ ...prev, [rid]: value ?? undefined }))
+                    }
                   />
-                </Space>
-              );
+                );
+              },
             },
-          },
-          {
-            title: t('app.kuaizhizao.warehouseOtherInbound.col.serialNo'),
-            dataIndex: 'serial_numbers',
-            width: 150,
-            render: (_: unknown, row: OtherInboundLineItem) => {
-              if (row.id == null) return '—';
-              const rid = Number(row.id);
-              const meta = lineMaterialMeta[rid];
-              if (!isMaterialSerialEntryEnabled(trackingFlags, meta?.serialManaged)) return '—';
-              const qty = Number(editableQuantities[rid] ?? row.inbound_quantity ?? 0);
-              return (
-                <SerialNumbersImportTrigger
-                  serials={editableSerials[rid] ?? []}
-                  expectedCount={qty > 0 ? qty : undefined}
-                  materialLabel={row.material_code || row.material_name}
-                  generateLoading={generatingSerialRowId === rid}
-                  onSerialsChange={(next) => setEditableSerials((prev) => ({ ...prev, [rid]: next }))}
-                  onGenerate={() =>
-                    void handleGenerateSerials(rid, qty, meta?.materialUuid)
-                  }
-                />
-              );
+            {
+              title: t('app.kuaizhizao.warehouseOtherInbound.col.serialNo'),
+              dataIndex: 'serial_numbers',
+              width: 150,
+              render: (_: unknown, row: OtherInboundLineItem) => {
+                if (row.id == null) return '—';
+                const rid = Number(row.id);
+                const meta = lineMaterialMeta[rid];
+                if (!isMaterialSerialEntryEnabled(trackingFlags, meta?.serialManaged)) return '—';
+                const qty = Number(editableQuantities[rid] ?? row.inbound_quantity ?? 0);
+                return (
+                  <SerialNumbersImportTrigger
+                    serials={editableSerials[rid] ?? []}
+                    expectedCount={qty > 0 ? qty : undefined}
+                    materialLabel={row.material_code || row.material_name}
+                    generateLoading={generatingSerialRowId === rid}
+                    onSerialsChange={(next) => setEditableSerials((prev) => ({ ...prev, [rid]: next }))}
+                    onGenerate={() => void handleGenerateSerials(rid, qty, meta?.materialUuid)}
+                  />
+                );
+              },
             },
-          },
-        ],
-        t,
-        // 其他入库：保留可编辑单价，不自动展示金额列、不叠只读单价列
-        false,
-        KUAIZHIZAO_INBOUND_FIELD_RESOURCE,
-        -3,
-      ),
+            {
+              title: t('common.remark'),
+              dataIndex: 'notes',
+              width: 140,
+              ellipsis: true,
+              render: (_: unknown, row: OtherInboundLineItem) => row.notes || '—',
+            },
+          ],
+          t,
+          false,
+          KUAIZHIZAO_INBOUND_FIELD_RESOURCE,
+          -3,
+        ),
         trackingFlags,
       ),
     [
-      detail?.warehouse_id,
       editableBatches,
-      editableLocations,
+      editableExpiryDates,
+      editableLineLocation,
+      editableProductionDates,
       editableQuantities,
       editableSerials,
+      editableUnitPrices,
+      editableWarehouse,
       generatingBatchRowId,
       generatingSerialRowId,
+      handleLineLocationChange,
       lineMaterialMeta,
-      locationOptions,
       quantityDecimals,
       t,
       trackingFlags,
@@ -530,9 +775,27 @@ export const OtherInboundEditModal: React.FC<OtherInboundEditModalProps> = ({
     <>
       <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
         {t('app.kuaizhizao.warehouseOtherInbound.col.reasonType')}：{detail?.reason_type ?? '-'}
-        {' '}
-        {t('app.kuaizhizao.warehouseOtherInbound.col.warehouse')}：{detail?.warehouse_name ?? '-'}
       </Typography.Text>
+      <div style={{ marginBottom: 12 }}>
+        <Typography.Text style={{ display: 'block', marginBottom: 4 }}>
+          {t('app.kuaizhizao.warehouseCommon.fieldDepartment')}
+        </Typography.Text>
+        <UniDropdown
+          style={{ width: '100%' }}
+          showSearch
+          allowClear
+          loading={departmentOptions.loading}
+          options={departmentOptions.options}
+          value={departmentId}
+          placeholder={t('app.kuaizhizao.warehouseCommon.selectDepartment')}
+          getPopupContainer={getPopupContainerInModal}
+          onChange={(value) =>
+            setDepartmentId(
+              value != null && value !== '' && Number(value) > 0 ? Number(value) : undefined,
+            )
+          }
+        />
+      </div>
       <div style={{ marginBottom: 12 }}>
         <Typography.Text style={{ display: 'block', marginBottom: 4 }}>
           {t('app.kuaizhizao.warehouseOtherInbound.field.reasonDesc')}

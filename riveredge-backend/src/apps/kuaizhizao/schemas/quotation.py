@@ -101,6 +101,8 @@ class QuotationBase(BaseSchema):
     customer_name: str = Field(..., max_length=200, description="客户名称")
     customer_contact: Optional[str] = Field(None, max_length=100, description="客户联系人")
     customer_phone: Optional[str] = Field(None, max_length=20, description="客户电话")
+    # 项目名称：随报价带到订单评审与销售订单
+    project_name: Optional[str] = Field(None, max_length=200, description="项目名称")
 
     # 金额信息
     total_quantity: Decimal = Field(Decimal("0"), ge=0, description="总数量")
@@ -125,6 +127,8 @@ class QuotationBase(BaseSchema):
     # 销售信息
     salesman_id: Optional[int] = Field(None, description="销售员ID")
     salesman_name: Optional[str] = Field(None, max_length=100, description="销售员姓名")
+    department_id: Optional[int] = Field(None, description="部门ID（没传取业务员所在部门，再取制单人所在部门）")
+    department_name: Optional[str] = Field(None, max_length=100, description="部门名称快照")
 
     # 物流信息
     shipping_address: Optional[str] = Field(None, description="收货地址")
@@ -165,6 +169,8 @@ class QuotationUpdate(BaseSchema):
     status: Optional[str] = Field(None, max_length=20)
     salesman_id: Optional[int] = None
     salesman_name: Optional[str] = Field(None, max_length=100)
+    department_id: Optional[int] = None
+    department_name: Optional[str] = Field(None, max_length=100)
     shipping_address: Optional[str] = None
     shipping_method: Optional[str] = Field(None, max_length=50)
     payment_terms: Optional[str] = Field(None, max_length=100)
@@ -180,6 +186,9 @@ class QuotationResponse(QuotationBase):
     id: int
     uuid: str
     tenant_id: int
+    # 未税金额 / 税额：由明细行拆分汇总，只读返回（建单 / 保存接口不收）
+    untaxed_amount: Optional[Decimal] = Field(Decimal("0"), description="未税金额（明细行拆分汇总，折扣前）")
+    tax_amount: Optional[Decimal] = Field(Decimal("0"), description="税额（明细行拆分汇总）")
     quotation_series_code: Optional[str] = Field(None, max_length=120, description="报价系列编码")
     root_quotation_id: Optional[int] = Field(None, description="系列根报价单 ID")
     version_no: int = Field(1, description="系列内版本号")

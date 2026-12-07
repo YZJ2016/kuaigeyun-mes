@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { App, InputNumber, Select } from 'antd';
 import { formatQuantity, formatBusinessDateOnly } from '../../../../../utils/format';
 import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
+import { buildPullQueryMaterialIdentityWithVariantAttributes } from '../../../components/PullQueryMaterialIdentityWithVariantAttributes';
 import { deliveryNoticeApi, type DeliveryNoticePullLine } from '../../../services/delivery-notice';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import {
@@ -710,7 +711,8 @@ const OutboundQuickPullModals = forwardRef<OutboundQuickPullModalsRef, OutboundQ
           codeDataIndex: 'order_code',
           partnerField: 'customer_name',
         }),
-        buildPullQueryMaterialIdentityColumn<PullSalesOrderCandidate>(t),
+        // 订单行属性（配置件）随物料名第二行显示：同一物料不同属性是多行，取单时要能分辨
+        buildPullQueryMaterialIdentityWithVariantAttributes<PullSalesOrderCandidate>(t),
         {
           title: t('app.kuaizhizao.warehouseOutbound.pull.colOrderQty'),
           dataIndex: 'suggested_quantity',
@@ -782,7 +784,7 @@ const OutboundQuickPullModals = forwardRef<OutboundQuickPullModalsRef, OutboundQ
     const shipmentNoticeColumns = useMemo(
       () => [
         { title: t('app.kuaizhizao.warehouseOutbound.pull.colShipmentNoticeCode'), dataIndex: 'notice_code', width: 168, ellipsis: true },
-        buildPullQueryMaterialIdentityColumn<PullShipmentNoticeCandidate>(t),
+        buildPullQueryMaterialIdentityWithVariantAttributes<PullShipmentNoticeCandidate>(t),
         {
           title: t('app.kuaizhizao.warehouseOutbound.col.warehouse'),
           key: 'warehouse',

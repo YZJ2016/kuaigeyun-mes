@@ -21,9 +21,42 @@ export interface ReceiptNoticeCapabilities {
   revoke_approval?: ActionCapability;
 }
 
+export interface ReceiptNoticeItem {
+  id?: number;
+  line_no?: number | null;
+  material_id?: number;
+  material_code?: string;
+  material_name?: string;
+  material_spec?: string | null;
+  material_model?: string | null;
+  partner_material_code?: string | null;
+  partner_material_name?: string | null;
+  material_unit?: string;
+  notice_quantity?: number;
+  /** 未税单价（通知行单价固定未税口径） */
+  unit_price?: number;
+  /** 含税录入单价（承接采购订单行；为空表示行单价即录入价） */
+  display_unit_price?: number | null;
+  /** 行税率（%），承接采购订单行 */
+  tax_rate?: number | null;
+  total_amount?: number;
+  purchase_order_item_id?: number | null;
+  warehouse_id?: number | null;
+  warehouse_name?: string | null;
+  inspection_required?: boolean | null;
+  quality_requirements?: string | null;
+  notes?: string | null;
+  attachments?: Array<{ uid?: string; name?: string; url?: string }> | null;
+  aux_quantity?: number | null;
+  aux_unit?: string | null;
+  unit_conversion_rate?: number | null;
+}
+
 export interface ReceiptNotice {
   id?: number;
   notice_code?: string;
+  /** 通知日期（单据日期） */
+  notice_date?: string;
   purchase_order_id?: number;
   purchase_order_code?: string;
   supplier_id?: number;
@@ -35,6 +68,9 @@ export interface ReceiptNotice {
   warehouse_id?: number;
   warehouse_name?: string;
   planned_receipt_date?: string;
+  /** 币种、汇率：与来源采购订单一致 */
+  currency?: string;
+  exchange_rate?: number;
   status?: string;
   review_status?: string;
   audit?: { phase?: string; allowed_actions?: string[] };
@@ -50,7 +86,7 @@ export interface ReceiptNotice {
   lifecycle?: Record<string, unknown>;
   capabilities?: ReceiptNoticeCapabilities;
   /** include_items=true 时附带 */
-  items?: Array<{ material_name?: string | null; material_code?: string | null }>;
+  items?: ReceiptNoticeItem[];
 }
 
 export interface ReceiptNoticeNotifyPreviewResponse {

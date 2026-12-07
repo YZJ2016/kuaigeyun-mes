@@ -14,11 +14,11 @@ import {
 } from './listLifecycleStage';
 
 /**
- * MarkerTag 窄列（启用/类型等）：短文案 80px。
+ * MarkerTag 窄列（启用/类型等）：短文案 90px。
  */
-export const UNI_TABLE_STATUS_BADGE_COLUMN_WIDTH = 80;
+export const UNI_TABLE_STATUS_BADGE_COLUMN_WIDTH = 90;
 /**
- * 流程状态徽章列（审核 / 执行状态 / 付款状态）：与 Marker 窄列同宽 80px。
+ * 流程状态徽章列（审核 / 执行状态 / 付款状态）：与 Marker 窄列同宽 90px。
  * 与 `uni-table.less` 中 `.uni-table-flow-status-badge-cell` 须同数值。
  */
 export const UNI_TABLE_FLOW_STATUS_BADGE_COLUMN_WIDTH = UNI_TABLE_STATUS_BADGE_COLUMN_WIDTH;
@@ -137,7 +137,7 @@ export const UNI_TABLE_OPERATION_MIN_WIDTH = resolveUniTableOperationWidthForSlo
  * 仅覆盖表头文案；有数据后仍走实测 / 槽位首帧预算。
  */
 export function resolveUniTableEmptyOperationColumnWidth(): number {
-  // slots=0 → 仅「更多」钮量级 + 内边距，约 86px，与状态徽章列同量级
+  // slots=0 → 仅「更多」钮量级 + 内边距，约 86px
   return resolveUniTableOperationWidthForSlots(0);
 }
 
@@ -376,7 +376,7 @@ export function isUniTableStatusBadgeColumn(col: unknown): boolean {
   );
 }
 
-/** 非流程 MarkerTag 窄列（启用/类型等）：与状态徽章列同宽 80px */
+/** 非流程 MarkerTag 窄列（启用/类型等）：与状态徽章列同宽 90px */
 export function isUniTableMarkerBadgeColumn(col: unknown): boolean {
   if (!col || typeof col !== 'object') return false;
   return (col as { uniTableMarkerBadgeColumn?: unknown }).uniTableMarkerBadgeColumn === true;

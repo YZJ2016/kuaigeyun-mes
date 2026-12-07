@@ -41,6 +41,10 @@ export interface SalesOrder {
   order_code_editable?: boolean;
   order_code_locked_reason?: string | null;
   order_name?: string;
+  /** 项目名称：随报价 / 订单评审 / 合同带到订单 */
+  project_name?: string | null;
+  /** 优先级（与工单同一套取值）：订单评审下推时紧急 → urgent、其余 → normal */
+  priority?: 'low' | 'normal' | 'high' | 'urgent' | string;
   order_date?: string;
   delivery_date?: string;
   customer_id?: number;
@@ -50,6 +54,9 @@ export interface SalesOrder {
   customer_order_no?: string;
   total_quantity?: number;
   total_amount?: number;
+  /** 未税金额 / 税额：明细行金额按行税率拆分汇总（折扣前），后端派生 */
+  untaxed_amount?: number | null;
+  tax_amount?: number | null;
   /** 价格类型：含税(tax_inclusive)/不含税(tax_exclusive) */
   price_type?: 'tax_inclusive' | 'tax_exclusive';
   /** 整单优惠金额 */
@@ -65,6 +72,9 @@ export interface SalesOrder {
   print_count?: number;
   salesman_id?: number;
   salesman_name?: string;
+  /** 部门快照：没传取业务员所在部门，再取制单人所在部门 */
+  department_id?: number | null;
+  department_name?: string | null;
   shipping_address?: string;
   shipping_method?: string;
   /** 付款方式：cash / bank_transfer / bank_acceptance / commercial_acceptance / other */
@@ -350,6 +360,118 @@ export type SalesOrderGetOptions = {
 /**
  * 获取销售订单详情
  */
+export interface SalesOrderMaterialShipmentRow {
+  document_type: string;
+  document_id: number;
+  document_code: string;
+  status: string;
+  sales_order_item_id?: number | null;
+  material_id?: number | null;
+  material_code: string;
+  material_name: string;
+  quantity: number;
+  planned_ship_date?: string | null;
+  delivery_time?: string | null;
+}
+
+export interface SalesOrderMaterialWorkOrderRow {
+  work_order_id: number;
+  work_order_code: string;
+  status: string;
+  sales_order_item_id?: number | null;
+  product_id: number;
+  product_code: string;
+  product_name: string;
+  quantity: number;
+  completed_quantity: number;
+  planned_end_date?: string | null;
+}
+
+export interface SalesOrderMaterialInspectionRow {
+  document_type: string;
+  document_id: number;
+  document_code: string;
+  status: string;
+  inspection_result: string;
+  material_id?: number | null;
+  material_code: string;
+  material_name: string;
+  inspection_quantity: number;
+  qualified_quantity: number;
+  work_order_id?: number | null;
+  work_order_code: string;
+}
+
+export interface SalesOrderMaterialContext {
+  shipments: SalesOrderMaterialShipmentRow[];
+  work_orders: SalesOrderMaterialWorkOrderRow[];
+  inspections: SalesOrderMaterialInspectionRow[];
+}
+
+export async function getSalesOrderMaterialContext(id: number): Promise<SalesOrderMaterialContext> {
+  return apiRequest<SalesOrderMaterialContext>(`/apps/kuaizhizao/sales-orders/${id}/material-context`, {
+    method: 'GET',
+  });
+}
+
+export interface SalesOrderFundReceivableRow {
+  receivable_id: number;
+  receivable_code: string;
+  source_code: string;
+  business_date?: string | null;
+  due_date?: string | null;
+  review_status: string;
+  status: string;
+  total_amount: number | string;
+  received_amount: number | string;
+  remaining_amount: number | string;
+  invoice_number: string;
+}
+
+export interface SalesOrderFundInvoiceRow {
+  invoice_id: number;
+  invoice_code: string;
+  invoice_number: string;
+  invoice_type: string;
+  invoice_date?: string | null;
+  status: string;
+  review_status: string;
+  amount_excluding_tax: number | string;
+  tax_amount: number | string;
+  total_amount: number | string;
+  receivable_id?: number | null;
+  receivable_code: string;
+}
+
+export interface SalesOrderFundReceiptRow {
+  receipt_id: number;
+  receipt_code: string;
+  receipt_date?: string | null;
+  settlement_type: string;
+  payment_method: string;
+  status: string;
+  review_status: string;
+  total_amount: number | string;
+  settled_amount: number | string;
+  unsettled_amount: number | string;
+}
+
+export interface SalesOrderFundContext {
+  receivable_total: number | string;
+  received_total: number | string;
+  remaining_total: number | string;
+  invoiced_total: number | string;
+  receivables: SalesOrderFundReceivableRow[];
+  invoices: SalesOrderFundInvoiceRow[];
+  receipts: SalesOrderFundReceiptRow[];
+}
+
+export async function getSalesOrderFundContext(id: number): Promise<SalesOrderFundContext> {
+  return apiRequest<SalesOrderFundContext>(`/apps/kuaizhizao/sales-orders/${id}/fund-context`, {
+    method: 'GET',
+  });
+}
+
 export async function getSalesOrder(
   id: number,
   includeItems: boolean = false,
@@ -675,6 +797,9 @@ export type SalesOrderShipmentPullLine = {
   material_code?: string;
   material_name?: string;
   material_spec?: string | null;
+  /** 行属性（配置件）/ 赠品标记：随订单行展示，建通知时落到通知行 */
+  variant_attributes?: Record<string, unknown> | string | null;
+  is_gift?: boolean;
   unit?: string;
   suggested_quantity?: number;
   pushed_quantity?: number;

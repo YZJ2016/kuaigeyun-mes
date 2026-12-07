@@ -72,4 +72,11 @@ class MaterialLineStockService:
             line_list.sort(key=lambda x: (-float(x["quantity"]), x["warehouse_name"]))
             by_material[str(mid)] = line_list
 
-        return {"by_material": by_material}
+        from apps.kuaizhizao.utils.inventory_helper import batch_get_material_inventory
+
+        inventory = await batch_get_material_inventory(tenant_id, mids)
+        available_by_material = {
+            str(mid): float(row["available_quantity"])
+            for mid, row in inventory.items()
+        }
+        return {"by_material": by_material, "available_by_material": available_by_material}

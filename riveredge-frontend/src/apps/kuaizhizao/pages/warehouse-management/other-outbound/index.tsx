@@ -1306,6 +1306,12 @@ const OtherOutboundPage: React.FC = () => {
   const formItemColumns = useMemo(
     () => [
       {
+        title: t('app.kuaizhizao.salesOrder.lineNo'),
+        dataIndex: 'line_no',
+        width: 56,
+        render: (_: unknown, __: unknown, index: number) => index + 1,
+      },
+      {
         title: t('app.kuaizhizao.warehouseOutbound.field.material'),
         dataIndex: 'material_id',
         width: DOCUMENT_DETAIL_COL_WIDTH.material,
@@ -2643,6 +2649,7 @@ const OtherOutboundPage: React.FC = () => {
                 size="small"
                 rowKey="id"
                 columns={[
+                  { title: t('app.kuaizhizao.salesOrder.lineNo'), dataIndex: 'line_no', width: 56 },
                   { title: t('app.kuaizhizao.warehouseOutbound.col.materialCode'), dataIndex: 'material_code', width: 120 },
                   { title: t('app.kuaizhizao.warehouseOutbound.col.materialName'), dataIndex: 'material_name', width: 150 },
                   {
@@ -2668,6 +2675,18 @@ const OtherOutboundPage: React.FC = () => {
                   { title: t('app.kuaizhizao.warehouseOutbound.col.deliveryQty'), dataIndex: 'outbound_quantity', width: 100, align: 'right' },
                   buildDocumentLineAuxQuantityDetailColumn({ t, width: 120 }),
                   { title: t('app.kuaizhizao.warehouseOutbound.col.batchNo'), dataIndex: 'batch_number', width: 100 },
+                  {
+                    title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+                    dataIndex: 'production_date',
+                    width: 110,
+                    render: (val: unknown) => (val ? String(val).slice(0, 10) : '—'),
+                  },
+                  {
+                    title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+                    dataIndex: 'expiry_date',
+                    width: 110,
+                    render: (val: unknown) => (val ? String(val).slice(0, 10) : '—'),
+                  },
                   buildDocumentDetailSerialReadonlyColumn(t),
                   { title: t('common.remark'), dataIndex: 'notes' },
                 ]}

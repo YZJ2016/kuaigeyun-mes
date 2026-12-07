@@ -34,8 +34,15 @@ class SalesContractItem(
     unit_price = fields.DecimalField(max_digits=14, decimal_places=4, description="单价")
     tax_rate = fields.DecimalField(max_digits=6, decimal_places=2, default=0, description="税率（%）")
     total_amount = fields.DecimalField(max_digits=16, decimal_places=4, description="行金额")
+    # 赠品行：订单补签合同时从订单行带入，合同释放到订单时带回；赠品行单价与行金额为 0
+    is_gift = fields.BooleanField(default=False, description="是否赠品")
+    gift_ref_unit_price = fields.DecimalField(
+        max_digits=14, decimal_places=4, null=True, description="赠品参考单价"
+    )
 
     variant_attributes = fields.JSONField(null=True, description="属性组合")
+    # 行附件：订单补签合同时从订单行带入，合同释放到订单时带回（此前合同行没有这列，走合同这一路行附件丢失）
+    attachments = fields.JSONField(null=True, description="行附件列表")
     delivery_date = fields.DateField(null=True, description="交货日期")
     notes = fields.TextField(null=True, description="备注")
 

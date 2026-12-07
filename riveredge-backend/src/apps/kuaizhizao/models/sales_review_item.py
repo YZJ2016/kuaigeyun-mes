@@ -34,6 +34,14 @@ class SalesReviewItem(
     delivery_date = fields.DateField(null=True, description="行交期")
     tech_requirements = fields.TextField(null=True, description="技术要求")
     notes = fields.TextField(null=True, description="备注")
+    # 赠品标记 / 赠品参考单价 / 变体属性：报价 → 评审 → 订单沿途带到订单行（赠品行单价与金额为 0）
+    is_gift = fields.BooleanField(default=False, description="赠品标记")
+    gift_ref_unit_price = fields.DecimalField(
+        max_digits=14, decimal_places=4, null=True, description="赠品参考单价（勾选赠品前的单价）"
+    )
+    variant_attributes = fields.JSONField(null=True, description="变体属性（配置件）")
+    # 行附件：报价行的附件随评审行带到订单行（此前评审行没有这列，报价 → 评审 → 订单这条路行附件丢失）
+    attachments = fields.JSONField(null=True, description="行附件列表")
 
     class Meta:
         table = "apps_kuaizhizao_sales_review_items"

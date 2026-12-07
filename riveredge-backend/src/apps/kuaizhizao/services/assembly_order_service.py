@@ -36,6 +36,23 @@ from apps.kuaizhizao.models.assembly_template import AssemblyTemplate, AssemblyT
 from apps.kuaizhizao.schemas.assembly_template import ApplyAssemblyTemplateRequest
 
 from apps.common.base_service import AppBaseService
+from apps.kuaizhizao.services.warehouse_service import (
+    _convert_line_to_posting_quantities,
+    _document_line_dual_quantity_update_fields,
+    _inventory_posting_call_kwargs,
+    _load_materials_by_ids,
+)
+from apps.kuaizhizao.utils.assembly_line_fields import (
+    apply_component_line_warehouse_update,
+    batch_date_pair,
+    next_component_line_no,
+    resolve_component_line_write_fields,
+)
+from apps.kuaizhizao.utils.document_line_location import resolve_inbound_posting_location
+from apps.kuaizhizao.utils.document_staff_snapshot import (
+    resolve_department_snapshot,
+    snapshot_department_field,
+)
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError, ConflictError
 from infra.services.business_config_service import BusinessConfigService
 from core.utils.timezone_utils import resolve_business_datetime, today_site_str
@@ -63,6 +80,12 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
                 prefix=f"ZZD{today}"
             )
             user_info = await self.get_user_info(created_by)
+            # 部门：传了按部门主数据落快照；没传取制单人所在部门
+            department_snapshot = await resolve_department_snapshot(
+                department_id=order_data.department_id,
+                staff_user_id=None,
+                fallback_user_id=created_by,
+            )
 
             template_id = order_data.assembly_template_id
             template_code = order_data.assembly_template_code
@@ -82,6 +105,7 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
                 code=code,
                 warehouse_id=order_data.warehouse_id,
                 warehouse_name=order_data.warehouse_name,
+                **department_snapshot,
                 assembly_date=order_data.assembly_date,
                 status="draft",
                 product_material_id=order_data.product_material_id,
@@ -95,6 +119,7 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
                 assembly_template_code=template_code,
                 total_items=0,
                 remarks=order_data.remarks,
+                attachments=order_data.attachments,
                 created_by=created_by,
                 created_by_name=user_info["name"],
                 updated_by=created_by,
@@ -149,7 +174,13 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
 
             user_info = await self.get_user_info(updated_by)
 
-            for field, value in order_data.model_dump(exclude_unset=True).items():
+            update_fields = order_data.model_dump(exclude_unset=True)
+            update_fields.pop("department_id", None)
+            update_fields.pop("department_name", None)
+            # 部门：显式传了（含传空）按请求体落快照；没传保留原值
+            if "department_id" in order_data.model_fields_set:
+                update_fields.update(await snapshot_department_field(order_data.department_id))
+            for field, value in update_fields.items():
                 setattr(order, field, value)
 
             order.updated_by = updated_by
@@ -247,6 +278,15 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
 
             amount = item_data.quantity * item_data.unit_price
 
+            line_fields = await resolve_component_line_write_fields(
+                tenant_id,
+                item_data,
+                order=order,
+                line_no=item_data.line_no
+                or await next_component_line_no(
+                    AssemblyOrderItem, tenant_id, fk_field="assembly_order_id", header_id=order_id
+                ),
+            )
             item = await AssemblyOrderItem.create(
                 tenant_id=tenant_id,
                 uuid=str(uuid.uuid4()),
@@ -262,6 +302,7 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
                 else None,
                 status="pending",
                 remarks=item_data.remarks,
+                **line_fields,
             )
 
             await self._update_order_statistics(tenant_id, order_id)
@@ -290,9 +331,26 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
             if item_data.unit_price is not None:
                 item.unit_price = item_data.unit_price
             if item_data.batch_number is not None:
-                item.batch_number = str(item_data.batch_number).strip() or None
+                new_batch = str(item_data.batch_number).strip() or None
+                if new_batch != (item.batch_number or None):
+                    # 换了批号：生产日期 / 有效期跟着新批号走
+                    item.production_date, item.expiry_date = await batch_date_pair(
+                        tenant_id, int(item.material_id), new_batch
+                    )
+                item.batch_number = new_batch
             if item_data.remarks is not None:
                 item.remarks = item_data.remarks
+            # 规格 / 单位 / 仓库 / 库位 / 副数量：请求体显式带了才改
+            fields_set = item_data.model_fields_set
+            for field in ("material_spec", "material_unit"):
+                if field in fields_set:
+                    setattr(item, field, getattr(item_data, field) or None)
+            await apply_component_line_warehouse_update(
+                tenant_id, item, item_data,
+                order_model=AssemblyOrder, order_fk_field="assembly_order_id",
+            )
+            for key, value in _document_line_dual_quantity_update_fields(item_data).items():
+                setattr(item, key, value)
 
             item.amount = item.quantity * item.unit_price
             await item.save()
@@ -362,18 +420,33 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
             if not items:
                 raise ValidationError("组装单没有待消耗的明细")
 
-            # 调用统一库存服务：消耗组件、增加成品
+            # 调用统一库存服务：消耗组件、增加成品（已在外层事务内，用非独立事务的过账入口）
             from apps.kuaizhizao.services.inventory_service import InventoryService
 
             user_info = await self.get_user_info(executed_by)
             operator_name = user_info["name"]
 
+            # 行数量是行单位数量：按物料多单位规则换算成库存单位数量再扣减
+            material_by_id = await _load_materials_by_ids(
+                tenant_id, [int(item.material_id) for item in items]
+            )
             for item in items:
-                await InventoryService.decrease_stock(
+                wh_id = getattr(item, "warehouse_id", None)
+                if not wh_id:
+                    raise ValidationError(
+                        f"组件 {item.material_code} 未选择出库仓库，无法执行组装"
+                    )
+                posting = _convert_line_to_posting_quantities(
+                    quantity=item.quantity,
+                    material_unit=getattr(item, "material_unit", None),
+                    material=material_by_id.get(int(item.material_id)),
+                    item=item,
+                )
+                await InventoryService._decrease_stock_no_atomic(
                     tenant_id=tenant_id,
                     material_id=item.material_id,
-                    quantity=item.quantity,
-                    warehouse_id=order.warehouse_id,
+                    **_inventory_posting_call_kwargs(posting),
+                    warehouse_id=wh_id,
                     batch_no=(str(item.batch_number).strip() or None)
                     if item.batch_number
                     else None,
@@ -381,9 +454,11 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
                     source_doc_id=order_id,
                     source_doc_code=order.code,
                     movement_type="assembly_consume",
-                    from_warehouse_id=order.warehouse_id,
+                    from_warehouse_id=wh_id,
                     operator_id=executed_by,
                     operator_name=operator_name,
+                    **InventoryService.location_kwargs_from_line_item(item),
+                    location_scoped=InventoryService.line_item_location_scoped(item),
                 )
                 item.status = "consumed"
                 await item.save()
@@ -393,11 +468,17 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
                 if getattr(order.assembly_date, "date", None)
                 else None
             )
-            await InventoryService.increase_stock(
+            # 成品入库库位：组装单表头不记库位，按入库仓默认库位收（避免再造无库位维度的台账行）
+            product_loc_id, product_loc_code = await resolve_inbound_posting_location(
+                tenant_id, int(order.warehouse_id)
+            )
+            await InventoryService._increase_stock_no_atomic(
                 tenant_id=tenant_id,
                 material_id=order.product_material_id,
                 quantity=order.total_quantity,
                 warehouse_id=order.warehouse_id,
+                location_id=product_loc_id,
+                location_code=product_loc_code,
                 batch_no=(str(order.product_batch_number).strip() or None)
                 if order.product_batch_number
                 else None,
@@ -503,7 +584,11 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
             if total_qty <= 0:
                 raise ValidationError("请先填写组装数量后再套用模板")
 
-            for tpl_item in template_items:
+            # 模板行不带单位 / 规格：按物料主数据一次查出带到组件行
+            material_by_id = await _load_materials_by_ids(
+                tenant_id, [int(tpl.material_id) for tpl in template_items]
+            )
+            for line_no, tpl_item in enumerate(template_items, start=1):
                 qty = Decimal(str(tpl_item.quantity_per_base)) * total_qty
                 unit_price = tpl_item.unit_price or Decimal("0")
                 await AssemblyOrderItem.create(
@@ -518,6 +603,13 @@ class AssemblyOrderService(AppBaseService[AssemblyOrder]):
                     amount=qty * unit_price,
                     status="pending",
                     remarks=tpl_item.remarks,
+                    **await resolve_component_line_write_fields(
+                        tenant_id,
+                        tpl_item,
+                        order=order,
+                        line_no=line_no,
+                        materials=material_by_id,
+                    ),
                 )
 
             user_info = await self.get_user_info(updated_by)

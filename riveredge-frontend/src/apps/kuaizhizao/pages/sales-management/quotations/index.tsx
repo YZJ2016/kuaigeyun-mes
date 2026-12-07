@@ -257,6 +257,7 @@ import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/
 import {
   alignDescriptionColumns,
   alignProColumns,
+  DOC_PINNED_TEXT_COLUMN_FLAGS,
   getSalesCommonFormLabels,
   SALES_DOC_LIST_FIELD_RANK,
   GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK,
@@ -1368,6 +1369,15 @@ const QuotationsPage: React.FC = () => {
           primaryBold={false}
         />
       ),
+    },
+    {
+      title: t('field.document.department'),
+      dataIndex: 'department_name',
+      width: 120,
+      minWidth: 120,
+      ...DOC_PINNED_TEXT_COLUMN_FLAGS,
+      ellipsis: true,
+      hideInSearch: true,
     },
     {
       title: t('app.kuaizhizao.quotation.colDateRange'),
@@ -2843,6 +2853,7 @@ const QuotationsPage: React.FC = () => {
           customer_phone: copy.customer_phone,
           salesman_id: copy.salesman_id,
           salesman_name: copy.salesman_name,
+          project_name: copy.project_name,
           shipping_address: copy.shipping_address,
           shipping_method: copy.shipping_method,
           payment_terms: copy.payment_terms,
@@ -2941,6 +2952,7 @@ const QuotationsPage: React.FC = () => {
         customer_phone: detail.customer_phone,
         salesman_id: detail.salesman_id != null ? Number(detail.salesman_id) : undefined,
         salesman_name: detail.salesman_name,
+        project_name: detail.project_name,
         shipping_address: detail.shipping_address,
         shipping_method: detail.shipping_method,
         payment_terms: detail.payment_terms,
@@ -3034,6 +3046,7 @@ const QuotationsPage: React.FC = () => {
             discount_amount: data.discount_amount,
             salesman_id: data.salesman_id,
             salesman_name: data.salesman_name,
+            project_name: data.project_name,
             shipping_address: data.shipping_address,
             shipping_method: data.shipping_method,
             payment_terms: data.payment_terms,
@@ -3113,6 +3126,7 @@ const QuotationsPage: React.FC = () => {
         customer_phone: values.customer_phone,
         salesman_id: values.salesman_id,
         salesman_name: normalizeUserDisplayName(values.salesman_name),
+        project_name: String(values.project_name ?? '').trim() || null,
         shipping_address: values.shipping_address,
         shipping_method: values.shipping_method,
         payment_terms: values.payment_terms,
@@ -3211,6 +3225,7 @@ const QuotationsPage: React.FC = () => {
       customer_phone: values.customer_phone,
       salesman_id: values.salesman_id,
       salesman_name: normalizeUserDisplayName(values.salesman_name),
+      project_name: String(values.project_name ?? '').trim() || null,
       shipping_address: values.shipping_address,
       shipping_method: values.shipping_method,
       payment_terms: values.payment_terms,
@@ -3351,6 +3366,37 @@ const QuotationsPage: React.FC = () => {
         />
       ),
     },
+    // 未税金额 / 税额：报价行金额（恒为价税合计）按行税率拆分汇总（后端派生，折扣前）
+    {
+      title: t('field.document.untaxedAmount'),
+      dataIndex: 'untaxed_amount',
+      render: (_, r) =>
+        r.untaxed_amount == null ? (
+          '-'
+        ) : (
+          <AmountDisplay
+            resource={QUOTATION_FIELD_RESOURCE}
+            fieldName="untaxed_amount"
+            value={r.untaxed_amount}
+            prefix={resolveDocumentCurrencyInputPrefix(r.currency_code)}
+          />
+        ),
+    },
+    {
+      title: t('field.document.taxAmount'),
+      dataIndex: 'tax_amount',
+      render: (_, r) =>
+        r.tax_amount == null ? (
+          '-'
+        ) : (
+          <AmountDisplay
+            resource={QUOTATION_FIELD_RESOURCE}
+            fieldName="tax_amount"
+            value={r.tax_amount}
+            prefix={resolveDocumentCurrencyInputPrefix(r.currency_code)}
+          />
+        ),
+    },
     {
       title: t('app.kuaizhizao.quotation.form.currency'),
       dataIndex: 'currency_code',
@@ -3373,6 +3419,8 @@ const QuotationsPage: React.FC = () => {
       dataIndex: 'salesman_name',
       render: (_: unknown, r: Quotation) => normalizeUserDisplayName(r.salesman_name) || '-',
     },
+    // 部门快照：建单时按业务员所在部门（没有则制单人所在部门）落库
+    { title: t('field.document.department'), dataIndex: 'department_name' },
     // —— 交货履约 ——
     { title: t('app.kuaizhizao.quotation.form.expectedDeliveryDate'), dataIndex: 'delivery_date', valueType: 'date' },
     {
@@ -3386,7 +3434,12 @@ const QuotationsPage: React.FC = () => {
     },
     { title: t('app.kuaizhizao.salesOrder.shippingAddress'), dataIndex: 'shipping_address', span: 3 },
     // —— 关联与其它 ——
+    // 项目名称：随报价带到订单评审与销售订单
+    { title: t('field.document.projectName'), dataIndex: 'project_name' },
     { title: t('app.kuaizhizao.quotation.form.linkedSalesOrder'), dataIndex: 'sales_order_code' },
+    // 下游回写的关联合同 / 订单评审单号（建单时引用报价）
+    { title: t('app.kuaizhizao.quotation.form.linkedContract'), dataIndex: 'contract_code' },
+    { title: t('app.kuaizhizao.quotation.form.linkedSalesReview'), dataIndex: 'sales_review_code' },
     { title: t('common.remark'), dataIndex: 'notes', span: 3 },
     // —— 系统信息 ——
     { title: t('common.updatedAt'), dataIndex: 'updated_at', valueType: 'dateTime' },
@@ -3778,7 +3831,13 @@ const QuotationsPage: React.FC = () => {
                   placeholder={t('app.kuaizhizao.quotation.form.shippingAddressPlaceholder')}
                 />
               </Col>
-              <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormText
+                  name="project_name"
+                  label={t('field.document.projectName')}
+                  fieldProps={{ maxLength: 200 }}
+                />
+              </Col>
               <Col flex="1 1 0" style={{ minWidth: 0 }} aria-hidden />
             </Row>
           </div>

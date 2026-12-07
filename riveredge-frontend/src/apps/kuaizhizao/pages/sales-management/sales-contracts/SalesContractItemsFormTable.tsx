@@ -5,7 +5,7 @@ import React from 'react';
 import type { ProFormInstance } from '@ant-design/pro-components';
 import { ProForm } from '@ant-design/pro-components';
 import { AppstoreAddOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons';
-import { Button, DatePicker, Form, Input, InputNumber, Space } from 'antd';
+import { Button, DatePicker, Form, Input, InputNumber, Space, Switch } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useNumericPrecision } from '../../../../../hooks/useNumericPrecision';
 import { ProductScopeColumnTitle } from '../shared/ProductScopeColumnTitle';
@@ -16,6 +16,7 @@ import {
   buildDocumentDetailSpecModelFormColumns,
 } from '../shared/materialLineFormDetail';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
+import { buildDocumentLineAttachmentsFormColumn } from '../../../components/documentLineAttachmentsColumns';
 import {
   DOCUMENT_DETAIL_AMOUNT_STYLE,
   DOCUMENT_DETAIL_COL_WIDTH,
@@ -53,6 +54,7 @@ import {
   documentLineInclMatchesDerived,
   stripExclusiveUnitAnchor,
 } from '../../../utils/documentLineAmounts';
+import { applyGiftToggleToLine, resolveMaterialGiftable } from '../../../utils/giftLineUi';
 
 export type ContractItemsFormTableProps = {
   formRef: React.RefObject<ProFormInstance | undefined>;
@@ -156,6 +158,8 @@ export const SalesContractItemsFormTable: React.FC<ContractItemsFormTableProps> 
                       unitColumnSpread: DOCUMENT_DETAIL_TEXT_COL,
                       quantityColumnSpread: DOCUMENT_DETAIL_NUM_COL,
                       onAfterQuantityChange: (rowIndex) => {
+                        // 赠品行单价固定为 0，不随数量台阶价重新取价
+                        if (formRef.current?.getFieldValue(['items', rowIndex, 'is_gift'])) return;
                         void repriceUnlockedSalesDocumentLineIfNeeded(formRef.current, rowIndex, {
                           asOfField: 'contract_date',
                           trigger: 'quantity',
@@ -173,34 +177,52 @@ export const SalesContractItemsFormTable: React.FC<ContractItemsFormTableProps> 
                       ...DOCUMENT_DETAIL_NUM_COL,
                       render: (_: unknown, __: unknown, index: number) => (
                         <Form.Item
-                          name={[index, 'unit_price']}
-                          style={{ margin: 0 }}
-                          rules={[
-                            { required: true, message: t('app.kuaizhizao.salesOrder.unitPriceRequired') },
-                            {
-                              validator: (_: unknown, value: unknown) => {
-                                const n = Number(value);
-                                if (value == null || value === '') return Promise.resolve();
-                                if (Number.isNaN(n) || n <= 0) {
-                                  return Promise.reject(new Error(t('app.kuaizhizao.salesOrder.unitPricePositive')));
-                                }
-                                return Promise.resolve();
-                              },
-                            },
-                          ]}
+                          noStyle
+                          shouldUpdate={(prev: any, curr: any) =>
+                            prev?.items?.[index]?.is_gift !== curr?.items?.[index]?.is_gift
+                          }
                         >
-                          <InputNumber
-                            placeholder={
-                              priceType === 'tax_inclusive'
-                                ? t('app.kuaizhizao.salesOrder.unitPricePlaceholderTaxInclusive')
-                                : t('app.kuaizhizao.salesOrder.unitPricePlaceholder')
-                            }
-                            min={0}
-                            precision={priceDecimals}
-                            prefix={moneyPrefix}
-                            style={{ width: '100%' }}
-                            size={DOCUMENT_DETAIL_CONTROL_SIZE}
-                          />
+                          {({ getFieldValue }) => {
+                            // 赠品行单价落 0，不做「必须大于 0」校验
+                            const isGift = Boolean(getFieldValue(['items', index, 'is_gift']));
+                            return (
+                              <Form.Item
+                                name={[index, 'unit_price']}
+                                style={{ margin: 0 }}
+                                rules={
+                                  isGift
+                                    ? []
+                                    : [
+                                        { required: true, message: t('app.kuaizhizao.salesOrder.unitPriceRequired') },
+                                        {
+                                          validator: (_: unknown, value: unknown) => {
+                                            const n = Number(value);
+                                            if (value == null || value === '') return Promise.resolve();
+                                            if (Number.isNaN(n) || n <= 0) {
+                                              return Promise.reject(new Error(t('app.kuaizhizao.salesOrder.unitPricePositive')));
+                                            }
+                                            return Promise.resolve();
+                                          },
+                                        },
+                                      ]
+                                }
+                              >
+                                <InputNumber
+                                  placeholder={
+                                    priceType === 'tax_inclusive'
+                                      ? t('app.kuaizhizao.salesOrder.unitPricePlaceholderTaxInclusive')
+                                      : t('app.kuaizhizao.salesOrder.unitPricePlaceholder')
+                                  }
+                                  min={0}
+                                  precision={priceDecimals}
+                                  prefix={moneyPrefix}
+                                  style={{ width: '100%' }}
+                                  size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                                  disabled={isGift}
+                                />
+                              </Form.Item>
+                            );
+                          }}
                         </Form.Item>
                       ),
                     },
@@ -327,6 +349,7 @@ export const SalesContractItemsFormTable: React.FC<ContractItemsFormTableProps> 
                                   prefix={moneyPrefix}
                                   style={{ width: '100%' }}
                                   size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                                  disabled={Boolean(row?.is_gift)}
                                   value={displayValue}
                                   onChange={(val) => {
                                     const v = val ?? null;
@@ -405,6 +428,56 @@ export const SalesContractItemsFormTable: React.FC<ContractItemsFormTableProps> 
                       ),
                     },
                     ...buildDocumentDetailPartnerMaterialFormColumns(t, 'customer'),
+                    {
+                      // 赠品行：单价与金额落 0，原单价转参考价（可随来源订单行带入，也可在行上勾选）
+                      title: t('app.kuaizhizao.sales.isGift'),
+                      dataIndex: 'is_gift',
+                      width: 72,
+                      align: 'center' as const,
+                      render: (_: unknown, __: unknown, index: number) => (
+                        <Form.Item noStyle shouldUpdate={(prev: any, curr: any) => prev?.items !== curr?.items}>
+                          {({ getFieldValue: gfGift }) => {
+                            const itemsVal = normalizeFormListItems<any>(gfGift('items'));
+                            const row = itemsVal[index] ?? {};
+                            const material = materialList.find((m: any) => m.id === Number(row.material_id));
+                            const giftable = resolveMaterialGiftable(material);
+                            return (
+                              <>
+                                <Form.Item name={[index, 'is_gift']} valuePropName="checked" style={{ margin: 0 }}>
+                                  <Switch
+                                    size="small"
+                                    disabled={!row.material_id || !giftable}
+                                    title={
+                                      row.material_id && !giftable
+                                        ? t('app.kuaizhizao.sales.materialNotGiftable')
+                                        : undefined
+                                    }
+                                    onChange={(checked) => {
+                                      const nextItems = [...itemsVal];
+                                      // 取消赠品时把参考价还给单价，免得留一个 0 价的普通行
+                                      nextItems[index] = checked
+                                        ? applyGiftToggleToLine(row, true, material)
+                                        : {
+                                            ...row,
+                                            is_gift: false,
+                                            unit_price: row.gift_ref_unit_price ?? row.unit_price,
+                                          };
+                                      formRef.current?.setFieldsValue({ items: nextItems });
+                                    }}
+                                  />
+                                </Form.Item>
+                                {/* 表单只提交登记过的字段：参考价不登记，保存一次就丢 */}
+                                <Form.Item name={[index, 'gift_ref_unit_price']} hidden>
+                                  <InputNumber />
+                                </Form.Item>
+                              </>
+                            );
+                          }}
+                        </Form.Item>
+                      ),
+                    },
+                    /* 行说明：行附件（订单补签合同 / 合同释放到订单时随行带走） */
+                    buildDocumentLineAttachmentsFormColumn(t, 'sales_contract_attachments'),
                     {
                       title: t('common.remark'),
                       dataIndex: 'notes',

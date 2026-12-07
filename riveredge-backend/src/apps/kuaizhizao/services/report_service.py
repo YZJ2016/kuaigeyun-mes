@@ -2810,6 +2810,9 @@ class ReportService:
                     "material_id": b.material_id,
                     "material_code": b.material.main_code if b.material else "UNKNOWN",
                     "material_name": b.material.name if b.material else "UNKNOWN",
+                    "material_spec": (
+                        str(getattr(mat, "specification", None) or "").strip() or None if mat else None
+                    ),
                     "material_unit": inv_unit,
                     "inventory_unit": inv_unit,
                     "base_unit": base_unit,

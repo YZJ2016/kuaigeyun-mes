@@ -31,6 +31,8 @@ export interface DetailDrawerInlineFullChainProps {
   /** 再次点击当前单据节点时收起简览 */
   selfDocumentId?: number;
   height?: number;
+  /** 占满父级剩余高度，不再使用固定像素高度 */
+  fill?: boolean;
   renderBriefActions?: (doc: TraceBriefDocument) => ReactNode;
   /** 节点是否展示创建时间；详情抽屉「只显示单据」模式为 false */
   showCreatedAt?: boolean;
@@ -42,6 +44,7 @@ export const DetailDrawerInlineFullChain: React.FC<DetailDrawerInlineFullChainPr
   active = true,
   selfDocumentId,
   height = DETAIL_DRAWER_INLINE_FULL_CHAIN_HEIGHT,
+  fill = false,
   renderBriefActions,
   showCreatedAt = true,
 }) => {
@@ -72,11 +75,21 @@ export const DetailDrawerInlineFullChain: React.FC<DetailDrawerInlineFullChainPr
   if (!active) return null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%' }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+        width: '100%',
+        ...(fill ? { flex: '1 1 auto', minHeight: 0, height: 0 } : {}),
+      }}
+    >
       <div
         style={{
           width: '100%',
-          height,
+          ...(fill
+            ? { flex: '1 1 auto', minHeight: 0, height: '100%' }
+            : { height }),
           display: 'flex',
           flexDirection: 'column',
           borderRadius: token.borderRadiusLG,

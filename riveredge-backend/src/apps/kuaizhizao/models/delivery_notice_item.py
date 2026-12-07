@@ -40,6 +40,10 @@ class DeliveryNoticeItem(
     notice_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="通知数量")
     unit_price = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="单价")
     total_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="金额")
+    # 赠品行：建单时从来源出库行带入并落行；赠品行金额为 0
+    is_gift = fields.BooleanField(default=False, description="是否赠品（来源销售出库行）")
+    # 属性（配置件专用）：随来源出库行带到送货单行
+    variant_attributes = fields.JSONField(null=True, description="属性（配置件专用，来源出库行）")
 
     delivery_item_id = fields.IntField(null=True, description="销售出库明细ID（关联）")
 

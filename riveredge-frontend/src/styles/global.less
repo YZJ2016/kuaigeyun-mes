@@ -719,6 +719,18 @@
   overflow: visible;
 }
 
+/* 列未超出滚动口时关掉横条。rc-table 把 overflow-x:auto 写在内联样式上，必须 important。 */
+.document-detail-page-layout .document-detail-line-scroll.document-detail-line-x-fit .ant-table-body,
+.document-detail-page-layout .document-detail-line-scroll.document-detail-line-x-fit .ant-table-content {
+  overflow-x: hidden !important;
+}
+
+.document-detail-page-layout .document-detail-line-scroll.document-detail-line-x-fit .ant-table-body::-webkit-scrollbar:horizontal,
+.document-detail-page-layout .document-detail-line-scroll.document-detail-line-x-fit .ant-table-content::-webkit-scrollbar:horizontal {
+  height: 0 !important;
+  display: none !important;
+}
+
 .document-detail-page-layout .document-detail-line-table,
 .document-detail-page-layout .document-detail-line-table .ant-table,
 .document-detail-page-layout .document-detail-line-table .ant-table-container,
@@ -730,9 +742,48 @@
   border-radius: 0;
 }
 
+/* antd 用 border-start-*-radius 画表头圆角，优先级高于上面的 border-radius。 */
+.document-detail-page-layout .document-detail-line-table .ant-table-container,
+.document-detail-page-layout .document-detail-line-table .ant-table-header,
+.document-detail-page-layout .document-detail-line-table .ant-table-container > .ant-table-content,
+.document-detail-page-layout .document-detail-line-table .ant-table-sticky-holder {
+  border-start-start-radius: 0 !important;
+  border-start-end-radius: 0 !important;
+  border-end-start-radius: 0 !important;
+  border-end-end-radius: 0 !important;
+}
+
+.document-detail-page-layout .document-detail-line-table .ant-table-container::before,
+.document-detail-page-layout .document-detail-line-table .ant-table-container::after {
+  border-start-start-radius: 0 !important;
+  border-start-end-radius: 0 !important;
+}
+
+.document-detail-page-layout .document-detail-line-table .ant-table-thead > tr > th:first-child,
+.document-detail-page-layout .document-detail-line-table table > thead > tr:first-child > *:first-child {
+  border-start-start-radius: 0 !important;
+}
+
+.document-detail-page-layout .document-detail-line-table .ant-table-thead > tr > th:last-child,
+.document-detail-page-layout .document-detail-line-table table > thead > tr:first-child > *:last-child {
+  border-start-end-radius: 0 !important;
+}
+
 .document-detail-page-layout .document-detail-line-table .ant-table-container {
   border: 1px solid var(--ant-color-border);
   border-top: none;
+}
+
+.document-detail-page-layout .document-detail-line-table .ant-table-title,
+.document-detail-page-layout .document-detail-line-caption {
+  padding: 8px 12px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--ant-color-text);
+  background: var(--ant-color-fill-alter, #fafafa);
+  border: 1px solid var(--ant-color-border);
+  border-bottom: none;
+  border-radius: 0;
 }
 
 .document-detail-page-layout .document-detail-line-table .ant-table-content > table,
@@ -778,7 +829,8 @@
 
 .document-detail-page-layout .document-detail-line-scroll .ant-table-sticky-holder {
   top: 0 !important;
-  z-index: 3;
+  /* 与 antd sticky-holder 同一公式，必须高于固定列（--z-offset-reverse + 2） */
+  z-index: calc(var(--columns-count) * 2 + 2 + 1);
   background: var(--ant-color-bg-container);
 }
 
@@ -803,9 +855,30 @@
   gap: 8px;
 }
 
+.sales-order-basic-table.ant-descriptions-bordered .ant-descriptions-view {
+  border-color: var(--ant-color-border-secondary, #f0f0f0);
+}
+
+.sales-order-basic-table.ant-descriptions-bordered .ant-descriptions-view > table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.sales-order-basic-table.ant-descriptions-bordered .ant-descriptions-item-label,
+.sales-order-basic-table.ant-descriptions-bordered .ant-descriptions-item-content {
+  padding: 6px 12px !important;
+  border-color: var(--ant-color-border-secondary, #f0f0f0);
+}
+
+.sales-order-basic-table.ant-descriptions-bordered .ant-descriptions-item-label {
+  background: var(--ant-color-fill-alter, #fafafa);
+  color: var(--ant-color-text);
+  font-weight: 400;
+}
+
 .sales-order-basic-stamps {
   position: absolute;
-  top: 4px;
+  top: 12px;
   right: 12px;
   z-index: 2;
   display: flex;

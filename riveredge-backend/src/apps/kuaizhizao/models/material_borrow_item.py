@@ -23,6 +23,8 @@ class MaterialBorrowItem(DocumentLineDualQuantityMixin, BaseModel):
     tenant_id = fields.IntField(description="租户ID")
     borrow_id = fields.IntField(description="借料单ID")
 
+    line_no = fields.IntField(default=1, description="行号")
+
     # 物料信息
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
@@ -45,6 +47,8 @@ class MaterialBorrowItem(DocumentLineDualQuantityMixin, BaseModel):
 
     batch_number = fields.CharField(max_length=50, null=True, description="批次号")
     serial_numbers = fields.JSONField(null=True, description="序列号列表（JSON格式，存储多个序列号）")
+    # 所借批号的生产日期快照（建单时按批号档案取，归还时带回还料行）
+    production_date = fields.DateField(null=True, description="生产日期")
     expiry_date = fields.DateField(null=True, description="到期日期")
     notes = fields.TextField(null=True, description="备注")
 

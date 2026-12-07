@@ -185,6 +185,9 @@ export function isUniTableUserResizableColumn(col: Record<string, unknown>): boo
   if (isUniTableFillerColumn(col)) return false
   if (isUniTableOperationColumn(col)) return false
   if (isUniTableLifecycleColumn(col)) return false
+  if (isUniTableAuditPhaseColumn(col)) return false
+  if (isUniTablePaymentSettlementColumn(col)) return false
+  if (isUniTableMarkerBadgeColumn(col)) return false
   if (isUniTableProgressColumn(col)) return false
   if (isUniTableDetailProgressColumn(col)) return false
   return true

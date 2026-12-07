@@ -57,6 +57,10 @@ import {
   withdrawPurchaseReturn,
 } from '../../../services/purchase-return';
 import { LinkedOqcPanel } from '../../quality-management/components/LinkedInspectionPanel';
+import {
+  appendDocumentAttachmentsToSupplementary,
+  documentAttachmentsFromRecord,
+} from '../../../components/DocumentAttachmentsReadonly';
 import { getOutboundLifecycle } from '../../../utils/outboundLifecycle';
 import dayjs from 'dayjs';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
@@ -2414,8 +2418,16 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
         </div>,
       );
     }
-    if (nodes.length === 0) return undefined;
-    return <>{nodes}</>;
+    const base = nodes.length === 0 ? undefined : <>{nodes}</>;
+    // 销售出库表头附件：弹窗制单与取单录入都可上传，详情里只读展示
+    if (currentOrder.outbound_type === 'sales_delivery') {
+      return appendDocumentAttachmentsToSupplementary(
+        base,
+        documentAttachmentsFromRecord(currentOrder),
+        t('app.uniDetail.sectionAttachments'),
+      );
+    }
+    return base;
   }, [
     currentOrder,
     detailDrawerVisible,

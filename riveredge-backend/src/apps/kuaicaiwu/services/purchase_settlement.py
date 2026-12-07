@@ -346,17 +346,16 @@ def resolve_receipt_line_tax_rate_percent(
     poi_by_id: Mapping[int, Any],
     receipt_line: Any = None,
 ) -> Decimal:
-    """入库行税率：本行 → 关联采购订单行 → 入库单头。显式 0 不回落。"""
-    if receipt_line is not None and getattr(receipt_line, "tax_rate", None) is not None:
-        return normalize_po_tax_rate_to_percent(getattr(receipt_line, "tax_rate", None))
-    header_pct = normalize_po_tax_rate_to_percent(getattr(receipt, "tax_rate", None))
-    poi_id = int(purchase_order_item_id or 0)
-    if poi_id > 0 and poi_id in poi_by_id:
-        return resolve_purchase_line_tax_rate_percent(
-            line_tax_rate=getattr(poi_by_id[poi_id], "tax_rate", None),
-            header_tax_rate=getattr(receipt, "tax_rate", None),
-        )
-    return header_pct
+    """入库行税率：只认入库行自己的税率（含显式 0%）。
+
+    行税率必填且列非空，建单时已承接订单行 / 通知行；这里不再回查采购订单行或入库单头。
+    ``receipt`` / ``purchase_order_item_id`` / ``poi_by_id`` 保留给调用方签名，不参与取值。
+    """
+    del receipt, purchase_order_item_id, poi_by_id
+    own_raw = getattr(receipt_line, "tax_rate", None)
+    if own_raw is None:
+        raise ValueError("采购入库明细税率不能为空，请填写行税率")
+    return normalize_po_tax_rate_to_percent(own_raw)
 
 
 def _first_positive_line_tax_percent(lines: Sequence[Any]) -> Optional[Decimal]:

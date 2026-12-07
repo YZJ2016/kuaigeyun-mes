@@ -4,7 +4,10 @@
  */
 
 import type { ColumnsState } from '@ant-design/pro-components'
-import { useUserPreferenceStore } from '../../stores/userPreferenceStore'
+import {
+  readUiTablePreferenceEntry,
+  useUserPreferenceStore,
+} from '../../stores/userPreferenceStore'
 import {
   uniTableColumnsLocalStorageKey,
   uniTableColumnsPreferenceField,
@@ -93,11 +96,8 @@ export function readTablePreferenceEntry(
   preferences: Record<string, unknown> | undefined | null,
   tableId: string,
 ): UniTableStoredPreference | undefined {
-  const tables = (preferences as { ui?: { tables?: Record<string, unknown> } })?.ui?.tables
-  if (!tables || typeof tables !== 'object') return undefined
-  const entry = tables[tableId]
-  if (!entry || typeof entry !== 'object') return undefined
-  const raw = entry as Record<string, unknown>
+  const raw = readUiTablePreferenceEntry(preferences, tableId)
+  if (!raw) return undefined
   const out: UniTableStoredPreference = {}
   if (!isColumnsPreferenceEmpty(raw.columns as Record<string, Partial<ColumnsState>>)) {
     out.columns = raw.columns as Record<string, Partial<ColumnsState>>
@@ -192,10 +192,7 @@ export function resolveMigratedTablePreference(params: {
   preferences: Record<string, unknown> | undefined | null
 }): MigratedTablePreferenceResult {
   const { tableId, preferences } = params
-  const currentRaw =
-    ((preferences as { ui?: { tables?: Record<string, unknown> } })?.ui?.tables?.[
-      tableId
-    ] as Record<string, unknown> | undefined) ?? {}
+  const currentRaw = readUiTablePreferenceEntry(preferences, tableId) ?? {}
 
   const merged: UniTableStoredPreference = {}
   let migratedFrom: string | null = null
@@ -359,10 +356,13 @@ export function readAccountColumnsStateWithMigration(
   const prefPath = tableId ? `ui.tables.${tableId}.${field}` : ''
 
   if (tableId) {
-    const fromPref = getPreference<Record<string, Partial<ColumnsState>> | undefined>(
-      prefPath,
-      undefined,
-    )
+    const fromEntry = readUiTablePreferenceEntry(
+      useUserPreferenceStore.getState().preferences,
+      tableId,
+    )?.[field] as Record<string, Partial<ColumnsState>> | undefined
+    const fromPref = !isColumnsPreferenceEmpty(fromEntry)
+      ? fromEntry
+      : getPreference<Record<string, Partial<ColumnsState>> | undefined>(prefPath, undefined)
     if (!isColumnsPreferenceEmpty(fromPref)) return fromPref
 
     for (const legacyTableId of listLegacyTablePersistenceIds(tableId)) {
@@ -398,7 +398,14 @@ export function readAccountViewTypeWithMigration(
 ): string {
   if (!tableId) return fallback
 
-  const fromPref = getPreference<string | undefined>(`ui.tables.${tableId}.viewType`, undefined)
+  const fromEntry = readUiTablePreferenceEntry(
+    useUserPreferenceStore.getState().preferences,
+    tableId,
+  )?.viewType
+  const fromPref =
+    typeof fromEntry === 'string' && fromEntry
+      ? fromEntry
+      : getPreference<string | undefined>(`ui.tables.${tableId}.viewType`, undefined)
   if (fromPref && isAllowed(fromPref, allowedViewTypes)) return fromPref
 
   const legacy = findLegacyFieldPreference({

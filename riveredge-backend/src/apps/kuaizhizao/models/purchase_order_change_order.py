@@ -24,6 +24,7 @@ class PurchaseOrderChangeOrder(BaseModel):
 
     change_reason = fields.TextField(description="变更原因")
     change_category = fields.CharField(max_length=30, default="MIXED", description="变更类别")
+    change_date = fields.DateField(null=True, description="变更申请日期")
     effective_date = fields.DateField(null=True, description="计划生效日期")
 
     status = fields.CharField(max_length=20, default=DocumentStatus.DRAFT.value, description="状态")
@@ -79,6 +80,16 @@ class PurchaseOrderChangeItem(DocumentLinePartnerMaterialSnapshotMixin, BaseMode
     after_quantity = fields.DecimalField(max_digits=14, decimal_places=4, null=True)
     before_aux_quantity = fields.DecimalField(max_digits=18, decimal_places=4, null=True)
     after_aux_quantity = fields.DecimalField(max_digits=18, decimal_places=4, null=True)
+    after_aux_unit = fields.CharField(max_length=20, null=True, description="变更后副单位（新增行用）")
+    after_unit_conversion_rate = fields.DecimalField(
+        max_digits=18, decimal_places=8, null=True, description="变更后行换算率（新增行用）"
+    )
+    before_tax_rate = fields.DecimalField(
+        max_digits=8, decimal_places=4, null=True, description="变更前行税率（%）"
+    )
+    after_tax_rate = fields.DecimalField(
+        max_digits=8, decimal_places=4, null=True, description="变更后行税率（%），生效时写回订单行"
+    )
     before_unit_price = fields.DecimalField(max_digits=12, decimal_places=4, null=True)
     after_unit_price = fields.DecimalField(max_digits=12, decimal_places=4, null=True)
     before_delivery_date = fields.DateField(null=True)
@@ -86,8 +97,11 @@ class PurchaseOrderChangeItem(DocumentLinePartnerMaterialSnapshotMixin, BaseMode
     before_amount = fields.DecimalField(max_digits=16, decimal_places=4, null=True)
     after_amount = fields.DecimalField(max_digits=16, decimal_places=4, null=True)
     delta_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0)
+    after_quality_requirements = fields.TextField(null=True, description="变更后质量要求（新增行用）")
+    after_inspection_required = fields.BooleanField(null=True, description="变更后是否检验（新增行用）")
 
     notes = fields.TextField(null=True)
+    attachments = fields.JSONField(null=True, description="行附件列表（新增行生效时落到订单行）")
 
     class Meta:
         table = "apps_kuaizhizao_purchase_order_change_items"

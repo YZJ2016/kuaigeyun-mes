@@ -9,6 +9,9 @@ Date: 2025-01-04
 
 from tortoise import fields
 from core.models.base import BaseModel
+from apps.kuaizhizao.models.mixins.document_line_dual_quantity import (
+    DocumentLineDualQuantityMixin,
+)
 
 
 class BarcodeMappingRule(BaseModel):
@@ -171,8 +174,13 @@ class CustomerMaterialRegistration(BaseModel):
     # 登记人信息
     registered_by = fields.IntField(description="登记人ID")
     registered_by_name = fields.CharField(max_length=100, description="登记人姓名")
+    # 经办人 / 部门：没传时经办人取登记人、部门取登记人所在部门
+    operator_id = fields.IntField(null=True, description="经办人ID")
+    operator_name = fields.CharField(max_length=100, null=True, description="经办人姓名")
+    department_id = fields.IntField(null=True, description="部门ID")
+    department_name = fields.CharField(max_length=100, null=True, description="部门名称快照")
 
-    # 入库信息（可选）
+    # 入库信息（可选；表头仓库是明细的默认仓，入库以明细行上的仓库为准）
     warehouse_id = fields.IntField(null=True, description="入库仓库ID（可选）")
     warehouse_name = fields.CharField(max_length=200, null=True, description="入库仓库名称（可选）")
 
@@ -202,9 +210,12 @@ class CustomerMaterialRegistration(BaseModel):
         return f"{self.registration_code} - {self.customer_name}"
 
 
-class CustomerMaterialRegistrationItem(BaseModel):
+class CustomerMaterialRegistrationItem(DocumentLineDualQuantityMixin, BaseModel):
     """
     代工来料明细行
+
+    行上记录行号、入库仓库 / 库位（没单独指定时即单头仓库）、副数量三字段，
+    以及批号在批号档案里的生产日期 / 有效期快照；确认入库、撤回都按行上的仓库与库位过账。
     """
 
     class Meta:
@@ -218,16 +229,26 @@ class CustomerMaterialRegistrationItem(BaseModel):
 
     id = fields.IntField(pk=True, description="明细ID")
     registration_id = fields.IntField(description="代工来料单ID")
+    line_no = fields.IntField(default=1, description="行号")
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
     material_name = fields.CharField(max_length=200, description="物料名称")
     material_spec = fields.CharField(max_length=200, null=True, description="物料规格")
     material_unit = fields.CharField(max_length=20, null=True, description="物料单位")
     quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="来料数量")
+
+    # 入库位置：行上没单独指定时落表头仓库；确认入库按行仓库与库位加账
+    warehouse_id = fields.IntField(null=True, description="入库仓库ID")
+    warehouse_name = fields.CharField(max_length=200, null=True, description="入库仓库名称")
+    location_id = fields.IntField(null=True, description="库位ID")
+    location_code = fields.CharField(max_length=50, null=True, description="库位编码")
+
     barcode = fields.CharField(max_length=500, null=True, description="客户条码")
     barcode_type = fields.CharField(max_length=10, default="1d", description="条码类型")
     mapping_rule_id = fields.IntField(null=True, description="条码映射规则ID")
     batch_number = fields.CharField(max_length=100, null=True, description="批号")
+    production_date = fields.DateField(null=True, description="生产日期（来料批次的快照）")
+    expiry_date = fields.DateField(null=True, description="有效期（来料批次的快照）")
     serial_numbers = fields.JSONField(null=True, description="序列号列表（JSON数组）")
     status = fields.CharField(max_length=20, default="pending", description="状态")
     remarks = fields.TextField(null=True, description="备注")

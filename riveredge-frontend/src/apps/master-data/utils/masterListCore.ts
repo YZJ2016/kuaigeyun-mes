@@ -153,7 +153,7 @@ export function masterCrudCodeNameSearchColumns(
 export function masterCrudCreatedUpdatedColumns<
   T extends Record<string, unknown>,
 >(t: TFunction, options?: { stackedAudit?: boolean }): ProColumns<T>[] {
-  const stackedAudit = options?.stackedAudit !== false;
+  const stackedAudit = options?.stackedAudit === true;
   const auditTableColumns: ProColumns<T>[] = stackedAudit
     ? [
         {
@@ -250,7 +250,7 @@ export function buildMasterCrudActiveValueEnum(
   };
 }
 
-/** 主数据列表「启用/停用」列：搜索 + 表格，宽度走 UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS（80px） */
+/** 主数据列表「启用/停用」列：搜索 + 表格，宽度走 UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS（90px） */
 export function buildMasterCrudActiveStatusColumn<T extends Record<string, unknown>>(
   t: TFunction,
   options?: {

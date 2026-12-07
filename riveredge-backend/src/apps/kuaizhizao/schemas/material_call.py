@@ -18,6 +18,7 @@ class MaterialCallLineCreate(BaseModel):
     material_name: str = Field(default="", max_length=200)
     material_unit: Optional[str] = Field(default=None, max_length=20)
     requested_quantity: Decimal = Field(..., description="需求数量（须>0）")
+    remarks: Optional[str] = Field(default=None, description="行备注")
 
 
 class MaterialCallLineResponse(BaseModel):
@@ -31,6 +32,7 @@ class MaterialCallLineResponse(BaseModel):
     material_unit: Optional[str] = None
     requested_quantity: Decimal
     delivered_quantity: Decimal
+    remarks: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -56,6 +58,10 @@ class MaterialCallRequestCreate(BaseModel):
     source_warehouse_id: Optional[int] = None
     target_warehouse_id: Optional[int] = None
     priority: str = "normal"
+    # 单据日期 / 发起部门 / 附件：没传时单据日期取发起时间、部门取发起人所在部门
+    call_date: Optional[datetime] = Field(default=None, description="叫料单据日期")
+    department_id: Optional[int] = Field(default=None, description="发起部门ID")
+    attachments: Optional[List[dict]] = Field(default=None, description="附件列表")
     needed_at: Optional[datetime] = None
     remarks: Optional[str] = None
 
@@ -80,6 +86,9 @@ class MaterialCallRequestUpdate(BaseModel):
     handler_name: Optional[str] = None
     priority: Optional[str] = None
     remarks: Optional[str] = None
+    # 显式传了才改：部门传空即清空，名称按部门主数据快照
+    department_id: Optional[int] = Field(default=None, description="发起部门ID")
+    attachments: Optional[List[dict]] = Field(default=None, description="附件列表")
     completion_batches: Optional[List[MaterialCallCompletionBatch]] = Field(
         default=None,
         description="标记「已完成」且存在明细时必填：逐行确认的批号",
@@ -108,6 +117,10 @@ class MaterialCallRequestResponse(BaseModel):
         default=None, description="关联生产领料单ID（下推正式发料后写入；完成后不再线边备料转移）"
     )
     priority: str = "normal"
+    call_date: Optional[datetime] = Field(default=None, description="叫料单据日期")
+    department_id: Optional[int] = Field(default=None, description="发起部门ID")
+    department_name: Optional[str] = Field(default=None, description="发起部门名称快照")
+    attachments: Optional[List[dict]] = Field(default=None, description="附件列表")
     needed_at: Optional[datetime] = None
     remarks: Optional[str] = None
     status: str

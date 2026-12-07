@@ -98,10 +98,11 @@ import { normalizeDocumentAttachments } from '../../../utils/documentAttachments
 import { rowActionKind, rowActionLabelKeep } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
+import { EquipmentPersonSelect } from '../../../components/EquipmentPersonSelect';
 import { useTranslation } from 'react-i18next';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
 import { useWarehouseLocationOptions } from '../../../hooks/useWarehouseLocationOptions';
-import { getDepartmentTree } from '../../../../../services/department';
+import { useWarehouseDepartmentOptions } from '../shared/warehouseDepartmentOptions';
 import { FutureDatePicker } from '../../../../../utils/futureDatePickerShortcuts';
 import { formatDateTime, formatQuantity, todaySiteDateString } from '../../../../../utils/format';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
@@ -149,6 +150,10 @@ interface MaterialBorrow {
   borrower_id?: number;
   borrower_name?: string;
   department?: string;
+  department_id?: number;
+  /** 经办人（发料人，id + 姓名快照；没传时取制单人） */
+  operator_id?: number;
+  operator_name?: string;
   expected_return_date?: string;
   borrow_time?: string;
   status?: string;
@@ -167,6 +172,7 @@ interface MaterialBorrowDetail extends MaterialBorrow {
 
 interface MaterialBorrowItem {
   id?: number;
+  line_no?: number;
   material_id?: number;
   material_code?: string;
   material_name?: string;
@@ -174,6 +180,14 @@ interface MaterialBorrowItem {
   material_unit?: string;
   borrow_quantity?: number;
   returned_quantity?: number;
+  warehouse_id?: number;
+  warehouse_name?: string;
+  location_id?: number;
+  location_code?: string;
+  batch_number?: string;
+  /** 所借批号的生产日期 / 有效期快照 */
+  production_date?: string;
+  expiry_date?: string;
   status?: string;
 }
 
@@ -264,7 +278,10 @@ const MaterialBorrowsPage: React.FC = () => {
 
   const materialBorrowCustomFieldColumns = generateMaterialBorrowCustomFieldColumns();
   const [warehouseList, setWarehouseList] = useState<any[]>([]);
-  const [departmentOptions, setDepartmentOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const {
+    options: departmentOptions,
+    loading: departmentLoading,
+  } = useWarehouseDepartmentOptions(isFormPage);
   const {
     selectedWarehouseId,
     locationOptions,
@@ -406,37 +423,6 @@ const MaterialBorrowsPage: React.FC = () => {
     load();
   }, []);
 
-  useEffect(() => {
-    const flatten = (items: any[] | undefined): Array<{ label: string; value: string }> => {
-      if (!Array.isArray(items)) return [];
-      const out: Array<{ label: string; value: string }> = [];
-      const walk = (nodes: any[], prefix = '') => {
-        nodes.forEach((node) => {
-          const name = String(node?.name ?? '').trim();
-          const uuid = String(node?.uuid ?? '').trim();
-          if (name && uuid) {
-            out.push({ label: prefix ? `${prefix} / ${name}` : name, value: uuid });
-          }
-          if (Array.isArray(node?.children) && node.children.length > 0) {
-            walk(node.children, prefix ? `${prefix} / ${name}` : name);
-          }
-        });
-      };
-      walk(items);
-      return out;
-    };
-    const loadDepartments = async () => {
-      try {
-        const res = await getDepartmentTree({ is_active: true });
-        setDepartmentOptions(flatten(res?.items));
-      } catch (e) {
-        console.error('加载部门失败', e);
-        setDepartmentOptions([]);
-      }
-    };
-    void loadDepartments();
-  }, []);
-
   const materialBorrowStatusValueEnum = useMemo(() => buildMaterialBorrowStatusValueEnum(t), [t]);
 
   const columns: ProColumns<MaterialBorrow>[] = useMemo(() => alignProColumns<MaterialBorrow>([
@@ -535,6 +521,18 @@ const MaterialBorrowsPage: React.FC = () => {
       hideInSearch: true,
       render: (_, r) =>
         r.department != null && r.department !== '' ? String(r.department) : '-',
+    },
+    {
+      title: t('app.kuaizhizao.warehouseCommon.colOperator'),
+      dataIndex: 'operator_name',
+      width: 100,
+      minWidth: 100,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) =>
+        r.operator_name != null && r.operator_name !== '' ? String(r.operator_name) : '-',
     },
     {
       title: t('app.kuaizhizao.materialBorrow.col.expectedReturnDate'),
@@ -903,7 +901,12 @@ const MaterialBorrowsPage: React.FC = () => {
         warehouse_name: warehouseName,
         borrower_id: standardValues.borrower_id != null ? Number(standardValues.borrower_id) : undefined,
         borrower_name: standardValues.borrower_name,
-        department: standardValues.department,
+        department_id:
+          standardValues.department_id != null && Number(standardValues.department_id) > 0
+            ? Number(standardValues.department_id)
+            : undefined,
+        operator_id: standardValues.operator_id != null ? Number(standardValues.operator_id) : undefined,
+        operator_name: standardValues.operator_name,
         expected_return_date: standardValues.expected_return_date ? formatDateTime(standardValues.expected_return_date, 'YYYY-MM-DD') : undefined,
         notes: standardValues.notes,
         attachments: normalizeDocumentAttachments(standardValues.attachments),
@@ -968,6 +971,7 @@ const MaterialBorrowsPage: React.FC = () => {
     { title: t('app.kuaizhizao.warehouseReports.colWarehouse'), dataIndex: 'warehouse_name' },
     { title: t('app.kuaizhizao.materialBorrow.col.borrower'), dataIndex: 'borrower_name' },
     { title: t('app.kuaizhizao.materialBorrow.col.department'), dataIndex: 'department' },
+    { title: t('app.kuaizhizao.warehouseCommon.colOperator'), dataIndex: 'operator_name' },
     {
       title: t('common.status'),
       dataIndex: 'status',
@@ -1131,9 +1135,8 @@ const MaterialBorrowsPage: React.FC = () => {
         </Row>
         <AntForm.Item name="warehouse_name" hidden />
         <AntForm.Item name="borrower_id" hidden />
-        <AntForm.Item name="department_uuid" hidden />
         <Row gutter={16}>
-          <Col span={12}>
+          <Col span={8}>
             <UniUserSelect
               name="borrower_uuid"
               label={t('app.kuaizhizao.materialBorrow.field.borrower')}
@@ -1150,24 +1153,27 @@ const MaterialBorrowsPage: React.FC = () => {
               <Input />
             </AntForm.Item>
           </Col>
-          <Col span={12}>
-            <ProFormItem name="department_uuid" label={t('app.kuaizhizao.materialBorrow.col.department')}>
+          <Col span={8}>
+            <ProFormItem name="department_id" label={t('app.kuaizhizao.materialBorrow.col.department')}>
               <UniDropdown
                 placeholder={t('app.kuaizhizao.materialBorrow.field.selectDepartment')}
                 options={departmentOptions}
+                loading={departmentLoading}
                 showSearch
                 optionFilterProp="label"
-                onChange={(value) => {
-                  const selected = departmentOptions.find((d) => d.value === value);
-                  const label = selected?.label;
-                  const deptName = label ? String(label).split(' / ').pop() || label : undefined;
-                  formRef.current?.setFieldsValue({ department: deptName });
-                }}
+                allowClear
               />
             </ProFormItem>
-            <AntForm.Item name="department" hidden>
-              <Input />
-            </AntForm.Item>
+          </Col>
+          <Col span={8}>
+            <EquipmentPersonSelect
+              uuidFieldName="operator_uuid"
+              idFieldName="operator_id"
+              nameFieldName="operator_name"
+              label={t('app.kuaizhizao.warehouseCommon.fieldOperator')}
+              placeholder={t('app.kuaizhizao.warehouseCommon.selectOperator')}
+              formRef={formRef}
+            />
           </Col>
         </Row>
         <Row gutter={16}>
@@ -1184,6 +1190,12 @@ const MaterialBorrowsPage: React.FC = () => {
             <AntForm.List name="items">
               {(fields, { add, remove }) => {
                 const cols = [
+                  {
+                    title: t('app.kuaizhizao.salesOrder.lineNo'),
+                    dataIndex: 'line_no',
+                    width: 56,
+                    render: (_: unknown, __: unknown, index: number) => index + 1,
+                  },
                   {
                     title: t('app.kuaizhizao.warehouseOutbound.field.material'),
                     dataIndex: 'material_id',
@@ -1632,6 +1644,11 @@ const MaterialBorrowsPage: React.FC = () => {
                 columns={filterWarehouseTrackingColumns(
                   [
                     {
+                      title: t('app.kuaizhizao.salesOrder.lineNo'),
+                      dataIndex: 'line_no',
+                      width: 56,
+                    },
+                    {
                       title: t('app.kuaizhizao.warehouseOutbound.col.materialCode'),
                       dataIndex: 'material_code',
                       width: 120,
@@ -1654,6 +1671,18 @@ const MaterialBorrowsPage: React.FC = () => {
                       dataIndex: 'batch_number',
                       width: 100,
                       render: (v) => (v ? String(v) : '-'),
+                    },
+                    {
+                      title: t('app.kuaizhizao.warehouseCommon.colProductionDate'),
+                      dataIndex: 'production_date',
+                      width: 110,
+                      render: (v) => (v ? String(v).slice(0, 10) : '-'),
+                    },
+                    {
+                      title: t('app.kuaizhizao.warehouseCommon.colExpiryDate'),
+                      dataIndex: 'expiry_date',
+                      width: 110,
+                      render: (v) => (v ? String(v).slice(0, 10) : '-'),
                     },
                     buildDocumentDetailSerialReadonlyColumn(t),
                     {
