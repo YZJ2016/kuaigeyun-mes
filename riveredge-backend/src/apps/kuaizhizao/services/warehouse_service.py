@@ -484,6 +484,16 @@ def _document_line_dual_quantity_update_fields(line: Any) -> Dict[str, Any]:
         if key in fields_set:
             out[key] = getattr(line, key, None)
     return out
+_SALES_DELIVERY_REVIEW_APPROVED = frozenset({
+    "已通过",
+    "审核通过",
+    "approved",
+    "APPROVED",
+    "通过",
+    "已审核",
+})
+
+
 def sales_delivery_confirm_blocked_by_review(
     *,
     audit_required: bool,
@@ -6533,6 +6543,12 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
             tenant_id, created_picking_id, created_by
         )
         return [ProductionPickingResponse.model_validate(detail.model_dump())]
+# 生产退料加载：可选取的领料单状态（唯一真源，与 capability / 预览一致）
+PRODUCTION_RETURN_PICKING_ELIGIBLE_STATUSES = frozenset(
+    {"已领料", "已确认", "confirmed", "picked"}
+)
+
+
 async def _load_production_return_source_department(
     tenant_id: int, picking_id: Any
 ) -> Optional[Dict[str, Any]]:
@@ -14176,7 +14192,6 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                 line_tax_pct = _purchase_receipt_persisted_line_tax_rate(getattr(item_data, "tax_rate", None))
                 if line_tax_pct is None:
                     raise ValidationError("采购入库明细税率不能为空，请填写行税率")
-                line_tax_pct = float(_norm_line_tax_pct(line_tax_raw)) if line_tax_raw is not None else 0.0
                 display_unit = _purchase_receipt_display_unit_price_from_item(item_data)
                 item_dict.update({
                     'tenant_id': tenant_id,
@@ -15527,9 +15542,6 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                     line_tax_pct = _purchase_receipt_persisted_line_tax_rate(getattr(item_data, "tax_rate", None))
                     if line_tax_pct is None:
                         raise ValidationError("采购入库明细税率不能为空，请填写行税率")
-                    line_tax_pct = (
-                        float(_norm_upd_line_tax(line_tax_raw)) if line_tax_raw is not None else 0.0
-                    )
                     display_unit = _purchase_receipt_display_unit_price_from_item(item_data)
                     item_dict.update({
                         "tenant_id": tenant_id,
@@ -23113,11 +23125,23 @@ class OtherInboundService(AppBaseService[OtherInbound]):
                 )
                 total_quantity += qty
                 total_amount += amt
+            if oi_line_rows:
+                await OtherInboundItem.bulk_create(oi_line_rows)
 
-            await OtherInbound.filter(tenant_id=tenant_id, id=inbound.id).update(
-                total_quantity=total_quantity,
-                total_amount=total_amount
-            )
+            header_patch: Dict[str, Any] = {
+                "total_quantity": total_quantity,
+                "total_amount": total_amount,
+            }
+            if items:
+                first_wh = getattr(items[0], "warehouse_id", None) or inbound.warehouse_id
+                if first_wh:
+                    header_patch["warehouse_id"] = int(first_wh)
+                    header_patch["warehouse_name"] = await _resolve_warehouse_name_by_id(
+                        tenant_id,
+                        int(first_wh),
+                        getattr(items[0], "warehouse_name", None) or inbound.warehouse_name,
+                    )
+            await OtherInbound.filter(tenant_id=tenant_id, id=inbound.id).update(**header_patch)
             inbound = await OtherInbound.get(tenant_id=tenant_id, id=inbound.id)
             return OtherInboundResponse.model_validate(inbound)
     async def get_other_inbound_by_id(
@@ -23371,11 +23395,26 @@ class OtherInboundService(AppBaseService[OtherInbound]):
                     )
                     total_quantity += qty
                     total_amount += amt
+                if oi_line_rows:
+                    await OtherInboundItem.bulk_create(oi_line_rows)
 
-                await OtherInbound.filter(tenant_id=tenant_id, id=inbound_id).update(
-                    total_quantity=total_quantity,
-                    total_amount=total_amount,
-                )
+                header_patch: Dict[str, Any] = {
+                    "total_quantity": total_quantity,
+                    "total_amount": total_amount,
+                }
+                if inbound_data.items:
+                    first_wh = (
+                        getattr(inbound_data.items[0], "warehouse_id", None) or inbound_hdr.warehouse_id
+                    )
+                    if first_wh:
+                        header_patch["warehouse_id"] = int(first_wh)
+                        header_patch["warehouse_name"] = await _resolve_warehouse_name_by_id(
+                            tenant_id,
+                            int(first_wh),
+                            getattr(inbound_data.items[0], "warehouse_name", None)
+                            or inbound_hdr.warehouse_name,
+                        )
+                await OtherInbound.filter(tenant_id=tenant_id, id=inbound_id).update(**header_patch)
 
             result = OtherInboundResponse.model_validate(
                 await OtherInbound.get(tenant_id=tenant_id, id=inbound_id)
@@ -23905,11 +23944,24 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                 )
                 total_quantity += qty
                 total_amount += amt
+            if oo_line_rows:
+                await OtherOutboundItem.bulk_create(oo_line_rows)
 
-            await OtherOutbound.filter(tenant_id=tenant_id, id=outbound.id).update(
-                total_quantity=total_quantity,
-                total_amount=total_amount
-            )
+            header_patch: Dict[str, Any] = {
+                "total_quantity": total_quantity,
+                "total_amount": total_amount,
+            }
+            # 表头仓仅列表汇总：取首行
+            if items:
+                first_wh = getattr(items[0], "warehouse_id", None) or outbound.warehouse_id
+                if first_wh:
+                    header_patch["warehouse_id"] = int(first_wh)
+                    header_patch["warehouse_name"] = await _resolve_warehouse_name_by_id(
+                        tenant_id,
+                        int(first_wh),
+                        getattr(items[0], "warehouse_name", None) or outbound.warehouse_name,
+                    )
+            await OtherOutbound.filter(tenant_id=tenant_id, id=outbound.id).update(**header_patch)
             created_outbound_id = outbound.id
 
         return OtherOutboundResponse.model_validate(
@@ -24955,6 +25007,8 @@ class MaterialBorrowService(AppBaseService[MaterialBorrow]):
                     )
                 )
                 total_quantity += qty
+            if borrow_line_rows:
+                await MaterialBorrowItem.bulk_create(borrow_line_rows)
 
             await MaterialBorrow.filter(tenant_id=tenant_id, id=borrow.id).update(total_quantity=total_quantity)
 

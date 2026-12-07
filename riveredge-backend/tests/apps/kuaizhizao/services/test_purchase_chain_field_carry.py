@@ -68,7 +68,7 @@ from apps.kuaizhizao.services.warehouse_service import (
     _fill_purchase_receipt_line_warehouse,
     _resolve_purchase_receipt_line_requirements,
 )
-from apps.kuaizhizao.finance.services.purchase_settlement import (
+from apps.kuaicaiwu.services.purchase_settlement import (
     resolve_receipt_line_tax_rate_percent,
 )
 from apps.master_data.models import Supplier

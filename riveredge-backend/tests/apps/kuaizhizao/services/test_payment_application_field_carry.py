@@ -183,7 +183,7 @@ def _patch_sources(
     milestones: tuple = (),
 ) -> None:
     stack.enter_context(
-        patch("apps.kuaizhizao.finance.models.payable.Payable.filter", new=lambda *a, **k: _Q(list(payables)))
+        patch("apps.kuaicaiwu.models.payable.Payable.filter", new=lambda *a, **k: _Q(list(payables)))
     )
     stack.enter_context(
         patch(
@@ -214,7 +214,7 @@ def _supplier_with_default_account() -> SimpleNamespace:
 
 _SVC = "apps.kuaizhizao.services.payment_application_service"
 _PUSH = "apps.kuaizhizao.services.payment_application_push_service"
-_TERMS = "apps.kuaizhizao.finance.services.finance_payment_terms.resolve_supplier_payable_payment_terms"
+_TERMS = "apps.kuaicaiwu.services.finance_payment_terms.resolve_supplier_payable_payment_terms"
 
 
 async def _run_create(
@@ -746,10 +746,10 @@ async def test_milestone_payable_terms_lookup_does_not_filter_soft_delete():
     with patch(
         "apps.kuaizhizao.models.purchase_order_milestone.PurchaseOrderMilestone.get_or_none", new=_recorder
     ), patch(
-        "apps.kuaizhizao.finance.services.finance_payment_terms.resolve_supplier_payable_payment_terms",
+        "apps.kuaicaiwu.services.finance_payment_terms.resolve_supplier_payable_payment_terms",
         new=AsyncMock(return_value="账期结算 30天"),
     ):
-        from apps.kuaizhizao.finance.services.finance_payment_terms import (
+        from apps.kuaicaiwu.services.finance_payment_terms import (
             resolve_payable_payment_terms_for_source,
         )
 

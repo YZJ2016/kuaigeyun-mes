@@ -980,7 +980,6 @@ class OutsourceMaterialIssueService(AppBaseService[OutsourceMaterialIssue]):
         material_by_id = await _load_document_line_materials(
             tenant_id, [int(row.material_id) for row in lines], alive_only=False
         )
-        require_finance_orm()
         snapshots = resolve_issue_line_material_snapshots(material_by_id)
         for row in lines:
             row.unit_cost = snapshots.get(int(row.material_id), {}).get("unit_cost")

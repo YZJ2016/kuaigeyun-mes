@@ -96,6 +96,9 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
             items = getattr(receipt_data, "items", None) or []
         total_quantity = sum(item.receipt_quantity for item in items) if items else 0
 
+        raw_wo_id = getattr(receipt_data, "work_order_id", None)
+        work_order_id = int(raw_wo_id) if raw_wo_id not in (None, 0, "0") else None
+
         if receipt_data.work_order_id:
             from apps.kuaizhizao.services.warehouse_service import FinishedGoodsReceiptService
 
@@ -392,6 +395,11 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                     tenant_id=tenant_id, receipt_id=receipt_id
                 ).delete()
                 location_required, _ = await _get_warehouse_policy_flags(tenant_id)
+                from apps.kuaizhizao.services.warehouse_service import (
+                    _canonical_material_unit,
+                    _load_document_line_materials,
+                    _load_unit_name_lookup,
+                )
                 header_wh_id = (
                     dump.get("warehouse_id")
                     if "warehouse_id" in dump
@@ -1332,6 +1340,7 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 )
             material_unit = (getattr(material, "base_unit", None) or "个") if material else "个"
             from apps.master_data.services.material_batch_service import MaterialBatchService
+            from apps.kuaizhizao.services.warehouse_service import _canonical_material_unit
 
             material_unit = await _canonical_material_unit(tenant_id, material=material)
 

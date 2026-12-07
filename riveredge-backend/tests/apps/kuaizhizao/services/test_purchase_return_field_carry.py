@@ -927,19 +927,19 @@ def _posting_patches(stack: ExitStack, svc: PurchaseReturnService, ret: Any, ite
     )
     stack.enter_context(
         patch(
-            "apps.kuaizhizao.finance.services.inventory_cost_service.InventoryCostService.on_purchase_return_confirmed",
+            "apps.kuaicaiwu.services.inventory_cost_service.InventoryCostService.on_purchase_return_confirmed",
             AsyncMock(),
         )
     )
     stack.enter_context(
         patch(
-            "apps.kuaizhizao.finance.services.return_open_balance_offset_service.ReturnOpenBalanceOffsetService.reverse_purchase_return_offset",
+            "apps.kuaicaiwu.services.return_open_balance_offset_service.ReturnOpenBalanceOffsetService.reverse_purchase_return_offset",
             AsyncMock(),
         )
     )
     stack.enter_context(
         patch(
-            "apps.kuaizhizao.finance.services.purchase_receipt_line_finance_occupancy_service.PurchaseReceiptLineFinanceOccupancyService.soft_delete_by_target",
+            "apps.kuaicaiwu.services.purchase_receipt_line_finance_occupancy_service.PurchaseReceiptLineFinanceOccupancyService.soft_delete_by_target",
             AsyncMock(),
         )
     )
