@@ -11,13 +11,13 @@ import pytest
 import pytest_asyncio
 from tortoise import Tortoise
 
-from apps.common.optional_pro import finance_orm_ready
-from apps.kuaizhizao.finance.models.payable import Payable
-from apps.kuaizhizao.finance.models.payment import Payment
-from apps.kuaizhizao.finance.models.purchase_invoice import PurchaseInvoice
-from apps.kuaizhizao.finance.orm_models_finance_management import FINANCE_MANAGEMENT_ORM_MODEL_MODULES
-from apps.kuaizhizao.finance.services import purchase_order_finance_lifecycle as lifecycle
-from apps.kuaizhizao.finance.services.purchase_invoice_amounts import purchase_invoice_occupancy_amount
+from apps.common.app_orm import finance_orm_ready
+from apps.kuaicaiwu.models.payable import Payable
+from apps.kuaicaiwu.models.payment import Payment
+from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
+from apps.kuaicaiwu.orm_models import ORM_MODEL_MODULES as FINANCE_MANAGEMENT_ORM_MODEL_MODULES
+from apps.kuaicaiwu.services import purchase_order_finance_lifecycle as lifecycle
+from apps.kuaicaiwu.services.purchase_invoice_amounts import purchase_invoice_occupancy_amount
 from apps.kuaizhizao.models.document_relation import DocumentRelation
 from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
 
@@ -25,6 +25,15 @@ from query_budget import assert_constant_query_count, count_queries_for, init_sq
 
 TENANT = 1
 D = Decimal
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _tenant_scope():
+    """本地租户隔离失败关闭：测试查询统一在显式组织上下文内执行。"""
+    from infra.domain.tenant_context import with_tenant
+
+    async with with_tenant(TENANT, reason="perf 测试组织上下文"):
+        yield
 
 
 # ---------------------------------------------------------------- 改造前的逐单算法（对照答案）
