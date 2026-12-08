@@ -19,7 +19,13 @@ from apps.kuaizhizao.api.deps import (
     get_station_business_operator,
     require_station_operator_session,
 )
-from core.api.deps.access import require_permission_codes, require_read_or_display
+from core.api.deps.access import (
+    AuthContext,
+    ensure_permission_codes,
+    get_auth_context,
+    require_permission_codes,
+    require_read_or_display,
+)
 from infra.models.user import User
 from infra.exceptions.exceptions import NotFoundError, BusinessLogicError, ValidationError
 from apps.kuaizhizao.utils.document_field_mask import (
@@ -580,6 +586,9 @@ async def get_work_order_execution_config(
     from apps.kuaizhizao.services.inspection_policy_service import get_quality_effective_config
 
     policy = await BusinessConfigService().get_work_order_picking_policy(tenant_id)
+    finished_goods_inbound_limit_mode = await BusinessConfigService().get_finished_goods_inbound_limit_mode(
+        tenant_id
+    )
     last_inbound_mode = await BusinessConfigService().get_last_operation_auto_inbound_mode(tenant_id)
     default_production_worker_mode = await BusinessConfigService().get_reporting_default_production_worker_mode(
         tenant_id
@@ -597,6 +606,7 @@ async def get_work_order_execution_config(
     reporting_params = biz_params.get("reporting", {}) or {}
     return {
         **policy,
+        "finished_goods_inbound_limit_mode": finished_goods_inbound_limit_mode,
         "last_operation_auto_inbound_mode": last_inbound_mode,
         "default_production_worker_mode": default_production_worker_mode,
         "default_reporting_quantity_mode": default_reporting_quantity_mode,
@@ -1555,6 +1565,14 @@ async def list_rework_orders(
     planned_start_to: Optional[date] = Query(None, description="计划开始日期止"),
     created_start_date: Optional[date] = Query(None, description="创建日期起"),
     created_end_date: Optional[date] = Query(None, description="创建日期止"),
+    created_by: Optional[int] = Query(None, description="申请人（创建人）ID"),
+    product_code: Optional[str] = Query(None, description="产品/物料代码（模糊）"),
+    quantity_min: Optional[float] = Query(None, description="返工数量下限"),
+    quantity_max: Optional[float] = Query(None, description="返工数量上限"),
+    need_warehouse_in: Optional[bool] = Query(None, description="是否入库"),
+    assigned_worker_id: Optional[int] = Query(
+        None, description="指派员工ID（本人派工 + 所在班组被指派）"
+    ),
     order_by: Optional[str] = Query(None, description="排序字段，如 code、-created_at"),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
@@ -1587,6 +1605,12 @@ async def list_rework_orders(
         planned_start_to=planned_start_to,
         created_start_date=created_start_date,
         created_end_date=created_end_date,
+        created_by=created_by,
+        product_code=product_code,
+        quantity_min=quantity_min,
+        quantity_max=quantity_max,
+        need_warehouse_in=need_warehouse_in,
+        assigned_worker_id=assigned_worker_id,
         order_by=safe_order_by,
     )
 
@@ -1699,11 +1723,22 @@ async def create_rework_order_reporting(
     rework_order_id: int,
     reporting_data: ReworkReportingCreate,
     request: Request,
+    auth: AuthContext = Depends(get_auth_context),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ) -> ReportingRecordResponse:
     """返工报工：仅可在当前激活工序上报。"""
     from core.utils.client_channel import resolve_client_channel_code_from_request
+
+    allow_proxy = False
+    if int(reporting_data.worker_id) != int(current_user.id):
+        await ensure_permission_codes(
+            auth,
+            tenant_id,
+            request,
+            ["kuaizhizao:production-execution-reporting:assign"],
+        )
+        allow_proxy = True
 
     return await ReworkOrderService().create_rework_reporting(
         tenant_id=tenant_id,
@@ -1711,6 +1746,7 @@ async def create_rework_order_reporting(
         reporting_data=reporting_data,
         reported_by=current_user.id,
         client_channel=resolve_client_channel_code_from_request(request),
+        allow_proxy_report=allow_proxy,
     )
 
 

@@ -414,6 +414,9 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.warehouse-pull-date-stock-r01.title': '出入库拉单筛选与库存查询增强',
+  'pages.dashboard.updateLog.entries.warehouse-pull-date-stock-r01.description':
+    '出入库拉单可按来源单据日期过滤，销售出库列表可按制单日期筛选。拉单可携带行库位，返工单筛选与代报权限校验同步完善。',
   'pages.dashboard.updateLog.entries.quality-complaint-audit-off-and-attachments-r01.title':
     '质量投诉可审过并上传附件',
   'pages.dashboard.updateLog.entries.quality-complaint-audit-off-and-attachments-r01.description':

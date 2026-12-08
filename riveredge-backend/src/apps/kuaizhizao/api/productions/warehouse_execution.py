@@ -793,6 +793,20 @@ def _parse_selected_item_ids(request: Dict[str, Any], empty_detail: str) -> List
 
 
 @router.get(
+    "/inventory/material-line-warehouse-stock",
+    summary="Material on-hand by warehouse for document detail total stock",
+    dependencies=[Depends(require_permission_codes("kuaizhizao:warehouse-management-inventory:read"))],
+)
+async def get_material_line_warehouse_stock(
+    material_ids: List[int] = Query(..., description="物料 ID 列表"),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    from apps.kuaizhizao.services.material_line_stock_service import MaterialLineStockService
+
+    return await MaterialLineStockService.material_on_hand_by_warehouse(tenant_id, material_ids)
+
+
+@router.get(
     "/production-pickings/work-order-pull-lines",
     summary="Open work order kitting lines for production picking pull",
     dependencies=[Depends(require_read_or_display("kuaizhizao:work-order"))],
@@ -803,6 +817,8 @@ async def list_production_picking_work_order_pull_lines(
     keyword: Optional[str] = Query(None, description="物料编码/名称/规格"),
     work_order_id: Optional[int] = Query(None, description="来源工单"),
     pullable_only: bool = Query(True),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -814,6 +830,8 @@ async def list_production_picking_work_order_pull_lines(
             keyword=keyword,
             work_order_id=work_order_id,
             pullable_only=pullable_only,
+            date_from=date_from,
+            date_to=date_to,
         )
     except BusinessLogicError as e:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -891,6 +909,7 @@ async def list_production_pickings(
         tenant_id=tenant_id,
         skip=skip,
         limit=limit,
+        current_user=current_user,
         status=status,
         work_order_id=work_order_id,
         warehouse_id=warehouse_id,
@@ -1098,6 +1117,8 @@ async def list_production_return_picking_item_pull_lines(
     keyword: Optional[str] = Query(None, description="物料编码/名称/规格"),
     work_order_id: Optional[int] = Query(None, description="来源工单"),
     pullable_only: bool = Query(True),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -1109,6 +1130,8 @@ async def list_production_return_picking_item_pull_lines(
             keyword=keyword,
             work_order_id=work_order_id,
             pullable_only=pullable_only,
+            date_from=date_from,
+            date_to=date_to,
         )
     except BusinessLogicError as e:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -2323,6 +2346,8 @@ async def list_finished_goods_work_order_pull_lines(
     keyword: Optional[str] = Query(None, description="物料编码/名称/规格"),
     work_order_id: Optional[int] = Query(None, description="来源工单"),
     pullable_only: bool = Query(True),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -2334,6 +2359,8 @@ async def list_finished_goods_work_order_pull_lines(
             keyword=keyword,
             work_order_id=work_order_id,
             pullable_only=pullable_only,
+            date_from=date_from,
+            date_to=date_to,
         )
     except BusinessLogicError as e:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -4244,6 +4271,8 @@ async def list_sales_deliveries(
     keyword: Optional[str] = Query(None, description="模糊搜索（出库单号/客户/仓库/订单号）"),
     search: Optional[str] = Query(None, description="搜索关键词（与 keyword 等价）"),
     order_by: Optional[str] = Query(None, description="排序字段"),
+    delivery_start_date: Optional[str] = Query(None, description="制单日期起（delivery_time）"),
+    delivery_end_date: Optional[str] = Query(None, description="制单日期止（delivery_time）"),
     created_start_date: Optional[str] = Query(None, description="创建日起"),
     created_end_date: Optional[str] = Query(None, description="创建日止"),
     updated_start_date: Optional[str] = Query(None, description="更新日起"),
@@ -4254,7 +4283,7 @@ async def list_sales_deliveries(
     """
     获取销售出库单列表
 
-    支持状态、客户、仓库、数量与关键词筛选。
+    支持状态、客户、仓库、数量、制单日期与关键词筛选。
     """
     items, total = await SalesDeliveryService().list_sales_deliveries(
         tenant_id=tenant_id,
@@ -4271,6 +4300,8 @@ async def list_sales_deliveries(
         keyword=keyword,
         search=search,
         order_by=order_by,
+        delivery_start_date=delivery_start_date,
+        delivery_end_date=delivery_end_date,
         created_start_date=created_start_date,
         created_end_date=created_end_date,
         updated_start_date=updated_start_date,
@@ -4356,6 +4387,15 @@ async def pull_sales_deliveries_from_sales_order_items(
                 line_warehouses[int(k)] = int(v)
             except (TypeError, ValueError):
                 continue
+    raw_loc = request.get("line_location_ids")
+    line_location_ids: Optional[Dict[int, int]] = None
+    if isinstance(raw_loc, dict) and raw_loc:
+        line_location_ids = {}
+        for k, v in raw_loc.items():
+            try:
+                line_location_ids[int(k)] = int(v)
+            except (TypeError, ValueError):
+                continue
     from apps.kuaizhizao.models.sales_order_item import SalesOrderItem
 
     source_items = await SalesOrderItem.filter(tenant_id=tenant_id, id__in=selected_ids).only("sales_order_id")
@@ -4373,6 +4413,7 @@ async def pull_sales_deliveries_from_sales_order_items(
             created_by=current_user.id,
             delivery_quantities=delivery_quantities,
             line_warehouses=line_warehouses,
+            line_location_ids=line_location_ids,
             push_mode=str(push_mode).strip() if push_mode is not None else None,
         )
     except NotFoundError as e:
@@ -4392,6 +4433,8 @@ async def list_sales_delivery_shipment_notice_pull_lines(
     keyword: Optional[str] = Query(None, description="物料编码/名称/规格"),
     notice_id: Optional[int] = Query(None, description="来源发货通知"),
     pullable_only: bool = Query(True, description="仅剩余可出库量大于 0"),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -4403,6 +4446,8 @@ async def list_sales_delivery_shipment_notice_pull_lines(
             keyword=keyword,
             notice_id=notice_id,
             pullable_only=pullable_only,
+            date_from=date_from,
+            date_to=date_to,
         )
     except BusinessLogicError as e:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -5082,6 +5127,8 @@ async def list_sales_return_sales_order_pull_lines(
     keyword: Optional[str] = Query(None, description="物料编码/名称/规格"),
     sales_order_id: Optional[int] = Query(None, description="来源销售订单"),
     pullable_only: bool = Query(True, description="仅剩余可退量大于 0"),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -5093,6 +5140,8 @@ async def list_sales_return_sales_order_pull_lines(
             keyword=keyword,
             sales_order_id=sales_order_id,
             pullable_only=pullable_only,
+            date_from=date_from,
+            date_to=date_to,
         )
     except BusinessLogicError as e:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -5147,6 +5196,8 @@ async def list_sales_return_sales_delivery_pull_lines(
     keyword: Optional[str] = Query(None, description="物料编码/名称/规格"),
     sales_delivery_id: Optional[int] = Query(None, description="来源销售出库单"),
     pullable_only: bool = Query(True, description="仅剩余可退量大于 0"),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -5158,6 +5209,8 @@ async def list_sales_return_sales_delivery_pull_lines(
             keyword=keyword,
             sales_delivery_id=sales_delivery_id,
             pullable_only=pullable_only,
+            date_from=date_from,
+            date_to=date_to,
         )
     except BusinessLogicError as e:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -5581,6 +5634,8 @@ async def list_purchase_receipt_purchase_order_pull_lines(
     keyword: Optional[str] = Query(None, description="物料编码/名称/规格"),
     order_id: Optional[int] = Query(None, description="来源采购订单"),
     pullable_only: bool = Query(True, description="仅剩余可入库量大于 0"),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -5592,6 +5647,8 @@ async def list_purchase_receipt_purchase_order_pull_lines(
             keyword=keyword,
             order_id=order_id,
             pullable_only=pullable_only,
+            date_from=date_from,
+            date_to=date_to,
         )
     except BusinessLogicError as e:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -5658,6 +5715,8 @@ async def list_purchase_receipt_receipt_notice_pull_lines(
     keyword: Optional[str] = Query(None, description="物料编码/名称/规格"),
     notice_id: Optional[int] = Query(None, description="来源收货通知"),
     pullable_only: bool = Query(True, description="仅剩余可入库量大于 0"),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -5669,6 +5728,8 @@ async def list_purchase_receipt_receipt_notice_pull_lines(
             keyword=keyword,
             notice_id=notice_id,
             pullable_only=pullable_only,
+            date_from=date_from,
+            date_to=date_to,
         )
     except BusinessLogicError as e:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -6096,6 +6157,7 @@ async def list_purchase_returns(
         tenant_id=tenant_id,
         skip=skip,
         limit=limit,
+        current_user=current_user,
         **{k: v for k, v in filters.items() if v is not None},
     )
     raw_data = result.get("data") or []
@@ -6316,6 +6378,8 @@ async def list_purchase_return_purchase_order_pull_lines(
     keyword: Optional[str] = Query(None, description="物料编码/名称/规格"),
     order_id: Optional[int] = Query(None, description="来源采购订单"),
     pullable_only: bool = Query(True, description="仅剩余可退量大于 0"),
+    date_from: PullQueryDateFrom = None,
+    date_to: PullQueryDateTo = None,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -6327,6 +6391,8 @@ async def list_purchase_return_purchase_order_pull_lines(
             keyword=keyword,
             order_id=order_id,
             pullable_only=pullable_only,
+            date_from=date_from,
+            date_to=date_to,
         )
     except BusinessLogicError as e:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -6371,6 +6437,17 @@ async def pull_purchase_returns_from_purchase_order_items(
                 continue
             if item_key > 0 and wh_val > 0:
                 line_warehouses[item_key] = wh_val
+    line_location_codes: Dict[int, str] = {}
+    raw_line_loc = request.get("line_location_codes")
+    if isinstance(raw_line_loc, dict):
+        for k, v in raw_line_loc.items():
+            try:
+                item_key = int(k)
+            except (TypeError, ValueError):
+                continue
+            loc_val = str(v or "").strip()
+            if item_key > 0 and loc_val:
+                line_location_codes[item_key] = loc_val
     from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem
 
     source_items = await PurchaseOrderItem.filter(tenant_id=tenant_id, id__in=selected_ids).only("order_id")
@@ -6387,6 +6464,7 @@ async def pull_purchase_returns_from_purchase_order_items(
             created_by=current_user.id,
             line_batches=line_batches or None,
             line_warehouses=line_warehouses or None,
+            line_location_codes=line_location_codes or None,
         )
     except NotFoundError as e:
         raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(e))

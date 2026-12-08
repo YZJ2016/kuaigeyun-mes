@@ -512,6 +512,8 @@ BUSINESS_FILE_UPLOAD_PERMISSIONS: Final[dict[str, tuple[str, ...]]] = {
     "other_expense_attachments": (
         "kuaicaiwu:other-expense:create",
         "kuaicaiwu:other-expense:update",
+        "kuaicaiwu:other-expense-application:create",
+        "kuaicaiwu:other-expense-application:update",
     ),
     "haolisales-attachment": (
         "haoligo:order-tracking:create",

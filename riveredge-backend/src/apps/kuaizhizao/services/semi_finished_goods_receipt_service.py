@@ -99,12 +99,12 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
         raw_wo_id = getattr(receipt_data, "work_order_id", None)
         work_order_id = int(raw_wo_id) if raw_wo_id not in (None, 0, "0") else None
 
-        if receipt_data.work_order_id:
+        if work_order_id:
             from apps.kuaizhizao.services.warehouse_service import FinishedGoodsReceiptService
 
             await FinishedGoodsReceiptService()._assert_work_order_inbound_quantity(
                 tenant_id,
-                int(receipt_data.work_order_id),
+                int(work_order_id),
                 float(total_quantity or 0),
             )
 
@@ -114,8 +114,8 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                 tenant_id=tenant_id,
                 uuid=str(uuid.uuid4()),
                 receipt_code=code,
-                work_order_id=receipt_data.work_order_id,
-                work_order_code=receipt_data.work_order_code,
+                work_order_id=work_order_id,
+                work_order_code=str(receipt_data.work_order_code or "").strip(),
                 sales_order_id=receipt_data.sales_order_id,
                 sales_order_code=receipt_data.sales_order_code,
                 warehouse_id=receipt_data.warehouse_id,
@@ -212,11 +212,10 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                     )
                     _validate_location_if_required(
                         location_required=location_required,
-                        location_id=getattr(item_data, "location_id", None),
-                        location_code=getattr(item_data, "location_code", None),
+                        location_id=loc_id,
+                        location_code=loc_code,
                         scene="半成品入库",
-                        material_label=getattr(item_data, "material_name", None)
-                        or getattr(item_data, "material_code", "未知物料"),
+                        material_label=material_label,
                     )
                     sfg_line_rows.append(
                         SemiFinishedGoodsReceiptItem(
@@ -465,11 +464,10 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
                     )
                     _validate_location_if_required(
                         location_required=location_required,
-                        location_id=getattr(item_data, "location_id", None),
-                        location_code=getattr(item_data, "location_code", None),
+                        location_id=loc_id,
+                        location_code=loc_code,
                         scene="半成品入库",
-                        material_label=getattr(item_data, "material_name", None)
-                        or getattr(item_data, "material_code", "未知物料"),
+                        material_label=material_label,
                     )
                     sfg_line_rows.append(
                         SemiFinishedGoodsReceiptItem(
@@ -913,6 +911,8 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
             updated_by=confirmed_by,
         )
         return await self.get_semi_finished_goods_receipt_by_id(tenant_id, receipt_id)
+
+    @serialize_stock_document("semi_finished_goods_receipt", "receipt_id")
     async def withdraw_receipt_confirmation(
         self,
         tenant_id: int,
@@ -1177,7 +1177,9 @@ class SemiFinishedGoodsReceiptService(AppBaseService[SemiFinishedGoodsReceipt]):
             id=work_order.product_id,
             deleted_at__isnull=True,
         )
-        material_unit = (getattr(material, "base_unit", None) or "个") if material else "个"
+        from apps.kuaizhizao.services.warehouse_service import _canonical_material_unit
+
+        material_unit = await _canonical_material_unit(tenant_id, material=material)
         line = InboundCreatePreviewLine(
             material_id=int(work_order.product_id),
             material_code=(getattr(material, "main_code", None) or getattr(material, "code", None) or work_order.product_code or ""),

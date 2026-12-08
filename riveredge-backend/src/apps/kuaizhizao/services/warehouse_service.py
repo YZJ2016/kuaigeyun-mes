@@ -3786,11 +3786,19 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 logger.warning(f"生产领料列表评分 enrichment 失败，已跳过: {e}")
 
         if rows:
-            from core.services.approval.audit_record_enricher import audit_enabled_for, enrich_items
+            from core.services.approval.audit_record_enricher import (
+                audit_enabled_for,
+                enrich_items,
+                resolve_viewer_id,
+            )
 
             audit_required = await audit_enabled_for(tenant_id, "production_picking")
             rows = await enrich_items(
-                tenant_id, "production_picking", rows, audit_enabled=audit_required
+                tenant_id,
+                "production_picking",
+                rows,
+                audit_enabled=audit_required,
+                viewer_id=resolve_viewer_id(filters.get("current_user")),
             )
         return rows, total
 
@@ -12078,6 +12086,8 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         keyword: Optional[str] = None,
         notice_id: Optional[int] = None,
         pullable_only: bool = True,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
     ) -> Dict[str, Any]:
         """开口发货通知行：可转销售出库的剩余明细。"""
         from apps.kuaizhizao.models.shipment_notice import ShipmentNotice
@@ -12085,10 +12095,17 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         from apps.kuaizhizao.services.document_action_policy.shipment_notice import (
             derive_shipment_notice_capabilities,
         )
+        from apps.kuaizhizao.utils.pull_query_date_filter import apply_pull_query_document_date_filter
 
         notice_query = ShipmentNotice.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if notice_id is not None:
             notice_query = notice_query.filter(id=int(notice_id))
+        notice_query = apply_pull_query_document_date_filter(
+            notice_query,
+            field="planned_ship_date",
+            date_from=date_from,
+            date_to=date_to,
+        )
         notices = await notice_query.only(
             "id",
             "notice_code",
@@ -14414,16 +14431,22 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
         keyword: Optional[str] = None,
         order_id: Optional[int] = None,
         pullable_only: bool = True,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
     ) -> Dict[str, Any]:
         """开口采购订单行：可转采购入库的剩余明细。"""
         from apps.kuaizhizao.models.purchase_order import PurchaseOrder, PurchaseOrderItem, effective_po_item_outstanding
         from apps.kuaizhizao.services.document_action_policy.purchase_order import (
             derive_purchase_order_capabilities,
         )
+        from apps.kuaizhizao.utils.pull_query_date_filter import apply_pull_query_document_date_filter
 
         po_query = PurchaseOrder.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if order_id is not None:
             po_query = po_query.filter(id=int(order_id))
+        po_query = apply_pull_query_document_date_filter(
+            po_query, field="order_date", date_from=date_from, date_to=date_to
+        )
         orders = await po_query.only("id", "order_code", "status", "supplier_id", "supplier_name", "order_date")
         order_by_id = {int(o.id): o for o in orders}
         if not order_by_id:
@@ -14861,6 +14884,8 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
         keyword: Optional[str] = None,
         notice_id: Optional[int] = None,
         pullable_only: bool = True,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
     ) -> Dict[str, Any]:
         """开口收货通知行：可转采购入库的剩余明细。"""
         from apps.kuaizhizao.models.receipt_notice import ReceiptNotice
@@ -14868,10 +14893,17 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
         from apps.kuaizhizao.services.document_action_policy.receipt_notice import (
             derive_receipt_notice_capabilities,
         )
+        from apps.kuaizhizao.utils.pull_query_date_filter import apply_pull_query_document_date_filter
 
         notice_query = ReceiptNotice.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if notice_id is not None:
             notice_query = notice_query.filter(id=int(notice_id))
+        notice_query = apply_pull_query_document_date_filter(
+            notice_query,
+            field="planned_receipt_date",
+            date_from=date_from,
+            date_to=date_to,
+        )
         notices = await notice_query.only(
             "id", "notice_code", "status", "supplier_id", "supplier_name",
             "purchase_order_id", "purchase_order_code", "purchase_receipt_id",
@@ -18408,6 +18440,8 @@ class SalesReturnService(AppBaseService[SalesReturn]):
         keyword: Optional[str] = None,
         sales_order_id: Optional[int] = None,
         pullable_only: bool = True,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
     ) -> Dict[str, Any]:
         """开口销售订单行：已发货且未退完的明细。"""
         from apps.kuaizhizao.models.sales_order import SalesOrder
@@ -18415,10 +18449,14 @@ class SalesReturnService(AppBaseService[SalesReturn]):
         from apps.kuaizhizao.services.document_action_policy.sales_order import (
             derive_sales_order_capabilities,
         )
+        from apps.kuaizhizao.utils.pull_query_date_filter import apply_pull_query_document_date_filter
 
         so_query = SalesOrder.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if sales_order_id is not None:
             so_query = so_query.filter(id=int(sales_order_id))
+        so_query = apply_pull_query_document_date_filter(
+            so_query, field="order_date", date_from=date_from, date_to=date_to
+        )
         orders = await so_query.only(
             "id", "order_code", "status", "review_status", "customer_id", "customer_name"
         )
@@ -18735,13 +18773,23 @@ class SalesReturnService(AppBaseService[SalesReturn]):
         keyword: Optional[str] = None,
         sales_delivery_id: Optional[int] = None,
         pullable_only: bool = True,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
     ) -> Dict[str, Any]:
         """开口销售出库行：已出库且未退完的明细。"""
         from apps.kuaizhizao.utils.sales_delivery_helper import sales_delivery_reference_date_str
+        from apps.kuaizhizao.utils.pull_query_date_filter import apply_pull_query_document_date_filter
 
         delivery_query = SalesDelivery.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if sales_delivery_id is not None:
             delivery_query = delivery_query.filter(id=int(sales_delivery_id))
+        delivery_query = apply_pull_query_document_date_filter(
+            delivery_query,
+            field="delivery_time",
+            kind="datetime",
+            date_from=date_from,
+            date_to=date_to,
+        )
         deliveries = await delivery_query.only(
             "id",
             "delivery_code",
@@ -21719,18 +21767,24 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
         keyword: Optional[str] = None,
         order_id: Optional[int] = None,
         pullable_only: bool = True,
+        date_from: Optional[date] = None,
+        date_to: Optional[date] = None,
     ) -> Dict[str, Any]:
         """开口采购订单行：已入库且未退完的明细。"""
         from apps.kuaizhizao.models.purchase_order import PurchaseOrder, PurchaseOrderItem
         from apps.kuaizhizao.services.document_action_policy.purchase_order import (
             derive_purchase_order_capabilities,
         )
+        from apps.kuaizhizao.utils.pull_query_date_filter import apply_pull_query_document_date_filter
         from apps.master_data.models.material import Material
 
         po_query = PurchaseOrder.filter(tenant_id=tenant_id, deleted_at__isnull=True)
         if order_id is not None:
             po_query = po_query.filter(id=int(order_id))
-        orders = await po_query.only("id", "order_code", "status", "review_status", "supplier_id", "supplier_name")
+        po_query = apply_pull_query_document_date_filter(
+            po_query, field="order_date", date_from=date_from, date_to=date_to
+        )
+        orders = await po_query.only("id", "order_code", "status", "review_status", "supplier_id", "supplier_name", "order_date")
         order_by_id = {int(o.id): o for o in orders}
         if not order_by_id:
             return {"data": [], "total": 0}
@@ -22609,8 +22663,14 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
             list_responses.append(resp)
 
         audit_required = await audit_enabled_for(tenant_id, "purchase_return")
+        from core.services.approval.audit_record_enricher import resolve_viewer_id
+
         audited = await enrich_items(
-            tenant_id, "purchase_return", list_responses, audit_enabled=audit_required
+            tenant_id,
+            "purchase_return",
+            list_responses,
+            audit_enabled=audit_required,
+            viewer_id=resolve_viewer_id(filters.get("current_user")),
         )
         from core.services.approval.approval_instance_service import ApprovalInstanceService
         from core.services.approval.review_submission_state import is_review_label_pending
