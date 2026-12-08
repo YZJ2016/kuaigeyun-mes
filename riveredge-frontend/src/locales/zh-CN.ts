@@ -414,6 +414,9 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.supplier-prefill-contact-hydration-r01.title': '供应商预填信息补全更完整',
+  'pages.dashboard.updateLog.entries.supplier-prefill-contact-hydration-r01.description':
+    '新建采购类单据带入供应商时，会补充读取联系人等供应商资料，减少立账策略、联系人和付款信息缺漏。',
   'pages.dashboard.updateLog.entries.partner-price-priority-config-r01.title': '客商取价支持按优先级组合',
   'pages.dashboard.updateLog.entries.partner-price-priority-config-r01.description':
     '配置中心的销售与采购取价来源可勾选最近成交价和价本，并调整优先顺序；未命中时按顺序继续尝试，再回退物料默认价。',

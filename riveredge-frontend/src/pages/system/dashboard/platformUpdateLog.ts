@@ -44,6 +44,13 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'supplier-prefill-contact-hydration-r01',
+    date: '2026-12-08',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.supplier-prefill-contact-hydration-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.supplier-prefill-contact-hydration-r01.description',
+  },
+  {
     id: 'partner-price-priority-config-r01',
     date: '2026-12-08',
     type: 'feature',
