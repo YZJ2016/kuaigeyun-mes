@@ -5,6 +5,7 @@
 使用直接的 asyncpg 连接，避免 Tortoise ORM 配置问题。
 """
 
+import asyncio
 import hashlib
 import json
 import os

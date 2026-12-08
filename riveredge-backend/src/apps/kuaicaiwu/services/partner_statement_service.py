@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from loguru import logger
 from calendar import monthrange
 from collections import defaultdict
 from datetime import date, datetime

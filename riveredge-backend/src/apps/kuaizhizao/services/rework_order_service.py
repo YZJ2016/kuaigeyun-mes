@@ -2613,6 +2613,7 @@ class ReworkOrderService(AppBaseService[ReworkOrder]):
         self, tenant_id: int, rework_order_id: int, actor_id: int
     ) -> ReworkOrderResponse:
         """会签通过后保持草稿业务态，review_status=已通过，可下达。"""
+        from apps.kuaizhizao.constants import DocumentStatus
         from core.services.approval.audit_binding_service import AuditBindingService
         from apps.kuaizhizao.services.document_action_policy.rework_order import (
             assert_rework_order_capability,

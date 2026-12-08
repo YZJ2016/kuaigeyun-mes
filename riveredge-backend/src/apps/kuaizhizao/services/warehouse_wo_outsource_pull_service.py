@@ -1282,7 +1282,7 @@ class WarehouseWoOutsourcePullService:
         item_ids: List[int],
         created_by: int,
     ) -> Dict[str, Any]:
-        from apps.kuaizhizao.models.outsource_work_order import OutsourceMaterialIssueItem, OutsourceWorkOrder
+        from apps.kuaizhizao.models.outsource_work_order import OutsourceMaterialIssue, OutsourceMaterialIssueItem, OutsourceWorkOrder
         from apps.kuaizhizao.schemas.outsource_work_order import OutsourceMaterialReturnCreate
         from apps.kuaizhizao.services.outsource_material_return_service import OutsourceMaterialReturnService
 

@@ -164,11 +164,13 @@ def test_inventory_snapshot_material_granularity_has_no_location():
 
 def _stocktaking_env(stack: ExitStack, *, department: Optional[Dict[str, Any]] = None):
     stack.enter_context(patch.object(stk, "in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(stk, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
     stack.enter_context(
         patch("apps.kuaizhizao.utils.stock_posting.reuse_or_begin_transaction", lambda: _FakeTx())
     )
     stack.enter_context(patch("apps.kuaizhizao.utils.stock_posting._lock", new=AsyncMock()))
     stack.enter_context(patch.object(stk, "reuse_or_begin_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(stk, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
     rec: Dict[str, Any] = {"items": [], "department_calls": []}
 
     async def _create(**kwargs: Any):
@@ -321,6 +323,7 @@ def _complete_env(stack: ExitStack, items: List[Any], *, located_rows: int = 0):
     )
     stack.enter_context(patch("apps.kuaizhizao.utils.stock_posting._lock", new=AsyncMock()))
     stack.enter_context(patch.object(stk, "reuse_or_begin_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(stk, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
     stocktaking = _Saveable(
         **{
             **vars(
@@ -399,7 +402,7 @@ def _complete_env(stack: ExitStack, items: List[Any], *, located_rows: int = 0):
     stack.enter_context(patch.object(inv.InventoryService, "adjust_inventory", new=adjust))
     # 财务成本回写不在本测试范围：require_pro_orm 抛错即跳过
     stack.enter_context(
-        patch.object(stk, "require_pro_orm", new=MagicMock(side_effect=RuntimeError("pro orm off")))
+        patch.object(stk, "require_pro_orm", new=MagicMock(side_effect=RuntimeError("pro orm off")), create=True)
     )
     service = stk.StocktakingService()
     service.get_user_info = AsyncMock(return_value={"name": "张三"})
@@ -458,6 +461,7 @@ def test_adjust_set_targets_ledger_row_by_location_code():
             patch("apps.master_data.models.material_batch.MaterialBatch.filter", new=lambda **kwargs: _Query(**kwargs))
         )
         stack.enter_context(patch.object(inv, "in_transaction", lambda: _FakeTx()))
+        stack.enter_context(patch.object(inv, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
         stack.enter_context(
             patch(
                 "apps.master_data.models.material_batch.MaterialBatch.create",
@@ -569,6 +573,7 @@ _CONVERT = lambda **kwargs: SimpleNamespace(  # noqa: E731 - 测试桩
 
 def _component_env(stack: ExitStack, *, module: Any, order_model: Any, item_model: Any, fk_field: str):
     stack.enter_context(patch.object(module, "in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(module, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
     rec: Dict[str, Any] = {"items": [], "order": {}, "convert_calls": []}
 
     async def _create_item(**kwargs: Any):

@@ -923,7 +923,7 @@ class CustomerMaterialRegistrationService(AppBaseService[CustomerMaterialRegistr
         )
         # 入库库位按仓库缓存默认值：同一仓的多行只解析一次
         inbound_location_cache: Dict[int, Tuple[int, str]] = {}
-        for item in items:
+        for idx, item in enumerate(items, start=1):
             qty = Decimal(str(item.quantity or 0))
             if qty <= 0:
                 continue

@@ -247,6 +247,12 @@ class SalesOrderBase(BaseSchema):
 
         return apply_payment_method_mix_to_mapping(data)
 
+    revenue_recognition: Optional[str] = Field(
+        None,
+        max_length=32,
+        description="立账策略（应收确认时点）",
+    )
+
 
 class SalesOrderCreate(SalesOrderBase):
     """创建销售订单schema"""
@@ -363,6 +369,12 @@ class SalesOrderUpdate(BaseSchema):
         from apps.master_data.config.payment_method_mix import apply_payment_method_mix_to_mapping
 
         return apply_payment_method_mix_to_mapping(data, skip_when_all_missing=True)
+
+    revenue_recognition: Optional[str] = Field(
+        None,
+        max_length=32,
+        description="立账策略（应收确认时点）",
+    )
 
 
 class SalesOrderResponse(SalesOrderBase):

@@ -5327,7 +5327,7 @@ class SalesOrderService:
                         selected_work_center_name,
                         line_remarks=line_remarks,
                         sales_order_item_id=item_id,
-                        populate_bom_lines=expand_from_bom and bool(bom and bom.bom_code),
+                        populate_bom_lines=bool(bom and bom.bom_code),
                     )
 
         for mid, sel_qty in selected_by_material.items():

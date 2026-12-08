@@ -2691,10 +2691,16 @@ class DocumentPrintService:
             }
             for i in items
         ]
+        order_type = str(getattr(receipt, "order_type", None) or "标准采购").strip()
+        if order_type in {"资产采购", "asset", "ASSET"}:
+            bill_type_label = "资产采购入库单"
+        else:
+            bill_type_label = "标准采购入库单"
         return {
             "document_type": "purchase_receipt",
             "order_type": order_type,
             "code": receipt.receipt_code,
+            "bill_type_label": bill_type_label,
             "purchase_order_code": receipt.purchase_order_code,
             "supplier_name": receipt.supplier_name,
             "warehouse_name": receipt.warehouse_name,
@@ -2776,6 +2782,8 @@ class DocumentPrintService:
         self, order: SalesOrder, i18n: PrintLocalization
     ) -> Dict[str, Any]:
         """格式化销售订单数据"""
+        fmt = await self._resolve_print_numeric_formatters(order.tenant_id)
+        fmt_price, fmt_amount = fmt["fmt_price"], fmt["fmt_amount"]
         items = await SalesOrderItem.filter(
             tenant_id=order.tenant_id, sales_order_id=order.id
         ).all()

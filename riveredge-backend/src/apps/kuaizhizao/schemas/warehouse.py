@@ -1894,6 +1894,8 @@ class OtherInboundItemCreate(OtherInboundItemBase):
     material_name: Optional[str] = Field(None, max_length=200, description="物料名称")
     total_amount: Optional[float] = Field(None, ge=0, description="金额")
 
+    unit_price: Optional[float] = Field(None, ge=0, description="单价（选填）")
+
 
 class OtherInboundItemUpdate(OtherInboundItemBase):
     """其他入库单明细更新schema"""
@@ -2085,6 +2087,8 @@ class OtherOutboundItemCreate(OtherOutboundItemBase):
     material_code: Optional[str] = Field(None, max_length=50, description="物料编码")
     material_name: Optional[str] = Field(None, max_length=200, description="物料名称")
     total_amount: Optional[float] = Field(None, ge=0, description="金额")
+
+    unit_price: Optional[float] = Field(None, ge=0, description="单价（选填）")
 
 
 class OtherOutboundItemUpdate(OtherOutboundItemBase):

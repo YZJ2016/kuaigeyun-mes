@@ -126,6 +126,14 @@ class WorkOrderBase(BaseSchema):
     effective_batch_no: Optional[str] = Field(None, description="有效批号（确认优先，回落计划）")
     effective_serial_no: Optional[str] = Field(None, description="有效序列号（确认优先，回落计划）")
 
+    warehouse_id: Optional[int] = Field(None, description="仓库ID")
+    warehouse_name: Optional[str] = Field(None, description="仓库名称")
+    manufacturing_department_id: Optional[int] = Field(None, description="生产部门ID")
+    manufacturing_department_name: Optional[str] = Field(None, description="生产部门名称")
+    customer_id: Optional[int] = Field(None, description="客户ID")
+    customer_name: Optional[str] = Field(None, description="客户名称")
+    customer_order_no: Optional[str] = Field(None, max_length=100, description="客户订单号")
+
 
 class WorkOrderBomLineBase(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
@@ -553,6 +561,17 @@ class WorkOrderListResponse(BaseSchema):
     display_completed_quantity: Optional[Decimal] = Field(
         None, description="已完成数量（生产单位）"
     )
+
+    review_status: Optional[str] = Field(
+        None,
+        description="审核状态（列表审核列由 audit.phase 派生，须带回本字段否则草稿主状态会误显草稿）",
+    )
+    tracking_mode: Optional[str] = Field(
+        None,
+        description="追踪模式 none/batch/serial/both（列表 SN 徽章等展示用）",
+    )
+    planned_serial_no: Optional[str] = Field(None, description="计划序列号（列表 SN+ 展示）")
+    confirmed_serial_no: Optional[str] = Field(None, description="确认序列号")
 
 
 class MaterialShortageItem(BaseModel):

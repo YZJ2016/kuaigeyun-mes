@@ -1827,9 +1827,11 @@ async def _list_sales_orders_for_buy_pull(
     if block_when_require_pr and await require_purchase_requisition_for_tenant(tenant_id):
         return {"data": [], "total": 0, "success": True}
 
-    from tortoise.expressions import Q
-
-    q = SalesOrder.filter(tenant_id=tenant_id, deleted_at__isnull=True)
+    q = SalesOrder.filter(
+        tenant_id=tenant_id,
+        deleted_at__isnull=True,
+        status__in=list(_purchase_pull_audited_status_values()),
+    )
     if keyword and str(keyword).strip():
         kw = str(keyword).strip()
         q = q.filter(
@@ -1837,16 +1839,9 @@ async def _list_sales_orders_for_buy_pull(
             | Q(customer_name__icontains=kw)
             | Q(order_name__icontains=kw)
         )
-    orders = await q.order_by("-id").limit(500).all()
-    if not orders:
-        return {"data": [], "total": 0, "success": True}
-
-    audited: List[Any] = []
-    for order in orders:
-        raw = str(getattr(order, "status", "") or "").strip()
-        normalized = normalize_status(raw)
-        if normalized in (DemandStatus.AUDITED.value, DemandStatus.CONFIRMED.value) or raw in LEGACY_AUDITED_VALUES:
-            audited.append(order)
+    scan_limit = max(limit + skip, 100) * 3
+    scan_limit = min(max(scan_limit, 120), 400)
+    audited = await q.order_by("-id").limit(scan_limit).all()
     if not audited:
         return {"data": [], "total": 0, "success": True}
 

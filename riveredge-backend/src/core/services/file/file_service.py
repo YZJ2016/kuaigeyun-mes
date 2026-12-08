@@ -4,6 +4,7 @@
 提供文件的 CRUD 操作、上传、下载、删除等功能。
 """
 
+from loguru import logger
 import os
 import uuid
 from pathlib import Path

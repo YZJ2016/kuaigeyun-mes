@@ -278,6 +278,7 @@ def _create_header_patches(stack: ExitStack, svc: PurchaseReturnService, *, rece
         return SimpleNamespace(id=77)
 
     stack.enter_context(patch(f"{_WS}.in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch(f"{_WS}.stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
     stack.enter_context(patch.object(svc, "get_user_info", AsyncMock(return_value={"id": 7, "name": "张三"})))
     stack.enter_context(patch.object(svc, "generate_code", AsyncMock(return_value="PRT-77")))
     stack.enter_context(patch.object(PurchaseReceipt, "get_or_none", AsyncMock(return_value=receipt)))
@@ -886,6 +887,7 @@ def _return_line(line_no: int, material_id: int, qty: str, warehouse_id: Any, ba
 def _posting_patches(stack: ExitStack, svc: PurchaseReturnService, ret: Any, items: Any) -> SimpleNamespace:
     calls = SimpleNamespace(header_q=_query([ret]), decrease=AsyncMock(), increase=AsyncMock())
     stack.enter_context(patch(f"{_WS}.in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch(f"{_WS}.stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
     stack.enter_context(patch(f"{_WS}.require_finance_orm", lambda: None, create=True))
     stack.enter_context(patch.object(PurchaseReturn, "get_or_none", AsyncMock(return_value=ret)))
     stack.enter_context(patch.object(PurchaseReturn, "get", AsyncMock(return_value=ret)))

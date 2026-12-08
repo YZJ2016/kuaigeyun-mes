@@ -892,7 +892,7 @@ async def put_warehouse_location_ref_sync_binding(
     try:
         return await _warehouse_location_ref_sync_service().upsert_binding(tenant_id, body)
     except ValidationError as e:
-        raise _http_error(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
 
 
 @router.get(
@@ -953,4 +953,4 @@ async def sync_warehouse_location_refs_from_source(
             ),
         )
     except ValidationError as e:
-        raise _http_error(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))

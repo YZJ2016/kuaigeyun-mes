@@ -7,7 +7,7 @@ Author: Auto (AI Assistant)
 Date: 2026-01-27
 """
 
-from typing import Optional, Tuple, List, Any, Dict, Callable
+from typing import Awaitable, Optional, Tuple, List, Any, Dict, Callable
 from tortoise.queryset import QuerySet
 from loguru import logger
 import time

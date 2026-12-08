@@ -22,6 +22,7 @@ from apps.kuaicaiwu.constants.finance_source_types import (
     RECEIVABLE_SOURCE_SALES_RETURN,
     is_purchase_return_offset_payable,
     is_sales_return_offset_receivable,
+    PAYABLE_SOURCE_PURCHASE_RETURN,
 )
 from apps.kuaicaiwu.models.payable import Payable
 from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice

@@ -50,6 +50,8 @@ class ShipmentNoticeBase(DocumentStaffSchemaMixin, BaseSchema):
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
 
+    review_status: str = Field("草稿", max_length=20, description="审核状态")
+
 
 class ShipmentNoticeCreate(ShipmentNoticeBase):
     """发货通知单创建schema"""

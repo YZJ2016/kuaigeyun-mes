@@ -101,6 +101,7 @@ def _line_input(**overrides: Any) -> Dict[str, Any]:
 
 def _create_env(stack: ExitStack, *, batch_dates: Optional[Dict[Any, Any]] = None) -> Dict[str, Any]:
     stack.enter_context(patch.object(ts, "in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(ts, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
     rec: Dict[str, Any] = {"lines": [], "department_calls": []}
 
     async def _create_header(**kwargs: Any):
@@ -227,6 +228,7 @@ def test_update_saves_attachments_and_snapshots_department():
     transfer.save = _save
     with ExitStack() as stack:
         stack.enter_context(patch.object(ts, "in_transaction", lambda: _FakeTx()))
+        stack.enter_context(patch.object(ts, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
         stack.enter_context(
             patch.object(ts.InventoryTransfer, "get_or_none", new=AsyncMock(return_value=transfer))
         )
@@ -294,6 +296,7 @@ def test_item_update_follows_new_batch_dates_and_dual_quantity():
     item.save = _save
     with ExitStack() as stack:
         stack.enter_context(patch.object(ts, "in_transaction", lambda: _FakeTx()))
+        stack.enter_context(patch.object(ts, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
         stack.enter_context(
             patch.object(ts.InventoryTransferItem, "get_or_none", new=AsyncMock(return_value=item))
         )
@@ -348,6 +351,7 @@ def _execute_env(stack: ExitStack, items: List[Any], transfer: Any) -> Dict[str,
         patch("apps.kuaizhizao.utils.stock_posting.reuse_or_begin_transaction", lambda: _FakeTx())
     )
     stack.enter_context(patch.object(ts, "reuse_or_begin_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(ts, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
     stack.enter_context(patch("apps.kuaizhizao.utils.stock_posting._lock", new=AsyncMock()))
     header_rows = _Rows([transfer])
     stack.enter_context(patch.object(ts.InventoryTransfer, "filter", new=lambda *a, **k: header_rows))

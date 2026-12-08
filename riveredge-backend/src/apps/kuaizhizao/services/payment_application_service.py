@@ -18,6 +18,7 @@ from apps.kuaizhizao.schemas.payment_application import (
     PaymentApplicationCreate,
     PaymentApplicationUpdate,
     PaymentApplicationResponse,
+    PaymentApplicationLineCreate,
     PaymentApplicationLineResponse,
     PaymentApplicationPurchaseOrderSource,
 )

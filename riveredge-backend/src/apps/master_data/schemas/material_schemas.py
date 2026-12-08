@@ -273,6 +273,19 @@ class MaterialBase(BaseModel):
             return None
         return normalize_material_source_type(raw)
 
+    inventory_unit: Optional[str] = Field(
+        None,
+        alias="inventoryUnit",
+        max_length=20,
+        description="库存单位（金蝶库存单位；默认等于基础单位）",
+    )
+    inventory_category: Optional[str] = Field(
+        None,
+        alias="inventoryCategory",
+        max_length=32,
+        description="存货类别（系统预置编码，如 CHLB01_SYS）",
+    )
+
 
 class MaterialCreate(MaterialBase):
     """创建物料 Schema（来源类型必填且须为规范值）"""
@@ -413,6 +426,19 @@ class MaterialUpdate(BaseModel):
         if not normalized or not is_canonical_material_source_type(normalized):
             raise ValueError(f"无效的物料来源类型: {v}")
         return normalized
+
+    inventory_unit: Optional[str] = Field(
+        None,
+        alias="inventoryUnit",
+        max_length=20,
+        description="库存单位（默认等于基础单位）",
+    )
+    inventory_category: Optional[str] = Field(
+        None,
+        alias="inventoryCategory",
+        max_length=32,
+        description="存货类别（系统预置编码）",
+    )
 
 
 class MaterialBulkTrackingRequest(BaseModel):

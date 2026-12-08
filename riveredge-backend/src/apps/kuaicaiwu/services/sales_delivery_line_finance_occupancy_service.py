@@ -35,6 +35,7 @@ async def record_sales_delivery_invoice_occupancy(
     line_slices: Optional[List[Tuple[int, Decimal, Decimal]]] = None,
     target_item_id: Optional[int] = None,
     created_by: Optional[int] = None,
+    created_by_name: Optional[str] = None,
 ) -> None:
     """明细/汇总发票审核后写入出库行开票占用（按出库单+发票幂等、行锁防并发超占）。"""
     amt = _q_money(amount)

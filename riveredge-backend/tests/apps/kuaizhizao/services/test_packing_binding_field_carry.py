@@ -152,6 +152,7 @@ class _FakeTx:
 def _create_patches(stack: ExitStack, created: list, *, line, user=None):
     """建箱路径的桩：只拦查询与落库，业务判断照跑。"""
     stack.enter_context(patch.object(ps, "in_transaction", new=lambda *a, **k: _FakeTx()))
+    stack.enter_context(patch.object(ps, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
     stack.enter_context(patch.object(ps.User, "get_or_none", new=AsyncMock(return_value=user)))
     stack.enter_context(
         patch.object(ps.PackingBinding, "create", new=AsyncMock(side_effect=lambda **kw: created.append(kw) or SimpleNamespace(id=501, **kw)))
@@ -416,6 +417,7 @@ def test_update_reconciles_lines_with_submitted_serial_list():
     async def _run():
         with ExitStack() as stack:
             stack.enter_context(patch.object(ps, "in_transaction", new=lambda *a, **k: _FakeTx()))
+            stack.enter_context(patch.object(ps, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
             binding = SimpleNamespace(
                 id=501,
                 packing_quantity=Decimal("3"),
@@ -463,6 +465,7 @@ def test_update_without_serial_fields_leaves_lines_alone():
     async def _run():
         with ExitStack() as stack:
             stack.enter_context(patch.object(ps, "in_transaction", new=lambda *a, **k: _FakeTx()))
+            stack.enter_context(patch.object(ps, "stock_document_guard", lambda *a, **k: _FakeTx(), create=True))
             binding = SimpleNamespace(
                 id=501,
                 source_line_id=None,
