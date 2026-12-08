@@ -7,8 +7,8 @@ import { useQuery } from '@tanstack/react-query';
 import { ProFormDependency, ProFormDigit } from '@ant-design/pro-components';
 import { useTranslation } from 'react-i18next';
 import { useConfigStore } from '../../../../../stores/configStore';
-import { glService } from '../../../services/finance/gl';
-import { exchangeRateService } from '../../../services/finance/exchange-rate';
+import { glService } from '../../../../kuaicaiwu/services/gl';
+import { exchangeRateService } from '../../../../kuaicaiwu/services/exchange-rate';
 import { toApiDateString } from '../../../../../utils/formDate';
 import { resolveSalesDocumentExchangeRate } from '../../../utils/salesDocumentExchangeRate';
 

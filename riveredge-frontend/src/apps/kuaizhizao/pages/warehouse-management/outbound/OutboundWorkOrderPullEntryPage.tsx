@@ -15,8 +15,8 @@ import {
   InputNumber,
   Modal,
   Row,
-  Select,
   Space,
+  Alert,
   Spin,
   Table,
   Typography,
@@ -66,8 +66,10 @@ import {
 import {
   draftDayjs,
   draftOptionalNumber,
+  mergeLineIssueQuantities,
   mergeMaterialIssueQuantities,
   mergeRecordMaps,
+  sanitizePullEntryLineQuantities,
   usePullEntryFormDraft,
 } from '../shared/pullEntryFormDraft';
 import { DOCUMENT_DETAIL_COL_WIDTH, DOCUMENT_DETAIL_TEXT_COL } from '../../../components/document-detail-table/documentDetailTable';
@@ -79,7 +81,6 @@ import {
   type ConfirmPreviewMaterialMeta,
 } from './outboundItemTracking';
 import {
-  loadAvailableQtyByMaterialWarehouse,
   loadBatchOptionsByMaterialId,
   loadInStockSerialOptions,
   resolveOutboundConfirmBatchValue,
@@ -193,10 +194,6 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
   const [workOrder, setWorkOrder] = useState<Record<string, unknown> | null>(null);
   const [previewSummary, setPreviewSummary] = useState<string | null>(null);
   const [warehouseOptions, setWarehouseOptions] = useState<{ label: string; value: number; name: string }[]>([]);
-  /** 物料 → 仓库 → 可出库库存（与确认扣减同口径；仅用于选仓提示） */
-  const [stockByMaterialWh, setStockByMaterialWh] = useState<Record<number, Record<number, number>>>({});
-  /** null=未拉取/失败（仅仓名）；loading|ready 控制是否展示库存后缀 */
-  const [stockByWhStatus, setStockByWhStatus] = useState<'idle' | 'loading' | 'ready'>('idle');
   const [lineWh, setLineWh] = useState<Record<number, number>>({});
   const [lineWhName, setLineWhName] = useState<Record<number, string>>({});
   const [lineLoc, setLineLoc] = useState<Record<number, LineLocEntry>>({});
@@ -218,6 +215,11 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
   const [pickingTime, setPickingTime] = useState<Dayjs | null>(null);
   const [pickLines, setPickLines] = useState<PickLine[]>([]);
   const [maxQuantities, setMaxQuantities] = useState<Record<number, number>>({});
+  const [pendingPickingMeta, setPendingPickingMeta] = useState<{
+    id?: number;
+    code?: string;
+    warning?: string;
+  } | null>(null);
   const { bindSnapshot, persistNow, clearDraft, applyDraftOnce } = usePullEntryFormDraft(
     'kuaizhizao:outbound-work-order-pull',
   );
@@ -233,46 +235,11 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
     [pickLines],
   );
 
-  const pickMaterialIdsKey = useMemo(
-    () =>
-      [
-        ...new Set(
-          pickLines
-            .map((line) => line.materialId)
-            .filter((id) => Number.isFinite(id) && id > 0),
-        ),
-      ]
-        .sort((a, b) => a - b)
-        .join(','),
-    [pickLines],
-  );
-
-  /** 行级仓库下拉：展示各仓可出库库存，有库存的仓排前；不隐藏无库存仓 */
-  const warehouseOptionsForMaterial = useCallback(
-    (materialId: number) => {
-      const stockMap = stockByMaterialWh[materialId] ?? {};
-      const showStock = stockByWhStatus === 'ready';
-      const enriched = warehouseOptions.map((o) => {
-        const qty = Number(stockMap[o.value] ?? 0);
-        const baseName = String(o.name || o.label || o.value).trim();
-        const label = showStock
-          ? t('app.kuaizhizao.warehouseOutbound.option.warehouseWithStock', {
-              warehouse: baseName,
-              qty: formatQuantity(qty),
-            })
-          : baseName;
-        return { ...o, label, stockQty: qty };
-      });
-      if (!showStock) return enriched;
-      return enriched.sort((a, b) => {
-        if (a.stockQty !== b.stockQty) return b.stockQty - a.stockQty;
-        return String(a.name || a.label).localeCompare(String(b.name || b.label), 'zh');
-      });
-    },
-    [stockByMaterialWh, stockByWhStatus, t, warehouseOptions],
-  );
-
-  const applyLineWarehouse = useCallback((lineIds: number[], warehouseId: number) => {
+  const applyLineWarehouse = useCallback((
+    lineIds: number[],
+    warehouseId: number,
+    warehouseName?: string,
+  ) => {
     if (!lineIds.length) return;
     const idSet = new Set(lineIds);
     setLineWh((prev) => {
@@ -305,14 +272,21 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
       });
       return next;
     });
-    // 选仓后：本次发料仍为 0 时填可领数量（非 BOM 总需求，避免把已领部分再发一次）
+    setSerials((prev) => {
+      const next = { ...prev };
+      lineIds.forEach((id) => {
+        delete next[id];
+      });
+      return next;
+    });
+    // 选仓后：本次发料仍为 0 时填 BOM 待领（不灌超发上限，避免默认高于需求数量）
     setPickLines((prev) =>
       prev.map((row) => {
-        if (!idSet.has(row.materialId)) return row;
+        if (!idSet.has(row.key)) return row;
         if (Number(row.issueQuantity || 0) > 0) return row;
-        const pending = Number(row.pendingQuantity || 0);
-        if (pending <= 0) return row;
-        return { ...row, issueQuantity: pending };
+        const next = defaultIssueQuantityForLine(row);
+        if (next <= 0) return row;
+        return { ...row, issueQuantity: next };
       }),
     );
   }, []);
@@ -340,17 +314,19 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
 
   const handleBatchApplyWarehouse = useCallback(
     async (warehouseId: number) => {
-      const lineIds = pickLines.map((line) => line.materialId);
+      const lineIds = pickLines.map((line) => line.key);
       if (!lineIds.length) {
         messageApi.warning(t('app.kuaizhizao.warehouseInbound.msg.noLinesToSetWarehouse'));
         return;
       }
-      applyLineWarehouse(lineIds, warehouseId);
+      const whName =
+        warehouseOptions.find((o) => o.value === warehouseId)?.name ?? '';
+      applyLineWarehouse(lineIds, warehouseId, whName);
       messageApi.success(
         t('app.kuaizhizao.warehouseOutbound.entry.batchWarehouseApplied', { count: lineIds.length }),
       );
     },
-    [applyLineWarehouse, messageApi, pickLines, t],
+    [applyLineWarehouse, messageApi, pickLines, t, warehouseOptions],
   );
 
   const handleBatchWhModalConfirm = async () => {
@@ -428,38 +404,8 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
   );
 
   useEffect(() => {
-    const mids = pickMaterialIdsKey
-      .split(',')
-      .map((s) => Number(s))
-      .filter((id) => Number.isFinite(id) && id > 0);
-    if (!mids.length) {
-      setStockByMaterialWh({});
-      setStockByWhStatus('idle');
-      return;
-    }
-    let cancelled = false;
-    setStockByWhStatus('loading');
-    void loadAvailableQtyByMaterialWarehouse(mids)
-      .then((map) => {
-        if (!cancelled) {
-          setStockByMaterialWh(map);
-          setStockByWhStatus('ready');
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setStockByMaterialWh({});
-          setStockByWhStatus('idle');
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [pickMaterialIdsKey]);
-
-  useEffect(() => {
     const pairs = pickLines
-      .map((line) => ({ materialId: line.materialId, warehouseId: lineWh[line.materialId] }))
+      .map((line) => ({ materialId: line.materialId, warehouseId: lineWh[line.key] }))
       .filter((p) => p.warehouseId != null && p.warehouseId > 0);
     if (!pairs.length) {
       setBatchOptionsByKey({});
@@ -544,18 +490,18 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
       for (const line of pickLines) {
         const meta = materialMeta[line.materialId];
         if (!isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) continue;
-        const whId = lineWh[line.materialId];
+        const whId = lineWh[line.key];
         if (!(whId > 0)) continue;
         const opts = batchOptionsByKey[lineBatchKey(line.materialId, whId)] ?? [];
         if (!opts.length) continue;
-        const current = prev[line.materialId] ?? [];
+        const current = prev[line.key] ?? [];
         const issueQty = Number(line.issueQuantity || 0);
         // 仅一条在库批号且尚未选择时自动带出，并按本次发料分摊
         if (!current.length) {
           if (opts.length !== 1) continue;
           const resolved = resolveOutboundConfirmBatchValue(undefined, opts);
           if (!resolved) continue;
-          next[line.materialId] = allocateBatchQuantitiesFifo(issueQty, [resolved], opts);
+          next[line.key] = allocateBatchQuantitiesFifo(issueQty, [resolved], opts);
           changed = true;
           continue;
         }
@@ -570,7 +516,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
               Math.abs(a.quantity - (current[i]?.quantity ?? 0)) < 1e-6,
           );
         if (!same) {
-          next[line.materialId] = redistributed;
+          next[line.key] = redistributed;
           changed = true;
         }
       }
@@ -639,7 +585,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
         width: 100,
         align: 'right' as const,
         render: (_: unknown, line: PickLine) => {
-          const whId = lineWh[line.materialId];
+          const whId = lineWh[line.key];
           if (!(whId > 0)) return '—';
           if (batchOptionsLoading) return '…';
           const stock = sumInventoryPickOptionQty(
@@ -663,17 +609,19 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
         key: 'warehouse',
         width: 220,
         render: (_: unknown, line: PickLine) => (
-          <Select
+          <UniWhDropdown
             style={{ width: '100%', minWidth: 160 }}
+            hostResource={OUTBOUND_HOST_RESOURCE}
+            materialId={line.materialId > 0 ? line.materialId : undefined}
+            showStock={line.materialId > 0}
+            sortByStock={line.materialId > 0}
             placeholder={t('app.kuaizhizao.warehouseOutbound.msg.selectWarehouse')}
-            showSearch
-            optionFilterProp="label"
-            options={warehouseOptionsForMaterial(line.materialId)}
-            value={lineWh[line.materialId]}
-            onChange={(nv) => {
-              const wh = Number(nv);
-              if (!(wh > 0)) return;
-              applyLineWarehouse([line.materialId], wh);
+            value={lineWh[line.key]}
+            getPopupContainer={getPopupContainerInModal}
+            onChange={(nv, wh) => {
+              const warehouseId = Number(nv || 0);
+              if (!(warehouseId > 0)) return;
+              applyLineWarehouse([line.key], warehouseId, wh?.name ?? '');
             }}
           />
         ),
@@ -717,17 +665,17 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
         render: (_: unknown, line: PickLine) => {
           const meta = materialMeta[line.materialId];
           if (!isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) return '—';
-          const whId = lineWh[line.materialId];
+          const whId = lineWh[line.key];
           if (!(whId > 0)) return '—';
           const opts = batchOptionsByKey[lineBatchKey(line.materialId, whId)] ?? [];
           const materialLabel = [line.materialCode, line.materialName].filter(Boolean).join(' - ');
           return (
             <OutboundBatchAllocationField
-              value={batchAllocations[line.materialId] ?? []}
+              value={batchAllocations[line.key] ?? []}
               onChange={(next) =>
                 setBatchAllocations((prev) => ({
                   ...prev,
-                  [line.materialId]: next,
+                  [line.key]: next,
                 }))
               }
               options={opts}
@@ -751,8 +699,8 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
           const materialLabel = [line.materialCode, line.materialName].filter(Boolean).join(' - ');
           return (
             <OutboundSerialPickerField
-              value={serials[line.materialId] ?? []}
-              onChange={(next) => setSerials((prev) => ({ ...prev, [line.materialId]: next }))}
+              value={serials[line.key] ?? []}
+              onChange={(next) => setSerials((prev) => ({ ...prev, [line.key]: next }))}
               options={opts}
               maxCount={qty > 0 ? qty : undefined}
               loading={serialOptionsLoading}
@@ -807,7 +755,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
                       setPickLines((prev) => prev.filter((row) => row.key !== line.key));
                       setLineWh((prev) => {
                         const next = { ...prev };
-                        delete next[line.materialId];
+                        delete next[line.key];
                         return next;
                       });
                       setLineWhName((prev) => {
@@ -822,12 +770,12 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
                       });
                       setBatchAllocations((prev) => {
                         const next = { ...prev };
-                        delete next[line.materialId];
+                        delete next[line.key];
                         return next;
                       });
                       setSerials((prev) => {
                         const next = { ...prev };
-                        delete next[line.materialId];
+                        delete next[line.key];
                         return next;
                       });
                     }}
@@ -854,7 +802,6 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
       serials,
       t,
       trackingFlags,
-      warehouseOptionsForMaterial,
     ],
   );
 
@@ -875,10 +822,11 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
       batchAllocations,
       serials,
       notes,
-      pickingTime: toApiBusinessDocumentDateTime(pickingTime),
+      pickingTime:
+        pickingTime?.isValid() ? toApiBusinessDocumentDateTime(pickingTime) : undefined,
       receiverUuid: operatorHook.receiverUuid,
       receiverName: operatorHook.receiverName,
-      issueQuantities: Object.fromEntries(pickLines.map((line) => [line.materialId, line.issueQuantity])),
+      issueQuantities: Object.fromEntries(pickLines.map((line) => [line.key, line.issueQuantity])),
       // 可领上限以预览接口 pending 为准，不把 maxQuantities 写入草稿（避免 0 覆盖小数待领）
     }));
     persistNow();
@@ -929,16 +877,33 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
             ? warehouseApi.materialCall.previewPushProductionPicking(materialCallId)
             : (workOrderApi.previewPushProductionPicking(woId) as Promise<PushPreviewResponse>),
         ]);
-        if (previewRaw?.has_blocking_issues) {
-          messageApi.warning(previewRaw.blocking_reason || t('app.kuaizhizao.warehouseOutbound.pull.woPreviewNoLines'));
+        const previewItems = (previewRaw as { items?: typeof previewRaw.items })?.items ?? [];
+        if (previewRaw?.has_blocking_issues && !previewItems.length) {
+          messageApi.warning(
+            (previewRaw as { blocking_reason?: string }).blocking_reason ||
+              t('app.kuaizhizao.warehouseOutbound.pull.woPreviewNoLines'),
+          );
           leavePage();
           return;
         }
-        const previewItems = previewRaw?.items ?? [];
         if (!previewItems.length) {
           messageApi.warning(t('app.kuaizhizao.warehouseOutbound.pull.woPreviewNoLines'));
           leavePage();
           return;
+        }
+        const previewMeta = previewRaw as {
+          pending_picking_id?: number;
+          pending_picking_code?: string;
+          pending_picking_warning?: string;
+        };
+        if (previewMeta.pending_picking_warning) {
+          setPendingPickingMeta({
+            id: Number(previewMeta.pending_picking_id) || undefined,
+            code: previewMeta.pending_picking_code,
+            warning: previewMeta.pending_picking_warning,
+          });
+        } else {
+          setPendingPickingMeta(null);
         }
         setWorkOrder(woRaw as Record<string, unknown>);
         setWarehouseOptions(mapWarehouseSelectOptions(whRes));
@@ -948,7 +913,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
           const materialId = Number(row.item_id);
           const pending = Number(row.max_push_quantity ?? 0);
           maxMap[materialId] = pending;
-          return {
+          const baseLine: PickLine = {
             key: materialId,
             materialId,
             materialCode: String(row.material_code ?? ''),
@@ -958,6 +923,10 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
             pickedQuantity: Number(row.pushed_quantity ?? 0),
             pendingQuantity: pending,
             issueQuantity: 0,
+          };
+          return {
+            ...baseLine,
+            issueQuantity: defaultIssueQuantityForLine(baseLine),
           };
         });
         setPickLines(lines);
@@ -1017,18 +986,21 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
             typeof draft.receiverName === 'string' ? draft.receiverName : undefined,
           );
           if (draft.issueQuantities) {
+            const qtyRaw = draft.issueQuantities as Record<string, unknown>;
+            const byLineKey = sanitizePullEntryLineQuantities(qtyRaw);
             setPickLines((prev) =>
-              mergeMaterialIssueQuantities(prev, draft.issueQuantities as Record<number, number>).map(
-                (row) => {
-                  if (row.isNonBomExtra) return row;
-                  const pending = Number(row.pendingQuantity);
-                  const issue = Number(row.issueQuantity);
-                  if (Number.isFinite(pending) && Number.isFinite(issue) && issue > pending) {
-                    return { ...row, issueQuantity: pending };
-                  }
-                  return row;
-                },
-              ),
+              mergeLineIssueQuantities(
+                mergeMaterialIssueQuantities(prev, byLineKey),
+                byLineKey,
+              ).map((row) => {
+                if (row.isNonBomExtra) return row;
+                const pending = Number(row.pendingQuantity);
+                const issue = Number(row.issueQuantity);
+                if (Number.isFinite(pending) && Number.isFinite(issue) && issue > pending) {
+                  return { ...row, issueQuantity: pending };
+                }
+                return row;
+              }),
             );
           }
         });
@@ -1106,7 +1078,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
       const meta = materialMeta[line.materialId];
       if (mode === 'confirm' && isMaterialBatchEntryEnabled(trackingFlags, meta?.batchManaged)) {
         const opts = batchOptionsByKey[lineBatchKey(line.materialId, wh)] ?? [];
-        const allocs = batchAllocations[line.materialId] ?? [];
+        const allocs = batchAllocations[line.key] ?? [];
         if (!isValidOutboundBatchAllocations(allocs, opts, line.issueQuantity)) {
           messageApi.error(
             t('app.kuaizhizao.warehouseOutbound.confirm.batchAllocationRequired', {
@@ -1119,7 +1091,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
         }
       }
       if (mode === 'confirm' && isMaterialSerialEntryEnabled(trackingFlags, meta?.serialManaged)) {
-        const pickedSerials = serials[line.materialId] ?? [];
+        const pickedSerials = serials[line.key] ?? [];
         if (pickedSerials.length !== line.issueQuantity) {
           messageApi.error(
             t('app.kuaizhizao.warehouseOutbound.entry.serialCountMismatch', {
@@ -1134,7 +1106,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
       // 序列号物料暂不支持同一次领料拆多批（序列归属批号需一一对应）
       if (
         isMaterialSerialEntryEnabled(trackingFlags, meta?.serialManaged) &&
-        (batchAllocations[line.materialId] ?? []).filter((a) => Number(a.quantity) > 0).length > 1
+        (batchAllocations[line.key] ?? []).filter((a) => Number(a.quantity) > 0).length > 1
       ) {
         messageApi.error(
           t('app.kuaizhizao.warehouseOutbound.confirm.batchSerialMultiNotSupported', {
@@ -1148,11 +1120,10 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
     setSubmitting(true);
     try {
       const submitLines = activeLines.flatMap((line) => {
-        const whId = lineWh[line.materialId];
-        const whOpt = warehouseOptions.find((o) => o.value === whId);
-        const lineSerials = serials[line.materialId] ?? [];
+        const whId = lineWh[line.key];
+        const lineSerials = serials[line.key] ?? [];
         const meta = materialMeta[line.materialId];
-        const allocs = (batchAllocations[line.materialId] ?? []).filter(
+        const allocs = (batchAllocations[line.key] ?? []).filter(
           (a) => String(a.batchNo).trim() && Number(a.quantity) > 0,
         );
         const locEntry = lineLoc[line.key] ?? {};
@@ -1225,20 +1196,19 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
               code: created.picking_code ? `：${created.picking_code}` : '',
             }),
           );
-          leavePage();
-        } else {
-          navigateLeavingPullEntry(
-            navigate,
-            OUTBOUND_LIST_PATH,
-            pullEntryTabKey(location.pathname, location.search),
-            {
-              outboundDirectConfirm: {
-                id: Number(created.id),
-                outbound_type: 'production_picking',
-              },
-            },
-          );
         }
+        navigateLeavingPullEntry(
+          navigate,
+          OUTBOUND_LIST_PATH,
+          pullEntryTabKey(location.pathname, location.search),
+          {
+            outboundOpenDetail: {
+              id: Number(created.id),
+              outbound_type: 'production_picking',
+            },
+            outboundHubEntry: { outboundTypeFilter: 'production_picking' },
+          },
+        );
       } else {
         messageApi.success(
           t('app.kuaizhizao.warehouseOutbound.entry.draftPickingCreated', {
@@ -1437,14 +1407,13 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
         confirmLoading={batchWhApplying}
         destroyOnHidden
       >
-        <Select
+        <UniWhDropdown
           style={{ width: '100%' }}
+          hostResource={OUTBOUND_HOST_RESOURCE}
           placeholder={t('app.kuaizhizao.warehouseOutbound.msg.selectWarehouse')}
-          showSearch
-          optionFilterProp="label"
-          options={warehouseOptions}
           value={batchWhSelectedId}
-          onChange={(v) => setBatchWhSelectedId(Number(v))}
+          getPopupContainer={getPopupContainerInModal}
+          onChange={(v) => setBatchWhSelectedId(v != null ? Number(v) : undefined)}
         />
       </Modal>
     </DocumentFormPageLayout>

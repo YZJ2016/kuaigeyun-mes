@@ -44,6 +44,13 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'production-picking-pull-entry-r01',
+    date: '2026-12-08',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.production-picking-pull-entry-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.production-picking-pull-entry-r01.description',
+  },
+  {
     id: 'warehouse-pull-date-stock-r01',
     date: '2026-12-08',
     type: 'improvement',

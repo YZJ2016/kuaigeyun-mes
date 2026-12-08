@@ -414,6 +414,9 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.production-picking-pull-entry-r01.title': '生产领料拉单按行独立选择仓库',
+  'pages.dashboard.updateLog.entries.production-picking-pull-entry-r01.description':
+    '生产领料拉单按明细行分别选择仓库，仓库下拉展示库存并优先显示有库存仓库。存在未完成领料单时给出提醒，提交后直接打开新建单据详情。',
   'pages.dashboard.updateLog.entries.warehouse-pull-date-stock-r01.title': '出入库拉单筛选与库存查询增强',
   'pages.dashboard.updateLog.entries.warehouse-pull-date-stock-r01.description':
     '出入库拉单可按来源单据日期过滤，销售出库列表可按制单日期筛选。拉单可携带行库位，返工单筛选与代报权限校验同步完善。',

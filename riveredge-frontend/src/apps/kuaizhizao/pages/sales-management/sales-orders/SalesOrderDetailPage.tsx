@@ -58,12 +58,12 @@ import { translateWorkOrderLifecycleStatus } from '../../../utils/workOrderLifec
 import { listSalesOrderChangesByOrder, type SalesOrderChange } from '../../../services/sales-order-change';
 import type { DocumentAttachmentFile } from '../../../utils/documentAttachments';
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell';
-import { formatSalesInvoiceTypeZh } from '../../../utils/salesInvoiceUi';
+import { formatSalesInvoiceTypeZh } from '../../../../kuaicaiwu/utils/salesInvoiceUi';
 import {
   buildReceivableStatusEnum,
   buildUnifiedInvoiceStatusEnum,
   buildVoucherStatusEnum,
-} from '../../../utils/financeSharedOptions';
+} from '../../../../kuaicaiwu/utils/financeSharedOptions';
 import { SalesOrderDetailActions } from './components/SalesOrderDetailActions';
 import { SalesOrderStaffComments } from './components/SalesOrderStaffComments';
 import {
