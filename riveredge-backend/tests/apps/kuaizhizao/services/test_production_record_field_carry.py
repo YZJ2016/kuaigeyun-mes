@@ -311,6 +311,7 @@ def _run_reporting_create(created: Dict[str, Any], *, reporting_data: ReportingR
         id=5,
         tenant_id=1,
         work_order_id=1,
+        operation_id=None,
         operation_code="OP50",
         operation_name="工序五十",
         reporting_type="quantity",

@@ -3395,9 +3395,10 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     tenant_id, work_order_id, picking, created_by
                 )
 
-            material_by_id = await _load_materials_by_ids(
+            material_by_id = await _load_document_line_materials(
                 tenant_id,
                 [int(getattr(it, "material_id", 0) or 0) for it in items],
+                alive_only=True,
             )
             unit_lookup = await _load_unit_name_lookup(tenant_id)
             wh_by_id = await _load_active_warehouses_by_ids(
@@ -4401,6 +4402,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 material_name=item.material_name,
                 material_spec=item.material_spec,
                 material_unit=item.material_unit,
+                **_document_line_dual_quantity_write_kwargs(item),
                 required_quantity=qty,
                 picked_quantity=qty,
                 remaining_quantity=Decimal(0),
@@ -24477,6 +24479,8 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                 material_name=item.material_name,
                 material_spec=item.material_spec,
                 material_unit=item.material_unit,
+                **_document_line_dual_quantity_write_kwargs(item),
+                serial_numbers=None,
                 outbound_quantity=qty,
                 unit_price=item.unit_price,
                 total_amount=line_total_qty_unit_price(qty, unit_price),
