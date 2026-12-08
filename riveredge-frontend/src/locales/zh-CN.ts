@@ -414,6 +414,12 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.warehouse-detail-aux-quantity-r01.title': '出入库明细补充副数量列',
+  'pages.dashboard.updateLog.entries.warehouse-detail-aux-quantity-r01.description':
+    '采购入库、生产领料、销售出库等启用副数量的单据，在详情明细中显示副数量，核对双单位业务更完整。',
+  'pages.dashboard.updateLog.entries.partner-price-source-semantics-r01.title': '客商价目来源识别更准确',
+  'pages.dashboard.updateLog.entries.partner-price-source-semantics-r01.description':
+    '销售定价按后端返回的价目来源区分价本、最近成交价与物料默认价，避免非价本价格被误当作价本锁定。采购重算仅在换供应商或数量触发阶梯价时保留行规格。',
   'pages.dashboard.updateLog.entries.integration-test-timeout-notice-r01.title': '集成连接测试等待与错误提示增强',
   'pages.dashboard.updateLog.entries.integration-test-timeout-notice-r01.description':
     '连接测试等待时间延长，网关超时或异常会直接提示，排查外部系统连接更清楚。',

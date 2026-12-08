@@ -63,8 +63,13 @@ export interface OutboundHubOrder {
   untaxed_amount?: number | null;
   tax_amount?: number | null;
   total_items?: number;
-  /** 列表「明细」列预览（仅 material_name） */
-  items?: { material_name?: string | null }[];
+  /** 列表「明细 / 规格型号」列预览 */
+  items?: {
+    material_name?: string | null;
+    material_code?: string | null;
+    material_spec?: string | null;
+    material_model?: string | null;
+  }[];
   required_quantity_total?: number;
   picked_quantity_total?: number;
   delivered_by?: string;
@@ -104,6 +109,12 @@ export interface OutboundHubOrder {
     print?: { allowed?: boolean; reason?: string };
     delete?: { allowed?: boolean; reason?: string };
     update?: { allowed?: boolean; reason?: string };
+    /** 销售出库保存/提交/审核链 */
+    submit?: { allowed?: boolean; reason?: string };
+    submit_review?: { allowed?: boolean; reason?: string };
+    withdraw_submit?: { allowed?: boolean; reason?: string };
+    approve?: { allowed?: boolean; reason?: string };
+    revoke_approval?: { allowed?: boolean; reason?: string };
     /** 销售出库 → 送货单 */
     push_delivery_notice?: { allowed?: boolean; reason?: string };
   };

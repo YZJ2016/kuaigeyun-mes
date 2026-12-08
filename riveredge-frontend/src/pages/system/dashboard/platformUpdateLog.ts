@@ -44,6 +44,20 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'warehouse-detail-aux-quantity-r01',
+    date: '2026-12-08',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.warehouse-detail-aux-quantity-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.warehouse-detail-aux-quantity-r01.description',
+  },
+  {
+    id: 'partner-price-source-semantics-r01',
+    date: '2026-12-08',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.partner-price-source-semantics-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.partner-price-source-semantics-r01.description',
+  },
+  {
     id: 'integration-test-timeout-notice-r01',
     date: '2026-12-08',
     type: 'improvement',

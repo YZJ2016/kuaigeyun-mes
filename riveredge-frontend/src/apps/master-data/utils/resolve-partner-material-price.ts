@@ -688,6 +688,9 @@ export async function resolveOrderLineSalePrice(
     ).trim();
     const unitPriceRaw = unified.unitPrice ?? unifiedRaw.unit_price;
     const taxRateRaw = unified.taxRate ?? unifiedRaw.tax_rate;
+    const priceSource = String(unified.priceSource ?? unifiedRaw.price_source ?? '').trim();
+    const fromPartnerPriceBook =
+      priceSource.startsWith('book_') || priceSource === 'book_variant';
     const resolvedFromUnified = {
       found: unified.found,
       unitPrice: unitPriceRaw,
@@ -702,7 +705,7 @@ export async function resolveOrderLineSalePrice(
         unitPrice: Number(unitPriceRaw),
         taxRate: src.taxRate,
         inflateTaxRate: src.inflateTaxRate,
-        fromPartnerPriceBook: true,
+        fromPartnerPriceBook,
         resolved: resolvedFromUnified,
         snapshot: null,
       };
@@ -1455,7 +1458,8 @@ export async function repriceUnlockedPurchaseDocumentLineIfNeeded(
     if (!shouldReprice) return;
   }
 
-  const preserveSpecOnReprice = options?.trigger !== 'material';
+  const preserveSpecOnReprice =
+    options?.trigger === 'quantity' || options?.trigger === 'partner';
   await applyPurchaseDocumentLineMaterialPricing(form, index, material, {
     materialList: options?.materialList,
     asOfField: options?.asOfField,

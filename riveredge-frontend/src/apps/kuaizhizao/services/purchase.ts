@@ -71,7 +71,10 @@ export interface DocumentPushPreview {
   invoiced_total?: number;
   remaining_total?: number;
   prepayment_amount?: number;
+  prepayment_bank_account_id?: number | null;
   prepayment_pushable?: number;
+  supplier_id?: number | null;
+  supplier_name?: string | null;
   invoice_modes?: Array<{
     key: 'remaining' | 'prepayment' | string;
     amount: number;
@@ -190,8 +193,14 @@ export interface PurchaseOrder {
   /** 单据头附件（上传字段 attachments） */
   attachments?: import('../utils/documentAttachments').DocumentAttachmentFile[];
   capabilities?: PurchaseOrderCapabilities;
+  audit?: {
+    phase?: string;
+    allowed_actions?: string[];
+  };
   prepayment_amount?: number | null;
   prepayment_bank_account_id?: number | null;
+  prepayment_unsettled_balance?: number | null;
+  estimated_payable_after_prepayment?: number | null;
   /** 空：还没跑过。missing：未补齐。backfilled：已补齐。 */
   prepayment_backfill_status?: string | null;
   payment_milestones?: PurchaseOrderPaymentMilestone[];
@@ -261,7 +270,7 @@ export interface PurchaseOrderListParams {
   order_by?: string;
   /** 仅可加载建单；需配合 pull_target */
   pullable_only?: boolean;
-  /** 加载目标：purchase_order_change */
+  /** 加载目标：purchase_order_change / payment_application */
   pull_target?: 'purchase_order_change' | 'payment_application';
   /** 选单轻量列表，跳过进度/账款/全量 capabilities */
   view?: 'options';

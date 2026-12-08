@@ -319,6 +319,9 @@ export function buildInboundHubDetailLineColumns(
           align: 'right' as const,
           render: (_: unknown, row) => formatQuantity(row.receipt_quantity),
         },
+        ...(receiptType && INBOUND_AUX_QUANTITY_TYPES.has(receiptType)
+          ? [auxQuantityDetailColumn<InboundHubDetailLineRow>(t)]
+          : []),
         {
           title: t('common.unit'),
           dataIndex: 'material_unit',
@@ -478,6 +481,9 @@ export function buildInboundHubDetailLineColumns(
       render: (_: unknown, row) =>
         formatQuantity(resolveInboundHubLineQuantity(row as Record<string, unknown>)),
     },
+    ...(receiptType && INBOUND_AUX_QUANTITY_TYPES.has(receiptType)
+      ? [auxQuantityDetailColumn<InboundHubDetailLineRow>(t)]
+      : []),
     {
       title: t('common.unit'),
       dataIndex: 'material_unit',
@@ -568,6 +574,9 @@ export function buildOutboundHubDetailLineColumns(
         align: 'right' as const,
         render: (_: unknown, row) => formatQuantity(row.required_quantity as number | undefined),
       },
+      ...(outboundType && OUTBOUND_AUX_QUANTITY_TYPES.has(outboundType)
+        ? [auxQuantityDetailColumn<Record<string, unknown>>(t)]
+        : []),
       {
         title: t('app.kuaizhizao.warehouseOutbound.col.pickedQty'),
         dataIndex: 'picked_quantity',
@@ -655,6 +664,9 @@ export function buildOutboundHubDetailLineColumns(
             align: 'right' as const,
             render: (_: unknown, row) => formatQuantity(row.delivery_quantity as number | undefined),
           },
+          ...(outboundType && OUTBOUND_AUX_QUANTITY_TYPES.has(outboundType)
+            ? [auxQuantityDetailColumn<Record<string, unknown>>(t)]
+            : []),
           { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
           ...tail,
           { title: t('common.remark'), dataIndex: 'notes' },
@@ -705,6 +717,9 @@ export function buildOutboundHubDetailLineColumns(
               row.quantity) as number | undefined,
           ),
       },
+      ...(outboundType && OUTBOUND_AUX_QUANTITY_TYPES.has(outboundType)
+        ? [auxQuantityDetailColumn<Record<string, unknown>>(t)]
+        : []),
       { title: t('common.unit'), dataIndex: 'material_unit', width: 60 },
       ...tail,
     ],
