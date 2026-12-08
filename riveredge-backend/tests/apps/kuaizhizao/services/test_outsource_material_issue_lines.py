@@ -679,7 +679,7 @@ async def test_build_issue_lines_resolves_snapshots_and_caches_location_lookup()
         f"{_WAREHOUSE_HELPERS}._load_active_warehouses_by_ids",
         AsyncMock(return_value={5: SimpleNamespace(id=5, name="一号仓")}),
     ), patch(f"{_WAREHOUSE_HELPERS}._resolve_line_location_pair", resolve_location), patch.object(
-        issue_module, "require_finance_orm", lambda: None
+        issue_module, "require_finance_orm", lambda: None, create=True
     ), patch(
         "apps.kuaizhizao.utils.production_line_fields.finalize_production_lines", finalize
     ), patch(
@@ -747,7 +747,7 @@ async def test_build_issue_lines_falls_back_to_material_warehouse_for_operation_
         "apps.kuaizhizao.services.warehouse_wo_outsource_pull_service._resolve_material_warehouse", resolved
     ), patch(
         f"{_WAREHOUSE_HELPERS}._resolve_line_location_pair", AsyncMock(return_value=(None, None))
-    ), patch.object(issue_module, "require_finance_orm", lambda: None), patch(
+    ), patch.object(issue_module, "require_finance_orm", lambda: None, create=True), patch(
         "apps.kuaizhizao.utils.production_line_fields.finalize_production_lines", AsyncMock()
     ):
         rows, _ = await OutsourceMaterialIssueService()._build_issue_lines(
