@@ -44,6 +44,20 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'other-inbound-line-detail-r01',
+    date: '2026-12-08',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.other-inbound-line-detail-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.other-inbound-line-detail-r01.description',
+  },
+  {
+    id: 'purchase-order-detail-aux-quantity-r01',
+    date: '2026-12-08',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-order-detail-aux-quantity-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.purchase-order-detail-aux-quantity-r01.description',
+  },
+  {
     id: 'sales-push-purchase-line-snapshot-r01',
     date: '2026-12-08',
     type: 'fix',

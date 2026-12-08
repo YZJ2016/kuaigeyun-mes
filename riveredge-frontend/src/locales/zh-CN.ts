@@ -414,6 +414,12 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.other-inbound-line-detail-r01.title': '其他入库明细信息更完整',
+  'pages.dashboard.updateLog.entries.other-inbound-line-detail-r01.description':
+    '新建其他入库单时，明细表显示规格型号并支持填写行备注；库位必填判断与仓库库位配置保持一致。',
+  'pages.dashboard.updateLog.entries.purchase-order-detail-aux-quantity-r01.title': '采购订单详情补充副数量',
+  'pages.dashboard.updateLog.entries.purchase-order-detail-aux-quantity-r01.description':
+    '采购订单详情明细增加副数量列，双单位物料的采购数量核对更直观。',
   'pages.dashboard.updateLog.entries.sales-push-purchase-line-snapshot-r01.title': '销售直推采购明细信息更完整',
   'pages.dashboard.updateLog.entries.sales-push-purchase-line-snapshot-r01.description':
     '销售订单直推采购申请或采购订单时，明细规格型号、单位按物料资料规范补齐，并按销售明细准确记录已下推占用，减少重复下推。',
