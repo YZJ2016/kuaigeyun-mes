@@ -599,6 +599,7 @@ def _registration_line(**overrides: Any) -> _Saveable:
 def _registration_env(stack: ExitStack):
     rec: Dict[str, Any] = {"headers": [], "lines": [], "convert_calls": []}
     stack.enter_context(patch.object(cr, "in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(cr, "stock_document_guard", lambda *a, **k: _FakeTx()))
     stack.enter_context(
         patch.object(cr, "resolve_department_snapshot", new=AsyncMock(return_value={"department_id": 2, "department_name": "生产部"}))
     )
