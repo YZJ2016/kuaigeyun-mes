@@ -822,6 +822,9 @@ async def collect_sales_order_buy_push_lines(
 ) -> Tuple[List[Dict[str, Any]], Dict[int, Decimal]]:
     """返回可下推行与 material 占用映射。"""
     from apps.master_data.models.material import Material
+    from apps.master_data.services.sync_association_service import (
+        canonicalize_business_unit_name,
+    )
 
     selected: Optional[set[int]] = None
     if selected_item_ids is not None:
@@ -933,12 +936,13 @@ async def collect_sales_order_buy_push_lines(
                     or (material.name if material else None)
                     or ""
                 ),
-                "material_spec": getattr(it, "material_spec", None)
-                or (getattr(material, "specification", None) if material else None),
-                "unit": str(
+                "material_spec": resolved_line_material_spec(it, material),
+                "material_model": resolved_line_material_model(it, material),
+                "unit": await canonicalize_business_unit_name(
+                    tenant_id,
                     getattr(it, "material_unit", None)
-                    or (material.base_unit if material else None)
-                    or "件"
+                    or (material.base_unit if material else None),
+                    default="件",
                 ),
                 "quantity": qty,
                 "pushed_quantity": item_fulfilled,
@@ -1039,6 +1043,7 @@ async def build_purchase_requisition_create_from_sales_order(
                 material_code=row["material_code"],
                 material_name=row["material_name"],
                 material_spec=row["material_spec"],
+                material_model=row.get("material_model"),
                 unit=row["unit"],
                 quantity=row["max_push_quantity"],
                 **{
@@ -1368,7 +1373,7 @@ async def plan_purchase_orders_from_sales_order(
                     outstanding_quantity=qty,
                     required_date=req_date,
                     source_type="sales_order",
-                    source_id=int(order.id),
+                    source_id=int(row["item_id"]),
                     notes=f"销售订单 {order.order_code} 明细#{row['item_id']} 直推采购",
                 )
             )

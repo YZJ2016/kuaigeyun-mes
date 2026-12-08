@@ -414,6 +414,9 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.sales-push-purchase-line-snapshot-r01.title': '销售直推采购明细信息更完整',
+  'pages.dashboard.updateLog.entries.sales-push-purchase-line-snapshot-r01.description':
+    '销售订单直推采购申请或采购订单时，明细规格型号、单位按物料资料规范补齐，并按销售明细准确记录已下推占用，减少重复下推。',
   'pages.dashboard.updateLog.entries.material-edit-spec-model-backfill-r01.title': '编辑单据时自动补齐物料规格型号',
   'pages.dashboard.updateLog.entries.material-edit-spec-model-backfill-r01.description':
     '编辑采购、销售、仓储等单据明细时，已选物料但规格型号为空的历史行会按行快照和物料资料自动补齐，减少手工补录。',
