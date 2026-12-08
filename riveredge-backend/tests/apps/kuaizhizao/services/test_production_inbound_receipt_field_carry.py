@@ -665,7 +665,7 @@ def _fg_confirm_env(stack: ExitStack, items: List[Any], *, header: Optional[Simp
             new=AsyncMock(),
         )
     )
-    stack.enter_context(patch.object(ws, "require_finance_orm", new=MagicMock()))
+    stack.enter_context(patch.object(ws, "require_finance_orm", new=MagicMock(), create=True))
     stack.enter_context(
         patch(
             "apps.kuaicaiwu.services.inventory_cost_service.InventoryCostService.apply_finished_goods_receipt_cost",

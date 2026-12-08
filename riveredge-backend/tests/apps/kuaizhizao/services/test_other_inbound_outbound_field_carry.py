@@ -514,7 +514,7 @@ def _confirm_env(stack: ExitStack, items: List[Any]) -> Dict[str, Any]:
         )
     )
     stack.enter_context(
-        patch.object(ws, "require_finance_orm", new=MagicMock(side_effect=ImportError("stub")))
+        patch.object(ws, "require_finance_orm", new=MagicMock(side_effect=ImportError("stub")), create=True)
     )
     stack.enter_context(
         patch(

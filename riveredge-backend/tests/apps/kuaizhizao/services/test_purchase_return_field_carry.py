@@ -886,7 +886,7 @@ def _return_line(line_no: int, material_id: int, qty: str, warehouse_id: Any, ba
 def _posting_patches(stack: ExitStack, svc: PurchaseReturnService, ret: Any, items: Any) -> SimpleNamespace:
     calls = SimpleNamespace(header_q=_query([ret]), decrease=AsyncMock(), increase=AsyncMock())
     stack.enter_context(patch(f"{_WS}.in_transaction", lambda: _FakeTx()))
-    stack.enter_context(patch(f"{_WS}.require_finance_orm", lambda: None))
+    stack.enter_context(patch(f"{_WS}.require_finance_orm", lambda: None, create=True))
     stack.enter_context(patch.object(PurchaseReturn, "get_or_none", AsyncMock(return_value=ret)))
     stack.enter_context(patch.object(PurchaseReturn, "get", AsyncMock(return_value=ret)))
     stack.enter_context(
