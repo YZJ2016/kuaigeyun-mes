@@ -393,6 +393,9 @@ def purinbill_save_sample_has_real_codes(body: Any) -> bool:
     return False
 
 
+warehouse_save_sample_has_real_codes = purinbill_save_sample_has_real_codes
+
+
 def _apply_entry_fallback_fields(out: Dict[str, Any], row: Dict[str, Any]) -> None:
     entries = row.get("billentry")
     if not (isinstance(entries, list) and entries and isinstance(entries[0], dict)):
