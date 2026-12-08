@@ -120,6 +120,7 @@ def inbound_create_env():
         stack.enter_context(patch("apps.kuaizhizao.utils.stock_posting._lock", new=AsyncMock()))
         stack.enter_context(patch.object(ws, "reuse_or_begin_transaction", lambda: tx))
         stack.enter_context(patch.object(ws, "in_transaction", lambda: tx))
+        stack.enter_context(patch.object(ws, "stock_document_guard", lambda *a, **k: _FakeTx()))
 
         rec: Dict[str, Any] = {"lines": [], "department_calls": []}
 
@@ -446,6 +447,19 @@ def test_reverse_blocks_when_line_warehouse_missing():
 def _confirm_env(stack: ExitStack, items: List[Any]) -> Dict[str, Any]:
     """确认入库路径的外围依赖全部打桩；返回 service、表头 update 记录与库存加账桩。"""
     stack.enter_context(patch.object(ws, "in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(ws, "stock_document_guard", lambda *a, **k: _FakeTx()))
+    stack.enter_context(
+        patch(
+            "apps.kuaicaiwu.services.inventory_cost_service.InventoryCostService.on_other_inbound_confirmed",
+            new=AsyncMock(),
+        )
+    )
+    stack.enter_context(
+        patch(
+            "apps.kuaicaiwu.services.finance_integration_hooks.record_finance_accounting_event",
+            new=AsyncMock(),
+        )
+    )
     stack.enter_context(patch.object(ws, "reuse_or_begin_transaction", lambda: _FakeTx()))
     stack.enter_context(
         patch.object(ws.OtherInbound, "get_or_none", new=AsyncMock(return_value=_header_stub()))
@@ -570,6 +584,7 @@ def test_confirm_blocks_when_line_warehouse_missing():
 def _outbound_create_env(stack: ExitStack) -> Dict[str, Any]:
     tx = _FakeTx()
     stack.enter_context(patch.object(ws, "in_transaction", lambda: tx))
+    stack.enter_context(patch.object(ws, "stock_document_guard", lambda *a, **k: _FakeTx()))
     rec: Dict[str, Any] = {"lines": []}
 
     async def _create(**kwargs: Any):

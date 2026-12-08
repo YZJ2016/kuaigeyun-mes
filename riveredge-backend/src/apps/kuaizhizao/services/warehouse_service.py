@@ -23385,7 +23385,6 @@ class OtherInboundService(AppBaseService[OtherInbound]):
                 await OtherInboundItem.filter(tenant_id=tenant_id, inbound_id=inbound_id).delete()
                 total_quantity = Decimal(0)
                 total_amount = Decimal(0)
-                from apps.master_data.models.material import Material
                 from apps.kuaizhizao.services.batch_serial_helper import ensure_batch_no_for_item
 
                 material_by_id = await _load_document_line_materials(
@@ -23415,11 +23414,7 @@ class OtherInboundService(AppBaseService[OtherInbound]):
                         exclude_unset=True,
                         exclude={"inbound_quantity", "unit_price", "total_amount", "line_no"},
                     )
-                    material = await Material.get_or_none(
-                        tenant_id=tenant_id,
-                        id=item_data.material_id,
-                        deleted_at__isnull=True,
-                    )
+                    material = material_by_id.get(int(item_data.material_id))
                     if material:
                         if not str(item_dict.get("material_code") or "").strip():
                             item_dict["material_code"] = (
@@ -23430,7 +23425,15 @@ class OtherInboundService(AppBaseService[OtherInbound]):
                         if not str(item_dict.get("material_name") or "").strip():
                             item_dict["material_name"] = getattr(material, "name", "") or ""
                         if not str(item_dict.get("material_unit") or "").strip():
-                            item_dict["material_unit"] = getattr(material, "base_unit", "") or ""
+                            from apps.kuaizhizao.utils.material_unit_utils import (
+                                resolve_material_inventory_unit,
+                            )
+
+                            item_dict["material_unit"] = (
+                                resolve_material_inventory_unit(material)
+                                or getattr(material, "base_unit", "")
+                                or ""
+                            )
 
                         batch_no = await ensure_batch_no_for_item(
                             tenant_id=tenant_id,
