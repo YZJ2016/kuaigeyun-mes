@@ -610,7 +610,16 @@ async def _run_push(app: SimpleNamespace, stack: ExitStack, data: Any = None):
     stack.enter_context(patch(f"{_PUSH}.PaymentApplication.get_or_none", new=AsyncMock(return_value=app)))
     stack.enter_context(patch(f"{_PUSH}.assert_payment_application_capability", new=lambda *a, **k: None))
     stack.enter_context(patch(f"{_PUSH}.PaymentApplicationLine.filter", new=lambda *a, **k: _Q([_push_line()])))
+    # 本地财务为 kuaicaiwu 直引（非上游 optional-PRO），按直引目标打桩
     stack.enter_context(patch(f"{_PUSH}.import_pro_attr", new=_import_pro_attr, create=True))
+    stack.enter_context(patch(
+        "apps.kuaicaiwu.services.finance_voucher_codes.allocate_payment_code",
+        new=_allocate_code,
+    ))
+    stack.enter_context(patch(
+        "apps.kuaicaiwu.services.bank_account_service.BankAccountService",
+        new=_BankAccountService,
+    ))
     stack.enter_context(patch(f"{_PUSH}.in_transaction", new=lambda: _FakeTx()))
     stack.enter_context(patch(f"{_PUSH}.Payment.create", new=_capture_create(created, 3001)))
     stack.enter_context(

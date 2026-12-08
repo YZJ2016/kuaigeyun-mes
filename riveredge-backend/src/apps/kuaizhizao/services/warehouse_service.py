@@ -20979,6 +20979,8 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
         return_data = PurchaseReturnCreate(
             purchase_order_id=purchase_order.id,
             purchase_order_code=purchase_order.order_code,
+            purchase_receipt_id=primary_receipt_id,
+            purchase_receipt_code=primary_receipt_code,
             supplier_id=purchase_order.supplier_id,
             supplier_name=purchase_order.supplier_name,
             warehouse_id=warehouse_id,
@@ -20988,7 +20990,9 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
             notes=f"从采购订单 {purchase_order.order_code} 下推生成",
             items=return_items,
         )
-        created = await self.create_purchase_return(tenant_id=tenant_id, return_data=return_data, created_by=created_by)
+        created = await self.create_purchase_return(tenant_id=tenant_id, return_data=return_data, created_by=created_by,
+            skip_manual_create_auto_submit=True,
+        )
 
         try:
             from apps.kuaizhizao.schemas.document_relation import DocumentRelationCreate
@@ -22100,7 +22104,9 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
                 )
             if not return_items or header_wh_id is None:
                 continue
-            primary_receipt_id = sorted(header_receipt_ids)[0] if header_receipt_ids else None
+            primary_receipt_id = (
+                sorted(header_receipt_ids)[0] if len(header_receipt_ids) == 1 else None
+            )
             primary_receipt_code = None
             if primary_receipt_id:
                 receipt_row = await PurchaseReceipt.get_or_none(

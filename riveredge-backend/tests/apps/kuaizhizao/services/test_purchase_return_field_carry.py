@@ -793,7 +793,8 @@ async def test_receipt_lines_to_return_uses_receipt_line_warehouse_and_carries_l
     assert (line.return_quantity, line.aux_quantity) == (100.0, 1000.0)
     assert (line.partner_material_code, line.material_model) == ("S-M-101", "Q235")
     # 库位按入库行仓库解析
-    assert location_pair.await_args.args[1:] == (12, 4, "A-01")
+    _lp_kw = location_pair.await_args.kwargs
+    assert (_lp_kw["warehouse_id"], _lp_kw["location_id"], _lp_kw["location_code"]) == (12, 4, "A-01")
 
 
 @pytest.mark.asyncio
@@ -827,7 +828,8 @@ async def test_receipt_lines_to_return_keeps_explicit_warehouse_and_location_ove
 
     line = captured["return_data"].items[0]
     assert (line.warehouse_id, line.warehouse_name) == (12, "原料仓")
-    assert location_pair.await_args.args[1:] == (12, None, "B-07")
+    _lp_kw = location_pair.await_args.kwargs
+    assert (_lp_kw["warehouse_id"], _lp_kw["location_id"], _lp_kw["location_code"]) == (12, None, "B-07")
     assert (line.location_id, line.location_code) == (None, "B-07")
 
 
@@ -857,6 +859,10 @@ async def test_single_receipt_push_to_return_carries_line_fields():
         stack.enter_context(
             patch.object(PurchaseReceiptItem, "filter", lambda *a, **kw: _query([_receipt_line(71)]))
         )
+        # 本地财务感知定价会额外查入库头/订单行；本测试验证字段携带而非定价，置空走简单定价兜底
+        stack.enter_context(patch.object(PurchaseReceipt, "get_or_none", AsyncMock(return_value=None)))
+        from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem as _POI
+        stack.enter_context(patch.object(_POI, "filter", lambda *a, **kw: _query([])))
         _patch_shared_return_lookups(stack)
         await svc.pull_from_purchase_receipt(1, 31, 7, warehouse_id=9)
 
@@ -876,6 +882,7 @@ async def test_single_receipt_push_to_return_carries_line_fields():
 
 def _return_line(line_no: int, material_id: int, qty: str, warehouse_id: Any, batch: str = "B001") -> SimpleNamespace:
     return SimpleNamespace(
+        id=line_no * 1000 + material_id,
         line_no=line_no,
         material_id=material_id,
         return_quantity=Decimal(qty),

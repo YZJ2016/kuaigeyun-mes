@@ -562,6 +562,9 @@ def test_notice_create_puts_price_type_on_header_and_tax_rate_on_lines():
     with patch(
         "infra.services.business_config_service.BusinessConfigService.check_node_enabled",
         new=AsyncMock(return_value=True),
+    ), patch(
+        "infra.services.business_config_service.BusinessConfigService.check_audit_required",
+        new=AsyncMock(return_value=False),
     ), patch.object(
         SalesOrder, "get_or_none", new=AsyncMock(return_value=order)
     ), patch.object(
@@ -1812,11 +1815,18 @@ def test_sales_return_confirm_posts_stock_by_line_warehouse():
         "apps.kuaizhizao.services.warehouse_service.in_transaction",
         new=lambda *a, **k: _FakeTx(),
     ), patch(
+        "apps.kuaizhizao.services.warehouse_service.stock_document_guard",
+        new=lambda *a, **k: _FakeTx(),
+        create=True,
+    ), patch(
         "apps.master_data.models.material.Material.get_or_none",
         new=AsyncMock(return_value=material),
     ), patch(
         "infra.services.business_config_service.BusinessConfigService.check_audit_required",
         new=AsyncMock(return_value=False),
+    ), patch(
+        "apps.kuaicaiwu.services.inventory_cost_service.InventoryCostService.on_sales_return_confirmed",
+        new=AsyncMock(return_value=None),
     ), patch(
         "apps.kuaizhizao.services.document_action_policy.sales_return.assert_sales_return_capability",
         new=lambda *a, **k: None,
