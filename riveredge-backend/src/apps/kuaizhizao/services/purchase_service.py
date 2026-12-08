@@ -265,7 +265,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         )
         from apps.kuaizhizao.utils.document_line_amounts import calc_document_line_amounts
 
-        if item_data.total_price is not None:
+        if getattr(item_data, "total_price", None) is not None:
             return quantize_money(item_data.total_price)
 
         price_type = str(order_price_type or "tax_exclusive")
@@ -544,7 +544,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 ordered_qty = quantize_business_quantity(
                     item_data.ordered_quantity, quantity_decimal_places
                 )
-                if item_data.total_price is not None:
+                if getattr(item_data, "total_price", None) is not None:
                     total_price = quantize_money(item_data.total_price)
                 else:
                     total_price = self._po_line_excl_total_from_form_item(
@@ -1961,7 +1961,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                     ordered_qty = quantize_business_quantity(
                         item_data.ordered_quantity, quantity_decimal_places
                     )
-                    if item_data.total_price is not None:
+                    if getattr(item_data, "total_price", None) is not None:
                         total_price = quantize_money(item_data.total_price)
                     else:
                         order_price_type = str(

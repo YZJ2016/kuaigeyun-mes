@@ -428,10 +428,11 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         tenant_id: int,
         data: PurchaseRequisitionCreate,
         created_by: int,
+        order_type: str,
     ) -> int:
         """写事务内只做插入（发号在事务外，避免 generate_code 嵌套挂起）。"""
         async with in_transaction():
-            req_date = data.requisition_date or date.today()
+            req_date = data.requisition_date or to_site_date(resolve_business_datetime())
             user_info = await self.get_user_info(created_by)
             applicant_id = int(data.applicant_id) if data.applicant_id else created_by
             if data.applicant_name and str(data.applicant_name).strip():
@@ -444,7 +445,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             req = await PurchaseRequisition.create(
                 tenant_id=tenant_id,
                 requisition_code=data.requisition_code,
-                order_type=getattr(data, "order_type", None) or "标准采购",
+                order_type=order_type,
                 requisition_name=custom_name or _default_requisition_name(data.requisition_code),
                 status="草稿",
                 review_status=ReviewStatus.DRAFT.value,
@@ -494,6 +495,9 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 snap = await _enrich_requisition_item_row_snapshots(
                     tenant_id, row, line_supplier_id
                 )
+                mat = material_by_id.get(int(item_data.material_id))
+                line_spec = resolved_line_material_spec(item_data, mat)
+                line_model = resolved_line_material_model(item_data, mat)
                 await PurchaseRequisitionItem.create(
                     tenant_id=tenant_id,
                     requisition_id=req.id,
@@ -501,8 +505,8 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                     material_id=item_data.material_id,
                     material_code=item_data.material_code,
                     material_name=item_data.material_name,
-                    material_spec=snap.get("material_spec") or row.get("material_spec"),
-                    material_model=snap.get("material_model"),
+                    material_spec=line_spec or snap.get("material_spec") or row.get("material_spec"),
+                    material_model=line_model or snap.get("material_model") or row.get("material_model"),
                     partner_material_code=snap.get("partner_material_code"),
                     partner_material_name=snap.get("partner_material_name"),
                     unit=item_data.unit or "件",
@@ -516,6 +520,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                     supplier_id=line_supplier_id,
                     notes=item_data.notes,
                     attachments=item_data.attachments,
+                    **document_line_dual_quantity_write_kwargs(item_data),
                 )
             return int(req.id)
 
@@ -563,7 +568,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 data.requisition_code = await self._generate_requisition_code(tenant_id)
             try:
                 req_id = await self._create_requisition_in_tx(
-                    tenant_id, data, created_by
+                    tenant_id, data, created_by, order_type
                 )
                 break
             except IntegrityError as exc:
