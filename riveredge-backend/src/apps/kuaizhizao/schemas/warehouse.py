@@ -2422,8 +2422,11 @@ class InboundConfirmationItem(BaseSchema):
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
     expiry_date: Optional[datetime] = Field(None, description="到期日期")
     manufacturing_date: Optional[datetime] = Field(None, description="生产日期")
-    receipt_quantity: Optional[float] = Field(
-        None, gt=0, description="确认时实收数量（可选；具备执行权即可改，无需 update）"
+    primary_quantity: Optional[float] = Field(
+        None, gt=0, description="确认时实收主数量（台账库存单位；可选）"
+    )
+    secondary_quantity: Optional[float] = Field(
+        None, ge=0, description="确认时实收副数量（辅助单位；有固定辅助单位时必填）"
     )
 
 
@@ -2453,6 +2456,12 @@ class OutboundConfirmationItem(BaseSchema):
         description="多批号分摊；确认出库/领料时按批拆明细后扣库存",
     )
     serial_numbers: Optional[List[str]] = Field(None, description="序列号列表")
+    primary_quantity: Optional[float] = Field(
+        None, gt=0, description="确认实发主数量（台账库存单位）"
+    )
+    secondary_quantity: Optional[float] = Field(
+        None, ge=0, description="确认实发副数量（辅助单位；有固定辅助单位时必填）"
+    )
 
 
 class OutboundConfirmationRequest(BaseSchema):

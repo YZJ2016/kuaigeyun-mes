@@ -19,10 +19,8 @@ import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../.
 import { alignDescriptionColumns } from '../../../sales-management/shared/documentFieldAlignment';
 import { DictionaryLabel } from '../../../../../../components/dictionary-label';
 import { formatDateTimeBySiteSetting } from '../../../../../../utils/format';
-import {
-  buildDocumentLineAttachmentsDrawerColumn,
-  DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY,
-} from '../../../../components/documentLineAttachmentsColumns';
+import { useWarehouseTrackingFlags } from '../../shared/warehouseTrackingFlags';
+import { buildOutboundHubDetailLineColumns } from '../../shared/warehouseLineDetailColumns';
 import { getOutboundLifecycle } from '../../../../utils/outboundLifecycle';
 import { renderOutboundIssueTypeMarkerTag } from '../../shared/warehouseMarkerTags';
 import {
@@ -87,6 +85,7 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
   editMode = false,
 }) => {
   const { t } = useTranslation();
+  const trackingFlags = useWarehouseTrackingFlags();
 
   const contentReady = Boolean(order);
   const showError = Boolean(error) && !contentReady && !loading;
@@ -375,6 +374,25 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
   const items = (Array.isArray(effective.items) ? effective.items : []) as Array<Record<string, unknown>>;
   const showLineWorkOrder = items.some((row) => String(row.work_order_code || '').trim());
 
+  const detailLineColumns = useMemo(() => {
+    const base = buildOutboundHubDetailLineColumns({
+      t,
+      outboundType: effective.outbound_type,
+      trackingFlags,
+      showAmount,
+    });
+    if (!showLineWorkOrder) return base;
+    return [
+      {
+        title: t('app.kuaizhizao.warehouseOutbound.col.workOrderCode'),
+        dataIndex: 'work_order_code',
+        width: 140,
+        render: (v: unknown) => String(v || '').trim() || '—',
+      },
+      ...base,
+    ];
+  }, [effective.outbound_type, showAmount, showLineWorkOrder, t, trackingFlags]);
+
   const defaultLines = (
     <>
       <style>{WAREHOUSE_DETAIL_TABLE_STYLES}</style>
@@ -391,56 +409,7 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
               (effective.outbound_type === 'sales_delivery' ? 696 : 0),
           }}
           dataSource={items}
-          columns={[
-            ...(showLineWorkOrder
-              ? [
-                  {
-                    title: t('app.kuaizhizao.warehouseOutbound.col.workOrderCode'),
-                    dataIndex: 'work_order_code',
-                    width: 140,
-                    render: (v: unknown) => String(v || '').trim() || '-',
-                  },
-                ]
-              : []),
-            {
-              title: t('app.kuaizhizao.warehouseOutbound.col.materialCode'),
-              dataIndex: 'material_code',
-              width: 120,
-            },
-            {
-              title: t('app.kuaizhizao.warehouseOutbound.col.materialName'),
-              dataIndex: 'material_name',
-              width: 150,
-            },
-            {
-              title: t('app.kuaizhizao.warehouseOutbound.col.deliveryQty'),
-              dataIndex: 'delivery_quantity',
-              width: 100,
-              align: 'right' as const,
-              render: (v: unknown, row: Record<string, unknown>) =>
-                v ?? row.picked_quantity ?? row.quantity ?? '-',
-            },
-            {
-              title: t('common.unit'),
-              dataIndex: 'material_unit',
-              width: 60,
-              render: (v: unknown, row: Record<string, unknown>) => String(v ?? row.unit ?? '-'),
-            },
-            {
-              title: t('app.kuaizhizao.warehouseOutbound.col.batchNo'),
-              dataIndex: 'batch_number',
-              width: 100,
-            },
-            { title: t('common.remark'), dataIndex: 'notes' },
-            ...(effective.outbound_type === 'sales_delivery'
-              ? [
-                  buildDocumentLineAttachmentsDrawerColumn(
-                    t,
-                    DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.salesDelivery,
-                  ),
-                ]
-              : []),
-          ]}
+          columns={detailLineColumns}
         />
       ) : (
         <Empty

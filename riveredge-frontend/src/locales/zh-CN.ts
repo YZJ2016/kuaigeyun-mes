@@ -414,6 +414,9 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.warehouse-confirm-dual-quantity-r01.title': '出入库确认与明细完善双单位数量',
+  'pages.dashboard.updateLog.entries.warehouse-confirm-dual-quantity-r01.description':
+    '采购入库、其他入库和其他出库确认时按主数量、副数量传递并回写明细，出入库详情统一使用完整明细列展示规格型号、仓库库位、批次序列号和副数量。',
   'pages.dashboard.updateLog.entries.other-inbound-line-detail-r01.title': '其他入库明细信息更完整',
   'pages.dashboard.updateLog.entries.other-inbound-line-detail-r01.description':
     '新建其他入库单时，明细表显示规格型号并支持填写行备注；库位必填判断与仓库库位配置保持一致。',

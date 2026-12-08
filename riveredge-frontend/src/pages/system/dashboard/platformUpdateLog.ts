@@ -44,6 +44,13 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'warehouse-confirm-dual-quantity-r01',
+    date: '2026-12-08',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.warehouse-confirm-dual-quantity-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.warehouse-confirm-dual-quantity-r01.description',
+  },
+  {
     id: 'other-inbound-line-detail-r01',
     date: '2026-12-08',
     type: 'improvement',

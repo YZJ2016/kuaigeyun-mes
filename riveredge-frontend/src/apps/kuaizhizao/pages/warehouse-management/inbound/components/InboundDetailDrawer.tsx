@@ -17,25 +17,25 @@ import {
 import { UniLifecycleStepper } from '../../../../../../components/uni-lifecycle';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../../components/document-tracking-panel';
 import { alignDescriptionColumns } from '../../../sales-management/shared/documentFieldAlignment';
+import { resolveSystemDictionaryItemLabel } from '../../../../../../utils/systemDictionaryI18n';
 import {
   formatCurrencyAmount,
   formatDateBySiteSetting,
   formatDateTimeBySiteSetting,
-  formatQuantity,
 } from '../../../../../../utils/format';
-import {
-  buildDocumentLineAttachmentsDrawerColumn,
-  DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY,
-} from '../../../../components/documentLineAttachmentsColumns';
-import { partnerDefaultPaymentMethodLabel } from '../../../../../master-data/utils/partner-static-labels';
+import { useWarehouseTrackingFlags } from '../../shared/warehouseTrackingFlags';
 import {
   KUAIZHIZAO_INBOUND_FIELD_RESOURCE,
   renderWarehousePartyNameDisplay,
 } from '../../shared/warehouseAmountDisplay';
+import {
+  buildInboundHubDetailLineColumns,
+  INBOUND_DETAIL_ITEMS_MIN_WIDTH,
+} from '../../shared/warehouseLineDetailColumns';
 import { payableLedgerRecognitionLabel } from '../../../../../../utils/documentLedgerRecognition';
+import { partnerDefaultPaymentMethodLabel } from '../../../../../master-data/utils/partner-static-labels';
 import { getInboundLifecycle } from '../../../../utils/inboundLifecycle';
 import { renderInboundReceiptTypeMarkerTag } from '../../shared/warehouseMarkerTags';
-import { buildPurchaseReceiptDetailFinanceColumns } from '../../shared/warehouseLineDetailColumns';
 import {
   DocumentAttachmentsReadonly,
   documentAttachmentsFromRecord,
@@ -45,7 +45,7 @@ import {
   resolveInboundHubOperator,
   type InboundHubOrder,
 } from '../inboundHubTypes';
-import { resolveInboundHubLineQuantity } from '../inboundHubNormalize';
+import { applyHeaderWarehouseToInboundLines } from '../inboundHubNormalize';
 import { resolvePurchaseReceiptDisplayAmount } from '../../../purchase-management/shared/purchaseOrderAmounts';
 
 export type InboundDetailRecord = InboundHubOrder & {
@@ -290,10 +290,13 @@ export const InboundDetailDrawer: React.FC<InboundDetailDrawerProps> = ({
                   const raw = String(
                     (record as { order_type?: string }).order_type ?? '标准采购',
                   ).trim();
-                  if (raw === '资产采购') {
-                    return t('app.kuaizhizao.purchaseReceipt.orderTypeAsset');
-                  }
-                  return t('app.kuaizhizao.purchaseReceipt.orderTypeStandard');
+                  return (
+                    resolveSystemDictionaryItemLabel(
+                      'ORDER_TYPE',
+                      { value: raw, label: raw, is_system_managed: true },
+                      t,
+                    ) || raw
+                  );
                 },
               },
               {
@@ -455,7 +458,28 @@ export const InboundDetailDrawer: React.FC<InboundDetailDrawerProps> = ({
       ? t('app.kuaizhizao.warehouseInbound.section.returnDetails')
       : t('app.kuaizhizao.warehouseInbound.section.detailInfo');
 
-  const items = (Array.isArray(effective.items) ? effective.items : []) as Array<Record<string, unknown>>;
+  const trackingFlags = useWarehouseTrackingFlags();
+  const items = useMemo(() => {
+    const raw = (Array.isArray(effective.items) ? effective.items : []) as Array<
+      Record<string, unknown> & { warehouse_id?: number; warehouse_name?: string }
+    >;
+    return applyHeaderWarehouseToInboundLines(raw, {
+      warehouse_id: Number(effective.warehouse_id ?? 0) || undefined,
+      warehouse_name: String(effective.warehouse_name ?? '').trim() || undefined,
+    });
+  }, [effective.items, effective.warehouse_id, effective.warehouse_name]);
+
+  const lineColumns = useMemo(
+    () =>
+      buildInboundHubDetailLineColumns({
+        t,
+        receiptType: effective.receipt_type,
+        trackingFlags,
+        showAmount: false,
+        renderUnitCell: (row) => String(row.material_unit ?? row.unit ?? '—'),
+      }),
+    [effective.receipt_type, effective.tax_rate, t, trackingFlags],
+  );
 
   const defaultLines = (
     <>
@@ -466,67 +490,9 @@ export const InboundDetailDrawer: React.FC<InboundDetailDrawerProps> = ({
           size="small"
           rowKey={(r, idx) => String(r.id ?? r.material_id ?? idx)}
           pagination={false}
-          scroll={{ x: effective.receipt_type === 'purchase' ? 1420 : 900 }}
+          scroll={{ x: INBOUND_DETAIL_ITEMS_MIN_WIDTH }}
           dataSource={items}
-          columns={[
-            {
-              title: t('app.kuaizhizao.warehouseInbound.col.materialCode'),
-              dataIndex: 'material_code',
-              width: 120,
-            },
-            {
-              title: t('app.kuaizhizao.warehouseInbound.col.materialName'),
-              dataIndex: 'material_name',
-              width: 150,
-            },
-            {
-              title: t('app.kuaizhizao.warehouseInbound.col.spec'),
-              dataIndex: 'material_spec',
-              width: 120,
-              ellipsis: true,
-              render: (v) => (v != null && String(v).trim() ? String(v) : '—'),
-            },
-            {
-              title: t('app.kuaizhizao.warehouseInbound.col.model'),
-              dataIndex: 'material_model',
-              width: 100,
-              ellipsis: true,
-              render: (v) => (v != null && String(v).trim() ? String(v) : '—'),
-            },
-            {
-              title: t('app.kuaizhizao.warehouseInbound.col.actualQty'),
-              dataIndex: 'receipt_quantity',
-              width: 100,
-              align: 'right',
-              render: (v, row) =>
-                formatQuantity(
-                  resolveInboundHubLineQuantity(row as Record<string, unknown>) ?? v ?? undefined,
-                ),
-            },
-            {
-              title: t('common.unit'),
-              dataIndex: 'material_unit',
-              width: 60,
-              render: (v, row) => String(v ?? row.unit ?? '-'),
-            },
-            {
-              title: t('app.kuaizhizao.warehouseInbound.col.batchNo'),
-              dataIndex: 'batch_number',
-              width: 100,
-              render: (v) => (v != null && String(v).trim() ? String(v) : '—'),
-            },
-            ...(effective.receipt_type === 'purchase'
-              ? buildPurchaseReceiptDetailFinanceColumns(t)
-              : []),
-            ...(effective.receipt_type === 'purchase'
-              ? [
-                  buildDocumentLineAttachmentsDrawerColumn(
-                    t,
-                    DOCUMENT_LINE_ATTACHMENT_UPLOAD_CATEGORY.purchaseReceipt,
-                  ),
-                ]
-              : []),
-          ]}
+          columns={lineColumns}
         />
       ) : (
         <Empty
