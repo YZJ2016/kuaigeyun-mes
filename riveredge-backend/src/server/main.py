@@ -652,39 +652,40 @@ async def root_robots_txt():
         return PlainTextResponse(_robots_txt_body(allow_indexing=True), media_type="text/plain")
 
 
-@app.get("/api/debug/batches")
-async def debug_batches(request: Request):
-    tenant_id = await _debug_superadmin_tenant_id(request)
-    try:
-        from apps.master_data.models.material_batch import MaterialBatch
-        from infra.domain.tenant_context import with_tenant
+if _is_debug_allowed():
+    @app.get("/api/debug/batches")
+    async def debug_batches(request: Request):
+        tenant_id = await _debug_superadmin_tenant_id(request)
+        try:
+            from apps.master_data.models.material_batch import MaterialBatch
+            from infra.domain.tenant_context import with_tenant
 
-        async with with_tenant(tenant_id, reason="调试端点按显式组织查看物料批次"):
-            batches = await MaterialBatch.all().values(
-                "id", "material_id", "batch_no", "quantity", "status", "deleted_at"
-            )
-        return {"batches": batches}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("调试批次查询失败: {}", e)
-        return {"error": str(e)}
+            async with with_tenant(tenant_id, reason="调试端点按显式组织查看物料批次"):
+                batches = await MaterialBatch.all().values(
+                    "id", "material_id", "batch_no", "quantity", "status", "deleted_at"
+                )
+            return {"batches": batches}
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error("调试批次查询失败: {}", e)
+            return {"error": str(e)}
 
-@app.get("/api/debug/materials")
-async def debug_materials(request: Request):
-    tenant_id = await _debug_superadmin_tenant_id(request)
-    try:
-        from apps.master_data.models.material import Material
-        from infra.domain.tenant_context import with_tenant
+    @app.get("/api/debug/materials")
+    async def debug_materials(request: Request):
+        tenant_id = await _debug_superadmin_tenant_id(request)
+        try:
+            from apps.master_data.models.material import Material
+            from infra.domain.tenant_context import with_tenant
 
-        async with with_tenant(tenant_id, reason="调试端点按显式组织查看物料"):
-            mats = await Material.all().values("id", "uuid", "name", "code", "deleted_at")
-        return {"materials": mats}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("调试物料查询失败: {}", e)
-        return {"error": str(e)}
+            async with with_tenant(tenant_id, reason="调试端点按显式组织查看物料"):
+                mats = await Material.all().values("id", "uuid", "name", "code", "deleted_at")
+            return {"materials": mats}
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error("调试物料查询失败: {}", e)
+            return {"error": str(e)}
 
 # 配置CORS（从配置文件读取）
 app.add_middleware(
@@ -1001,27 +1002,28 @@ if _is_debug_allowed():
 
 
 
-# 检查数据库中的应用（调试用）
-@app.get("/debug/db-apps")
-async def debug_db_apps(request: Request):
-    """检查数据库中的应用记录（调试用，仅显式组织）。"""
-    tenant_id = await _debug_superadmin_tenant_id(request)
-    from core.models.application import Application
-    from infra.domain.tenant_context import with_tenant
+if _is_debug_allowed():
+    # 检查数据库中的应用（调试用）
+    @app.get("/debug/db-apps")
+    async def debug_db_apps(request: Request):
+        """检查数据库中的应用记录（调试用，仅显式组织）。"""
+        tenant_id = await _debug_superadmin_tenant_id(request)
+        from core.models.application import Application
+        from infra.domain.tenant_context import with_tenant
 
-    try:
-        async with with_tenant(tenant_id, reason="调试端点按显式组织查询应用记录"):
-            rows = (
-                await Application.filter(deleted_at__isnull=True)
-                .order_by("code")
-                .values("code", "name", "is_active", "is_installed")
-            )
-        return {"status": "success", "apps": rows, "count": len(rows)}
-    except HTTPException:
-        raise
-    except Exception as e:  # noqa: BLE001
-        logger.error("调试应用查询失败: {}", e)
-        return {"status": "error", "message": f"数据库查询失败: {e}"}
+        try:
+            async with with_tenant(tenant_id, reason="调试端点按显式组织查询应用记录"):
+                rows = (
+                    await Application.filter(deleted_at__isnull=True)
+                    .order_by("code")
+                    .values("code", "name", "is_active", "is_installed")
+                )
+            return {"status": "success", "apps": rows, "count": len(rows)}
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            logger.error("调试应用查询失败: {}", e)
+            return {"status": "error", "message": f"数据库查询失败: {e}"}
 
 # ⚠️ 第二阶段改进：服务健康检查端点
 @app.get("/health/services")

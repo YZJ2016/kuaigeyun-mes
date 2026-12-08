@@ -2144,9 +2144,26 @@ class MaterialBorrowCreate(MaterialBorrowBase):
     items: Optional[List["MaterialBorrowItemCreate"]] = Field(None, description="借料明细列表")
 
 
+class MaterialBorrowItemEditLine(BaseSchema):
+    """借料单明细编辑行（确认借出前）"""
+    id: int = Field(..., description="明细ID")
+    borrow_quantity: Optional[float] = Field(None, gt=0, description="借出数量")
+    warehouse_id: Optional[int] = Field(None, description="出库仓库ID")
+    warehouse_name: Optional[str] = Field(None, max_length=100, description="出库仓库名称")
+    location_id: Optional[int] = Field(None, description="库位ID")
+    location_code: Optional[str] = Field(None, max_length=50, description="库位编码")
+    batch_number: Optional[str] = Field(None, max_length=50, description="批次号（单批时使用；多批请用 batch_allocations）")
+    batch_allocations: Optional[List[OutboundConfirmationBatchAllocation]] = Field(
+        None,
+        description="多批号分摊；保存时按批拆明细",
+    )
+    notes: Optional[str] = Field(None, description="明细备注")
+
+
 class MaterialBorrowUpdate(MaterialBorrowBase):
     """借料单更新schema"""
     borrow_code: Optional[str] = Field(None, max_length=50, description="借料单编码")
+    items: Optional[List[MaterialBorrowItemEditLine]] = Field(None, description="明细编辑行")
 
 
 class MaterialBorrowResponse(MaterialBorrowBase):
@@ -2275,6 +2292,7 @@ class MaterialReturnCreate(MaterialReturnBase):
 class MaterialReturnUpdate(MaterialReturnBase):
     """还料单更新schema"""
     return_code: Optional[str] = Field(None, max_length=50, description="还料单编码")
+    items: Optional[List["MaterialReturnItemCreate"]] = Field(None, description="还料明细列表（待归还时可整单替换）")
 
 
 class MaterialReturnResponse(MaterialReturnBase):

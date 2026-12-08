@@ -228,6 +228,7 @@ def _borrow_create_env(
 ):
     """借料建单路径的外围依赖全部打桩；返回 (service, 记录器)。"""
     stack.enter_context(patch.object(ws, "in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(ws, "stock_document_guard", lambda *a, **k: _FakeTx()))
     rec: Dict[str, Any] = {"lines": [], "department_calls": [], "operator_lookup": []}
 
     async def _create(**kwargs: Any):
@@ -369,6 +370,7 @@ def test_borrow_create_explicit_department_and_operator_only_id():
 
 def _borrow_update_env(stack: ExitStack, items: List[Any], *, dates: Optional[Dict[Any, Any]] = None):
     stack.enter_context(patch.object(ws, "in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(ws, "stock_document_guard", lambda *a, **k: _FakeTx()))
     stack.enter_context(patch.object(ws.MaterialBorrow, "get", new=AsyncMock(return_value=_borrow_header())))
     header_rows = _Rows()
     stack.enter_context(patch.object(ws.MaterialBorrow, "filter", new=lambda *a, **k: header_rows))
@@ -516,6 +518,7 @@ def _borrow_confirm_env(
     """确认借出 / 撤回借出路径的外围依赖全部打桩；返回 service 与各桩。"""
     stack.enter_context(patch.object(ws, "reuse_or_begin_transaction", lambda: _FakeTx()))
     stack.enter_context(patch.object(ws, "in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(ws, "stock_document_guard", lambda *a, **k: _FakeTx()))
     head = header or _borrow_header()
     header_rows = _Rows()
     stack.enter_context(patch.object(ws.MaterialBorrow, "filter", new=lambda *a, **k: header_rows))
@@ -727,6 +730,7 @@ def _return_env(
 ):
     """还料建单 / 保存路径的外围依赖全部打桩；返回 (service, 记录器)。"""
     stack.enter_context(patch.object(ws, "in_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(ws, "stock_document_guard", lambda *a, **k: _FakeTx()))
     stack.enter_context(patch.object(ws.MaterialBorrow, "get_or_none", new=AsyncMock(return_value=borrow or _borrow_header())))
     stack.enter_context(
         patch.object(ws.MaterialBorrowItem, "filter", new=lambda *a, **k: _Rows(borrow_lines))
@@ -987,6 +991,7 @@ def test_return_update_clears_department_on_explicit_null():
 
 def _return_confirm_env(stack: ExitStack, items: List[Any], *, borrow_line: Optional[Any] = None):
     stack.enter_context(patch.object(ws, "reuse_or_begin_transaction", lambda: _FakeTx()))
+    stack.enter_context(patch.object(ws, "stock_document_guard", lambda *a, **k: _FakeTx()))
     detail = SimpleNamespace(
         return_code="MR7101",
         borrow_id=7001,
