@@ -44,6 +44,41 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'integration-test-timeout-notice-r01',
+    date: '2026-12-08',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.integration-test-timeout-notice-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.integration-test-timeout-notice-r01.description',
+  },
+  {
+    id: 'api-library-asset-outbound-r01',
+    date: '2026-12-08',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.api-library-asset-outbound-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.api-library-asset-outbound-r01.description',
+  },
+  {
+    id: 'purchase-receipt-line-notes-carry-r01',
+    date: '2026-12-08',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-receipt-line-notes-carry-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.purchase-receipt-line-notes-carry-r01.description',
+  },
+  {
+    id: 'purchase-single-contact-picker-r01',
+    date: '2026-12-08',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-single-contact-picker-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.purchase-single-contact-picker-r01.description',
+  },
+  {
+    id: 'partner-payment-proportion-reference-r01',
+    date: '2026-12-08',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.partner-payment-proportion-reference-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.partner-payment-proportion-reference-r01.description',
+  },
+  {
     id: 'document-tracking-linked-document-click-r01',
     date: '2026-12-08',
     type: 'fix',

@@ -414,6 +414,21 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.integration-test-timeout-notice-r01.title': '集成连接测试等待与错误提示增强',
+  'pages.dashboard.updateLog.entries.integration-test-timeout-notice-r01.description':
+    '连接测试等待时间延长，网关超时或异常会直接提示，排查外部系统连接更清楚。',
+  'pages.dashboard.updateLog.entries.api-library-asset-outbound-r01.title': '接口库支持资产出库关联单据',
+  'pages.dashboard.updateLog.entries.api-library-asset-outbound-r01.description':
+    '接口库的关联单据类型补充其他出库资产类别，金蝶资产出库接口可按正确单据类型归档。',
+  'pages.dashboard.updateLog.entries.purchase-receipt-line-notes-carry-r01.title': '采购入库可承接地行备注',
+  'pages.dashboard.updateLog.entries.purchase-receipt-line-notes-carry-r01.description':
+    '采购入库从采购订单或收货通知拉取明细时保留行备注，入库明细表也会显示行备注列。',
+  'pages.dashboard.updateLog.entries.purchase-single-contact-picker-r01.title': '采购单据单个联系人也可选择带入',
+  'pages.dashboard.updateLog.entries.purchase-single-contact-picker-r01.description':
+    '供应商只有一个联系人时，采购单据仍可通过联系人选择器带入姓名和电话，避免手工重复填写。',
+  'pages.dashboard.updateLog.entries.partner-payment-proportion-reference-r01.title': '客商引用信息补充付款比例',
+  'pages.dashboard.updateLog.entries.partner-payment-proportion-reference-r01.description':
+    '客户和供应商引用信息会携带默认现付与承兑比例，单据选择客商后可按主数据配置带入结算信息。',
   'pages.dashboard.updateLog.entries.document-tracking-linked-document-click-r01.title': '单据跟踪时间线可打开关联单据',
   'pages.dashboard.updateLog.entries.document-tracking-linked-document-click-r01.description':
     '单据跟踪时间线中的关联单据入口恢复按页面配置打开，查看上下游单据更顺畅。',

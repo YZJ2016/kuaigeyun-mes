@@ -64,6 +64,7 @@ import { warehouseApi } from '../../../services/production';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
 import { coerceFormDate, toApiBusinessDocumentDateTime, toApiDateString } from '../../../../../utils/formDate';
 import {
+  buildDocumentDetailLineNotesFormColumn,
   buildDocumentDetailSpecModelFormColumns,
   withMaterialLineFillMapping,
 } from '../../sales-management/shared/materialLineFormDetail';
@@ -237,6 +238,7 @@ function mapPurchaseReceiptDetailLineToForm(
     unqualified_quantity: Number(line.unqualified_quantity) || 0,
     quality_status: String(line.quality_status || '合格'),
     line_status: String(line.status ?? line.line_status ?? '待入库'),
+    notes: line.notes != null ? String(line.notes).trim() || undefined : undefined,
     attachments: line.attachments,
   };
 }
@@ -1014,6 +1016,10 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
               unqualified_quantity: 0,
               quality_status: '合格',
               line_status: '待入库',
+              notes:
+                (it as { notes?: string }).notes != null
+                  ? String((it as { notes?: string }).notes).trim() || undefined
+                  : undefined,
             });
           }
           const notesText =
