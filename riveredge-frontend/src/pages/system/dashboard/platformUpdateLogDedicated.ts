@@ -243,6 +243,425 @@ export const PLATFORM_UPDATE_LOG_DEDICATED: PlatformUpdateLogEntry[] = [
       'pages.dashboard.updateLog.entries.funide-oa-supplier-eval-template-reminder-r01.description',
   },
   {
+    id: 'haoligo-hr-fe-be-haoligo-api-r02',
+    date: '2026-11-19',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-hr-fe-be-haoligo-api-r02.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-hr-fe-be-haoligo-api-r02.description',
+  },
+  {
+    id: 'funide-oa-supplier-eval-template-op-clip-r01',
+    date: '2026-11-19',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey:
+      'pages.dashboard.updateLog.entries.funide-oa-supplier-eval-template-op-clip-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-supplier-eval-template-op-clip-r01.description',
+  },
+  {
+    id: 'funide-oa-supplier-eval-template-layout-r01',
+    date: '2026-11-19',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey:
+      'pages.dashboard.updateLog.entries.funide-oa-supplier-eval-template-layout-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-supplier-eval-template-layout-r01.description',
+  },
+  {
+    id: 'funide-oa-supplier-eval-template-actions-r01',
+    date: '2026-11-19',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey:
+      'pages.dashboard.updateLog.entries.funide-oa-supplier-eval-template-actions-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-supplier-eval-template-actions-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-node-approval-r01',
+    date: '2026-11-18',
+    type: 'feature',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-node-approval-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-node-approval-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-workbench-selectors-r01',
+    date: '2026-11-18',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-workbench-selectors-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-workbench-selectors-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-workbench-scrollbar-r01',
+    date: '2026-11-18',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-workbench-scrollbar-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-workbench-scrollbar-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-whiteboard-labels-r01',
+    date: '2026-11-18',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-whiteboard-labels-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-whiteboard-labels-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-workbench-chain-v2-r01',
+    date: '2026-11-18',
+    type: 'major',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-workbench-chain-v2-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-workbench-chain-v2-r01.description',
+  },
+  {
+    id: 'haoligo-finance-payment-invoice-exclusive-r01',
+    date: '2026-11-14',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-finance-payment-invoice-exclusive-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-finance-payment-invoice-exclusive-r01.description',
+  },
+  {
+    id: 'haoligo-payroll-line-save-dedicated-api-r01',
+    date: '2026-11-19',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-line-save-dedicated-api-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-line-save-dedicated-api-r01.description',
+  },
+  {
+    id: 'haoligo-payroll-money-cell-blur-r01',
+    date: '2026-11-19',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-payroll-money-cell-blur-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-money-cell-blur-r01.description',
+  },
+  {
+    id: 'haoligo-payroll-line-save-no-full-reload-r01',
+    date: '2026-11-19',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-line-save-no-full-reload-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-line-save-no-full-reload-r01.description',
+  },
+  {
+    id: 'haoligo-payroll-ot-hourly-div8-r01',
+    date: '2026-11-14',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-payroll-ot-hourly-div8-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-ot-hourly-div8-r01.description',
+  },
+  {
+    id: 'haoligo-payroll-frontline-subtotal-edit-r01',
+    date: '2026-11-19',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-payroll-frontline-subtotal-edit-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-frontline-subtotal-edit-r01.description',
+  },
+  {
+    id: 'haoligo-payroll-frontline-import-subtotal-guard-r01',
+    date: '2026-11-19',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-frontline-import-subtotal-guard-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-frontline-import-subtotal-guard-r01.description',
+  },
+  {
+    id: 'haoligo-payroll-settlements-menu-group-r01',
+    date: '2026-11-14',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-payroll-settlements-menu-group-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-settlements-menu-group-r01.description',
+  },
+  {
+    id: 'haoligo-payroll-ot-detail-button-r01',
+    date: '2026-11-14',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-payroll-ot-detail-button-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-ot-detail-button-r01.description',
+  },
+  {
+    id: 'haoligo-payroll-settlement-scope-split-r01',
+    date: '2026-11-14',
+    type: 'feature',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey: 'pages.dashboard.updateLog.entries.haoligo-payroll-settlement-scope-split-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-payroll-settlement-scope-split-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-view-done-r01',
+    date: '2026-11-11',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-view-done-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-view-done-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-list-path-r01',
+    date: '2026-11-11',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-list-path-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-list-path-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-post-approve-fill-r01',
+    date: '2026-11-11',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-post-approve-fill-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-post-approve-fill-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-seq-badge-r01',
+    date: '2026-11-11',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-seq-badge-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-seq-badge-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-unique-soft-delete-r01',
+    date: '2026-11-11',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-unique-soft-delete-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-unique-soft-delete-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-restart-chain-r01',
+    date: '2026-11-11',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-restart-chain-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-restart-chain-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-submit-toolbar-r01',
+    date: '2026-11-11',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-submit-toolbar-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-submit-toolbar-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-rewrite-r01',
+    date: '2026-11-11',
+    type: 'major',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-rewrite-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-rewrite-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-next-stage-r01',
+    date: '2026-11-11',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-next-stage-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-next-stage-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-signoff-lifecycle-r01',
+    date: '2026-11-11',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-lifecycle-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-signoff-lifecycle-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-workbench-commit-api-r01',
+    date: '2026-11-11',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-workbench-commit-api-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-workbench-commit-api-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-commit-gate-r01',
+    date: '2026-11-11',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-commit-gate-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-commit-gate-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-release-gate-r01',
+    date: '2026-11-11',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-release-gate-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-release-gate-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-create-modal-compact-r01',
+    date: '2026-11-11',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-create-modal-compact-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-create-modal-compact-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-l06-align-r02',
+    date: '2026-11-11',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-l06-align-r02.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.funide-oa-rework-l06-align-r02.description',
+  },
+  {
+    id: 'funide-oa-bom-collab-workbench-edit-r01',
+    date: '2026-11-10',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey:
+      'pages.dashboard.updateLog.entries.funide-oa-bom-collab-workbench-edit-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-bom-collab-workbench-edit-r01.description',
+  },
+  {
+    id: 'funide-oa-rework-dept-workbench-restore-r01',
+    date: '2026-11-10',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-dept-workbench-restore-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rework-dept-workbench-restore-r01.description',
+  },
+  {
+    id: 'funide-oa-uni-material-select-r01',
+    date: '2026-11-10',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-uni-material-select-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-uni-material-select-r01.description',
+  },
+  {
+    id: 'funide-oa-plm-api-self-mount-client-copy-r01',
+    date: '2026-11-08',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey:
+      'pages.dashboard.updateLog.entries.funide-oa-plm-api-self-mount-client-copy-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-plm-api-self-mount-client-copy-r01.description',
+  },
+  {
+    id: 'haoligo-equipment-acceptance-history-trial-flow-date-r01',
+    date: '2026-11-08',
+    type: 'improvement',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey:
+      'pages.dashboard.updateLog.entries.haoligo-equipment-acceptance-history-trial-flow-date-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-equipment-acceptance-history-trial-flow-date-r01.description',
+  },
+  {
+    id: 'haoligo-horizontal-injection-output-mold-invalid-badge-r01',
+    date: '2026-11-08',
+    type: 'feature',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey:
+      'pages.dashboard.updateLog.entries.haoligo-horizontal-injection-output-mold-invalid-badge-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-horizontal-injection-output-mold-invalid-badge-r01.description',
+  },
+  {
+    id: 'haoligo-horizontal-injection-output-fuzzy-search-r01',
+    date: '2026-11-08',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'haoligo',
+    titleKey:
+      'pages.dashboard.updateLog.entries.haoligo-horizontal-injection-output-fuzzy-search-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.haoligo-horizontal-injection-output-fuzzy-search-r01.description',
+  },
+  {
     id: 'funide-oa-deliverables-menu-rename-r01',
     date: '2026-11-05',
     type: 'improvement',
@@ -1264,16 +1683,6 @@ export const PLATFORM_UPDATE_LOG_DEDICATED: PlatformUpdateLogEntry[] = [
       'pages.dashboard.updateLog.entries.funide-oa-eight-d-workbench-route-r01.description',
   },
   {
-    id: 'funide-oa-rd-archive-merge-module-r01',
-    date: '2026-10-15',
-    type: 'fix',
-    scope: 'dedicated',
-    dedicatedAppCode: 'funide-oa',
-    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rd-archive-merge-module-r01.title',
-    descriptionKey:
-      'pages.dashboard.updateLog.entries.funide-oa-rd-archive-merge-module-r01.description',
-  },
-  {
     id: 'funide-oa-rd-deliverable-no-preset-r01',
     date: '2026-10-15',
     type: 'improvement',
@@ -1415,6 +1824,16 @@ export const PLATFORM_UPDATE_LOG_DEDICATED: PlatformUpdateLogEntry[] = [
     titleKey: 'pages.dashboard.updateLog.entries.funide-oa-bom-collab-kingdee-import-r01.title',
     descriptionKey:
       'pages.dashboard.updateLog.entries.funide-oa-bom-collab-kingdee-import-r01.description',
+  },
+  {
+    id: 'funide-oa-rd-archive-merge-module-r01',
+    date: '2026-10-15',
+    type: 'fix',
+    scope: 'dedicated',
+    dedicatedAppCode: 'funide-oa',
+    titleKey: 'pages.dashboard.updateLog.entries.funide-oa-rd-archive-merge-module-r01.title',
+    descriptionKey:
+      'pages.dashboard.updateLog.entries.funide-oa-rd-archive-merge-module-r01.description',
   },
   {
     id: 'funide-oa-project-proposal-supplier-optional-r01',
