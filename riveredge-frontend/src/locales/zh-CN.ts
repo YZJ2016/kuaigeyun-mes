@@ -414,6 +414,9 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.partner-price-priority-config-r01.title': '客商取价支持按优先级组合',
+  'pages.dashboard.updateLog.entries.partner-price-priority-config-r01.description':
+    '配置中心的销售与采购取价来源可勾选最近成交价和价本，并调整优先顺序；未命中时按顺序继续尝试，再回退物料默认价。',
   'pages.dashboard.updateLog.entries.warehouse-detail-aux-quantity-r01.title': '出入库明细补充副数量列',
   'pages.dashboard.updateLog.entries.warehouse-detail-aux-quantity-r01.description':
     '采购入库、生产领料、销售出库等启用副数量的单据，在详情明细中显示副数量，核对双单位业务更完整。',
