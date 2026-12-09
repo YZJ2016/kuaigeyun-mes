@@ -422,6 +422,7 @@ async def _resolve_wo_op_assignment_for_create(
     assigned_station_id: Optional[int] = None,
     assigned_station_name: Optional[str] = None,
     assigned_equipment_id: Optional[int] = None,
+    assigned_equipment_ids: Any = None,
     assigned_equipment_name: Optional[str] = None,
     route_step: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
@@ -462,13 +463,18 @@ async def _resolve_wo_op_assignment_for_create(
         step.get("stationIds"),
         getattr(operation, "default_station_ids", None),
     )
-    equipment_id = _first_positive_int(
-        assigned_equipment_id,
-        step.get("assigned_equipment_id"),
-        step.get("assignedEquipmentId"),
-        step.get("equipment_ids"),
-        step.get("equipmentIds"),
-        getattr(operation, "default_equipment_ids", None),
+    equipment_ids = _parse_assigned_equipment_ids(assigned_equipment_ids, assigned_equipment_id)
+    if not equipment_ids:
+        equipment_ids = _parse_assigned_equipment_ids(
+            step.get("equipment_ids") or step.get("equipmentIds"),
+            step.get("assigned_equipment_id") or step.get("assignedEquipmentId"),
+        )
+    if not equipment_ids:
+        equipment_ids = _parse_assigned_equipment_ids(
+            getattr(operation, "default_equipment_ids", None)
+        )
+    resolved_equipment_ids, equipment_id, resolved_equipment_name = (
+        await _resolve_assigned_equipment_fields(tenant_id, equipment_ids)
     )
 
     team_name = (str(assigned_team_name).strip() if assigned_team_name else None) or None
@@ -487,11 +493,8 @@ async def _resolve_wo_op_assignment_for_create(
             tenant_id=tenant_id, id=station_id, deleted_at__isnull=True
         )
         station_name = station.name if station else None
-    if equipment_id and not equipment_name:
-        equipment = await Equipment.get_or_none(
-            tenant_id=tenant_id, id=equipment_id, deleted_at__isnull=True
-        )
-        equipment_name = equipment.name if equipment else None
+    if not equipment_name:
+        equipment_name = resolved_equipment_name
 
     return {
         "assigned_worker_ids": resolved_ids,
@@ -501,6 +504,7 @@ async def _resolve_wo_op_assignment_for_create(
         "assigned_team_name": team_name,
         "assigned_station_id": station_id,
         "assigned_station_name": station_name,
+        "assigned_equipment_ids": resolved_equipment_ids,
         "assigned_equipment_id": equipment_id,
         "assigned_equipment_name": equipment_name,
     }
