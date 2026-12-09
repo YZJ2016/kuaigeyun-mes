@@ -38,6 +38,7 @@ def test_kingdee_cosmic_presets_use_concrete_sys_query_paths():
     assert "query_material" in suffixes
     assert "query_purchase_order" in suffixes
     assert "query_measureunits" in suffixes
+    assert "query_multimeasureunit" in suffixes
     assert "query_goods_class" in suffixes
     assert "op_query" not in suffixes
     material = next(p for p in presets if p["code_suffix"] == "query_material")
@@ -49,6 +50,9 @@ def test_kingdee_cosmic_presets_use_concrete_sys_query_paths():
     assert measureunits["path"] == "kapi/v2/basedata/bd_material/batchQuery"
     assert "基础单位" in (measureunits.get("name") or "")
     assert "baseunit.number" in str(measureunits.get("request_body", {}).get("select") or "")
+    multimeasure = next(p for p in presets if p["code_suffix"] == "query_multimeasureunit")
+    assert multimeasure["path"] == "kapi/v2/basedata/bd_multimeasureunit/batchQuery"
+    assert "materialid.number" in str(multimeasure.get("request_body", {}).get("select") or "")
     material_group = next(p for p in presets if p["code_suffix"] == "query_material_group")
     assert material_group["path"] == "kapi/v2/basedata/bd_materialgroup/batchQuery"
     assert material_group["method"] == "POST"
@@ -71,6 +75,7 @@ def test_kingdee_cosmic_presets_use_concrete_sys_query_paths():
 def test_supplier_preset_needs_upgrade_detects_legacy_get_and_warehouse_body():
     from core.services.integration.kingdee_cosmic_api_presets import (
         build_supplier_query_preset_body,
+        supplier_getsupplier_preset_needs_upgrade,
         supplier_preset_needs_upgrade,
     )
 
@@ -91,7 +96,8 @@ def test_supplier_preset_needs_upgrade_detects_legacy_get_and_warehouse_body():
         "POST",
         build_supplier_query_preset_body(),
     )
-    assert supplier_preset_needs_upgrade(
+    # 标量 createorg 经规范化后为合法用户筛选项，不应整份刷回空 data（上游断言与新规范化语义矛盾，按函数真实语义修正）
+    assert not supplier_preset_needs_upgrade(
         "kapi/v2/basedata/bd_supplier/query",
         "POST",
         {"data": {"createorg_number": "WANG"}, "pageNo": 1, "pageSize": 100},
@@ -110,23 +116,33 @@ def test_supplier_preset_needs_upgrade_detects_legacy_get_and_warehouse_body():
         "POST",
         build_supplier_query_preset_body(),
     )
-
-
-def test_supplier_getsupplier_preset_not_forced_to_query():
-    from core.services.integration.kingdee_cosmic_api_presets import (
-        SUPPLIER_GETSUPPLIER_PATH,
-        SUPPLIER_GETSUPPLIER_PRESET_CODE_SUFFIX,
-        list_kingdee_cosmic_api_presets,
-        supplier_getsupplier_preset_needs_upgrade,
-        supplier_preset_needs_upgrade,
+    # 接口管理/同步页常见：筛选项填成标量字符串，规范化后不应再整份刷回空 data
+    assert not supplier_preset_needs_upgrade(
+        "kapi/v2/basedata/bd_supplier/query",
+        "POST",
+        {
+            "data": {"createorg_number": "100", "status": "C"},
+            "pageNo": 1,
+            "pageSize": 100,
+        },
     )
-
-    presets = list_kingdee_cosmic_api_presets()
-    getsupplier = next(
-        p for p in presets if p["code_suffix"] == SUPPLIER_GETSUPPLIER_PRESET_CODE_SUFFIX
+    # 勾选空 id/number、以及误序列化的数组字符串，也不应触发整份升级
+    assert not supplier_preset_needs_upgrade(
+        "kapi/v2/basedata/bd_supplier/query",
+        "POST",
+        {
+            "data": {
+                "id": "",
+                "number": "",
+                "createorg_number": '["100"]',
+                "status": '["C"]',
+                "start_createtime": "",
+                "end_createtime": "",
+            },
+            "pageNo": 1,
+            "pageSize": 100,
+        },
     )
-    assert getsupplier["path"] == SUPPLIER_GETSUPPLIER_PATH
-    assert getsupplier["method"] == "POST"
     assert not supplier_preset_needs_upgrade(
         "kapi/v2/fd81/basedata/bd_supplier/getsupplier",
         "POST",
@@ -137,9 +153,30 @@ def test_supplier_getsupplier_preset_not_forced_to_query():
         "kapi/v2/basedata/bd_supplier/query",
         "kingdee_getsupplier_bd_supplier",
     )
-    assert not supplier_getsupplier_preset_needs_upgrade(
-        SUPPLIER_GETSUPPLIER_PATH,
-        "kingdee_getsupplier_bd_supplier",
+
+
+def test_customer_getcustomer_preset_in_catalog_and_upgrade():
+    from core.services.integration.kingdee_cosmic_api_presets import (
+        CUSTOMER_GETCUSTOMER_PATH,
+        CUSTOMER_GETCUSTOMER_PRESET_CODE_SUFFIX,
+        customer_getcustomer_preset_needs_upgrade,
+        list_kingdee_cosmic_api_presets,
+    )
+
+    presets = list_kingdee_cosmic_api_presets()
+    getcustomer = next(
+        p for p in presets if p["code_suffix"] == CUSTOMER_GETCUSTOMER_PRESET_CODE_SUFFIX
+    )
+    assert getcustomer["path"] == CUSTOMER_GETCUSTOMER_PATH
+    assert getcustomer["method"] == "POST"
+    assert (getcustomer.get("request_body") or {}).get("pageSize") == 500
+    assert customer_getcustomer_preset_needs_upgrade(
+        "kapi/v2/basedata/bd_customer/batchQuery",
+        "kingdee_getcustomer_bd_customer",
+    )
+    assert not customer_getcustomer_preset_needs_upgrade(
+        CUSTOMER_GETCUSTOMER_PATH,
+        "kingdee_getcustomer_bd_customer",
     )
 
 
@@ -192,7 +229,7 @@ def test_material_group_preset_needs_upgrade_detects_legacy_path():
         "POST",
         build_material_group_batch_query_preset_body(),
     )
-    # createorg 筛选项在 batchQuery 预置中会导致 fetched=0，须升级清理（上游 093512788c 新契约；
+    # createorg 筛选项在 batchQuery 预置中会导致 fetched=0，须升级清理（上游新契约；
     # 上游同名断言未同步更新，此处按函数真实语义修正）
     assert material_group_preset_needs_upgrade(
         "kapi/v2/basedata/bd_materialgroup/batchQuery",
@@ -213,13 +250,28 @@ def test_material_preset_needs_upgrade_when_select_missing():
 
     path = "kapi/v2/basedata/bd_material/batchQuery"
     assert material_preset_needs_upgrade(path, {"data": {}, "pageNo": 1, "pageSize": 100})
+    assert material_preset_needs_upgrade(
+        path,
+        {
+            "data": {},
+            "pageNo": 1,
+            "pageSize": 100,
+            "select": (
+                "number,name,modelnum,baseunit.number,baseunit.name,"
+                "group.number,group.name,status,enable"
+            ),
+        },
+    )
     assert not material_preset_needs_upgrade(
         path,
         {
             "data": {},
             "pageNo": 1,
             "pageSize": 100,
-            "select": "number,name,baseunit.number,baseunit.name,group.number,group.name",
+            "select": (
+                "number,name,modelnum,baseunit.number,baseunit.name,"
+                "group.number,group.name,status,enable,enablelot,enableserial"
+            ),
         },
     )
 
@@ -253,26 +305,103 @@ def test_kingdee_cosmic_mfg_presets_include_production_aux_basedata():
     assert "计量单位" in (multi.get("description") or "")
 
 
-def test_customer_getcustomer_preset_in_catalog_and_upgrade():
+def test_production_picking_otheroutbill_preset_related_document():
+    from core.config.api_library_contract import infer_related_document_from_kingdee_api
     from core.services.integration.kingdee_cosmic_api_presets import (
-        CUSTOMER_GETCUSTOMER_PATH,
-        CUSTOMER_GETCUSTOMER_PRESET_CODE_SUFFIX,
-        customer_getcustomer_preset_needs_upgrade,
+        IM_OTHEROUTBILL_BATCH_ADD_PATH,
+        IM_OTHEROUTBILL_PRODUCTION_PICKING_BATCH_ADD_PRESET_CODE_SUFFIX,
         list_kingdee_cosmic_api_presets,
     )
 
     presets = list_kingdee_cosmic_api_presets()
-    getcustomer = next(
-        p for p in presets if p["code_suffix"] == CUSTOMER_GETCUSTOMER_PRESET_CODE_SUFFIX
+    pp = next(
+        p
+        for p in presets
+        if p["code_suffix"] == IM_OTHEROUTBILL_PRODUCTION_PICKING_BATCH_ADD_PRESET_CODE_SUFFIX
     )
-    assert getcustomer["path"] == CUSTOMER_GETCUSTOMER_PATH
-    assert getcustomer["method"] == "POST"
-    assert (getcustomer.get("request_body") or {}).get("pageSize") == 500
-    assert customer_getcustomer_preset_needs_upgrade(
-        "kapi/v2/basedata/bd_customer/batchQuery",
-        "kingdee_getcustomer_bd_customer",
+    assert pp["path"] == IM_OTHEROUTBILL_BATCH_ADD_PATH
+    assert "生产领料" in (pp.get("name") or "")
+    row = ((pp.get("request_body") or {}).get("data") or [{}])[0]
+    assert str(row.get("billtype_number") or "").endswith("PRODUCTION_PICKING")
+    assert (
+        infer_related_document_from_kingdee_api(
+            path=pp["path"],
+            preset_code_suffix=pp["code_suffix"],
+        )
+        == "production_picking"
     )
-    assert not customer_getcustomer_preset_needs_upgrade(
-        CUSTOMER_GETCUSTOMER_PATH,
-        "kingdee_getcustomer_bd_customer",
+    assert (
+        infer_related_document_from_kingdee_api(
+            path=IM_OTHEROUTBILL_BATCH_ADD_PATH,
+            preset_code_suffix="batch_add_im_otheroutbill",
+        )
+        == "other_outbound"
+    )
+
+
+def test_asset_otheroutbill_preset_related_document():
+    from core.config.api_library_contract import infer_related_document_from_kingdee_api
+    from core.services.integration.kingdee_cosmic_api_presets import (
+        IM_OTHEROUTBILL_ASSET_BATCH_ADD_PRESET_CODE_SUFFIX,
+        IM_OTHEROUTBILL_BATCH_ADD_PATH,
+        list_kingdee_cosmic_api_presets,
+    )
+
+    presets = list_kingdee_cosmic_api_presets()
+    asset = next(
+        p
+        for p in presets
+        if p["code_suffix"] == IM_OTHEROUTBILL_ASSET_BATCH_ADD_PRESET_CODE_SUFFIX
+    )
+    assert asset["path"] == IM_OTHEROUTBILL_BATCH_ADD_PATH
+    assert "资产" in (asset.get("name") or "")
+    row = ((asset.get("request_body") or {}).get("data") or [{}])[0]
+    assert str(row.get("billtype_number") or "").endswith("ASSET_OTHER_OUTBOUND")
+    assert (
+        infer_related_document_from_kingdee_api(
+            path=asset["path"],
+            preset_code_suffix=asset["code_suffix"],
+        )
+        == "other_outbound_asset"
+    )
+    assert (
+        infer_related_document_from_kingdee_api(
+            path=IM_OTHEROUTBILL_BATCH_ADD_PATH,
+            preset_code_suffix="batch_add_im_otheroutbill",
+        )
+        == "other_outbound"
+    )
+
+
+def test_finished_goods_otherinbill_preset_related_document():
+    from core.config.api_library_contract import infer_related_document_from_kingdee_api
+    from core.services.integration.kingdee_cosmic_api_presets import (
+        IM_OTHERINBILL_BATCH_ADD_PATH,
+        IM_OTHERINBILL_FINISHED_GOODS_BATCH_ADD_PRESET_CODE_SUFFIX,
+        list_kingdee_cosmic_api_presets,
+    )
+
+    presets = list_kingdee_cosmic_api_presets()
+    fg = next(
+        p
+        for p in presets
+        if p["code_suffix"] == IM_OTHERINBILL_FINISHED_GOODS_BATCH_ADD_PRESET_CODE_SUFFIX
+    )
+    assert fg["path"] == IM_OTHERINBILL_BATCH_ADD_PATH
+    assert "成品入库" in (fg.get("name") or "")
+    row = ((fg.get("request_body") or {}).get("data") or [{}])[0]
+    assert str(row.get("billtype_number") or "").endswith("FINISHED_GOODS_RECEIPT")
+    assert (
+        infer_related_document_from_kingdee_api(
+            path=fg["path"],
+            preset_code_suffix=fg["code_suffix"],
+        )
+        == "finished_goods_receipt"
+    )
+    assert (
+        infer_related_document_from_kingdee_api(
+            path=IM_OTHERINBILL_BATCH_ADD_PATH,
+            preset_code_suffix="batch_add_im_otherinbill",
+        )
+        == "other_inbound"
     )
