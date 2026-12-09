@@ -726,6 +726,8 @@ interface WorkOrder {
   batch_rule_id?: number | null
   serial_rule_id?: number | null
   serial_split_child_count?: number | null
+  allocated_serial_nos?: string[] | null
+  product_serial_managed?: boolean | null
   downstream_push_progress?: number
   audit?: {
     entity_type?: string
@@ -1301,10 +1303,11 @@ function renderWorkOrderBatchSerialLine(
   const kind = record.row_kind || 'work_order'
   if (kind === 'work_order_group' || kind === 'rework' || kind === 'outsource') return null
   const { batch, serial } = resolveWorkOrderBatchSerialParts(record)
-  if (!batch && !serial) return null
+  const serialOnBadge = isWorkOrderSerialTracking(record)
+  if (!batch && !(serial && !serialOnBadge)) return null
   const parts: string[] = []
   if (batch) parts.push(`批 ${batch}`)
-  if (serial) parts.push(`序 ${serial}`)
+  if (serial && !serialOnBadge) parts.push(`序 ${serial}`)
   const label = parts.join(' - ')
   return (
     <Typography.Text
@@ -1361,6 +1364,14 @@ function renderWorkOrderTreeChildTags(record: WorkOrder, tagStyle: React.CSSProp
 function isWorkOrderSerialTracking(record: WorkOrder): boolean {
   const mode = String(record.tracking_mode ?? '').toLowerCase()
   return mode === 'serial' || mode === 'both'
+}
+
+/** 拆分工单是否展示「按投产序列号」（工单追踪或产品物料启用序列号管理） */
+function supportsWorkOrderSerialSplit(record: WorkOrder): boolean {
+  if (isWorkOrderSerialTracking(record)) return true
+  if (record.product_serial_managed === true) return true
+  if ((record as { productSerialManaged?: boolean }).productSerialManaged === true) return true
+  return false
 }
 
 function shouldWorkOrderSerialSnOnOwnLine(record: WorkOrder): boolean {
@@ -3167,8 +3178,9 @@ const WorkOrdersPage: React.FC = () => {
   const [splitModalVisible, setSplitModalVisible] = useState(false)
   const [currentWorkOrderForSplit, setCurrentWorkOrderForSplit] = useState<WorkOrder | null>(null)
   const [splitCount, setSplitCount] = useState<number>(2)
-  const [splitType, setSplitType] = useState<'count' | 'quantity'>('count')
+  const [splitType, setSplitType] = useState<'count' | 'quantity' | 'serial'>('count')
   const [splitQuantities, setSplitQuantities] = useState<number[]>([])
+  const [splitSerialNos, setSplitSerialNos] = useState<string[]>([])
 
   // 派工相关状态
   const [dispatchModalVisible, setDispatchModalVisible] = useState(false)
@@ -8224,16 +8236,21 @@ const WorkOrdersPage: React.FC = () => {
         messageApi.warning('当前组织未开启工单拆分，请在配置中心启用后再操作')
         return
       }
-      const detail = await workOrderApi.get(record.id!.toString())
+      const detail = (await workOrderApi.get(record.id!.toString())) as WorkOrder
+      if (detail.product_serial_managed == null && record.product_serial_managed != null) {
+        detail.product_serial_managed = record.product_serial_managed
+      }
       setCurrentWorkOrderForSplit(detail)
       const isFollowUpSplit = ['split', '已拆分'].includes(detail.status || '')
+      const serialTracking = supportsWorkOrderSerialSplit(detail as WorkOrder)
+      setSplitSerialNos([])
       if (isFollowUpSplit) {
         const remaining = Number(detail.split_remaining_quantity ?? 0)
-        setSplitType('quantity')
+        setSplitType(serialTracking ? 'serial' : 'quantity')
         setSplitCount(1)
         setSplitQuantities(remaining > 0 ? [remaining] : [0])
       } else {
-        setSplitType('count')
+        setSplitType(serialTracking ? 'serial' : 'count')
         setSplitCount(2)
         setSplitQuantities([])
       }
@@ -8257,7 +8274,39 @@ const WorkOrdersPage: React.FC = () => {
         remarks: '',
       }
 
-      if (splitType === 'count') {
+      if (splitType === 'serial') {
+        const cleaned = splitSerialNos.map((s) => String(s).trim()).filter(Boolean)
+        if (cleaned.length === 0) {
+          messageApi.error(t('app.kuaizhizao.workOrder.msgSplitSerialRequired'))
+          return
+        }
+        if (new Set(cleaned).size !== cleaned.length) {
+          messageApi.error(t('app.kuaizhizao.workOrder.msgSerialManualDuplicate'))
+          return
+        }
+        const budgetRaw = ['split', '已拆分'].includes(currentWorkOrderForSplit.status || '')
+          ? Number(currentWorkOrderForSplit.split_remaining_quantity ?? 0)
+          : Number(currentWorkOrderForSplit.quantity ?? 0)
+        const budgetInt = Math.floor(budgetRaw)
+        if (budgetRaw !== budgetInt) {
+          messageApi.error(t('app.kuaizhizao.workOrder.formSplitSerialIntegerOnly'))
+          return
+        }
+        if (cleaned.length > budgetInt) {
+          messageApi.error(
+            t('app.kuaizhizao.workOrder.msgSplitSerialOverBudget', {
+              count: cleaned.length,
+              budget: budgetInt,
+            })
+          )
+          return
+        }
+        splitData = {
+          split_type: 'serial',
+          split_serial_nos: cleaned,
+          remarks: '',
+        }
+      } else if (splitType === 'count') {
         // 等量拆分
         splitData.split_count = splitCount
       } else {
@@ -12935,6 +12984,7 @@ const WorkOrdersPage: React.FC = () => {
           setSplitModalVisible(false)
           setCurrentWorkOrderForSplit(null)
           setSplitQuantities([])
+          setSplitSerialNos([])
           setSplitCount(2)
           setSplitType('count')
         }}
@@ -12949,6 +12999,16 @@ const WorkOrdersPage: React.FC = () => {
             ? Number(currentWorkOrderForSplit.split_remaining_quantity ?? 0)
             : Number(currentWorkOrderForSplit.quantity ?? 0)
           const splitTotal = splitQuantities.reduce((sum, q) => sum + q, 0)
+          const serialTracking = supportsWorkOrderSerialSplit(currentWorkOrderForSplit)
+          const splitBudgetInt = Number.isFinite(splitBudget) ? Math.floor(splitBudget) : 0
+          const allocatedSerials = (currentWorkOrderForSplit.allocated_serial_nos ?? []).filter(Boolean)
+          const splitTypeOptions = [
+            { label: '等量拆分', value: 'count' as const },
+            { label: '指定数量拆分', value: 'quantity' as const },
+            ...(serialTracking
+              ? [{ label: t('app.kuaizhizao.workOrder.formSplitBySerial'), value: 'serial' as const }]
+              : []),
+          ]
           return (
           <div>
             <div style={{ marginBottom: 16 }}>
@@ -12991,13 +13051,42 @@ const WorkOrdersPage: React.FC = () => {
               <ProFormRadio.Group
                 name="splitType"
                 label="拆分方式"
-                options={[
-                  { label: '等量拆分', value: 'count' },
-                  { label: '指定数量拆分', value: 'quantity' },
-                ]}
+                options={splitTypeOptions}
               />
 
-              {splitType === 'count' ? (
+              {splitType === 'serial' ? (
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ marginBottom: 8, fontWeight: 'bold' }}>
+                    {t('app.kuaizhizao.workOrder.formSplitSerialNosLabel')}
+                  </div>
+                  <Select
+                    mode="tags"
+                    style={{ width: '100%' }}
+                    placeholder={t('app.kuaizhizao.workOrder.formSplitSerialNosPlaceholder')}
+                    value={splitSerialNos}
+                    onChange={(vals) => setSplitSerialNos(vals as string[])}
+                    tokenSeparators={[',', ' ', '\n']}
+                  />
+                  <div style={{ marginTop: 8, color: '#999', fontSize: 12 }}>
+                    {t('app.kuaizhizao.workOrder.formSplitSerialNosHint', {
+                      selected: splitSerialNos.filter((s) => String(s).trim()).length,
+                      budget: splitBudgetInt,
+                    })}
+                    {splitBudgetInt > 0 && splitBudget !== splitBudgetInt && (
+                      <span style={{ color: '#ff4d4f' }}>
+                        {t('app.kuaizhizao.workOrder.formSplitSerialIntegerOnly')}
+                      </span>
+                    )}
+                  </div>
+                  {allocatedSerials.length > 0 && (
+                    <div style={{ marginTop: 8, color: '#999', fontSize: 12 }}>
+                      {t('app.kuaizhizao.workOrder.formSplitSerialAllocated', {
+                        list: allocatedSerials.join('、'),
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : splitType === 'count' ? (
                 <ProFormDigit
                   name="splitCount"
                   label="拆分成几个工单"

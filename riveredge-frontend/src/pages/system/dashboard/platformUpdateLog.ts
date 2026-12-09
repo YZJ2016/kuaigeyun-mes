@@ -44,6 +44,13 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'work-order-serial-split-r01',
+    date: '2026-12-09',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.work-order-serial-split-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.work-order-serial-split-r01.description',
+  },
+  {
     id: 'work-order-manual-bom-jump-r01',
     date: '2026-12-08',
     type: 'fix',
