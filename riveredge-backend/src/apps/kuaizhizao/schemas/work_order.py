@@ -73,7 +73,10 @@ class WorkOrderBase(BaseSchema):
     manually_completed: bool = Field(False, description="是否指定结束（true:手动指定结束, false:正常完成）")
     
     # 工序跳转控制（快照；创建时默认来自来源工艺路线）
-    allow_operation_jump: bool = Field(False, description="是否允许跳转工序（true:允许自由报工, false:下一道工序报工数量不可超过上一道工序）")
+    allow_operation_jump: bool = Field(
+        False,
+        description="是否允许跳转工序（工单唯一控制源；true=可跳过前序普通工序，节点工序仍需先有合格产出，false=须按序且不超前序合格转入）",
+    )
 
     # 来源工艺路线（可选，持久化）
     process_route_id: Optional[int] = Field(None, alias="processRouteId", description="来源工艺路线ID")
@@ -185,11 +188,11 @@ class WorkOrderCreate(WorkOrderBase):
     - 如果只提供 product_code，product_id 将被自动查找
     - code 和 code_rule 至少提供一个：如果提供 code 则手工填写，如果提供 code_rule 则使用编码规则生成
     - operations: 可选，如果提供则使用提供的工序，否则自动匹配工艺路线生成工序
-    - allow_operation_jump 为 None 时，默认采用产品工艺「允许工序跳转」（无产品工艺则回落工艺路线）
+    - allow_operation_jump 为 None 时，默认优先级：物料产品工艺 > 分组产品工艺 > 工艺路线；写入工单后可再改（运行时唯一真源）
     """
     allow_operation_jump: Optional[bool] = Field(
         None,
-        description="是否允许跳转工序；不传则采用产品工艺/工艺路线默认值",
+        description="是否允许跳转工序（工单唯一控制源）；不传则按产品工艺>分组>路线默认",
     )
     code: Optional[str] = Field(None, description="工单编码（可选，如果未提供 code_rule 则为必填）")
     code_rule: Optional[str] = Field(None, description="编码规则代码（可选，如果未提供 code 则为必填）")
@@ -210,6 +213,7 @@ class WorkOrderCreate(WorkOrderBase):
     planned_serial_nos: Optional[List[str]] = Field(None, description="计划序列号列表（序列号物料，数量须等于 quantity）")
     batch_rule_id: Optional[int] = Field(None, description="批号规则ID（覆盖物料默认）")
     serial_rule_id: Optional[int] = Field(None, description="序列号规则ID（覆盖物料默认）")
+    bom_lines: Optional[List[WorkOrderBomLineCreate]] = Field(None, description="BOM子件明细")
 
 
 class WorkOrderBatchUpdateDatesItem(BaseModel):
@@ -303,7 +307,9 @@ class WorkOrderUpdate(BaseModel):
 
     用于更新工单的数据验证，允许部分字段更新。
     """
-    model_config = ConfigDict(from_attributes=True)
+    # populate_by_name：前端表单多为 snake_case；字段带 camelCase alias 时须同时收两者，
+    # 否则 over_report_mode 等会被静默丢掉，改超报比例永远不生效。
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     name: Optional[str] = Field(None, description="工单名称")
     quantity: Optional[Decimal] = Field(None, description="计划生产数量")
@@ -376,6 +382,9 @@ class WorkOrderResponse(WorkOrderBase):
     bom_parent_work_order_id: Optional[int] = Field(None, description="BOM 上级工单 ID")
     demand_item_id: Optional[int] = Field(None, description="需求行 ID")
     supply_mode: Optional[str] = Field(None, description="供应模式 stocked/direct")
+    bom_lines: Optional[List[WorkOrderBomLineResponse]] = Field(
+        None, description="BOM子件明细（含已发量只读）"
+    )
     serial_split_child_count: Optional[int] = Field(
         None, description="序列号自动拆分子工单数量（仅父单）"
     )
@@ -912,8 +921,14 @@ class WorkOrderOperationResponse(WorkOrderOperationBase):
     sop_name: Optional[str] = Field(None, description="关联SOP 名称")
 
     reporting_type: str = Field("quantity", description="报工类型（quantity/status）")
-    allow_jump: bool = Field(False, description="是否允许跳转（与工单 allow_operation_jump 任一为真则不校验上道流转数量）")
-    is_node_operation: bool = Field(False, description="是否节点工序（允许跳转时前序节点仍不可跳过）")
+    allow_jump: bool = Field(
+        False,
+        description="工单头 allow_operation_jump 的行镜像（不作独立关闸真源）",
+    )
+    is_node_operation: bool = Field(
+        False,
+        description="是否节点工序（允许跳转时前序节点仍须先有合格产出）",
+    )
     default_operators: List[DefaultOperatorSnapshot] = Field(
         default_factory=list,
         description="工序档案配置的默认生产人员（报工默认与下拉标记）",

@@ -414,6 +414,9 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.work-order-manual-bom-jump-r01.title': '工单手工子件与工序控制保存更可靠',
+  'pages.dashboard.updateLog.entries.work-order-manual-bom-jump-r01.description':
+    '创建和编辑工单时手工填写的 BOM 子件会随单保存并在详情、编辑和复制时恢复；无物料 BOM 但已填写子件时可正常开单。调整工序跳转和默认超报后，未报工工序会按工单头同步，避免页面显示或报工上限沿用旧值。',
   'pages.dashboard.updateLog.entries.warehouse-confirm-dual-quantity-r01.title': '出入库确认与明细完善双单位数量',
   'pages.dashboard.updateLog.entries.warehouse-confirm-dual-quantity-r01.description':
     '采购入库、其他入库和其他出库确认时按主数量、副数量传递并回写明细，其他出库领用日期按表单保存；出入库详情统一使用完整明细列展示规格型号、仓库库位、批次序列号和副数量。',
