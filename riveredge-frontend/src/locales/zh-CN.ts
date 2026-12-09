@@ -414,6 +414,8 @@ export default {
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.title': '定制 OA 侧栏按事项分组',
   'pages.dashboard.updateLog.entries.funide-oa-menu-by-object-r01.description':
     '项目管理、文档资料、实验样品、质量管理、生产作业、设备资产、培训认证、会签审批和基础资料分开排列。同一类文件和委托不再按部门重复出现。',
+  'pages.dashboard.updateLog.entries.two-stage-commit-review-r01.title': '销售订单与仓储单据支持先提交再送审',
+  'pages.dashboard.updateLog.entries.two-stage-commit-review-r01.description': '销售订单、销售出库、销售退货、采购退货与生产工单拆分为「提交」与「提交审核」两步：提交仅固化单据不启动审批，提交审核才进行信用与毛利校验并进入审批流，免审租户直接确认；销售订单审核后仍可单独补充附件。',
   'pages.dashboard.updateLog.entries.work-order-serial-split-r01.title': '工单支持按投产序列号拆分',
   'pages.dashboard.updateLog.entries.work-order-serial-split-r01.description':
     '启用序列号管理的工单，拆分时可选「按投产序列号」，每个序列号自动生成一张数量为 1 的子工单；拆单弹窗展示已占用序列号并校验数量预算，工单详情与列表同步展示序列号管理能力。',
