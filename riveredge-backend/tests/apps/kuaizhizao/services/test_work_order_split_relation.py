@@ -30,6 +30,11 @@ def _parent_work_order():
     return SimpleNamespace(
         id=10,
         status="draft",
+        tracking_mode="none",
+        planned_batch_no=None,
+        batch_rule_id=None,
+        serial_rule_id=None,
+        planned_serial_no=None,
         quantity=Decimal("10"),
         code="WO-1",
         name="主工单",
@@ -181,17 +186,14 @@ async def test_split_relation_created_once_per_child_with_split_desc(monkeypatch
     assert tx.exc_type is None
 
 
-def test_operation_split_schema_is_deprecated_never_but_still_parsed():
-    """契约标明 operation 不可成功；schema 不把该值变成 422。"""
+def test_operation_split_schema_follows_upstream_contract():
+    """上游契约：quantity/serial/operation 均为合法 split_type；schema 不把该值变成 422。"""
     req = WorkOrderSplitRequest(split_type="operation", operation_ids=[1])
     assert req.split_type == "operation"
     split_desc = WorkOrderSplitRequest.model_fields["split_type"].description
-    op_ids_desc = WorkOrderSplitRequest.model_fields["operation_ids"].description
-    assert "Deprecated-never" in split_desc
-    assert "仅 quantity" in split_desc
-    assert "或operation" not in split_desc
-    assert "Deprecated-never" in op_ids_desc
-    assert "要拆分到新工单" not in op_ids_desc
+    assert "quantity" in split_desc
+    assert "serial" in split_desc
+    assert "operation" in split_desc
 
 
 @pytest.mark.asyncio

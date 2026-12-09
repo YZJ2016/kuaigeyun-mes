@@ -38,6 +38,9 @@ from apps.kuaizhizao.models.work_order_operation import (
 from apps.kuaizhizao.models.delivery_delay_exception import DeliveryDelayException
 from apps.kuaizhizao.models.sales_order import SalesOrder
 from apps.kuaizhizao.services.document_action_policy.work_order import (
+    _DRAFT as _WORK_ORDER_DRAFT_STATUSES,
+    _review_approved,
+    _review_pending,
     assert_work_order_capability,
     derive_work_order_capabilities,
 )
@@ -2491,6 +2494,18 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             )
         except Exception as fai_err:
             logger.warning(f"工单创建后自动建 FAI 失败: {fai_err}")
+        from apps.kuaizhizao.services.manual_create_auto_lifecycle import (
+            apply_manual_create_auto_submit,
+        )
+
+        applied = await apply_manual_create_auto_submit(
+            tenant_id=tenant_id,
+            node_key="work_order",
+            entity_id=int(work_order_id_created),
+            operator_id=created_by,
+        )
+        if applied:
+            return await self.get_work_order_by_id(tenant_id, int(work_order_id_created))
         return response
 
     async def get_work_order_by_id(
@@ -4990,10 +5005,68 @@ class WorkOrderService(AppBaseService[WorkOrder]):
         work_order_id: int,
         submitted_by: int,
     ) -> WorkOrderResponse:
+        """内部一键：草稿直接进入待审核或免审通过。页面提交走 commit。"""
         work_order = await self.get_by_id(tenant_id, work_order_id, raise_if_not_found=True)
         status = str(work_order.status or "").strip()
-        if status not in ("draft", "草稿"):
+        if status not in _WORK_ORDER_DRAFT_STATUSES:
             raise BusinessLogicError(f"当前状态不可提交审核: {status or '-'}")
+        return await self._enter_work_order_review(
+            tenant_id, work_order_id, submitted_by, work_order
+        )
+
+    async def commit_work_order(
+        self,
+        tenant_id: int,
+        work_order_id: int,
+        submitted_by: int,
+    ) -> WorkOrderResponse:
+        """草稿/已驳回 → 已提交（review_status 单轴，不启动审批）。"""
+        from apps.kuaizhizao.constants import DocumentStatus, is_submitted_status
+
+        work_order = await self.get_by_id(tenant_id, work_order_id, raise_if_not_found=True)
+        review = work_order.review_status
+        # 已提交、待审核、免审已通过：提交步骤已经完成，保存并审核继续送审或直接结束
+        if is_submitted_status(review) or _review_pending(review) or _review_approved(review):
+            return await self.get_work_order_by_id(tenant_id, work_order_id)
+        assert_work_order_capability(work_order, "submit")
+        await WorkOrder.filter(tenant_id=tenant_id, id=work_order_id).update(
+            review_status=DocumentStatus.SUBMITTED,
+            review_remarks=None,
+            reviewer_id=None,
+            reviewer_name=None,
+            review_time=None,
+            updated_by=submitted_by,
+        )
+        return await self.get_work_order_by_id(tenant_id, work_order_id)
+
+    async def submit_work_order_for_review(
+        self,
+        tenant_id: int,
+        work_order_id: int,
+        submitted_by: int,
+    ) -> WorkOrderResponse:
+        """已提交 → 待审核或免审通过（须先 commit）。"""
+        from apps.kuaizhizao.constants import is_submitted_status
+
+        work_order = await self.get_by_id(tenant_id, work_order_id, raise_if_not_found=True)
+        review = work_order.review_status
+        if _review_approved(review) or _review_pending(review):
+            return await self.get_work_order_by_id(tenant_id, work_order_id)
+        status = str(work_order.status or "").strip()
+        if status not in _WORK_ORDER_DRAFT_STATUSES or not is_submitted_status(review):
+            raise BusinessLogicError("请先提交工单，再提交审核")
+        assert_work_order_capability(work_order, "submit_review")
+        return await self._enter_work_order_review(
+            tenant_id, work_order_id, submitted_by, work_order
+        )
+
+    async def _enter_work_order_review(
+        self,
+        tenant_id: int,
+        work_order_id: int,
+        submitted_by: int,
+        work_order: Any,
+    ) -> WorkOrderResponse:
         review = str(work_order.review_status or "").strip()
         if review == "待审核":
             return await self.get_work_order_by_id(tenant_id, work_order_id)
@@ -5576,6 +5649,25 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             "delay_reasons": delay_reasons,
             "work_orders": delayed_orders
         }
+
+    @staticmethod
+    def _split_child_tracking_create_fields(
+        original_work_order: WorkOrder,
+        *,
+        planned_serial_no: Optional[str] = None,
+        tracking_mode_override: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        fields: Dict[str, Any] = {
+            "tracking_mode": tracking_mode_override
+            or getattr(original_work_order, "tracking_mode", None)
+            or "none",
+            "planned_batch_no": original_work_order.planned_batch_no,
+            "batch_rule_id": original_work_order.batch_rule_id,
+            "serial_rule_id": original_work_order.serial_rule_id,
+        }
+        if planned_serial_no and str(planned_serial_no).strip():
+            fields["planned_serial_no"] = str(planned_serial_no).strip()
+        return fields
 
     async def split_work_order(
         self,

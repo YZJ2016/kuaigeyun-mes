@@ -285,7 +285,9 @@ async def _dispatch_work_order(
 
     svc = WorkOrderService()
     if action == "submit":
-        return await svc.submit_work_order(tenant_id, entity_id, user_id)
+        return await svc.commit_work_order(tenant_id, entity_id, user_id)
+    if action == "submit_review":
+        return await svc.submit_work_order_for_review(tenant_id, entity_id, user_id)
     if action == "approve":
         return await svc.approve_work_order(tenant_id, entity_id, user_id)
     if action == "reject":
