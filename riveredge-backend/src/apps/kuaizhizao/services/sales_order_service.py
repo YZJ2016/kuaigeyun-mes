@@ -3962,19 +3962,128 @@ class SalesOrderService:
         out["demand_synced"] = demand_synced
         return SalesOrderResponse(**out)
 
+    async def patch_sales_order_attachments(
+        self,
+        tenant_id: int,
+        sales_order_id: int,
+        attachments: List[dict],
+        updated_by: int,
+        current_user: Optional["User"] = None,
+    ) -> SalesOrderResponse:
+        """补充销售订单附件（已审核后仍可用；与整单 update 解耦）。"""
+        order = await SalesOrder.get_or_none(
+            tenant_id=tenant_id, id=sales_order_id, deleted_at__isnull=True
+        )
+        if not order:
+            raise NotFoundError(f"销售订单不存在: {sales_order_id}")
+        if current_user:
+            await DataScopeService.assert_row_visible(
+                order,
+                tenant_id=tenant_id,
+                user=current_user,
+                resource="kuaizhizao:sales-order",
+            )
+        await self._assert_sales_order_capability_for_order(
+            tenant_id, order, "update_attachments"
+        )
+        from apps.common.base_service import AppBaseService
+
+        updater_name = await AppBaseService().get_user_name(updated_by)
+        async with in_transaction():
+            await SalesOrder.filter(tenant_id=tenant_id, id=sales_order_id).update(
+                attachments=attachments,
+                updated_by=updated_by,
+                updated_by_name=updater_name,
+            )
+        return await self.get_sales_order_by_id(tenant_id, sales_order_id)
+
+    async def commit_sales_order(
+        self,
+        tenant_id: int,
+        sales_order_id: int,
+        submitted_by: int,
+    ) -> SalesOrderResponse:
+        """草稿或已驳回 → 已提交。不启动审批，不跑信用/毛利/下推副作用。"""
+        from apps.kuaizhizao.constants import is_submitted_status
+
+        order = await SalesOrder.get_or_none(
+            tenant_id=tenant_id, id=sales_order_id, deleted_at__isnull=True
+        )
+        if not order:
+            raise NotFoundError(f"销售订单不存在: {sales_order_id}")
+        if is_submitted_status(str(order.status or "")):
+            return await self.get_sales_order_by_id(tenant_id, sales_order_id)
+        await self._assert_sales_order_capability_for_order(tenant_id, order, "submit")
+
+        from apps.common.base_service import AppBaseService
+
+        submitter_name = await AppBaseService().get_user_name(submitted_by)
+        from_state = order.status
+        async with in_transaction():
+            await SalesOrder.filter(tenant_id=tenant_id, id=sales_order_id).update(
+                status=DocumentStatus.SUBMITTED.value,
+                review_status=ReviewStatus.DRAFT.value,
+                reviewer_id=None,
+                reviewer_name=None,
+                review_time=None,
+                review_remarks=None,
+                updated_by=submitted_by,
+            )
+            await self._log_state_transition(
+                tenant_id,
+                sales_order_id,
+                from_state,
+                DocumentStatus.SUBMITTED.value,
+                submitted_by,
+                submitter_name,
+                "提交",
+            )
+        return await self.get_sales_order_by_id(tenant_id, sales_order_id)
+
+    async def submit_sales_order_for_review(
+        self,
+        tenant_id: int,
+        sales_order_id: int,
+        submitted_by: int,
+    ) -> SalesOrderResponse:
+        """已提交 → 待审核，或未开审核时直接已确认（含信用/毛利/副作用）。"""
+        from apps.kuaizhizao.constants import is_submitted_status
+
+        order = await SalesOrder.get_or_none(
+            tenant_id=tenant_id, id=sales_order_id, deleted_at__isnull=True
+        )
+        if not order:
+            raise NotFoundError(f"销售订单不存在: {sales_order_id}")
+        if not is_submitted_status(str(order.status or "")):
+            raise BusinessLogicError("请先提交销售订单，再提交审核")
+        return await self._enter_sales_order_review(tenant_id, order, submitted_by)
+
     async def submit_sales_order(
         self,
         tenant_id: int,
         sales_order_id: int,
         submitted_by: int,
     ) -> SalesOrderResponse:
-        """提交销售订单"""
-        order = await self.get_sales_order_by_id(tenant_id, sales_order_id)
-
+        """内部一次性提交审核（草稿直进待审核或免审已确认）。页面提交走 commit_sales_order。"""
+        order = await SalesOrder.get_or_none(
+            tenant_id=tenant_id, id=sales_order_id, deleted_at__isnull=True
+        )
+        if not order:
+            raise NotFoundError(f"销售订单不存在: {sales_order_id}")
         # 已审核订单无需重复提交，直接返回（避免编辑流程中 update 已自动审核后，前端再调 submit 产生重复日志）
         if self._is_audited(order.status):
             return await self.get_sales_order_by_id(tenant_id, sales_order_id)
+        await self._assert_sales_order_capability_for_order(tenant_id, order, "submit")
+        return await self._enter_sales_order_review(tenant_id, order, submitted_by)
 
+    async def _enter_sales_order_review(
+        self,
+        tenant_id: int,
+        order: SalesOrder,
+        submitted_by: int,
+    ) -> SalesOrderResponse:
+        """启动审批或免审确认；信用/毛利校验与审核后副作用在此执行。"""
+        sales_order_id = int(order.id)
         await self._validate_customer_credit_limit_before_release(
             tenant_id=tenant_id,
             customer_id=order.customer_id,
@@ -3999,7 +4108,7 @@ class SalesOrderService:
             audit_required = True
             logger.info("销售订单 %s 命中价格偏差审批阈值，强制走审批: %s", sales_order_id, force_reason)
         if not audit_required:
-            logger.info("销售订单 %s 审核流程关闭，提交后直接进入已确认", sales_order_id)
+            logger.info("销售订单 %s 审核流程关闭，提交审核后直接进入已确认", sales_order_id)
             from apps.common.base_service import AppBaseService
             submitter_name = await AppBaseService().get_user_name(submitted_by)
             from_state = order.status
@@ -4015,36 +4124,74 @@ class SalesOrderService:
                 await self._log_state_transition(
                     tenant_id, sales_order_id,
                     from_state, DemandStatus.CONFIRMED,
-                    submitted_by, submitter_name, "提交并自动确认",
+                    submitted_by, submitter_name, "提交审核并自动确认",
                 )
                 # 不再在提交时自动创建 Demand；若历史已有关联需求则对齐生命周期状态。
             await self._align_linked_demand_status_from_order(
                 tenant_id, sales_order_id, submitted_by
             )
             order_row = await SalesOrder.get(tenant_id=tenant_id, id=sales_order_id)
+            side_effect_errors: List[str] = []
             if finance_orm_ready():
-                from apps.kuaicaiwu.services.finance_integration_hooks import (
-                    ensure_prepayment_receipt_for_sales_order,
+                try:
+                    from apps.kuaicaiwu.services.finance_integration_hooks import (
+                        ensure_prepayment_receipt_for_sales_order,
+                    )
+
+                    await ensure_prepayment_receipt_for_sales_order(
+                        tenant_id=tenant_id,
+                        order_id=sales_order_id,
+                        order_code=order_row.order_code,
+                        customer_id=order_row.customer_id,
+                        customer_name=order_row.customer_name,
+                        prepayment_amount=order_row.prepayment_amount,
+                        prepayment_bank_account_id=order_row.prepayment_bank_account_id,
+                        operator_id=submitted_by,
+                    )
+                except Exception as exc:
+                    side_effect_errors.append(f"prepayment_receipt: {exc}")
+                    logger.warning(
+                        "销售订单 %s 提交审核自动确认后预收副作用失败: %s",
+                        sales_order_id,
+                        exc,
+                    )
+            try:
+                from apps.kuaizhizao.services.contract_milestone_billing_service import (
+                    ContractMilestoneBillingService,
                 )
 
-                await ensure_prepayment_receipt_for_sales_order(
-                    tenant_id=tenant_id,
-                    order_id=sales_order_id,
-                    order_code=order_row.order_code,
-                    customer_id=order_row.customer_id,
-                    customer_name=order_row.customer_name,
-                    prepayment_amount=order_row.prepayment_amount,
-                    prepayment_bank_account_id=order_row.prepayment_bank_account_id,
-                    operator_id=submitted_by,
+                await ContractMilestoneBillingService().auto_generate_receivables_for_sales_order(
+                    tenant_id, sales_order_id, submitted_by
                 )
-            from apps.kuaizhizao.services.contract_milestone_billing_service import (
-                ContractMilestoneBillingService,
+            except Exception as exc:
+                side_effect_errors.append(f"auto_generate_receivables: {exc}")
+                logger.warning(
+                    "销售订单 %s 提交审核自动确认后应收副作用失败: %s",
+                    sales_order_id,
+                    exc,
+                )
+            auto_push_result = await self._try_auto_push_order_to_computation(
+                tenant_id=tenant_id,
+                sales_order_id=sales_order_id,
+                operator_id=submitted_by,
             )
-
-            await ContractMilestoneBillingService().auto_generate_receivables_for_sales_order(
-                tenant_id, sales_order_id, submitted_by
-            )
-            return await self.get_sales_order_by_id(tenant_id, sales_order_id)
+            if isinstance(auto_push_result, dict) and auto_push_result.get("success") is False:
+                side_effect_errors.append(
+                    f"auto_push_computation: {auto_push_result.get('message')}"
+                )
+            result = await self.get_sales_order_by_id(tenant_id, sales_order_id)
+            out = result.model_dump()
+            if auto_push_result:
+                out["auto_computation"] = auto_push_result
+            if side_effect_errors:
+                note = "[审核后副作用待补偿] " + " | ".join(side_effect_errors)
+                prev = (order_row.review_remarks or "").strip()
+                merged = f"{prev}\n{note}".strip() if prev else note
+                await SalesOrder.filter(tenant_id=tenant_id, id=sales_order_id).update(
+                    review_remarks=merged[:2000],
+                )
+                out["review_remarks"] = merged[:2000]
+            return SalesOrderResponse(**out)
 
         from core.services.approval.approval_instance_service import ApprovalInstanceService
         instance = await ApprovalInstanceService.start_approval_for_node(
@@ -4070,7 +4217,7 @@ class SalesOrderService:
                 await self._log_state_transition(
                     tenant_id, sales_order_id,
                     from_state, DemandStatus.PENDING_REVIEW,
-                    submitted_by, submitter_name, "提交",
+                    submitted_by, submitter_name, "提交审核",
                 )
             # 空审批人 auto_pass 等可能导致提交瞬间流程已通过；须先落待审再走审核通过
             from core.services.approval.audit_flow_guard import approval_instance_finished_on_submit

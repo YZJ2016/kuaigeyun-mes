@@ -28,7 +28,9 @@ async def _dispatch_sales_order(
 
     svc = SalesOrderService()
     if action == "submit":
-        return await svc.submit_sales_order(tenant_id, entity_id, user_id)
+        return await svc.commit_sales_order(tenant_id, entity_id, user_id)
+    if action == "submit_review":
+        return await svc.submit_sales_order_for_review(tenant_id, entity_id, user_id)
     if action == "approve":
         return await svc.approve_sales_order(tenant_id, entity_id, user_id)
     if action == "reject":
