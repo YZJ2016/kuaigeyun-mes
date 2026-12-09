@@ -2214,24 +2214,21 @@ class APIService:
                 api_path = str(api.path or "").strip()
                 call_request_body = fields.get("request_body") or {}
         elif conn_type in ("kingdee_cosmic", "kingdee_xinghan", "kingdee_ai_suite") and (
-            (
-                "query_material" in str(api.code or "")
-                and "group" not in str(api.code or "").lower()
-                and "unit" not in str(api.code or "").lower()
-            )
-            or "/bd_material/batchquery" in api_path.lower().replace("\\", "/")
+            "query_measureunits" in str(api.code or "")
+            or "bd_measureunits" in api_path.lower().replace("\\", "/")
         ):
+            # 须先于物料 branch：单位同步也走 bd_material/batchQuery，若被物料预置整表替换会把 pageNo 打回 1
             from core.services.integration.kingdee_cosmic_api_presets import (
-                kingdee_material_api_upgrade_fields,
-                material_preset_needs_upgrade,
+                kingdee_measureunits_api_upgrade_fields,
+                measureunits_preset_needs_upgrade,
             )
 
-            if material_preset_needs_upgrade(
+            if measureunits_preset_needs_upgrade(
                 api_path,
                 call_request_body,
                 call_request_params,
             ):
-                fields = kingdee_material_api_upgrade_fields()
+                fields = kingdee_measureunits_api_upgrade_fields()
                 api.path = fields["path"]
                 api.name = fields["name"]
                 api.method = fields["method"]
@@ -2253,20 +2250,24 @@ class APIService:
                 call_request_params = fields.get("request_params") or {}
                 call_request_body = fields.get("request_body") or {}
         elif conn_type in ("kingdee_cosmic", "kingdee_xinghan", "kingdee_ai_suite") and (
-            "query_measureunits" in str(api.code or "")
-            or "bd_measureunits" in api_path.lower().replace("\\", "/")
+            (
+                "query_material" in str(api.code or "")
+                and "group" not in str(api.code or "").lower()
+                and "unit" not in str(api.code or "").lower()
+            )
+            or "/bd_material/batchquery" in api_path.lower().replace("\\", "/")
         ):
             from core.services.integration.kingdee_cosmic_api_presets import (
-                kingdee_measureunits_api_upgrade_fields,
-                measureunits_preset_needs_upgrade,
+                kingdee_material_api_upgrade_fields,
+                material_preset_needs_upgrade,
             )
 
-            if measureunits_preset_needs_upgrade(
+            if material_preset_needs_upgrade(
                 api_path,
                 call_request_body,
                 call_request_params,
             ):
-                fields = kingdee_measureunits_api_upgrade_fields()
+                fields = kingdee_material_api_upgrade_fields()
                 api.path = fields["path"]
                 api.name = fields["name"]
                 api.method = fields["method"]
