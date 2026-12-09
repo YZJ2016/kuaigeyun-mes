@@ -14,6 +14,7 @@ from core.models.script import Script
 from core.schemas.base import CountResponse
 from core.services.print.print_device_service import PrintDeviceService
 from core.services.scheduling.script_service import ScriptService
+from infra.domain.tenant_context import unscoped, with_tenant
 
 TENANT = 1
 OTHER_TENANT = 2
@@ -66,9 +67,10 @@ async def test_count_equals_full_list_under_every_filter(sqlite_models, service,
         {"type": type_value, "is_active": False, "keyword": "不存在的关键字"},
     ]
     for tenant_id in (TENANT, OTHER_TENANT):
-        for current in filters:
-            expected = len(await list_rows(tenant_id=tenant_id, skip=0, limit=1000, **current))
-            assert await count_rows(tenant_id=tenant_id, **current) == expected, (tenant_id, current)
+        async with with_tenant(tenant_id, reason="perf 列表计数筛选测试"):
+            for current in filters:
+                expected = len(await list_rows(tenant_id=tenant_id, skip=0, limit=1000, **current))
+                assert await count_rows(tenant_id=tenant_id, **current) == expected, (tenant_id, current)
 
 
 @pytest.mark.asyncio
@@ -77,10 +79,12 @@ async def test_count_excludes_other_tenants_and_soft_deleted_rows(sqlite_models,
     await sqlite_models(*MODEL_MODULES)
     await seed()
     list_rows, count_rows = _pair(service)
-    assert len(await list_rows(tenant_id=TENANT, skip=0, limit=1000)) == 4
-    assert len(await list_rows(tenant_id=OTHER_TENANT, skip=0, limit=1000)) == 1
-    assert await count_rows(tenant_id=TENANT) == 4
-    assert await count_rows(tenant_id=OTHER_TENANT) == 1
+    async with with_tenant(TENANT, reason="perf 列表计数租户隔离测试"):
+        assert len(await list_rows(tenant_id=TENANT, skip=0, limit=1000)) == 4
+        assert await count_rows(tenant_id=TENANT) == 4
+    async with with_tenant(OTHER_TENANT, reason="perf 列表计数租户隔离测试"):
+        assert len(await list_rows(tenant_id=OTHER_TENANT, skip=0, limit=1000)) == 1
+        assert await count_rows(tenant_id=OTHER_TENANT) == 1
 
 
 @pytest.mark.asyncio
@@ -89,8 +93,9 @@ async def test_count_is_a_single_sql(sqlite_models, count_sql, service, seed, ty
     await sqlite_models(*MODEL_MODULES)
     await seed()
     _, count_rows = _pair(service)
-    async with count_sql() as counter:
-        total = await count_rows(tenant_id=TENANT, type=type_value, is_active=True, keyword=keyword)
+    async with with_tenant(TENANT, reason="perf 列表计数单条SQL测试"):
+        async with count_sql() as counter:
+            total = await count_rows(tenant_id=TENANT, type=type_value, is_active=True, keyword=keyword)
     assert total == 1
     assert counter.count == 1, counter.statements
     assert "COUNT(" in counter.statements[0].upper()
@@ -101,14 +106,17 @@ async def test_count_is_a_single_sql(sqlite_models, count_sql, service, seed, ty
 async def test_print_device_stats_match_row_flags_in_one_sql(sqlite_models, count_sql):
     await sqlite_models(*MODEL_MODULES)
     await _seed_devices()
-    await PrintDevice.filter(code__in=["D-1", "D-4", "D-6"]).update(is_online=True)
+    async with unscoped(reason="perf 打印设备统计测试跨租户造数更新", resource="PrintDevice"):
+        await PrintDevice.filter(code__in=["D-1", "D-4", "D-6"]).update(is_online=True)
 
-    async with count_sql() as counter:
-        stats = await PrintDeviceService.get_print_device_stats(TENANT)
+    async with with_tenant(TENANT, reason="perf 打印设备统计测试"):
+        async with count_sql() as counter:
+            stats = await PrintDeviceService.get_print_device_stats(TENANT)
     assert counter.count == 1, counter.statements
     # 租户 1：D-1 在线、D-2/D-3 离线（都启用）、D-4 停用；D-5 已删除、D-6 属别的租户，都不计
     assert stats == {"total": 4, "active": 3, "online": 1, "offline": 2}
-    other = await PrintDeviceService.get_print_device_stats(OTHER_TENANT)
+    async with with_tenant(OTHER_TENANT, reason="perf 打印设备统计测试"):
+        other = await PrintDeviceService.get_print_device_stats(OTHER_TENANT)
     assert other == {"total": 1, "active": 1, "online": 1, "offline": 0}
 
 
@@ -160,6 +168,7 @@ def test_count_route_exposes_the_same_filters_as_list(module_path):
             list_route = route
     assert list_route is not None and count_route is not None
     assert count_route.response_model is CountResponse
-    list_filters = set(inspect.signature(list_route.endpoint).parameters) - {"skip", "limit"}
+    # skip/limit 为分页参数，summary 为本地列表摘要投影开关，均不影响总数筛选口径
+    list_filters = set(inspect.signature(list_route.endpoint).parameters) - {"skip", "limit", "summary"}
     count_filters = set(inspect.signature(count_route.endpoint).parameters)
     assert list_filters == count_filters, (sorted(list_filters - count_filters), sorted(count_filters - list_filters))

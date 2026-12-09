@@ -18,6 +18,7 @@ from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
 from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
 from apps.kuaizhizao.services import purchase_order_statistics_service as svc
 from apps.kuaizhizao.services.purchase_arrival_warning_service import PurchaseArrivalWarningService
+from infra.domain.tenant_context import with_tenant
 
 from query_budget import assert_constant_query_count, count_queries, init_sqlite_models
 
@@ -207,7 +208,8 @@ async def db():
         "apps.kuaizhizao.models.purchase_receipt",
         "apps.kuaizhizao.models.purchase_receipt_item",
     )
-    yield
+    async with with_tenant(TENANT, reason="perf 采购订单统计测试"):
+        yield
     await Tortoise.close_connections()
 
 
@@ -234,8 +236,9 @@ async def test_orders_without_item_lines_fall_back_to_order_count(db, overdue):
     await _order("PO-T3-1", date(2026, 10, 10), status="AUDITED", tenant_id=3)
     await _order("PO-T3-2", date(2026, 10, 11), status="DRAFT", review="PENDING", tenant_id=3)
     today = date(2026, 10, 15)
-    expected = await _reference_snapshot(3, today)
-    actual = await svc.collect_purchase_order_statistics(3, today)
+    async with with_tenant(3, reason="perf 采购订单统计租户3测试"):
+        expected = await _reference_snapshot(3, today)
+        actual = await svc.collect_purchase_order_statistics(3, today)
     assert {key: actual[key] for key in expected} == expected
     assert actual["monthly_arrival_rate"] == 50.0  # 1 张已审核 / 2 张
 

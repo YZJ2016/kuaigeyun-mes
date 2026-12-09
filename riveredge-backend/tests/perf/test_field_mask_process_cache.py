@@ -9,6 +9,7 @@ import pytest
 from core.services.authorization import permission_policy_service as policy
 from core.services.authorization.permission_policy_service import PermissionPolicyService
 from core.services.authorization.permission_version_service import PermissionVersionService
+from infra.domain.tenant_context import with_tenant
 
 RESOURCE = "kuaizhizao:sales-order"
 MASKS = {RESOURCE: {"total_amount": "masked"}}
@@ -35,11 +36,12 @@ def loaded(monkeypatch) -> list:
 @pytest.mark.asyncio
 async def test_next_request_of_same_user_loads_nothing(sqlite_models, count_sql, loaded):
     await sqlite_models("core.models.permission_version")
-    async with count_sql() as first:
-        await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
-    _new_request()
-    async with count_sql() as second:
-        masks = await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
+    async with with_tenant(1, reason="perf 字段掩码缓存测试"):
+        async with count_sql() as first:
+            await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
+        _new_request()
+        async with count_sql() as second:
+            masks = await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
 
     assert masks == MASKS
     assert first.count == 1  # 只剩权限版本号那一条
@@ -50,10 +52,11 @@ async def test_next_request_of_same_user_loads_nothing(sqlite_models, count_sql,
 @pytest.mark.asyncio
 async def test_permission_version_bump_reloads(sqlite_models, loaded):
     await sqlite_models("core.models.permission_version")
-    await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
-    await PermissionVersionService.bump(tenant_id=1, user_id=99)
-    _new_request()
-    await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
+    async with with_tenant(1, reason="perf 字段掩码缓存测试"):
+        await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
+        await PermissionVersionService.bump(tenant_id=1, user_id=99)
+        _new_request()
+        await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
     assert len(loaded) == 2
 
 
@@ -61,7 +64,8 @@ async def test_permission_version_bump_reloads(sqlite_models, loaded):
 async def test_tenants_and_users_do_not_share_entries(sqlite_models, loaded):
     await sqlite_models("core.models.permission_version")
     for tenant_id, user_id in ((1, 99), (1, 100), (2, 99)):
-        await PermissionPolicyService.get_user_effective_field_masks(tenant_id=tenant_id, user_id=user_id)
+        async with with_tenant(tenant_id, reason="perf 字段掩码缓存测试"):
+            await PermissionPolicyService.get_user_effective_field_masks(tenant_id=tenant_id, user_id=user_id)
         _new_request()
     assert loaded == [(1, 99, None), (1, 100, None), (2, 99, None)]
 
@@ -69,11 +73,12 @@ async def test_tenants_and_users_do_not_share_entries(sqlite_models, loaded):
 @pytest.mark.asyncio
 async def test_returned_masks_can_be_mutated_freely(sqlite_models, loaded):
     await sqlite_models("core.models.permission_version")
-    first = await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
-    first[RESOURCE]["total_amount"] = "hidden"
-    first.clear()
-    _new_request()
-    second = await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
+    async with with_tenant(1, reason="perf 字段掩码缓存测试"):
+        first = await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
+        first[RESOURCE]["total_amount"] = "hidden"
+        first.clear()
+        _new_request()
+        second = await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
     assert second == MASKS
 
 
@@ -84,9 +89,10 @@ async def test_disabled_l1_loads_every_request(sqlite_models, count_sql, loaded,
     # 包的 __init__ 把同名实例导出成 cache，按模块名取才是模块本身
     monkeypatch.setattr(import_module("infra.infrastructure.cache.cache"), "_L1_ACCESS_TTL", 0)
     await sqlite_models("core.models.permission_version")
-    await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
-    _new_request()
-    async with count_sql() as counter:
+    async with with_tenant(1, reason="perf 字段掩码缓存测试"):
         await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
+        _new_request()
+        async with count_sql() as counter:
+            await PermissionPolicyService.get_user_effective_field_masks(tenant_id=1, user_id=99)
     assert counter.count == 1
     assert len(loaded) == 2

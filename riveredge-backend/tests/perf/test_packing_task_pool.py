@@ -13,6 +13,7 @@ from apps.kuaizhizao.models.packing_binding import PackingBinding
 from apps.kuaizhizao.models.sales_delivery import SalesDelivery
 from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
 from apps.kuaizhizao.services.packing_binding_service import PackingBindingService
+from infra.domain.tenant_context import with_tenant
 
 from query_budget import assert_constant_query_count, count_queries_for, init_sqlite_models
 
@@ -29,7 +30,8 @@ async def db():
         "apps.kuaizhizao.models.finished_goods_receipt_item",
         "apps.kuaizhizao.models.packing_binding",
     )
-    yield
+    async with with_tenant(TENANT, reason="perf 装箱任务池测试"):
+        yield
     await Tortoise.close_connections()
 
 

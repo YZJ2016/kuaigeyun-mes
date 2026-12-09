@@ -8,6 +8,7 @@ from tortoise import Tortoise
 
 from core.models.operation_log import OperationLog
 from core.services.logging.operation_log_retention import purge_expired_operation_logs
+from infra.domain.tenant_context import with_tenant
 
 from query_budget import init_sqlite_models
 
@@ -22,13 +23,15 @@ async def db():
 
 
 async def _log(code: str, age_days: float) -> None:
-    log = await OperationLog.create(tenant_id=1, user_id=1, operation_type="create", operation_module="测试")
-    # created_at 由 ORM 自动写入，这里显式排开
-    await OperationLog.filter(id=log.id).update(created_at=NOW - timedelta(days=age_days))
+    async with with_tenant(1, reason="perf 操作日志测试造数"):
+        log = await OperationLog.create(tenant_id=1, user_id=1, operation_type="create", operation_module="测试")
+        # created_at 由 ORM 自动写入，这里显式排开
+        await OperationLog.filter(id=log.id).update(created_at=NOW - timedelta(days=age_days))
 
 
 async def _ages() -> list[float]:
-    rows = await OperationLog.all().values_list("created_at", flat=True)
+    async with with_tenant(1, reason="perf 操作日志测试校验"):
+        rows = await OperationLog.all().values_list("created_at", flat=True)
     return sorted(round((NOW - value).total_seconds() / 86400, 3) for value in rows)
 
 
@@ -59,7 +62,8 @@ async def test_single_run_is_capped_and_reports_remaining(db):
         await _log(f"old-{index}", 200 + index)
     result = await purge_expired_operation_logs(now=NOW, retention_days=180, batch_size=2, max_batches=1, vacuum=False)
     assert result["deleted"] == 2 and result["remaining"] is True  # 没删完的留给下一次
-    assert len(await OperationLog.all().values_list("id", flat=True)) == 3
+    async with with_tenant(1, reason="perf 操作日志测试校验"):
+        assert len(await OperationLog.all().values_list("id", flat=True)) == 3
 
 
 @pytest.mark.asyncio
@@ -67,7 +71,8 @@ async def test_zero_retention_disables_purge(db):
     await _log("old", 3650)
     result = await purge_expired_operation_logs(now=NOW, retention_days=0)
     assert result["deleted"] == 0 and result["vacuumed"] is False
-    assert len(await OperationLog.all()) == 1
+    async with with_tenant(1, reason="perf 操作日志测试校验"):
+        assert len(await OperationLog.all()) == 1
 
 
 @pytest.mark.asyncio

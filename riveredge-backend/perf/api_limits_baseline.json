@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-04T19:47:25",
-  "git_commit": "bbf765f91",
+  "generated_at": "2026-12-09T22:06:30",
+  "git_commit": "224b307c61",
   "recommended_max": 200,
   "files": {
     "src/apps/ind_foreign_trade/api/router.py": {
@@ -15,19 +15,11 @@
       "unbounded": 0,
       "over_200": 2
     },
-    "src/apps/kuaiai/api/actions.py": {
-      "unbounded": 1,
-      "over_200": 0
-    },
-    "src/apps/kuaiai/api/documents.py": {
+    "src/apps/kuaiai/api/operations.py": {
       "unbounded": 0,
       "over_200": 0
     },
-    "src/apps/kuaiai/api/knowledge.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaiai/api/training.py": {
+    "src/apps/kuaiai/api/router.py": {
       "unbounded": 0,
       "over_200": 0
     },
@@ -55,12 +47,28 @@
       "unbounded": 0,
       "over_200": 1
     },
+    "src/apps/kuaicaiwu/api/finance/fund_transfers.py": {
+      "unbounded": 0,
+      "over_200": 1
+    },
+    "src/apps/kuaicaiwu/api/finance/other_expense_applications.py": {
+      "unbounded": 0,
+      "over_200": 0
+    },
+    "src/apps/kuaicaiwu/api/finance/other_expenses.py": {
+      "unbounded": 0,
+      "over_200": 0
+    },
+    "src/apps/kuaicaiwu/api/finance/other_incomes.py": {
+      "unbounded": 0,
+      "over_200": 0
+    },
     "src/apps/kuaicaiwu/api/finance/partner_statements.py": {
       "unbounded": 0,
       "over_200": 0
     },
     "src/apps/kuaicaiwu/api/finance/payables.py": {
-      "unbounded": 1,
+      "unbounded": 0,
       "over_200": 0
     },
     "src/apps/kuaicaiwu/api/finance/payment_refunds.py": {
@@ -84,7 +92,7 @@
       "over_200": 0
     },
     "src/apps/kuaicaiwu/api/finance/receivables.py": {
-      "unbounded": 1,
+      "unbounded": 0,
       "over_200": 0
     },
     "src/apps/kuaicaiwu/api/finance/sales_invoices.py": {
@@ -156,10 +164,6 @@
       "over_200": 1
     },
     "src/apps/kuaiiot/api/tags.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaioa/api/leave.py": {
       "unbounded": 0,
       "over_200": 0
     },
@@ -236,14 +240,6 @@
       "over_200": 0
     },
     "src/apps/kuaiplm/api/trial_flows.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaireport/api/dashboard.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaireport/api/report.py": {
       "unbounded": 0,
       "over_200": 0
     },
@@ -427,6 +423,10 @@
       "unbounded": 0,
       "over_200": 1
     },
+    "src/apps/kuaizhizao/api/management.py": {
+      "unbounded": 0,
+      "over_200": 0
+    },
     "src/apps/kuaizhizao/api/material_calls/material_calls.py": {
       "unbounded": 0,
       "over_200": 0
@@ -446,18 +446,6 @@
     "src/apps/kuaizhizao/api/molds/molds.py": {
       "unbounded": 0,
       "over_200": 4
-    },
-    "src/apps/kuaizhizao/api/other_expense_applications/other_expense_applications.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/api/other_expenses/other_expenses.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/api/other_incomes/other_incomes.py": {
-      "unbounded": 0,
-      "over_200": 0
     },
     "src/apps/kuaizhizao/api/payment_applications/payment_applications.py": {
       "unbounded": 0,
@@ -580,7 +568,7 @@
       "over_200": 0
     },
     "src/apps/kuaizhizao/api/routes_mobile.py": {
-      "unbounded": 2,
+      "unbounded": 1,
       "over_200": 0
     },
     "src/apps/kuaizhizao/api/sales_contracts/sales_contract_terms.py": {
@@ -630,94 +618,6 @@
     "src/apps/kuaizhizao/api/tools/tools.py": {
       "unbounded": 0,
       "over_200": 1
-    },
-    "src/apps/kuaizhizao/finance/api/bank_accounts.py": {
-      "unbounded": 0,
-      "over_200": 1
-    },
-    "src/apps/kuaizhizao/finance/api/cost/cost_calculations.py": {
-      "unbounded": 0,
-      "over_200": 1
-    },
-    "src/apps/kuaizhizao/finance/api/cost/cost_rules.py": {
-      "unbounded": 0,
-      "over_200": 1
-    },
-    "src/apps/kuaizhizao/finance/api/cost/standard_costs.py": {
-      "unbounded": 0,
-      "over_200": 1
-    },
-    "src/apps/kuaizhizao/finance/api/document_reconciliation.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/exchange_rates.py": {
-      "unbounded": 0,
-      "over_200": 1
-    },
-    "src/apps/kuaizhizao/finance/api/finance/fund_transfers.py": {
-      "unbounded": 0,
-      "over_200": 1
-    },
-    "src/apps/kuaizhizao/finance/api/finance/partner_statements.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/finance/payables.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/finance/payment_refunds.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/finance/payments.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/finance/purchase_invoices.py": {
-      "unbounded": 1,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/finance/receipt_refunds.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/finance/receipts.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/finance/receivables.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/finance/sales_invoices.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/finance_notes.py": {
-      "unbounded": 0,
-      "over_200": 1
-    },
-    "src/apps/kuaizhizao/finance/api/finance_settlement.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/fixed_assets.py": {
-      "unbounded": 0,
-      "over_200": 1
-    },
-    "src/apps/kuaizhizao/finance/api/gl.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/prepayments.py": {
-      "unbounded": 0,
-      "over_200": 0
-    },
-    "src/apps/kuaizhizao/finance/api/tax.py": {
-      "unbounded": 0,
-      "over_200": 0
     },
     "src/apps/master_data/api/batch_serial_rules.py": {
       "unbounded": 0,
@@ -778,6 +678,10 @@
     "src/apps/master_data/api/warehouse.py": {
       "unbounded": 0,
       "over_200": 3
+    },
+    "src/apps/spoke_wheel/api/router.py": {
+      "unbounded": 0,
+      "over_200": 0
     },
     "src/core/api/ai/router.py": {
       "unbounded": 0,
