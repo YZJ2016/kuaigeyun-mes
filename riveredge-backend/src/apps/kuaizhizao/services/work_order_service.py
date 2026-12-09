@@ -2526,15 +2526,27 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             )
 
         async def _load_split_meta():
-            if (work_order.status or "") != "split" or work_order.parent_work_order_id is not None:
-                return None, None
+            if work_order.parent_work_order_id is not None:
+                return None, None, None
             remaining = await self.compute_split_remaining_quantity(tenant_id, work_order_id)
             child_count = await WorkOrder.filter(
                 tenant_id=tenant_id,
                 parent_work_order_id=work_order_id,
                 deleted_at__isnull=True,
             ).count()
-            return remaining, child_count
+            allocated_serial_nos: List[str] = []
+            child_rows = await WorkOrder.filter(
+                tenant_id=tenant_id,
+                parent_work_order_id=work_order_id,
+                deleted_at__isnull=True,
+            ).only("planned_serial_no", "confirmed_serial_no")
+            for child_row in child_rows:
+                sn = WorkOrderTrackingService.effective_serial_no(child_row)
+                if sn:
+                    allocated_serial_nos.append(sn)
+            if (work_order.status or "") != "split" and child_count == 0 and not allocated_serial_nos:
+                return None, None, None
+            return remaining, child_count, allocated_serial_nos or None
 
         (
             product,
@@ -2587,13 +2599,25 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             from apps.kuaizhizao.utils.material_unit_utils import build_work_order_unit_fields
 
             response = response.model_copy(update=build_work_order_unit_fields(product, work_order))
+            response = response.model_copy(
+                update={
+                    "product_serial_managed": bool(getattr(product, "serial_managed", False)),
+                }
+            )
         else:
             response.manufacturing_mode = "fabrication"
         if split_meta and split_meta[0] is not None:
-            remaining, child_count = split_meta
+            remaining, child_count, allocated_serial_nos = split_meta
             response = response.model_copy(update={"split_remaining_quantity": remaining})
             if child_count:
                 response = response.model_copy(update={"serial_split_child_count": child_count})
+            if allocated_serial_nos:
+                response = response.model_copy(update={"allocated_serial_nos": allocated_serial_nos})
+        elif split_meta and split_meta[2]:
+            _, child_count, allocated_serial_nos = split_meta
+            if child_count:
+                response = response.model_copy(update={"serial_split_child_count": child_count})
+            response = response.model_copy(update={"allocated_serial_nos": allocated_serial_nos})
         response = response.model_copy(
             update=WorkOrderTrackingService.tracking_fields_for_response(work_order)
         )
@@ -3436,7 +3460,9 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 if wo.product_id and wo.product_id in material_by_product:
                     from apps.kuaizhizao.utils.material_unit_utils import build_work_order_unit_fields
 
-                    item_dict.update(build_work_order_unit_fields(material_by_product[wo.product_id], wo))
+                    mat_row = material_by_product[wo.product_id]
+                    item_dict.update(build_work_order_unit_fields(mat_row, wo))
+                    item_dict["product_serial_managed"] = bool(getattr(mat_row, "serial_managed", False))
 
                 if wo.work_order_group_id:
                     gid = wo.work_order_group_id

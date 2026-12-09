@@ -388,6 +388,10 @@ class WorkOrderResponse(WorkOrderBase):
     serial_split_child_count: Optional[int] = Field(
         None, description="序列号自动拆分子工单数量（仅父单）"
     )
+    allocated_serial_nos: Optional[List[str]] = Field(
+        None,
+        description="已拆分子工单占用的投产序列号（拆单弹窗展示用）",
+    )
     capabilities: Optional[WorkOrderCapabilities] = Field(
         None, description="业务态动作能力（document_action_policy）"
     )
@@ -411,6 +415,10 @@ class WorkOrderResponse(WorkOrderBase):
     )
     display_unqualified_quantity: Optional[Decimal] = Field(
         None, description="不合格数量（生产单位）"
+    )
+    product_serial_managed: Optional[bool] = Field(
+        None,
+        description="产品物料是否启用序列号管理（详情/拆分弹窗用）",
     )
 
 
@@ -581,6 +589,11 @@ class WorkOrderListResponse(BaseSchema):
     )
     planned_serial_no: Optional[str] = Field(None, description="计划序列号（列表 SN+ 展示）")
     confirmed_serial_no: Optional[str] = Field(None, description="确认序列号")
+    effective_serial_no: Optional[str] = Field(None, description="有效序列号（确认优先）")
+    product_serial_managed: Optional[bool] = Field(
+        None,
+        description="产品物料是否启用序列号管理（列表 SN 与拆分能力）",
+    )
 
 
 class MaterialShortageItem(BaseModel):
@@ -746,17 +759,15 @@ class WorkOrderSplitRequest(BaseModel):
     """工单拆分请求Schema"""
     split_type: str = Field(
         ...,
-        description=(
-            "拆分类型：仅 quantity（按数量拆分）可成功。"
-            "operation（按工序拆分）为 Deprecated-never，不在可成功契约内，服务端拒绝且本期不实现。"
-        ),
+        description="拆分类型：quantity（按数量）、serial（按投产序列号，每件一张子工单）或 operation（按工序）",
     )
     split_quantities: Optional[list[Decimal]] = Field(None, description="按数量拆分：每个拆分工单的数量列表")
     split_count: Optional[int] = Field(None, description="按数量拆分：拆分成几个工单（等量拆分）")
-    operation_ids: Optional[list[int]] = Field(
+    split_serial_nos: Optional[list[str]] = Field(
         None,
-        description="Deprecated-never：按工序拆分不在可成功契约内，本字段不参与拆分。",
+        description="按投产序列号拆分：每个序列号生成一张 qty=1 子工单",
     )
+    operation_ids: Optional[list[int]] = Field(None, description="按工序拆分：要拆分到新工单的工序ID列表")
     remarks: Optional[str] = Field(None, description="拆分备注")
 
 
@@ -789,6 +800,8 @@ class WorkOrderOperationBase(BaseSchema):
     planned_end_date: Optional[datetime] = Field(None, description="计划结束时间")
     standard_time: Optional[Decimal] = Field(None, description="标准工时（小时/件）")
     setup_time: Optional[Decimal] = Field(None, description="准备时间（小时）")
+    piece_rate: Optional[Decimal] = Field(None, description="工价")
+    work_requirement: Optional[str] = Field(None, description="作业要求")
     
     # 派工信息
     assigned_worker_id: Optional[int] = Field(None, description="分配的员工ID（主责/兼容，取 assigned_worker_ids 首项）")
