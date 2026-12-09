@@ -10983,6 +10983,11 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         delivery_id: int,
         submitted_by: int,
     ) -> SalesDeliveryResponse:
+        """内部一键：草稿直接进入待审核或免审通过。页面提交走 commit。"""
+        from apps.kuaizhizao.services.document_action_policy.warehouse_outbound_hub import (
+            assert_outbound_hub_capability,
+        )
+
         delivery = await SalesDelivery.get_or_none(
             id=delivery_id,
             tenant_id=tenant_id,
@@ -10990,9 +10995,93 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         )
         if not delivery:
             raise NotFoundError(f"销售出库单不存在: {delivery_id}")
+        item_count = await SalesDeliveryItem.filter(
+            tenant_id=tenant_id, delivery_id=delivery_id, deleted_at__isnull=True
+        ).count()
+        assert_outbound_hub_capability(
+            delivery, "submit", outbound_type="sales_delivery", has_items=item_count > 0
+        )
         status = str(delivery.status or "").strip()
         if status == "待审核":
             return await self.get_sales_delivery_by_id(tenant_id, delivery_id)
+        return await self._enter_sales_delivery_review(tenant_id, delivery_id, submitted_by, delivery)
+
+    async def commit_sales_delivery(
+        self,
+        tenant_id: int,
+        delivery_id: int,
+        submitted_by: int,
+    ) -> SalesDeliveryResponse:
+        """草稿/已驳回 → 已提交（review_status 单轴，不动业务 status，不启动审批）。"""
+        from apps.kuaizhizao.constants import DocumentStatus, is_submitted_status
+        from apps.kuaizhizao.services.document_action_policy.warehouse_outbound_hub import (
+            assert_outbound_hub_capability,
+        )
+
+        delivery = await SalesDelivery.get_or_none(
+            id=delivery_id,
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        )
+        if not delivery:
+            raise NotFoundError(f"销售出库单不存在: {delivery_id}")
+        if is_submitted_status(str(delivery.review_status or "")):
+            return await self.get_sales_delivery_by_id(tenant_id, delivery_id)
+        item_count = await SalesDeliveryItem.filter(
+            tenant_id=tenant_id, delivery_id=delivery_id, deleted_at__isnull=True
+        ).count()
+        assert_outbound_hub_capability(
+            delivery, "submit", outbound_type="sales_delivery", has_items=item_count > 0
+        )
+        await SalesDelivery.filter(tenant_id=tenant_id, id=delivery_id).update(
+            review_status=DocumentStatus.SUBMITTED,
+            reviewer_id=None,
+            reviewer_name=None,
+            review_time=None,
+            review_remarks=None,
+            updated_by=submitted_by,
+        )
+        return await self.get_sales_delivery_by_id(tenant_id, delivery_id)
+
+    async def submit_sales_delivery_for_review(
+        self,
+        tenant_id: int,
+        delivery_id: int,
+        submitted_by: int,
+    ) -> SalesDeliveryResponse:
+        """已提交 → 待审核或免审通过（须先 commit）。"""
+        from apps.kuaizhizao.constants import is_submitted_status
+
+        delivery = await SalesDelivery.get_or_none(
+            id=delivery_id,
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        )
+        if not delivery:
+            raise NotFoundError(f"销售出库单不存在: {delivery_id}")
+        if not is_submitted_status(str(delivery.review_status or "")):
+            raise BusinessLogicError("请先提交销售出库单，再提交审核")
+        return await self._enter_sales_delivery_review(tenant_id, delivery_id, submitted_by, delivery)
+
+    async def _enter_sales_delivery_review(
+        self,
+        tenant_id: int,
+        delivery_id: int,
+        submitted_by: int,
+        delivery: SalesDelivery,
+    ) -> SalesDeliveryResponse:
+        # 重入护栏：已在审批流程中的单据直接返回，避免重复启动审批实例
+        review = str(delivery.review_status or "").strip()
+        if review == "待审核":
+            from core.services.approval.approval_instance_service import ApprovalInstanceService
+
+            st = await ApprovalInstanceService.get_approval_status(
+                tenant_id=tenant_id,
+                entity_type="sales_delivery",
+                entity_id=delivery_id,
+            )
+            if st.get("has_flow"):
+                return await self.get_sales_delivery_by_id(tenant_id, delivery_id)
 
         audit_required = await self.business_config_service.check_audit_required(
             tenant_id, "sales_delivery"
@@ -11009,6 +11098,7 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
             )
             return await self.get_sales_delivery_by_id(tenant_id, delivery_id)
 
+        status = str(delivery.status or "").strip()
         if status not in ("草稿", "待出库"):
             raise BusinessLogicError(f"当前状态不可提交审核: {status or '-'}")
 
@@ -19132,6 +19222,63 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                 )
         return result
 
+    async def commit_sales_return(
+        self,
+        tenant_id: int,
+        return_id: int,
+        submitted_by: int,
+    ) -> SalesReturnResponse:
+        """草稿/已驳回 → 已提交（review_status 单轴，不启动审批）。"""
+        from apps.kuaizhizao.constants import DocumentStatus, is_submitted_status
+        from apps.kuaizhizao.services.document_action_policy.sales_return import (
+            assert_sales_return_capability,
+        )
+
+        return_obj = await SalesReturn.get_or_none(
+            id=return_id,
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        )
+        if not return_obj:
+            raise NotFoundError(f"销售退货单不存在: {return_id}")
+        if is_submitted_status(str(return_obj.review_status or "")):
+            return await self.get_sales_return_by_id(tenant_id, return_id)
+        item_count = await SalesReturnItem.filter(tenant_id=tenant_id, return_id=return_id).count()
+        assert_sales_return_capability(
+            return_obj,
+            "submit",
+            has_items=item_count > 0,
+        )
+        await SalesReturn.filter(tenant_id=tenant_id, id=return_id).update(
+            review_status=DocumentStatus.SUBMITTED,
+            reviewer_id=None,
+            reviewer_name=None,
+            review_time=None,
+            review_remarks=None,
+            updated_by=submitted_by,
+        )
+        return await self.get_sales_return_by_id(tenant_id, return_id)
+
+    async def submit_sales_return_for_review(
+        self,
+        tenant_id: int,
+        return_id: int,
+        submitted_by: int,
+    ) -> SalesReturnResponse:
+        """已提交 → 待审核或免审通过（须先 commit）。"""
+        from apps.kuaizhizao.constants import is_submitted_status
+
+        return_obj = await SalesReturn.get_or_none(
+            id=return_id,
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        )
+        if not return_obj:
+            raise NotFoundError(f"销售退货单不存在: {return_id}")
+        if not is_submitted_status(str(return_obj.review_status or "")):
+            raise BusinessLogicError("请先提交销售退货单，再提交审核")
+        return await self._enter_sales_return_review(tenant_id, return_id, submitted_by, return_obj)
+
     async def submit_sales_return(
         self,
         tenant_id: int,
@@ -19156,7 +19303,16 @@ class SalesReturnService(AppBaseService[SalesReturn]):
             has_items=item_count > 0,
             audit_required=audit_required,
         )
+        return await self._enter_sales_return_review(tenant_id, return_id, submitted_by, return_obj)
 
+    async def _enter_sales_return_review(
+        self,
+        tenant_id: int,
+        return_id: int,
+        submitted_by: int,
+        return_obj: SalesReturn,
+    ) -> SalesReturnResponse:
+        audit_required = await BusinessConfigService().check_audit_required(tenant_id, "sales_return")
         review = str(return_obj.review_status or "").strip()
         if review == "待审核":
             from core.services.approval.approval_instance_service import ApprovalInstanceService
@@ -22229,6 +22385,63 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
             "return_code": first["return_code"],
             "returns": returns_out,
         }
+    async def commit_purchase_return(
+        self,
+        tenant_id: int,
+        return_id: int,
+        submitted_by: int,
+    ) -> PurchaseReturnResponse:
+        """草稿/已驳回 → 已提交（review_status 单轴，不启动审批）。"""
+        from apps.kuaizhizao.constants import DocumentStatus, is_submitted_status
+        from apps.kuaizhizao.services.document_action_policy.purchase_return import (
+            assert_purchase_return_capability,
+        )
+
+        return_obj = await PurchaseReturn.get_or_none(
+            id=return_id,
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        )
+        if not return_obj:
+            raise NotFoundError(f"采购退货单不存在: {return_id}")
+        if is_submitted_status(str(return_obj.review_status or "")):
+            return await self.get_purchase_return_by_id(tenant_id, return_id)
+        item_count = await PurchaseReturnItem.filter(tenant_id=tenant_id, return_id=return_id).count()
+        assert_purchase_return_capability(
+            return_obj,
+            "submit",
+            has_items=item_count > 0,
+        )
+        await PurchaseReturn.filter(tenant_id=tenant_id, id=return_id).update(
+            review_status=DocumentStatus.SUBMITTED,
+            reviewer_id=None,
+            reviewer_name=None,
+            review_time=None,
+            review_remarks=None,
+            updated_by=submitted_by,
+        )
+        return await self.get_purchase_return_by_id(tenant_id, return_id)
+
+    async def submit_purchase_return_for_review(
+        self,
+        tenant_id: int,
+        return_id: int,
+        submitted_by: int,
+    ) -> PurchaseReturnResponse:
+        """已提交 → 待审核或免审通过（须先 commit）。"""
+        from apps.kuaizhizao.constants import is_submitted_status
+
+        return_obj = await PurchaseReturn.get_or_none(
+            id=return_id,
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        )
+        if not return_obj:
+            raise NotFoundError(f"采购退货单不存在: {return_id}")
+        if not is_submitted_status(str(return_obj.review_status or "")):
+            raise BusinessLogicError("请先提交采购退货单，再提交审核")
+        return await self._enter_purchase_return_review(tenant_id, return_id, submitted_by, return_obj)
+
     async def submit_purchase_return(
         self,
         tenant_id: int,
@@ -22255,7 +22468,16 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
             has_items=item_count > 0,
             audit_required=audit_required,
         )
+        return await self._enter_purchase_return_review(tenant_id, return_id, submitted_by, return_obj)
 
+    async def _enter_purchase_return_review(
+        self,
+        tenant_id: int,
+        return_id: int,
+        submitted_by: int,
+        return_obj: PurchaseReturn,
+    ) -> PurchaseReturnResponse:
+        audit_required = await BusinessConfigService().check_audit_required(tenant_id, "purchase_return")
         review = str(return_obj.review_status or "").strip()
         if review == "待审核":
             from core.services.approval.approval_instance_service import ApprovalInstanceService

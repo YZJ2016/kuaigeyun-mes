@@ -231,7 +231,9 @@ async def _dispatch_sales_delivery(
 
     svc = SalesDeliveryService()
     if action == "submit":
-        return await svc.submit_sales_delivery(tenant_id, entity_id, user_id)
+        return await svc.commit_sales_delivery(tenant_id, entity_id, user_id)
+    if action == "submit_review":
+        return await svc.submit_sales_delivery_for_review(tenant_id, entity_id, user_id)
     if action == "approve":
         return await svc.approve_sales_delivery(tenant_id, entity_id, user_id)
     if action == "reject":
@@ -309,7 +311,9 @@ async def _dispatch_sales_return(
 
     svc = SalesReturnService()
     if action == "submit":
-        return await svc.submit_sales_return(tenant_id, entity_id, user_id)
+        return await svc.commit_sales_return(tenant_id, entity_id, user_id)
+    if action == "submit_review":
+        return await svc.submit_sales_return_for_review(tenant_id, entity_id, user_id)
     if action == "approve":
         return await svc.approve_sales_return(tenant_id, entity_id, user_id)
     if action == "reject":
@@ -335,7 +339,9 @@ async def _dispatch_purchase_return(
 
     svc = PurchaseReturnService()
     if action == "submit":
-        return await svc.submit_purchase_return(tenant_id, entity_id, user_id)
+        return await svc.commit_purchase_return(tenant_id, entity_id, user_id)
+    if action == "submit_review":
+        return await svc.submit_purchase_return_for_review(tenant_id, entity_id, user_id)
     if action == "approve":
         return await svc.approve_purchase_return(tenant_id, entity_id, user_id)
     if action == "reject":
