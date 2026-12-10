@@ -380,3 +380,24 @@ async def test_system_parameter_get_parameter_value_caches_missing_and_invalidat
             val3 = await SystemParameterService.get_parameter_value(1, "missing_key", default={})
         assert val3 == {"apps": {"kuaiai": True}}
         assert counter.count == 0
+
+
+@pytest.mark.asyncio
+async def test_reporting_statistics_empty_skips_extra_queries_when_no_breakdowns():
+    from apps.kuaizhizao.services.reporting_service import ReportingService
+
+    await init_sqlite_models("apps.kuaizhizao.models.reporting_record")
+    try:
+        async with with_tenant(1, reason="test"):
+            async with count_queries() as counter:
+                stats = await ReportingService().get_reporting_statistics(
+                    tenant_id=1,
+                    include_breakdowns=False,
+                )
+            assert stats["total_count"] == 0
+            assert stats["total_reported_quantity"] == 0.0
+            assert stats["qualification_rate"] == 0
+            # 空区间且 include_breakdowns=False 时仅 1 次汇总 SQL，不再查站点配置/分组明细
+            assert counter.count == 1
+    finally:
+        await Tortoise.close_connections()

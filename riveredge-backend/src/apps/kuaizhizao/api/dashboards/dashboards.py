@@ -183,14 +183,12 @@ class StatisticsResponse(BaseModel):
     quality: dict = Field(default_factory=dict, description="质量统计")
 
 
-async def build_equipment_dashboard_summary(
+def _build_equipment_dashboard_count_specs(
     tenant_id: int,
     *,
     start_utc: Optional[datetime] = None,
     end_utc: Optional[datetime] = None,
-) -> dict:
-    """工作台设备指标：在册、故障、待校验、区间维保次数、可用率。"""
-    import asyncio
+) -> list:
     from apps.kuaizhizao.models.equipment import Equipment
     from apps.kuaizhizao.models.maintenance_plan import MaintenanceExecution
 
@@ -202,13 +200,6 @@ async def build_equipment_dashboard_summary(
     ).exclude(status__in=["报废", "停用", "scrapped", "disabled"])
     faulty_statuses = ["维修中", "故障", "maintenance", "fault"]
 
-    q_total = equipment_base.count()
-    q_faulty = equipment_base.filter(status__in=faulty_statuses).count()
-    q_calibration = equipment_base.filter(
-        needs_calibration=True,
-        next_calibration_date__isnull=False,
-        next_calibration_date__lte=now_date,
-    ).count()
     maintenance_q = MaintenanceExecution.filter(
         tenant_id=tenant_id,
         deleted_at__isnull=True,
@@ -217,12 +208,26 @@ async def build_equipment_dashboard_summary(
         maintenance_q = maintenance_q.filter(execution_date__gte=start_utc)
     if end_utc:
         maintenance_q = maintenance_q.filter(execution_date__lt=end_utc)
-    q_maintenance = maintenance_q.count()
 
-    total_count, faulty_count, calibration_needed, maintenance_tasks = await asyncio.gather(
-        q_total, q_faulty, q_calibration, q_maintenance
-    )
+    return [
+        equipment_base,
+        equipment_base.filter(status__in=faulty_statuses),
+        equipment_base.filter(
+            needs_calibration=True,
+            next_calibration_date__isnull=False,
+            next_calibration_date__lte=now_date,
+        ),
+        maintenance_q,
+    ]
 
+
+def _format_equipment_dashboard_summary(
+    *,
+    total_count: int,
+    faulty_count: int,
+    calibration_needed: int,
+    maintenance_tasks: int,
+) -> dict:
     total_count = int(total_count or 0)
     faulty_count = int(faulty_count or 0)
     calibration_needed = int(calibration_needed or 0)
@@ -249,6 +254,30 @@ async def build_equipment_dashboard_summary(
         "today_maintenance_tasks": maintenance_tasks,
         "oee": average_oee,
     }
+
+
+async def build_equipment_dashboard_summary(
+    tenant_id: int,
+    *,
+    start_utc: Optional[datetime] = None,
+    end_utc: Optional[datetime] = None,
+) -> dict:
+    """工作台设备指标：在册、故障、待校验、区间维保次数、可用率。"""
+    from core.utils.multi_count import count_many
+
+    total_count, faulty_count, calibration_needed, maintenance_tasks = await count_many(
+        _build_equipment_dashboard_count_specs(
+            tenant_id,
+            start_utc=start_utc,
+            end_utc=end_utc,
+        )
+    )
+    return _format_equipment_dashboard_summary(
+        total_count=total_count,
+        faulty_count=faulty_count,
+        calibration_needed=calibration_needed,
+        maintenance_tasks=maintenance_tasks,
+    )
 
 
 class DashboardResponse(BaseModel):
@@ -316,20 +345,53 @@ async def get_todos(
     # 每种来源独立 fetcher：内部自己 try/except，不会互相拖累；一次 gather 并发所有
     # 首次 cache miss 时耗时 ≈ max(单表查询) 而不是 sum（从 ~500ms 降到 ~50ms 级别）
     allowed_prefixes = await resolve_allowed_todo_prefixes(current_user, tenant_id)
+    module_prefixes = (
+        MODULE_TODO_ID_PREFIXES.get(module.strip().lower())
+        if module and module.strip()
+        else None
+    )
 
     async def _gated(prefix: str, fetcher) -> List[TodoItem]:
         if prefix not in allowed_prefixes:
+            return []
+        if module_prefixes is not None and prefix not in module_prefixes:
             return []
         return await fetcher()
 
     async def _fetch_work_orders() -> List[TodoItem]:
         try:
-            work_orders, _total = await WorkOrderService().list_work_orders(
+            # 轻量直查待办卡片所需列，避免 list_work_orders 的 18 条关联表/进度回填 SQL
+            from apps.kuaizhizao.services.kuaizhizao_data_scope import apply_kuaizhizao_list_scope
+
+            wo_query = WorkOrder.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+                parent_work_order_id__isnull=True,
+                status="released",
+            ).filter(
+                Q(group_role__isnull=True)
+                | Q(group_role__in=["root", "component", "outsource_component"]),
+            )
+            wo_query = await apply_kuaizhizao_list_scope(
+                wo_query,
                 tenant_id=tenant_id,
                 current_user=current_user,
-                status="released",
-                skip=0,
-                limit=limit,
+                resource="kuaizhizao:work-order",
+            )
+            work_orders = (
+                await wo_query.only(
+                    "id",
+                    "code",
+                    "product_name",
+                    "quantity",
+                    "work_center_name",
+                    "planned_start_date",
+                    "planned_end_date",
+                    "created_at",
+                )
+                .order_by("-created_at")
+                .limit(limit)
+                .all()
             )
             out: List[TodoItem] = []
             for wo in work_orders:
@@ -1152,33 +1214,202 @@ async def get_todos(
             logger.error(f"获取审批待办失败: {e}")
             return []
 
-    results = await _asyncio.gather(
+    # 22 个单据待办来源先通过 1 条 count_many SQL 预筛，仅对有待办的表拉取明细，
+    # 避免空表并发 25 条 SELECT * 打满连接池并拖慢同屏 /statistics 等并发请求。
+    from core.utils.multi_count import count_many
+    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+    from apps.kuaizhizao.models.finished_goods_receipt import FinishedGoodsReceipt
+    from apps.kuaizhizao.models.production_return import ProductionReturn
+    from apps.kuaizhizao.models.other_inbound import OtherInbound
+    from apps.kuaizhizao.models.material_borrow import MaterialBorrow
+    from apps.kuaizhizao.models.material_return import MaterialReturn
+    from apps.kuaizhizao.models.material_call_request import MaterialCallRequest
+    from apps.kuaizhizao.models.receipt_notice import ReceiptNotice
+    from apps.kuaizhizao.models.production_picking import ProductionPicking
+    from apps.kuaizhizao.models.sales_delivery import SalesDelivery
+    from apps.kuaizhizao.models.other_outbound import OtherOutbound
+    from apps.kuaizhizao.models.purchase_return import PurchaseReturn
+    from apps.kuaizhizao.models.shipment_notice import ShipmentNotice
+    from apps.kuaizhizao.models.sales_return import SalesReturn
+    from apps.kuaizhizao.models.equipment_fault import EquipmentFault
+    from apps.kuaizhizao.models.incoming_inspection import IncomingInspection
+    from apps.kuaizhizao.models.process_inspection import ProcessInspection
+    from apps.kuaizhizao.models.finished_goods_inspection import FinishedGoodsInspection
+    from apps.kuaizhizao.services.document_action_policy.warehouse_inbound_hub import (
+        _INBOUND_PENDING_STATUSES,
+    )
+
+    inbound_statuses = tuple(_INBOUND_PENDING_STATUSES)
+    prescreen_candidates = [
+        (
+            "exception_material_",
+            MaterialShortageException.filter(tenant_id=tenant_id, status__in=ACTIVE_EXCEPTION_STATUSES),
+            _fetch_material_shortages,
+        ),
+        (
+            "exception_delay_",
+            DeliveryDelayException.filter(tenant_id=tenant_id, status__in=ACTIVE_EXCEPTION_STATUSES),
+            _fetch_delivery_delays,
+        ),
+        (
+            "exception_quality_",
+            QualityException.filter(
+                tenant_id=tenant_id,
+                status__in=ACTIVE_QUALITY_EXCEPTION_STATUSES,
+                deleted_at__isnull=True,
+            ),
+            _fetch_quality_exceptions,
+        ),
+        (
+            "inventory_alert_",
+            InventoryAlert.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+                status__in=["pending", "processing"],
+            ),
+            _fetch_inventory_alerts,
+        ),
+        (
+            "purchase_receipt_",
+            PurchaseReceipt.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+                status__in=inbound_statuses,
+            ),
+            _fetch_purchase_receipts,
+        ),
+        (
+            "finished_goods_receipt_",
+            FinishedGoodsReceipt.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+                status__in=inbound_statuses,
+            ),
+            _fetch_finished_goods_receipts,
+        ),
+        (
+            "production_return_",
+            ProductionReturn.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待退料"),
+            _fetch_production_returns,
+        ),
+        (
+            "other_inbound_",
+            OtherInbound.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+                status__in=inbound_statuses,
+            ),
+            _fetch_other_inbounds,
+        ),
+        (
+            "material_borrow_",
+            MaterialBorrow.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待借出"),
+            _fetch_material_borrows,
+        ),
+        (
+            "material_return_",
+            MaterialReturn.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待归还"),
+            _fetch_material_returns,
+        ),
+        (
+            "material_call_",
+            MaterialCallRequest.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="pending"),
+            _fetch_material_calls,
+        ),
+        (
+            "receipt_notice_",
+            ReceiptNotice.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待收货"),
+            _fetch_receipt_notices,
+        ),
+        (
+            "production_picking_",
+            ProductionPicking.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待领料"),
+            _fetch_production_pickings,
+        ),
+        (
+            "sales_delivery_",
+            SalesDelivery.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待出库"),
+            _fetch_sales_deliveries,
+        ),
+        (
+            "other_outbound_",
+            OtherOutbound.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待出库"),
+            _fetch_other_outbounds,
+        ),
+        (
+            "purchase_return_",
+            PurchaseReturn.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待退货"),
+            _fetch_purchase_returns,
+        ),
+        (
+            "shipment_notice_",
+            ShipmentNotice.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待发货"),
+            _fetch_shipment_notices,
+        ),
+        (
+            "sales_return_",
+            SalesReturn.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待退货"),
+            _fetch_sales_returns,
+        ),
+        (
+            "equipment_fault_",
+            EquipmentFault.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待处理"),
+            _fetch_equipment_faults,
+        ),
+        (
+            "inspection_incoming_",
+            IncomingInspection.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待检验"),
+            _fetch_incoming_inspections,
+        ),
+        (
+            "inspection_process_",
+            ProcessInspection.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待检验"),
+            _fetch_process_inspections,
+        ),
+        (
+            "inspection_finished_",
+            FinishedGoodsInspection.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="待检验"),
+            _fetch_finished_inspections,
+        ),
+    ]
+
+    active_candidates = [
+        (prefix, qs, fetcher)
+        for prefix, qs, fetcher in prescreen_candidates
+        if prefix in allowed_prefixes
+        and (module_prefixes is None or prefix in module_prefixes)
+    ]
+
+    async def _run_prescreen() -> Optional[List[int]]:
+        if not active_candidates:
+            return []
+        try:
+            return await count_many([qs for _, qs, _ in active_candidates])
+        except Exception as exc:  # noqa: BLE001 — 预筛异常时回落直接拉取
+            logger.warning("待办预筛 count_many 失败，回落逐表拉取: {}", exc)
+            return None
+
+    approval_items, work_order_items, prescreen_counts = await _asyncio.gather(
         _fetch_approval_tasks(),
         _gated("work_order_", _fetch_work_orders),
-        _gated("exception_material_", _fetch_material_shortages),
-        _gated("exception_delay_", _fetch_delivery_delays),
-        _gated("exception_quality_", _fetch_quality_exceptions),
-        _gated("inventory_alert_", _fetch_inventory_alerts),
-        _gated("purchase_receipt_", _fetch_purchase_receipts),
-        _gated("finished_goods_receipt_", _fetch_finished_goods_receipts),
-        _gated("production_return_", _fetch_production_returns),
-        _gated("other_inbound_", _fetch_other_inbounds),
-        _gated("material_borrow_", _fetch_material_borrows),
-        _gated("material_return_", _fetch_material_returns),
-        _gated("material_call_", _fetch_material_calls),
-        _gated("receipt_notice_", _fetch_receipt_notices),
-        _gated("production_picking_", _fetch_production_pickings),
-        _gated("sales_delivery_", _fetch_sales_deliveries),
-        _gated("other_outbound_", _fetch_other_outbounds),
-        _gated("purchase_requisition_", _fetch_purchase_requisitions),
-        _gated("purchase_return_", _fetch_purchase_returns),
-        _gated("shipment_notice_", _fetch_shipment_notices),
-        _gated("sales_return_", _fetch_sales_returns),
-        _gated("equipment_fault_", _fetch_equipment_faults),
-        _gated("inspection_incoming_", _fetch_incoming_inspections),
-        _gated("inspection_process_", _fetch_process_inspections),
-        _gated("inspection_finished_", _fetch_finished_inspections),
+        _run_prescreen(),
     )
+
+    if prescreen_counts is None:
+        non_empty_fetchers = [fetcher for _, _, fetcher in active_candidates]
+    else:
+        non_empty_fetchers = [
+            fetcher
+            for (_, _, fetcher), cnt in zip(active_candidates, prescreen_counts)
+            if cnt > 0
+        ]
+
+    doc_results = (
+        await _asyncio.gather(*(fetcher() for fetcher in non_empty_fetchers))
+        if non_empty_fetchers
+        else []
+    )
+    results = [approval_items, work_order_items, *doc_results]
 
     todos: List[TodoItem] = [
         item
@@ -1318,22 +1549,18 @@ async def get_statistics(
     - 库存统计（库存总量、库存周转率、预警数量等）
     - 质量统计（合格率、不良品数量、质量异常数量等）
     """
+    import asyncio as _asyncio
     from tortoise.functions import Sum
     from apps.kuaizhizao.models.sales_order import SalesOrder
     from apps.kuaizhizao.models.sales_order_item import SalesOrderItem
     from apps.kuaizhizao.services.reporting_service import ReportingService
     from apps.kuaizhizao.services.work_order_service import WORK_ORDER_IN_PROGRESS_STATUS
+    from core.utils.multi_count import count_many
 
     start_utc, end_utc = _parse_dashboard_period_utc(date_start, date_end)
     reporting_end = (end_utc - timedelta(microseconds=1)) if end_utc else None
 
     statistics = StatisticsResponse()
-
-    reporting_stats = await ReportingService().get_reporting_statistics(
-        tenant_id=tenant_id,
-        date_start=start_utc,
-        date_end=reporting_end,
-    )
 
     # 工单总数：区间内仍在册（创建于结束前，且未在开始前完工）。进行中：当前在制快照，不含时间窗。
     work_order_query = WorkOrder.filter(
@@ -1347,35 +1574,83 @@ async def get_statistics(
             Q(actual_end_date__isnull=True) | Q(actual_end_date__gte=start_utc)
         )
 
-    total_work_orders = await work_order_query.count()
-    completed_work_orders = await work_order_query.filter(status="completed").count()
-    in_progress_work_orders = await WorkOrder.filter(
-        tenant_id=tenant_id,
-        deleted_at__isnull=True,
-        status__in=WORK_ORDER_IN_PROGRESS_STATUS,
-    ).count()
-
-    plan_rows = await work_order_query.annotate(qty=Sum("quantity")).values("qty")
-    plan_quantity = float((plan_rows[0].get("qty") if plan_rows else None) or 0)
-
     sales_order_query = SalesOrder.filter(tenant_id=tenant_id)
     if start_utc:
         sales_order_query = sales_order_query.filter(created_at__gte=start_utc)
     if end_utc:
         sales_order_query = sales_order_query.filter(created_at__lt=end_utc)
-    order_count = await sales_order_query.count()
 
-    # SalesOrderItem 仅有 sales_order_id（无 ORM FK），先取区间内订单 ID 再计商品数
-    order_ids = await sales_order_query.values_list("id", flat=True)
-    if order_ids:
-        product_ids = await SalesOrderItem.filter(
+    count_specs = [
+        work_order_query,
+        work_order_query.filter(status="completed"),
+        WorkOrder.filter(
             tenant_id=tenant_id,
             deleted_at__isnull=True,
-            sales_order_id__in=list(order_ids),
-        ).values_list("material_id", flat=True)
-        product_count = len({pid for pid in product_ids if pid is not None})
-    else:
-        product_count = 0
+            status__in=WORK_ORDER_IN_PROGRESS_STATUS,
+        ),
+        InventoryAlert.filter(
+            tenant_id=tenant_id,
+            status="open",
+        ),
+        QualityException.filter(
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        ),
+        QualityException.filter(
+            tenant_id=tenant_id,
+            status__in=ACTIVE_QUALITY_EXCEPTION_STATUSES,
+            deleted_at__isnull=True,
+        ),
+        *_build_equipment_dashboard_count_specs(
+            tenant_id,
+            start_utc=start_utc,
+            end_utc=end_utc,
+        ),
+    ]
+
+    async def _fetch_sales_counts() -> tuple[int, int]:
+        # 直接取 ID 列表复用长度，省去多余的 sales_order_query.count() 往返
+        order_ids = list(await sales_order_query.values_list("id", flat=True))
+        if not order_ids:
+            return 0, 0
+        distinct_materials = await (
+            SalesOrderItem.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+                sales_order_id__in=order_ids,
+                material_id__isnull=False,
+            )
+            .distinct()
+            .values_list("material_id", flat=True)
+        )
+        return len(order_ids), len(distinct_materials)
+
+    # 报工汇总、10 项纯 COUNT 合并单 SQL、工单计划量 SUM、销售单/商品数并行执行
+    reporting_stats, counts, plan_rows, (order_count, product_count) = await _asyncio.gather(
+        ReportingService().get_reporting_statistics(
+            tenant_id=tenant_id,
+            date_start=start_utc,
+            date_end=reporting_end,
+            include_breakdowns=False,
+        ),
+        count_many(count_specs),
+        work_order_query.annotate(qty=Sum("quantity")).values("qty"),
+        _fetch_sales_counts(),
+    )
+
+    (
+        total_work_orders,
+        completed_work_orders,
+        in_progress_work_orders,
+        alert_count,
+        total_quality_exceptions,
+        open_quality_exceptions,
+        equip_total,
+        equip_faulty,
+        equip_calibration,
+        equip_maintenance,
+    ) = counts
+    plan_quantity = float((plan_rows[0].get("qty") if plan_rows else None) or 0)
 
     total_reported_quantity = float(reporting_stats.get("total_reported_quantity", 0) or 0)
     total_unqualified_quantity = float(reporting_stats.get("total_unqualified_quantity", 0) or 0)
@@ -1407,45 +1682,19 @@ async def get_statistics(
         "first_pass_yield_rate": round(first_pass_yield_rate, 2),
         "capacity_achievement_rate": round(capacity_achievement_rate, 2),
     }
-    
-    try:
-        # 库存统计
-        # 获取库存预警数量
-        alert_count = await InventoryAlert.filter(
-            tenant_id=tenant_id,
-            status="open",
-        ).count()
-        
-        # TODO: 实现完整的库存统计逻辑（总数量、总价值、周转率等）
-        # 当前先返回预警数量
-        statistics.inventory = {
-            "total_quantity": 0,
-            "total_value": 0,
-            "turnover_rate": 0,
-            "alert_count": alert_count,
-        }
-    except Exception as e:
-        logger.error(f"获取库存统计失败: {e}")
-        statistics.inventory = {
-            "total_quantity": 0,
-            "total_value": 0,
-            "turnover_rate": 0,
-            "alert_count": 0,
-        }
-    
-    total_quality_exceptions = await QualityException.filter(
-        tenant_id=tenant_id,
-        deleted_at__isnull=True,
-    ).count()
-    open_quality_exceptions = await QualityException.filter(
-        tenant_id=tenant_id,
-        status__in=ACTIVE_QUALITY_EXCEPTION_STATUSES,
-        deleted_at__isnull=True,
-    ).count()
-    statistics.equipment = await build_equipment_dashboard_summary(
-        tenant_id,
-        start_utc=start_utc,
-        end_utc=end_utc,
+
+    statistics.inventory = {
+        "total_quantity": 0,
+        "total_value": 0,
+        "turnover_rate": 0,
+        "alert_count": alert_count,
+    }
+
+    statistics.equipment = _format_equipment_dashboard_summary(
+        total_count=equip_total,
+        faulty_count=equip_faulty,
+        calibration_needed=equip_calibration,
+        maintenance_tasks=equip_maintenance,
     )
     statistics.quality = {
         "total_exceptions": total_quality_exceptions,
@@ -1508,7 +1757,16 @@ async def get_process_progress(
             # 只包含进行中的任务
             query = query.filter(status="in_progress")
         
-        operations = await query.all()
+        operations = await query.only(
+            "work_order_id",
+            "operation_id",
+            "operation_code",
+            "operation_name",
+            "completed_quantity",
+            "qualified_quantity",
+            "unqualified_quantity",
+            "status",
+        ).all()
         
         # 按工序名称分组统计
         process_stats = defaultdict(lambda: {
@@ -1525,13 +1783,13 @@ async def get_process_progress(
         # 获取所有相关的工单ID
         work_order_ids = list(set([op.work_order_id for op in operations]))
         
-        # 批量获取工单信息（用于获取计划数量）
+        # 批量获取工单信息（仅取计划数量，避免拉取工单全表宽列）
         work_orders = {}
         if work_order_ids:
             wo_list = await WorkOrder.filter(
                 tenant_id=tenant_id,
                 id__in=work_order_ids,
-            ).all()
+            ).only("id", "quantity").all()
             work_orders = {wo.id: wo for wo in wo_list}
         
         # 统计每个工序的数据
@@ -1837,34 +2095,56 @@ async def get_production_broadcast(
     
     - **limit**: 返回数量限制（默认10条，最多50条）
     """
+    import asyncio as _asyncio
     from apps.kuaizhizao.models.reporting_record import ReportingRecord
     from apps.kuaizhizao.models.work_order import WorkOrder
-    from datetime import datetime, timedelta
     
     try:
-        # 查询最近的报工记录（最近7天）
-        date_threshold = resolve_business_datetime() - timedelta(days=7)
+        reporting_records = (
+            await ReportingRecord.filter(
+                tenant_id=tenant_id,
+                status__in=["approved", "pending"],  # 显示已审核和待审核的报工记录
+            )
+            .only(
+                "id",
+                "work_order_id",
+                "work_order_code",
+                "worker_id",
+                "worker_name",
+                "client_channel",
+                "operation_name",
+                "reported_at",
+                "qualified_quantity",
+                "unqualified_quantity",
+            )
+            .order_by("-reported_at")
+            .limit(limit)
+            .all()
+        )
         
-        reporting_records = await ReportingRecord.filter(
-            tenant_id=tenant_id,
-            status__in=["approved", "pending"],  # 显示已审核和待审核的报工记录
-        ).order_by("-reported_at").limit(limit).all()
-        
-        # 获取相关的工单信息
-        work_order_ids = list(set([r.work_order_id for r in reporting_records if r.work_order_id]))
-        work_orders = {}
-        if work_order_ids:
+        # 并行批量获取关联工单与操作员头像（仅取所需列）
+        work_order_ids = list({r.work_order_id for r in reporting_records if r.work_order_id})
+        worker_ids = list({r.worker_id for r in reporting_records if getattr(r, "worker_id", None)})
+
+        async def _load_work_orders():
+            if not work_order_ids:
+                return {}
             wo_list = await WorkOrder.filter(
                 tenant_id=tenant_id,
                 id__in=work_order_ids,
-            ).all()
-            work_orders = {wo.id: wo for wo in wo_list}
+            ).only("id", "code", "product_code", "product_name").all()
+            return {wo.id: wo for wo in wo_list}
 
-        worker_ids = list({r.worker_id for r in reporting_records if getattr(r, "worker_id", None)})
-        avatar_by_worker_id: dict[int, Optional[str]] = {}
-        if worker_ids:
+        async def _load_avatars():
+            if not worker_ids:
+                return {}
             user_rows = await User.filter(id__in=worker_ids).only("id", "avatar").all()
-            avatar_by_worker_id = {u.id: u.avatar for u in user_rows}
+            return {u.id: u.avatar for u in user_rows}
+
+        work_orders, avatar_by_worker_id = await _asyncio.gather(
+            _load_work_orders(),
+            _load_avatars(),
+        )
 
         items = []
         for record in reporting_records:

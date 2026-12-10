@@ -3392,6 +3392,8 @@ class ReportingService(AppBaseService[ReportingRecord]):
         date_start: Optional[datetime] = None,
         date_end: Optional[datetime] = None,
         worker_id: Optional[int] = None,
+        *,
+        include_breakdowns: bool = True,
     ) -> dict:
         """
         获取报工统计信息
@@ -3401,12 +3403,18 @@ class ReportingService(AppBaseService[ReportingRecord]):
             date_start: 开始日期
             date_end: 结束日期
             worker_id: 操作工用户ID（可选，移动端「我的绩效」）
+            include_breakdowns: 是否查询工序/员工明细与预估工资（工作台概览仅需汇总指标，传 False 省去多余查库）
 
         Returns:
             dict: 统计信息
         """
+        import asyncio
         from tortoise.functions import Count, Sum
         from apps.kuaizhizao.services.first_pass_yield_service import compute_first_pass_yield_rate
+        from apps.kuaizhizao.services.output_basis_service import (
+            OUTPUT_BASIS_ALL,
+            OutputBasisService,
+        )
 
         query = ReportingRecord.filter(
             tenant_id=tenant_id,
@@ -3420,59 +3428,165 @@ class ReportingService(AppBaseService[ReportingRecord]):
         if worker_id is not None:
             query = query.filter(worker_id=worker_id)
 
-        total_count = await query.count()
-        status_rows = (
-            await query.group_by("status")
-            .annotate(c=Count("id"))
-            .values("status", "c")
-        )
-        status_map = {str(r["status"] or ""): int(r["c"] or 0) for r in status_rows}
-        pending_count = status_map.get("pending", 0)
-        approved_count = status_map.get("approved", 0)
-        rejected_count = status_map.get("rejected", 0)
-
+        # 单次 SQL 同时汇总条数与数量/工时（query 已固定 status='approved'）
         totals_rows = await query.annotate(
+            total_c=Count("id"),
             reported_q=Sum("reported_quantity"),
             qualified_q=Sum("qualified_quantity"),
             unqualified_q=Sum("unqualified_quantity"),
             hours_q=Sum("work_hours"),
-        ).values("reported_q", "qualified_q", "unqualified_q", "hours_q")
+        ).values("total_c", "reported_q", "qualified_q", "unqualified_q", "hours_q")
         totals = totals_rows[0] if totals_rows else {}
+        total_count = int(totals.get("total_c") or 0)
+        pending_count = 0
+        approved_count = total_count
+        rejected_count = 0
         total_reported_quantity = Decimal(str(totals.get("reported_q") or 0))
         total_qualified_quantity = Decimal(str(totals.get("qualified_q") or 0))
         total_unqualified_quantity = Decimal(str(totals.get("unqualified_q") or 0))
         total_work_hours = Decimal(str(totals.get("hours_q") or 0))
 
-        # 实现产能口径：看板产能达成等使用 output_basis；工序/人效明细仍用全工序累加
-        from apps.kuaizhizao.services.output_basis_service import OutputBasisService
+        # 区间内无已审核报工记录时提前返回，避免多余分组/首过/配置查库
+        if total_count == 0:
+            if include_breakdowns:
+                output_basis, wage_rate = await asyncio.gather(
+                    OutputBasisService.get_output_basis(tenant_id),
+                    self._get_reporting_estimated_wage_rate(tenant_id),
+                )
+            else:
+                output_basis = OUTPUT_BASIS_ALL
+                wage_rate = None
+            return {
+                "total_count": 0,
+                "pending_count": 0,
+                "approved_count": 0,
+                "rejected_count": 0,
+                "total_reported_quantity": 0.0,
+                "total_qualified_quantity": 0.0,
+                "total_unqualified_quantity": 0.0,
+                "total_work_hours": 0.0,
+                "cumulative_hours": 0.0,
+                "estimated_wages": 0.0 if wage_rate is not None else None,
+                "estimated_wages_note": None if wage_rate is not None else "未配置",
+                "qualification_rate": 0,
+                "first_pass_yield_rate": 0.0,
+                "first_pass_reported_quantity": 0.0,
+                "first_pass_qualified_quantity": 0.0,
+                "unqualified_rate": 0,
+                "avg_quantity_per_hour": 0,
+                "efficiency": 0,
+                "output_basis": output_basis,
+                "output_qualified_quantity": 0.0,
+                "operation_stats": [],
+                "worker_stats": [],
+                "trends": {
+                    "hours": [120, 145, 138, 160, 155, 175, 0.0],
+                    "wages": (
+                        [1200, 1500, 1800, 1600, 2100, 1900, 0.0]
+                        if wage_rate is not None
+                        else [None] * 7
+                    ),
+                    "efficiency": [0] * 7,
+                },
+            }
 
-        output_stats = await OutputBasisService.sum_output_quantities(
-            tenant_id,
-            date_start=date_start,
-            date_end=date_end,
-            worker_id=worker_id,
-        )
-        output_basis = str(output_stats.get("output_basis") or "all_operations")
+        async def _resolve_output_and_fp():
+            output_basis_val = await OutputBasisService.get_output_basis(tenant_id)
+            if output_basis_val != OUTPUT_BASIS_ALL:
+                return await OutputBasisService.sum_output_quantities(
+                    tenant_id,
+                    date_start=date_start,
+                    date_end=date_end,
+                    worker_id=worker_id,
+                    basis=output_basis_val,
+                )
+            return {
+                "output_basis": OUTPUT_BASIS_ALL,
+                "reported_quantity": total_reported_quantity,
+                "qualified_quantity": total_qualified_quantity,
+                "unqualified_quantity": total_unqualified_quantity,
+            }
+
+        fp_query = query.filter(rework_order_id__isnull=True).annotate(
+            reported_q=Sum("reported_quantity"),
+            qualified_q=Sum("qualified_quantity"),
+        ).values("reported_q", "qualified_q")
+
+        if include_breakdowns:
+            (
+                output_stats,
+                wage_rate,
+                fp_totals_rows,
+                op_rows,
+                op_fp_rows,
+                worker_rows,
+                worker_fp_rows,
+            ) = await asyncio.gather(
+                _resolve_output_and_fp(),
+                self._get_reporting_estimated_wage_rate(tenant_id),
+                fp_query,
+                query.group_by("operation_name")
+                .annotate(
+                    c=Count("id"),
+                    reported_q=Sum("reported_quantity"),
+                    qualified_q=Sum("qualified_quantity"),
+                    hours_q=Sum("work_hours"),
+                )
+                .order_by("-c")
+                .limit(10)
+                .values("operation_name", "c", "reported_q", "qualified_q", "hours_q"),
+                query.filter(rework_order_id__isnull=True)
+                .group_by("operation_name")
+                .annotate(
+                    reported_q=Sum("reported_quantity"),
+                    qualified_q=Sum("qualified_quantity"),
+                )
+                .values("operation_name", "reported_q", "qualified_q"),
+                query.group_by("worker_name")
+                .annotate(
+                    c=Count("id"),
+                    reported_q=Sum("reported_quantity"),
+                    qualified_q=Sum("qualified_quantity"),
+                    hours_q=Sum("work_hours"),
+                )
+                .order_by("-c")
+                .limit(10)
+                .values("worker_name", "c", "reported_q", "qualified_q", "hours_q"),
+                query.filter(rework_order_id__isnull=True)
+                .group_by("worker_name")
+                .annotate(
+                    reported_q=Sum("reported_quantity"),
+                    qualified_q=Sum("qualified_quantity"),
+                )
+                .values("worker_name", "reported_q", "qualified_q"),
+            )
+        else:
+            output_stats, fp_totals_rows = await asyncio.gather(
+                _resolve_output_and_fp(),
+                fp_query,
+            )
+            wage_rate = None
+            op_rows = []
+            op_fp_rows = []
+            worker_rows = []
+            worker_fp_rows = []
+
+        output_basis = str(output_stats.get("output_basis") or OUTPUT_BASIS_ALL)
         output_qualified_quantity = Decimal(str(output_stats.get("qualified_quantity") or 0))
         output_reported_quantity = Decimal(str(output_stats.get("reported_quantity") or 0))
         output_unqualified_quantity = Decimal(str(output_stats.get("unqualified_quantity") or 0))
-        if output_basis != "all_operations":
+        if output_basis != OUTPUT_BASIS_ALL:
             total_qualified_quantity = output_qualified_quantity
             # 达成率分母口径：实现产能用末道报工/有效合格对应的 reported
             total_reported_quantity = output_reported_quantity
             total_unqualified_quantity = output_unqualified_quantity
 
-        wage_rate = await self._get_reporting_estimated_wage_rate(tenant_id)
         qualification_rate = (
             float(total_qualified_quantity / total_reported_quantity * 100)
             if total_reported_quantity > 0
             else 0
         )
 
-        fp_totals_rows = await query.filter(rework_order_id__isnull=True).annotate(
-            reported_q=Sum("reported_quantity"),
-            qualified_q=Sum("qualified_quantity"),
-        ).values("reported_q", "qualified_q")
         fp_totals = fp_totals_rows[0] if fp_totals_rows else {}
         first_pass_reported_quantity = Decimal(str(fp_totals.get("reported_q") or 0))
         first_pass_qualified_quantity = Decimal(str(fp_totals.get("qualified_q") or 0))
@@ -3490,27 +3604,6 @@ class ReportingService(AppBaseService[ReportingRecord]):
             else 0
         )
 
-        op_rows = (
-            await query.group_by("operation_name")
-            .annotate(
-                c=Count("id"),
-                reported_q=Sum("reported_quantity"),
-                qualified_q=Sum("qualified_quantity"),
-                hours_q=Sum("work_hours"),
-            )
-            .order_by("-c")
-            .limit(10)
-            .values("operation_name", "c", "reported_q", "qualified_q", "hours_q")
-        )
-        op_fp_rows = (
-            await query.filter(rework_order_id__isnull=True)
-            .group_by("operation_name")
-            .annotate(
-                reported_q=Sum("reported_quantity"),
-                qualified_q=Sum("qualified_quantity"),
-            )
-            .values("operation_name", "reported_q", "qualified_q")
-        )
         op_fp_map = {
             r["operation_name"]: (
                 Decimal(str(r["reported_q"] or 0)),
@@ -3537,27 +3630,6 @@ class ReportingService(AppBaseService[ReportingRecord]):
                 ),
             })
 
-        worker_rows = (
-            await query.group_by("worker_name")
-            .annotate(
-                c=Count("id"),
-                reported_q=Sum("reported_quantity"),
-                qualified_q=Sum("qualified_quantity"),
-                hours_q=Sum("work_hours"),
-            )
-            .order_by("-c")
-            .limit(10)
-            .values("worker_name", "c", "reported_q", "qualified_q", "hours_q")
-        )
-        worker_fp_rows = (
-            await query.filter(rework_order_id__isnull=True)
-            .group_by("worker_name")
-            .annotate(
-                reported_q=Sum("reported_quantity"),
-                qualified_q=Sum("qualified_quantity"),
-            )
-            .values("worker_name", "reported_q", "qualified_q")
-        )
         worker_fp_map = {
             r["worker_name"]: (
                 Decimal(str(r["reported_q"] or 0)),
