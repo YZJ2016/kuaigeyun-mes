@@ -422,6 +422,9 @@ export default {
   'pages.dashboard.updateLog.entries.work-order-manual-bom-jump-r01.title': '工单手工子件与工序控制保存更可靠',
   'pages.dashboard.updateLog.entries.work-order-manual-bom-jump-r01.description':
     '创建和编辑工单时手工填写的 BOM 子件会随单保存并在详情、编辑和复制时恢复；无物料 BOM 但已填写子件时可正常开单。调整工序跳转和默认超报后，未报工工序会按工单头同步，避免页面显示或报工上限沿用旧值。',
+  'pages.dashboard.updateLog.entries.warehouse-doc-chain-precision-r01.title': '仓储单据链精度与审核状态修复',
+  'pages.dashboard.updateLog.entries.warehouse-doc-chain-precision-r01.description':
+    '销售订单下推出库按价类分单并精确计算金额，修复库位选择未生效与行仓变量缺陷；撤回提交纠正为两段式（审批中撤回回到已提交）；撤销审核支持流程重开回落待审核；采购入库已提交或审核中禁止改删；批次管理物料出库确认自动填充唯一批次；多单位物料出入库单位规范化；借料详情展示可用序列号。',
   'pages.dashboard.updateLog.entries.warehouse-notice-push-price-type-r01.title': '发货通知下推销售出库按价类分单',
   'pages.dashboard.updateLog.entries.warehouse-notice-push-price-type-r01.description':
     '发货通知下推销售出库时按客户与价格类型分组合并，价类正确落到出库单头；修复明细行备注未随单传递的问题；仓储各单据列表补齐审核状态列显示。',
