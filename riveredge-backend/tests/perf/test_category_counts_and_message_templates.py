@@ -16,6 +16,7 @@ from core.models.resource_category import RESOURCE_TYPE_MESSAGE_TEMPLATE, Resour
 from core.services.messaging.message_template_service import MessageTemplateService
 from core.services.resource.resource_category_service import ResourceCategoryService
 from core.services.system.installed_feature_scope import message_template_code_visible_for_installed_apps
+from infra.domain.tenant_context import with_tenant
 
 from query_budget import assert_constant_query_count, count_queries, init_sqlite_models
 
@@ -26,7 +27,8 @@ ALL_APPS = {"kuaizhizao", "kuaiplm", "haoligo", "kuaicaiwu", "master-data"}
 @pytest_asyncio.fixture
 async def db():
     await init_sqlite_models("core.models.resource_category", "core.models.message_template")
-    yield
+    async with with_tenant(TENANT, reason="perf 分类计数与消息模板测试"):
+        yield
     await Tortoise.close_connections()
 
 

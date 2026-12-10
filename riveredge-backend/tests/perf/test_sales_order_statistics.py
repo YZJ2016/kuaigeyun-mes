@@ -13,6 +13,7 @@ from tortoise import Tortoise
 
 from apps.kuaizhizao.models.sales_order import SalesOrder
 from apps.kuaizhizao.services.sales_order_statistics_service import collect_sales_order_statistics
+from infra.domain.tenant_context import with_tenant
 
 from query_budget import assert_constant_query_count, count_queries, init_sqlite_models
 
@@ -146,7 +147,8 @@ async def _scenario() -> None:
 @pytest_asyncio.fixture
 async def db():
     await init_sqlite_models("apps.kuaizhizao.models.sales_order")
-    yield
+    async with with_tenant(TENANT, reason="perf 销售订单统计测试"):
+        yield
     await Tortoise.close_connections()
 
 

@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-04T19:46:10",
-  "git_commit": "bbf765f91",
+  "generated_at": "2026-12-09T22:06:37",
+  "git_commit": "224b307c61",
   "scope": "src/**/*.py",
-  "total": 369,
+  "total": 1091,
   "files": {
     "src/apps/ind_electronics/services/esd_seed_service.py": [
       93
@@ -29,28 +29,55 @@
       121
     ],
     "src/apps/ind_foreign_trade/api/router.py": [
-      547
+      530
     ],
     "src/apps/ind_relay/api/router.py": [
-      297,
-      305
+      272,
+      283
     ],
-    "src/apps/kuaiai/retrieval/chunk_store.py": [
-      29
+    "src/apps/kuaiai/services/agent_scene_service.py": [
+      816,
+      886,
+      1309,
+      1322
     ],
-    "src/apps/kuaiai/services/faq_seed_service.py": [
-      27
+    "src/apps/kuaiai/services/chat_service.py": [
+      558
     ],
-    "src/apps/kuaiai/services/suggestion_service.py": [
-      157,
-      253
+    "src/apps/kuaiai/services/checkpoint_saver.py": [
+      262
+    ],
+    "src/apps/kuaiai/services/corpus_service.py": [
+      269
+    ],
+    "src/apps/kuaiai/services/grant_service.py": [
+      166
+    ],
+    "src/apps/kuaiai/services/hitl_service.py": [
+      473
+    ],
+    "src/apps/kuaiai/services/pulse/equipment.py": [
+      257
+    ],
+    "src/apps/kuaiai/services/pulse/inventory.py": [
+      82
+    ],
+    "src/apps/kuaiai/services/pulse/production.py": [
+      78
+    ],
+    "src/apps/kuaiai/services/pulse/quality.py": [
+      84
+    ],
+    "src/apps/kuaiai/services/pulse/sales.py": [
+      120
     ],
     "src/apps/kuaicaiwu/api/finance/sales_invoices.py": [
-      842
+      365,
+      995
     ],
     "src/apps/kuaicaiwu/services/bank_account_service.py": [
-      479,
-      568
+      554,
+      659
     ],
     "src/apps/kuaicaiwu/services/cost_service.py": [
       229,
@@ -66,23 +93,24 @@
     ],
     "src/apps/kuaicaiwu/services/fa_depreciation_service.py": [
       88,
-      221
+      226
     ],
     "src/apps/kuaicaiwu/services/finance_integration_hooks.py": [
-      236
+      295
     ],
     "src/apps/kuaicaiwu/services/finance_service.py": [
-      172,
-      1191,
-      1871,
-      2628,
-      2794,
-      2924,
-      3030
+      208,
+      939,
+      1089,
+      1492,
+      2268,
+      3072,
+      3238,
+      3368,
+      3474
     ],
     "src/apps/kuaicaiwu/services/finance_voucher_correction.py": [
-      101,
-      174
+      306
     ],
     "src/apps/kuaicaiwu/services/gl/balance_service.py": [
       141,
@@ -102,75 +130,161 @@
       172
     ],
     "src/apps/kuaicaiwu/services/gl/coa_service.py": [
-      208,
-      260
+      219,
+      271
     ],
     "src/apps/kuaicaiwu/services/gl/integration_service.py": [
-      373
+      375
     ],
     "src/apps/kuaicaiwu/services/gl/phase2_service.py": [
-      97
+      96
     ],
     "src/apps/kuaicaiwu/services/gl/transfer_service.py": [
-      182,
-      311
+      185,
+      316
     ],
     "src/apps/kuaicaiwu/services/inventory_cost_service.py": [
-      342,
-      358,
-      389,
-      427
+      369,
+      414,
+      452
     ],
     "src/apps/kuaicaiwu/services/invoice_merge_allocation_repair.py": [
       265,
-      330
+      337
     ],
     "src/apps/kuaicaiwu/services/invoice_service.py": [
       56
+    ],
+    "src/apps/kuaicaiwu/services/invoice_settlement_mode_migration_service.py": [
+      284,
+      405
     ],
     "src/apps/kuaicaiwu/services/management_report_service.py": [
       296
     ],
     "src/apps/kuaicaiwu/services/merge_settlement_service.py": [
-      403,
-      527
+      447,
+      587
+    ],
+    "src/apps/kuaicaiwu/services/misc_voucher_service.py": [
+      59
+    ],
+    "src/apps/kuaicaiwu/services/other_expense_application_service.py": [
+      255,
+      369,
+      776,
+      825
+    ],
+    "src/apps/kuaicaiwu/services/other_expense_service.py": [
+      496,
+      690
+    ],
+    "src/apps/kuaicaiwu/services/other_income_service.py": [
+      136,
+      233
+    ],
+    "src/apps/kuaicaiwu/services/partner_statement_line_service.py": [
+      179
+    ],
+    "src/apps/kuaicaiwu/services/partner_statement_service.py": [
+      1479,
+      2224,
+      2227,
+      2357,
+      2642
+    ],
+    "src/apps/kuaicaiwu/services/payable_prepayment_apply_service.py": [
+      144,
+      202,
+      547
+    ],
+    "src/apps/kuaicaiwu/services/payable_pull_service.py": [
+      646
+    ],
+    "src/apps/kuaicaiwu/services/payment_advance_service.py": [
+      66
+    ],
+    "src/apps/kuaicaiwu/services/payment_pull_service.py": [
+      731,
+      1012,
+      1243,
+      1308,
+      1402,
+      1487,
+      1555,
+      1594,
+      1626,
+      1852
     ],
     "src/apps/kuaicaiwu/services/payment_refund_service.py": [
       467,
       585
     ],
     "src/apps/kuaicaiwu/services/posting_service.py": [
-      76,
-      200,
-      295,
-      350,
-      528,
-      531
+      88,
+      212,
+      307,
+      361,
+      539,
+      542
     ],
     "src/apps/kuaicaiwu/services/price_settlement_service.py": [
       321,
       451
+    ],
+    "src/apps/kuaicaiwu/services/purchase_invoice_detail_occupancy.py": [
+      317
+    ],
+    "src/apps/kuaicaiwu/services/purchase_invoice_detail_post_approve.py": [
+      188
+    ],
+    "src/apps/kuaicaiwu/services/purchase_invoice_pull_service.py": [
+      1672,
+      1922,
+      1965
+    ],
+    "src/apps/kuaicaiwu/services/purchase_order_finance_lifecycle.py": [
+      457
     ],
     "src/apps/kuaicaiwu/services/purchase_receipt_finance_occupancy_backfill.py": [
       128,
       168
     ],
     "src/apps/kuaicaiwu/services/purchase_receipt_finance_pull_lines.py": [
-      140
+      635
     ],
     "src/apps/kuaicaiwu/services/purchase_receipt_line_finance_occupancy_service.py": [
-      191,
-      384
+      233,
+      416,
+      477,
+      503
+    ],
+    "src/apps/kuaicaiwu/services/purchase_settlement.py": [
+      492,
+      885
+    ],
+    "src/apps/kuaicaiwu/services/receipt_pull_service.py": [
+      705,
+      878,
+      1027
     ],
     "src/apps/kuaicaiwu/services/receipt_refund_service.py": [
       469,
       588
     ],
+    "src/apps/kuaicaiwu/services/receivable_pull_service.py": [
+      783,
+      981
+    ],
     "src/apps/kuaicaiwu/services/return_open_balance_offset_service.py": [
-      220,
-      304,
-      377,
-      460
+      319,
+      403,
+      579,
+      662
+    ],
+    "src/apps/kuaicaiwu/services/sales_delivery_line_finance_occupancy_service.py": [
+      101,
+      134
     ],
     "src/apps/kuaicaiwu/services/tax/tax_coa_service.py": [
       68
@@ -179,13 +293,13 @@
       45
     ],
     "src/apps/kuaicaiwu/services/voucher_template_service.py": [
-      173
+      202
     ],
     "src/apps/kuaiconnect/api/datasets/datasets.py": [
-      184
+      186
     ],
     "src/apps/kuaiconnect/services/document_push/kingdee_production_report_push_service.py": [
-      347
+      352
     ],
     "src/apps/kuaiconnect/services/document_push/kingdee_sales_order_push_service.py": [
       114
@@ -232,7 +346,7 @@
       611
     ],
     "src/apps/kuaiconnect/services/inbound_sync/reporting_sync_service.py": [
-      277
+      281
     ],
     "src/apps/kuaiconnect/services/inbound_sync/sales_order_sync_service.py": [
       508,
@@ -268,63 +382,103 @@
     ],
     "src/apps/kuaiiot/services/alert_service.py": [
       82,
-      199
+      199,
+      469
     ],
     "src/apps/kuaiiot/services/command_service.py": [
-      236,
-      299
+      241,
+      304,
+      555,
+      665
     ],
     "src/apps/kuaiiot/services/connector_service.py": [
       32
     ],
+    "src/apps/kuaiiot/services/control_service.py": [
+      217,
+      275
+    ],
+    "src/apps/kuaiiot/services/delivery_service.py": [
+      26
+    ],
     "src/apps/kuaiiot/services/device_lifecycle_service.py": [
-      27
+      25
     ],
     "src/apps/kuaiiot/services/device_service.py": [
-      130
+      115
     ],
     "src/apps/kuaiiot/services/edge_agent_lifecycle_service.py": [
       22
     ],
+    "src/apps/kuaiiot/services/edge_config_service.py": [
+      557,
+      584
+    ],
     "src/apps/kuaiiot/services/equipment_ops_feed_service.py": [
       25
     ],
+    "src/apps/kuaiiot/services/group_service.py": [
+      31
+    ],
+    "src/apps/kuaiiot/services/ingest_service.py": [
+      411
+    ],
+    "src/apps/kuaiiot/services/line_clear_service.py": [
+      235
+    ],
     "src/apps/kuaiiot/services/mqtt_device_discovery.py": [
-      231
+      232
     ],
     "src/apps/kuaiiot/services/mqtt_subscriber_service.py": [
-      304
+      51,
+      110,
+      197
+    ],
+    "src/apps/kuaiiot/services/offline_alert_service.py": [
+      79
     ],
     "src/apps/kuaiiot/services/product_service.py": [
-      218
+      232,
+      460,
+      538,
+      550
     ],
     "src/apps/kuaiiot/services/tag_apply_helper.py": [
       18
     ],
     "src/apps/kuaiiot/services/tag_template_service.py": [
-      35
+      37,
+      105
+    ],
+    "src/apps/kuaiiot/workflows/functions/connection_health_workflow.py": [
+      16
+    ],
+    "src/apps/kuaiiot/workflows/functions/retention_workflow.py": [
+      15
     ],
     "src/apps/kuaioa/services/attendance_service.py": [
-      152,
-      972,
-      1620,
-      1634,
-      1661,
-      1691,
-      1815,
-      1862,
-      1904
+      793,
+      1105,
+      1172,
+      1327,
+      1526,
+      1582,
+      1621,
+      1669
     ],
     "src/apps/kuaioa/services/employee_service.py": [
-      245
+      219,
+      385
     ],
     "src/apps/kuaioa/services/form_request_issue_service.py": [
       152,
       178
     ],
     "src/apps/kuaioa/services/payroll_service.py": [
-      949,
-      1146
+      730,
+      843,
+      952,
+      993
     ],
     "src/apps/kuaioa/services/training_reminder_service.py": [
       278
@@ -338,8 +492,8 @@
       401
     ],
     "src/apps/kuaiplm/services/bom_collaboration_service.py": [
-      195,
-      278
+      211,
+      299
     ],
     "src/apps/kuaiplm/services/engineering_change_service.py": [
       203,
@@ -366,11 +520,11 @@
       615
     ],
     "src/apps/kuaiplm/services/material_review_service.py": [
-      156,
-      220
+      172,
+      241
     ],
     "src/apps/kuaiplm/services/product_firmware_service.py": [
-      557
+      571
     ],
     "src/apps/kuaiplm/services/production_file_service.py": [
       501,
@@ -378,39 +532,32 @@
       779
     ],
     "src/apps/kuaiplm/services/rd_project_deliverable_system_archive_service.py": [
-      239,
-      282
+      215
     ],
     "src/apps/kuaiplm/services/rd_project_service.py": [
-      384,
-      453,
-      521,
+      383,
+      452,
+      522,
       575,
       592,
       623,
-      1534,
-      1555
+      1448,
+      1469
     ],
     "src/apps/kuaiplm/services/rd_project_system_archive_service.py": [
-      299
+      196
     ],
     "src/apps/kuaiplm/services/trial_flow_service.py": [
-      211,
-      234
+      209,
+      232
     ],
     "src/apps/kuaiplm/utils/gate_template_seed.py": [
       49,
       71,
       80
     ],
-    "src/apps/kuaireport/services/menu_mount.py": [
-      28
-    ],
-    "src/apps/kuaireport/services/share_governance_service.py": [
-      88
-    ],
-    "src/apps/kuaireport/services/subscription_service.py": [
-      155
+    "src/apps/kuaireport/services/system_report_dataset_service.py": [
+      761
     ],
     "src/apps/kuaivision/services/edge_runtime_service.py": [
       55,
@@ -425,213 +572,6 @@
     ],
     "src/apps/kuaivision/services/sample_service.py": [
       205
-    ],
-    "src/apps/kuaizhizao/finance/api/finance/sales_invoices.py": [
-      355,
-      984
-    ],
-    "src/apps/kuaizhizao/finance/services/bank_account_service.py": [
-      506,
-      616
-    ],
-    "src/apps/kuaizhizao/finance/services/cost_service.py": [
-      229,
-      317,
-      581,
-      1458,
-      1634,
-      1694,
-      1966,
-      2294,
-      2392,
-      2440
-    ],
-    "src/apps/kuaizhizao/finance/services/fa_depreciation_service.py": [
-      88,
-      221
-    ],
-    "src/apps/kuaizhizao/finance/services/finance_integration_hooks.py": [
-      274
-    ],
-    "src/apps/kuaizhizao/finance/services/finance_service.py": [
-      227,
-      950,
-      1095,
-      1448,
-      2217,
-      3053,
-      3219,
-      3349,
-      3455
-    ],
-    "src/apps/kuaizhizao/finance/services/finance_voucher_correction.py": [
-      307
-    ],
-    "src/apps/kuaizhizao/finance/services/gl/balance_service.py": [
-      141,
-      184,
-      228,
-      268,
-      605,
-      690
-    ],
-    "src/apps/kuaizhizao/finance/services/gl/cash_flow_classify.py": [
-      47
-    ],
-    "src/apps/kuaizhizao/finance/services/gl/cashier_service.py": [
-      122,
-      126,
-      162,
-      172
-    ],
-    "src/apps/kuaizhizao/finance/services/gl/coa_service.py": [
-      219,
-      271
-    ],
-    "src/apps/kuaizhizao/finance/services/gl/integration_service.py": [
-      375
-    ],
-    "src/apps/kuaizhizao/finance/services/gl/phase2_service.py": [
-      97
-    ],
-    "src/apps/kuaizhizao/finance/services/gl/transfer_service.py": [
-      185,
-      316
-    ],
-    "src/apps/kuaizhizao/finance/services/inventory_cost_service.py": [
-      367,
-      412,
-      450
-    ],
-    "src/apps/kuaizhizao/finance/services/invoice_merge_allocation_repair.py": [
-      265,
-      330
-    ],
-    "src/apps/kuaizhizao/finance/services/invoice_service.py": [
-      56
-    ],
-    "src/apps/kuaizhizao/finance/services/invoice_settlement_mode_migration_service.py": [
-      240,
-      342
-    ],
-    "src/apps/kuaizhizao/finance/services/management_report_service.py": [
-      296
-    ],
-    "src/apps/kuaizhizao/finance/services/merge_settlement_service.py": [
-      417,
-      541
-    ],
-    "src/apps/kuaizhizao/finance/services/partner_statement_line_service.py": [
-      178
-    ],
-    "src/apps/kuaizhizao/finance/services/partner_statement_service.py": [
-      1449,
-      2174,
-      2177,
-      2307,
-      2577
-    ],
-    "src/apps/kuaizhizao/finance/services/payable_prepayment_apply_service.py": [
-      144,
-      202,
-      545
-    ],
-    "src/apps/kuaizhizao/finance/services/payable_pull_service.py": [
-      487
-    ],
-    "src/apps/kuaizhizao/finance/services/payment_advance_service.py": [
-      80
-    ],
-    "src/apps/kuaizhizao/finance/services/payment_pull_service.py": [
-      758,
-      1038,
-      1269,
-      1330,
-      1420,
-      1503,
-      1571,
-      1610,
-      1642,
-      1867
-    ],
-    "src/apps/kuaizhizao/finance/services/payment_refund_service.py": [
-      470,
-      588
-    ],
-    "src/apps/kuaizhizao/finance/services/posting_service.py": [
-      88,
-      212,
-      307,
-      361,
-      539,
-      542
-    ],
-    "src/apps/kuaizhizao/finance/services/price_settlement_service.py": [
-      321,
-      451
-    ],
-    "src/apps/kuaizhizao/finance/services/purchase_invoice_detail_occupancy.py": [
-      316
-    ],
-    "src/apps/kuaizhizao/finance/services/purchase_invoice_detail_post_approve.py": [
-      184
-    ],
-    "src/apps/kuaizhizao/finance/services/purchase_invoice_pull_service.py": [
-      1656,
-      1904,
-      1947
-    ],
-    "src/apps/kuaizhizao/finance/services/purchase_order_finance_lifecycle.py": [
-      457
-    ],
-    "src/apps/kuaizhizao/finance/services/purchase_receipt_finance_occupancy_backfill.py": [
-      128,
-      168
-    ],
-    "src/apps/kuaizhizao/finance/services/purchase_receipt_finance_pull_lines.py": [
-      635
-    ],
-    "src/apps/kuaizhizao/finance/services/purchase_receipt_line_finance_occupancy_service.py": [
-      225,
-      408,
-      469,
-      495
-    ],
-    "src/apps/kuaizhizao/finance/services/purchase_settlement.py": [
-      495,
-      887
-    ],
-    "src/apps/kuaizhizao/finance/services/receipt_pull_service.py": [
-      706,
-      877,
-      1026
-    ],
-    "src/apps/kuaizhizao/finance/services/receipt_refund_service.py": [
-      472,
-      591
-    ],
-    "src/apps/kuaizhizao/finance/services/receivable_pull_service.py": [
-      782,
-      980
-    ],
-    "src/apps/kuaizhizao/finance/services/return_open_balance_offset_service.py": [
-      293,
-      375,
-      552,
-      634
-    ],
-    "src/apps/kuaizhizao/finance/services/sales_delivery_line_finance_occupancy_service.py": [
-      42,
-      67
-    ],
-    "src/apps/kuaizhizao/finance/services/tax/tax_coa_service.py": [
-      68
-    ],
-    "src/apps/kuaizhizao/finance/services/voucher_export_service.py": [
-      45
-    ],
-    "src/apps/kuaizhizao/finance/services/voucher_template_service.py": [
-      173
     ],
     "src/apps/kuaizhizao/migrations/migrate_computation_data.py": [
       115,
@@ -648,11 +588,11 @@
       501,
       587
     ],
-    "src/apps/kuaizhizao/scripts/seed_jinyong_org_demo.py": [
-      146,
-      168,
-      194,
-      239
+    "src/apps/kuaizhizao/scripts/sync_equipment_card_print_template.py": [
+      38
+    ],
+    "src/apps/kuaizhizao/scripts/sync_mold_card_print_template.py": [
+      38
     ],
     "src/apps/kuaizhizao/services/after_sales_spare_part_requisition_service.py": [
       85,
@@ -663,9 +603,9 @@
       223
     ],
     "src/apps/kuaizhizao/services/assembly_order_service.py": [
-      371,
-      425,
-      506
+      433,
+      506,
+      591
     ],
     "src/apps/kuaizhizao/services/assembly_template_service.py": [
       128
@@ -684,10 +624,9 @@
       312
     ],
     "src/apps/kuaizhizao/services/batching_order_service.py": [
-      112,
-      343,
-      492,
-      656
+      453,
+      625,
+      834
     ],
     "src/apps/kuaizhizao/services/coordination_board_service.py": [
       830,
@@ -698,14 +637,14 @@
       407
     ],
     "src/apps/kuaizhizao/services/cost_report_service.py": [
-      83,
-      218
+      79,
+      214
     ],
     "src/apps/kuaizhizao/services/customer_material_registration_service.py": [
-      446,
-      787,
-      885,
-      942
+      493,
+      926,
+      1056,
+      1135
     ],
     "src/apps/kuaizhizao/services/customer_pool_service.py": [
       496,
@@ -713,23 +652,23 @@
       983
     ],
     "src/apps/kuaizhizao/services/data_compensation_service.py": [
-      137,
-      147,
-      160,
-      176,
-      243
+      138,
+      148,
+      161,
+      177,
+      244
     ],
     "src/apps/kuaizhizao/services/defect_record_service.py": [
-      2411,
-      2891,
-      2936,
-      3000,
-      3047,
-      3111,
-      3155
+      2472,
+      2952,
+      2997,
+      3061,
+      3108,
+      3172,
+      3216
     ],
     "src/apps/kuaizhizao/services/delivery_notice_service.py": [
-      595
+      811
     ],
     "src/apps/kuaizhizao/services/delivery_process_template_service.py": [
       159,
@@ -754,36 +693,36 @@
       982,
       1007,
       1053,
-      1081,
-      1220,
-      1240,
-      1816,
-      1908,
-      1938,
-      1984,
-      2330,
-      2682,
-      3097,
-      3126,
-      3216,
-      3402,
-      3704,
-      3823,
-      4050,
-      4972,
-      5560,
-      7724,
-      8086
+      1228,
+      1248,
+      1824,
+      1916,
+      1946,
+      1992,
+      2342,
+      2694,
+      3109,
+      3138,
+      3228,
+      3414,
+      3716,
+      3835,
+      4062,
+      4990,
+      5578,
+      7594,
+      7825,
+      8195
     ],
     "src/apps/kuaizhizao/services/demand_replan_impact_service.py": [
       137
     ],
     "src/apps/kuaizhizao/services/demand_service.py": [
-      183,
-      977,
-      1083,
-      1803,
-      1861
+      201,
+      1003,
+      1109,
+      1839,
+      1900
     ],
     "src/apps/kuaizhizao/services/demand_source_chain_service.py": [
       87,
@@ -792,29 +731,32 @@
       312
     ],
     "src/apps/kuaizhizao/services/disassembly_order_service.py": [
-      370
+      434
     ],
     "src/apps/kuaizhizao/services/document_lifecycle_service.py": [
-      3397
+      3326
     ],
     "src/apps/kuaizhizao/services/document_relation_new_service.py": [
-      498
+      536
     ],
     "src/apps/kuaizhizao/services/document_relation_service.py": [
-      504,
-      1259,
-      1288,
-      1513,
-      1543,
-      1758,
-      1788,
-      1968,
-      2009,
-      2842,
-      2866,
-      2934,
-      2944,
-      3203
+      516,
+      1271,
+      1300,
+      1525,
+      1555,
+      1789,
+      1819,
+      1999,
+      2040,
+      2857,
+      2881,
+      2949,
+      2959,
+      3237
+    ],
+    "src/apps/kuaizhizao/services/document_staff_comment_service.py": [
+      87
     ],
     "src/apps/kuaizhizao/services/drawing_balloon_sheet_service.py": [
       105
@@ -833,29 +775,43 @@
       135,
       226
     ],
+    "src/apps/kuaizhizao/services/equipment_ops_data_generate_service.py": [
+      402,
+      412,
+      466
+    ],
     "src/apps/kuaizhizao/services/equipment_ops_service.py": [
-      601,
-      733,
-      869,
-      983,
-      1280,
-      1670
+      600,
+      732,
+      868,
+      982,
+      1279,
+      1669
     ],
     "src/apps/kuaizhizao/services/equipment_supervision_service.py": [
       152
     ],
     "src/apps/kuaizhizao/services/exception_service.py": [
-      409,
-      457,
-      662,
-      720,
-      1298,
-      1387,
-      1403,
-      1419
+      433,
+      489,
+      693,
+      751,
+      1328,
+      1417,
+      1433,
+      1449
     ],
-    "src/apps/kuaizhizao/services/finished_goods_inspection_service.py": [
-      2005
+    "src/apps/kuaizhizao/services/flow_data_generate_service.py": [
+      886,
+      1922,
+      4045,
+      4822,
+      5116,
+      5231,
+      6076,
+      6190,
+      6410,
+      6558
     ],
     "src/apps/kuaizhizao/services/freight_bill_service.py": [
       69
@@ -863,45 +819,38 @@
     "src/apps/kuaizhizao/services/freight_order_service.py": [
       560
     ],
-    "src/apps/kuaizhizao/services/incoming_inspection_service.py": [
-      1282,
-      1575,
-      2213,
-      2660,
-      2846
-    ],
     "src/apps/kuaizhizao/services/initial_data_service.py": [
-      141,
-      273,
-      343,
-      472,
-      813
+      142,
+      274,
+      344,
+      473,
+      812
     ],
     "src/apps/kuaizhizao/services/inspection_plan_service.py": [
       134,
       263
     ],
     "src/apps/kuaizhizao/services/inspection_policy_service.py": [
-      1595
+      1635
     ],
     "src/apps/kuaizhizao/services/install_execution_service.py": [
       294,
       330
     ],
     "src/apps/kuaizhizao/services/inventory_service.py": [
-      230,
-      243,
-      1137,
-      1341,
-      1697,
-      1825
+      598,
+      611,
+      1646,
+      1982,
+      2365,
+      2506
     ],
     "src/apps/kuaizhizao/services/inventory_transfer_service.py": [
-      842
+      928
     ],
     "src/apps/kuaizhizao/services/kingdee_consistency_orchestrator.py": [
-      255,
-      282
+      272,
+      298
     ],
     "src/apps/kuaizhizao/services/label_station_service.py": [
       430,
@@ -925,14 +874,13 @@
       22
     ],
     "src/apps/kuaizhizao/services/material_call_service.py": [
-      251,
-      257,
-      317,
-      550,
-      700,
-      711,
-      752,
-      827
+      270,
+      276,
+      422,
+      830,
+      841,
+      882,
+      976
     ],
     "src/apps/kuaizhizao/services/material_stock_movement_service.py": [
       398,
@@ -959,64 +907,46 @@
       1079,
       1230
     ],
-    "src/apps/kuaizhizao/services/other_expense_application_service.py": [
-      255,
-      369,
-      684,
-      733
-    ],
-    "src/apps/kuaizhizao/services/other_expense_service.py": [
-      496,
-      690
-    ],
-    "src/apps/kuaizhizao/services/other_income_service.py": [
-      136,
-      233
-    ],
-    "src/apps/kuaizhizao/services/outsource_cost_service.py": [
-      328
-    ],
     "src/apps/kuaizhizao/services/outsource_material_deduction_service.py": [
-      159
+      165
     ],
     "src/apps/kuaizhizao/services/outsource_material_issue_service.py": [
-      676
-    ],
-    "src/apps/kuaizhizao/services/outsource_material_receipt_service.py": [
-      683
+      831,
+      984
     ],
     "src/apps/kuaizhizao/services/outsource_settlement_service.py": [
-      596,
-      694,
-      737,
-      788,
-      908,
-      1076,
-      1086
+      586,
+      684,
+      726,
+      777,
+      896,
+      1064,
+      1074
     ],
     "src/apps/kuaizhizao/services/packing_binding_service.py": [
-      572
+      662,
+      710,
+      714
     ],
     "src/apps/kuaizhizao/services/packing_hu_operations.py": [
-      77,
-      330,
-      389,
-      407,
-      414
+      85,
+      343,
+      402,
+      420,
+      427
     ],
     "src/apps/kuaizhizao/services/payment_application_pull_service.py": [
-      504,
-      784
+      511,
+      799
     ],
     "src/apps/kuaizhizao/services/payment_application_service.py": [
-      168,
-      191,
-      257,
-      351,
-      542,
-      969,
-      997,
-      1062
+      193,
+      278,
+      460,
+      657,
+      993,
+      1021,
+      1125
     ],
     "src/apps/kuaizhizao/services/plan_source_line_fulfillment.py": [
       287,
@@ -1024,7 +954,7 @@
       482
     ],
     "src/apps/kuaizhizao/services/print_service.py": [
-      1082
+      889
     ],
     "src/apps/kuaizhizao/services/print_template_presets.py": [
       104,
@@ -1037,87 +967,74 @@
       1315,
       1423,
       1510,
-      1608,
-      1717,
-      1747,
-      1831,
-      1918,
-      1931
-    ],
-    "src/apps/kuaizhizao/services/process_inspection_service.py": [
-      649,
-      817,
-      1358
+      1608
     ],
     "src/apps/kuaizhizao/services/production_daily_service.py": [
       126
-    ],
-    "src/apps/kuaizhizao/services/production_inbound_notice_service.py": [
-      172,
-      454
     ],
     "src/apps/kuaizhizao/services/purchase_arrival_warning_service.py": [
       95
     ],
     "src/apps/kuaizhizao/services/purchase_cost_service.py": [
-      57,
-      67,
-      93
+      56,
+      66,
+      92
     ],
     "src/apps/kuaizhizao/services/purchase_inquiry_service.py": [
-      582,
-      596,
-      796,
-      814,
-      1341,
-      1466,
-      1539,
-      1858,
-      1977,
-      2035,
-      2096
+      631,
+      637,
+      841,
+      850,
+      1392,
+      1517,
+      1590,
+      1982,
+      2132,
+      2190,
+      2251
     ],
     "src/apps/kuaizhizao/services/purchase_order_change_service.py": [
-      160,
-      214,
-      568,
-      691,
-      744,
-      940,
-      1303,
-      1319,
-      1569,
-      1601
+      197,
+      258,
+      487,
+      683,
+      814,
+      867,
+      1072,
+      1435,
+      1455,
+      1736,
+      1771
     ],
     "src/apps/kuaizhizao/services/purchase_order_terms_service.py": [
       38
     ],
     "src/apps/kuaizhizao/services/purchase_requisition_service.py": [
-      190,
-      350,
-      365,
-      408,
-      494,
+      192,
+      332,
+      347,
+      390,
+      490,
       727,
-      1192,
-      1236,
-      1243,
-      1266,
-      1426,
-      3125,
-      3200,
-      3345
+      1166,
+      1210,
+      1217,
+      1240,
+      1413,
+      3057,
+      3120,
+      3264
     ],
     "src/apps/kuaizhizao/services/purchase_service.py": [
-      492,
-      1734,
-      1877,
-      2037,
-      3023,
-      3033,
-      3795,
-      4233,
-      4255
+      532,
+      1783,
+      1951,
+      2093,
+      3016,
+      3026,
+      3804,
+      4262,
+      4284
     ],
     "src/apps/kuaizhizao/services/qms_clause_link_service.py": [
       51,
@@ -1150,14 +1067,24 @@
     "src/apps/kuaizhizao/services/quality_patrol_service.py": [
       91
     ],
+    "src/apps/kuaizhizao/services/quality_service.py": [
+      1563,
+      1859,
+      2499,
+      3053,
+      3336,
+      4121,
+      4290,
+      4807,
+      6903
+    ],
     "src/apps/kuaizhizao/services/quotation_service.py": [
-      775,
-      2000,
-      2173
+      813,
+      2072,
+      2269
     ],
     "src/apps/kuaizhizao/services/receipt_notice_service.py": [
-      314,
-      1006
+      368
     ],
     "src/apps/kuaizhizao/services/repair_order_service.py": [
       91,
@@ -1169,17 +1096,17 @@
       753
     ],
     "src/apps/kuaizhizao/services/report_service.py": [
-      2891
+      2886
     ],
     "src/apps/kuaizhizao/services/reporting_service.py": [
-      475,
-      909
+      537,
+      1047
     ],
     "src/apps/kuaizhizao/services/rework_order_service.py": [
-      766,
-      803,
-      830,
-      856
+      782,
+      819,
+      846,
+      872
     ],
     "src/apps/kuaizhizao/services/rework_order_workflow.py": [
       864,
@@ -1199,70 +1126,80 @@
       771
     ],
     "src/apps/kuaizhizao/services/sales_contract_service.py": [
-      413,
-      1575,
-      1633,
-      1683,
-      2886
+      460,
+      1670,
+      1728,
+      1778,
+      3028
     ],
     "src/apps/kuaizhizao/services/sales_contract_term_service.py": [
       224
     ],
+    "src/apps/kuaizhizao/services/sales_forecast_push.py": [
+      931,
+      939,
+      991
+    ],
     "src/apps/kuaizhizao/services/sales_order_change_service.py": [
-      362,
-      406,
-      462,
-      962
+      458,
+      506,
+      562,
+      1081
     ],
     "src/apps/kuaizhizao/services/sales_order_code_sync.py": [
-      400
+      356
+    ],
+    "src/apps/kuaizhizao/services/sales_order_purchase_push.py": [
+      1326
     ],
     "src/apps/kuaizhizao/services/sales_order_service.py": [
-      4875,
-      4937,
-      5009,
-      5261,
-      6956,
-      7476,
-      7509,
-      8004
+      4829,
+      4890,
+      4961,
+      5205,
+      6678,
+      7230,
+      7272
     ],
     "src/apps/kuaizhizao/services/sales_order_terms_service.py": [
       62,
       172
     ],
     "src/apps/kuaizhizao/services/sales_review_service.py": [
-      95,
-      190,
-      648
+      114,
+      223,
+      706,
+      793
     ],
     "src/apps/kuaizhizao/services/sales_service.py": [
-      174,
-      290,
-      563,
-      656,
-      784
+      182,
+      302,
+      610,
+      706,
+      839
     ],
     "src/apps/kuaizhizao/services/scheduling_engine/greedy_rules_engine.py": [
-      470,
-      1143
+      485,
+      1158
     ],
     "src/apps/kuaizhizao/services/scheduling_rate_coverage_service.py": [
       19
     ],
     "src/apps/kuaizhizao/services/semi_finished_goods_receipt_service.py": [
-      532,
-      555,
-      829
+      696,
+      722,
+      796,
+      814,
+      1076
     ],
     "src/apps/kuaizhizao/services/service_settlement_service.py": [
       189,
       243
     ],
     "src/apps/kuaizhizao/services/shipment_notice_service.py": [
-      606,
-      1177,
-      1762
+      705,
+      1272,
+      1863
     ],
     "src/apps/kuaizhizao/services/spare_part_requisition_service.py": [
       55,
@@ -1276,7 +1213,7 @@
       381
     ],
     "src/apps/kuaizhizao/services/stocktaking_service.py": [
-      793
+      833
     ],
     "src/apps/kuaizhizao/services/supplier_eval_plan_service.py": [
       160,
@@ -1321,63 +1258,64 @@
       1856
     ],
     "src/apps/kuaizhizao/services/warehouse_service.py": [
-      1055,
-      2607,
-      3646,
-      4148,
-      4181,
+      1273,
+      2840,
+      3851,
       4398,
-      4591,
-      4741,
-      6152,
-      6463,
-      6858,
-      6885,
-      7469,
-      7907,
-      7938,
-      8316,
-      10189,
-      10923,
-      12094,
-      12339,
-      12412,
-      12473,
-      12525,
-      12570,
-      12791,
-      12854,
-      12897,
-      12989,
-      13290,
-      14788,
-      15140,
-      16086,
-      16155,
-      16185,
-      16245,
-      16664,
-      16961,
-      17726,
-      19048,
-      19072,
-      19620,
-      20114,
-      21028,
-      21592,
-      21708,
-      22803,
-      22842,
-      23490,
-      23682,
-      23713,
-      23873,
-      24399,
-      24536,
-      24564,
-      24672,
-      25376,
-      25383
+      4436,
+      4735,
+      4928,
+      5065,
+      5733,
+      6417,
+      6748,
+      7212,
+      7280,
+      7343,
+      8198,
+      8227,
+      8320,
+      8331,
+      8694,
+      10703,
+      11348,
+      12506,
+      12754,
+      12827,
+      12888,
+      12940,
+      12991,
+      13225,
+      13369,
+      13657,
+      14176,
+      15226,
+      15562,
+      16500,
+      16569,
+      16599,
+      16660,
+      17088,
+      17463,
+      18323,
+      19611,
+      19641,
+      20289,
+      22017,
+      22528,
+      22644,
+      23708,
+      23749,
+      24337,
+      24537,
+      24574,
+      24766,
+      25402,
+      25565,
+      25600,
+      25728,
+      26409,
+      26421
     ],
     "src/apps/kuaizhizao/services/warehouse_wo_outsource_pull_service.py": [
       831
@@ -1391,67 +1329,71 @@
       601,
       645,
       705,
-      820
+      821
     ],
     "src/apps/kuaizhizao/services/work_order_readiness_service.py": [
       83
     ],
     "src/apps/kuaizhizao/services/work_order_service.py": [
-      1501,
-      1631,
-      1747,
-      1794,
-      1900,
-      2244,
-      3813,
-      3964,
-      4032,
-      4115,
-      4179,
-      4202,
-      4259,
-      4345,
-      4613,
-      4757,
-      4924,
-      5826,
+      1496,
+      1616,
+      1717,
+      1764,
+      1881,
+      2232,
+      3704,
+      3855,
+      3923,
+      4006,
+      4067,
+      4154,
+      4177,
+      4236,
+      4504,
+      4648,
+      4815,
+      5644,
+      5697,
+      5768,
       5878,
-      5948,
-      6063,
-      6082,
-      6134,
-      6391,
-      6458,
-      6476,
-      6645,
-      7036,
-      7129,
-      7138,
-      8083,
-      9118,
-      9189
+      5897,
+      5949,
+      6199,
+      6266,
+      6284,
+      6453,
+      6859,
+      6952,
+      6961,
+      7849,
+      8909,
+      8982
     ],
     "src/apps/kuaizhizao/services/work_order_tracking_service.py": [
-      180,
-      311
+      181,
+      312
     ],
     "src/apps/kuaizhizao/services/work_order_tree_service.py": [
       87
     ],
     "src/apps/kuaizhizao/utils/forecast_consumption.py": [
-      186,
-      206
+      192,
+      212
     ],
     "src/apps/kuaizhizao/utils/inventory_helper.py": [
-      847,
-      951,
-      1030
+      845,
+      949,
+      1028
     ],
     "src/apps/kuaizhizao/utils/material_source_helper.py": [
-      361
+      388
     ],
     "src/apps/kuaizhizao/utils/mrp_execution_validation.py": [
       97
+    ],
+    "src/apps/master_data/scripts/activate_all_customers_suppliers.py": [
+      58,
+      61
     ],
     "src/apps/master_data/services/drawing_distribution_service.py": [
       161
@@ -1507,33 +1449,33 @@
       409,
       595,
       1386,
-      1511,
-      1947,
-      3126,
-      3137,
-      3148,
-      3548,
-      3636,
-      3815,
-      3886,
-      3988,
-      4110,
-      4555,
-      5183,
-      5189,
-      5364,
-      5753,
-      5845,
-      5871,
-      5924,
-      6160,
-      6215,
-      6536,
-      6980,
-      7129,
-      7227,
-      7513,
-      7577
+      1529,
+      1965,
+      3144,
+      3155,
+      3166,
+      3566,
+      3654,
+      3833,
+      3904,
+      4006,
+      4128,
+      4573,
+      5201,
+      5207,
+      5382,
+      5771,
+      5863,
+      5889,
+      5942,
+      6178,
+      6233,
+      6554,
+      6998,
+      7147,
+      7245,
+      7531,
+      7595
     ],
     "src/apps/master_data/services/partner_price_book_service.py": [
       684
@@ -1603,20 +1545,21 @@
       135,
       244
     ],
-    "src/core/api/data_backups/data_backups.py": [
-      95
-    ],
     "src/core/api/datasets/datasets.py": [
-      184
+      186
     ],
     "src/core/api/files/public.py": [
-      34
+      38
+    ],
+    "src/core/scripts/fix_equipment_mold_tool_code_rules.py": [
+      76,
+      81
     ],
     "src/core/services/application/api_service.py": [
       248,
-      622,
-      861,
-      1403
+      624,
+      864,
+      1457
     ],
     "src/core/services/application/api_sync_binding_refs.py": [
       102
@@ -1632,33 +1575,33 @@
       531
     ],
     "src/core/services/approval/approval_instance_service.py": [
-      1762,
-      2111,
-      2596,
-      2669,
-      3612,
-      3644,
-      3843,
-      4083,
-      4191,
-      4511,
-      5196,
-      5228
+      1766,
+      2114,
+      2599,
+      2672,
+      3634,
+      3666,
+      3893,
+      4133,
+      4241,
+      4561,
+      5246,
+      5278
     ],
     "src/core/services/approval/approval_timeout_service.py": [
-      31
+      35
     ],
     "src/core/services/authorization/permission_policy_service.py": [
-      549,
-      600,
-      904,
-      968,
-      973,
-      999
+      592,
+      643,
+      947,
+      1011,
+      1016,
+      1042
     ],
     "src/core/services/authorization/permission_sync_service.py": [
-      801,
-      809
+      850,
+      858
     ],
     "src/core/services/authorization/position_import_service.py": [
       57
@@ -1668,21 +1611,25 @@
       383
     ],
     "src/core/services/authorization/role_service.py": [
-      1160,
-      1308,
-      1339,
-      1349,
-      1371,
-      1381,
-      1389,
-      1442
+      1240,
+      1468,
+      1503,
+      1513,
+      1539,
+      1549,
+      1561,
+      1614
     ],
     "src/core/services/authorization/user_data_scope_binding_service.py": [
       102,
       117
     ],
+    "src/core/services/business/business_notification_service.py": [
+      303
+    ],
     "src/core/services/business/code_generation_service.py": [
-      298
+      299,
+      885
     ],
     "src/core/services/business/custom_field_service.py": [
       306,
@@ -1720,21 +1667,21 @@
       642
     ],
     "src/core/services/document_time_rewrite_service.py": [
-      612,
-      789,
-      849,
-      943,
-      1087,
-      1184,
-      1206,
-      1287,
-      1316
+      625,
+      802,
+      862,
+      956,
+      1100,
+      1197,
+      1219,
+      1300,
+      1329
     ],
     "src/core/services/file/file_service.py": [
-      339,
-      882,
-      953,
-      1133
+      341,
+      884,
+      955,
+      1135
     ],
     "src/core/services/file/image_tier_service.py": [
       153,
@@ -1752,7 +1699,7 @@
       681
     ],
     "src/core/services/integration/integration_config_service.py": [
-      137
+      130
     ],
     "src/core/services/integration/wecom_contact_sync_service.py": [
       174,
@@ -1766,10 +1713,10 @@
       113
     ],
     "src/core/services/logging/operation_log_retention.py": [
-      43
+      45
     ],
     "src/core/services/messaging/message_template_service.py": [
-      1579
+      1616
     ],
     "src/core/services/messaging/wecom_message_service.py": [
       50
@@ -1792,7 +1739,7 @@
       442
     ],
     "src/core/services/print/print_template_service.py": [
-      527
+      552
     ],
     "src/core/services/report_template/report_template_service.py": [
       321
@@ -1805,17 +1752,17 @@
       66
     ],
     "src/core/services/system/data_backup_service.py": [
-      386
+      443
     ],
     "src/core/services/system/language_service.py": [
       407
     ],
     "src/core/services/system/menu_service.py": [
-      218,
-      513,
-      1732,
-      1945,
-      2013
+      220,
+      524,
+      1749,
+      1962,
+      2030
     ],
     "src/core/services/system/menu_takeover_service.py": [
       112,
@@ -1833,7 +1780,7 @@
     ],
     "src/core/services/system/site_setting_service.py": [
       106,
-      371
+      372
     ],
     "src/core/services/system/system_parameter_service.py": [
       327
@@ -1842,24 +1789,22 @@
       38
     ],
     "src/core/services/user/user_service.py": [
-      270,
-      685,
-      1201,
-      1541
+      1027
     ],
     "src/core/tasks/data_backup_handlers.py": [
-      152
+      191
     ],
     "src/core/utils/integration_settings.py": [
-      267
+      293,
+      448
     ],
     "src/core/utils/query_optimizer.py": [
       405
     ],
     "src/infra/services/auth_service.py": [
-      378,
-      396,
-      737
+      408,
+      426,
+      772
     ],
     "src/infra/services/face_template_service.py": [
       105,

@@ -14,6 +14,7 @@ from loguru import logger
 from core.models.operation_log import OperationLog
 from core.utils.timezone_utils import resolve_business_datetime
 from infra.config.infra_config import infra_settings
+from infra.domain.tenant_context import unscoped
 
 BATCH_SIZE = 5000
 # 单次运行最多删 200 万行（400 批）：给白天的业务留出余量，没删完的次日继续
@@ -40,16 +41,17 @@ async def purge_expired_operation_logs(
 
     deleted = 0
     remaining = False
-    for _ in range(max_batches):
-        stale_ids = await OperationLog.filter(created_at__lt=cutoff).order_by("id").limit(batch_size).values_list(
-            "id", flat=True
-        )
-        if not stale_ids:
-            break
-        deleted += await OperationLog.filter(id__in=list(stale_ids)).delete()
-        remaining = len(stale_ids) == batch_size
-        if not remaining:
-            break
+    async with unscoped(reason="定时清理跨组织超期操作日志", resource="OperationLog"):
+        for _ in range(max_batches):
+            stale_ids = await OperationLog.filter(created_at__lt=cutoff).order_by("id").limit(batch_size).values_list(
+                "id", flat=True
+            )
+            if not stale_ids:
+                break
+            deleted += await OperationLog.filter(id__in=list(stale_ids)).delete()
+            remaining = len(stale_ids) == batch_size
+            if not remaining:
+                break
 
     vacuumed = False
     if deleted and vacuum:

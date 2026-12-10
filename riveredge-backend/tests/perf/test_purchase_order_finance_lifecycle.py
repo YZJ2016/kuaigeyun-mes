@@ -20,6 +20,7 @@ from apps.kuaicaiwu.services import purchase_order_finance_lifecycle as lifecycl
 from apps.kuaicaiwu.services.purchase_invoice_amounts import purchase_invoice_occupancy_amount
 from apps.kuaizhizao.models.document_relation import DocumentRelation
 from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+from infra.domain.tenant_context import with_tenant
 
 from query_budget import assert_constant_query_count, count_queries_for, init_sqlite_models
 
@@ -147,7 +148,8 @@ async def db():
         "apps.kuaizhizao.models.purchase_receipt",
     )
     assert finance_orm_ready(), "测试里财务管理 ORM 必须就绪，否则被测函数会走空实现"
-    yield
+    async with with_tenant(TENANT, reason="perf 采购财务生命周期测试"):
+        yield
     await Tortoise.close_connections()
 
 

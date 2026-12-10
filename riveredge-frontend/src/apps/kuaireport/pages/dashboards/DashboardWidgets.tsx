@@ -1,12 +1,21 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Table } from 'antd';
 import { AppstoreOutlined, CopyOutlined, DeleteOutlined } from '@ant-design/icons';
-import * as echarts from 'echarts';
+import type * as EChartsModule from 'echarts';
 import { apiRequest } from '../../../../services/api';
 import { useSiteLogoUrl } from '../../../../hooks/useSiteLogoUrl';
 import { SecureImage } from '../../../../components/secure-image';
 import { BoardButton, BoardTitle, IndicatorFrame, PanelFrame, accentStyle } from './boardFrames';
 import './dashboardWidgets.css';
+
+let echartsModulePromise: Promise<typeof EChartsModule> | null = null;
+
+function loadEcharts(): Promise<typeof EChartsModule> {
+  if (!echartsModulePromise) {
+    echartsModulePromise = import('echarts');
+  }
+  return echartsModulePromise;
+}
 
 /** 免登分享页下发的站点 Logo URL（后端 site_logo_url），为空时回落本地站点配置。 */
 export const SharedSiteLogoContext = createContext<string>('');
@@ -176,131 +185,139 @@ function ChartWidget({
   title?: string;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<echarts.ECharts | null>(null);
+  const chartRef = useRef<EChartsModule.ECharts | null>(null);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return undefined;
-    // 空态切回有数据时 host 是重建的新 DOM，旧 chart 绑在已脱离节点上，须 dispose 重建
-    if (chartRef.current && chartRef.current.getDom() !== host) {
-      chartRef.current.dispose();
-      chartRef.current = null;
-    }
-    if (!chartRef.current) chartRef.current = echarts.init(host);
-    const chart = chartRef.current;
-    const keys = rows.length ? Object.keys(rows[0]) : [];
-    const xField = (typeof options?.x_field === 'string' && options.x_field) || keys[0] || '';
-    const yField =
-      (typeof options?.y_field === 'string' && options.y_field) ||
-      keys.find((key) => typeof rows[0]?.[key] === 'number') ||
-      keys[1] ||
-      keys[0] ||
-      '';
-    const kind = typeof options?.chart_type === 'string' ? options.chart_type : 'line';
-    const colors = chartColors(options?.palette);
-    const categoryField = (typeof options?.category_field === 'string' && options.category_field) || xField;
-    const valueField = (typeof options?.value_field === 'string' && options.value_field) || yField;
-    const categories = rows.map((row) => String(row[categoryField] ?? row[xField] ?? ''));
-    const values = rows.map((row) => {
-      const raw = valueField in row ? row[valueField] : row[yField];
-      if (raw == null || raw === '') return null;
-      const value = Number(raw);
-      return Number.isFinite(value) ? value : null;
+    let cancelled = false;
+    let observer: ResizeObserver | null = null;
+    void loadEcharts().then((echarts) => {
+      if (cancelled) return;
+      // 空态切回有数据时 host 是重建的新 DOM，旧 chart 绑在已脱离节点上，须 dispose 重建
+      if (chartRef.current && chartRef.current.getDom() !== host) {
+        chartRef.current.dispose();
+        chartRef.current = null;
+      }
+      if (!chartRef.current) chartRef.current = echarts.init(host);
+      const chart = chartRef.current;
+      const keys = rows.length ? Object.keys(rows[0]) : [];
+      const xField = (typeof options?.x_field === 'string' && options.x_field) || keys[0] || '';
+      const yField =
+        (typeof options?.y_field === 'string' && options.y_field) ||
+        keys.find((key) => typeof rows[0]?.[key] === 'number') ||
+        keys[1] ||
+        keys[0] ||
+        '';
+      const kind = typeof options?.chart_type === 'string' ? options.chart_type : 'line';
+      const colors = chartColors(options?.palette);
+      const categoryField = (typeof options?.category_field === 'string' && options.category_field) || xField;
+      const valueField = (typeof options?.value_field === 'string' && options.value_field) || yField;
+      const categories = rows.map((row) => String(row[categoryField] ?? row[xField] ?? ''));
+      const values = rows.map((row) => {
+        const raw = valueField in row ? row[valueField] : row[yField];
+        if (raw == null || raw === '') return null;
+        const value = Number(raw);
+        return Number.isFinite(value) ? value : null;
+      });
+      const axisText = { color: 'rgba(255,255,255,0.65)' };
+      const categoryAxis = {
+        type: 'category' as const,
+        data: categories,
+        axisLabel: axisText,
+        axisLine: { lineStyle: { color: 'rgba(0,212,255,0.28)' } },
+      };
+      const valueAxis = {
+        type: 'value' as const,
+        axisLabel: axisText,
+        splitLine: { lineStyle: { color: 'rgba(0,212,255,0.12)' } },
+      };
+      const points = categories.map((name, index) => ({ name, value: values[index] })).filter(point => point.value != null);
+      let option: EChartsModule.EChartsCoreOption;
+      if (kind === 'pie' || kind === 'funnel') {
+        option = {
+          backgroundColor: 'transparent',
+          color: colors,
+          series: [{ type: kind, radius: kind === 'pie' ? '62%' : undefined, data: points, label: { color: '#fff' } }],
+        };
+      } else if (kind === 'gauge') {
+        option = {
+          backgroundColor: 'transparent',
+          series: [
+            {
+              type: 'gauge',
+              data: values[0] == null ? [] : [{ value: values[0] }],
+              detail: { color: colors[0], fontSize: 18 },
+              axisLine: { lineStyle: { color: [[1, colors[0]]] } },
+            },
+          ],
+        };
+      } else if (kind === 'liquid') {
+        const value = Math.max(0, Math.min(100, values[0] || 0));
+        option = {
+          backgroundColor: 'transparent',
+          series: [
+            {
+              type: 'pie',
+              radius: ['0%', '72%'],
+              silent: true,
+              label: { show: true, position: 'center', formatter: values[0] == null ? '—' : String(values[0]), color: '#fff', fontSize: 22 },
+              data: [
+                { value, itemStyle: { color: colors[0] }, label: { show: false } },
+                { value: Math.max(0, 100 - value), itemStyle: { color: 'rgba(255,255,255,0.08)' }, label: { show: false } },
+              ],
+            },
+          ],
+        };
+      } else if (kind === 'radar') {
+        const max = Math.max(1, ...values.filter((value): value is number => value != null));
+        option = {
+          backgroundColor: 'transparent',
+          color: colors,
+          radar: { indicator: categories.map((name) => ({ name, max })), axisName: { color: 'rgba(255,255,255,0.65)' } },
+          series: [{ type: 'radar', data: [{ value: values }] }],
+        };
+      } else if (kind === 'dualAxes') {
+        const extra = keys.find((key) => key !== yField && key !== xField && rows.some((row) => typeof row[key] === 'number')) || yField;
+        option = {
+          backgroundColor: 'transparent',
+          color: colors,
+          grid: { left: 40, right: 40, top: 16, bottom: 28 },
+          xAxis: categoryAxis,
+          yAxis: [valueAxis, { ...valueAxis, splitLine: { show: false } }],
+          series: [
+            { type: 'bar', data: values, itemStyle: { color: colors[0] } },
+            { type: 'line', yAxisIndex: 1, smooth: true, data: rows.map((row) => Number(row[extra] ?? 0)), itemStyle: { color: colors[1] } },
+          ],
+        };
+      } else {
+        const bar = kind === 'bar' || kind === 'column';
+        option = {
+          backgroundColor: 'transparent',
+          color: colors,
+          grid: { left: 40, right: 16, top: 16, bottom: 28 },
+          xAxis: categoryAxis,
+          yAxis: valueAxis,
+          series: [
+            {
+              type: kind === 'scatter' ? 'scatter' : bar ? 'bar' : 'line',
+              data: values,
+              smooth: !bar && kind !== 'scatter',
+              areaStyle: kind === 'area' ? { color: colors[0], opacity: 0.25 } : undefined,
+              itemStyle: { color: colors[0] },
+            },
+          ],
+        };
+      }
+      chart.setOption(option, true);
+      chart.resize();
+      observer = new ResizeObserver(() => chart.resize());
+      observer.observe(host);
     });
-    const axisText = { color: 'rgba(255,255,255,0.65)' };
-    const categoryAxis = {
-      type: 'category' as const,
-      data: categories,
-      axisLabel: axisText,
-      axisLine: { lineStyle: { color: 'rgba(0,212,255,0.28)' } },
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
     };
-    const valueAxis = {
-      type: 'value' as const,
-      axisLabel: axisText,
-      splitLine: { lineStyle: { color: 'rgba(0,212,255,0.12)' } },
-    };
-    const points = categories.map((name, index) => ({ name, value: values[index] })).filter(point => point.value != null);
-    let option: echarts.EChartsCoreOption;
-    if (kind === 'pie' || kind === 'funnel') {
-      option = {
-        backgroundColor: 'transparent',
-        color: colors,
-        series: [{ type: kind, radius: kind === 'pie' ? '62%' : undefined, data: points, label: { color: '#fff' } }],
-      };
-    } else if (kind === 'gauge') {
-      option = {
-        backgroundColor: 'transparent',
-        series: [
-          {
-            type: 'gauge',
-            data: values[0] == null ? [] : [{ value: values[0] }],
-            detail: { color: colors[0], fontSize: 18 },
-            axisLine: { lineStyle: { color: [[1, colors[0]]] } },
-          },
-        ],
-      };
-    } else if (kind === 'liquid') {
-      const value = Math.max(0, Math.min(100, values[0] || 0));
-      option = {
-        backgroundColor: 'transparent',
-        series: [
-          {
-            type: 'pie',
-            radius: ['0%', '72%'],
-            silent: true,
-            label: { show: true, position: 'center', formatter: values[0] == null ? '—' : String(values[0]), color: '#fff', fontSize: 22 },
-            data: [
-              { value, itemStyle: { color: colors[0] }, label: { show: false } },
-              { value: Math.max(0, 100 - value), itemStyle: { color: 'rgba(255,255,255,0.08)' }, label: { show: false } },
-            ],
-          },
-        ],
-      };
-    } else if (kind === 'radar') {
-      const max = Math.max(1, ...values.filter((value): value is number => value != null));
-      option = {
-        backgroundColor: 'transparent',
-        color: colors,
-        radar: { indicator: categories.map((name) => ({ name, max })), axisName: { color: 'rgba(255,255,255,0.65)' } },
-        series: [{ type: 'radar', data: [{ value: values }] }],
-      };
-    } else if (kind === 'dualAxes') {
-      const extra = keys.find((key) => key !== yField && key !== xField && rows.some((row) => typeof row[key] === 'number')) || yField;
-      option = {
-        backgroundColor: 'transparent',
-        color: colors,
-        grid: { left: 40, right: 40, top: 16, bottom: 28 },
-        xAxis: categoryAxis,
-        yAxis: [valueAxis, { ...valueAxis, splitLine: { show: false } }],
-        series: [
-          { type: 'bar', data: values, itemStyle: { color: colors[0] } },
-          { type: 'line', yAxisIndex: 1, smooth: true, data: rows.map((row) => Number(row[extra] ?? 0)), itemStyle: { color: colors[1] } },
-        ],
-      };
-    } else {
-      const bar = kind === 'bar' || kind === 'column';
-      option = {
-        backgroundColor: 'transparent',
-        color: colors,
-        grid: { left: 40, right: 16, top: 16, bottom: 28 },
-        xAxis: categoryAxis,
-        yAxis: valueAxis,
-        series: [
-          {
-            type: kind === 'scatter' ? 'scatter' : bar ? 'bar' : 'line',
-            data: values,
-            smooth: !bar && kind !== 'scatter',
-            areaStyle: kind === 'area' ? { color: colors[0], opacity: 0.25 } : undefined,
-            itemStyle: { color: colors[0] },
-          },
-        ],
-      };
-    }
-    chart.setOption(option, true);
-    chart.resize();
-    const observer = new ResizeObserver(() => chart.resize());
-    observer.observe(host);
-    return () => observer.disconnect();
   }, [rows, options]);
 
   useEffect(
@@ -822,42 +839,49 @@ function ParetoBarWidget({ liveWidget, options }: { liveWidget: DashboardWidget;
   const total = items.reduce((sum, item) => sum + item.value, 0) || 1;
   useEffect(() => {
     const el = hostRef.current;
-    if (!el) return;
-    const chart = echarts.getInstanceByDom(el) || echarts.init(el);
-    let acc = 0;
-    chart.setOption({
-      animation: false,
-      grid: { top: 28, left: 40, right: 44, bottom: 40 },
-      tooltip: { trigger: 'axis' },
-      xAxis: {
-        type: 'category',
-        data: items.map((i) => i.name),
-        axisLabel: { color: 'rgba(255,255,255,0.65)', rotate: items.length > 5 ? 30 : 0 },
-      },
-      yAxis: [
-        { type: 'value', axisLabel: { color: 'rgba(255,255,255,0.65)' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.08)' } } },
-        { type: 'value', max: 100, axisLabel: { color: 'rgba(255,255,255,0.45)', formatter: '{value}%' }, splitLine: { show: false } },
-      ],
-      series: [
-        { type: 'bar', data: items.map((i) => i.value), itemStyle: { color: optionText(options, 'color', '#00d4ff') }, barMaxWidth: 36 },
-        {
-          type: 'line',
-          yAxisIndex: 1,
-          smooth: true,
-          itemStyle: { color: '#faad14' },
-          data: items.map((i) => {
-            acc += i.value;
-            return Math.round((acc / total) * 1000) / 10;
-          }),
+    if (!el) return undefined;
+    let cancelled = false;
+    let chart: EChartsModule.ECharts | null = null;
+    let observer: ResizeObserver | null = null;
+    void loadEcharts().then((echarts) => {
+      if (cancelled) return;
+      chart = echarts.getInstanceByDom(el) || echarts.init(el);
+      let acc = 0;
+      chart.setOption({
+        animation: false,
+        grid: { top: 28, left: 40, right: 44, bottom: 40 },
+        tooltip: { trigger: 'axis' },
+        xAxis: {
+          type: 'category',
+          data: items.map((i) => i.name),
+          axisLabel: { color: 'rgba(255,255,255,0.65)', rotate: items.length > 5 ? 30 : 0 },
         },
-      ],
+        yAxis: [
+          { type: 'value', axisLabel: { color: 'rgba(255,255,255,0.65)' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,0.08)' } } },
+          { type: 'value', max: 100, axisLabel: { color: 'rgba(255,255,255,0.45)', formatter: '{value}%' }, splitLine: { show: false } },
+        ],
+        series: [
+          { type: 'bar', data: items.map((i) => i.value), itemStyle: { color: optionText(options, 'color', '#00d4ff') }, barMaxWidth: 36 },
+          {
+            type: 'line',
+            yAxisIndex: 1,
+            smooth: true,
+            itemStyle: { color: '#faad14' },
+            data: items.map((i) => {
+              acc += i.value;
+              return Math.round((acc / total) * 1000) / 10;
+            }),
+          },
+        ],
+      });
+      const resize = () => chart?.resize();
+      observer = new ResizeObserver(resize);
+      observer.observe(el);
     });
-    const resize = () => chart.resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(el);
     return () => {
-      observer.disconnect();
-      chart.dispose();
+      cancelled = true;
+      observer?.disconnect();
+      chart?.dispose();
     };
   }, [items, total, options.color]);
   return <div ref={hostRef} style={{ width: '100%', height: '100%', minHeight: 160 }} />;

@@ -16,6 +16,7 @@ from tortoise.expressions import Q
 from apps.kuaizhizao.models.reporting_record import ReportingRecord
 from apps.kuaizhizao.models.work_order import WorkOrder
 from apps.kuaizhizao.services.work_order_statistics_service import collect_work_order_statistics
+from infra.domain.tenant_context import with_tenant
 
 from query_budget import assert_constant_query_count, count_queries, init_sqlite_models
 
@@ -220,7 +221,8 @@ async def db():
         "apps.kuaizhizao.models.work_order",
         "apps.kuaizhizao.models.reporting_record",
     )
-    yield
+    async with with_tenant(TENANT, reason="perf 工单统计测试"):
+        yield
     await Tortoise.close_connections()
 
 
