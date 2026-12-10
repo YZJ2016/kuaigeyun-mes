@@ -391,7 +391,7 @@ class EquipmentOpsDataGenerateService:
                 {"id": t.doc_id, "issued_at": t.issued_at}
             )
         for doc_type, items in by_type.items():
-            await DocumentTimeRewriteService.rewrite_documents_at_exact_times(
+            result = await DocumentTimeRewriteService.rewrite_documents_at_exact_times(
                 tenant_id=tenant_id,
                 doc_type=doc_type,
                 items=items,
@@ -399,6 +399,13 @@ class EquipmentOpsDataGenerateService:
                 rewrite_code_date=True,
                 preserve_business_dates=False,
             )
+            failed = int(result.get("failed") or 0)
+            if failed > 0:
+                errs = result.get("errors") or []
+                sample = "；".join(str(e) for e in errs[:5])
+                raise BusinessLogicError(
+                    f"设备点检/保养业务时间改写失败（{doc_type} 失败 {failed} 条）：{sample}"
+                )
         for t in timeline:
             if not t.operation_log_id:
                 continue
@@ -854,6 +861,20 @@ class EquipmentOpsDataGenerateService:
                     skipped_bc_count += 1
                     notes.append(
                         f"点检单 {doc_no}: 采集方式 {mode} 须真实照片，已跳过"
+                    )
+                    continue
+                from apps.kuaizhizao.models.equipment_ops import (
+                    EquipmentInspectionSchemeLine,
+                )
+
+                line_cnt = await EquipmentInspectionSchemeLine.filter(
+                    tenant_id=tenant_id,
+                    scheme_id=int(scheme.id),
+                    deleted_at__isnull=True,
+                ).count()
+                if line_cnt <= 0:
+                    notes.append(
+                        f"点检单 {doc_no}: 点检方案 {getattr(scheme, 'code', scheme.id)} 无点检项，已跳过"
                     )
                     continue
                 equipment = eq_by_id.get(int(seed.equipment_id))

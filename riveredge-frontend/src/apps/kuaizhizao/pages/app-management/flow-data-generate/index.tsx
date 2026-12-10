@@ -247,17 +247,29 @@ export default function FlowDataGeneratePage() {
   }, [tenantsQuery.isError, tenantsQuery.error, message, t]);
 
   const ready = Boolean(tenantConfirmed && selectedTenantId);
+  const watchedScenarios = Form.useWatch('scenarios', form) as string[] | undefined;
+  const isDirectPurchaseMode =
+    Array.isArray(watchedScenarios) &&
+    watchedScenarios.includes('direct_purchase') &&
+    !watchedScenarios.includes('mrp_push');
 
   const ordersQuery = useQuery({
-    queryKey: ['kuaizhizao', 'flow-generate', 'eligible-orders', selectedTenantId, orderKeyword],
+    queryKey: [
+      'kuaizhizao',
+      'flow-generate',
+      'eligible-orders',
+      selectedTenantId,
+      orderKeyword,
+      isDirectPurchaseMode ? 'direct_purchase' : 'demand_computation',
+    ],
     queryFn: async () => {
       const res = await listSalesOrders({
         skip: 0,
         limit: 100,
         keyword: orderKeyword || undefined,
         view: 'options',
-        pullable_only: true,
-        pull_target: 'demand_computation',
+        pullable_only: isDirectPurchaseMode ? undefined : true,
+        pull_target: isDirectPurchaseMode ? undefined : 'demand_computation',
         list_scope: 'all',
         order_by: '-id',
       });
@@ -268,23 +280,43 @@ export default function FlowDataGeneratePage() {
           : Array.isArray((res as any)?.items)
             ? (res as any).items
             : [];
+      const auditedDirectStatuses = new Set([
+        '已审核',
+        '已确认',
+        '执行中',
+        '部分出库',
+        'AUDITED',
+        'CONFIRMED',
+        'APPROVED',
+        'IN_PROGRESS',
+        'audited',
+        'confirmed',
+        'approved',
+        'in_progress',
+      ]);
+      const filteredRows = isDirectPurchaseMode
+        ? rows.filter((o: any) => auditedDirectStatuses.has(String(o?.status || '').trim()))
+        : rows;
       return {
-        items: rows.map((o: any) => ({
-          id: Number(o.id),
-          order_code: String(o.order_code || ''),
-          order_name: o.order_name,
-          customer_name: o.customer_name,
-          status: o.status,
-          order_date: o.order_date,
-          planning_pushed_to_computation: Boolean(
-            o.planning_pushed_to_computation ?? o.pushed_to_computation,
-          ),
-          eligible: !Boolean(o.planning_pushed_to_computation ?? o.pushed_to_computation),
-          block_reason: Boolean(o.planning_pushed_to_computation ?? o.pushed_to_computation)
-            ? '已下推需求计算，请选择未下推的销售订单'
-            : null,
-        })),
-        total: Number((res as any)?.total ?? rows.length),
+        items: filteredRows.map((o: any) => {
+          const pushed = Boolean(o.planning_pushed_to_computation ?? o.pushed_to_computation);
+          return {
+            id: Number(o.id),
+            order_code: String(o.order_code || ''),
+            order_name: o.order_name,
+            customer_name: o.customer_name,
+            status: o.status,
+            order_date: o.order_date,
+            procurement_fulfillment_mode: o.procurement_fulfillment_mode,
+            planning_pushed_to_computation: pushed,
+            eligible: isDirectPurchaseMode ? true : !pushed,
+            block_reason:
+              !isDirectPurchaseMode && pushed
+                ? '已下推需求计算，请选择未下推的销售订单'
+                : null,
+          };
+        }),
+        total: isDirectPurchaseMode ? filteredRows.length : Number((res as any)?.total ?? rows.length),
       };
     },
     enabled: ready && sourceType === 'sales_order',

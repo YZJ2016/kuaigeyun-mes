@@ -534,52 +534,94 @@ class DocumentDataPolishService:
 
         rng = random.Random(seed if seed is not None else (tenant_id * 100019 + len(ids)))
 
+        from apps.kuaicaiwu.services.finance_tax import (
+            compute_purchase_order_header_amounts_from_lines,
+        )
+        from apps.kuaicaiwu.services.purchase_settlement import (
+            purchase_order_settlement_gross,
+            resolve_purchase_line_tax_rate_percent,
+            sync_purchase_receipt_header_amounts,
+        )
+        from apps.kuaizhizao.constants.price_type import normalize_price_type
+        from apps.kuaizhizao.utils.document_line_amounts import calc_document_line_amounts
+
+        po_rows = await PurchaseOrder.filter(
+            tenant_id=tenant_id, id__in=ids, deleted_at=None
+        ).all()
+        po_by_id = {int(p.id): p for p in po_rows}
+
         items = await PurchaseOrderItem.filter(
             tenant_id=tenant_id, order_id__in=ids, deleted_at=None
         ).all()
-        item_price: dict[int, Decimal] = {}
+        item_price: dict[int, tuple[Decimal, Decimal, Decimal, str]] = {}
         lines_updated = 0
         for item in items:
+            po_parent = po_by_id.get(int(item.order_id or 0))
+            pt = normalize_price_type(getattr(po_parent, "price_type", None))
+            line_tax_pct = resolve_purchase_line_tax_rate_percent(
+                line_tax_rate=getattr(item, "tax_rate", None),
+                header_tax_rate=getattr(po_parent, "tax_rate", None),
+            )
             base = estimate_unit_price(str(item.material_name or ""), str(item.unit or ""))
             factor = Decimal(str(round(0.90 + rng.random() * 0.20, 6)))
-            up = (base * factor).quantize(Decimal("0.0001"))
+            # 按订单价类生成展示单价，再走与 PurchaseService 同一口径的 calc_document_line_amounts
+            display_up = (base * factor).quantize(Decimal("0.0001"))
+            if pt == "tax_inclusive" and line_tax_pct > 0:
+                unit_excl = (
+                    display_up / (Decimal("1") + line_tax_pct / Decimal("100"))
+                ).quantize(Decimal("0.0001"))
+            else:
+                unit_excl = display_up
             qty = Decimal(str(item.ordered_quantity or 0))
-            total = (qty * up).quantize(Decimal("0.01"))
-            await PurchaseOrderItem.filter(tenant_id=tenant_id, id=int(item.id)).update(
-                unit_price=up,
-                total_price=total,
+            line_excl, _line_tax, _line_incl = calc_document_line_amounts(
+                qty, display_up, line_tax_pct, pt, 2
             )
-            item_price[int(item.id)] = up
+            # PurchaseOrderItem.total_price 与 PurchaseService 口径一致，恒为未税行合计
+            await PurchaseOrderItem.filter(tenant_id=tenant_id, id=int(item.id)).update(
+                unit_price=unit_excl,
+                display_unit_price=display_up,
+                total_price=line_excl,
+            )
+            item_price[int(item.id)] = (unit_excl, display_up, line_tax_pct, pt)
             lines_updated += 1
 
         orders_updated = 0
         for po_id in ids:
-            po = await PurchaseOrder.get_or_none(tenant_id=tenant_id, id=po_id, deleted_at=None)
+            po = po_by_id.get(po_id)
             if not po:
                 continue
             po_items = await PurchaseOrderItem.filter(
                 tenant_id=tenant_id, order_id=po_id, deleted_at=None
             ).all()
-            amt = sum((Decimal(str(i.total_price or 0)) for i in po_items), Decimal("0")).quantize(
-                Decimal("0.01")
+            line_excl_and_tax = [
+                (
+                    Decimal(str(it.total_price or 0)),
+                    resolve_purchase_line_tax_rate_percent(
+                        line_tax_rate=getattr(it, "tax_rate", None),
+                        header_tax_rate=getattr(po, "tax_rate", None),
+                    ),
+                )
+                for it in po_items
+            ]
+            # 表头 total_amount=未税总额, tax_amount=税额, net_amount=价税合计（与 PurchaseService 一致）
+            total_excl, tax_amt, total_incl, header_tax_rate = (
+                compute_purchase_order_header_amounts_from_lines(line_excl_and_tax)
             )
-            rate = Decimal(str(po.tax_rate or 0))
-            if rate == 0:
-                net, tax = amt, Decimal("0")
-            else:
-                tax = (amt * rate / (Decimal("100") + rate)).quantize(Decimal("0.01"))
-                net = (amt - tax).quantize(Decimal("0.01"))
             await PurchaseOrder.filter(tenant_id=tenant_id, id=po_id).update(
-                total_amount=amt,
-                net_amount=net,
-                tax_amount=tax,
+                total_amount=total_excl,
+                tax_amount=tax_amt,
+                net_amount=total_incl,
+                tax_rate=header_tax_rate,
             )
             orders_updated += 1
 
         receipts = await PurchaseReceipt.filter(
             tenant_id=tenant_id, purchase_order_id__in=ids, deleted_at=None
         ).all()
-        old_receipt_amt = {int(r.id): Decimal(str(r.total_amount or 0)) for r in receipts}
+        old_receipt_amt = {
+            int(r.id): Decimal(str(getattr(r, "net_amount", None) or r.total_amount or 0))
+            for r in receipts
+        }
         receipt_codes = {int(r.id): str(r.receipt_code or "") for r in receipts}
 
         receipt_items_updated = 0
@@ -588,27 +630,36 @@ class DocumentDataPolishService:
             receipt_id__in=list(old_receipt_amt.keys()) or [-1],
             deleted_at=None,
         ).all():
-            up = item_price.get(int(ri.purchase_order_item_id or 0))
-            if up is None:
+            matched_po_line = item_price.get(int(ri.purchase_order_item_id or 0))
+            if matched_po_line is None:
                 continue
+            unit_excl, display_up, po_line_rate, pt = matched_po_line
+            ri_rate = resolve_purchase_line_tax_rate_percent(
+                line_tax_rate=getattr(ri, "tax_rate", None),
+                header_tax_rate=po_line_rate,
+            )
             qty = Decimal(str(ri.receipt_quantity or 0))
+            line_excl, line_tax, line_incl = calc_document_line_amounts(
+                qty, display_up, ri_rate, pt, 2
+            )
+            # PurchaseReceiptItem.total_amount=未税行额, net_amount=价税合计（由 sync_purchase_receipt_header_amounts 统一口径）
             await PurchaseReceiptItem.filter(tenant_id=tenant_id, id=int(ri.id)).update(
-                unit_price=up,
-                total_amount=(qty * up).quantize(Decimal("0.01")),
+                unit_price=unit_excl,
+                display_unit_price=display_up,
+                total_amount=line_excl,
+                tax_amount=line_tax,
+                net_amount=line_incl,
             )
             receipt_items_updated += 1
 
         receipts_updated = 0
         new_receipt_amt: dict[int, Decimal] = {}
         for rid in old_receipt_amt:
-            rows = await PurchaseReceiptItem.filter(
-                tenant_id=tenant_id, receipt_id=rid, deleted_at=None
-            ).all()
-            amt = sum((Decimal(str(r.total_amount or 0)) for r in rows), Decimal("0")).quantize(
-                Decimal("0.01")
+            _excl, _tax, incl_gross, _changed = await sync_purchase_receipt_header_amounts(
+                tenant_id, rid, persist=True
             )
-            await PurchaseReceipt.filter(tenant_id=tenant_id, id=rid).update(total_amount=amt)
-            new_receipt_amt[rid] = amt
+            # 应付单按价税合计（gross）核对与更新
+            new_receipt_amt[rid] = incl_gross
             receipts_updated += 1
 
         payables_updated = 0
@@ -645,7 +696,7 @@ class DocumentDataPolishService:
                     ):
                         po = await PurchaseOrder.get_or_none(tenant_id=tenant_id, id=po_id)
                         if po:
-                            matched_amt = Decimal(str(po.total_amount or 0))
+                            matched_amt = purchase_order_settlement_gross(po)
                         break
 
             if matched_amt is None:

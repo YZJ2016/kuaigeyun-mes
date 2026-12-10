@@ -61,6 +61,7 @@ REWRITE_SPECS: tuple[RewriteDocSpec, ...] = (
         model_path="apps.kuaizhizao.models.work_order:WorkOrder",
         code_field="code",
         date_fields=(),
+        # actual_start_date / actual_end_date 由报工执行或 polish_work_order_times 维护，不可被回写到建单时刻
         optional_datetime_fields=("review_time", "planned_start_date", "planned_end_date"),
     ),
     RewriteDocSpec(
@@ -141,11 +142,22 @@ REWRITE_SPECS: tuple[RewriteDocSpec, ...] = (
         person_name_field="inspector_name",
     ),
     RewriteDocSpec(
+        doc_type="oqc_inspection",
+        label="出货检验",
+        model_path="apps.kuaizhizao.models.oqc_inspection:OQCInspection",
+        code_field="inspection_code",
+        date_fields=(),
+        optional_datetime_fields=("review_time", "inspection_time"),
+        person_id_field="inspector_id",
+        person_name_field="inspector_name",
+    ),
+    RewriteDocSpec(
         doc_type="outsource_work_order",
         label="委外工单",
         model_path="apps.kuaizhizao.models.outsource_work_order:OutsourceWorkOrder",
         code_field="code",
-        date_fields=(),
+        date_fields=("order_date", "required_date"),
+        # actual_start_date / actual_end_date 保留真实发料/收货时刻，不压回建单时刻
         optional_datetime_fields=("planned_start_date", "planned_end_date"),
     ),
     RewriteDocSpec(
@@ -153,7 +165,7 @@ REWRITE_SPECS: tuple[RewriteDocSpec, ...] = (
         label="工序委外单",
         model_path="apps.kuaizhizao.models.outsource_order:OutsourceOrder",
         code_field="code",
-        date_fields=(),
+        date_fields=("order_date", "required_date"),
         optional_datetime_fields=(
             "planned_start_date",
             "planned_end_date",
@@ -271,7 +283,7 @@ REWRITE_SPECS: tuple[RewriteDocSpec, ...] = (
         model_path="apps.kuaicaiwu.models.payment:Payment",
         code_field="payment_code",
         date_fields=("payment_date",),
-        optional_datetime_fields=("review_time",),
+        optional_datetime_fields=(),
     ),
     RewriteDocSpec(
         doc_type="receipt",
@@ -279,7 +291,7 @@ REWRITE_SPECS: tuple[RewriteDocSpec, ...] = (
         model_path="apps.kuaicaiwu.models.receipt:Receipt",
         code_field="receipt_code",
         date_fields=("receipt_date",),
-        optional_datetime_fields=("review_time",),
+        optional_datetime_fields=(),
     ),
     RewriteDocSpec(
         doc_type="equipment_spot_check",

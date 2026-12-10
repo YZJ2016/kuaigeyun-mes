@@ -4234,14 +4234,21 @@ class DemandComputationService(AppBaseService):
         return selected_material_ids
 
     async def _pick_random_active_supplier_id(self, tenant_id: int) -> Optional[int]:
-        """正式下推缺默认供应商时，从组织启用供应商中随机取一个。"""
+        """正式下推缺默认供应商时，从组织可用启用供应商中随机取一个（开启准入时仅取已准入）。"""
         from apps.master_data.models.supplier import Supplier
+        from apps.master_data.services.supplier_governance import (
+            QUALIFICATION_APPROVED,
+            is_supplier_qualification_required,
+        )
 
-        rows = await Supplier.filter(
+        qs = Supplier.filter(
             tenant_id=tenant_id,
             deleted_at__isnull=True,
             is_active=True,
-        ).values_list("id", flat=True)
+        )
+        if await is_supplier_qualification_required(tenant_id):
+            qs = qs.filter(qualification_status=QUALIFICATION_APPROVED)
+        rows = await qs.values_list("id", flat=True)
         ids = [int(x) for x in rows if int(x or 0) > 0]
         if not ids:
             return None

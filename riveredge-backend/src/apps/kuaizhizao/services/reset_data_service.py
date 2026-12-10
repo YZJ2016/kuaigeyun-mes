@@ -27,6 +27,7 @@ class ResetDataService:
     MOD_WAREHOUSE = "warehouse"
     MOD_QUALITY = "quality"
     MOD_EQUIPMENT_OPS = "equipment_ops"
+    MOD_FINANCE = "finance"
     MOD_SHARED = "shared"
 
     # 基础模块（台账 / 方案 / 模板 / 规则）
@@ -56,6 +57,7 @@ class ResetDataService:
         {"code": MOD_WAREHOUSE, "group": GROUP_BUSINESS},
         {"code": MOD_QUALITY, "group": GROUP_BUSINESS},
         {"code": MOD_EQUIPMENT_OPS, "group": GROUP_BUSINESS},
+        {"code": MOD_FINANCE, "group": GROUP_BUSINESS},
         {"code": MOD_SHARED, "group": GROUP_BUSINESS},
         {"code": MOD_MASTER_EQUIPMENT, "group": GROUP_MASTER},
         {"code": MOD_MASTER_MOLD, "group": GROUP_MASTER},
@@ -106,11 +108,11 @@ class ResetDataService:
             "apps_kuaizhizao_demand_items",
             "apps_kuaizhizao_demands",
             "apps_kuaizhizao_demand_snapshots",
-            "apps_kuaizhizao_demand_recalc_histories",
+            "apps_kuaizhizao_demand_recalc_history",
             "apps_kuaizhizao_demand_computation_items",
             "apps_kuaizhizao_demand_computations",
             "apps_kuaizhizao_demand_computation_snapshots",
-            "apps_kuaizhizao_demand_computation_recalc_histories",
+            "apps_kuaizhizao_demand_computation_recalc_history",
             "apps_kuaizhizao_demand_replan_tasks",
             "apps_kuaizhizao_demand_impact_records",
             "apps_kuaizhizao_demand_change_events",
@@ -134,15 +136,17 @@ class ResetDataService:
             "apps_kuaizhizao_purchase_order_changes",
             "apps_kuaizhizao_receipt_notice_items",
             "apps_kuaizhizao_receipt_notices",
-            "apps_kuaizhizao_purchase_receipt_item",
             "apps_kuaizhizao_purchase_receipt_items",
             "apps_kuaizhizao_purchase_receipts",
             "apps_kuaizhizao_purchase_return_items",
             "apps_kuaizhizao_purchase_returns",
         ],
         MOD_PRODUCTION: [
+            "apps_kuaizhizao_work_order_bom_lines",
+            "apps_kuaizhizao_work_order_scores",
             "apps_kuaizhizao_work_order_operations",
             "apps_kuaizhizao_work_orders",
+            "apps_kuaizhizao_work_order_groups",
             "apps_kuaizhizao_reporting_records",
             "apps_kuaizhizao_rework_order_operations",
             "apps_kuaizhizao_rework_orders",
@@ -197,7 +201,9 @@ class ResetDataService:
             "apps_kuaizhizao_material_call_request_items",
             "apps_kuaizhizao_material_call_requests",
             "apps_kuaizhizao_replenishment_suggestions",
-            "apps_kuaizhizao_wave_pickings",
+            "apps_kuaizhizao_material_stock_movements",
+            "apps_kuaizhizao_material_serial_document_ledgers",
+            "apps_kuaizhizao_line_side_inventory",
             "apps_kuaizhizao_inventory_alerts",
         ],
         MOD_QUALITY: [
@@ -211,6 +217,13 @@ class ResetDataService:
             "apps_kuaizhizao_exception_process_histories",
         ],
         MOD_EQUIPMENT_OPS: [
+            "apps_kuaizhizao_equipment_spot_check_lines",
+            "apps_kuaizhizao_equipment_spot_checks",
+            "apps_kuaizhizao_equipment_point_inspection_records",
+            "apps_kuaizhizao_equipment_point_inspection_plans",
+            "apps_kuaizhizao_equipment_route_patrol_lines",
+            "apps_kuaizhizao_equipment_route_patrols",
+            "apps_kuaizhizao_equipment_repair_participants",
             "apps_kuaizhizao_equipment_faults",
             "apps_kuaizhizao_equipment_repairs",
             "apps_kuaizhizao_equipment_status_histories",
@@ -225,8 +238,45 @@ class ResetDataService:
             "apps_kuaizhizao_tool_maintenances",
             "apps_kuaizhizao_tool_calibrations",
         ],
+        MOD_FINANCE: [
+            "apps_kuaicaiwu_purchase_receipt_line_finance_occupancies",
+            "apps_kuaicaiwu_sales_delivery_line_finance_occupancies",
+            "apps_kuaicaiwu_payment_offset_prepayment_lines",
+            "apps_kuaicaiwu_payment_advance_records",
+            "apps_kuaicaiwu_payment_pull_lines",
+            "apps_kuaicaiwu_receipt_pull_lines",
+            "apps_kuaicaiwu_settlements",
+            "apps_kuaicaiwu_payments",
+            "apps_kuaicaiwu_receipts",
+            "apps_kuaicaiwu_payables",
+            "apps_kuaicaiwu_receivables",
+            "apps_kuaicaiwu_purchase_invoice_items",
+            "apps_kuaicaiwu_purchase_invoices",
+            "apps_kuaicaiwu_invoice_items",
+            "apps_kuaicaiwu_invoices",
+            "apps_kuaicaiwu_partner_statement_lines",
+            "apps_kuaicaiwu_partner_statements",
+            "apps_kuaicaiwu_price_settlement_lines",
+            "apps_kuaicaiwu_price_settlement_batches",
+            "apps_kuaicaiwu_other_expense_application_lines",
+            "apps_kuaicaiwu_other_expense_applications",
+            "apps_kuaicaiwu_other_expense_lines",
+            "apps_kuaicaiwu_other_expenses",
+            "apps_kuaicaiwu_other_income_lines",
+            "apps_kuaicaiwu_other_incomes",
+            "apps_kuaicaiwu_fund_transfers",
+            "apps_kuaicaiwu_bank_reconcile_items",
+            "apps_kuaicaiwu_bank_transactions",
+            "apps_kuaicaiwu_voucher_lines",
+            "apps_kuaicaiwu_vouchers",
+            "apps_kuaicaiwu_voucher_summaries",
+            "apps_kuaicaiwu_accounting_events",
+            "apps_kuaicaiwu_cost_calculations",
+        ],
         MOD_SHARED: [
             "apps_kuaizhizao_document_relations",
+            "apps_kuaizhizao_document_node_timings",
+            "apps_kuaizhizao_document_staff_comments",
             "apps_kuaizhizao_state_transition_logs",
         ],
         MOD_MASTER_EQUIPMENT: [
@@ -324,16 +374,13 @@ class ResetDataService:
 
     @staticmethod
     def _token_secret() -> str:
-        try:
-            from infra.config.settings import settings
+        from infra.config.infra_config import infra_settings
 
-            return str(
-                getattr(settings, "JWT_SECRET_KEY", None)
-                or getattr(settings, "SECRET_KEY", None)
-                or "kuaizhizao-reset-data"
-            )
-        except Exception:
-            return "kuaizhizao-reset-data"
+        return str(
+            getattr(infra_settings, "JWT_SECRET_KEY", None)
+            or getattr(infra_settings, "SECRET_KEY", None)
+            or "kuaizhizao-reset-data"
+        )
 
     @classmethod
     def normalize_scopes(cls, scopes: Optional[Iterable[str]]) -> List[str]:

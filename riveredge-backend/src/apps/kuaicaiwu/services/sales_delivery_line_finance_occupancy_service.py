@@ -8,7 +8,7 @@ from typing import Dict, List, Mapping, Optional, Tuple
 from apps.kuaicaiwu.models.sales_delivery_line_finance_occupancy import (
     SalesDeliveryLineFinanceOccupancy,
 )
-from core.timezone_utils import resolve_business_datetime
+from core.utils.timezone_utils import resolve_business_datetime
 from infra.exceptions.exceptions import ValidationError
 
 _MONEY = Decimal("0.01")

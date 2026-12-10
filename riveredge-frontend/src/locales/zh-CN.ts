@@ -58093,6 +58093,8 @@ export default {
     '重置将按所选模块物理删除「主数据」应用数据，此操作不可撤销。请先按业务/基础分组勾选模块。',
   'pages.system.applications.resetModEquipmentOps': '设备模具工装运维',
   'pages.system.applications.resetModEquipmentOpsHint': '故障维修、点检保养执行、模具工装使用与校准等',
+  'pages.system.applications.resetModFinance': '轻财务业务单据',
+  'pages.system.applications.resetModFinanceHint': '应收应付、收付款、核销、发票、对账单、凭证与财务占用（保留科目与期初配置）',
   'pages.system.applications.resetModMasterEquipment': '设备台账与方案',
   'pages.system.applications.resetModMasterEquipmentHint': '设备台账、点检维保方案与巡检路线',
   'pages.system.applications.resetModMasterLogistics': '物流与服务台账',

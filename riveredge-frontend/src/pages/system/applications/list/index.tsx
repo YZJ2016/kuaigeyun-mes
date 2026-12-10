@@ -149,6 +149,7 @@ const KUAIZHIZAO_RESET_CONFIG: AppResetConfig = {
     { code: 'warehouse', group: 'business', labelKey: 'pages.system.applications.resetModWarehouse', hintKey: 'pages.system.applications.resetModWarehouseHint' },
     { code: 'quality', group: 'business', labelKey: 'pages.system.applications.resetModQuality', hintKey: 'pages.system.applications.resetModQualityHint' },
     { code: 'equipment_ops', group: 'business', labelKey: 'pages.system.applications.resetModEquipmentOps', hintKey: 'pages.system.applications.resetModEquipmentOpsHint' },
+    { code: 'finance', group: 'business', labelKey: 'pages.system.applications.resetModFinance', hintKey: 'pages.system.applications.resetModFinanceHint' },
     { code: 'master_equipment', group: 'master', labelKey: 'pages.system.applications.resetModMasterEquipment', hintKey: 'pages.system.applications.resetModMasterEquipmentHint' },
     { code: 'master_mold', group: 'master', labelKey: 'pages.system.applications.resetModMasterMold', hintKey: 'pages.system.applications.resetModMasterMoldHint' },
     { code: 'master_tool', group: 'master', labelKey: 'pages.system.applications.resetModMasterTool', hintKey: 'pages.system.applications.resetModMasterToolHint' },

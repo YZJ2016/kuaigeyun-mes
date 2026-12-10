@@ -1067,6 +1067,8 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
         tenant_id: int,
         notice_id: int,
         approver_id: int,
+        *,
+        is_auto_approve: bool = False,
     ) -> ShipmentNoticeResponse:
         notice = await ShipmentNotice.get_or_none(
             tenant_id=tenant_id, id=notice_id, deleted_at__isnull=True
@@ -1092,6 +1094,7 @@ class ShipmentNoticeService(AppBaseService[ShipmentNotice]):
                 gate,
                 doc_label="发货通知单",
                 verb="审核",
+                is_auto_approve=is_auto_approve,
             )
         await ShipmentNotice.filter(tenant_id=tenant_id, id=notice_id).update(
             status="待发货",

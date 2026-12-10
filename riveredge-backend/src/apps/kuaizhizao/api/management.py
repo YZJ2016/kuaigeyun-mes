@@ -487,7 +487,7 @@ async def _run_flow_generate_job(
     operator_id: int,
     req: FlowGenerateRequest,
 ) -> None:
-    FlowGenerateJobService.update(
+    await FlowGenerateJobService.update_async(
         job_id, status="running", progress=1, message="开始执行"
     )
 
@@ -501,7 +501,7 @@ async def _run_flow_generate_job(
             req=req,
             progress_cb=_progress,
         )
-        FlowGenerateJobService.update(
+        await FlowGenerateJobService.update_async(
             job_id,
             status="succeeded",
             progress=100,
@@ -509,7 +509,7 @@ async def _run_flow_generate_job(
             result=result,
         )
     except FlowGenerateFailedError as e:
-        FlowGenerateJobService.update(
+        await FlowGenerateJobService.update_async(
             job_id,
             status="failed",
             message="造数未通过（可续跑）" if e.resumable else "造数未通过",
@@ -522,7 +522,7 @@ async def _run_flow_generate_job(
             },
         )
     except (NotFoundError, BusinessLogicError, ValidationError, ValueError) as e:
-        FlowGenerateJobService.update(
+        await FlowGenerateJobService.update_async(
             job_id,
             status="failed",
             message="造数未通过",
@@ -530,7 +530,7 @@ async def _run_flow_generate_job(
         )
     except Exception as e:
         logger.exception("flow-generate job {} failed: {}", job_id, e)
-        FlowGenerateJobService.update(
+        await FlowGenerateJobService.update_async(
             job_id,
             status="failed",
             message="造数失败",
@@ -556,7 +556,7 @@ async def execute_flow_generate(
     except (NotFoundError, BusinessLogicError, ValidationError, ValueError) as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
-    job = FlowGenerateJobService.create(
+    job = await FlowGenerateJobService.create_async(
         tenant_id=tenant_id, operator_id=int(current_user.id)
     )
     asyncio.create_task(
@@ -581,7 +581,7 @@ async def get_flow_generate_job(
     auth: AuthContext = Depends(get_auth_context),
 ) -> dict[str, Any]:
     _assert_admin_gate(auth, action="使用流程造数")
-    rec = FlowGenerateJobService.get(tenant_id=tenant_id, job_id=job_id)
+    rec = await FlowGenerateJobService.get_async(tenant_id=tenant_id, job_id=job_id)
     if not rec:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

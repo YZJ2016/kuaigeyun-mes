@@ -360,10 +360,72 @@ class _FlowJobRecord:
 
 
 class FlowGenerateJobService:
-    """流程造数异步任务（进程内状态；POST 立即返回，避免网关 504）。"""
+    """流程造数异步任务（共享缓存 + 进程内镜像，支持多 worker 轮询与网关防超时）。"""
 
     _jobs: dict[str, _FlowJobRecord] = {}
     _lock = asyncio.Lock()
+    _CACHE_NAMESPACE = "flow_generate_jobs"
+    _CACHE_TTL_SECONDS = 7200
+
+    @classmethod
+    def _cache_key(cls, tenant_id: int, job_id: str) -> str:
+        return f"t{int(tenant_id)}:{job_id}"
+
+    @classmethod
+    def _from_dict(cls, raw: dict[str, Any]) -> _FlowJobRecord:
+        created_raw = raw.get("created_at")
+        updated_raw = raw.get("updated_at")
+        created_at = (
+            datetime.fromisoformat(str(created_raw))
+            if created_raw
+            else resolve_business_datetime()
+        )
+        updated_at = (
+            datetime.fromisoformat(str(updated_raw))
+            if updated_raw
+            else resolve_business_datetime()
+        )
+        return _FlowJobRecord(
+            job_id=str(raw.get("job_id") or ""),
+            tenant_id=int(raw.get("tenant_id") or 0),
+            operator_id=int(raw.get("operator_id") or 0),
+            status=str(raw.get("status") or "queued"),
+            progress=int(raw.get("progress") or 0),
+            message=str(raw.get("message") or ""),
+            result=raw.get("result"),
+            error=raw.get("error"),
+            created_at=created_at,
+            updated_at=updated_at,
+        )
+
+    @classmethod
+    def _serialize(cls, rec: _FlowJobRecord) -> dict[str, Any]:
+        payload = cls.to_dict(rec)
+        payload["tenant_id"] = rec.tenant_id
+        payload["operator_id"] = rec.operator_id
+        return payload
+
+    @classmethod
+    async def _persist_record(cls, rec: _FlowJobRecord) -> None:
+        try:
+            from infra.infrastructure.cache.cache_manager import cache_manager
+
+            await cache_manager.set(
+                cls._CACHE_NAMESPACE,
+                cls._cache_key(rec.tenant_id, rec.job_id),
+                cls._serialize(rec),
+                ttl=cls._CACHE_TTL_SECONDS,
+            )
+        except Exception as exc:
+            logger.debug("flow-generate job cache write skipped: {}", exc)
+
+    @classmethod
+    def _schedule_persist(cls, rec: _FlowJobRecord) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(cls._persist_record(rec))
+        except RuntimeError:
+            pass
 
     @classmethod
     def create(
@@ -374,6 +436,19 @@ class FlowGenerateJobService:
             job_id=job_id, tenant_id=tenant_id, operator_id=operator_id
         )
         cls._jobs[job_id] = rec
+        cls._schedule_persist(rec)
+        return rec
+
+    @classmethod
+    async def create_async(
+        cls, *, tenant_id: int, operator_id: int
+    ) -> _FlowJobRecord:
+        job_id = str(uuid.uuid4())
+        rec = _FlowJobRecord(
+            job_id=job_id, tenant_id=tenant_id, operator_id=operator_id
+        )
+        cls._jobs[job_id] = rec
+        await cls._persist_record(rec)
         return rec
 
     @classmethod
@@ -382,6 +457,31 @@ class FlowGenerateJobService:
         if not rec or rec.tenant_id != tenant_id:
             return None
         return rec
+
+    @classmethod
+    async def get_async(
+        cls, *, tenant_id: int, job_id: str
+    ) -> Optional[_FlowJobRecord]:
+        local = cls.get(tenant_id=tenant_id, job_id=job_id)
+        cached_rec: Optional[_FlowJobRecord] = None
+        try:
+            from infra.infrastructure.cache.cache_manager import cache_manager
+
+            cached = await cache_manager.get(
+                cls._CACHE_NAMESPACE,
+                cls._cache_key(tenant_id, job_id),
+            )
+            if isinstance(cached, dict) and cached.get("job_id"):
+                loaded = cls._from_dict(cached)
+                if loaded.tenant_id == tenant_id:
+                    cached_rec = loaded
+        except Exception as exc:
+            logger.debug("flow-generate job cache read skipped: {}", exc)
+
+        if local and cached_rec:
+            # 比较更新时间，始终返回更新的一方，避免跨 worker 读到旧进程内存镜像
+            return cached_rec if cached_rec.updated_at >= local.updated_at else local
+        return cached_rec or local
 
     @classmethod
     def update(
@@ -408,6 +508,30 @@ class FlowGenerateJobService:
         if error is not None:
             rec.error = error
         rec.updated_at = resolve_business_datetime()
+        cls._schedule_persist(rec)
+
+    @classmethod
+    async def update_async(
+        cls,
+        job_id: str,
+        *,
+        status: Optional[str] = None,
+        progress: Optional[int] = None,
+        message: Optional[str] = None,
+        result: Optional[dict[str, Any]] = None,
+        error: Optional[str] = None,
+    ) -> None:
+        cls.update(
+            job_id,
+            status=status,
+            progress=progress,
+            message=message,
+            result=result,
+            error=error,
+        )
+        rec = cls._jobs.get(job_id)
+        if rec:
+            await cls._persist_record(rec)
 
     @classmethod
     def to_dict(cls, rec: _FlowJobRecord) -> dict[str, Any]:
@@ -990,7 +1114,11 @@ class FlowDataGenerateService:
             doc_code = str(doc.forecast_code)
             anchor_src = getattr(doc, "created_at", None)
         else:
-            doc = await self._load_and_validate_sales_order(tenant_id, int(req.sales_order_id or 0))
+            doc = await self._load_and_validate_sales_order(
+                tenant_id,
+                int(req.sales_order_id or 0),
+                require_not_pushed_to_computation="direct_purchase" not in scenarios,
+            )
             doc_id = int(doc.id)
             doc_code = str(doc.order_code)
             anchor_src = getattr(doc, "created_at", None)
@@ -1263,7 +1391,9 @@ class FlowDataGenerateService:
             qty_attr = "forecast_quantity"
         else:
             doc = await self._load_and_validate_sales_order(
-                tenant_id, int(req.sales_order_id or 0)
+                tenant_id,
+                int(req.sales_order_id or 0),
+                require_not_pushed_to_computation="direct_purchase" not in scenarios,
             )
             doc_id = int(doc.id)
             doc_code = str(doc.order_code)
@@ -1493,7 +1623,10 @@ class FlowDataGenerateService:
                         f"采购件 {label} 无默认供应商，下推将随机填入启用供应商"
                     )
             elif st == SOURCE_TYPE_OUTSOURCE:
-                warnings.append(f"委外件 {label}：本版造数生成委外工单后不自动收发")
+                if enabled.get("outsource", True):
+                    warnings.append(f"委外件 {label}：将自动执行委外工单下达→补库→发料→收货")
+                else:
+                    warnings.append(f"委外件 {label}：未勾选「委外发料收货」场景，仅下推委外工单")
 
         selected = req.selected_material_id_set()
         if selected is not None:
@@ -1558,15 +1691,28 @@ class FlowDataGenerateService:
                 )
                 _add_block("AUTO_WO_DISABLED")
 
-        # 采购：组织须有启用供应商池
+        # 采购：组织须有可用供应商池（开启供应商准入时须含已准入供应商）
         if (enabled.get("purchase", True) or enabled.get("direct_purchase", False)) and has_buy_lines:
-            supplier_count = await Supplier.filter(
+            from apps.master_data.services.supplier_governance import (
+                QUALIFICATION_APPROVED,
+                is_supplier_qualification_required,
+            )
+
+            qual_required = await is_supplier_qualification_required(tenant_id)
+            sup_qs = Supplier.filter(
                 tenant_id=tenant_id,
                 is_active=True,
                 deleted_at__isnull=True,
-            ).count()
+            )
+            if qual_required:
+                sup_qs = sup_qs.filter(qualification_status=QUALIFICATION_APPROVED)
+            supplier_count = await sup_qs.count()
             if supplier_count <= 0:
-                errors.append("组织下无启用供应商，无法执行采购造数")
+                errors.append(
+                    "组织下无已准入的启用供应商，无法执行采购造数"
+                    if qual_required
+                    else "组织下无启用供应商，无法执行采购造数"
+                )
                 _add_block("NO_SUPPLIER_POOL")
 
         # 操作人池：random_* 空池硬拦，并缓存解析出的候选池供部门/权限前置校验
@@ -1676,12 +1822,60 @@ class FlowDataGenerateService:
             enabled.get("shipment_delivery", True)
             and source == "sales_order"
         ):
-            require_notice = await BusinessConfigService().require_shipment_notice_before_delivery(
+            biz_ship = BusinessConfigService()
+            require_notice = await biz_ship.require_shipment_notice_before_delivery(
                 tenant_id
             )
             if require_notice:
                 warnings.append(
-                    "组织要求先发货通知后出库；造数将按真实门禁走发货通知链"
+                    "组织要求先发货通知后出库；造数将按真实门禁走发货通知链（含审核开关自动过审）"
+                )
+            try:
+                from apps.kuaicaiwu.services.credit_limit_service import CreditLimitService
+
+                credit_svc = CreditLimitService()
+                if await credit_svc.is_credit_limit_enabled(tenant_id):
+                    await credit_svc.validate_customer_exposure(
+                        tenant_id=tenant_id,
+                        customer_id=getattr(doc, "customer_id", None),
+                        customer_name=getattr(doc, "customer_name", None),
+                        additional_amount=Decimal(str(getattr(doc, "total_amount", 0) or 0)),
+                        scene="销售出库确认(造数预检)",
+                    )
+            except (BusinessLogicError, ValidationError) as credit_exc:
+                errors.append(f"客户授信门禁拦截：{credit_exc}")
+                _add_block("CREDIT_LIMIT_EXCEEDED")
+            try:
+                from apps.kuaizhizao.services.inspection_policy_service import (
+                    get_quality_effective_config,
+                )
+
+                q_cfg = await get_quality_effective_config(tenant_id)
+                if bool((q_cfg.get("gate") or {}).get("require_oqc_before_outbound")):
+                    warnings.append(
+                        "组织已开启出货检（OQC）出库前门禁；造数确认销售出库前将自动补齐并通过 OQC"
+                    )
+            except Exception:
+                pass
+
+        # 批号/序列号门禁提示
+        if enabled.get("production_picking", True) or enabled.get("shipment_delivery", True):
+            cfg_wh = (await BusinessConfigService().get_business_config(tenant_id)).get(
+                "parameters", {}
+            ).get("warehouse", {})
+            batch_enabled = bool(cfg_wh.get("batch_management", False))
+            tracked_labels: list[str] = []
+            for m in materials:
+                if getattr(m, "serial_managed", False) or (
+                    batch_enabled and getattr(m, "batch_managed", False)
+                ):
+                    tracked_labels.append(
+                        str(getattr(m, "main_code", None) or getattr(m, "code", None) or m.id)
+                    )
+            if tracked_labels:
+                warnings.append(
+                    f"源单含批号/序列号管理物料（{', '.join(tracked_labels[:5])}）；"
+                    "造数将在确认领料/出库前自动从在库批号/序列号池分配，若无可用追踪库存将阻断"
                 )
 
         # Kit 硬预检：只抽检成品行（L0），避免对全部下级自制件再 resolve
@@ -1864,7 +2058,9 @@ class FlowDataGenerateService:
             )
         else:
             doc = await self._load_and_validate_sales_order(
-                tenant_id, int(req.sales_order_id or 0)
+                tenant_id,
+                int(req.sales_order_id or 0),
+                require_not_pushed_to_computation="direct_purchase" not in scenarios,
             )
             doc_id = int(doc.id)
             doc_code = str(doc.order_code)
@@ -2067,7 +2263,9 @@ class FlowDataGenerateService:
             anchor_src = getattr(sales_forecast, "created_at", None)
         else:
             sales_order = await self._load_and_validate_sales_order(
-                tenant_id, int(req.sales_order_id or 0)
+                tenant_id,
+                int(req.sales_order_id or 0),
+                require_not_pushed_to_computation="direct_purchase" not in scenarios,
             )
             doc_id = int(sales_order.id)
             doc_code = str(sales_order.order_code)
@@ -2301,7 +2499,8 @@ class FlowDataGenerateService:
                         owos = push_results.get("outsource_work_orders") or []
 
                 item_phase = True
-                timeline_rewrite_from = len(timeline)
+                # timeline 仅包含本轮新增单据（检查点单据在 checkpoint.entries 中），
+                # 必须保持 timeline_rewrite_from = 0，避免上游需求/工单/采购单被跳过时间改写。
 
                 # 2b) 委外：下达 → 补库 → 发料 → 收货
                 if enabled.get("outsource", True) and owos:
@@ -2948,6 +3147,11 @@ class FlowDataGenerateService:
         wo_id = int(work_order.get("id") or 0)
         wo_code = str(work_order.get("code") or wo_id)
         try:
+            await self._ensure_work_order_ready_for_execution(
+                tenant_id=tenant_id,
+                work_order_id=wo_id,
+                operator_id=ops.get("demand_computation", ops["production_picking"]),
+            )
             if enabled.get("inventory_topup", True):
                 await self._step_inventory_topup(
                     tenant_id=tenant_id,
@@ -3217,10 +3421,18 @@ class FlowDataGenerateService:
             from apps.kuaizhizao.models.production_picking import ProductionPicking
 
             model = ProductionPicking
+        elif dtype == "demand":
+            from apps.kuaizhizao.models.demand import Demand
+
+            model = Demand
         elif dtype == "demand_computation":
             from apps.kuaizhizao.models.demand_computation import DemandComputation
 
             model = DemandComputation
+        elif dtype == "oqc_inspection":
+            from apps.kuaizhizao.models.oqc_inspection import OQCInspection
+
+            model = OQCInspection
         elif dtype == "semi_finished_goods_receipt":
             from apps.kuaizhizao.models.semi_finished_goods_receipt import (
                 SemiFinishedGoodsReceipt,
@@ -3256,6 +3468,19 @@ class FlowDataGenerateService:
         await model.filter(tenant_id=tenant_id, id=doc_id, deleted_at__isnull=True).update(
             deleted_at=now
         )
+        if dtype in ("payment", "receipt", "payable", "receivable"):
+            try:
+                from tortoise.expressions import Q
+                from apps.kuaicaiwu.models.settlement import SettlementRecord
+
+                await SettlementRecord.filter(
+                    tenant_id=tenant_id, deleted_at__isnull=True
+                ).filter(
+                    Q(debit_doc_type=dtype, debit_doc_id=doc_id)
+                    | Q(credit_doc_type=dtype, credit_doc_id=doc_id)
+                ).update(deleted_at=now)
+            except Exception as exc:
+                logger.debug("soft delete linked settlement skip: {}", exc)
 
     async def _revert_failed_run(
         self,
@@ -3884,7 +4109,13 @@ class FlowDataGenerateService:
             warnings.append("销售预测出库走 MTS 加载销售出库，不经过发货通知")
         return warnings
 
-    async def _load_and_validate_sales_order(self, tenant_id: int, sales_order_id: int):
+    async def _load_and_validate_sales_order(
+        self,
+        tenant_id: int,
+        sales_order_id: int,
+        *,
+        require_not_pushed_to_computation: bool = True,
+    ):
         from apps.kuaizhizao.models.sales_order import SalesOrder
         from apps.kuaizhizao.services.sales_order_service import SalesOrderService
 
@@ -3898,7 +4129,9 @@ class FlowDataGenerateService:
         svc = SalesOrderService()
         if not svc._is_audited(getattr(so, "status", None)):
             raise BusinessLogicError("销售订单须已审核后方可生成全流程数据")
-        if getattr(so, "planning_pushed_to_computation", False):
+        if require_not_pushed_to_computation and getattr(
+            so, "planning_pushed_to_computation", False
+        ):
             raise BusinessLogicError(
                 f"销售订单 {so.order_code} 已下推需求计算，请选择未下推的订单以避免脏数据"
             )
@@ -4197,30 +4430,82 @@ class FlowDataGenerateService:
         enable_purchase: bool,
     ) -> dict[str, Any]:
         from apps.kuaizhizao.services.demand_computation_service import DemandComputationService
+        from infra.services.business_config_service import BusinessConfigService
 
-        result = await DemandComputationService().push_all(
-            tenant_id=tenant_id,
-            computation_id=computation_id,
-            created_by=operator_id,
-            production="work_order",
-            purchase="purchase_order" if enable_purchase else None,
-            include_outsource=True,
-            push_mode="confirm",
-            fill_missing_supplier="random",
-            omit_document_notes=True,
+        wo_audit_required = await BusinessConfigService().check_audit_required(
+            tenant_id, "work_order"
         )
-        results = result.get("results") or {}
-        push_warnings = [
-            str(w)
-            for w in (result.get("warnings") or results.get("warnings") or [])
-            if w
-        ]
+        comp_svc = DemandComputationService()
+        if wo_audit_required:
+            # 开启工单审核时，分两次下推：
+            # 1) 生产/委外走 draft（避免 push_all 内部直接下达未审草稿工单），随后由造数按两段式审核流下达工单与委外工单；
+            # 2) 采购仍走 confirm + fill_missing_supplier="random"（避免 draft 绕过随机供应商回填与提交）。
+            prod_res = await comp_svc.push_all(
+                tenant_id=tenant_id,
+                computation_id=computation_id,
+                created_by=operator_id,
+                production="work_order",
+                purchase=None,
+                include_outsource=True,
+                push_mode="draft",
+                fill_missing_supplier="random",
+                omit_document_notes=True,
+            )
+            results: dict[str, Any] = dict(prod_res.get("results") or {})
+            push_warnings = [
+                str(w)
+                for w in (prod_res.get("warnings") or results.get("warnings") or [])
+                if w
+            ]
+            if enable_purchase:
+                po_res = await comp_svc.push_all(
+                    tenant_id=tenant_id,
+                    computation_id=computation_id,
+                    created_by=operator_id,
+                    production=None,
+                    purchase="purchase_order",
+                    include_outsource=False,
+                    push_mode="confirm",
+                    fill_missing_supplier="random",
+                    omit_document_notes=True,
+                )
+                po_inner = po_res.get("results") or {}
+                results["purchase_orders"] = po_inner.get("purchase_orders") or []
+                push_warnings.extend(
+                    str(w)
+                    for w in (po_res.get("warnings") or po_inner.get("warnings") or [])
+                    if w
+                )
+        else:
+            result = await comp_svc.push_all(
+                tenant_id=tenant_id,
+                computation_id=computation_id,
+                created_by=operator_id,
+                production="work_order",
+                purchase="purchase_order" if enable_purchase else None,
+                include_outsource=True,
+                push_mode="confirm",
+                fill_missing_supplier="random",
+                omit_document_notes=True,
+            )
+            results = dict(result.get("results") or {})
+            push_warnings = [
+                str(w)
+                for w in (result.get("warnings") or results.get("warnings") or [])
+                if w
+            ]
         if push_warnings:
             results["push_warnings"] = push_warnings
         for wo in results.get("work_orders") or []:
             wo_id = int(wo.get("id") or 0)
             if wo_id <= 0:
                 continue
+            if wo_audit_required:
+                await self._ensure_work_order_ready_for_execution(
+                    tenant_id=tenant_id,
+                    work_order_id=wo_id,
+                    operator_id=operator_id,
+                )
             issued = planner.next("demand_computation")
             await self._record_step(
                 tenant_id=tenant_id,
@@ -4253,6 +4538,26 @@ class FlowDataGenerateService:
                 timeline=timeline,
                 step_results=step_results,
             )
+        if wo_audit_required and (results.get("outsource_work_orders") or []):
+            from apps.kuaizhizao.services.outsource_work_order_service import (
+                OutsourceWorkOrderService,
+            )
+
+            owo_svc = OutsourceWorkOrderService()
+            for owo in results.get("outsource_work_orders") or []:
+                owo_id = int(owo.get("id") or 0)
+                if owo_id > 0 and str(owo.get("status") or "").strip() in ("", "draft", "草稿"):
+                    try:
+                        await owo_svc.release_outsource_work_order(
+                            tenant_id=tenant_id,
+                            work_order_id=owo_id,
+                            released_by=operator_id,
+                        )
+                    except Exception as exc:
+                        if not self._is_already_done_error(exc):
+                            raise BusinessLogicError(
+                                f"委外工单下达失败 #{owo_id}: {exc}"
+                            ) from exc
         for owo in results.get("outsource_work_orders") or []:
             owo_id = int(owo.get("id") or 0)
             if owo_id <= 0:
@@ -4270,9 +4575,99 @@ class FlowDataGenerateService:
                 issued_at=issued,
                 timeline=timeline,
                 step_results=step_results,
-                note="本版不自动走委外收发，需人工处理",
             )
         return results
+
+    @staticmethod
+    async def _find_purchasable_supplier(tenant_id: int) -> Any:
+        """按租户供应商准入配置获取可用启用供应商。"""
+        from apps.master_data.models.supplier import Supplier
+        from apps.master_data.services.supplier_governance import (
+            QUALIFICATION_APPROVED,
+            is_supplier_qualification_required,
+        )
+
+        qs = Supplier.filter(
+            tenant_id=tenant_id, is_active=True, deleted_at__isnull=True
+        )
+        if await is_supplier_qualification_required(tenant_id):
+            qs = qs.filter(qualification_status=QUALIFICATION_APPROVED)
+        return await qs.order_by("id").first()
+
+    async def _ensure_work_order_ready_for_execution(
+        self,
+        *,
+        tenant_id: int,
+        work_order_id: int,
+        operator_id: int,
+    ) -> None:
+        """确保生产工单完成审核（若开启审核）并已下达，满足领料/报工/入库能力门禁。"""
+        from apps.kuaizhizao.models.work_order import WorkOrder
+        from apps.kuaizhizao.services.work_order_service import WorkOrderService
+        from infra.services.business_config_service import BusinessConfigService
+
+        wo = await WorkOrder.get_or_none(
+            tenant_id=tenant_id, id=work_order_id, deleted_at__isnull=True
+        )
+        if not wo:
+            raise BusinessLogicError(f"生产工单不存在: {work_order_id}")
+
+        st = str(getattr(wo, "status", None) or "").strip().lower()
+        if st in ("released", "in_progress", "completed", "已下达", "执行中", "已完成"):
+            return
+        if st not in ("draft", "草稿"):
+            return
+
+        wo_svc = WorkOrderService()
+        audit_required = await BusinessConfigService().check_audit_required(
+            tenant_id, "work_order"
+        )
+        approved_reviews = {"已通过", "审核通过", "approved", "通过", "已审核"}
+        review = str(getattr(wo, "review_status", None) or "").strip()
+        if audit_required and review.lower() not in approved_reviews and review not in approved_reviews:
+            if review not in ("待审核", "pending", "pending_review", "PENDING"):
+                try:
+                    await wo_svc.submit_work_order(
+                        tenant_id=tenant_id,
+                        work_order_id=work_order_id,
+                        submitted_by=operator_id,
+                    )
+                except Exception as exc:
+                    if not self._is_already_done_error(exc):
+                        raise BusinessLogicError(
+                            f"生产工单提交审核失败 #{work_order_id}: {exc}"
+                        ) from exc
+                await wo.refresh_from_db()
+                review = str(getattr(wo, "review_status", None) or "").strip()
+            if review in ("待审核", "pending", "pending_review", "PENDING"):
+                try:
+                    await wo_svc.approve_work_order(
+                        tenant_id=tenant_id,
+                        work_order_id=work_order_id,
+                        approver_id=operator_id,
+                        is_auto_approve=True,
+                    )
+                except Exception as exc:
+                    if not self._is_already_done_error(exc):
+                        raise BusinessLogicError(
+                            f"生产工单审核失败 #{work_order_id}: {exc}"
+                        ) from exc
+                await wo.refresh_from_db()
+
+        st = str(getattr(wo, "status", None) or "").strip().lower()
+        if st in ("draft", "草稿"):
+            try:
+                await wo_svc.release_work_order(
+                    tenant_id=tenant_id,
+                    work_order_id=work_order_id,
+                    released_by=operator_id,
+                    check_shortage=False,
+                )
+            except Exception as exc:
+                if not self._is_already_done_error(exc):
+                    raise BusinessLogicError(
+                        f"生产工单下达失败 #{work_order_id}: {exc}"
+                    ) from exc
 
     @staticmethod
     def _po_status_is_confirmed(status: Optional[str]) -> bool:
@@ -4600,8 +4995,9 @@ class FlowDataGenerateService:
         delivery_id: int,
         operator_id: int,
     ) -> None:
-        """草稿/待审先提交再审核，落到待出库后再确认。"""
+        """草稿/待出库未审先提交再审核，落到待出库且审核通过后再确认。"""
         from apps.kuaizhizao.models.sales_delivery import SalesDelivery
+        from infra.services.business_config_service import BusinessConfigService
 
         delivery = await SalesDelivery.get_or_none(
             tenant_id=tenant_id, id=delivery_id, deleted_at__isnull=True
@@ -4611,41 +5007,296 @@ class FlowDataGenerateService:
         st = str(getattr(delivery, "status", None) or "").strip()
         if st in ("已出库", "已完成", "completed"):
             return
-        if st in ("草稿", "draft", "DRAFT"):
-            try:
-                submitted = await svc.submit_sales_delivery(
-                    tenant_id=tenant_id,
-                    delivery_id=delivery_id,
-                    submitted_by=operator_id,
-                )
-                st = str(getattr(submitted, "status", None) or "").strip()
-            except Exception as exc:
-                if not self._is_already_done_error(exc):
-                    raise BusinessLogicError(
-                        f"销售出库提交审核失败 #{delivery_id}: {exc}"
-                    ) from exc
-                await delivery.refresh_from_db()
-                st = str(getattr(delivery, "status", None) or "").strip()
-        if st == "待审核":
-            try:
-                approved = await svc.approve_sales_delivery(
-                    tenant_id=tenant_id,
-                    delivery_id=delivery_id,
-                    approver_id=operator_id,
-                    is_auto_approve=True,
-                )
-                st = str(getattr(approved, "status", None) or "").strip()
-            except Exception as exc:
-                if not self._is_already_done_error(exc):
-                    raise BusinessLogicError(
-                        f"销售出库审核失败 #{delivery_id}: {exc}"
-                    ) from exc
-                await delivery.refresh_from_db()
-                st = str(getattr(delivery, "status", None) or "").strip()
+
+        audit_required = await BusinessConfigService().check_audit_required(
+            tenant_id, "sales_delivery"
+        )
+        approved_reviews = {"已通过", "审核通过", "approved", "APPROVED", "通过", "已审核"}
+        pending_reviews = {"待审核", "pending_review", "pending_approval", "pending", "PENDING"}
+        committed_reviews = {"已提交", "submitted", "SUBMITTED"}
+
+        review = str(getattr(delivery, "review_status", None) or "").strip()
+        needs_review = (
+            st in ("草稿", "draft", "DRAFT", "待审核")
+            or audit_required
+            or review in pending_reviews
+            or review in committed_reviews
+        )
+
+        if needs_review and review not in approved_reviews:
+            if st != "待审核" and review not in pending_reviews:
+                try:
+                    submitted = await svc.submit_sales_delivery(
+                        tenant_id=tenant_id,
+                        delivery_id=delivery_id,
+                        submitted_by=operator_id,
+                    )
+                    st = str(getattr(submitted, "status", None) or "").strip()
+                    review = str(getattr(submitted, "review_status", None) or "").strip()
+                except Exception as exc:
+                    if not self._is_already_done_error(exc):
+                        raise BusinessLogicError(
+                            f"销售出库提交审核失败 #{delivery_id}: {exc}"
+                        ) from exc
+                    await delivery.refresh_from_db()
+                    st = str(getattr(delivery, "status", None) or "").strip()
+                    review = str(getattr(delivery, "review_status", None) or "").strip()
+            if st == "待审核" or review in pending_reviews:
+                try:
+                    approved = await svc.approve_sales_delivery(
+                        tenant_id=tenant_id,
+                        delivery_id=delivery_id,
+                        approver_id=operator_id,
+                        is_auto_approve=True,
+                    )
+                    st = str(getattr(approved, "status", None) or "").strip()
+                    review = str(getattr(approved, "review_status", None) or "").strip()
+                except Exception as exc:
+                    if not self._is_already_done_error(exc):
+                        raise BusinessLogicError(
+                            f"销售出库审核失败 #{delivery_id}: {exc}"
+                        ) from exc
+                    await delivery.refresh_from_db()
+                    st = str(getattr(delivery, "status", None) or "").strip()
+
         if st not in ("待出库", "已出库", "已完成", "completed"):
             raise BusinessLogicError(
                 f"销售出库单 #{delivery_id} 无法确认，当前状态: {st or '-'}"
             )
+
+    async def _ensure_shipment_notice_ready_to_notify(
+        self,
+        *,
+        tenant_id: int,
+        notice_id: int,
+        operator_id: int,
+    ) -> None:
+        """开启发货通知审核时，在 notify_warehouse 前先提交并自动审核通过。"""
+        from apps.kuaizhizao.models.shipment_notice import ShipmentNotice
+        from apps.kuaizhizao.services.shipment_notice_service import ShipmentNoticeService
+        from infra.services.business_config_service import BusinessConfigService
+
+        audit_required = await BusinessConfigService().check_audit_required(
+            tenant_id, "shipment_notice"
+        )
+        if not audit_required:
+            return
+        notice = await ShipmentNotice.get_or_none(
+            tenant_id=tenant_id, id=notice_id, deleted_at__isnull=True
+        )
+        if not notice:
+            raise BusinessLogicError(f"发货通知单不存在: {notice_id}")
+        approved_reviews = {"已通过", "审核通过", "approved", "APPROVED", "通过", "已审核"}
+        review = str(getattr(notice, "review_status", None) or "").strip()
+        if review in approved_reviews:
+            return
+        sn_svc = ShipmentNoticeService()
+        if review != "待审核":
+            try:
+                await sn_svc.submit_shipment_notice(
+                    tenant_id=tenant_id,
+                    notice_id=notice_id,
+                    submitted_by=operator_id,
+                )
+            except Exception as exc:
+                if not self._is_already_done_error(exc):
+                    raise BusinessLogicError(
+                        f"发货通知单提交审核失败 #{notice_id}: {exc}"
+                    ) from exc
+            await notice.refresh_from_db()
+            review = str(getattr(notice, "review_status", None) or "").strip()
+        if review == "待审核":
+            try:
+                await sn_svc.approve_shipment_notice(
+                    tenant_id=tenant_id,
+                    notice_id=notice_id,
+                    approver_id=operator_id,
+                    is_auto_approve=True,
+                )
+            except Exception as exc:
+                if not self._is_already_done_error(exc):
+                    raise BusinessLogicError(
+                        f"发货通知单审核失败 #{notice_id}: {exc}"
+                    ) from exc
+
+    async def _ensure_oqc_for_sales_delivery(
+        self,
+        *,
+        tenant_id: int,
+        delivery_id: int,
+        operator_id: int,
+        planner: TimelinePlanner,
+        timeline: list[TimelineEntry],
+        step_results: list[dict[str, Any]],
+        run_id: str,
+    ) -> None:
+        """若组织开启出货检（OQC）出库前门禁，自动补齐并完成 OQC 检验与审核放行。"""
+        from apps.kuaizhizao.schemas.quality_improvement import OQCInspectionConduct
+        from apps.kuaizhizao.services.inspection_policy_service import (
+            get_quality_effective_config,
+        )
+        from apps.kuaizhizao.services.oqc_inspection_service import OQCInspectionService
+
+        q_cfg = await get_quality_effective_config(tenant_id)
+        if not bool((q_cfg.get("gate") or {}).get("require_oqc_before_outbound")):
+            return
+
+        oqc_svc = OQCInspectionService()
+        ensured = await oqc_svc.ensure_oqc_for_sales_delivery(
+            tenant_id=tenant_id,
+            delivery_id=delivery_id,
+            created_by=operator_id,
+        )
+        pending = list(getattr(ensured, "pending_inspections", None) or [])
+        if not pending:
+            return
+        for insp in pending:
+            insp_id = int(getattr(insp, "id", 0) or 0)
+            if insp_id <= 0:
+                continue
+            qty = Decimal(str(getattr(insp, "inspection_quantity", 0) or 0))
+            if qty < 0:
+                qty = Decimal("0")
+            try:
+                await oqc_svc.conduct(
+                    tenant_id=tenant_id,
+                    inspection_id=insp_id,
+                    user_id=operator_id,
+                    payload=OQCInspectionConduct(
+                        inspection_result="已检验",
+                        quality_status="合格",
+                        qualified_quantity=qty,
+                        unqualified_quantity=Decimal("0"),
+                        release_decision="release",
+                    ),
+                )
+            except Exception as exc:
+                if not self._is_already_done_error(exc):
+                    raise BusinessLogicError(
+                        f"出货检验执行失败 #{insp_id}: {exc}"
+                    ) from exc
+            try:
+                await oqc_svc.approve(
+                    tenant_id=tenant_id,
+                    inspection_id=insp_id,
+                    user_id=operator_id,
+                    approve=True,
+                    is_auto_approve=True,
+                )
+            except Exception as exc:
+                if not self._is_already_done_error(exc):
+                    raise BusinessLogicError(
+                        f"出货检验审核失败 #{insp_id}: {exc}"
+                    ) from exc
+            issued = planner.next("shipment_delivery")
+            await self._record_step(
+                tenant_id=tenant_id,
+                operator_id=operator_id,
+                run_id=run_id,
+                step_key="shipment_delivery",
+                doc_type="oqc_inspection",
+                doc_id=insp_id,
+                doc_code=str(getattr(insp, "inspection_code", None) or insp_id),
+                label="出货检验(OQC)",
+                issued_at=issued,
+                timeline=timeline,
+                step_results=step_results,
+            )
+
+    async def _prepare_outbound_batch_serials(
+        self,
+        *,
+        tenant_id: int,
+        items: list[Any],
+        qty_attr: str,
+        default_warehouse_id: Optional[int] = None,
+    ) -> None:
+        """为开启批号/序列号管理的出库/领料草稿行自动回填可用在库批号与序列号。"""
+        if not items:
+            return
+        from apps.master_data.models.material import Material
+        from apps.master_data.models.material_batch import MaterialBatch
+        from apps.master_data.models.material_serial import MaterialSerial
+        from infra.services.business_config_service import BusinessConfigService
+
+        cfg = await BusinessConfigService().get_business_config(tenant_id)
+        batch_enabled = bool(
+            (cfg.get("parameters") or {}).get("warehouse", {}).get("batch_management", False)
+        )
+        mids = sorted(
+            {
+                int(getattr(it, "material_id", 0) or 0)
+                for it in items
+                if int(getattr(it, "material_id", 0) or 0) > 0
+            }
+        )
+        if not mids:
+            return
+        mats = await Material.filter(
+            tenant_id=tenant_id, id__in=mids, deleted_at__isnull=True
+        ).all()
+        mat_by_id = {int(m.id): m for m in mats}
+        used_serials: set[str] = set()
+
+        for it in items:
+            mid = int(getattr(it, "material_id", 0) or 0)
+            mat = mat_by_id.get(mid)
+            if not mat:
+                continue
+            update_fields: list[str] = []
+            need_batch = batch_enabled and bool(getattr(mat, "batch_managed", False))
+            need_serial = bool(getattr(mat, "serial_managed", False))
+            qty = Decimal(str(getattr(it, qty_attr, 0) or 0))
+            if qty <= 0:
+                continue
+
+            if need_batch and not str(getattr(it, "batch_number", None) or "").strip():
+                wh_id = getattr(it, "warehouse_id", None) or default_warehouse_id
+                bq = MaterialBatch.filter(
+                    tenant_id=tenant_id,
+                    material_id=mid,
+                    status="in_stock",
+                    deleted_at__isnull=True,
+                    quantity__gt=0,
+                )
+                if wh_id:
+                    bq = bq.filter(warehouse_id=int(wh_id))
+                batch = await bq.order_by("-quantity", "id").first()
+                if not batch and wh_id:
+                    batch = await MaterialBatch.filter(
+                        tenant_id=tenant_id,
+                        material_id=mid,
+                        status="in_stock",
+                        deleted_at__isnull=True,
+                        quantity__gt=0,
+                    ).order_by("-quantity", "id").first()
+                if batch and getattr(batch, "batch_no", None):
+                    it.batch_number = str(batch.batch_no)
+                    update_fields.append("batch_number")
+
+            if need_serial and hasattr(it, "serial_numbers"):
+                existing_sn = getattr(it, "serial_numbers", None)
+                has_sn = bool(existing_sn) if isinstance(existing_sn, list) else bool(str(existing_sn or "").strip())
+                if not has_sn and qty == qty.to_integral_value():
+                    need_cnt = int(qty)
+                    serial_rows = await MaterialSerial.filter(
+                        tenant_id=tenant_id,
+                        material_id=mid,
+                        status="in_stock",
+                        deleted_at__isnull=True,
+                    ).order_by("id").limit(need_cnt + len(used_serials) + 10).all()
+                    picked = [
+                        str(s.serial_no)
+                        for s in serial_rows
+                        if getattr(s, "serial_no", None) and str(s.serial_no) not in used_serials
+                    ][:need_cnt]
+                    if len(picked) == need_cnt:
+                        used_serials.update(picked)
+                        it.serial_numbers = picked
+                        update_fields.append("serial_numbers")
+
+            if update_fields:
+                await it.save(update_fields=update_fields + ["updated_at"])
 
     async def _confirm_sales_deliveries(
         self,
@@ -4659,6 +5310,8 @@ class FlowDataGenerateService:
         run_id: str,
         label: str = "销售出库",
     ) -> None:
+        from apps.kuaizhizao.models.sales_delivery import SalesDelivery
+        from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
         from apps.kuaizhizao.services.warehouse_service import SalesDeliveryService
 
         svc = SalesDeliveryService()
@@ -4673,6 +5326,27 @@ class FlowDataGenerateService:
                 tenant_id=tenant_id,
                 delivery_id=did,
                 operator_id=operator_id,
+            )
+            await self._ensure_oqc_for_sales_delivery(
+                tenant_id=tenant_id,
+                delivery_id=did,
+                operator_id=operator_id,
+                planner=planner,
+                timeline=timeline,
+                step_results=step_results,
+                run_id=run_id,
+            )
+            delivery_row = await SalesDelivery.get_or_none(
+                tenant_id=tenant_id, id=did, deleted_at__isnull=True
+            )
+            sd_items = await SalesDeliveryItem.filter(
+                tenant_id=tenant_id, delivery_id=did, deleted_at__isnull=True
+            ).all()
+            await self._prepare_outbound_batch_serials(
+                tenant_id=tenant_id,
+                items=sd_items,
+                qty_attr="delivery_quantity",
+                default_warehouse_id=getattr(delivery_row, "warehouse_id", None) if delivery_row else None,
             )
             try:
                 await svc.confirm_delivery(
@@ -4811,7 +5485,7 @@ class FlowDataGenerateService:
         )
         from apps.kuaizhizao.services.warehouse_service import OtherInboundService
         from apps.kuaizhizao.utils.outsource_work_order_state import (
-            resolve_outsource_work_order_product_unit,
+            outsource_work_order_product_unit,
         )
 
         owo_svc = OutsourceWorkOrderService()
@@ -4952,7 +5626,7 @@ class FlowDataGenerateService:
                     raise BusinessLogicError(f"委外工单 {owo_code} 未维护产品，无法收货")
 
                 received_at = planner.next("outsource")
-                unit = await resolve_outsource_work_order_product_unit(tenant_id, owo)
+                unit = outsource_work_order_product_unit(owo)
                 receipt = await receipt_svc.create_material_receipt(
                     tenant_id,
                     OutsourceMaterialReceiptCreate(
@@ -4969,6 +5643,63 @@ class FlowDataGenerateService:
                     ),
                     operator_id,
                 )
+                if str(getattr(receipt, "status", "") or "").strip() == "draft":
+                    # 委外产品启用 IQC 时，建单落草稿，须完成来料检放行并调用 complete_material_receipt 过账
+                    from apps.kuaizhizao.services.quality_service import (
+                        IncomingInspectionService,
+                    )
+
+                    iqc_svc = IncomingInspectionService()
+                    try:
+                        owo_iqcs = await iqc_svc.create_inspection_from_outsource_material_receipt(
+                            tenant_id=tenant_id,
+                            receipt_id=int(receipt.id),
+                            created_by=operator_id,
+                        )
+                    except Exception as iqc_exc:
+                        if self._is_already_done_error(iqc_exc):
+                            from apps.kuaizhizao.models.incoming_inspection import (
+                                IncomingInspection,
+                            )
+
+                            owo_iqcs = await IncomingInspection.filter(
+                                tenant_id=tenant_id,
+                                outsource_material_receipt_id=int(receipt.id),
+                                deleted_at__isnull=True,
+                            ).all()
+                        else:
+                            raise
+                    for insp in owo_iqcs or []:
+                        insp_id = int(getattr(insp, "id", 0) or 0)
+                        if insp_id <= 0:
+                            continue
+                        iqc_at = planner.next("outsource")
+                        await self._record_step(
+                            tenant_id=tenant_id,
+                            operator_id=operator_id,
+                            run_id=run_id,
+                            step_key="outsource",
+                            doc_type="incoming_inspection",
+                            doc_id=insp_id,
+                            doc_code=str(getattr(insp, "inspection_code", None) or insp_id),
+                            label=f"委外收货来料检-{owo_code}",
+                            issued_at=iqc_at,
+                            timeline=timeline,
+                            step_results=step_results,
+                        )
+                        await self._pass_quality_inspection(
+                            svc=iqc_svc,
+                            tenant_id=tenant_id,
+                            inspection_id=insp_id,
+                            operator_id=operator_id,
+                            quantity=getattr(insp, "inspection_quantity", pending_recv),
+                        )
+                    receipt = await receipt_svc.complete_material_receipt(
+                        tenant_id=tenant_id,
+                        receipt_id=int(receipt.id),
+                        completed_by=operator_id,
+                    )
+                    received_at = planner.next("outsource")
                 await self._record_step(
                     tenant_id=tenant_id,
                     operator_id=operator_id,
@@ -5442,6 +6173,17 @@ class FlowDataGenerateService:
             picking_id=picking_id,
             operator_id=operator_id,
         )
+        from apps.kuaizhizao.models.production_picking_item import ProductionPickingItem
+
+        pick_items = await ProductionPickingItem.filter(
+            tenant_id=tenant_id, picking_id=picking_id, deleted_at__isnull=True
+        ).all()
+        await self._prepare_outbound_batch_serials(
+            tenant_id=tenant_id,
+            items=pick_items,
+            qty_attr="required_quantity",
+            default_warehouse_id=warehouse["id"],
+        )
         try:
             await svc.confirm_picking(
                 tenant_id=tenant_id,
@@ -5836,6 +6578,11 @@ class FlowDataGenerateService:
                     timeline=timeline,
                     step_results=step_results,
                 )
+                await self._ensure_shipment_notice_ready_to_notify(
+                    tenant_id=tenant_id,
+                    notice_id=notice_id,
+                    operator_id=operator_id,
+                )
                 notified = await ShipmentNoticeService().notify_warehouse(
                     tenant_id=tenant_id,
                     notice_id=notice_id,
@@ -5873,9 +6620,12 @@ class FlowDataGenerateService:
             delivery_id = int(pushed.get("delivery_id") or 0)
             if delivery_id > 0:
                 deliveries.append((delivery_id, pushed.get("delivery_code")))
-            related = pushed.get("related_sales_delivery_ids") or pushed.get(
-                "delivery_ids"
-            ) or []
+            related = (
+                pushed.get("related_deliveries")
+                or pushed.get("related_sales_delivery_ids")
+                or pushed.get("delivery_ids")
+                or []
+            )
             for row in related:
                 if isinstance(row, dict):
                     rid = int(row.get("id") or row.get("delivery_id") or 0)
@@ -6036,9 +6786,7 @@ class FlowDataGenerateService:
                 tenant_id=tenant_id, requisition_id=pr_id
             ).order_by("id").all()
             item_ids = [int(i.id) for i in pr_items if int(i.id or 0) > 0]
-            fallback_supplier = await Supplier.filter(
-                tenant_id=tenant_id, is_active=True, deleted_at__isnull=True
-            ).order_by("id").first()
+            fallback_supplier = await self._find_purchasable_supplier(tenant_id)
             convert_res = await pr_svc.convert_to_purchase_order(
                 tenant_id=tenant_id,
                 requisition_id=pr_id,
@@ -6070,9 +6818,7 @@ class FlowDataGenerateService:
                 sales_order_id=sales_order_id,
                 created_by=operator_id,
             )
-            fallback_supplier = await Supplier.filter(
-                tenant_id=tenant_id, is_active=True, deleted_at__isnull=True
-            ).order_by("id").first()
+            fallback_supplier = await self._find_purchasable_supplier(tenant_id)
             for doc in po_res.get("target_documents") or []:
                 po_id = int(doc.get("id") or 0)
                 if po_id <= 0:
@@ -6125,7 +6871,10 @@ class FlowDataGenerateService:
     ) -> bool:
         """工序委外闭环：若本道为委外工序或已有有效工序委外单，执行建单/下达→发料→收货→完工。"""
         from apps.kuaizhizao.models.outsource_order import OutsourceOrder
-        from apps.kuaizhizao.schemas.outsource_order import OutsourceOrderRegisterReceipt
+        from apps.kuaizhizao.schemas.outsource_order import (
+            OutsourceOrderCreateFromWorkOrder,
+            OutsourceOrderRegisterReceipt,
+        )
         from apps.kuaizhizao.schemas.outsource_work_order import (
             OutsourceMaterialIssueBatchCreate,
             OutsourceMaterialIssueLineCreate,
@@ -6165,20 +6914,20 @@ class FlowDataGenerateService:
         if not orders:
             supplier_id = int(getattr(wo_op, "default_outsource_supplier_id", 0) or 0)
             if supplier_id <= 0:
-                sup = await Supplier.filter(
-                    tenant_id=tenant_id, is_active=True, deleted_at__isnull=True
-                ).order_by("id").first()
+                sup = await self._find_purchasable_supplier(tenant_id)
                 if not sup:
                     raise BusinessLogicError(
-                        f"工序委外 {op_name} 未配置委外供应商且组织下无启用供应商"
+                        f"工序委外 {op_name} 未配置委外供应商且组织下无可用供应商"
                     )
                 supplier_id = int(sup.id)
             created_oo = await oo_svc.create_outsource_order_from_work_order(
                 tenant_id=tenant_id,
                 work_order_id=wo_id,
-                work_order_operation_id=wo_op_id,
-                supplier_id=supplier_id,
-                outsource_quantity=quantity,
+                outsource_data=OutsourceOrderCreateFromWorkOrder(
+                    work_order_operation_id=wo_op_id,
+                    supplier_id=supplier_id,
+                    outsource_quantity=quantity,
+                ),
                 created_by=operator_id,
             )
             oo_row = await OutsourceOrder.get_or_none(
@@ -6406,6 +7155,17 @@ class FlowDataGenerateService:
             if not await biz.check_node_enabled(tenant_id, "payable"):
                 notes.append("财务结算：应付账款节点未启用，跳过应付/付款")
             else:
+                from apps.kuaicaiwu.services.finance_integration_hooks import (
+                    record_finance_accounting_event,
+                )
+                from apps.kuaicaiwu.services.purchase_receipt_line_finance_occupancy_service import (
+                    record_purchase_receipt_payable_occupancy,
+                )
+                from apps.kuaizhizao.services.document_recognition import (
+                    payable_recognition_from_doc,
+                    should_auto_payable_on_purchase_receipt,
+                )
+
                 payable_svc = PayableService()
                 for rid in pr_ids:
                     receipt_row = await PurchaseReceipt.get_or_none(
@@ -6420,6 +7180,12 @@ class FlowDataGenerateService:
                         deleted_at__isnull=True,
                     ).order_by("-id").first()
                     if not payable_row:
+                        pr_strategy = payable_recognition_from_doc(receipt_row)
+                        if not should_auto_payable_on_purchase_receipt(pr_strategy):
+                            notes.append(
+                                f"采购入库 {receipt_row.receipt_code} 应付立账策略为 {pr_strategy}（非按入库立账），跳过直接生成应付单"
+                            )
+                            continue
                         gross = await purchase_receipt_settlement_gross_async(
                             tenant_id, receipt_row
                         )
@@ -6469,6 +7235,31 @@ class FlowDataGenerateService:
                             )
                         except Exception as exc:
                             logger.info("link payable relation skip: {}", exc)
+                        try:
+                            await record_purchase_receipt_payable_occupancy(
+                                tenant_id=tenant_id,
+                                receipt_id=rid,
+                                payable_id=int(created_py.id),
+                                amount=money_total,
+                                created_by=operator_id,
+                                settlement_gross=True,
+                            )
+                            await record_finance_accounting_event(
+                                tenant_id=tenant_id,
+                                event_type="PURCHASE_RECEIPT_TO_PAYABLE",
+                                business_type="payable",
+                                source_doc_type="purchase_receipt",
+                                source_doc_id=rid,
+                                source_doc_code=str(receipt_row.receipt_code),
+                                target_doc_type="Payable",
+                                target_doc_id=int(created_py.id),
+                                target_doc_code=str(getattr(created_py, "payable_code", "") or ""),
+                                amount=money_total,
+                                operator_id=operator_id,
+                                notes=f"流程造数采购入库单 {receipt_row.receipt_code} 生成应付单",
+                            )
+                        except Exception as exc:
+                            logger.info("record payable occupancy/event skip: {}", exc)
                         payable_row = await Payable.get_or_none(
                             tenant_id=tenant_id, id=int(created_py.id)
                         )
@@ -6554,6 +7345,14 @@ class FlowDataGenerateService:
             if not await biz.check_node_enabled(tenant_id, "receivable"):
                 notes.append("财务结算：应收账款节点未启用，跳过应收/收款")
             else:
+                from apps.kuaicaiwu.services.finance_integration_hooks import (
+                    record_finance_accounting_event,
+                )
+                from apps.kuaizhizao.services.document_recognition import (
+                    revenue_recognition_from_doc,
+                    should_auto_receivable_on_sales_delivery,
+                )
+
                 receivable_svc = ReceivableService()
                 for did in sd_ids:
                     delivery_row = await SalesDelivery.get_or_none(
@@ -6568,6 +7367,12 @@ class FlowDataGenerateService:
                         deleted_at__isnull=True,
                     ).order_by("-id").first()
                     if not receivable_row:
+                        sd_strategy = revenue_recognition_from_doc(delivery_row)
+                        if not should_auto_receivable_on_sales_delivery(sd_strategy):
+                            notes.append(
+                                f"销售出库 {delivery_row.delivery_code} 应收立账策略为 {sd_strategy}（非按出库立账），跳过直接生成应收单"
+                            )
+                            continue
                         total_amt = Decimal(str(getattr(delivery_row, "total_amount", 0) or 0))
                         if total_amt <= 0:
                             d_items = await SalesDeliveryItem.filter(
@@ -6623,6 +7428,23 @@ class FlowDataGenerateService:
                             )
                         except Exception as exc:
                             logger.info("link receivable relation skip: {}", exc)
+                        try:
+                            await record_finance_accounting_event(
+                                tenant_id=tenant_id,
+                                event_type="SALES_DELIVERY_TO_RECEIVABLE",
+                                business_type="receivable",
+                                source_doc_type="sales_delivery",
+                                source_doc_id=did,
+                                source_doc_code=str(delivery_row.delivery_code),
+                                target_doc_type="Receivable",
+                                target_doc_id=int(created_rc.id),
+                                target_doc_code=str(getattr(created_rc, "receivable_code", "") or ""),
+                                amount=money_total,
+                                operator_id=operator_id,
+                                notes=f"流程造数销售出库单 {delivery_row.delivery_code} 生成应收单",
+                            )
+                        except Exception as exc:
+                            logger.info("record receivable event skip: {}", exc)
                         receivable_row = await Receivable.get_or_none(
                             tenant_id=tenant_id, id=int(created_rc.id)
                         )
