@@ -387,6 +387,165 @@ class ImService:
         return purged
 
     @staticmethod
+    async def _list_conversations_pg_once(
+        *,
+        tenant_id: int,
+        user_id: int,
+        skip: int,
+        limit: int,
+    ) -> tuple[list[ImConversationResponse], int, bool] | None:
+        """PostgreSQL 单次往返取回分页会话、总数、未读数、模块码、成员数与私聊对方名。
+
+        非 PG 驱动返回 None（走 ORM 路径）。返回 (items, total, has_public_group)。
+        """
+        from tortoise import Tortoise
+
+        conn = Tortoise.get_connection("default")
+        capabilities = getattr(conn, "capabilities", None)
+        if getattr(capabilities, "dialect", "") != "postgres" or not hasattr(
+            conn, "execute_query_dict"
+        ):
+            return None
+
+        rows = await conn.execute_query_dict(
+            """
+            WITH all_my_convs AS (
+                SELECT
+                    c.id,
+                    c.uuid,
+                    c.kind,
+                    c.title,
+                    c.is_public,
+                    c.created_by_id,
+                    c.last_message_at,
+                    c.last_message_preview,
+                    c.updated_at,
+                    mem.is_pinned,
+                    mem.last_read_at,
+                    COUNT(*) OVER ()::int AS total_count,
+                    BOOL_OR(c.kind = 'group' AND c.is_public) OVER () AS has_public_group
+                FROM core_im_conversation_members mem
+                INNER JOIN core_im_conversations c
+                  ON c.id = mem.conversation_id
+                 AND c.tenant_id = $1
+                 AND c.deleted_at IS NULL
+                WHERE mem.tenant_id = $1
+                  AND mem.user_id = $2
+                  AND mem.deleted_at IS NULL
+                ORDER BY
+                    CASE WHEN mem.is_pinned THEN 0 ELSE 1 END ASC,
+                    COALESCE(c.last_message_at, TIMESTAMPTZ '1970-01-01') DESC,
+                    COALESCE(c.updated_at, TIMESTAMPTZ '1970-01-01') DESC
+                OFFSET $3 LIMIT $4
+            ),
+            unread_agg AS (
+                SELECT m.conversation_id, COUNT(*)::int AS unread_count
+                FROM core_im_messages m
+                INNER JOIN all_my_convs mc
+                  ON mc.id = m.conversation_id
+                WHERE m.tenant_id = $1
+                  AND m.deleted_at IS NULL
+                  AND m.sender_id <> $2
+                  AND m.created_at > COALESCE(mc.last_read_at, TIMESTAMPTZ '1970-01-01')
+                GROUP BY m.conversation_id
+            ),
+            member_agg AS (
+                SELECT
+                    mem.conversation_id,
+                    COUNT(*)::int AS member_count,
+                    MAX(CASE WHEN mem.user_id <> $2 THEN mem.user_id END)::int AS peer_user_id
+                FROM core_im_conversation_members mem
+                INNER JOIN all_my_convs mc
+                  ON mc.id = mem.conversation_id
+                WHERE mem.tenant_id = $1
+                  AND mem.deleted_at IS NULL
+                GROUP BY mem.conversation_id
+            ),
+            module_agg AS (
+                SELECT
+                    cm.conversation_id,
+                    ARRAY_AGG(DISTINCT TRIM(cm.module_code) ORDER BY TRIM(cm.module_code))
+                        FILTER (
+                            WHERE cm.module_code IS NOT NULL AND TRIM(cm.module_code) <> ''
+                        ) AS module_codes
+                FROM core_im_conversation_modules cm
+                INNER JOIN all_my_convs mc
+                  ON mc.id = cm.conversation_id
+                WHERE cm.tenant_id = $1
+                  AND cm.deleted_at IS NULL
+                GROUP BY cm.conversation_id
+            )
+            SELECT
+                mc.id,
+                mc.uuid,
+                mc.kind,
+                mc.title,
+                mc.is_public,
+                mc.is_pinned,
+                mc.created_by_id,
+                mc.last_message_at,
+                mc.last_message_preview,
+                mc.total_count,
+                mc.has_public_group,
+                COALESCE(u.unread_count, 0) AS unread_count,
+                COALESCE(ma.member_count, 0) AS member_count,
+                CASE WHEN mc.kind = 'direct' THEN ma.peer_user_id ELSE NULL END AS peer_user_id,
+                CASE
+                    WHEN mc.kind = 'direct'
+                    THEN NULLIF(
+                        TRIM(COALESCE(NULLIF(TRIM(usr.full_name), ''), usr.username, '')),
+                        ''
+                    )
+                    ELSE NULL
+                END AS peer_title,
+                mo.module_codes AS module_codes
+            FROM all_my_convs mc
+            LEFT JOIN unread_agg u ON u.conversation_id = mc.id
+            LEFT JOIN member_agg ma ON ma.conversation_id = mc.id
+            LEFT JOIN core_users usr
+              ON mc.kind = 'direct'
+             AND usr.id = ma.peer_user_id
+             AND usr.tenant_id = $1
+             AND usr.deleted_at IS NULL
+            LEFT JOIN module_agg mo ON mo.conversation_id = mc.id
+            ORDER BY
+                CASE WHEN mc.is_pinned THEN 0 ELSE 1 END ASC,
+                COALESCE(mc.last_message_at, TIMESTAMPTZ '1970-01-01') DESC,
+                COALESCE(mc.updated_at, TIMESTAMPTZ '1970-01-01') DESC
+            """,
+            [tenant_id, user_id, skip, limit],
+        )
+        if not rows:
+            return [], 0, False
+
+        total = int(rows[0]["total_count"] or 0)
+        has_public = bool(rows[0]["has_public_group"])
+        items: list[ImConversationResponse] = []
+        for r in rows:
+            title = r["title"]
+            peer_user_id = int(r["peer_user_id"]) if r.get("peer_user_id") is not None else None
+            if r["kind"] == "direct" and r.get("peer_title"):
+                title = r["peer_title"]
+            raw_codes = r.get("module_codes")
+            items.append(
+                ImConversationResponse(
+                    uuid=str(r["uuid"]),
+                    kind=r["kind"],
+                    title=title,
+                    is_public=bool(r["is_public"]),
+                    is_pinned=bool(r["is_pinned"]),
+                    peer_user_id=peer_user_id,
+                    created_by_id=r["created_by_id"],
+                    module_codes=list(raw_codes) if raw_codes else [],
+                    member_count=int(r["member_count"] or 0),
+                    last_message_at=r["last_message_at"],
+                    last_message_preview=r["last_message_preview"],
+                    unread_count=int(r["unread_count"] or 0),
+                )
+            )
+        return items, total, has_public
+
+    @staticmethod
     async def list_conversations(
         *,
         tenant_id: int,
@@ -394,7 +553,26 @@ class ImService:
         skip: int = 0,
         limit: int = 50,
     ) -> ImConversationListResponse:
-        await ImService.ensure_public_group(tenant_id=tenant_id, user_id=user_id)
+        # 热路径（PostgreSQL）：1 条聚合 SQL 同时拿到分页会话、未读数、成员数、模块码与对方姓名
+        pg_result = await ImService._list_conversations_pg_once(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            skip=skip,
+            limit=limit,
+        )
+        if pg_result is not None:
+            items, total, has_public = pg_result
+            if has_public or (skip > 0 and total == 0):
+                return ImConversationListResponse(items=items, total=total)
+            await ImService.ensure_public_group(tenant_id=tenant_id, user_id=user_id)
+            pg_retry = await ImService._list_conversations_pg_once(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                skip=skip,
+                limit=limit,
+            )
+            if pg_retry is not None:
+                return ImConversationListResponse(items=pg_retry[0], total=pg_retry[1])
 
         member_rows = await ImConversationMember.filter(
             tenant_id=tenant_id,
@@ -402,16 +580,35 @@ class ImService:
             deleted_at__isnull=True,
         ).all()
         conv_ids = [m.conversation_id for m in member_rows]
-        if not conv_ids:
-            return ImConversationListResponse(items=[], total=0)
+        conversations = (
+            await ImConversation.filter(
+                tenant_id=tenant_id,
+                id__in=conv_ids,
+                deleted_at__isnull=True,
+            ).all()
+            if conv_ids
+            else []
+        )
+
+        # 已在租户公共群内时无需每次轮询重复执行 3 条 ensure_public_group 查询
+        if not any(c.kind == "group" and bool(c.is_public) for c in conversations):
+            await ImService.ensure_public_group(tenant_id=tenant_id, user_id=user_id)
+            member_rows = await ImConversationMember.filter(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                deleted_at__isnull=True,
+            ).all()
+            conv_ids = [m.conversation_id for m in member_rows]
+            if not conv_ids:
+                return ImConversationListResponse(items=[], total=0)
+            conversations = await ImConversation.filter(
+                tenant_id=tenant_id,
+                id__in=conv_ids,
+                deleted_at__isnull=True,
+            ).all()
 
         member_by_conv = {int(m.conversation_id): m for m in member_rows}
         pinned_by_conv = {m.conversation_id: bool(m.is_pinned) for m in member_rows}
-        conversations = await ImConversation.filter(
-            tenant_id=tenant_id,
-            id__in=conv_ids,
-            deleted_at__isnull=True,
-        ).all()
 
         def _sort_key(conv: ImConversation):
             pinned = 0 if pinned_by_conv.get(conv.id) else 1
@@ -430,7 +627,9 @@ class ImService:
         unread_map = await ImService._batch_unread_counts(
             tenant_id=tenant_id,
             user_id=user_id,
-            member_by_conv={cid: member_by_conv[cid] for cid in page_ids if cid in member_by_conv},
+            member_by_conv={
+                cid: member_by_conv[cid] for cid in page_ids if cid in member_by_conv
+            },
         )
         module_map = await ImService._batch_module_codes(
             tenant_id=tenant_id, conversation_ids=page_ids

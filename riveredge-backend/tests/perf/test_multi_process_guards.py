@@ -196,7 +196,13 @@ async def test_reads_do_not_touch_the_cache(db):
 
 @pytest.mark.asyncio
 async def test_count_queries_sees_statements_inside_transactions(db):
-    """计数助手必须看得见事务里的语句：Cache.set 的 update_or_create 就是在事务里执行的。"""
+    """计数助手必须看得见事务里的语句：CacheEntry.update_or_create 在事务里执行。"""
+    from core.models.cache_entry import CacheEntry
+
     async with count_queries() as counter:
-        await cache.set("riveredge:runtime:lock:x", "v", expire=60)
+        await CacheEntry.update_or_create(
+            defaults={"value": "v", "expires_at": None},
+            namespace="riveredge:runtime",
+            key="lock:x",
+        )
     assert counter.count == 3  # 开事务 + 查键 + 插入

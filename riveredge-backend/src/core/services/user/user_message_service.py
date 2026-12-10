@@ -246,20 +246,25 @@ class UserMessageService:
     @staticmethod
     async def get_user_message_stats(
         tenant_id: int,
-        user_id: int
+        user_id: int,
+        *,
+        user: Optional[User] = None,
     ) -> UserMessageStatsResponse:
         """
         获取用户消息统计
-        
+
         Args:
             tenant_id: 组织ID
             user_id: 用户ID
-            
+            user: 已由鉴权依赖加载的当前用户（同组织时复用，免去重复查 User）
+
         Returns:
             UserMessageStatsResponse: 用户消息统计
         """
-        # 获取用户信息以匹配 recipient
-        user = await User.get_or_none(id=user_id, tenant_id=tenant_id)
+        from core.utils.multi_count import count_many
+
+        if user is None or getattr(user, "id", None) != user_id or getattr(user, "tenant_id", None) != tenant_id:
+            user = await User.get_or_none(id=user_id, tenant_id=tenant_id)
         if not user:
             return UserMessageStatsResponse(
                 total=0,
@@ -267,27 +272,23 @@ class UserMessageService:
                 read=0,
                 failed=0,
             )
-        
+
         # 构建 recipient 匹配条件
         recipient_conditions = [str(user_id)]
         if user.email:
             recipient_conditions.append(user.email)
-        
-        # 构建基础查询条件
+
+        # 构建基础查询条件，4 项计数通过 count_many 合并为单次数据库往返
         base_query = Q(tenant_id=tenant_id, recipient__in=recipient_conditions, deleted_at__isnull=True)
-        
-        # 统计总数
-        total = await MessageLog.filter(base_query).count()
-        
-        # 统计未读（pending、sending、success 状态）
-        unread = await MessageLog.filter(base_query & Q(status__in=["pending", "sending", "success"])).count()
-        
-        # 统计已读
-        read = await MessageLog.filter(base_query & Q(status="read")).count()
-        
-        # 统计失败
-        failed = await MessageLog.filter(base_query & Q(status="failed")).count()
-        
+        total, unread, read, failed = await count_many(
+            [
+                MessageLog.filter(base_query),
+                MessageLog.filter(base_query & Q(status__in=["pending", "sending", "success"])),
+                MessageLog.filter(base_query & Q(status="read")),
+                MessageLog.filter(base_query & Q(status="failed")),
+            ]
+        )
+
         return UserMessageStatsResponse(
             total=total,
             unread=unread,

@@ -72,6 +72,7 @@ async def get_user_message_stats(
     return await UserMessageService.get_user_message_stats(
         tenant_id=tenant_id,
         user_id=current_user.id,
+        user=current_user,
     )
 
 

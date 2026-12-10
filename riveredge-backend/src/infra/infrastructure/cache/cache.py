@@ -39,7 +39,9 @@ def _ttl_env(name: str, default: int) -> int:
 _L1_ACCESS_TTL = _ttl_env("RIVEREDGE_CACHE_L1_ACCESS_TTL", 5)
 _L1_CONFIG_TTL = _ttl_env("RIVEREDGE_CACHE_L1_CONFIG_TTL", 60)
 _L1_ACCESS_NAMESPACES = frozenset({"riveredge:effective_access", "riveredge:permissions"})
-_L1_CONFIG_NAMESPACES = frozenset({"riveredge:menu", "riveredge:data_dictionary", "riveredge:file_preview"})
+_L1_CONFIG_NAMESPACES = frozenset(
+    {"riveredge:menu", "riveredge:data_dictionary", "riveredge:file_preview", "riveredge:dashboard"}
+)
 # 进程内条目上限：每条是缓存值的字符串（权限并集约数 KB），2000 条在低配机上也只占几十 MB
 _L1_MAX_ENTRIES = 2000
 
@@ -117,12 +119,13 @@ class Cache:
             hit = _l1.get(l1_key)
             if hit is not None:
                 return hit
-        entry = await CacheEntry.filter(namespace=namespace, key=real_key).first()
-        if not entry:
-            return None
         now = resolve_business_datetime()
-        if entry.expires_at and entry.expires_at <= now:
-            await entry.delete()
+        entry = (
+            await CacheEntry.filter(namespace=namespace, key=real_key)
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .first()
+        )
+        if not entry:
             return None
         if l1_ttl > 0:
             # 不得越过 L2 的过期时间
@@ -155,11 +158,24 @@ class Cache:
             raise RuntimeError("Cache 未连接，请先调用 connect()")
         namespace, real_key = cls._split_key(key)
         expires_at = resolve_business_datetime() + timedelta(seconds=expire) if expire else None
-        await CacheEntry.update_or_create(
-            defaults={"value": value, "expires_at": expires_at},
-            namespace=namespace,
-            key=real_key,
+        # 热键续写占绝大多数：先单条 UPDATE 覆盖（1 SQL），仅在键尚不存在时 INSERT
+        updated = await CacheEntry.filter(namespace=namespace, key=real_key).update(
+            value=value,
+            expires_at=expires_at,
         )
+        if updated == 0:
+            try:
+                await CacheEntry.create(
+                    namespace=namespace,
+                    key=real_key,
+                    value=value,
+                    expires_at=expires_at,
+                )
+            except IntegrityError:
+                await CacheEntry.filter(namespace=namespace, key=real_key).update(
+                    value=value,
+                    expires_at=expires_at,
+                )
         l1_key = f"{namespace}:{real_key}"
         l1_ttl = _l1_ttl_for(namespace)
         if l1_ttl > 0:

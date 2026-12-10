@@ -8,6 +8,9 @@ from typing import Optional, Dict, Any, List
 
 from loguru import logger
 
+from core.security.ttl_lru_cache import TtlLruCache
+from core.utils.process_cache import register_process_cache
+from infra.infrastructure.cache.cache import config_l1_ttl
 from infra.models.package import Package
 from infra.models.tenant import TenantPlan, tenant_plan_sort_rank
 from infra.schemas.package import PackageCreate, PackageUpdate
@@ -15,6 +18,30 @@ from infra.domain.package_config import (
     can_use_pro_apps,
     get_package_config as get_package_config_fallback,
 )
+
+# 进程级套餐能力 L1 缓存（与配置/菜单 L1 同档，由 RIVEREDGE_CACHE_L1_CONFIG_TTL 控制）。
+# 套餐增删改时通过 invalidate_package_config_cache 立即失效。
+_PACKAGE_CONFIG_L1: TtlLruCache[Dict[str, Any]] = TtlLruCache(max_size=64)
+
+
+def invalidate_package_config_cache(plan: Optional[TenantPlan] = None) -> int:
+    """清理套餐能力进程内缓存。"""
+    if plan is None:
+        removed = len(_PACKAGE_CONFIG_L1)
+        _PACKAGE_CONFIG_L1.clear()
+        return removed
+    _PACKAGE_CONFIG_L1.delete(plan.value)
+    return 1
+
+
+def _copy_package_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    copied = dict(cfg)
+    if "allowed_app_codes" in copied and isinstance(copied["allowed_app_codes"], list):
+        copied["allowed_app_codes"] = list(copied["allowed_app_codes"])
+    return copied
+
+
+register_process_cache("package_config", invalidate_package_config_cache)
 
 
 class PackageService:
@@ -83,6 +110,7 @@ class PackageService:
         package = await Package.create(
             **create_data
         )
+        invalidate_package_config_cache(package.plan)
         return package
     
     async def get_package_by_id(self, package_id: int) -> Optional[Package]:
@@ -119,10 +147,16 @@ class PackageService:
         """
         获取套餐能力配置（配额等 DB 优先；PRO 门控始终按档位真源）。
         """
+        l1_ttl = config_l1_ttl()
+        if l1_ttl > 0:
+            cached = _PACKAGE_CONFIG_L1.get(plan.value)
+            if cached is not None:
+                return _copy_package_config(cached)
+
         allow_pro = self.allow_pro_apps_for_plan(plan)
         package = await self.get_package_by_plan(plan)
         if package:
-            return {
+            result = {
                 "name": package.name,
                 "max_users": int(package.max_users),
                 "max_storage_mb": int(package.max_storage_mb),
@@ -131,18 +165,22 @@ class PackageService:
                 "allowed_app_codes": self._normalize_allowed_app_codes(package.allowed_app_codes or []),
                 "description": package.description or "",
             }
+        else:
+            logger.warning("套餐 {} 未在 DB 中找到，回落到静态 package_config", plan.value)
+            fallback = get_package_config_fallback(plan)
+            result = {
+                "name": fallback.get("name") or plan.value,
+                "max_users": int(fallback.get("max_users") or 0),
+                "max_storage_mb": int(fallback.get("max_storage_mb") or 0),
+                "max_branch_organizations": fallback.get("max_branch_organizations"),
+                "allow_pro_apps": allow_pro,
+                "allowed_app_codes": self._normalize_allowed_app_codes(fallback.get("allowed_app_codes") or []),
+                "description": fallback.get("description") or "",
+            }
 
-        logger.warning("套餐 {} 未在 DB 中找到，回落到静态 package_config", plan.value)
-        fallback = get_package_config_fallback(plan)
-        return {
-            "name": fallback.get("name") or plan.value,
-            "max_users": int(fallback.get("max_users") or 0),
-            "max_storage_mb": int(fallback.get("max_storage_mb") or 0),
-            "max_branch_organizations": fallback.get("max_branch_organizations"),
-            "allow_pro_apps": allow_pro,
-            "allowed_app_codes": self._normalize_allowed_app_codes(fallback.get("allowed_app_codes") or []),
-            "description": fallback.get("description") or "",
-        }
+        if l1_ttl > 0:
+            _PACKAGE_CONFIG_L1.set(plan.value, _copy_package_config(result), ttl_seconds=l1_ttl)
+        return result
 
     async def get_all_effective_package_configs(self) -> Dict[str, Dict[str, Any]]:
         """
@@ -279,6 +317,7 @@ class PackageService:
             setattr(package, field, value)
         
         await package.save()
+        invalidate_package_config_cache()
         return package
     
     async def delete_package(self, package_id: int) -> bool:
@@ -296,6 +335,7 @@ class PackageService:
             return False
         
         await package.delete()
+        invalidate_package_config_cache(package.plan)
         return True
     
     async def get_package_config_for_plan(self, plan: TenantPlan) -> Dict[str, Any]:

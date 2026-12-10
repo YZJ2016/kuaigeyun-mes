@@ -1226,9 +1226,11 @@ class PackingBindingService(AppBaseService[PackingBinding]):
             deleted_at__isnull=True,
         ).exclude(status__in=["已完成", "COMPLETED", "已取消", "CANCELLED", "已入库"])
 
-        pending_review = await pending_review_qs.count()
-        pending_outbound = await pending_outbound_qs.count()
-        pending_receipt = await pending_receipt_qs.count()
+        from core.utils.multi_count import count_many
+
+        pending_review, pending_outbound, pending_receipt = await count_many(
+            [pending_review_qs, pending_outbound_qs, pending_receipt_qs]
+        )
 
         delivery_rows = (
             await SalesDelivery.filter(tenant_id=tenant_id, deleted_at__isnull=True)
@@ -1496,7 +1498,42 @@ class PackingBindingService(AppBaseService[PackingBinding]):
             lines=lines,
         )
 
-    async def count_pending_task_pool(self, tenant_id: int) -> int:
-        """菜单角标：仍有剩余可绑数量的出库/入库任务数。"""
-        summary = await self.get_task_pool_summary(tenant_id, limit=200)
-        return len(summary.items)
+    async def count_pending_task_pool(self, tenant_id: int, limit: int = 200) -> int:
+        """菜单角标：仍有剩余可绑数量的出库/入库任务数（仅取候选 ID 并批量算剩余量，免去多余计数与 DTO 构造）。"""
+        delivery_ids = [
+            int(row_id)
+            for row_id in await SalesDelivery.filter(
+                tenant_id=tenant_id, deleted_at__isnull=True
+            )
+            .filter(Q(review_status="待审核") | Q(status="待出库"))
+            .order_by("-updated_at", "-id")
+            .limit(limit)
+            .values_list("id", flat=True)
+        ]
+        receipt_ids = [
+            int(row_id)
+            for row_id in await FinishedGoodsReceipt.filter(
+                tenant_id=tenant_id, deleted_at__isnull=True
+            )
+            .exclude(status__in=["已完成", "COMPLETED", "已取消", "CANCELLED", "已入库"])
+            .order_by("-updated_at", "-id")
+            .limit(limit)
+            .values_list("id", flat=True)
+        ]
+
+        count = 0
+        if delivery_ids:
+            remaining_map = await self._source_remaining_map(
+                tenant_id, source_type="sales_delivery", source_ids=delivery_ids
+            )
+            count += sum(
+                1 for sid in delivery_ids if remaining_map[sid].remaining_quantity > 0
+            )
+        if receipt_ids:
+            remaining_map = await self._source_remaining_map(
+                tenant_id, source_type="finished_goods_receipt", source_ids=receipt_ids
+            )
+            count += sum(
+                1 for sid in receipt_ids if remaining_map[sid].remaining_quantity > 0
+            )
+        return count

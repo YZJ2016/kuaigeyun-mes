@@ -27,7 +27,7 @@ from core.services.authorization.permission_registry_service import PermissionRe
 from core.services.authorization.permission_version_service import PermissionVersionService
 from core.services.authorization.user_permission_service import UserPermissionService
 from core.utils.process_cache import register_process_cache
-from infra.infrastructure.cache.cache import access_l1_ttl
+from infra.infrastructure.cache.cache import access_l1_ttl, config_l1_ttl
 from infra.infrastructure.cache.cache_manager import cache_manager
 from infra.models.user import User
 
@@ -151,16 +151,15 @@ class EffectiveAccessService:
 
         # 缓存键须同时含租户级与用户级版本：角色授权变更路径只 bump 租户级
         # （user_id IS NULL），若只看用户级版本，缓存会在 TTL 内持续命中旧授权。
-        tenant_version = await PermissionVersionService.get_version(
-            tenant_id=tenant_id, user_id=None
-        )
-        user_version = await PermissionVersionService.get_version(
+        version = await PermissionVersionService.get_composite_version(
             tenant_id=tenant_id, user_id=user_id
         )
-        version = f"{tenant_version}.{user_version}"
         cache_key = f"{memo_key}:v{version}"
         l1_ttl = access_l1_ttl()
-        if l1_ttl > 0:
+        # 缓存键已含复合版本号（每 access_l1_ttl 核验一次版本），版本未变时可复用更长寿命的进程内对象，
+        # 避免每 5 秒重复回表读 core_cache_entries 与 core_roles。
+        versioned_l1_ttl = max(l1_ttl, config_l1_ttl()) if l1_ttl > 0 else 0
+        if versioned_l1_ttl > 0:
             shared = _ACCESS_L1.get(cache_key)
             if isinstance(shared, EffectiveUserAccess):
                 memo[memo_key] = shared
@@ -174,8 +173,8 @@ class EffectiveAccessService:
                 user=user,
             )
             if access is not None:
-                if l1_ttl > 0:
-                    _ACCESS_L1.set(cache_key, access, ttl_seconds=l1_ttl)
+                if versioned_l1_ttl > 0:
+                    _ACCESS_L1.set(cache_key, access, ttl_seconds=versioned_l1_ttl)
                 memo[memo_key] = access
                 return access
 
@@ -205,8 +204,8 @@ class EffectiveAccessService:
             sorted(access.permission_codes),
             ttl=1800,
         )
-        if l1_ttl > 0:
-            _ACCESS_L1.set(cache_key, access, ttl_seconds=l1_ttl)
+        if versioned_l1_ttl > 0:
+            _ACCESS_L1.set(cache_key, access, ttl_seconds=versioned_l1_ttl)
         memo[memo_key] = access
         return access
 

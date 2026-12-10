@@ -90,10 +90,14 @@ class OperationLogMiddleware(BaseHTTPMiddleware):
                         except (TypeError, ValueError):
                             pass
         if tenant_id is None or user_id is None:
-            logger.debug(
-                "⚠️ 未能从请求中解析身份 path={} tenant_id={} user_id={}", 
-                request.url.path, tenant_id, user_id
-            )
+            # 匿名读请求与带文件下载签名 token（不含 user_id）的 GET 下载属于正常无用户身份流量，不刷告警日志
+            if request.method not in _READ_METHODS or request.headers.get("Authorization"):
+                logger.debug(
+                    "⚠️ 未能从请求中解析身份 path={} tenant_id={} user_id={}",
+                    request.url.path,
+                    tenant_id,
+                    user_id,
+                )
             return response
         
         logger.debug(f"✅ 已提取身份: tenant_id={tenant_id}, user_id={user_id}")

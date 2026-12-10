@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import List, Optional, Dict, Any, Tuple, TypedDict
 from tortoise.exceptions import IntegrityError
+import asyncio
 import hashlib
 import json
 import re
@@ -768,24 +769,38 @@ class MenuService:
     async def _load_manifest_sort_indexes_for_apps(
         tenant_id: int,
         application_uuids: set[str],
+        *,
+        apps_by_uuid: Optional[Dict[str, Dict[str, Any]]] = None,
+        active_apps: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, ManifestMenuSortIndex]:
         """按应用 UUID 从磁盘 manifest.json 加载同级菜单排序索引。"""
+        if not application_uuids:
+            return {}
+        resolved_apps: Dict[str, Dict[str, Any]] = dict(apps_by_uuid or {})
+        missing_uuids = [u for u in application_uuids if u not in resolved_apps]
+        if missing_uuids:
+            fetched = await ApplicationService.get_applications_by_uuids(tenant_id, missing_uuids)
+            resolved_apps.update(fetched)
+
         indexes: Dict[str, ManifestMenuSortIndex] = {}
+        from core.config.industry_pack import is_industry_pack_shell_code
+
         for app_uuid in application_uuids:
-            app = await ApplicationService.get_application_by_uuid_optional(tenant_id, app_uuid)
+            app = resolved_apps.get(app_uuid)
             if not app:
                 continue
             code = (app.get("code") or "").strip()
             if not code:
                 continue
-            from core.config.industry_pack import is_industry_pack_shell_code
 
             if is_industry_pack_shell_code(code):
                 from core.services.application.industry_pack_menu_service import (
                     IndustryPackMenuService,
                 )
 
-                children = await IndustryPackMenuService._collect_module_menu_items(tenant_id)
+                children = await IndustryPackMenuService._collect_module_menu_items(
+                    tenant_id, active_apps=active_apps
+                )
                 menu_config = IndustryPackMenuService._build_pack_menu_config(children)
                 indexes[app_uuid] = MenuService._build_manifest_menu_sort_index(menu_config)
                 continue
@@ -1495,17 +1510,21 @@ class MenuService:
 
         # 注意：prefetch_related 对于自关联可能有问题，直接查询所有菜单，然后在内存中构建树。
         # is_active 不在 SQL 层过滤，否则禁用子项会失去父级挂载点，菜单管理树层级错乱。
-        all_menus_raw = await query.order_by("sort_order", "created_at").all()
+        # 菜单列表与已启用应用列表互不依赖，并行拉取减少一次远程库往返。
+        all_menus_raw, visible_apps = await asyncio.gather(
+            query.order_by("sort_order", "created_at").all(),
+            ApplicationService.get_installed_applications(
+                tenant_id=tenant_id,
+                is_active=True,
+            ),
+        )
         menu_by_id_full = {menu.id: menu for menu in all_menus_raw}
 
         # 过滤孤儿菜单：只认库内已安装且启用的应用。节点磁盘不得再决定侧栏可见范围。
         # 平台/系统菜单（application_uuid 为 NULL）照常保留。
         all_menus = list(all_menus_raw)
-        visible_apps = await ApplicationService.get_installed_applications(
-            tenant_id=tenant_id,
-            is_active=True,
-        )
-        visible_app_uuids = {str(a["uuid"]) for a in visible_apps}
+        visible_apps_by_uuid = {str(a["uuid"]): a for a in visible_apps if a.get("uuid")}
+        visible_app_uuids = set(visible_apps_by_uuid.keys())
         from core.services.application.enabled_apps import (
             suppressed_sidebar_application_uuids,
         )
@@ -1522,7 +1541,21 @@ class MenuService:
         if cache_key_suffix == NAV_TREE_CACHE_SUFFIX:
             all_menus = MenuService._exclude_taken_over_source_menus(all_menus, visible_apps)
 
-        await MenuService._ensure_system_config_root_sort_order(tenant_id)
+        # 未按 application_uuid 过滤时，all_menus_raw 已含 /system 根行，直接内存校准，避免重复查库
+        if application_uuid is None:
+            for m in all_menus_raw:
+                if (
+                    m.parent_id is None
+                    and MenuService._is_system_config_root_menu(
+                        path=m.path, application_uuid=m.application_uuid
+                    )
+                ):
+                    if int(m.sort_order or 0) != SYSTEM_CONFIG_ROOT_SORT_ORDER:
+                        m.sort_order = SYSTEM_CONFIG_ROOT_SORT_ORDER
+                        await m.save(update_fields=["sort_order"])
+                    break
+        else:
+            await MenuService._ensure_system_config_root_sort_order(tenant_id)
         for m in all_menus:
             if m.parent_id is None and MenuService._is_system_config_root_menu(
                 path=m.path, application_uuid=m.application_uuid
@@ -1581,7 +1614,10 @@ class MenuService:
 
         app_uuids = {str(m.application_uuid) for m in all_menus if m.application_uuid}
         manifest_sort_indexes = await MenuService._load_manifest_sort_indexes_for_apps(
-            tenant_id, app_uuids
+            tenant_id,
+            app_uuids,
+            apps_by_uuid=visible_apps_by_uuid,
+            active_apps=visible_apps,
         )
         MenuService._sort_menu_tree_children_inplace(
             root_menus,
@@ -1591,9 +1627,11 @@ class MenuService:
         if overlay_manifest_sort:
             MenuService._overlay_manifest_sort_order_on_tree(root_menus, manifest_sort_indexes)
 
-        # 使用 ApplicationService（raw SQL）避免 Tortoise 模型列与数据库不一致
-        applications = await ApplicationService.get_applications_uuid_sort_order(tenant_id)
-        app_sort_order_map = {a["uuid"]: a["sort_order"] for a in applications}
+        # all_menus 中的应用节点已过滤到 visible_apps，直接复用其中的 sort_order，省去一次查库
+        app_sort_order_map = {
+            app_uuid: int(app.get("sort_order") or 0)
+            for app_uuid, app in visible_apps_by_uuid.items()
+        }
 
         def apply_app_root_admin_sort(items: List[MenuTreeResponse]) -> None:
             for node in items:

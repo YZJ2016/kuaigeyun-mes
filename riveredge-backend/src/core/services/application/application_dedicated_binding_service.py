@@ -17,6 +17,49 @@ from infra.infrastructure.database.database import get_db_connection
 
 class ApplicationDedicatedBindingService:
     @staticmethod
+    async def fetch_binding_visibility_sets(
+        tenant_id: int,
+        *,
+        conn: Any = None,
+    ) -> tuple[Set[str], Set[str]]:
+        """一次 SQL 同时读取当前组织绑定与全局已绑定的定制应用集合。"""
+        owns_conn = conn is None
+        if owns_conn:
+            conn = await get_db_connection()
+        try:
+            rows = await conn.fetch(
+                """
+                SELECT
+                    TRIM(app_code) AS app_code,
+                    BOOL_OR(tenant_id = $1) AS is_tenant_bound
+                FROM core_application_dedicated_bindings
+                WHERE app_code IS NOT NULL AND TRIM(app_code) <> ''
+                GROUP BY TRIM(app_code)
+                """,
+                tenant_id,
+            )
+            tenant_bound: Set[str] = set()
+            globally_bound: Set[str] = set()
+            for r in rows:
+                code = str(r.get("app_code") or "").strip()
+                if not code:
+                    continue
+                globally_bound.add(code)
+                if r.get("is_tenant_bound"):
+                    tenant_bound.add(code)
+            return tenant_bound, globally_bound
+        except Exception as e:  # noqa: BLE001 — 含表不存在、连接异常
+            logger.warning(
+                "读取专用应用绑定失败 tenant_id={}（请确认已执行迁移 214，存在表 core_application_dedicated_bindings）: {}",
+                tenant_id,
+                e,
+            )
+            return set(), set()
+        finally:
+            if owns_conn:
+                await conn.close()
+
+    @staticmethod
     async def fetch_globally_bound_app_codes() -> Set[str]:
         """至少绑定过一个组织的定制应用 code 集合。"""
         conn = await get_db_connection()

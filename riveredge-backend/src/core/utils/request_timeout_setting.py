@@ -10,9 +10,11 @@ from __future__ import annotations
 import time
 from typing import Any, Optional
 
+from core.utils.process_cache import register_process_cache
+
 DEFAULT_NETWORK_TIMEOUT_MS = 10000
 MIN_NETWORK_TIMEOUT_MS = 1000
-_CACHE_TTL_SECONDS = 15.0
+_CACHE_TTL_SECONDS = 60.0
 
 # tenant_id -> (expires_at_monotonic, timeout_seconds)
 _cache: dict[int, tuple[float, float]] = {}
@@ -23,6 +25,9 @@ def invalidate_request_timeout_cache(tenant_id: Optional[int] = None) -> None:
         _cache.clear()
         return
     _cache.pop(int(tenant_id), None)
+
+
+register_process_cache("request_timeout_setting", invalidate_request_timeout_cache)
 
 
 def effective_normal_timeout_seconds(configured_seconds: float, floor_seconds: float) -> float:
@@ -72,17 +77,22 @@ async def resolve_normal_request_timeout_seconds(
     if tenant_id is None:
         return timeout_seconds_from_network_ms(None, ceiling_seconds=ceiling_seconds)
 
+    tid = int(tenant_id)
     now = time.monotonic()
-    cached = _cache.get(int(tenant_id))
+    cached = _cache.get(tid)
     if cached is not None and cached[0] > now:
         return cached[1]
 
     from core.models.site_setting import SiteSetting
+    from infra.domain.tenant_context import with_tenant
 
-    row = await SiteSetting.get_or_none(tenant_id=int(tenant_id), deleted_at__isnull=True)
+    # RequestTimeoutMiddleware 位于路由认证依赖外侧，此时尚未建立请求级组织上下文；
+    # 仅在读取该组织站点超时的最小作用域内显式声明执行域，退出即自动还原。
+    async with with_tenant(tid, reason="请求超时中间件按请求组织读取站点超时设置"):
+        row = await SiteSetting.get_or_none(tenant_id=tid, deleted_at__isnull=True)
     settings = row.settings if row is not None else None
     network = settings.get("network") if isinstance(settings, dict) else None
     raw_ms = network.get("timeout") if isinstance(network, dict) else None
     seconds = timeout_seconds_from_network_ms(raw_ms, ceiling_seconds=ceiling_seconds)
-    _cache[int(tenant_id)] = (now + _CACHE_TTL_SECONDS, seconds)
+    _cache[tid] = (now + _CACHE_TTL_SECONDS, seconds)
     return seconds

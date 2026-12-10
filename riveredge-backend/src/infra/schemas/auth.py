@@ -359,7 +359,7 @@ class CurrentUserResponse(BaseModel):
     is_infra_admin: bool = Field(..., description="是否为平台管理（系统级超级管理员）")
     is_tenant_admin: bool = Field(..., description="是否为组织管理员")
     permissions: List[str] = Field(default_factory=list, description="当前用户权限代码列表")
-    permission_version: int = Field(default=1, description="权限版本号")
+    permission_version: str | int = Field(default=1, description="权限版本号（复合版本如 '18.12' 或整数）")
     department: Optional[dict] = Field(None, description="部门信息（轻量）")
     position: Optional[dict] = Field(None, description="职位信息（轻量）")
     roles: List[dict] = Field(default_factory=list, description="角色信息（轻量）")

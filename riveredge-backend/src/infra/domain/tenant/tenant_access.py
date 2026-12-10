@@ -11,6 +11,9 @@ from contextvars import ContextVar
 
 from fastapi import HTTPException, status
 
+from core.security.ttl_lru_cache import TtlLruCache
+from core.utils.process_cache import register_process_cache
+from infra.infrastructure.cache.cache import config_l1_ttl
 from infra.models.tenant import Tenant, TenantStatus
 
 TENANT_EXPIRED_DETAIL = "组织已过期，请联系管理员续期"
@@ -18,17 +21,25 @@ TENANT_SUSPENDED_DETAIL = "组织已暂停，无法继续使用"
 TENANT_INACTIVE_DETAIL = "组织未激活，无法继续使用"
 TENANT_NOT_OPERATIONAL_DETAIL = "所属组织不可用，请重新登录"
 
-# 同一请求内组织行只取一次：鉴权链路里「会话校验」与「租户校验」各取一次，原本是两条相同的 SQL。
-# 条目带短寿命：uvicorn 每请求独立上下文，这里只是让长生命周期的任务上下文（如后台任务）不会读到旧行。
+# 请求内 memo + 跨请求进程内短 TTL L1（默认 30s，与 tenant_config 同源受 config_l1_ttl 控制）：
+# - 本进程修改组织状态/到期时 TenantService 均调 invalidate_tenant_row_memo 立即失效；
+# - 到达 expires_at 时 sync_tenant_expiry_status 在内存按当前时间实时判定并写库失效；
+# - 避免每个鉴权请求都向远程库重复 SELECT 同一条组织行。
 _TENANT_ROW_MEMO: ContextVar[dict[int, tuple[float, Tenant | None]] | None] = ContextVar(
     "tenant_row_request_memo",
     default=None,
 )
 _TENANT_ROW_MEMO_TTL_SECONDS = 5.0
+_TENANT_ROW_L1_CAP_SECONDS = 30
+_TENANT_ROW_L1: TtlLruCache[Tenant] = TtlLruCache(max_size=512)
 
 
 def invalidate_tenant_row_memo(tenant_id: int | None = None) -> None:
-    """组织行被本进程改写后调用，避免同一上下文继续读到旧行。"""
+    """组织行被本进程改写后调用，清理请求内 memo 与进程内 L1。"""
+    if tenant_id is None:
+        _TENANT_ROW_L1.clear()
+    else:
+        _TENANT_ROW_L1.delete(str(int(tenant_id)))
     bag = _TENANT_ROW_MEMO.get()
     if not bag:
         return
@@ -38,17 +49,30 @@ def invalidate_tenant_row_memo(tenant_id: int | None = None) -> None:
         bag.pop(int(tenant_id), None)
 
 
+register_process_cache("tenant_row", invalidate_tenant_row_memo)
+
+
 async def load_tenant_row(tenant_id: int) -> Tenant | None:
+    key = int(tenant_id)
     bag = _TENANT_ROW_MEMO.get()
     if bag is None:
         bag = {}
         _TENANT_ROW_MEMO.set(bag)
-    key = int(tenant_id)
     hit = bag.get(key)
     if hit is not None and hit[0] > time.monotonic():
         return hit[1]
+
+    l1_ttl = min(config_l1_ttl(), _TENANT_ROW_L1_CAP_SECONDS)
+    if l1_ttl > 0:
+        shared = _TENANT_ROW_L1.get(str(key))
+        if shared is not None:
+            bag[key] = (time.monotonic() + _TENANT_ROW_MEMO_TTL_SECONDS, shared)
+            return shared
+
     tenant = await Tenant.get_or_none(id=tenant_id)
     bag[key] = (time.monotonic() + _TENANT_ROW_MEMO_TTL_SECONDS, tenant)
+    if tenant is not None and l1_ttl > 0:
+        _TENANT_ROW_L1.set(str(key), tenant, ttl_seconds=l1_ttl)
     return tenant
 
 
@@ -71,6 +95,7 @@ async def sync_tenant_expiry_status(tenant: Tenant) -> Tenant:
         if await tenant.is_expired():
             tenant.status = TenantStatus.EXPIRED
             await tenant.save(update_fields=["status", "updated_at"])
+            invalidate_tenant_row_memo(tenant.id)
     return tenant
 
 

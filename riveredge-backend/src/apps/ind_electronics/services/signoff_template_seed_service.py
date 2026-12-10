@@ -19,14 +19,20 @@ PROJECT_SIGNOFF_TEMPLATE_CODES = FUNIDE_PHASE1_SIGNOFF_TEMPLATE_CODES
 
 async def ensure_project_signoff_templates(tenant_id: int) -> None:
     presets = list(FUNIDE_PHASE1_SIGNOFF_TEMPLATES)
+    if not presets:
+        return
+    codes = [str(item["template_code"]) for item in presets]
+    existing_rows = await KuaioaFormTemplate.filter(
+        tenant_id=tenant_id,
+        template_code__in=codes,
+        deleted_at__isnull=True,
+    ).all()
+    existing_by_code = {str(r.template_code): r for r in existing_rows}
+
     for item in presets:
         code = str(item["template_code"])
         schema = normalize_fields_schema(item.get("fields_schema"))
-        row = await KuaioaFormTemplate.filter(
-            tenant_id=tenant_id,
-            template_code=code,
-            deleted_at__isnull=True,
-        ).first()
+        row = existing_by_code.get(code)
         if row is None:
             await KuaioaFormTemplate.create(
                 tenant_id=tenant_id,

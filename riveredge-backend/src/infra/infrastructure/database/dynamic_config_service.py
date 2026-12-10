@@ -149,7 +149,6 @@ class DynamicDatabaseConfigService:
             "infra.models.platform_settings",
             "infra.models.install_registration",
             "infra.models.official_api_library",
-            "infra.models.invitation_code",
             "infra.models.biometric",
             "infra.models.face_template",
             "aerich.models",

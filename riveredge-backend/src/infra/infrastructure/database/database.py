@@ -637,24 +637,18 @@ async def reload_tortoise_for_enabled_apps() -> bool:
 
 async def _verify_tortoise_connection() -> None:
     from tortoise import connections
+    from tortoise.router import router as tortoise_router
 
     try:
         connections.get("default")
         logger.debug("Tortoise ORM 连接验证成功")
 
-        if hasattr(Tortoise, "_router") and Tortoise._router is not None:
-            if hasattr(Tortoise._router, "_routers"):
-                routers = Tortoise._router._routers
-                if routers is None:
-                    logger.warning("⚠️ Tortoise ORM router._routers 是 None，尝试修复...")
-                    Tortoise._router._routers = []
-                    logger.info("✅ Tortoise ORM router._routers 已修复为空列表")
-                else:
-                    logger.debug(f"Tortoise ORM router._routers 正确设置: {type(routers)}")
-            else:
-                logger.warning("⚠️ Tortoise ORM router 没有 _routers 属性")
+        routers = getattr(tortoise_router, "_routers", None)
+        if routers is None:
+            logger.warning("⚠️ Tortoise ORM router._routers 是 None，修复为空列表")
+            tortoise_router._routers = []
         else:
-            logger.warning("⚠️ Tortoise ORM 没有 _router 属性或 _router 是 None")
+            logger.debug(f"Tortoise ORM router._routers 正确设置: {type(routers)}")
 
     except Exception as conn_error:
         logger.warning(f"Tortoise ORM 连接验证失败: {conn_error}")

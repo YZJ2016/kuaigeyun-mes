@@ -1,16 +1,29 @@
 """RequestTimeoutMiddleware 长请求路径归类（须与网关 300s 读超时对齐）。"""
 
+from types import SimpleNamespace
+
+import pytest
+
 from core.middleware.request_timeout_middleware import (
     RequestTimeoutMiddleware,
     _is_connector_test_path,
     _is_long_request_path,
     _tenant_id_from_scope,
 )
+from core.models.site_setting import SiteSetting
 from core.utils.request_timeout_setting import (
     effective_normal_timeout_seconds,
+    invalidate_request_timeout_cache,
+    resolve_normal_request_timeout_seconds,
     timeout_seconds_from_network_ms,
 )
 from core.utils.site_setting_merge import merge_site_settings
+from infra.domain.tenant_context import (
+    clear_tenant_context,
+    get_current_tenant_id,
+    resolve_tenant_for_query,
+)
+from infra.domain.tenant_isolation import TenantEnforcedQuerySet
 
 
 def test_sync_from_source_is_long_request() -> None:
@@ -62,6 +75,14 @@ def test_integration_config_test_is_long_request() -> None:
     assert _is_long_request_path(path)
 
 
+def test_application_and_menu_sync_paths_are_long_requests() -> None:
+    assert _is_long_request_path("/api/v1/core/applications/scan")
+    assert _is_long_request_path("/api/v1/core/applications/sync-all-manifests-and-menus")
+    assert _is_long_request_path("/api/v1/core/applications/sync-manifest/kuaizhizao")
+    assert _is_long_request_path("/api/v1/core/menus/sync-all")
+    assert not _is_long_request_path("/api/v1/core/applications/menu-sync-status")
+
+
 def test_normal_path_keeps_previous_server_floor() -> None:
     middleware = RequestTimeoutMiddleware(lambda *a, **k: None, timeout_seconds=30.0)
     assert middleware._timeout_for_path("/api/v1/apps/kuaizhizao/sales-orders") == 30.0
@@ -94,3 +115,37 @@ def test_dotted_network_timeout_merges_into_nested_object() -> None:
     assert merged["network"] == {"timeout": 60000, "keep": 1}
     assert "network.timeout" not in merged
     assert merged["site_name"] == "A"
+
+
+@pytest.mark.asyncio
+async def test_resolve_normal_timeout_binds_tenant_scope_without_leaking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """最外层中间件尚无请求级组织上下文，读 SiteSetting 须显式 with_tenant 且退出还原。"""
+    clear_tenant_context()
+    invalidate_request_timeout_cache(71)
+    observed: dict[str, object] = {}
+
+    async def fake_get_or_none(**kwargs):
+        # 触发真实的租户强制隔离校验，确认不会再抛出 TenantContextError
+        qs = SimpleNamespace(model=SiteSetting, _q_objects=[])
+        TenantEnforcedQuerySet._inject_tenant_filter(qs)
+        observed["query_tenant"] = resolve_tenant_for_query()
+        observed["q_count"] = len(qs._q_objects)
+        observed["kwargs"] = kwargs
+        return SimpleNamespace(settings={"network": {"timeout": 45000}})
+
+    monkeypatch.setattr(SiteSetting, "get_or_none", fake_get_or_none)
+
+    try:
+        seconds = await resolve_normal_request_timeout_seconds(71, ceiling_seconds=280.0)
+        assert seconds == 45.0
+        assert observed["query_tenant"] == 71
+        assert observed["q_count"] == 1
+        assert observed["kwargs"] == {"tenant_id": 71, "deleted_at__isnull": True}
+        # 退出 with_tenant 后不得向后续中间件/路由泄漏未认证的 X-Tenant-ID
+        assert get_current_tenant_id() is None
+        assert resolve_tenant_for_query() is None
+    finally:
+        invalidate_request_timeout_cache(71)
+        clear_tenant_context()

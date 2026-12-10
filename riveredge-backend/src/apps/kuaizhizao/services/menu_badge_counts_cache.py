@@ -43,6 +43,35 @@ def _cache_key(tenant_id: int, user_id: int, permission_version: str, section_ke
     return (int(tenant_id), int(user_id), str(permission_version), section_key)
 
 
+def get_cached_section(
+    *,
+    tenant_id: int,
+    user_id: int,
+    permission_version: str,
+    section_key: str,
+) -> SectionFragment | None:
+    ck = _cache_key(tenant_id, user_id, permission_version, section_key)
+    hit = _store.get(ck)
+    if hit is not None and time.monotonic() - hit[0] < _SECTION_TTL_SEC:
+        return copy.deepcopy(hit[1])
+    return None
+
+
+def put_cached_section(
+    *,
+    tenant_id: int,
+    user_id: int,
+    permission_version: str,
+    section_key: str,
+    fragment: SectionFragment,
+) -> None:
+    ck = _cache_key(tenant_id, user_id, permission_version, section_key)
+    now = time.monotonic()
+    _store[ck] = (now, dict(fragment) if fragment else {})
+    if random.random() < _SWEEP_PROBABILITY:
+        _sweep_expired(now)
+
+
 async def get_or_compute_section(
     *,
     tenant_id: int,

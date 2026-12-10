@@ -275,13 +275,13 @@ async def _section_work_orders(ctx: BadgeScopeCtx, now: datetime) -> BadgeFragme
     }
 
 
-async def _section_exceptions(ctx: BadgeScopeCtx) -> BadgeFragment:
+def _build_exceptions_spec(ctx: BadgeScopeCtx):
     from apps.kuaizhizao.models.material_shortage_exception import MaterialShortageException
     from apps.kuaizhizao.models.delivery_delay_exception import DeliveryDelayException
     from apps.kuaizhizao.models.quality_exception import QualityException
 
     tid = ctx.tenant_id
-    c1, c2, c3 = await _gather_counts(
+    items = [
         MaterialShortageException.filter(
             tenant_id=tid,
             status__in=ACTIVE_EXCEPTION_STATUSES,
@@ -297,12 +297,22 @@ async def _section_exceptions(ctx: BadgeScopeCtx) -> BadgeFragment:
             status__in=ACTIVE_QUALITY_EXCEPTION_STATUSES,
             deleted_at__isnull=True,
         ).count(),
-    )
-    return {
-        "material_shortage_exception": {"overdue": 0, "pending": c1, "in_progress": 0},
-        "delivery_delay_exception": {"overdue": 0, "pending": c2, "in_progress": 0},
-        "quality_exception": {"overdue": 0, "pending": c3, "in_progress": 0},
-    }
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        c1, c2, c3 = vals
+        return {
+            "material_shortage_exception": {"overdue": 0, "pending": c1, "in_progress": 0},
+            "delivery_delay_exception": {"overdue": 0, "pending": c2, "in_progress": 0},
+            "quality_exception": {"overdue": 0, "pending": c3, "in_progress": 0},
+        }
+
+    return items, assemble
+
+
+async def _section_exceptions(ctx: BadgeScopeCtx) -> BadgeFragment:
+    items, assemble = _build_exceptions_spec(ctx)
+    return assemble(list(await _gather_counts(*items)))
 
 
 async def _sales_order_undelivered_item_rows(tenant_id: int) -> list[tuple[int, str]]:
@@ -475,7 +485,7 @@ async def _section_purchase(ctx: BadgeScopeCtx, now_date) -> BadgeFragment:
     }
 
 
-async def _section_quality_inspection(ctx: BadgeScopeCtx) -> BadgeFragment:
+def _build_quality_inspection_spec(ctx: BadgeScopeCtx):
     from apps.kuaizhizao.models.drawing_balloon_sheet import DrawingBalloonSheet
     from apps.kuaizhizao.models.fai_order import FaiOrder
     from apps.kuaizhizao.models.incoming_inspection import IncomingInspection
@@ -485,7 +495,7 @@ async def _section_quality_inspection(ctx: BadgeScopeCtx) -> BadgeFragment:
     from apps.kuaizhizao.models.quality_patrol import QualityPatrol
 
     tid = ctx.tenant_id
-    c1, c_osqc, c2, c3, c_patrol, fai_pending, fai_prog, balloon_draft = await _gather_counts(
+    items = [
         IncomingInspection.filter(tenant_id=tid, deleted_at__isnull=True, status="待检验").count(),
         OutsourceInspection.filter(tenant_id=tid, deleted_at__isnull=True, status="待检验").count(),
         ProcessInspection.filter(tenant_id=tid, deleted_at__isnull=True, status="待检验").count(),
@@ -494,41 +504,61 @@ async def _section_quality_inspection(ctx: BadgeScopeCtx) -> BadgeFragment:
         FaiOrder.filter(tenant_id=tid, deleted_at__isnull=True, status="submitted").count(),
         FaiOrder.filter(tenant_id=tid, deleted_at__isnull=True, status="in_progress").count(),
         DrawingBalloonSheet.filter(tenant_id=tid, deleted_at__isnull=True, status="draft").count(),
-    )
-    return {
-        "incoming_inspection": {"overdue": 0, "pending": c1, "in_progress": 0},
-        "outsource_inspection": {"overdue": 0, "pending": c_osqc, "in_progress": 0},
-        "process_inspection": {"overdue": 0, "pending": c2, "in_progress": 0},
-        "finished_goods_inspection": {"overdue": 0, "pending": c3, "in_progress": 0},
-        "quality_patrol": {"overdue": 0, "pending": c_patrol, "in_progress": 0},
-        "fai_order": {"overdue": 0, "pending": fai_pending, "in_progress": fai_prog},
-        "drawing_balloon_sheet": {"overdue": 0, "pending": balloon_draft, "in_progress": 0},
-        "quality_inspection": {
-            "overdue": 0,
-            "pending": c1 + c_osqc + c2 + c3 + c_patrol + fai_pending,
-            "in_progress": fai_prog,
-        },
-    }
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        c1, c_osqc, c2, c3, c_patrol, fai_pending, fai_prog, balloon_draft = vals
+        return {
+            "incoming_inspection": {"overdue": 0, "pending": c1, "in_progress": 0},
+            "outsource_inspection": {"overdue": 0, "pending": c_osqc, "in_progress": 0},
+            "process_inspection": {"overdue": 0, "pending": c2, "in_progress": 0},
+            "finished_goods_inspection": {"overdue": 0, "pending": c3, "in_progress": 0},
+            "quality_patrol": {"overdue": 0, "pending": c_patrol, "in_progress": 0},
+            "fai_order": {"overdue": 0, "pending": fai_pending, "in_progress": fai_prog},
+            "drawing_balloon_sheet": {"overdue": 0, "pending": balloon_draft, "in_progress": 0},
+            "quality_inspection": {
+                "overdue": 0,
+                "pending": c1 + c_osqc + c2 + c3 + c_patrol + fai_pending,
+                "in_progress": fai_prog,
+            },
+        }
+
+    return items, assemble
 
 
-async def _section_equipment_assets(ctx: BadgeScopeCtx) -> BadgeFragment:
+async def _section_quality_inspection(ctx: BadgeScopeCtx) -> BadgeFragment:
+    items, assemble = _build_quality_inspection_spec(ctx)
+    return assemble(list(await _gather_counts(*items)))
+
+
+def _build_equipment_assets_spec(ctx: BadgeScopeCtx):
     from apps.kuaizhizao.models.equipment import Equipment
     from apps.kuaizhizao.models.mold import Mold
     from apps.kuaizhizao.models.equipment_point_inspection import EquipmentPointInspectionRecord
 
     tid = ctx.tenant_id
-    eq_cnt, mold_cnt, epi_cnt = await _gather_counts(
+    items = [
         Equipment.filter(tenant_id=tid, deleted_at__isnull=True, status__in=["维修中", "校验中"]).count(),
         Mold.filter(tenant_id=tid, deleted_at__isnull=True, status__in=["维修中", "校验中"]).count(),
         EquipmentPointInspectionRecord.filter(
             tenant_id=tid, status="待点检", deleted_at__isnull=True,
         ).count(),
-    )
-    return {
-        "equipment": {"overdue": 0, "pending": 0, "in_progress": eq_cnt},
-        "mold": {"overdue": 0, "pending": 0, "in_progress": mold_cnt},
-        "equipment_inspection": {"overdue": 0, "pending": epi_cnt, "in_progress": 0},
-    }
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        eq_cnt, mold_cnt, epi_cnt = vals
+        return {
+            "equipment": {"overdue": 0, "pending": 0, "in_progress": eq_cnt},
+            "mold": {"overdue": 0, "pending": 0, "in_progress": mold_cnt},
+            "equipment_inspection": {"overdue": 0, "pending": epi_cnt, "in_progress": 0},
+        }
+
+    return items, assemble
+
+
+async def _section_equipment_assets(ctx: BadgeScopeCtx) -> BadgeFragment:
+    items, assemble = _build_equipment_assets_spec(ctx)
+    return assemble(list(await _gather_counts(*items)))
 
 
 async def _section_spare_part(ctx: BadgeScopeCtx) -> BadgeFragment:
@@ -553,7 +583,7 @@ async def _section_spare_part(ctx: BadgeScopeCtx) -> BadgeFragment:
     return {"spare_part": {"overdue": 0, "pending": alert_count, "in_progress": 0}}
 
 
-async def _section_warehouse_docs(ctx: BadgeScopeCtx) -> BadgeFragment:
+def _build_warehouse_docs_spec(ctx: BadgeScopeCtx):
     from apps.kuaizhizao.models.other_inbound import OtherInbound
     from apps.kuaizhizao.models.material_return import MaterialReturn
     from apps.kuaizhizao.models.sales_delivery import SalesDelivery
@@ -575,10 +605,7 @@ async def _section_warehouse_docs(ctx: BadgeScopeCtx) -> BadgeFragment:
 
     wh_term = list(dict.fromkeys([*_DOC_TERMINAL_STATUSES, "已出库", "已领料", "已入库", "已归还", "已退料"]))
 
-    (
-        oi_p, oi_x, mr_p, mr_x, sd_p, sd_x, oo_p, oo_x, mb_p, mb_x, pp_p, pp_x,
-        prn_p, prn_x, fg_p, fg_x,
-    ) = await _gather_counts(
+    items = [
         badge_count(oi.filter(review_status__in=_RV_PENDING).exclude(status__in=wh_term), ctx, RES_OTHER_INBOUND),
         badge_count(oi.filter(status="待入库").exclude(review_status__in=_RV_PENDING), ctx, RES_OTHER_INBOUND),
         badge_count(mr.filter(review_status__in=_RV_PENDING).exclude(status__in=wh_term), ctx, RES_MATERIAL_RETURN),
@@ -595,25 +622,38 @@ async def _section_warehouse_docs(ctx: BadgeScopeCtx) -> BadgeFragment:
         badge_count(prn.filter(status="待退料").exclude(review_status__in=_RV_PENDING), ctx, RES_INBOUND),
         badge_count(fg.filter(review_status__in=_RV_PENDING).exclude(status__in=wh_term), ctx, RES_INBOUND),
         badge_count(fg.filter(status="待入库").exclude(review_status__in=_RV_PENDING), ctx, RES_INBOUND),
-    )
-    return {
-        "other_inbound": {"overdue": 0, "pending": oi_p, "in_progress": oi_x},
-        "material_return": {"overdue": 0, "pending": mr_p, "in_progress": mr_x},
-        "sales_outbound": {
-            "overdue": 0,
-            "pending": sd_p + pp_p,
-            "in_progress": sd_x + pp_x,
-        },
-        "sales_delivery": {"overdue": 0, "pending": sd_p, "in_progress": sd_x},
-        "production_picking": {"overdue": 0, "pending": pp_p, "in_progress": pp_x},
-        "production_return": {"overdue": 0, "pending": prn_p, "in_progress": prn_x},
-        "finished_goods_receipt": {"overdue": 0, "pending": fg_p, "in_progress": fg_x},
-        "other_outbound": {"overdue": 0, "pending": oo_p, "in_progress": oo_x},
-        "material_borrow": {"overdue": 0, "pending": mb_p, "in_progress": mb_x},
-    }
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        (
+            oi_p, oi_x, mr_p, mr_x, sd_p, sd_x, oo_p, oo_x, mb_p, mb_x, pp_p, pp_x,
+            prn_p, prn_x, fg_p, fg_x,
+        ) = vals
+        return {
+            "other_inbound": {"overdue": 0, "pending": oi_p, "in_progress": oi_x},
+            "material_return": {"overdue": 0, "pending": mr_p, "in_progress": mr_x},
+            "sales_outbound": {
+                "overdue": 0,
+                "pending": sd_p + pp_p,
+                "in_progress": sd_x + pp_x,
+            },
+            "sales_delivery": {"overdue": 0, "pending": sd_p, "in_progress": sd_x},
+            "production_picking": {"overdue": 0, "pending": pp_p, "in_progress": pp_x},
+            "production_return": {"overdue": 0, "pending": prn_p, "in_progress": prn_x},
+            "finished_goods_receipt": {"overdue": 0, "pending": fg_p, "in_progress": fg_x},
+            "other_outbound": {"overdue": 0, "pending": oo_p, "in_progress": oo_x},
+            "material_borrow": {"overdue": 0, "pending": mb_p, "in_progress": mb_x},
+        }
+
+    return items, assemble
 
 
-async def _section_warehouse_ops(ctx: BadgeScopeCtx, now_date) -> BadgeFragment:
+async def _section_warehouse_docs(ctx: BadgeScopeCtx) -> BadgeFragment:
+    items, assemble = _build_warehouse_docs_spec(ctx)
+    return assemble(list(await _gather_counts(*items)))
+
+
+def _build_warehouse_ops_spec(ctx: BadgeScopeCtx, now_date):
     from apps.kuaizhizao.models.delivery_notice import DeliveryNotice
     from apps.kuaizhizao.models.material_call_request import MaterialCallRequest
     from apps.kuaizhizao.models.stocktaking import Stocktaking
@@ -626,7 +666,7 @@ async def _section_warehouse_ops(ctx: BadgeScopeCtx, now_date) -> BadgeFragment:
     tid = ctx.tenant_id
     dn = DeliveryNotice.filter(tenant_id=tid, deleted_at__isnull=True, is_active=True)
 
-    dn_p, dn_x, dn_od, mc_pending, st_cnt, it_cnt, ao_cnt, do_cnt, bo_cnt, cm_cnt = await _gather_counts(
+    items = [
         dn.filter(status="待发送").count(),
         dn.filter(status="已发送").count(),
         dn.filter(planned_delivery_date__lt=now_date, planned_delivery_date__isnull=False)
@@ -641,17 +681,27 @@ async def _section_warehouse_ops(ctx: BadgeScopeCtx, now_date) -> BadgeFragment:
         DisassemblyOrder.filter(tenant_id=tid, deleted_at__isnull=True, status__in=["draft", "in_progress"]).count(),
         BatchingOrder.filter(tenant_id=tid, deleted_at__isnull=True, status__in=["draft", "picking"]).count(),
         CustomerMaterialRegistration.filter(tenant_id=tid, deleted_at__isnull=True, status="pending").count(),
-    )
-    return {
-        "delivery_notice": {"overdue": dn_od, "pending": dn_p, "in_progress": dn_x},
-        "material_call": {"overdue": 0, "pending": mc_pending, "in_progress": 0},
-        "stocktaking": {"overdue": 0, "pending": st_cnt, "in_progress": 0},
-        "inventory_transfer": {"overdue": 0, "pending": it_cnt, "in_progress": 0},
-        "assembly_order": {"overdue": 0, "pending": ao_cnt, "in_progress": 0},
-        "disassembly_order": {"overdue": 0, "pending": do_cnt, "in_progress": 0},
-        "batching_order": {"overdue": 0, "pending": bo_cnt, "in_progress": 0},
-        "customer_material_registration": {"overdue": 0, "pending": cm_cnt, "in_progress": 0},
-    }
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        dn_p, dn_x, dn_od, mc_pending, st_cnt, it_cnt, ao_cnt, do_cnt, bo_cnt, cm_cnt = vals
+        return {
+            "delivery_notice": {"overdue": dn_od, "pending": dn_p, "in_progress": dn_x},
+            "material_call": {"overdue": 0, "pending": mc_pending, "in_progress": 0},
+            "stocktaking": {"overdue": 0, "pending": st_cnt, "in_progress": 0},
+            "inventory_transfer": {"overdue": 0, "pending": it_cnt, "in_progress": 0},
+            "assembly_order": {"overdue": 0, "pending": ao_cnt, "in_progress": 0},
+            "disassembly_order": {"overdue": 0, "pending": do_cnt, "in_progress": 0},
+            "batching_order": {"overdue": 0, "pending": bo_cnt, "in_progress": 0},
+            "customer_material_registration": {"overdue": 0, "pending": cm_cnt, "in_progress": 0},
+        }
+
+    return items, assemble
+
+
+async def _section_warehouse_ops(ctx: BadgeScopeCtx, now_date) -> BadgeFragment:
+    items, assemble = _build_warehouse_ops_spec(ctx, now_date)
+    return assemble(list(await _gather_counts(*items)))
 
 
 async def _section_sales_docs(ctx: BadgeScopeCtx, now_date) -> BadgeFragment:
@@ -755,6 +805,8 @@ async def _section_misc_ops(ctx: BadgeScopeCtx, now: datetime, now_date) -> Badg
     mp_term = list(dict.fromkeys([*_DOC_TERMINAL_STATUSES, "已完成", "已取消"]))
     oo_active = ["released", "in_progress", "已下达", "进行中"]
 
+    from apps.kuaizhizao.services.packing_binding_service import PackingBindingService
+
     (
         cfu_od,
         ow_od,
@@ -769,6 +821,7 @@ async def _section_misc_ops(ctx: BadgeScopeCtx, now: datetime, now_date) -> Badg
         mp_p,
         mp_x,
         mrem,
+        packing_pending,
     ) = await _gather_counts(
         badge_count(
             CustomerFollowUp.filter(
@@ -814,10 +867,8 @@ async def _section_misc_ops(ctx: BadgeScopeCtx, now: datetime, now_date) -> Badg
         mp.filter(status="已发布").exclude(planned_end_date__lt=now).count(),
         mp.filter(status="执行中").exclude(planned_end_date__lt=now).count(),
         MaintenanceReminder.filter(tenant_id=tid, deleted_at__isnull=True, is_handled=False).count(),
+        PackingBindingService().count_pending_task_pool(tid),
     )
-    from apps.kuaizhizao.services.packing_binding_service import PackingBindingService
-
-    packing_pending = await PackingBindingService().count_pending_task_pool(tid)
     return {
         "customer_follow_up": {"overdue": cfu_od, "pending": 0, "in_progress": 0},
         "outsource_work_order": {"overdue": ow_od, "pending": ow_p, "in_progress": ow_x},
@@ -913,7 +964,11 @@ async def fetch_menu_badge_counts(
 ) -> dict:
     from core.services.authorization.effective_access_service import EffectiveAccessService
     from core.services.authorization.permission_version_service import PermissionVersionService
-    from apps.kuaizhizao.services.menu_badge_counts_cache import get_or_compute_section
+    from apps.kuaizhizao.services.menu_badge_counts_cache import (
+        get_cached_section,
+        get_or_compute_section,
+        put_cached_section,
+    )
 
     ctx = BadgeScopeCtx(tenant_id=tenant_id, user=user)
     now = resolve_business_datetime()
@@ -926,14 +981,40 @@ async def fetch_menu_badge_counts(
     )
 
     runners = _register_menu_badge_runners()
-    keys = sections if sections else list(runners.keys())
+    keys = [k for k in (sections if sections else list(runners.keys())) if k in runners]
+    if not keys:
+        return {}
+
+    pure_spec_builders = {
+        "exceptions": lambda: _build_exceptions_spec(ctx),
+        "quality_inspection": lambda: _build_quality_inspection_spec(ctx),
+        "equipment_assets": lambda: _build_equipment_assets_spec(ctx),
+        "warehouse_docs": lambda: _build_warehouse_docs_spec(ctx),
+        "warehouse_ops": lambda: _build_warehouse_ops_spec(ctx, now_date),
+    }
+
+    counts: dict = {}
+    pure_to_batch: list[str] = []
+    regular_keys: list[str] = []
+    for key in keys:
+        if not await _section_granted(ctx, key):
+            continue
+        if not bypass_section_cache:
+            cached_frag = get_cached_section(
+                tenant_id=tenant_id,
+                user_id=int(user.id),
+                permission_version=permission_version,
+                section_key=key,
+            )
+            if cached_frag is not None:
+                counts.update(cached_frag)
+                continue
+        if key in pure_spec_builders:
+            pure_to_batch.append(key)
+        else:
+            regular_keys.append(key)
 
     async def _run_section(section_key: str) -> BadgeFragment:
-        if section_key not in runners:
-            return {}
-        if not await _section_granted(ctx, section_key):
-            return {}
-
         async def compute() -> BadgeFragment:
             return await _safe_section(
                 section_key,
@@ -949,11 +1030,43 @@ async def fetch_menu_badge_counts(
             bypass_cache=bypass_section_cache,
         )
 
-    if not keys:
-        return {}
-    section_results = await asyncio.gather(*(_run_section(key) for key in keys))
+    async def _run_pure_batch() -> BadgeFragment:
+        if not pure_to_batch:
+            return {}
+        if len(pure_to_batch) == 1:
+            return await _run_section(pure_to_batch[0])
+        all_items: List[Any] = []
+        slices: List[tuple[str, int, int, Any]] = []
+        for sk in pure_to_batch:
+            items, assemble = pure_spec_builders[sk]()
+            start = len(all_items)
+            all_items.extend(items)
+            slices.append((sk, start, len(all_items), assemble))
+        try:
+            vals = list(await _gather_counts(*all_items))
+            out: BadgeFragment = {}
+            for sk, start, end, assemble in slices:
+                frag = assemble(vals[start:end])
+                put_cached_section(
+                    tenant_id=tenant_id,
+                    user_id=int(user.id),
+                    permission_version=permission_version,
+                    section_key=sk,
+                    fragment=frag,
+                )
+                out.update(frag)
+            return out
+        except Exception:
+            frags = await asyncio.gather(*(_run_section(sk) for sk in pure_to_batch))
+            out = {}
+            for frag in frags:
+                out.update(frag)
+            return out
 
-    counts: dict = {}
-    for fragment in section_results:
-        counts.update(fragment)
+    tasks: list[Awaitable[BadgeFragment]] = [_run_section(key) for key in regular_keys]
+    if pure_to_batch:
+        tasks.append(_run_pure_batch())
+    if tasks:
+        for fragment in await asyncio.gather(*tasks):
+            counts.update(fragment)
     return counts

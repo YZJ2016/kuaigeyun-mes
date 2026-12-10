@@ -10,11 +10,14 @@ import os
 import subprocess
 import uuid
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional
 
 from loguru import logger
 
+from core.security.ttl_lru_cache import TtlLruCache
+from core.utils.process_cache import register_process_cache
 from infra.config.infra_config import infra_settings
 from infra.constants.official_provenance import (
     OFFICIAL_GITEE_REPO_SLUG,
@@ -38,6 +41,23 @@ ProvenanceStatus = Literal[
 
 GITEE_COMMIT_API = f"https://gitee.com/api/v5/repos/{OFFICIAL_GITEE_REPO_SLUG}/commits"
 GITHUB_COMMIT_API = f"https://api.github.com/repos/{OFFICIAL_GITHUB_REPO_SLUG}/commits"
+
+_PROVENANCE_STATUS_L1: TtlLruCache[ProvenanceStatus] = TtlLruCache(max_size=64)
+_PROVENANCE_DEFINITIVE_TTL_SECONDS = 3600
+_PROVENANCE_TRANSIENT_TTL_SECONDS = 60
+
+
+def clear_provenance_cache() -> int:
+    """清理构建来源状态与 git 工作区元数据进程内缓存。"""
+    removed = len(_PROVENANCE_STATUS_L1)
+    _PROVENANCE_STATUS_L1.clear()
+    _try_git_short_sha_from_worktree.cache_clear()
+    _try_git_remote_from_worktree.cache_clear()
+    _try_git_branch_from_worktree.cache_clear()
+    return removed
+
+
+register_process_cache("build_provenance", clear_provenance_cache)
 
 
 def _normalize_to_iso_utc(raw: str) -> str:
@@ -64,6 +84,7 @@ def _normalize_to_iso_utc(raw: str) -> str:
         return raw
 
 
+@lru_cache(maxsize=1)
 def _try_git_short_sha_from_worktree() -> str:
     here = Path(__file__).resolve()
     for base in [here, *here.parents]:
@@ -85,6 +106,7 @@ def _try_git_short_sha_from_worktree() -> str:
     return ""
 
 
+@lru_cache(maxsize=1)
 def _try_git_remote_from_worktree() -> str:
     here = Path(__file__).resolve()
     for base in [here, *here.parents]:
@@ -106,6 +128,7 @@ def _try_git_remote_from_worktree() -> str:
     return ""
 
 
+@lru_cache(maxsize=1)
 def _try_git_branch_from_worktree() -> str:
     here = Path(__file__).resolve()
     for base in [here, *here.parents]:
@@ -225,12 +248,22 @@ async def resolve_provenance_status(*, git_commit: str) -> ProvenanceStatus:
         return "unverified_build"
     if not infra_settings.OFFICIAL_PROVENANCE_ENABLED:
         return "unknown"
+    cache_key = f"{git_commit}:1"
+    cached = _PROVENANCE_STATUS_L1.get(cache_key)
+    if cached is not None:
+        return cached
     exists = await _official_commit_exists(git_commit)
     if exists is True:
-        return "official_self_hosted"
-    if exists is False:
-        return "unverified_commit"
-    return "official_unknown_commit"
+        status: ProvenanceStatus = "official_self_hosted"
+        ttl = _PROVENANCE_DEFINITIVE_TTL_SECONDS
+    elif exists is False:
+        status = "unverified_commit"
+        ttl = _PROVENANCE_DEFINITIVE_TTL_SECONDS
+    else:
+        status = "official_unknown_commit"
+        ttl = _PROVENANCE_TRANSIENT_TTL_SECONDS
+    _PROVENANCE_STATUS_L1.set(cache_key, status, ttl_seconds=ttl)
+    return status
 
 
 async def is_instance_registered(install_instance_id: str) -> bool:

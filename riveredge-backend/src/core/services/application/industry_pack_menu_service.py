@@ -279,13 +279,21 @@ class IndustryPackMenuService:
             await conn.close()
 
     @staticmethod
-    async def _collect_module_menu_items(tenant_id: int) -> List[Dict[str, Any]]:
-        apps = await ApplicationService.list_applications(
-            tenant_id=tenant_id,
-            skip=0,
-            limit=500,
-            is_installed=True,
-            is_active=True,
+    async def _collect_module_menu_items(
+        tenant_id: int,
+        *,
+        active_apps: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
+        apps = (
+            active_apps
+            if active_apps is not None
+            else await ApplicationService.list_applications(
+                tenant_id=tenant_id,
+                skip=0,
+                limit=500,
+                is_installed=True,
+                is_active=True,
+            )
         )
         items: List[Dict[str, Any]] = []
         for app in apps:

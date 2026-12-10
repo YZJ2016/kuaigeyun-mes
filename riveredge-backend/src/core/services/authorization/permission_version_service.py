@@ -6,6 +6,7 @@ bump 在本进程立即生效；其它进程最迟一个 TTL 后看到新版本�
 """
 
 from tortoise.exceptions import IntegrityError
+from tortoise.expressions import Q
 
 from core.models.permission_version import PermissionVersion
 from core.security.ttl_lru_cache import TtlLruCache
@@ -67,13 +68,31 @@ class PermissionVersionService:
 
         角色矩阵变更只 bump 租户级（user_id IS NULL），只回用户级版本会让
         前端菜单/掩码缓存不失效；复合键任一层 bump 都会变。
+        L1 任一层未命中时，用单条 OR SQL 同时取回租户级与用户级版本（2 SQL 合 1）。
         """
-        tenant_version = await PermissionVersionService.get_version(
-            tenant_id=tenant_id, user_id=None
+        t_key = PermissionVersionService._l1_key(tenant_id, None)
+        u_key = PermissionVersionService._l1_key(tenant_id, user_id)
+        tenant_version = _version_l1.get(t_key)
+        user_version = _version_l1.get(u_key)
+        if tenant_version is not None and user_version is not None:
+            return f"{tenant_version}.{user_version}"
+
+        rows = (
+            await PermissionVersion.filter(tenant_id=tenant_id)
+            .filter(Q(user_id__isnull=True) | Q(user_id=user_id))
+            .order_by("-version", "-id")
+            .all()
         )
-        user_version = await PermissionVersionService.get_version(
-            tenant_id=tenant_id, user_id=user_id
-        )
+        tenant_rows = [r for r in rows if r.user_id is None]
+        user_rows = [r for r in rows if r.user_id == user_id]
+        duplicate_ids = [r.id for r in tenant_rows[1:]] + [r.id for r in user_rows[1:]]
+        if duplicate_ids:
+            await PermissionVersion.filter(id__in=duplicate_ids).delete()
+
+        tenant_version = tenant_rows[0].version if tenant_rows else 1
+        user_version = user_rows[0].version if user_rows else 1
+        PermissionVersionService._remember(t_key, tenant_version)
+        PermissionVersionService._remember(u_key, user_version)
         return f"{tenant_version}.{user_version}"
 
     @staticmethod

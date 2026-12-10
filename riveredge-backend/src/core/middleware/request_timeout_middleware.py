@@ -47,11 +47,15 @@ _EXCLUDED_PREFIXES: tuple[str, ...] = (
 # 否则计量单位等前置同步会被站点请求超时掐成 504（物料同步弹「处理超过时限」）。
 # storage-migrate：NAS WebDAV 单批上传+探针慢，网关/前端已放宽到约 180–300s，
 # 若不进长请求仍会被站点请求超时掐断。
+# 应用扫描与菜单全量同步：500+ 菜单写入与权限同步，前端超时 90–360s，不能按 30s 掐断。
 _LONG_REQUEST_PATH_SUFFIXES: tuple[str, ...] = (
     "/sync-from-source",
     "/storage-migrate",
     "/files/upload",
     "/files/upload/multiple",
+    "/applications/scan",
+    "/applications/sync-all-manifests-and-menus",
+    "/menus/sync-all",
 )
 
 
@@ -97,11 +101,18 @@ def _is_connector_test_path(path: str) -> bool:
     return False
 
 
+def _is_application_menu_sync_path(path: str) -> bool:
+    """单应用清单与菜单同步：前端超时 360s，须走长请求超时。"""
+    return "/applications/sync-manifest/" in path
+
+
 def _is_long_request_path(path: str) -> bool:
     for suffix in _LONG_REQUEST_PATH_SUFFIXES:
         if path == suffix or path.endswith(suffix):
             return True
     if _is_connector_test_path(path):
+        return True
+    if _is_application_menu_sync_path(path):
         return True
     return False
 

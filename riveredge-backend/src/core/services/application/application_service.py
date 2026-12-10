@@ -24,6 +24,7 @@ from core.config.industry_pack import is_industry_module_app_code, is_industry_p
 from core.config.pro_app_catalog import PRO_APP_SORT_ORDER, resolve_application_sort_order
 from core.services.application.application_dedicated_binding_service import ApplicationDedicatedBindingService
 from core.utils.timezone_utils import now_utc
+from infra.domain.tenant.tenant_access import load_tenant_row
 from infra.models.tenant import Tenant
 from infra.services.package_service import PackageService
 from infra.exceptions.exceptions import NotFoundError, ValidationError
@@ -180,7 +181,7 @@ class ApplicationService:
 
     @staticmethod
     async def _resolve_package_controls(tenant_id: int) -> Dict[str, Any]:
-        tenant = await Tenant.get_or_none(id=tenant_id)
+        tenant = await load_tenant_row(tenant_id)
         if not tenant:
             return {"allow_pro_apps": False, "allowed_app_codes": []}
         return await PackageService().get_effective_package_config_for_plan(tenant.plan)
@@ -505,6 +506,34 @@ class ApplicationService:
             return None
 
     @staticmethod
+    async def get_applications_by_uuids(
+        tenant_id: int,
+        uuids: Set[str] | List[str],
+    ) -> Dict[str, ApplicationDict]:
+        """按 UUID 列表批量获取应用，避免调用方逐条循环查询产生 N+1。"""
+        normalized = sorted({str(u).strip() for u in uuids if u and str(u).strip()})
+        if not normalized:
+            return {}
+        conn = await get_db_connection()
+        try:
+            rows = await conn.fetch(
+                """
+                SELECT * FROM core_applications
+                WHERE tenant_id = $1
+                  AND uuid = ANY($2::text[])
+                  AND deleted_at IS NULL
+                """,
+                tenant_id,
+                normalized,
+            )
+            return {
+                str(row["uuid"]): ApplicationService._normalize_application_row(dict(row))
+                for row in rows
+            }
+        finally:
+            await conn.close()
+
+    @staticmethod
     async def get_application_by_code(
         tenant_id: int,
         code: str
@@ -597,8 +626,9 @@ class ApplicationService:
             for row in rows:
                 applications.append(ApplicationService._normalize_application_row(dict(row)))
 
-            bound = await ApplicationDedicatedBindingService.fetch_bound_codes_for_tenant(tenant_id)
-            globally_bound = await ApplicationDedicatedBindingService.fetch_globally_bound_app_codes()
+            bound, globally_bound = await ApplicationDedicatedBindingService.fetch_binding_visibility_sets(
+                tenant_id, conn=conn
+            )
             # 已绑定或全局未绑定的定制应用，若尚未注册 core_applications 行则从 manifest 补齐
             if is_installed is None and is_active is None:
                 present_codes = {str(a.get("code") or "") for a in applications}
@@ -623,7 +653,12 @@ class ApplicationService:
                             present_codes.add(app_code)
                 applications.sort(key=lambda a: (a.get("sort_order") or 999, a.get("id") or 0))
 
-            await ApplicationService.reconcile_is_dedicated_with_manifest(tenant_id, applications)
+            if is_installed is None and is_active is None:
+                await ApplicationService.reconcile_is_dedicated_with_manifest(tenant_id, applications)
+            else:
+                for app_dict in applications:
+                    if ApplicationService.effective_is_dedicated(app_dict):
+                        app_dict["is_dedicated"] = True
             applications = await ApplicationService._filter_apps_by_package_whitelist(tenant_id, applications)
 
             return ApplicationService._filter_dedicated_for_viewer(
@@ -1348,82 +1383,41 @@ class ApplicationService:
         Returns:
             List[ApplicationDict]: 已安装的应用列表
         """
-        # ⚠️ 关键修复：先创建数据库连接
         conn = await get_db_connection()
         try:
             excluded_codes = list(_PLACEHOLDER_APP_CODES)
-            # 动态获取停用应用列表：查询数据库中 is_active=False 的应用
-            disabled_apps_result = await conn.fetch("""
-                SELECT code FROM core_applications
+            # 单次 SQL 查询已安装应用，同时在 SQL 内排除已停用 code（与历史逻辑等价，少 1 次往返）
+            base_sql = """
+                SELECT * FROM core_applications
                 WHERE tenant_id = $1
                   AND is_installed = TRUE
-                  AND is_active = FALSE
                   AND deleted_at IS NULL
-            """, tenant_id)
+                  AND code <> ALL($2::text[])
+                  AND code NOT IN (
+                      SELECT code FROM core_applications
+                      WHERE tenant_id = $1
+                        AND is_installed = TRUE
+                        AND is_active = FALSE
+                        AND deleted_at IS NULL
+                  )
+            """
+            params: List[Any] = [tenant_id, excluded_codes]
 
-            disabled_apps = {row['code'] for row in disabled_apps_result}
-
-            # 构建基础 SQL 查询
-            # ⚠️ 关键修复：处理 disabled_apps 为空的情况
-            if disabled_apps:
-                base_sql = """
-                    SELECT * FROM core_applications
-                    WHERE tenant_id = $1
-                      AND is_installed = TRUE
-                      AND deleted_at IS NULL
-                      AND code NOT IN ({})
-                      AND code <> ALL(${}::text[])
-                """.format(','.join(['${}'.format(i + 2) for i in range(len(disabled_apps))]), len(disabled_apps) + 2)
-                params = [tenant_id] + list(disabled_apps) + [excluded_codes]
-            else:
-                base_sql = """
-                    SELECT * FROM core_applications
-                    WHERE tenant_id = $1
-                      AND is_installed = TRUE
-                      AND deleted_at IS NULL
-                      AND code <> ALL($2::text[])
-                """
-                params = [tenant_id, excluded_codes]
-
-            # 如果指定了 is_active，添加过滤条件
             if is_active is not None:
                 base_sql = base_sql.rstrip() + f"\n                  AND is_active = ${len(params) + 1}"
                 params.append(is_active)
 
-            # 添加排序
             final_sql = base_sql + "\n                ORDER BY sort_order, id"
-
-            # 执行查询
             rows = await conn.fetch(final_sql, *params)
+            result = [dict(row) for row in rows]
 
-            # 转换为字典列表
-            result = []
-            for row in rows:
-                result.append(dict(row))
-
-            bound = await ApplicationDedicatedBindingService.fetch_bound_codes_for_tenant(tenant_id)
-            globally_bound = await ApplicationDedicatedBindingService.fetch_globally_bound_app_codes()
-            await ApplicationService.reconcile_is_dedicated_with_manifest(tenant_id, result)
-            result = await ApplicationService._filter_apps_by_package_whitelist(tenant_id, result)
-            result = ApplicationService._filter_dedicated_for_viewer(
-                result,
-                bound_codes=bound,
-                globally_bound_codes=globally_bound,
+            # 复用同一条池化连接读取专用应用绑定集合，避免额外 acquire/release 往返
+            bound, globally_bound = await ApplicationDedicatedBindingService.fetch_binding_visibility_sets(
+                tenant_id, conn=conn
             )
-            # 定制壳菜单深链到 requires_apps（如 haoligo→kuaioa）：启用列表必须含依赖应用，
-            # 否则前端 AppRoutes 不注册 /apps/kuaioa/*，人事等内容区纯白。
-            if is_active is True:
-                result = await ApplicationService._ensure_requires_apps_in_installed_list(
-                    tenant_id, result
-                )
-            return result
         finally:
             await conn.close()
 
-        bound, globally_bound = await asyncio.gather(
-            ApplicationDedicatedBindingService.fetch_bound_codes_for_tenant(tenant_id),
-            ApplicationDedicatedBindingService.fetch_globally_bound_app_codes(),
-        )
         # 专用标记以 manifest 为准，只改本次返回。禁止在这个壳层接口上逐条 UPDATE：
         # 每次读都写会占满连接池，前端 15 秒超时后整页变成「应用加载失败」。
         for app_dict in result:
@@ -1852,15 +1846,20 @@ class ApplicationService:
         application_uuid: str,
         app_code: str,
         manifest_menu_config: Any = None,
+        *,
+        preloaded_rows: Optional[List[Any]] = None,
     ) -> bool:
         """manifest 同步菜单是否存在 parent_id 为空的孤儿分组/页面，或叶子父级与 manifest 不一致。"""
         from core.models.menu import Menu
 
-        rows = await Menu.filter(
-            tenant_id=tenant_id,
-            application_uuid=str(application_uuid),
-            deleted_at__isnull=True,
-        )
+        if preloaded_rows is not None:
+            rows = preloaded_rows
+        else:
+            rows = await Menu.filter(
+                tenant_id=tenant_id,
+                application_uuid=str(application_uuid),
+                deleted_at__isnull=True,
+            )
         for menu in rows:
             if ApplicationService._is_orphaned_manifest_menu_row(
                 name=menu.name,
@@ -1911,10 +1910,15 @@ class ApplicationService:
         tenant_id: int,
         application_uuid: str,
         manifest_menu_config: Any,
+        *,
+        preloaded_rows: Optional[List[Any]] = None,
     ) -> bool:
         """manifest 声明的路由是否尚未写入 core_menus（清单已新、侧栏仍旧时也为 true）。"""
         drift = await ApplicationService._application_menu_paths_drift(
-            tenant_id, application_uuid, manifest_menu_config
+            tenant_id,
+            application_uuid,
+            manifest_menu_config,
+            preloaded_rows=preloaded_rows,
         )
         return drift["missing"] or drift["extra"]
 
@@ -1923,6 +1927,8 @@ class ApplicationService:
         tenant_id: int,
         application_uuid: str,
         manifest_menu_config: Any,
+        *,
+        preloaded_rows: Optional[List[Any]] = None,
     ) -> Dict[str, bool]:
         """core_menus 叶子 path 与 manifest 双向差异（仅缺失或仍有多余旧路由即为 stale）。"""
         from core.models.menu import Menu
@@ -1930,12 +1936,19 @@ class ApplicationService:
         expected = ApplicationService.collect_manifest_menu_paths(manifest_menu_config)
         if not expected:
             return {"missing": False, "extra": False}
-        rows = await Menu.filter(
-            tenant_id=tenant_id,
-            application_uuid=str(application_uuid),
-            deleted_at__isnull=True,
-        ).values_list("path", flat=True)
-        actual = {str(path).strip() for path in rows if path and str(path).strip()}
+        if preloaded_rows is not None:
+            actual = {
+                str(row.path).strip()
+                for row in preloaded_rows
+                if getattr(row, "path", None) and str(row.path).strip()
+            }
+        else:
+            rows = await Menu.filter(
+                tenant_id=tenant_id,
+                application_uuid=str(application_uuid),
+                deleted_at__isnull=True,
+            ).values_list("path", flat=True)
+            actual = {str(path).strip() for path in rows if path and str(path).strip()}
         return {
             "missing": bool(expected - actual),
             "extra": bool(actual - expected),
@@ -1957,6 +1970,7 @@ class ApplicationService:
 
         供租户管理员登录后提示「需要同步菜单」；仅读比对，不写库。
         """
+        from core.models.menu import Menu
         from core.services.system.menu_service import MenuService
 
         manifest_by_code = {
@@ -1964,13 +1978,33 @@ class ApplicationService:
             for plugin in ApplicationService._scan_plugin_manifests()
             if plugin.get("code")
         }
-        apps = await ApplicationService.list_applications(
-            tenant_id=tenant_id,
-            skip=0,
-            limit=500,
-            is_installed=True,
-            is_active=True,
+        apps, all_menu_rows = await asyncio.gather(
+            ApplicationService.list_applications(
+                tenant_id=tenant_id,
+                skip=0,
+                limit=500,
+                is_installed=True,
+                is_active=True,
+            ),
+            Menu.filter(
+                tenant_id=tenant_id,
+                application_uuid__isnull=False,
+                deleted_at__isnull=True,
+            ).only("id", "name", "path", "parent_id", "application_uuid"),
         )
+        candidate_uuids = {
+            str(app["uuid"])
+            for app in apps
+            if app.get("uuid")
+            and str(app.get("code") or "").strip()
+            and not is_industry_pack_shell_code(str(app.get("code") or "").strip())
+        }
+        menus_by_app_uuid: Dict[str, List[Any]] = {u: [] for u in candidate_uuids}
+        for row in all_menu_rows:
+            key = str(row.application_uuid or "")
+            if key in menus_by_app_uuid:
+                menus_by_app_uuid[key].append(row)
+
         stale_app_codes: List[str] = []
         for app in apps:
             code = str(app.get("code") or "").strip()
@@ -1979,28 +2013,31 @@ class ApplicationService:
             if is_industry_pack_shell_code(code):
                 continue
             manifest = manifest_by_code.get(code)
-            disk_manifest = ApplicationService._get_manifest_by_code(code)
-            if not manifest and not disk_manifest:
+            disk_manifest = manifest or ApplicationService._get_manifest_by_code(code)
+            if not disk_manifest:
                 continue
-            manifest_menu_config = (disk_manifest or manifest or {}).get("menu_config")
+            manifest_menu_config = disk_manifest.get("menu_config")
             manifest_digest = ApplicationService.stable_menu_config_digest(manifest_menu_config)
             db_digest = ApplicationService.stable_menu_config_digest(app.get("menu_config"))
             config_stale = manifest_digest != db_digest
             rows_stale = False
             hierarchy_stale = False
             app_uuid = app.get("uuid")
+            app_menu_rows = menus_by_app_uuid.get(str(app_uuid), []) if app_uuid else []
             if app_uuid and manifest_menu_config:
                 rows_stale = await ApplicationService._application_menu_paths_missing(
                     tenant_id,
                     str(app_uuid),
                     manifest_menu_config,
+                    preloaded_rows=app_menu_rows,
                 )
-            if app_uuid:
+            if app_uuid and not (config_stale or rows_stale):
                 hierarchy_stale = await ApplicationService._application_menu_hierarchy_stale(
                     tenant_id,
                     str(app_uuid),
                     code,
                     manifest_menu_config,
+                    preloaded_rows=app_menu_rows,
                 )
             if config_stale or rows_stale or hierarchy_stale:
                 stale_app_codes.append(code)

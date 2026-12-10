@@ -86,7 +86,7 @@ def _tri(overdue: int = 0, pending: int = 0, in_progress: int = 0) -> Dict[str, 
     return {"overdue": overdue, "pending": pending, "in_progress": in_progress}
 
 
-async def _section_contracts_and_changes(ctx: BadgeScopeCtx, now_date) -> BadgeFragment:
+def _build_contracts_and_changes_spec(ctx: BadgeScopeCtx, now_date):
     from apps.kuaizhizao.models.purchase_order_change_order import PurchaseOrderChangeOrder
     from apps.kuaizhizao.models.sales_contract import SalesContract
     from apps.kuaizhizao.models.sales_order_change_order import SalesOrderChangeOrder
@@ -102,17 +102,7 @@ async def _section_contracts_and_changes(ctx: BadgeScopeCtx, now_date) -> BadgeF
         "status__in": [DocumentStatus.AUDITED.value, "已审核", "AUDITED"],
     }
 
-    (
-        sc_od,
-        sc_p,
-        sc_x,
-        soc_od,
-        soc_p,
-        soc_x,
-        poc_od,
-        poc_p,
-        poc_x,
-    ) = await _gather_counts(
+    items = [
         badge_count(
             sc.filter(valid_to__lt=now_date, valid_to__isnull=False).exclude(status__in=_CONTRACT_TERMINAL),
             ctx,
@@ -158,15 +148,25 @@ async def _section_contracts_and_changes(ctx: BadgeScopeCtx, now_date) -> BadgeF
             ctx,
             RES_PURCHASE_ORDER,
         ),
-    )
-    return {
-        "sales_contract": _tri(sc_od, sc_p, sc_x),
-        "sales_order_change": _tri(soc_od, soc_p, soc_x),
-        "purchase_order_change": _tri(poc_od, poc_p, poc_x),
-    }
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        sc_od, sc_p, sc_x, soc_od, soc_p, soc_x, poc_od, poc_p, poc_x = vals
+        return {
+            "sales_contract": _tri(sc_od, sc_p, sc_x),
+            "sales_order_change": _tri(soc_od, soc_p, soc_x),
+            "purchase_order_change": _tri(poc_od, poc_p, poc_x),
+        }
+
+    return items, assemble
 
 
-async def _section_purchase_inquiry(tenant_id: int, now_date) -> BadgeFragment:
+async def _section_contracts_and_changes(ctx: BadgeScopeCtx, now_date) -> BadgeFragment:
+    items, assemble = _build_contracts_and_changes_spec(ctx, now_date)
+    return assemble(list(await _gather_counts(*items)))
+
+
+def _build_purchase_inquiry_spec(tenant_id: int, now_date):
     from apps.kuaizhizao.models.purchase_inquiry import PurchaseInquiry
 
     qs = PurchaseInquiry.filter(tenant_id=tenant_id, deleted_at__isnull=True)
@@ -181,7 +181,7 @@ async def _section_purchase_inquiry(tenant_id: int, now_date) -> BadgeFragment:
             ]
         )
     )
-    od, pending, prog = await _gather_counts(
+    items = [
         qs.filter(quote_deadline__lt=now_date, quote_deadline__isnull=False)
         .filter(status__in=_INQUIRY_OVERDUE_OPEN)
         .count(),
@@ -203,11 +203,21 @@ async def _section_purchase_inquiry(tenant_id: int, now_date) -> BadgeFragment:
         .exclude(status__in=inquiry_done)
         .exclude(quote_deadline__lt=now_date)
         .count(),
-    )
-    return {"purchase_inquiry": _tri(od, pending, prog)}
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        od, pending, prog = vals
+        return {"purchase_inquiry": _tri(od, pending, prog)}
+
+    return items, assemble
 
 
-async def _section_demand_and_reporting(tenant_id: int, now_date) -> BadgeFragment:
+async def _section_purchase_inquiry(tenant_id: int, now_date) -> BadgeFragment:
+    items, assemble = _build_purchase_inquiry_spec(tenant_id, now_date)
+    return assemble(list(await _gather_counts(*items)))
+
+
+def _build_demand_and_reporting_spec(tenant_id: int, now_date):
     from apps.kuaizhizao.models.demand import Demand
     from apps.kuaizhizao.models.demand_computation import DemandComputation
     from apps.kuaizhizao.models.reporting_record import ReportingRecord
@@ -241,7 +251,7 @@ async def _section_demand_and_reporting(tenant_id: int, now_date) -> BadgeFragme
     ).exclude(status__in=demand_inactive).exclude(review_status__in=demand_rejected)
     # 延期与进行中互斥：过期只进 overdue；exclude(end_date__lt=…) 保留 NULL 与未到期
     not_overdue = dm.exclude(end_date__lt=now_date)
-    dm_od, dm_p, dm_x, dc_x, rep_p = await _gather_counts(
+    items = [
         dm.filter(end_date__lt=now_date, end_date__isnull=False).count(),
         not_overdue.filter(review_status__in=_RV_PENDING).count(),
         not_overdue.filter(
@@ -254,24 +264,44 @@ async def _section_demand_and_reporting(tenant_id: int, now_date) -> BadgeFragme
             computation_status__in=dc_open_statuses,
         ).count(),
         ReportingRecord.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="pending").count(),
-    )
-    return {
-        "demand": _tri(dm_od, dm_p, dm_x),
-        # 需求计算菜单：计进行中的需求计算单（非「未下推需求」）
-        "demand_computation": _tri(in_progress=dc_x),
-        "reporting_record": _tri(pending=rep_p),
-    }
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        dm_od, dm_p, dm_x, dc_x, rep_p = vals
+        return {
+            "demand": _tri(dm_od, dm_p, dm_x),
+            # 需求计算菜单：计进行中的需求计算单（非「未下推需求」）
+            "demand_computation": _tri(in_progress=dc_x),
+            "reporting_record": _tri(pending=rep_p),
+        }
+
+    return items, assemble
 
 
-async def _section_oqc(tenant_id: int) -> BadgeFragment:
+async def _section_demand_and_reporting(tenant_id: int, now_date) -> BadgeFragment:
+    items, assemble = _build_demand_and_reporting_spec(tenant_id, now_date)
+    return assemble(list(await _gather_counts(*items)))
+
+
+def _build_oqc_spec(tenant_id: int):
     from apps.kuaizhizao.models.oqc_inspection import OQCInspection
 
     qs = OQCInspection.filter(tenant_id=tenant_id, deleted_at__isnull=True)
-    pending, prog = await _gather_counts(
+    items = [
         qs.filter(status="待检验").count(),
         qs.filter(status__in=["已检验", "待审核"], review_status__in=_RV_PENDING).count(),
-    )
-    return {"oqc_inspection": _tri(pending=pending, in_progress=prog)}
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        pending, prog = vals
+        return {"oqc_inspection": _tri(pending=pending, in_progress=prog)}
+
+    return items, assemble
+
+
+async def _section_oqc(tenant_id: int) -> BadgeFragment:
+    items, assemble = _build_oqc_spec(tenant_id)
+    return assemble(list(await _gather_counts(*items)))
 
 
 async def _section_finance_menus(tenant_id: int, now_date) -> BadgeFragment:
@@ -296,7 +326,22 @@ async def _section_finance_menus(tenant_id: int, now_date) -> BadgeFragment:
     from apps.kuaicaiwu.models.receipt import Receipt
     from apps.kuaicaiwu.models.receivable import Receivable
 
-    recv_od, recv_open, pay_open, pay_od = await _gather_counts(
+    (
+        recv_od,
+        recv_open,
+        pay_open,
+        pay_od,
+        rc_draft,
+        rc_open,
+        pm_draft,
+        pm_open,
+        si_p,
+        pi_p,
+        prep_p,
+        prep_x,
+        prep_pm_d,
+        prep_pm_x,
+    ) = await _gather_counts(
         Receivable.filter(
             tenant_id=tenant_id,
             deleted_at__isnull=True,
@@ -313,10 +358,6 @@ async def _section_finance_menus(tenant_id: int, now_date) -> BadgeFragment:
             due_date__lt=now_date,
             due_date__isnull=False,
         ).count(),
-    )
-    recv_prog = max(0, recv_open - recv_od)
-    pay_prog = max(0, pay_open - pay_od)
-    rc_draft, rc_open, pm_draft, pm_open = await _gather_counts(
         Receipt.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="Draft").count(),
         Receipt.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="Confirmed", unsettled_amount__gt=0)
         .exclude(status="Cancelled")
@@ -325,8 +366,6 @@ async def _section_finance_menus(tenant_id: int, now_date) -> BadgeFragment:
         Payment.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="Confirmed", unsettled_amount__gt=0)
         .exclude(status="Cancelled")
         .count(),
-    )
-    si_p, pi_p, prep_p, prep_x = await _gather_counts(
         Invoice.filter(
             tenant_id=tenant_id,
             deleted_at__isnull=True,
@@ -355,8 +394,6 @@ async def _section_finance_menus(tenant_id: int, now_date) -> BadgeFragment:
             status="Confirmed",
             unsettled_amount__gt=0,
         ).count(),
-    )
-    prep_pm_d, prep_pm_x = await _gather_counts(
         Payment.filter(
             tenant_id=tenant_id,
             deleted_at__isnull=True,
@@ -371,6 +408,8 @@ async def _section_finance_menus(tenant_id: int, now_date) -> BadgeFragment:
             unsettled_amount__gt=0,
         ).count(),
     )
+    recv_prog = max(0, recv_open - recv_od)
+    pay_prog = max(0, pay_open - pay_od)
     return {
         "finance_receivable": _tri(recv_od, in_progress=recv_prog),
         "finance_payable": _tri(pay_od, in_progress=pay_prog),
@@ -382,7 +421,7 @@ async def _section_finance_menus(tenant_id: int, now_date) -> BadgeFragment:
     }
 
 
-async def _section_after_sales(ctx: BadgeScopeCtx, now: datetime) -> BadgeFragment:
+def _build_after_sales_spec(ctx: BadgeScopeCtx, now: datetime):
     from apps.kuaizhizao.models.after_sales_service import (
         AfterSalesSparePartRequisition,
         RepairOrder,
@@ -393,7 +432,7 @@ async def _section_after_sales(ctx: BadgeScopeCtx, now: datetime) -> BadgeFragme
     from apps.kuaizhizao.models.install_execution_job import InstallExecutionJob
 
     tid = ctx.tenant_id
-    ticket_p, ticket_x, install_p, install_x, repair_p, repair_x = await _gather_counts(
+    items = [
         badge_count(
             AfterSalesTicket.filter(tenant_id=tid, deleted_at__isnull=True, status="待处理"),
             ctx,
@@ -424,8 +463,6 @@ async def _section_after_sales(ctx: BadgeScopeCtx, now: datetime) -> BadgeFragme
             ctx,
             RES_REPAIR_ORDER,
         ),
-    )
-    dispatch_od, dispatch_p, dispatch_x = await _gather_counts(
         badge_count(
             ServiceDispatchOrder.filter(
                 tenant_id=tid,
@@ -446,8 +483,6 @@ async def _section_after_sales(ctx: BadgeScopeCtx, now: datetime) -> BadgeFragme
             ctx,
             RES_SERVICE_DISPATCH,
         ),
-    )
-    as_spare_p, settle_p = await _gather_counts(
         badge_count(
             AfterSalesSparePartRequisition.filter(tenant_id=tid, deleted_at__isnull=True, status="待审核"),
             ctx,
@@ -458,40 +493,70 @@ async def _section_after_sales(ctx: BadgeScopeCtx, now: datetime) -> BadgeFragme
             ctx,
             RES_SERVICE_SETTLEMENT,
         ),
-    )
-    return {
-        "after_sales_ticket": _tri(pending=ticket_p, in_progress=ticket_x),
-        "install_execution": _tri(pending=install_p, in_progress=install_x),
-        "after_sales_repair_order": _tri(pending=repair_p, in_progress=repair_x),
-        "service_dispatch": _tri(dispatch_od, dispatch_p, dispatch_x),
-        "after_sales_spare_part_requisition": _tri(pending=as_spare_p),
-        "service_settlement": _tri(pending=settle_p),
-    }
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        (
+            ticket_p,
+            ticket_x,
+            install_p,
+            install_x,
+            repair_p,
+            repair_x,
+            dispatch_od,
+            dispatch_p,
+            dispatch_x,
+            as_spare_p,
+            settle_p,
+        ) = vals
+        return {
+            "after_sales_ticket": _tri(pending=ticket_p, in_progress=ticket_x),
+            "install_execution": _tri(pending=install_p, in_progress=install_x),
+            "after_sales_repair_order": _tri(pending=repair_p, in_progress=repair_x),
+            "service_dispatch": _tri(dispatch_od, dispatch_p, dispatch_x),
+            "after_sales_spare_part_requisition": _tri(pending=as_spare_p),
+            "service_settlement": _tri(pending=settle_p),
+        }
+
+    return items, assemble
 
 
-async def _section_logistics(tenant_id: int, now: datetime) -> BadgeFragment:
+async def _section_after_sales(ctx: BadgeScopeCtx, now: datetime) -> BadgeFragment:
+    items, assemble = _build_after_sales_spec(ctx, now)
+    return assemble(list(await _gather_counts(*items)))
+
+
+def _build_logistics_spec(tenant_id: int, now: datetime):
     from apps.kuaizhizao.models.logistics import FreightBill, FreightOrder
 
     fo = FreightOrder.filter(tenant_id=tenant_id, deleted_at__isnull=True)
-    fo_od, fo_p, fo_x = await _gather_counts(
+    items = [
         fo.filter(planned_arrive_at__lt=now, planned_arrive_at__isnull=False)
         .exclude(status__in=_FREIGHT_TERMINAL)
         .count(),
         fo.filter(status__in=["draft", "scheduled", "草稿", "已计划"]).count(),
         fo.filter(status__in=["shipped", "in_transit", "arrived", "已发运", "运输中", "已到达"]).count(),
-    )
-    fb_p, fb_x = await _gather_counts(
         FreightBill.filter(tenant_id=tenant_id, deleted_at__isnull=True, review_status="pending").count(),
         FreightBill.filter(tenant_id=tenant_id, deleted_at__isnull=True, review_status="approved")
         .exclude(status__in=["paid", "已支付"])
         .count(),
-    )
-    freight_tri = _tri(fo_od, fo_p, fo_x)
-    return {
-        "freight_order": freight_tri,
-        "freight_tracking": freight_tri,
-        "freight_bill": _tri(pending=fb_p, in_progress=fb_x),
-    }
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        fo_od, fo_p, fo_x, fb_p, fb_x = vals
+        freight_tri = _tri(fo_od, fo_p, fo_x)
+        return {
+            "freight_order": freight_tri,
+            "freight_tracking": freight_tri,
+            "freight_bill": _tri(pending=fb_p, in_progress=fb_x),
+        }
+
+    return items, assemble
+
+
+async def _section_logistics(tenant_id: int, now: datetime) -> BadgeFragment:
+    items, assemble = _build_logistics_spec(tenant_id, now)
+    return assemble(list(await _gather_counts(*items)))
 
 
 async def _section_equipment_documents(tenant_id: int, now: datetime, now_date) -> BadgeFragment:
@@ -517,7 +582,34 @@ async def _section_equipment_documents(tenant_id: int, now: datetime, now_date) 
     app_term = ["已审核", "已驳回", "已完成", "已取消"]
     mold_maint_term = list(dict.fromkeys([*app_term, *_DOC_TERMINAL_STATUSES]))
 
-    eq_rep, eq_xfer, eq_scrap, spr, maint_exec_od, maint_exec_x, mold_trial_x = await _gather_counts(
+    (
+        eq_rep,
+        eq_xfer,
+        eq_scrap,
+        spr,
+        maint_exec_od,
+        maint_exec_x,
+        mold_trial_x,
+        mold_b_od,
+        mold_b_x,
+        mold_m_od,
+        mold_m_p,
+        mold_m_x,
+        mold_r_od,
+        mold_r_p,
+        mold_r_x,
+        mold_s,
+        tool_b_od,
+        tool_b_x,
+        tool_m_od,
+        tool_m_p,
+        tool_m_x,
+        tool_r_od,
+        tool_r_p,
+        tool_r_x,
+        tool_s,
+        tool_led,
+    ) = await _gather_counts(
         EquipmentRepair.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="进行中").count(),
         EquipmentTransferApplication.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="已提交").count(),
         EquipmentScrapApplication.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="已提交").count(),
@@ -534,8 +626,6 @@ async def _section_equipment_documents(tenant_id: int, now: datetime, now_date) 
         .exclude(execution_date__lt=now)
         .count(),
         MoldTrial.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="进行中").count(),
-    )
-    mold_b_od, mold_b_x, mold_m_od, mold_m_p, mold_m_x, mold_r_od, mold_r_p, mold_r_x, mold_s = await _gather_counts(
         MoldBorrow.filter(
             tenant_id=tenant_id,
             deleted_at__isnull=True,
@@ -577,8 +667,6 @@ async def _section_equipment_documents(tenant_id: int, now: datetime, now_date) 
         .exclude(planned_date__lt=now_date)
         .count(),
         MoldScrapApplication.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="已提交").count(),
-    )
-    tool_b_od, tool_b_x, tool_m_od, tool_m_p, tool_m_x, tool_r_od, tool_r_p, tool_r_x, tool_s, tool_led = await _gather_counts(
         ToolBorrow.filter(
             tenant_id=tenant_id,
             deleted_at__isnull=True,
@@ -641,12 +729,12 @@ async def _section_equipment_documents(tenant_id: int, now: datetime, now_date) 
     }
 
 
-async def _section_warehouse_extra(tenant_id: int, now_date) -> BadgeFragment:
+def _build_warehouse_extra_spec(tenant_id: int, now_date):
     from apps.kuaizhizao.models.backflush_record import BackflushRecord
     from apps.kuaizhizao.models.inventory_alert import InventoryAlert
     from apps.kuaizhizao.models.replenishment_suggestion import ReplenishmentSuggestion
 
-    bf_p, alert_p, alert_x, rep_od, rep_p = await _gather_counts(
+    items = [
         BackflushRecord.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="pending").count(),
         InventoryAlert.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="pending").count(),
         InventoryAlert.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="processing").count(),
@@ -660,25 +748,69 @@ async def _section_warehouse_extra(tenant_id: int, now_date) -> BadgeFragment:
         ReplenishmentSuggestion.filter(tenant_id=tenant_id, deleted_at__isnull=True, status="pending")
         .exclude(suggested_order_date__lt=now_date)
         .count(),
-    )
-    return {
-        "backflush_record": _tri(pending=bf_p),
-        "inventory_alert": _tri(pending=alert_p, in_progress=alert_x),
-        "replenishment_suggestion": _tri(rep_od, pending=rep_p),
-    }
+    ]
+
+    def assemble(vals: List[int]) -> BadgeFragment:
+        bf_p, alert_p, alert_x, rep_od, rep_p = vals
+        return {
+            "backflush_record": _tri(pending=bf_p),
+            "inventory_alert": _tri(pending=alert_p, in_progress=alert_x),
+            "replenishment_suggestion": _tri(rep_od, pending=rep_p),
+        }
+
+    return items, assemble
+
+
+async def _section_warehouse_extra(tenant_id: int, now_date) -> BadgeFragment:
+    items, assemble = _build_warehouse_extra_spec(tenant_id, now_date)
+    return assemble(list(await _gather_counts(*items)))
+
+
+async def _section_extended_core_batch(ctx: BadgeScopeCtx, now: datetime, now_date) -> BadgeFragment:
+    """7 个核心扩展子域的纯 COUNT 合为单条 count_many SQL（7 SQL → 1 SQL）；异常时按子域降级。"""
+    specs = [
+        _build_contracts_and_changes_spec(ctx, now_date),
+        _build_purchase_inquiry_spec(ctx.tenant_id, now_date),
+        _build_demand_and_reporting_spec(ctx.tenant_id, now_date),
+        _build_oqc_spec(ctx.tenant_id),
+        _build_after_sales_spec(ctx, now),
+        _build_logistics_spec(ctx.tenant_id, now),
+        _build_warehouse_extra_spec(ctx.tenant_id, now_date),
+    ]
+    all_items: List[Any] = []
+    slices: List[tuple[int, int, Any]] = []
+    for items, assemble in specs:
+        start = len(all_items)
+        all_items.extend(items)
+        slices.append((start, len(all_items), assemble))
+    try:
+        vals = list(await _gather_counts(*all_items))
+        out: BadgeFragment = {}
+        for start, end, assemble in slices:
+            out.update(assemble(vals[start:end]))
+        return out
+    except Exception:
+        # 仅在部分可选模型未注册的异常场景下，回退逐子域隔离执行，保住其余子域角标
+        fragments = await asyncio.gather(
+            _safe_section("contracts_changes", lambda: _section_contracts_and_changes(ctx, now_date)),
+            _safe_section("purchase_inquiry", lambda: _section_purchase_inquiry(ctx.tenant_id, now_date)),
+            _safe_section("demand_reporting", lambda: _section_demand_and_reporting(ctx.tenant_id, now_date)),
+            _safe_section("oqc", lambda: _section_oqc(ctx.tenant_id)),
+            _safe_section("after_sales", lambda: _section_after_sales(ctx, now)),
+            _safe_section("logistics", lambda: _section_logistics(ctx.tenant_id, now)),
+            _safe_section("warehouse_extra", lambda: _section_warehouse_extra(ctx.tenant_id, now_date)),
+        )
+        out = {}
+        for fragment in fragments:
+            out.update(fragment)
+        return out
 
 
 async def fetch_extended_menu_badge_counts(ctx: BadgeScopeCtx, now: datetime, now_date) -> BadgeFragment:
     sections = await asyncio.gather(
-        _safe_section("contracts_changes", lambda: _section_contracts_and_changes(ctx, now_date)),
-        _safe_section("purchase_inquiry", lambda: _section_purchase_inquiry(ctx.tenant_id, now_date)),
-        _safe_section("demand_reporting", lambda: _section_demand_and_reporting(ctx.tenant_id, now_date)),
-        _safe_section("oqc", lambda: _section_oqc(ctx.tenant_id)),
+        _safe_section("extended_core", lambda: _section_extended_core_batch(ctx, now, now_date)),
         _safe_section("finance_menus", lambda: _section_finance_menus(ctx.tenant_id, now_date)),
-        _safe_section("after_sales", lambda: _section_after_sales(ctx, now)),
-        _safe_section("logistics", lambda: _section_logistics(ctx.tenant_id, now)),
         _safe_section("equipment_documents", lambda: _section_equipment_documents(ctx.tenant_id, now, now_date)),
-        _safe_section("warehouse_extra", lambda: _section_warehouse_extra(ctx.tenant_id, now_date)),
     )
     counts: BadgeFragment = {}
     for fragment in sections:

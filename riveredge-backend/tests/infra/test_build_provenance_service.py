@@ -89,3 +89,21 @@ def test_is_valid_uuid_v4():
     assert is_valid_uuid_v4("550e8400-e29b-41d4-a716-446655440000")
     assert not is_valid_uuid_v4("not-a-uuid")
     assert not is_valid_uuid_v4("6ba7b810-9dad-11d1-80b4-00c04fd430c8")  # v1
+
+
+@pytest.mark.asyncio
+async def test_resolve_provenance_status_caches_result_for_same_commit():
+    from infra.services.build_provenance_service import clear_provenance_cache
+
+    clear_provenance_cache()
+    gitee_mock = AsyncMock(return_value=False)
+    github_mock = AsyncMock(return_value=False)
+    with (
+        patch("infra.services.build_provenance_service._gitee_commit_exists", new=gitee_mock),
+        patch("infra.services.build_provenance_service._github_commit_exists", new=github_mock),
+    ):
+        assert await resolve_provenance_status(git_commit="abc9999") == "unverified_commit"
+        assert await resolve_provenance_status(git_commit="abc9999") == "unverified_commit"
+
+    assert gitee_mock.await_count == 1
+    assert github_mock.await_count == 1

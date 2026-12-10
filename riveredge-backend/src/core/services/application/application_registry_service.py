@@ -172,7 +172,8 @@ class ApplicationRegistryService:
 
                     logger.debug(f"✅ 注册应用模型: {model_module_path}")
                 else:
-                    logger.warning(f"⚠️ 应用 {app_name}({app_code}) 的模型模块不存在: {model_module_path}")
+                    # 菜单聚合壳 / 复用宿主域模型的应用（如 kuaiems / kuaiqms / kuaipd / kuaiconnect）无独立 models 模块属正常情况
+                    logger.debug(f"应用 {app_name}({app_code}) 无独立模型模块，跳过: {model_module_path}")
 
             except Exception as e:
                 logger.error(f"❌ 注册应用 {app_name}({app_code}) 模型失败: {e}")
@@ -261,7 +262,8 @@ class ApplicationRegistryService:
                         logger.error(f"❌ 注册应用 {app_name}({app_code}) 路由时发生错误: {e}")
                         logger.error(f"❌ 错误详情:\n{error_trace}")
                 else:
-                    logger.warning(f"⚠️ 应用 {app_name}({app_code}) 的路由模块不存在: {route_module_path}")
+                    # 菜单聚合壳 / 复用宿主域路由的应用无独立 api.router 属正常情况；模块存在但导入异常仍走上方 ERROR
+                    logger.debug(f"应用 {app_name}({app_code}) 无独立路由模块，跳过: {route_module_path}")
 
             except Exception as e:
                 logger.error(f"❌ 注册应用 {app_name}({app_code}) 路由失败: {e}")

@@ -166,14 +166,12 @@ async def _assert_application_visible_to_viewer(
 
 
 async def _load_pro_activation_registry(tenant_id: int) -> Dict[str, Any]:
-    parameter = await SystemParameterService.get_parameter(
+    value = await SystemParameterService.get_parameter_value(
         tenant_id=tenant_id,
         key=PRO_ACTIVATION_REGISTRY_KEY,
+        default=None,
         use_cache=True,
     )
-    if not parameter:
-        return {"version": 1, "apps": {}}
-    value = parameter.get_value()
     if isinstance(value, dict):
         apps = value.get("apps")
         if isinstance(apps, dict):
@@ -410,12 +408,15 @@ async def list_installed_applications(
     @param tenant_id: 当前组织ID（依赖注入）
     @return: 已安装的应用列表
     """
-    applications = await ApplicationService.get_installed_applications(
-        tenant_id=tenant_id,
-        is_active=is_active,
-    )
+    import asyncio
 
-    activated_codes = await _get_activated_pro_codes(tenant_id)
+    applications, activated_codes = await asyncio.gather(
+        ApplicationService.get_installed_applications(
+            tenant_id=tenant_id,
+            is_active=is_active,
+        ),
+        _get_activated_pro_codes(tenant_id),
+    )
 
     # 安全构造响应对象，避免传递多余字段
     result = []

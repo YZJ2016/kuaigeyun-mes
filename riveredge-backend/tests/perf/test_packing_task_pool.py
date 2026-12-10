@@ -165,6 +165,6 @@ async def test_badge_count_matches_documents_with_remaining(db):
     untouched = await _delivery(3, review_status="待审核")
     await _delivery_item(untouched, 3, "1")
 
-    # 3 个状态计数 + 1 次出库单候选行 + 明细/装箱聚合各 1 条；没有入库单所以不发起那两条
-    assert await count_queries_for(lambda: service.count_pending_task_pool(TENANT)) == 7
+    # 1 次出库单候选 ID + 1 次入库单候选 ID + 出库单明细/装箱聚合各 1 条；跳过无用的 3 个状态计数
+    assert await count_queries_for(lambda: service.count_pending_task_pool(TENANT)) == 4
     assert await service.count_pending_task_pool(TENANT) == 2
