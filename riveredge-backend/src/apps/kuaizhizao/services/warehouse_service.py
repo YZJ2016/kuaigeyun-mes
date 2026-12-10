@@ -3884,6 +3884,39 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 }
                 if not picking_data.items:
                     raise ValidationError("领料明细不能为空")
+                stock_check_rows: List[Dict[str, Any]] = []
+                for line in picking_data.items:
+                    item = existing.get(int(line.id))
+                    if not item:
+                        continue
+                    wh_id = (
+                        int(line.warehouse_id)
+                        if line.warehouse_id is not None
+                        else int(item.warehouse_id or 0)
+                    )
+                    qty = (
+                        float(line.required_quantity)
+                        if line.required_quantity is not None
+                        else float(item.required_quantity or 0)
+                    )
+                    if wh_id > 0 and qty > 0:
+                        batch_no = None
+                        if line.batch_number is not None:
+                            batch_no = str(line.batch_number).strip() or None
+                        elif item.batch_number:
+                            batch_no = str(item.batch_number).strip() or None
+                        stock_check_rows.append(
+                            {
+                                "material_id": int(item.material_id),
+                                "warehouse_id": wh_id,
+                                "required_quantity": qty,
+                                "batch_number": batch_no,
+                                "material_code": item.material_code,
+                                "material_name": item.material_name,
+                            }
+                        )
+                if stock_check_rows:
+                    await _assert_production_picking_save_stock_lines(tenant_id, stock_check_rows)
                 for line in picking_data.items:
                     item = existing.get(int(line.id))
                     if not item:
@@ -7448,6 +7481,7 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
             return ProductionReturnResponse.model_validate(
                 await ProductionReturn.get(tenant_id=tenant_id, id=return_id)
             )
+    @serialize_stock_document("production_return", "return_id")
     async def withdraw_return_confirmation(
         self,
         tenant_id: int,
@@ -11328,6 +11362,11 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         delivery_id: int,
         operator_id: int,
     ) -> SalesDeliveryResponse:
+        from apps.kuaizhizao.constants import DocumentStatus, is_submitted_status
+        from apps.kuaizhizao.services.document_action_policy.warehouse_outbound_hub import (
+            assert_outbound_hub_capability,
+        )
+
         delivery = await SalesDelivery.get_or_none(
             id=delivery_id,
             tenant_id=tenant_id,
@@ -11335,23 +11374,31 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         )
         if not delivery:
             raise NotFoundError(f"销售出库单不存在: {delivery_id}")
-        status = str(delivery.status or "").strip()
-        if status != "待审核":
-            raise BusinessLogicError(f"只能撤回待审核状态的销售出库单，当前: {status or '-'}")
+        assert_outbound_hub_capability(delivery, "withdraw_submit", outbound_type="sales_delivery")
+        if is_submitted_status(delivery.review_status):
+            await SalesDelivery.filter(tenant_id=tenant_id, id=delivery_id).update(
+                review_status="草稿",
+                updated_by=operator_id,
+            )
+            return await self.get_sales_delivery_by_id(tenant_id, delivery_id)
+
         from core.services.approval.approval_instance_service import ApprovalInstanceService
 
-        await ApprovalInstanceService.cancel_approval(
+        cancelled = await ApprovalInstanceService.cancel_approval(
             tenant_id=tenant_id,
             entity_type="sales_delivery",
             entity_id=delivery_id,
             operator_id=operator_id,
         )
+        if not cancelled:
+            raise BusinessLogicError("撤回失败：无法取消审批流程，请重试")
         await SalesDelivery.filter(tenant_id=tenant_id, id=delivery_id).update(
-            status="草稿",
-            review_status="待审核",
+            status="待出库",
+            review_status=DocumentStatus.SUBMITTED,
             updated_by=operator_id,
         )
         return await self.get_sales_delivery_by_id(tenant_id, delivery_id)
+
 
     async def revoke_sales_delivery_approval(
         self,
@@ -11377,9 +11424,21 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         audit_required = await self.business_config_service.check_audit_required(
             tenant_id, "sales_delivery"
         )
-        _ = resolve_revoke_to_draft_landing_phase(manual_audit_enabled=audit_required)
-
-        async def _do_revoke() -> SalesDeliveryResponse:
+        async def _do_revoke(*, reopened: bool = False) -> SalesDeliveryResponse:
+            landing = resolve_revoke_to_draft_landing_phase(
+                manual_audit_enabled=audit_required,
+                flow_reopened=reopened,
+            )
+            if landing == "pending":
+                await SalesDelivery.filter(tenant_id=tenant_id, id=delivery_id).update(
+                    status="待审核",
+                    review_status="待审核",
+                    reviewer_id=None,
+                    reviewer_name=None,
+                    review_time=None,
+                    updated_by=operator_id,
+                )
+                return await self.get_sales_delivery_by_id(tenant_id, delivery_id)
             await SalesDelivery.filter(tenant_id=tenant_id, id=delivery_id).update(
                 status="草稿",
                 review_status="",
@@ -13449,11 +13508,31 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                     deleted_at__isnull=True,
                 ).all() if material_ids else []
                 material_by_id = {m.id: m for m in materials}
+                header_wh_id = delivery.warehouse_id if delivery.warehouse_id else None
                 for item in items:
                     qty = item.delivery_quantity or Decimal(0)
                     if qty <= 0:
                         continue
                     mat = material_by_id.get(item.material_id)
+                    if mat and getattr(mat, "batch_managed", False):
+                        batch_no = str(getattr(item, "batch_number", None) or "").strip()
+                        if not batch_no:
+                            line_wh = getattr(item, "warehouse_id", None)
+                            wh_id = (
+                                int(line_wh)
+                                if line_wh and int(line_wh) > 0
+                                else header_wh_id
+                            )
+                            resolved_batch = await _autofill_outbound_line_batch_if_unique(
+                                tenant_id,
+                                material_id=int(item.material_id),
+                                warehouse_id=wh_id,
+                                location_code=getattr(item, "location_code", None),
+                                quantity=qty,
+                            )
+                            if resolved_batch:
+                                item.batch_number = resolved_batch
+                                await item.save(update_fields=["batch_number"])
                     if mat:
                         await _validate_batch_serial_policy(
                             tenant_id=tenant_id,
@@ -19550,16 +19629,31 @@ class SalesReturnService(AppBaseService[SalesReturn]):
         audit_required = await BusinessConfigService().check_audit_required(tenant_id, "sales_return")
         assert_sales_return_capability(return_obj, "withdraw_submit", audit_required=audit_required)
 
+        from apps.kuaizhizao.constants import DocumentStatus, is_submitted_status
+
+        if is_submitted_status(return_obj.review_status):
+            await SalesReturn.filter(tenant_id=tenant_id, id=return_id).update(
+                review_status="草稿",
+                reviewer_id=None,
+                reviewer_name=None,
+                review_time=None,
+                review_remarks=None,
+                updated_by=operator_id,
+            )
+            return await self.get_sales_return_by_id(tenant_id, return_id)
+
         from core.services.approval.approval_instance_service import ApprovalInstanceService
 
-        await ApprovalInstanceService.cancel_approval(
+        cancelled = await ApprovalInstanceService.cancel_approval(
             tenant_id=tenant_id,
             entity_type="sales_return",
             entity_id=return_id,
             operator_id=operator_id,
         )
+        if not cancelled:
+            raise BusinessLogicError("撤回失败：无法取消审批流程，请重试")
         await SalesReturn.filter(tenant_id=tenant_id, id=return_id).update(
-            review_status="草稿",
+            review_status=DocumentStatus.SUBMITTED,
             reviewer_id=None,
             reviewer_name=None,
             review_time=None,
@@ -19591,11 +19685,14 @@ class SalesReturnService(AppBaseService[SalesReturn]):
         audit_required = await BusinessConfigService().check_audit_required(tenant_id, "sales_return")
         assert_sales_return_capability(return_obj, "revoke_approval", audit_required=audit_required)
 
-        _ = resolve_revoke_to_draft_landing_phase(manual_audit_enabled=audit_required)
 
-        async def _do_revoke() -> SalesReturnResponse:
+        async def _do_revoke(*, reopened: bool = False) -> SalesReturnResponse:
+            landing = resolve_revoke_to_draft_landing_phase(
+                manual_audit_enabled=audit_required,
+                flow_reopened=reopened,
+            )
             await SalesReturn.filter(tenant_id=tenant_id, id=return_id).update(
-                review_status="草稿",
+                review_status="待审核" if landing == "pending" else "草稿",
                 reviewer_id=None,
                 reviewer_name=None,
                 review_time=None,
@@ -22721,16 +22818,31 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
         audit_required = await BusinessConfigService().check_audit_required(tenant_id, "purchase_return")
         assert_purchase_return_capability(return_obj, "withdraw_submit", audit_required=audit_required)
 
+        from apps.kuaizhizao.constants import DocumentStatus, is_submitted_status
+
+        if is_submitted_status(return_obj.review_status):
+            await PurchaseReturn.filter(tenant_id=tenant_id, id=return_id).update(
+                review_status="草稿",
+                reviewer_id=None,
+                reviewer_name=None,
+                review_time=None,
+                review_remarks=None,
+                updated_by=operator_id,
+            )
+            return await self.get_purchase_return_by_id(tenant_id, return_id)
+
         from core.services.approval.approval_instance_service import ApprovalInstanceService
 
-        await ApprovalInstanceService.cancel_approval(
+        cancelled = await ApprovalInstanceService.cancel_approval(
             tenant_id=tenant_id,
             entity_type="purchase_return",
             entity_id=return_id,
             operator_id=operator_id,
         )
+        if not cancelled:
+            raise BusinessLogicError("撤回失败：无法取消审批流程，请重试")
         await PurchaseReturn.filter(tenant_id=tenant_id, id=return_id).update(
-            review_status="草稿",
+            review_status=DocumentStatus.SUBMITTED,
             reviewer_id=None,
             reviewer_name=None,
             review_time=None,
@@ -22764,11 +22876,14 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
         audit_required = await BusinessConfigService().check_audit_required(tenant_id, "purchase_return")
         assert_purchase_return_capability(return_obj, "revoke_approval", audit_required=audit_required)
 
-        _ = resolve_revoke_to_draft_landing_phase(manual_audit_enabled=audit_required)
 
-        async def _do_revoke() -> PurchaseReturnResponse:
+        async def _do_revoke(*, reopened: bool = False) -> PurchaseReturnResponse:
+            landing = resolve_revoke_to_draft_landing_phase(
+                manual_audit_enabled=audit_required,
+                flow_reopened=reopened,
+            )
             await PurchaseReturn.filter(tenant_id=tenant_id, id=return_id).update(
-                review_status="草稿",
+                review_status="待审核" if landing == "pending" else "草稿",
                 reviewer_id=None,
                 reviewer_name=None,
                 review_time=None,
