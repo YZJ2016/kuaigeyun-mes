@@ -24287,6 +24287,11 @@ class OtherInboundService(AppBaseService[OtherInbound]):
                     if count <= 0:
                         continue
                     preset_serials = serial_nos_by_item_id.get(int(item.id))
+                    if not preset_serials:
+                        db_serials = _parse_serial_numbers(getattr(item, "serial_numbers", None))
+                        if db_serials:
+                            preset_serials = db_serials
+                            serial_nos_by_item_id[int(item.id)] = db_serials
                     serial_source = (
                         SimpleNamespace(serial_numbers=preset_serials)
                         if preset_serials
