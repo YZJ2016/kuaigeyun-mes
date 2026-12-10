@@ -358,6 +358,47 @@ class InventoryService:
         return "unrecorded"
 
     @staticmethod
+    async def reverse_production_receipt_posting(
+        *, tenant_id: int, material_id: int, receipt_id: int, item_id: int,
+        receipt_type: str, receipt_code: str, movement_type: str,
+        operator_id: int, serial_nos: Optional[list[str]] = None,
+    ) -> None:
+        """在撤回事务内，用最近一次确认的入库流水冲减原库存维度。"""
+        line_key = f"{receipt_type}:{receipt_id}:inc:{item_id}"
+        rows = await MaterialStockMovement.filter(
+            tenant_id=tenant_id, material_id=material_id,
+            source_doc_type=receipt_type, source_doc_id=receipt_id,
+            idempotency_key__startswith=line_key, quantity__gt=0,
+        ).order_by("-id").all()
+        rows = [
+            row for row in rows
+            if InventoryService._idempotency_key_matches_line(row.idempotency_key, line_key)
+        ]
+        if not rows:
+            raise BusinessLogicError("入库明细缺少原过账流水，无法撤回")
+        scope = InventoryService._movement_posting_scope(rows[0].idempotency_key, line_key)
+        posted = [
+            row for row in rows
+            if InventoryService._movement_posting_scope(row.idempotency_key, line_key) == scope
+        ]
+        if serial_nos and len(posted) != 1:
+            raise BusinessLogicError("入库明细存在多笔过账流水，无法确认序列号回冲归属")
+        for row in posted:
+            if not row.balance_warehouse_id or row.location_code is None:
+                raise BusinessLogicError("原入库流水缺少仓库或库位快照，无法按原库存撤回")
+            await InventoryService._decrease_stock_no_atomic(
+                tenant_id=tenant_id, material_id=material_id,
+                quantity=row.quantity, base_quantity=row.base_quantity,
+                aux_quantity_delta=row.aux_quantity,
+                warehouse_id=row.balance_warehouse_id, from_warehouse_id=row.balance_warehouse_id,
+                batch_no=row.batch_no, location_id=row.location_id, location_code=row.location_code,
+                location_scoped=True, serial_nos=serial_nos,
+                source_type=f"{receipt_type}_revoke", source_doc_id=receipt_id,
+                source_doc_code=receipt_code, movement_type=movement_type, operator_id=operator_id,
+                idempotency_key=f"{receipt_type}:{receipt_id}:revoke:{item_id}#m{row.id}",
+            )
+
+    @staticmethod
     async def restore_unscoped_outbound_by_posted_locations(
         *,
         tenant_id: int,
@@ -676,6 +717,7 @@ class InventoryService:
         qty_before: Optional[Decimal],
         qty_after: Optional[Decimal],
         base_quantity: Optional[Decimal] = None,
+        aux_quantity: Optional[Decimal] = None,
         base_qty_before: Optional[Decimal] = None,
         base_qty_after: Optional[Decimal] = None,
         batch_no: Optional[str] = None,
@@ -762,6 +804,7 @@ class InventoryService:
             movement_type=mt,
             quantity=Decimal(str(quantity)),
             base_quantity=signed_base,
+            aux_quantity=aux_quantity,
             qty_before=qty_before,
             qty_after=qty_after,
             base_qty_before=base_qty_before,
@@ -1617,6 +1660,9 @@ class InventoryService:
                     to_warehouse_id=to_wh_id if to_wh_id is not None else (main_wh_id or None),
                     to_warehouse_name=to_wh_name or main_wh_name,
                     balance_warehouse_id=main_wh_id or warehouse_id,
+                    location_id=location_id,
+                    location_code=str(location_code or "").strip(),
+                    aux_quantity=aux_quantity_delta,
                     source_type=source_type,
                     source_doc_id=source_doc_id,
                     source_doc_code=source_doc_code,
@@ -1777,6 +1823,9 @@ class InventoryService:
                     to_warehouse_id=to_wh_id if to_wh_id is not None else warehouse_id,
                     to_warehouse_name=to_wh_name or wh_name or None,
                     balance_warehouse_id=warehouse_id,
+                    location_id=loc_kwargs.get("location_id"),
+                    location_code=str(loc_kwargs.get("location_code") or ""),
+                    aux_quantity=aux_quantity_delta,
                     source_type=source_type,
                     source_doc_id=source_doc_id,
                     source_doc_code=source_doc_code,

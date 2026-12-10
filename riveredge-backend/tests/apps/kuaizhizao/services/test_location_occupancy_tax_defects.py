@@ -587,10 +587,6 @@ async def test_other_outbound_withdraw_with_location_still_uses_that_location():
     assert increase.await_args.kwargs["location_id"] == 3
 
 
-class _NamedBinDeducted(AssertionError):
-    """已知缺陷：未分库位入库的撤回扣减了同仓的命名库位。"""
-
-
 async def _withdraw_blank_location_receipt(service, method_name, item_model_path, header_model_path, extra_patches):
     receipt = SimpleNamespace(
         id=4,
@@ -644,6 +640,19 @@ async def _withdraw_blank_location_receipt(service, method_name, item_model_path
     movement_query = MagicMock()
     movement_query.using_db.return_value = movement_query
     movement_query.values_list = AsyncMock(return_value=[])
+    movement_query.order_by.return_value = movement_query
+    source = "finished_goods_receipt" if service is FinishedGoodsReceiptService else "semi_finished_goods_receipt"
+    posted = _movement(
+        idempotency_key=f"{source}:4:inc:8@current",
+        quantity=Decimal("3"), base_quantity=Decimal("3"),
+        location_code="", location_id=None, balance_warehouse_id=6, batch_no=None, aux_quantity=None,
+    )
+    older = _movement(
+        id=0, idempotency_key=f"{source}:4:inc:8@older",
+        quantity=Decimal("3"), base_quantity=Decimal("3"),
+        balance_warehouse_id=6, batch_no=None, aux_quantity=None,
+    )
+    movement_query.all = AsyncMock(return_value=[posted, older])
     stock_config = AsyncMock(return_value={"parameters": {"warehouse": {"fifo_mode": "batch_id"}}})
     svc = service()
     if hasattr(svc, "get_finished_goods_receipt_by_id"):
@@ -675,13 +684,32 @@ async def _withdraw_blank_location_receipt(service, method_name, item_model_path
     finally:
         for item_patch in reversed(patches):
             item_patch.stop()
-    if (named_bin.quantity, blank_bin.quantity) == (Decimal("6"), Decimal("3")):
-        raise _NamedBinDeducted("A-01 被扣 3 件，未分库位库存保持 3 件")
     assert named_bin.quantity == Decimal("9")
     assert blank_bin.quantity == Decimal("0")
 
 
-@pytest.mark.xfail(strict=True, raises=_NamedBinDeducted, reason="Spec 254: 空库位撤回落入仓级 FIFO")
+@pytest.mark.asyncio
+async def test_production_receipt_reversal_rejects_unknown_posted_location():
+    posted = _movement(
+        idempotency_key="finished_goods_receipt:4:inc:8@current",
+        quantity=Decimal("3"), balance_warehouse_id=6,
+        location_code=None, location_id=None,
+    )
+    query = MagicMock()
+    query.order_by.return_value = query
+    query.all = AsyncMock(return_value=[posted])
+    with patch.object(MaterialStockMovement, "filter", return_value=query), patch.object(
+        InventoryService, "_decrease_stock_no_atomic", new_callable=AsyncMock
+    ) as decrease:
+        with pytest.raises(BusinessLogicError, match="缺少仓库或库位快照"):
+            await InventoryService.reverse_production_receipt_posting(
+                tenant_id=1, material_id=10, receipt_id=4, item_id=8,
+                receipt_type="finished_goods_receipt", receipt_code="R1",
+                movement_type="fg_receipt_withdraw", operator_id=7,
+            )
+    decrease.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_finished_goods_withdraw_without_location_does_not_touch_other_bins():
     binding_qs = MagicMock()
@@ -708,7 +736,6 @@ async def test_finished_goods_withdraw_without_location_does_not_touch_other_bin
     )
 
 
-@pytest.mark.xfail(strict=True, raises=_NamedBinDeducted, reason="Spec 254: 空库位撤回落入仓级 FIFO")
 @pytest.mark.asyncio
 async def test_semi_finished_withdraw_without_location_does_not_touch_other_bins():
     mat_qs = MagicMock()

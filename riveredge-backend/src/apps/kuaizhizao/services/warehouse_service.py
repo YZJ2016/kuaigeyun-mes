@@ -8639,38 +8639,19 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
                 items = await FinishedGoodsReceiptItem.filter(
                     tenant_id=tenant_id, receipt_id=receipt_id
                 ).all()
-                material_ids = list({int(it.material_id) for it in items if getattr(it, "material_id", None)})
-                material_by_id = await _load_materials_by_ids(tenant_id, material_ids)
                 for item in items:
-                    qty = item.receipt_quantity or item.qualified_quantity or Decimal(0)
-                    if qty <= 0:
+                    if (item.receipt_quantity or item.qualified_quantity or Decimal(0)) <= 0:
                         continue
-                    posting = _convert_line_to_posting_quantities(
-                        quantity=qty,
-                        material_unit=getattr(item, "material_unit", None),
-                        material=material_by_id.get(item.material_id),
-                        item=item,
-                    )
-                    # 冲减口径与确认过账一致：按行仓库 + 行库位冲减
-                    wh_id = resolve_receipt_posting_warehouse(item)
-                    serial_nos = _parse_serial_numbers(getattr(item, "serial_numbers", None))
-                    await InventoryService._decrease_stock_no_atomic(
+                    await InventoryService.reverse_production_receipt_posting(
                         tenant_id=tenant_id,
                         material_id=item.material_id,
-                        **_inventory_posting_call_kwargs(posting),
-                        warehouse_id=wh_id,
-                        batch_no=item.batch_number or None,
-                        serial_nos=serial_nos or None,
-                        **InventoryService.location_kwargs_from_line_item(item),
-                        source_type="finished_goods_receipt_revoke",
-                        source_doc_id=receipt_id,
-                        source_doc_code=receipt.receipt_code,
+                        receipt_id=receipt_id,
+                        item_id=item.id,
+                        receipt_type="finished_goods_receipt",
+                        receipt_code=receipt.receipt_code,
                         movement_type="fg_receipt_withdraw",
-                        from_warehouse_id=wh_id,
-                        location_scoped=InventoryService.line_item_location_scoped(item),
-                        idempotency_key=f"finished_goods_receipt:{receipt_id}:revoke:{item.id}",
                         operator_id=updated_by,
-                        operator_name=None,
+                        serial_nos=_parse_serial_numbers(getattr(item, "serial_numbers", None)) or None,
                     )
 
                 await FinishedGoodsReceipt.filter(tenant_id=tenant_id, id=receipt_id).update(

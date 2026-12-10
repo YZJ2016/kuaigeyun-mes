@@ -800,6 +800,22 @@ def test_fg_withdraw_decreases_each_line_warehouse_and_location():
     head = _receipt_header(status="已入库", warehouse_id=5)
     with ExitStack() as stack:
         service, rec = _fg_confirm_env(stack, items, header=head)
+        def original_posting(**filters):
+            item_id = int(filters["idempotency_key__startswith"].rsplit(":", 1)[-1])
+            warehouse_id, location_id, location_code = {1: (5, 77, "A-01"), 2: (8, 88, "B-01")}[item_id]
+            query = MagicMock()
+            query.order_by.return_value = query
+            query.all = AsyncMock(return_value=[SimpleNamespace(
+                id=item_id, idempotency_key=filters["idempotency_key__startswith"],
+                balance_warehouse_id=warehouse_id, location_id=location_id, location_code=location_code,
+                batch_no="DEFAULT", quantity=Decimal("3"), base_quantity=Decimal("3"), aux_quantity=None,
+            )])
+            return query
+
+        stack.enter_context(patch(
+            "apps.kuaizhizao.services.inventory_service.MaterialStockMovement.filter",
+            side_effect=original_posting,
+        ))
         stack.enter_context(patch.object(ws.WorkOrder, "get_or_none", new=AsyncMock(return_value=None)))
         stack.enter_context(
             patch(
