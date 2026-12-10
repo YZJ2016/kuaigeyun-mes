@@ -3069,6 +3069,42 @@ async def _assert_production_picking_save_stock_lines(
         )
 
 
+async def _enrich_doc_list_audit_field(
+    tenant_id: int,
+    entity_type: str,
+    rows: List[Any],
+    *,
+    current_user: Any = None,
+) -> List[Any]:
+    """仓储 Hub/独立列表：写入 audit.phase，供审核状态列展示。"""
+    if not rows:
+        return rows
+    from core.services.approval.audit_record_enricher import (
+        audit_enabled_for,
+        enrich_items,
+        resolve_viewer_id,
+    )
+
+    audit_required = await audit_enabled_for(tenant_id, entity_type)
+    return await enrich_items(
+        tenant_id,
+        entity_type,
+        rows,
+        audit_enabled=audit_required,
+        viewer_id=resolve_viewer_id(current_user),
+    )
+
+
+
+def _material_return_item_response(item: MaterialReturnItem) -> MaterialReturnItemResponse:
+    resp = MaterialReturnItemResponse.model_validate(item)
+    serials = _parse_serial_numbers(getattr(item, "serial_numbers", None)) or None
+    if serials == resp.serial_numbers:
+        return resp
+    return resp.model_copy(update={"serial_numbers": serials})
+
+
+
 class ProductionPickingService(AppBaseService[ProductionPicking]):
     """生产领料单服务"""
 
@@ -7127,6 +7163,12 @@ class ProductionReturnService(AppBaseService[ProductionReturn]):
 
         for row, resp in zip(rets, enriched):
             resp.lifecycle = get_production_return_lifecycle(row, milestones=[])
+        enriched = await _enrich_doc_list_audit_field(
+            tenant_id,
+            "production_return",
+            enriched,
+            current_user=filters.get("current_user"),
+        )
         return enriched, total
 
     async def update_production_return(
@@ -8147,6 +8189,12 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
         for receipt, resp in zip(receipts, responses):
             resp.lifecycle = get_other_inbound_lifecycle(receipt, milestones=[])
         enriched = await enrich_production_receipts_with_customer(tenant_id, receipts, responses)
+        enriched = await _enrich_doc_list_audit_field(
+            tenant_id,
+            "finished_goods_receipt",
+            enriched,
+            current_user=filters.get("current_user"),
+        )
         return enriched, total
 
     @serialize_stock_document("finished_goods_receipt", "receipt_id")
@@ -12331,7 +12379,7 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         line_warehouses: Optional[Dict[int, int]] = None,
         push_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """按发货通知行 id 建销售出库单，可跨多张通知；同客户同仓合并一张。
+        """按发货通知行 id 建销售出库单，可跨多张通知；同客户同价类合并一张（行仓可不同）。
 
         line_warehouses: 必填 {notice_item_id: warehouse_id}，由前端取单时选定。
         push_mode: draft=保存为草稿；confirm=提交审核（免审则已通过）。默认 draft。
@@ -12390,6 +12438,22 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         notice_by_id = {int(n.id): n for n in notices}
         if len(notice_by_id) != len(notice_ids):
             raise NotFoundError("发货通知单不存在")
+        notice_order_ids = sorted(
+            {
+                int(n.sales_order_id)
+                for n in notices
+                if getattr(n, "sales_order_id", None)
+                and int(n.sales_order_id) not in order_by_id
+            }
+        )
+        if notice_order_ids:
+            from apps.kuaizhizao.models.sales_order import SalesOrder
+
+            extra_orders = await SalesOrder.filter(
+                tenant_id=tenant_id, id__in=notice_order_ids, deleted_at__isnull=True
+            ).all()
+            for _o in extra_orders:
+                order_by_id[int(_o.id)] = _o
         occupied_by_item = await occupied_sales_delivery_qty_by_notice_item_ids(tenant_id, selected_ids)
         consumed_statuses = {"已通知", "已出库"}
 
@@ -12427,15 +12491,34 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                 )
             prepared.append((item, qty, line_wh_id, str(line_wh_name)))
 
-        groups: Dict[tuple[int, int], List[tuple[ShipmentNoticeItem, Decimal, int, str]]] = {}
+        from apps.kuaizhizao.constants.price_type import (
+            DEFAULT_SALES_PRICE_TYPE,
+            normalize_price_type,
+        )
+
+        def _notice_item_price_type(notice_item: ShipmentNoticeItem) -> str:
+            so_item_id = getattr(notice_item, "sales_order_item_id", None)
+            if so_item_id and int(so_item_id) in so_line_by_id:
+                oid = int(so_line_by_id[int(so_item_id)].sales_order_id)
+                order = order_by_id.get(oid)
+                if order is not None:
+                    return normalize_price_type(getattr(order, "price_type", None))
+            notice = notice_by_id[int(notice_item.notice_id)]
+            if getattr(notice, "sales_order_id", None):
+                order = order_by_id.get(int(notice.sales_order_id))
+                if order is not None:
+                    return normalize_price_type(getattr(order, "price_type", None))
+            return DEFAULT_SALES_PRICE_TYPE
+
+        groups: Dict[tuple[int, str], List[tuple[ShipmentNoticeItem, Decimal, int, str]]] = {}
         for row in prepared:
             item = row[0]
             customer_id = int(notice_by_id[int(item.notice_id)].customer_id or 0)
-            groups.setdefault((customer_id, row[2]), []).append(row)
+            groups.setdefault((customer_id, _notice_item_price_type(item)), []).append(row)
 
         deliveries_out: List[Dict[str, Any]] = []
         created_by_notice: Dict[int, Any] = {}
-        for (_cid, _wh), group_rows in groups.items():
+        for (_cid, group_price_type), group_rows in groups.items():
             source_notice_ids = sorted({int(r[0].notice_id) for r in group_rows})
             primary = notice_by_id[source_notice_ids[0]]
             source_codes = " ".join(notice_by_id[nid].notice_code for nid in source_notice_ids)
@@ -12454,28 +12537,19 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
             for item, qty, _line_wh_id, _line_wh_name in group_rows:
                 loc_id, loc_code = await _default_location_if_required(
                     tenant_id,
-                    header_wh_id,
+                    _line_wh_id,
                     material_label=str(item.material_code or item.material_name or item.id),
                 )
                 so_item_id = getattr(item, "sales_order_item_id", None)
                 src_so_line = so_line_by_id.get(int(so_item_id)) if so_item_id else None
                 line_tax = getattr(src_so_line, "tax_rate", 0) or 0 if src_so_line else 0
-                from apps.kuaizhizao.constants.price_type import (
-                    DEFAULT_SALES_PRICE_TYPE,
-                    normalize_price_type,
-                )
                 from apps.kuaizhizao.utils.sales_price_amount import stored_sales_line_amount
 
-                price_type = DEFAULT_SALES_PRICE_TYPE
-                if src_so_line is not None:
-                    order = order_by_id.get(int(src_so_line.sales_order_id))
-                    if order is not None:
-                        price_type = normalize_price_type(getattr(order, "price_type", None))
                 item_total = stored_sales_line_amount(
                     qty,
                     Decimal(str(item.unit_price or 0)),
                     line_tax,
-                    price_type,
+                    group_price_type,
                     is_gift=bool(getattr(item, "is_gift", False)),
                 )
                 line_notes = getattr(item, "notes", None) or (
@@ -12515,6 +12589,7 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                         warehouse_name=_line_wh_name,
                         location_id=loc_id,
                         location_code=loc_code,
+                        notes=(line_notes or None),
                     )
                 )
                 total_quantity += qty
@@ -12544,6 +12619,7 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                     status="待出库",
                     total_quantity=float(total_quantity),
                     total_amount=float(total_amount),
+                    price_type=group_price_type,
                     shipping_address=primary.shipping_address,
                     notes=f"从发货通知 {source_codes} 下推生成",
                     items=delivery_items,
@@ -23636,6 +23712,12 @@ class OtherInboundService(AppBaseService[OtherInbound]):
             item_previews=item_previews,
             quantity_units=quantity_units,
         )
+        enriched = await _enrich_doc_list_audit_field(
+            tenant_id,
+            "other_inbound",
+            enriched,
+            current_user=filters.get("current_user"),
+        )
         return enriched, total
 
     async def update_other_inbound(
@@ -24472,6 +24554,12 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
             item_previews=item_previews,
             quantity_units=quantity_units,
             audit_required=other_audit_required,
+        )
+        enriched = await _enrich_doc_list_audit_field(
+            tenant_id,
+            "other_outbound",
+            enriched,
+            current_user=filters.get("current_user"),
         )
         return enriched, total
 
@@ -25515,6 +25603,12 @@ class MaterialBorrowService(AppBaseService[MaterialBorrow]):
             quantity_units=quantity_units,
             audit_required=borrow_audit_required,
         )
+        enriched = await _enrich_doc_list_audit_field(
+            tenant_id,
+            "material_borrow",
+            enriched,
+            current_user=filters.get("current_user"),
+        )
         return enriched, total
 
     async def update_material_borrow(
@@ -26387,7 +26481,7 @@ class MaterialReturnService(AppBaseService[MaterialReturn]):
         from apps.kuaizhizao.services.document_lifecycle_service import get_material_return_lifecycle
 
         response = MaterialReturnWithItemsResponse.model_validate(return_obj)
-        response.items = [MaterialReturnItemResponse.model_validate(i) for i in items]
+        response.items = [_material_return_item_response(i) for i in items]
         response.lifecycle = get_material_return_lifecycle(return_obj)
         return response
 
