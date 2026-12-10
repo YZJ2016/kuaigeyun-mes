@@ -21,6 +21,14 @@ class PriceSettlementLine(BaseModel):
     settled_quantity = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="已交付/收货数量")
     before_unit_price = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="定价前单价")
     after_unit_price = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="定价后单价")
+    tax_rate = fields.DecimalField(
+        max_digits=6, decimal_places=2, null=True, description="录入时来源行税率"
+    )
+    price_type = fields.CharField(
+        max_length=20,
+        null=True,
+        description="录入时价格口径 tax_inclusive 含税 / tax_exclusive 未税",
+    )
     delta_amount = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="差额金额")
     finance_adjustment_id = fields.IntField(null=True, description="财务调整单ID")
     finance_adjustment_type = fields.CharField(max_length=20, null=True, description="receivable|payable")

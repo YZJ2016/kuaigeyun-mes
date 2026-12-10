@@ -23,6 +23,14 @@ import {
 } from '../../services/application';
 import { getTenantId } from '../../utils/auth';
 import {
+  activeColumnSort,
+  compareBoolean,
+  compareText,
+  pageSlice,
+  shouldSortFullLoadedSet,
+  sortLoadedRows,
+} from '../../utils/boundedListSort';
+import {
   CORE_NOTIFICATION_RECIPIENT_SCOPES,
   isRecommendedNotificationAction,
 } from './coreNotificationRules';
@@ -778,6 +786,7 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
       {
         title: t('pages.system.configCenter.notification.column.scene'),
         dataIndex: 'scene',
+        sorter: true,
         minWidth: 200,
         uniTableRemainderFlex: true,
         ellipsis: true,
@@ -785,6 +794,7 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
       {
         title: t('pages.system.configCenter.notification.column.document'),
         dataIndex: 'trigger_document',
+        sorter: true,
         width: 120,
         minWidth: 120,
         uniTableKeepWidth: true,
@@ -799,6 +809,7 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
       {
         title: t('pages.system.configCenter.notification.column.template'),
         dataIndex: 'template',
+        sorter: true,
         width: 220,
         minWidth: 160,
         uniTableKeepWidth: true,
@@ -807,6 +818,7 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
       {
         title: t('pages.system.configCenter.notification.column.action'),
         dataIndex: 'trigger_action',
+        sorter: true,
         width: 140,
         minWidth: 120,
         uniTableKeepWidth: true,
@@ -821,6 +833,7 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
       {
         title: t('pages.system.configCenter.notification.column.channels'),
         dataIndex: 'channels',
+        sorter: true,
         width: 180,
         minWidth: 140,
         uniTableKeepWidth: true,
@@ -829,6 +842,7 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
       {
         title: t('pages.system.configCenter.notification.column.recipients'),
         dataIndex: 'recipients',
+        sorter: true,
         width: 220,
         minWidth: 160,
         uniTableKeepWidth: true,
@@ -837,6 +851,7 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
       {
         title: t('common.status'),
         dataIndex: 'enabled',
+        sorter: true,
         width: 90,
         valueType: 'select',
         valueEnum: {
@@ -956,11 +971,46 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
           setNotificationModalOpen(true);
         }}
         columns={notificationTableColumns}
-        request={async (_params, _sort, _filter, searchFormValues) => {
+        request={async (params, sort, _filter, searchFormValues) => {
           const rows = notificationRuleRows as NotificationRuleTableRow[];
           const filtered = filterNotificationRuleRows(rows, searchFormValues);
+          const active = activeColumnSort(sort);
+          const compare = active
+            ? (a: NotificationRuleTableRow, b: NotificationRuleTableRow) => {
+                switch (active.columnKey) {
+                  case 'scene':
+                    return compareText(a.scene, b.scene);
+                  case 'trigger_document':
+                    return compareText(a.document, b.document);
+                  case 'template':
+                    return compareText(a.template, b.template);
+                  case 'trigger_action':
+                    return compareText(a.action, b.action);
+                  case 'channels':
+                    return compareText(a.channels, b.channels);
+                  case 'recipients':
+                    return compareText(a.recipients, b.recipients);
+                  case 'enabled':
+                    return compareBoolean(a.enabled, b.enabled);
+                  default:
+                    return 0;
+                }
+              }
+            : null;
+          if (!active || !compare) {
+            return {
+              data: filtered,
+              success: true,
+              total: filtered.length,
+            };
+          }
+          const page = Number(params?.current ?? 1);
+          const pageSize = Number(params?.pageSize ?? 20);
+          const sortable = shouldSortFullLoadedSet(filtered.length)
+            ? filtered
+            : pageSlice(filtered, page, pageSize);
           return {
-            data: filtered,
+            data: sortLoadedRows(sortable, active.order, compare),
             success: true,
             total: filtered.length,
           };

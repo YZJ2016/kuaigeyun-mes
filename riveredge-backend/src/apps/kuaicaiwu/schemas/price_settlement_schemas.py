@@ -30,6 +30,8 @@ class PriceSettlementCandidateResponse(BaseSchema):
     provisional_unit_price: Optional[Decimal] = None
     suggested_unit_price: Optional[Decimal] = None
     after_unit_price: Optional[Decimal] = None
+    tax_rate: Optional[Decimal] = None
+    price_type: Optional[str] = None
     order_date: Optional[date] = None
 
 
@@ -58,6 +60,8 @@ class PriceSettlementLineResponse(BaseSchema):
     settled_quantity: Decimal
     before_unit_price: Decimal
     after_unit_price: Decimal
+    tax_rate: Optional[Decimal] = None
+    price_type: Optional[str] = None
     delta_amount: Decimal
     finance_adjustment_id: Optional[int] = None
     finance_adjustment_type: Optional[str] = None

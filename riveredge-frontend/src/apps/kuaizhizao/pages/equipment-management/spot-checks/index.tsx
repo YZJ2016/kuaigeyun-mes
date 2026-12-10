@@ -22,7 +22,6 @@ import { ArrowLeftOutlined } from '@ant-design/icons';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -901,21 +900,29 @@ const SpotChecksPage: React.FC = () => {
         render: (_, r) => (r.document_no != null && r.document_no !== '' ? String(r.document_no) : '-'),
       },
       {
-        title: t(`${P}.col.equipment`),
-        dataIndex: 'equipment_name',
-        minWidth: 160,
-        uniTablePrimaryFlex: true,
-        uniTableRemainderFlex: true,
+        title: t(`${P}.col.equipmentCode`),
+        dataIndex: 'equipment_code',
+        key: 'equipment_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
         resizable: false,
-        ellipsis: false,
+        ellipsis: true,
         sorter: true,
         hideInSearch: true,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.equipment_name ?? '') || '-'}
-            secondary={String(r.equipment_code ?? '') || '-'}
-          />
-        ),
+        render: (_, r) => String(r.equipment_code ?? '').trim() || null,
+      },
+      {
+        title: t(`${P}.col.equipment`),
+        dataIndex: 'equipment_name',
+        key: 'equipment_name',
+        minWidth: 160,
+        uniTableRemainderFlex: true,
+        resizable: false,
+        ellipsis: true,
+        sorter: true,
+        hideInSearch: true,
+        render: (_, r) => String(r.equipment_name ?? '').trim() || null,
       },
       {
         title: t(`${P}.col.checkDate`),
@@ -1255,7 +1262,7 @@ const SpotChecksPage: React.FC = () => {
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.spotChecks)}
           headerTitle={t(`${P}.title`)}
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.spot-checks-review-r11-v1"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.spot-checks-review-r11-v2"
           permissionResource={RESOURCE}
           actionRef={actionRef}
           rowKey="id"

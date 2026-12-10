@@ -345,6 +345,7 @@ export const PurchaseRequisitionDetailDrawer: React.FC<PurchaseRequisitionDetail
                     ellipsis: true,
                   }),
                 ),
+                ...buildDocumentLineDualQuantityDetailColumns({ t, width: 140 }),
                 {
                   title: t('app.kuaizhizao.purchaseRequisition.form.suggestedSupplier'),
                   dataIndex: 'supplier_name',
@@ -358,7 +359,6 @@ export const PurchaseRequisitionDetailDrawer: React.FC<PurchaseRequisitionDetail
                   width: col.width,
                   ellipsis: true,
                 })),
-                ...buildDocumentLineDualQuantityDetailColumns({ t, width: 140 }),
                 {
                   title: t('app.kuaizhizao.purchaseRequisition.col.suggestedPrice'),
                   dataIndex: 'suggested_unit_price',

@@ -5305,7 +5305,367 @@ class MaterialService:
             return [BOMResponse.model_validate(b) for b in result]
 
         return []
-    
+
+    @staticmethod
+    async def _engineering_bom_anchor(tenant_id: int, bom_id: int) -> BOM:
+        bom = await BOM.filter(
+            tenant_id=tenant_id,
+            id=bom_id,
+            deleted_at__isnull=True,
+        ).first()
+        if not bom:
+            raise NotFoundError(f"BOM {bom_id} 不存在")
+        return bom
+
+    @staticmethod
+    async def _engineering_bom_version_rows(tenant_id: int, anchor: BOM) -> List[BOM]:
+        return await BOM.filter(
+            tenant_id=tenant_id,
+            material_id=anchor.material_id,
+            version=anchor.version,
+            deleted_at__isnull=True,
+        ).all()
+
+    @staticmethod
+    async def _engineering_bom_version_anchors(
+        tenant_id: int,
+        anchor: BOM,
+        recursive: bool,
+    ) -> List[BOM]:
+        """版本锚点。递归时沿子件同一版本号继续收集，与批量审核的子 BOM 范围一致。"""
+        anchors = [anchor]
+        if not recursive:
+            return anchors
+        seen = {(int(anchor.material_id), str(anchor.version))}
+        queue = [anchor]
+        while queue:
+            current = queue.pop()
+            rows = await MaterialService._engineering_bom_version_rows(tenant_id, current)
+            for row in rows:
+                child = await BOM.filter(
+                    tenant_id=tenant_id,
+                    material_id=row.component_id,
+                    version=row.version,
+                    deleted_at__isnull=True,
+                ).first()
+                if not child:
+                    continue
+                key = (int(child.material_id), str(child.version))
+                if key in seen:
+                    continue
+                seen.add(key)
+                anchors.append(child)
+                queue.append(child)
+        return anchors
+
+    @staticmethod
+    async def _write_engineering_bom_rows(
+        rows: List[BOM],
+        status: str,
+        user_id: int,
+        comment: Optional[str],
+        *,
+        stamp_approver: bool,
+    ) -> None:
+        ids = [row.id for row in rows]
+        if not ids:
+            return
+        update_data: Dict[str, Any] = {"approval_status": status}
+        if stamp_approver:
+            update_data["approved_by"] = user_id
+            update_data["approved_at"] = now_utc()
+        if comment is not None:
+            update_data["approval_comment"] = comment
+        await BOM.filter(id__in=ids, deleted_at__isnull=True).update(**update_data)
+
+    @staticmethod
+    async def write_engineering_bom_decision(
+        tenant_id: int,
+        bom_id: int,
+        user_id: int,
+        status: str,
+        comment: Optional[str] = None,
+    ) -> BOMResponse:
+        """审批流完成回调的单一写回：只改锚点所在版本，不再进入流程。"""
+        anchor = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+        rows = await MaterialService._engineering_bom_version_rows(tenant_id, anchor)
+        if status == "approved":
+            await MaterialService._assert_bom_version_components_have_source_type(
+                tenant_id,
+                anchor.material_id,
+                anchor.version,
+            )
+        await MaterialService._write_engineering_bom_rows(
+            rows,
+            status,
+            user_id,
+            comment,
+            stamp_approver=status in {"approved", "rejected"},
+        )
+        fresh = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+        return BOMResponse.model_validate(fresh)
+
+    @staticmethod
+    async def submit_engineering_bom(
+        tenant_id: int,
+        bom_id: int,
+        user_id: int,
+        *,
+        recursive: bool = False,
+    ) -> BOMResponse:
+        from core.services.approval.audit_binding_service import AuditBindingService
+        from core.services.approval.audit_flow_guard import (
+            approval_instance_finished_on_submit,
+            start_document_approval_or_raise,
+        )
+
+        anchor = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+        anchors = await MaterialService._engineering_bom_version_anchors(
+            tenant_id, anchor, recursive
+        )
+        audit_on = await AuditBindingService.is_audit_enabled(tenant_id, "engineering_bom")
+        for item in anchors:
+            rows = await MaterialService._engineering_bom_version_rows(tenant_id, item)
+            current = str(rows[0].approval_status or "").strip() if rows else ""
+            if current not in {"draft", "rejected"}:
+                if item.id == anchor.id:
+                    raise ValidationError("仅草稿或已驳回的物料清单可提交")
+                continue
+            if not audit_on:
+                await MaterialService._assert_bom_version_components_have_source_type(
+                    tenant_id,
+                    item.material_id,
+                    item.version,
+                )
+                await MaterialService._write_engineering_bom_rows(
+                    rows,
+                    "approved",
+                    user_id,
+                    None,
+                    stamp_approver=True,
+                )
+                continue
+            instance = await start_document_approval_or_raise(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                node_key="engineering_bom",
+                entity_type="engineering_bom",
+                entity_id=int(item.id),
+                entity_uuid=str(item.uuid),
+                title=f"物料清单审核 {item.bom_code or item.id}-{item.version}",
+                content=item.bom_name or item.version,
+                doc_label="物料清单",
+            )
+            await MaterialService._write_engineering_bom_rows(
+                rows,
+                "pending",
+                user_id,
+                None,
+                stamp_approver=False,
+            )
+            if approval_instance_finished_on_submit(instance):
+                await MaterialService.write_engineering_bom_decision(
+                    tenant_id,
+                    int(item.id),
+                    user_id,
+                    "approved",
+                )
+        fresh = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+        return BOMResponse.model_validate(fresh)
+
+    @staticmethod
+    async def decide_engineering_bom(
+        tenant_id: int,
+        bom_id: int,
+        user_id: int,
+        *,
+        approved: bool,
+        reason: Optional[str] = None,
+        recursive: bool = False,
+    ) -> BOMResponse:
+        from core.services.approval.audit_binding_service import AuditBindingService
+        from core.services.approval.audit_flow_guard import assert_pending_approval_instance
+        from core.services.approval.uni_audit_service import UniAuditService
+
+        anchor = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+        rows = await MaterialService._engineering_bom_version_rows(tenant_id, anchor)
+        current = str(rows[0].approval_status or "").strip() if rows else ""
+        if current != "pending":
+            raise ValidationError("仅待审核的物料清单可审核或驳回")
+        if reason is not None:
+            await MaterialService._write_engineering_bom_rows(
+                rows,
+                "pending",
+                user_id,
+                reason,
+                stamp_approver=False,
+            )
+        audit_on = await AuditBindingService.is_audit_enabled(tenant_id, "engineering_bom")
+        if audit_on:
+            await assert_pending_approval_instance(
+                tenant_id=tenant_id,
+                entity_type="engineering_bom",
+                entity_id=int(anchor.id),
+                audit_required=True,
+                doc_label="物料清单",
+                verb="审核" if approved else "驳回",
+            )
+
+        target_status = "approved" if approved else "rejected"
+
+        async def _write() -> BOMResponse:
+            return await MaterialService.write_engineering_bom_decision(
+                tenant_id,
+                int(anchor.id),
+                user_id,
+                target_status,
+                reason,
+            )
+
+        if approved:
+            await UniAuditService.approve_with_flow_fallback(
+                tenant_id=tenant_id,
+                entity_type="engineering_bom",
+                entity_id=int(anchor.id),
+                approver_id=user_id,
+                flow_approve=_write,
+            )
+        else:
+            await UniAuditService.reject_with_flow_fallback(
+                tenant_id=tenant_id,
+                entity_type="engineering_bom",
+                entity_id=int(anchor.id),
+                approver_id=user_id,
+                reason=reason,
+                flow_reject=lambda _reason: _write(),
+            )
+        if recursive:
+            fresh_anchor = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+            fresh_rows = await MaterialService._engineering_bom_version_rows(
+                tenant_id, fresh_anchor
+            )
+            landed = str(fresh_rows[0].approval_status or "").strip() if fresh_rows else ""
+            if landed == target_status:
+                children = await MaterialService._engineering_bom_version_anchors(
+                    tenant_id, fresh_anchor, True
+                )
+                for child in children:
+                    if int(child.id) == int(anchor.id):
+                        continue
+                    child_rows = await MaterialService._engineering_bom_version_rows(
+                        tenant_id, child
+                    )
+                    child_status = (
+                        str(child_rows[0].approval_status or "").strip() if child_rows else ""
+                    )
+                    if child_status != "pending":
+                        continue
+                    await MaterialService.decide_engineering_bom(
+                        tenant_id,
+                        int(child.id),
+                        user_id,
+                        approved=approved,
+                        reason=reason,
+                        recursive=False,
+                    )
+        fresh = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+        return BOMResponse.model_validate(fresh)
+
+    @staticmethod
+    async def withdraw_engineering_bom(
+        tenant_id: int,
+        bom_id: int,
+        user_id: int,
+    ) -> BOMResponse:
+        from core.services.approval.approval_instance_service import ApprovalInstanceService
+
+        anchor = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+        rows = await MaterialService._engineering_bom_version_rows(tenant_id, anchor)
+        current = str(rows[0].approval_status or "").strip() if rows else ""
+        if current != "pending":
+            raise ValidationError("仅待审核的物料清单可撤回提交")
+        await ApprovalInstanceService.cancel_approval(
+            tenant_id=tenant_id,
+            entity_type="engineering_bom",
+            entity_id=int(anchor.id),
+            operator_id=user_id,
+        )
+        await MaterialService._write_engineering_bom_rows(
+            rows,
+            "draft",
+            user_id,
+            None,
+            stamp_approver=False,
+        )
+        fresh = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+        return BOMResponse.model_validate(fresh)
+
+    @staticmethod
+    async def revoke_engineering_bom(
+        tenant_id: int,
+        bom_id: int,
+        user_id: int,
+        *,
+        recursive: bool = False,
+        reason: Optional[str] = None,
+    ) -> BOMResponse:
+        from core.services.approval.uni_audit_service import UniAuditService
+
+        anchor = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+        rows = await MaterialService._engineering_bom_version_rows(tenant_id, anchor)
+        current = str(rows[0].approval_status or "").strip() if rows else ""
+        if current not in _BOM_REVOKE_ALLOWED_FROM:
+            raise ValidationError("仅已审核或已驳回的物料清单可撤销")
+        await MaterialService._assert_bom_version_not_referenced(
+            tenant_id,
+            int(anchor.material_id),
+            str(anchor.version),
+            action_label="撤销审核",
+        )
+
+        async def _write(reopened: bool = False) -> BOMResponse:
+            await MaterialService._write_engineering_bom_rows(
+                rows,
+                "pending" if reopened else "draft",
+                user_id,
+                reason,
+                stamp_approver=not reopened,
+            )
+            fresh_row = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+            return BOMResponse.model_validate(fresh_row)
+
+        await UniAuditService.revoke_with_flow_fallback(
+            tenant_id=tenant_id,
+            entity_type="engineering_bom",
+            entity_id=int(anchor.id),
+            operator_id=user_id,
+            flow_revoke=_write,
+        )
+        if recursive:
+            children = await MaterialService._engineering_bom_version_anchors(
+                tenant_id, anchor, True
+            )
+            for child in children:
+                if int(child.id) == int(anchor.id):
+                    continue
+                child_rows = await MaterialService._engineering_bom_version_rows(
+                    tenant_id, child
+                )
+                child_status = (
+                    str(child_rows[0].approval_status or "").strip() if child_rows else ""
+                )
+                if child_status not in _BOM_REVOKE_ALLOWED_FROM:
+                    continue
+                await MaterialService.revoke_engineering_bom(
+                    tenant_id,
+                    int(child.id),
+                    user_id,
+                    recursive=False,
+                    reason=reason,
+                )
+        fresh = await MaterialService._engineering_bom_anchor(tenant_id, bom_id)
+        return BOMResponse.model_validate(fresh)
+
     @staticmethod
     async def copy_bom(
         tenant_id: int,
@@ -5681,7 +6041,8 @@ class MaterialService:
     @staticmethod
     async def batch_import_bom(
         tenant_id: int,
-        data: BOMBatchImport
+        data: BOMBatchImport,
+        current_user_id: Optional[int] = None,
     ) -> List[BOMResponse]:
         """
         批量导入BOM（支持universheet批量导入，支持部门编码自动映射）
@@ -5699,6 +6060,41 @@ class MaterialService:
             ValidationError: 当编码不存在、循环依赖、重复子件等时抛出
         """
         from collections import defaultdict
+
+        # 子件已全部删除：升版会先复制旧行，这里只清掉新版本上的复制行，不写入、不审核
+        if not data.items:
+            clear_code = (data.clear_parent_code or "").strip()
+            target_version = str(data.version or "").strip()
+            if not clear_code or not target_version:
+                raise ValidationError("至少需要添加一个BOM导入项")
+            parent = await MaterialCodeService.get_material_by_code(
+                tenant_id=tenant_id,
+                code=clear_code,
+            )
+            if not parent:
+                raise ValidationError(f"编码不存在：{clear_code}，请先创建物料")
+            approved_exists = await BOM.filter(
+                tenant_id=tenant_id,
+                material_id=parent.id,
+                version=target_version,
+                approval_status="approved",
+                deleted_at__isnull=True,
+            ).exists()
+            if approved_exists:
+                raise ValidationError(
+                    f"父件 {clear_code} 的版本 {target_version} 已审核通过，禁止直接修改。请先升版或使用「另存为新版本」。"
+                )
+            async with in_transaction():
+                await BOM.filter(
+                    tenant_id=tenant_id,
+                    material_id=parent.id,
+                    version=target_version,
+                    deleted_at__isnull=True,
+                ).update(deleted_at=now_utc())
+            logger.info(
+                f"批量导入BOM已清空复制行 material_id={parent.id} version={target_version}"
+            )
+            return []
         
         # 步骤1：编码映射 - 将部门编码映射到物料ID
         code_to_material = {}  # 编码 -> 物料ID的映射
@@ -5985,6 +6381,36 @@ class MaterialService:
                         issue_method=getattr(item, "issue_method", None) or "pick",
                     )
                     bom_list.append(bom)
+
+            if bool(getattr(data, "publish", False)):
+                from core.services.approval.audit_binding_service import AuditBindingService
+
+                audit_on = await AuditBindingService.is_audit_enabled(
+                    tenant_id, "engineering_bom"
+                )
+                if not audit_on:
+                    if not current_user_id:
+                        raise ValidationError("保存并生效缺少操作人")
+                    version_pairs = {(int(b.material_id), str(b.version)) for b in bom_list}
+                    for material_id, version in version_pairs:
+                        await MaterialService._assert_bom_version_components_have_source_type(
+                            tenant_id,
+                            material_id,
+                            version,
+                        )
+                    stamped = now_utc()
+                    ids = [b.id for b in bom_list]
+                    await BOM.filter(id__in=ids).update(
+                        approval_status="approved",
+                        approved_by=current_user_id,
+                        approved_at=stamped,
+                        is_active=True,
+                    )
+                    for created in bom_list:
+                        created.approval_status = "approved"
+                        created.approved_by = current_user_id
+                        created.approved_at = stamped
+                        created.is_active = True
 
         logger.info(f"批量导入BOM成功 (Clean Replace)，共创建 {len(bom_list)} 条BOM记录")
 

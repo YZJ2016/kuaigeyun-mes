@@ -104,6 +104,7 @@ export default function InfraSuperAdminPage() {
 
   return (
     <MultiTabListPageTemplate
+      className={activeTabKey === 'login-settings' ? 'login-config-hide-scrollbar' : undefined}
       activeTabKey={activeTabKey}
       onTabChange={setActiveTabKey}
       tabs={tabItems}

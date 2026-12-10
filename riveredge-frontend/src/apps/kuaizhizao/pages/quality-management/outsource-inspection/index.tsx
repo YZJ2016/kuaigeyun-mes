@@ -413,14 +413,15 @@ const OutsourceInspectionPage: React.FC = () => {
   const columns = useMemo(() => {
     const cols: ProColumns<OutsourceInspectionRow>[] = [
       buildQualityInspectionListCodeColumn(t),
-      buildQualityInspectionListKindColumn(t),
-      buildQualityInspectionPartnerStackedColumn(
-        t('app.kuaizhizao.quality.common.supplier', { defaultValue: '供应商' }),
+      ...buildQualityInspectionListKindColumn(t),
+      ...buildQualityInspectionPartnerStackedColumn(
+        t('app.kuaizhizao.quality.common.columns.supplier'),
+        t('app.kuaizhizao.quality.common.columns.outsourceReceiptCode'),
         ['supplier_name'],
         ['outsource_receipt_code'],
         { partyFieldPermission: { resource: RESOURCE, fieldName: 'supplier_name' } },
       ),
-      buildQualityInspectionListMaterialColumn(t),
+      ...buildQualityInspectionListMaterialColumn(t),
       ...buildQualityInspectionListMaterialHiddenColumns(t),
       ...buildQualityInspectionListQuantityResultColumns(t),
       buildInspectorNameColumn(
@@ -687,7 +688,7 @@ const OutsourceInspectionPage: React.FC = () => {
         actionRef={actionRef}
         columns={columns}
         rowKey="id"
-        columnPersistenceId="kuaizhizao-outsource-inspection-v2"
+        columnPersistenceId="kuaizhizao-outsource-inspection-v4"
         permissionResource={RESOURCE}
         enableRowSelection
         selectedRowKeys={selectedRowKeys}

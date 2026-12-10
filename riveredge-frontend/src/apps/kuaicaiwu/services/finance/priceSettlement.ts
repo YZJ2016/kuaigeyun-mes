@@ -21,6 +21,8 @@ export interface PriceSettlementCandidate {
   provisional_unit_price?: number;
   suggested_unit_price?: number;
   after_unit_price?: number;
+  tax_rate?: number | null;
+  price_type?: string | null;
   order_date?: string;
 }
 
@@ -49,6 +51,8 @@ export interface PriceSettlementLine {
   settled_quantity: number;
   before_unit_price: number;
   after_unit_price: number;
+  tax_rate?: number | null;
+  price_type?: string | null;
   delta_amount: number;
   finance_adjustment_id?: number;
   finance_adjustment_type?: string;

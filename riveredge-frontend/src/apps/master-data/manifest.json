@@ -1168,6 +1168,15 @@
       "template": "simple",
       "config_category": "plm",
       "config_section": "plm_doc"
+    },
+    {
+      "node_key": "engineering_bom",
+      "entity_type": "engineering_bom",
+      "resource": "master-data:process:engineering-bom",
+      "name": "物料清单审核",
+      "template": "simple",
+      "config_category": "plm",
+      "config_section": "plm_doc"
     }
   ]
 }

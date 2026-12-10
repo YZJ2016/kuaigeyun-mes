@@ -6354,6 +6354,21 @@ class ApprovalInstanceService:
                     await svc.reject(tenant_id, int(entity_id), approver)
                 logger.info(f"产品固件 {entity_id} 审批回调完成: {approval_instance.status}")
 
+            async def _handle_engineering_bom() -> None:
+                from apps.master_data.services.material_service import MaterialService
+
+                if not entity_id:
+                    return
+                if approval_instance.status == "approved":
+                    await MaterialService.write_engineering_bom_decision(
+                        tenant_id, int(entity_id), approver_id, "approved"
+                    )
+                elif approval_instance.status == "rejected":
+                    await MaterialService.write_engineering_bom_decision(
+                        tenant_id, int(entity_id), approver_id, "rejected"
+                    )
+                logger.info(f"物料清单 {entity_id} 审批回调完成: {approval_instance.status}")
+
             async def _handle_lab_request() -> None:
                 from apps.common.app_orm import require_app_orm
 
@@ -6890,6 +6905,7 @@ class ApprovalInstanceService:
                 "rework_order": _handle_rework_order,
                 "quality_complaint": _handle_quality_complaint,
                 "engineering_change": _handle_engineering_change,
+                "engineering_bom": _handle_engineering_bom,
                 "sample_process": _handle_sample_process,
                 "prototype_build_sheet": _handle_prototype_build_sheet,
                 "rd_deliverable": _handle_rd_deliverable,

@@ -363,6 +363,37 @@ class DataScopeService:
         return Q(**{f"{code_field}__in": codes})
 
     @classmethod
+    async def _internal_no_policy_default_q(
+        cls,
+        *,
+        tenant_id: int,
+        user: User,
+        resource_key: str,
+        profile: Any,
+    ) -> Q | None:
+        """厂内角色没有落库数据策略时的资源默认。
+
+        None 表示全部。画像上的 ``no_policy_default_resolver`` 仍走该解析器，不改成全部。
+        与 ``_apply_no_explicit_policies`` 在没有外协编码维时使用同一条规则。
+        """
+        default_resolver = (getattr(profile, "no_policy_default_resolver", None) or "").strip().lower()
+        if not default_resolver:
+            return None
+        custom = get_scope_resolver(default_resolver)
+        if custom is None:
+            return None
+        ctx = ScopeResolveContext(
+            tenant_id=tenant_id,
+            user_id=user.id,
+            resource=resource_key,
+            profile=profile,
+            scope_payload=None,
+            department_uuid=None,
+            department_user_ids=[user.id],
+        )
+        return await custom(ctx)
+
+    @classmethod
     async def _apply_no_explicit_policies(
         cls,
         queryset,
@@ -381,24 +412,15 @@ class DataScopeService:
         )
         if default_external_q is not None:
             return queryset.filter(default_external_q)
-        default_resolver = (getattr(profile, "no_policy_default_resolver", None) or "").strip().lower()
-        if default_resolver:
-            custom = get_scope_resolver(default_resolver)
-            if custom is not None:
-                ctx = ScopeResolveContext(
-                    tenant_id=tenant_id,
-                    user_id=user.id,
-                    resource=resource_key,
-                    profile=profile,
-                    scope_payload=None,
-                    department_uuid=None,
-                    department_user_ids=[user.id],
-                )
-                part = await custom(ctx)
-                if part is not None:
-                    return queryset.filter(part)
-        # 无显式策略 = 全部（与矩阵「默认：全部」、_implicit_scope_for_resource、
-        # 多角色下「该角色无策略行」分支一致）。收紧须显式落库 SELF/部门/自定义。
+        part = await cls._internal_no_policy_default_q(
+            tenant_id=tenant_id,
+            user=user,
+            resource_key=resource_key,
+            profile=profile,
+        )
+        if part is not None:
+            return queryset.filter(part)
+        # 无显式策略且画像没有默认解析器 = 全部。收紧须显式落库本人、部门或自定义。
         return queryset
 
     @classmethod
@@ -414,7 +436,10 @@ class DataScopeService:
         对 QuerySet 施加数据权限。
 
         多角色唯一路径：EffectiveAccessService 先并集角色授权，再按授予该资源的角色
-        合并数据策略（任一 ALL / 无策略厂内 = 全部；否则 OR），禁止按角色循环扫权限表。
+        合并数据策略。任一全部，或厂内角色未落库策略且资源默认是全部时，结果不限制；
+        否则各角色范围取并集。未落库策略的厂内角色使用资源画像默认
+        （``no_policy_default_resolver`` 或全部）。外协仍按合作方编码维。
+        没有任何角色授予该资源时拒绝行可见。
         """
         from core.services.authorization.effective_access_service import EffectiveAccessService
 
@@ -495,7 +520,19 @@ class DataScopeService:
                     )
                     if part is not None:
                         q_parts.append(part)
-                # 厂内角色未落库数据策略：不参与放宽（禁止冲掉其它角色的本部门/本人）
+                    continue
+                # 厂内角色已授予该资源但没有策略行：按资源默认参加并集。
+                # 默认是全部时放开；画像解析器返回的范围与其它角色 OR。
+                part = await cls._internal_no_policy_default_q(
+                    tenant_id=tenant_id,
+                    user=user,
+                    resource_key=resource_key,
+                    profile=profile,
+                )
+                if part is None:
+                    any_unrestricted = True
+                    break
+                q_parts.append(part)
                 continue
 
             if any((p.scope_type or "").strip().lower() == DataScopeType.ALL for p in role_policies):
@@ -554,13 +591,14 @@ class DataScopeService:
     ) -> list[int] | None:
         """把资源数据范围解析为「可见归属人用户 id 集合」（spec 221 数据集执行器用）。
 
-        - ``None``：不限制（管理员旁路 / 任一授予角色为全部 / 无显式策略的厂内默认全部）
+        - ``None``：不限制（管理员旁路 / 任一授予角色为全部 / 厂内角色没有策略且资源默认是全部，含与本人或部门策略混合）
         - ``list[int]``：可见归属人集合；空集 = 无可见行（失败关闭）
 
-        合并口径与 ``apply`` 一致：多角色取并集，任一 ALL 直接放开；
+        合并口径与 ``apply`` 一致：多角色取并集。任一 ALL，或厂内角色没有策略且
+        ``_internal_no_policy_default_q`` 表示全部时，直接放开。
         无法用用户维度表达的策略（外部合作方编码维、scope_custom、
         自定义 self/no_policy resolver、未知类型）一律失败关闭，
-        不向「放开」方向偏移。
+        不向「放开」方向偏移。资源默认不是全部时，不把混合结果放宽成不限制。
         """
         from core.services.authorization.effective_access_service import EffectiveAccessService
 
@@ -634,7 +672,18 @@ class DataScopeService:
                 continue
             role_policies = policies_by_role.get(role_uuid, [])
             if not role_policies:
-                # 该角色无策略行：不参与放宽（与 apply 一致）
+                if cls._role_is_external_partner(role):
+                    continue
+                # 与 apply 同一条资源默认。None 表示全部，并集不限制。
+                # 解析器返回的范围无法投影成归属人 id，不放宽成全部。
+                part = await cls._internal_no_policy_default_q(
+                    tenant_id=tenant_id,
+                    user=user,
+                    resource_key=resource_key,
+                    profile=profile,
+                )
+                if part is None:
+                    return None
                 continue
             for policy in role_policies:
                 scope = (policy.scope_type or "").strip().lower()

@@ -12,6 +12,8 @@ export interface PartnerStatementLine {
   material_spec?: string | null;
   unit?: string;
   quantity?: number;
+  tax_rate?: number | null;
+  untaxed_amount?: number | null;
   doc_date?: string;
   summary?: string;
   /** 关联进项/销项发票开票日期 */
@@ -85,6 +87,13 @@ export interface PartnerStatement {
   partner_id: number;
   partner_name: string;
   partner_type: string;
+  department_id?: number | null;
+  department_name?: string | null;
+  owner_user_id?: number | null;
+  owner_user_name?: string | null;
+  owner_role?: string | null;
+  contract_id?: number | null;
+  contract_code?: string | null;
   statement_period: string;
   start_date: string;
   end_date: string;

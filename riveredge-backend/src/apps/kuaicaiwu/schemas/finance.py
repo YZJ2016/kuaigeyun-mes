@@ -950,6 +950,8 @@ class PartnerStatementLineResponse(BaseSchema):
     material_spec: Optional[str] = None
     unit: Optional[str] = None
     quantity: Optional[float] = None
+    tax_rate: Optional[float] = Field(None, description="来源行或来源单据税率")
+    untaxed_amount: Optional[float] = Field(None, description="来源已保存未税金额")
     doc_amount: Optional[float] = Field(None, description="单据金额")
     prior_stated_amount: Optional[float] = Field(None, description="已对金额（其它对账单累计）")
     remaining_amount: Optional[float] = Field(None, description="未对金额")
@@ -1017,13 +1019,13 @@ class PartnerStatementRefreshPreviewResponse(BaseSchema):
 
 
 class PartnerStatementLineDetailItemResponse(BaseSchema):
-    material_code: str
-    material_name: str
+    material_code: Optional[str] = None
+    material_name: Optional[str] = None
     material_spec: Optional[str] = None
-    unit: str
-    quantity: float
-    unit_price: float
-    amount: float
+    unit: Optional[str] = None
+    quantity: Optional[float] = None
+    unit_price: Optional[float] = None
+    amount: Optional[float] = None
     inspection_quantity: Optional[float] = Field(None, description="质检数量")
     qualified_quantity: Optional[float] = None
     unqualified_quantity: Optional[float] = None
@@ -1038,7 +1040,7 @@ class PartnerStatementLineDetailItemResponse(BaseSchema):
 class PartnerStatementLineDetailResponse(BaseSchema):
     doc_type: str
     doc_id: int
-    doc_code: str
+    doc_code: Optional[str] = None
     partner_name: Optional[str] = None
     items: List[PartnerStatementLineDetailItemResponse] = Field(default_factory=list)
 
@@ -1152,6 +1154,13 @@ class PartnerStatementResponse(BaseSchema):
     partner_id: int
     partner_name: str
     partner_type: str
+    department_id: Optional[int] = None
+    department_name: Optional[str] = None
+    owner_user_id: Optional[int] = None
+    owner_user_name: Optional[str] = None
+    owner_role: Optional[str] = None
+    contract_id: Optional[int] = None
+    contract_code: Optional[str] = None
     statement_period: str
     start_date: date
     end_date: date
@@ -1288,6 +1297,12 @@ class SettlementRecordResponse(BaseSchema):
     credit_doc_code: str
     amount: Decimal
     currency: str
+    source_exchange_rate: Optional[Decimal] = None
+    department_id: Optional[int] = None
+    department_name: Optional[str] = None
+    owner_user_id: Optional[int] = None
+    owner_user_name: Optional[str] = None
+    owner_role: Optional[str] = None
     settlement_date: date
     operator_id: Optional[int] = None
     operator_name: Optional[str] = None

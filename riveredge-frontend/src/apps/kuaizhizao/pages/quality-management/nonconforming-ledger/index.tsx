@@ -7,11 +7,7 @@ import { App, Button, Empty, Space } from 'antd';
 import {
   renderUnqualifiedQuantity,
   buildNcSourceInspectionStackedColumn,
-  stackedPrimarySecondaryColumn,
 } from '../components/qualityTableColumns';
-import {
-  MaterialStackedCell,
-} from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { UniTable } from '../../../../../components/uni-table';
 import { UniBatchMenuButton } from '../../../../../components/uni-batch';
 import { FormModalTemplate, ListPageTemplate, MODAL_CONFIG } from '../../../../../components/layout-templates';
@@ -358,33 +354,56 @@ const NonconformingLedgerPage: React.FC = () => {
         sorter: true,
         search: { order: 30 } as ProColumns['search'],
       },
-      buildNcSourceInspectionStackedColumn<DefectLedgerItem>(t, navigate),
-      stackedPrimarySecondaryColumn<DefectLedgerItem>(
-        t('app.kuaizhizao.quality.nc.columns.operationWorkOrder'),
-        'operation_work_order_stacked',
-        ['operation_name', 'operationName'],
-        ['work_order_code', 'workOrderCode'],
-        { dataIndex: 'operation_name' },
-      ),
-      { title: t('app.kuaizhizao.quality.common.columns.workOrderCode'), dataIndex: 'work_order_code', hideInTable: true },
-      { title: t('app.kuaizhizao.quality.common.columns.operationName'), dataIndex: 'operation_name', hideInTable: true },
+      ...buildNcSourceInspectionStackedColumn<DefectLedgerItem>(t, navigate),
       {
-        title: t('app.kuaizhizao.quality.common.columns.material'),
-        key: 'nc_material_stacked',
-        dataIndex: 'product_name',
-        width: 200,
-        minWidth: 200,
+        title: t('app.kuaizhizao.quality.common.columns.operationName'),
+        key: 'operation_name',
+        dataIndex: 'operation_name',
+        width: 140,
+        minWidth: 140,
         uniTableKeepWidth: true,
-        uniTablePrimaryFlex: false,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, row) => String(row.operation_name ?? '').trim() || null,
+      },
+      {
+        title: t('app.kuaizhizao.quality.common.columns.workOrderCode'),
+        key: 'nc_work_order_code',
+        dataIndex: 'work_order_code',
+        width: 160,
+        minWidth: 160,
+        uniTableKeepWidth: true,
         resizable: false,
         ellipsis: false,
         hideInSearch: true,
-        render: (_, row) => (
-          <MaterialStackedCell
-            material_name={row.product_name}
-            material_code={row.product_code ?? row.material_code}
-          />
-        ),
+        render: (_, row) => String(row.work_order_code ?? '').trim() || null,
+      },
+      { title: t('app.kuaizhizao.quality.common.columns.workOrderCode'), dataIndex: 'work_order_code', hideInTable: true },
+      { title: t('app.kuaizhizao.quality.common.columns.operationName'), dataIndex: 'operation_name', hideInTable: true },
+      {
+        title: t('app.kuaizhizao.quality.common.columns.materialCode'),
+        key: 'nc_material_code',
+        dataIndex: 'product_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, row) => String(row.product_code ?? row.material_code ?? '').trim() || null,
+      },
+      {
+        title: t('app.kuaizhizao.quality.common.columns.materialName'),
+        key: 'nc_material_stacked',
+        dataIndex: 'product_name',
+        width: 180,
+        minWidth: 180,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, row) => String(row.product_name ?? '').trim() || null,
       },
       { title: t('app.kuaizhizao.quality.common.columns.materialName'), dataIndex: 'product_name', hideInTable: true },
       {
@@ -664,7 +683,7 @@ const NonconformingLedgerPage: React.FC = () => {
           onRowSelectionChange={setSelectedRowKeys}
           permissionResource={NC_RESOURCE}
           columns={columns}
-          columnPersistenceId="apps.kuaizhizao.pages.quality-management.nonconforming-ledger-width-v2"
+          columnPersistenceId="apps.kuaizhizao.pages.quality-management.nonconforming-ledger-width-v3"
           showAdvancedSearch
           pinnedTabsField={NC_LEDGER_PINNED_STATUS_FIELD}
           skipFuzzyPinyinClientFilter

@@ -23,6 +23,7 @@ import { useKuaizhizaoPrintModal } from '../../../../hooks/useKuaizhizaoPrintMod
 import { getSalesForecastLifecycle } from '../../../../utils/salesForecastLifecycle';
 import type { SalesForecast, SalesForecastItem } from '../../../../services/sales-forecast';
 import { alignDescriptionColumns } from '../../shared/documentFieldAlignment';
+import { DocumentBasicStamps } from '../../sales-orders/components/SalesOrderBasicStamps';
 import { buildDocumentLineAuxQuantityDetailColumn } from '../../../../../../components/quantity-with-unit';
 import { formatDateBySiteSetting, formatQuantity } from '../../../../../../utils/format';
 import {
@@ -229,7 +230,10 @@ export const SalesForecastDetailDrawer: React.FC<SalesForecastDetailDrawerProps>
       basic={
         contentReady ? (
           <>
-            <Descriptions column={3} size="small" items={timeconfigBasicItems} />
+            <div className="sales-order-basic-groups">
+              <Descriptions column={3} size="small" items={timeconfigBasicItems} />
+              <DocumentBasicStamps status={effective.status} />
+            </div>
             {hasCustomFieldsDetailContent(customFields ?? [], customFieldValues ?? {}) ? (
               <div style={{ marginTop: 16 }}>
                 <CustomFieldsDetailSection

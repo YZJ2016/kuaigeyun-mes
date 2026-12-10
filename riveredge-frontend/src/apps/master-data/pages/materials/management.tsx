@@ -424,11 +424,20 @@ import {
   resolveMaterialListParams,
 } from '../../utils/materialListCore'
 import {
+  type MaterialListBrowseSnapshot,
   type MaterialListGroupFilterId,
+  MaterialListBrowseStorageError,
+  listReturnKeyword,
+  nextListKeywordLocation,
+  normalizeListPage,
   normalizeMaterialListGroupFilterId,
+  persistMaterialListBrowseSnapshot,
   persistMaterialListGroupFilter,
+  readMaterialListBrowseSnapshot,
   readPersistedMaterialListGroupFilter,
+  resolveMaterialListBrowseSnapshot,
   resolveRestoreGroupIdAfterMaterialSave,
+  sanitizeListQuery,
   shouldApplyRestoredGroupSelection,
 } from './materialListGroupFilter'
 import { getSuspendedModal, clearSuspendedModal } from '../../utils/suspendedModal'
@@ -588,7 +597,15 @@ type MaterialListReturnState = {
   reloadMaterials?: boolean
   openFabricationWizard?: FabricationMaterialRef
   restoreGroupId?: MaterialListGroupFilterId
+  restorePage?: number
+  restoreQuery?: Record<string, unknown>
   closeTab?: string
+}
+
+function materialGroupSelectionKeys(groupId: MaterialListGroupFilterId | null | undefined): React.Key[] {
+  if (groupId == null) return ['all']
+  if (groupId === -1) return ['no-group']
+  return [String(groupId)]
 }
 
 function readMaterialListGroupFilterFromRef(
@@ -702,7 +719,34 @@ const MaterialsManagementPage: React.FC = () => {
   const isFormPage = isCreatePage || isEditPage
   /** 进入新建/编辑页时的列表分组，用于保存或取消后恢复左侧树选中 */
   const formEntryGroupIdRef = useRef<MaterialListGroupFilterId | undefined>(undefined)
+  const formEntryListViewRef = useRef<{ page: number; query?: Record<string, unknown> } | undefined>(undefined)
   const formPageInitializedRef = useRef(false)
+  /** 列表首次渲染读一次：分组、页码、查询同一份，避免返回后先请求「全部」第 1 页 */
+  const listBrowseRef = useRef<MaterialListBrowseSnapshot | null>(null)
+  const listBrowseReadErrorRef = useRef<unknown>(null)
+  const listBrowseReadAttemptedRef = useRef(false)
+  if (!isFormPage && !listBrowseReadAttemptedRef.current) {
+    listBrowseReadAttemptedRef.current = true
+    try {
+      listBrowseRef.current = resolveMaterialListBrowseSnapshot(
+        location.state as MaterialListReturnState | null,
+      )
+    } catch (error) {
+      listBrowseReadErrorRef.current = error
+    }
+  }
+  const reportMaterialBrowseStorageErrorRef = useRef<(error: unknown) => boolean>(() => false)
+  reportMaterialBrowseStorageErrorRef.current = (error: unknown) => {
+    if (!(error instanceof MaterialListBrowseStorageError)) return false
+    messageApi.error(
+      t(
+        error.operation === 'write'
+          ? 'app.master-data.materials.listReturnStorageWriteFailed'
+          : 'app.master-data.materials.listReturnStorageReadFailed',
+      ),
+    )
+    return true
+  }
   const [formPageError, setFormPageError] = useState<string | null>(null)
   const pagePermissionResource = usePagePermissionResource(location.pathname)
   const { canImport, canCreate } = useResourcePermissions(pagePermissionResource)
@@ -716,12 +760,37 @@ const MaterialsManagementPage: React.FC = () => {
   const [groupTreeData, setGroupTreeData] = useState<DataNode[]>([])
   const [filteredGroupTreeData, setFilteredGroupTreeData] = useState<DataNode[]>([])
   const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([])
-  const [selectedGroupKeys, setSelectedGroupKeys] = useState<React.Key[]>(['all'])
+  const [selectedGroupKeys, setSelectedGroupKeys] = useState<React.Key[]>(() =>
+    materialGroupSelectionKeys(listBrowseRef.current?.groupId ?? null),
+  )
   const [groupSearchValue, setGroupSearchValue] = useState<string>('')
 
   // 右侧物料列表状态
   const actionRef = useRef<ActionType>(null)
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({})
+  const searchParamsRef = useRef<Record<string, any> | undefined>(listBrowseRef.current?.query)
+  const listViewRef = useRef<{ page: number; query?: Record<string, unknown> } | null>(
+    listBrowseRef.current
+      ? { page: listBrowseRef.current.page, query: listBrowseRef.current.query }
+      : null,
+  )
+  const listBrowseReadFailed = !isFormPage && listBrowseReadErrorRef.current != null
+  const listKeyword = isFormPage || listBrowseReadFailed ? '' : listReturnKeyword(listBrowseRef.current?.query)
+  const listKeywordNext = isFormPage || listBrowseReadFailed
+    ? null
+    : nextListKeywordLocation(location.pathname, location.search, listKeyword)
+  useLayoutEffect(() => {
+    if (!listKeywordNext) return
+    navigate(listKeywordNext, { replace: true, state: location.state })
+  }, [listKeywordNext, location.state, navigate])
+  const restoredListPagination = useMemo(
+    () => (
+      !isFormPage && listBrowseRef.current && listBrowseRef.current.page > 1
+        ? { defaultCurrent: listBrowseRef.current.page }
+        : undefined
+    ),
+    [isFormPage],
+  )
   const pageMaterialsRef = useRef<Material[]>([])
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
   const [activeImportKind, setActiveImportKind] = useState<MaterialSplitImportKind | null>(null)
@@ -837,9 +906,11 @@ const MaterialsManagementPage: React.FC = () => {
   // 数据状态
   const [materialGroups, setMaterialGroups] = useState<MaterialGroup[]>([])
   const [materialGroupsLoading, setMaterialGroupsLoading] = useState(false)
-  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null)
+  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(
+    () => listBrowseRef.current?.groupId ?? null,
+  )
   const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(false)
-  const selectedGroupIdRef = useRef<number | null>(null)
+  const selectedGroupIdRef = useRef<number | null>(listBrowseRef.current?.groupId ?? null)
   const hasGroupSelectionInitializedRef = useRef(false)
 
   // 右键菜单状态
@@ -1072,32 +1143,41 @@ const MaterialsManagementPage: React.FC = () => {
     return filter(nodes)
   }, [])
 
-  const buildMaterialFormNavigationState = useCallback((): MaterialListReturnState => ({
-    restoreGroupId:
-      formEntryGroupIdRef.current !== undefined
-        ? formEntryGroupIdRef.current
-        : readMaterialListGroupFilterFromRef(selectedGroupIdRef),
-  }), [])
+  const buildMaterialFormNavigationState = useCallback((): MaterialListReturnState => {
+    const view = formEntryListViewRef.current ?? listViewRef.current
+    return {
+      restoreGroupId:
+        formEntryGroupIdRef.current !== undefined
+          ? formEntryGroupIdRef.current
+          : readMaterialListGroupFilterFromRef(selectedGroupIdRef),
+      restorePage: view?.page,
+      restoreQuery: view?.query,
+    }
+  }, [])
 
-  const applyMaterialGroupSelection = useCallback((groupId: MaterialListGroupFilterId) => {
+  const applyMaterialGroupSelection = useCallback((groupId: MaterialListGroupFilterId): boolean => {
+    try {
+      persistMaterialListGroupFilter(groupId)
+    } catch (error) {
+      if (reportMaterialBrowseStorageErrorRef.current(error)) return false
+      throw error
+    }
     if (groupId == null) {
       selectedGroupIdRef.current = null
       setSelectedGroupId(null)
       setSelectedGroupKeys(['all'])
-      persistMaterialListGroupFilter(null)
-      return
+      return true
     }
     if (groupId === -1) {
       selectedGroupIdRef.current = -1
       setSelectedGroupId(-1)
       setSelectedGroupKeys(['no-group'])
-      persistMaterialListGroupFilter(-1)
-      return
+      return true
     }
     selectedGroupIdRef.current = groupId
     setSelectedGroupId(groupId)
     setSelectedGroupKeys([String(groupId)])
-    persistMaterialListGroupFilter(groupId)
+    return true
   }, [])
 
   const leaveMaterialFormPage = useCallback(() => {
@@ -1105,12 +1185,30 @@ const MaterialsManagementPage: React.FC = () => {
       formEntryGroupIdRef.current !== undefined
         ? formEntryGroupIdRef.current
         : readMaterialListGroupFilterFromRef(selectedGroupIdRef)
-    persistMaterialListGroupFilter(restoreGroupId)
+    let view: { page: number; query?: Record<string, unknown> } | undefined
+    try {
+      view = formEntryListViewRef.current ?? readMaterialListBrowseSnapshot()
+    } catch (error) {
+      if (reportMaterialBrowseStorageErrorRef.current(error)) return
+      throw error
+    }
+    const restorePage = view?.page
+    const restoreQuery = view?.query
+    try {
+      persistMaterialListBrowseSnapshot({
+        groupId: restoreGroupId,
+        page: restorePage ?? 1,
+        query: restoreQuery,
+      })
+    } catch (error) {
+      if (reportMaterialBrowseStorageErrorRef.current(error)) return
+      throw error
+    }
     navigateClosingTab(
       navigate,
       MATERIAL_LIST_PATH,
       uniTabKey(location.pathname, location.search),
-      { restoreGroupId },
+      { restoreGroupId, restorePage, restoreQuery },
     )
   }, [navigate, location.pathname, location.search])
 
@@ -1323,22 +1421,29 @@ const MaterialsManagementPage: React.FC = () => {
 
   useEffect(() => {
     if (isFormPage) return
+    if (listBrowseReadErrorRef.current != null) return
     const state = location.state as (MaterialListReturnState & { closeTab?: string }) | null
     if (!state) return
 
     let restoreGroupId = normalizeMaterialListGroupFilterId(state.restoreGroupId)
     if (restoreGroupId === undefined && (state.reloadMaterials || state.restoreGroupId !== undefined)) {
-      restoreGroupId = readPersistedMaterialListGroupFilter()
+      try {
+        restoreGroupId = readPersistedMaterialListGroupFilter()
+      } catch (error) {
+        if (reportMaterialBrowseStorageErrorRef.current(error)) return
+        throw error
+      }
     }
     const hasConcreteRestore = shouldApplyRestoredGroupSelection(restoreGroupId)
     const hasReload = Boolean(state.reloadMaterials)
     const hasWizard = Boolean(state.openFabricationWizard)
+    const hasListView = state.restorePage !== undefined || state.restoreQuery !== undefined
 
-    if (!hasConcreteRestore && !hasReload && !hasWizard && !state.closeTab) return
+    if (!hasConcreteRestore && !hasReload && !hasWizard && !hasListView && !state.closeTab) return
 
     // 具体分组才应用；restore=null（全部）不得冲掉内存中仍保留的树选中
     if (hasConcreteRestore) {
-      applyMaterialGroupSelection(restoreGroupId!)
+      if (!applyMaterialGroupSelection(restoreGroupId!)) return
     }
 
     // UniTabs 会再 navigate 剥离 closeTab；本次只同步分组，避免抢先 state:{} 丢掉 restore
@@ -1354,7 +1459,7 @@ const MaterialsManagementPage: React.FC = () => {
       setFabricationWizardMaterial(state.openFabricationWizard)
       setFabricationWizardOpen(true)
     }
-    if (hasConcreteRestore || hasReload || hasWizard) {
+    if (hasConcreteRestore || hasReload || hasWizard || hasListView) {
       navigate(`${location.pathname}${location.search}`, { replace: true, state: {} })
     }
   }, [
@@ -1373,11 +1478,24 @@ const MaterialsManagementPage: React.FC = () => {
    */
   useEffect(() => {
     if (isFormPage) return
+    if (listBrowseReadErrorRef.current != null) return
     const state = location.state as MaterialListReturnState | null
-    if (state?.restoreGroupId !== undefined || state?.reloadMaterials || state?.closeTab) {
+    if (
+      state?.restoreGroupId !== undefined
+      || state?.restorePage !== undefined
+      || state?.restoreQuery !== undefined
+      || state?.reloadMaterials
+      || state?.closeTab
+    ) {
       return
     }
-    const persisted = readPersistedMaterialListGroupFilter()
+    let persisted: MaterialListGroupFilterId | undefined
+    try {
+      persisted = readPersistedMaterialListGroupFilter()
+    } catch (error) {
+      if (reportMaterialBrowseStorageErrorRef.current(error)) return
+      throw error
+    }
     if (!shouldApplyRestoredGroupSelection(persisted)) return
     if (selectedGroupIdRef.current === persisted) return
     applyMaterialGroupSelection(persisted)
@@ -1386,31 +1504,54 @@ const MaterialsManagementPage: React.FC = () => {
   useEffect(() => {
     if (!isFormPage) {
       formEntryGroupIdRef.current = undefined
+      formEntryListViewRef.current = undefined
       return
     }
-    const fromState = normalizeMaterialListGroupFilterId(
-      (location.state as MaterialListReturnState | null)?.restoreGroupId,
-    )
-    if (fromState !== undefined) {
-      formEntryGroupIdRef.current = fromState
-      persistMaterialListGroupFilter(fromState)
-      return
+    const state = location.state as MaterialListReturnState | null
+    try {
+      const stored = readMaterialListBrowseSnapshot()
+      if (state?.restorePage !== undefined || state?.restoreQuery !== undefined) {
+        formEntryListViewRef.current = {
+          page: normalizeListPage(state.restorePage) ?? stored?.page ?? 1,
+          query: state.restoreQuery !== undefined ? sanitizeListQuery(state.restoreQuery) : stored?.query,
+        }
+      } else if (stored) {
+        formEntryListViewRef.current = { page: stored.page, query: stored.query }
+      } else {
+        formEntryListViewRef.current = undefined
+      }
+      if (formEntryListViewRef.current) {
+        persistMaterialListBrowseSnapshot({
+          groupId: stored?.groupId ?? null,
+          page: formEntryListViewRef.current.page,
+          query: formEntryListViewRef.current.query,
+        })
+      }
+      const fromState = normalizeMaterialListGroupFilterId(state?.restoreGroupId)
+      if (fromState !== undefined) {
+        formEntryGroupIdRef.current = fromState
+        persistMaterialListGroupFilter(fromState)
+        return
+      }
+      if (isCreatePage) {
+        const raw = searchParams.get('groupId')
+        const n = raw != null ? Number(raw) : NaN
+        const fromQuery = Number.isFinite(n) && n > 0 ? n : null
+        formEntryGroupIdRef.current = fromQuery
+        if (fromQuery != null) persistMaterialListGroupFilter(fromQuery)
+        return
+      }
+      // 编辑页无 state（深链 / tabs 丢 state）：回落 session 或当前列表选中，禁止默认成「全部」
+      const fromPersist = readPersistedMaterialListGroupFilter()
+      if (fromPersist !== undefined) {
+        formEntryGroupIdRef.current = fromPersist
+        return
+      }
+      formEntryGroupIdRef.current = readMaterialListGroupFilterFromRef(selectedGroupIdRef)
+    } catch (error) {
+      if (reportMaterialBrowseStorageErrorRef.current(error)) return
+      throw error
     }
-    if (isCreatePage) {
-      const raw = searchParams.get('groupId')
-      const n = raw != null ? Number(raw) : NaN
-      const fromQuery = Number.isFinite(n) && n > 0 ? n : null
-      formEntryGroupIdRef.current = fromQuery
-      if (fromQuery != null) persistMaterialListGroupFilter(fromQuery)
-      return
-    }
-    // 编辑页无 state（深链 / tabs 丢 state）：回落 session 或当前列表选中，禁止默认成「全部」
-    const fromPersist = readPersistedMaterialListGroupFilter()
-    if (fromPersist !== undefined) {
-      formEntryGroupIdRef.current = fromPersist
-      return
-    }
-    formEntryGroupIdRef.current = readMaterialListGroupFilterFromRef(selectedGroupIdRef)
   }, [isFormPage, isCreatePage, location.state, searchParams])
 
   /**
@@ -1713,21 +1854,25 @@ const MaterialsManagementPage: React.FC = () => {
   const handleGroupSelect: TreeProps['onSelect'] = selectedKeys => {
     if (selectedKeys.length > 0) {
       const key = selectedKeys[0] as string
+      const groupId: MaterialListGroupFilterId =
+        key === 'all' ? null : key === 'no-group' ? -1 : parseInt(key, 10)
+      try {
+        persistMaterialListGroupFilter(groupId)
+      } catch (error) {
+        if (reportMaterialBrowseStorageErrorRef.current(error)) return
+        throw error
+      }
       setSelectedGroupKeys(selectedKeys)
 
       if (key === 'all') {
         selectedGroupIdRef.current = null
         setSelectedGroupId(null)
-        persistMaterialListGroupFilter(null)
       } else if (key === 'no-group') {
         selectedGroupIdRef.current = -1
         setSelectedGroupId(-1)
-        persistMaterialListGroupFilter(-1)
       } else {
-        const groupId = parseInt(key)
-        selectedGroupIdRef.current = groupId
-        setSelectedGroupId(groupId)
-        persistMaterialListGroupFilter(groupId)
+        selectedGroupIdRef.current = groupId as number
+        setSelectedGroupId(groupId as number)
       }
     }
   }
@@ -3864,6 +4009,8 @@ const MaterialsManagementPage: React.FC = () => {
   const pendingMaterialLeaveRef = useRef<{
     reloadMaterials: true
     restoreGroupId: MaterialListGroupFilterId
+    restorePage?: number
+    restoreQuery?: Record<string, unknown>
     openFabricationWizard?: FabricationMaterialRef
   } | null>(null)
 
@@ -3911,9 +4058,12 @@ const MaterialsManagementPage: React.FC = () => {
         previousGroupId,
         savedGroupId,
       })
+      const entryView = formEntryListViewRef.current
       pendingMaterialLeaveRef.current = {
         reloadMaterials: true,
         restoreGroupId,
+        restorePage: entryView?.page,
+        restoreQuery: entryView?.query,
         ...(wizardMaterial ? { openFabricationWizard: wizardMaterial } : {}),
       }
       return saved
@@ -3930,7 +4080,18 @@ const MaterialsManagementPage: React.FC = () => {
     const leave = pendingMaterialLeaveRef.current
     pendingMaterialLeaveRef.current = null
     if (!leave) return
-    persistMaterialListGroupFilter(leave.restoreGroupId)
+    try {
+      const stored = readMaterialListBrowseSnapshot()
+      persistMaterialListBrowseSnapshot({
+        groupId: leave.restoreGroupId,
+        page: leave.restorePage ?? stored?.page ?? 1,
+        query: leave.restoreQuery !== undefined ? leave.restoreQuery : stored?.query,
+      })
+    } catch (error) {
+      pendingMaterialLeaveRef.current = leave
+      if (reportMaterialBrowseStorageErrorRef.current(error)) return
+      throw error
+    }
     navigateClosingTab(
       navigate,
       MATERIAL_LIST_PATH,
@@ -4604,7 +4765,10 @@ const MaterialsManagementPage: React.FC = () => {
                 ['--uni-table-scroll-offset' as string]: `${LIST_PAGE_TABLE_SCROLL.BASE_OFFSET_PX + (2 * LIST_PAGE_TABLE_SCROLL.GAP_PX)}px`,
               }}
             >
+              {listKeywordNext ? null : (
               <UniTable<Material>
+                searchParamsRef={searchParamsRef}
+                pagination={restoredListPagination}
                 columnPersistenceId="apps.master-data.pages.materials.management.list-v5"
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('masterData.materials')}
@@ -4692,13 +4856,21 @@ const MaterialsManagementPage: React.FC = () => {
                   </Space>
                 }
                 request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
+                if (listBrowseReadErrorRef.current != null) {
+                  if (meta?.purpose !== 'prefetch') {
+                    const readError = listBrowseReadErrorRef.current
+                    if (!reportMaterialBrowseStorageErrorRef.current(readError)) {
+                      messageApi.error(t('app.master-data.materials.listReturnStorageReadFailed'))
+                    }
+                  }
+                  return { data: [], success: false, total: 0 }
+                }
                 const treeGroupId = selectedGroupIdRef.current
                 const listParams = resolveMaterialListParams(searchFormValues, sort, {
                   noGroup: treeGroupId === -1,
                   groupId: treeGroupId != null && treeGroupId !== -1 ? treeGroupId : undefined,
                 })
                 lastListParamsRef.current = listParams
-
                 const apiParams: Record<string, unknown> = {
                   skip: ((params.current || 1) - 1) * (params.pageSize || 20),
                   limit: params.pageSize || 20,
@@ -4707,6 +4879,16 @@ const MaterialsManagementPage: React.FC = () => {
                 }
 
                 try {
+                  if (meta?.purpose !== 'prefetch') {
+                    const page = normalizeListPage(params.current) ?? 1
+                    const query = sanitizeListQuery(searchFormValues)
+                    listViewRef.current = { page, query }
+                    persistMaterialListBrowseSnapshot({
+                      groupId: treeGroupId == null ? null : treeGroupId,
+                      page,
+                      query,
+                    })
+                  }
                   const { items, total } = await materialApi.list(apiParams as any)
                   const listItems = items || []
                   const enriched = meta?.purpose === 'prefetch'
@@ -4718,8 +4900,10 @@ const MaterialsManagementPage: React.FC = () => {
                     total: total,
                   }
                 } catch (error: any) {
-                  console.error(t('app.master-data.materials.getListFailed'), error)
-                  messageApi.error(error?.message || t('app.master-data.materials.getListFailed'))
+                  if (!reportMaterialBrowseStorageErrorRef.current(error)) {
+                    console.error(t('app.master-data.materials.getListFailed'), error)
+                    messageApi.error(error?.message || t('app.master-data.materials.getListFailed'))
+                  }
                   return {
                     data: [],
                     success: false,
@@ -4799,6 +4983,7 @@ const MaterialsManagementPage: React.FC = () => {
                 showExportButton={true}
                 onExport={handleMaterialExport}
               />
+              )}
             </div>
           ),
         }}

@@ -125,11 +125,25 @@ import {
   type DataPermissionFilterMode,
   type ResourceOption,
 } from './components/dataPermissionFilters';
-import { filterVisibleFieldPolicyIndexes, upsertFieldPolicyMask } from './components/fieldPermissionFilters';
+import {
+  filterVisibleFieldPolicyIndexes,
+  upsertFieldPolicyMask,
+  type FieldKindFilter,
+} from './components/fieldPermissionFilters';
 import {
   buildDataPolicySavePayload,
   defaultCustomPayloadForResource,
 } from './components/dataPolicySave';
+import { dataTabSaveRequest } from './components/dataTabSaveRequest';
+import {
+  dataPoliciesDirty,
+  fieldPoliciesDirty,
+  functionGrantsDirty,
+} from './components/permissionLayerDirty';
+import {
+  saveDataPoliciesWithFunctionGrants,
+  saveFieldPoliciesWithFunctionGrants,
+} from './components/saveLayerWithFunctionGrants';
 import {
   collectGrantedResourceKeysExcludingDisplayOnly,
   collectGrantedResourceKeysFromGrantTree,
@@ -532,6 +546,7 @@ const RolesPermissionsPage: React.FC = () => {
   const [roleSearchNewHintOpen, setRoleSearchNewHintOpen] = useState(false);
   const roleSearchAnchorRef = useRef<HTMLDivElement>(null);
   const roleSearchNewHintWatchTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const rolePermissionLoadIdRef = useRef(0);
   const [filteredRoleTreeData, setFilteredRoleTreeData] = useState<DataNode[]>([]);
   const [expandedRoleKeys, setExpandedRoleKeys] = useState<React.Key[]>([]);
   const [selectedRoleKeys, setSelectedRoleKeys] = useState<React.Key[]>([]);
@@ -555,7 +570,7 @@ const RolesPermissionsPage: React.FC = () => {
   /** 功能权限：服务端矩阵（菜单树 + granted_codes） */
   const [functionGrants, setFunctionGrants] = useState<RoleFunctionGrants | null>(null);
   const [grantedCodes, setGrantedCodes] = useState<string[]>([]);
-  /** 已入库的功能权限码；数据/字段 TAB 仅据此推导资源，避免未保存的功能勾选导致保存数据权限 400 */
+  /** 已入库的功能权限码，用来判断功能页签是否有未保存改动 */
   const [persistedGrantedCodes, setPersistedGrantedCodes] = useState<string[]>([]);
   const [menuTreeLoading, setMenuTreeLoading] = useState(false);
   const [savingPermissions, setSavingPermissions] = useState(false);
@@ -601,7 +616,11 @@ const RolesPermissionsPage: React.FC = () => {
     permissionTreeExpandedKeys.length,
   ]);
   const [dataPolicies, setDataPolicies] = useState<DataPermissionPolicy[]>([]);
+  const [dataPolicyBaseline, setDataPolicyBaseline] = useState<DataPermissionPolicy[]>([]);
+  /** 数据策略已成功加载的角色。切换角色时先清空，避免用上一角色的成功去提交新角色的空列表。 */
+  const [dataPoliciesLoadedRoleUuid, setDataPoliciesLoadedRoleUuid] = useState<string | null>(null);
   const [fieldPolicies, setFieldPolicies] = useState<FieldPermissionPolicy[]>([]);
+  const [fieldPolicyBaseline, setFieldPolicyBaseline] = useState<FieldPermissionPolicy[]>([]);
   const [dataBatchScope, setDataBatchScope] = useState<DataPermissionPolicy['scope_type']>('scope_all');
   const [dataFilterMode, setDataFilterMode] = useState<DataPermissionFilterMode>('all');
   const [dataFilterTarget, setDataFilterTarget] = useState<string>('');
@@ -612,6 +631,7 @@ const RolesPermissionsPage: React.FC = () => {
   const [fieldFilterMode, setFieldFilterMode] = useState<DataPermissionFilterMode>('all');
   const [fieldFilterTarget, setFieldFilterTarget] = useState<string>('');
   const [fieldSearchKeyword, setFieldSearchKeyword] = useState('');
+  const [fieldKindFilter, setFieldKindFilter] = useState<FieldKindFilter | ''>('');
   const initializedExpandRef = useRef(false);
   const grantedCodeSet = useMemo(
     () =>
@@ -927,27 +947,28 @@ const RolesPermissionsPage: React.FC = () => {
   const treeVisibleAssignedCount = functionGrants?.stats?.granted_visible_on_tree ?? 0;
   const grantedNotOnTree = functionGrants?.stats?.granted_not_on_tree ?? 0;
 
-  const hasUnsavedFunctionGrants = useMemo(() => {
-    const live = new Set(grantedCodes.map((c) => String(c ?? '').trim().toLowerCase()).filter(Boolean));
-    const saved = new Set(
-      persistedGrantedCodes.map((c) => String(c ?? '').trim().toLowerCase()).filter(Boolean),
-    );
-    if (live.size !== saved.size) return true;
-    for (const c of live) {
-      if (!saved.has(c)) return true;
-    }
-    return false;
-  }, [grantedCodes, persistedGrantedCodes]);
+  const hasUnsavedFunctionGrants = useMemo(
+    () => functionGrantsDirty(grantedCodes, persistedGrantedCodes),
+    [grantedCodes, persistedGrantedCodes],
+  );
+  const hasUnsavedDataPolicies = useMemo(
+    () => dataPoliciesDirty(dataPolicies, dataPolicyBaseline),
+    [dataPolicies, dataPolicyBaseline],
+  );
+  const hasUnsavedFieldPolicies = useMemo(
+    () => fieldPoliciesDirty(fieldPolicies, fieldPolicyBaseline),
+    [fieldPolicies, fieldPolicyBaseline],
+  );
 
-  /** 功能权限树已勾选页 → 数据/字段权限可配置资源（唯一前端范围推导，对齐已保存功能权限） */
+  /** 功能权限树当前勾选 → 数据/字段可配置资源。保存时若功能权限未落库，走同一事务接口。 */
   const functionScopedResourceOptions = useMemo(
-    () => collectGrantedResourceOptionsFromGrantTree(functionGrantBaseTree, persistedGrantedCodes, t),
-    [functionGrantBaseTree, persistedGrantedCodes, t]
+    () => collectGrantedResourceOptionsFromGrantTree(functionGrantBaseTree, grantedCodes, t),
+    [functionGrantBaseTree, grantedCodes, t]
   );
 
   const grantedDataResourceKeys = useMemo(
-    () => collectGrantedResourceKeysFromGrantTree(functionGrantBaseTree, persistedGrantedCodes),
-    [functionGrantBaseTree, persistedGrantedCodes]
+    () => collectGrantedResourceKeysFromGrantTree(functionGrantBaseTree, grantedCodes),
+    [functionGrantBaseTree, grantedCodes]
   );
 
   useEffect(() => {
@@ -958,8 +979,8 @@ const RolesPermissionsPage: React.FC = () => {
 
   const grantedFieldResourceKeys = useMemo(
     () =>
-      collectGrantedResourceKeysExcludingDisplayOnly(functionGrantBaseTree, persistedGrantedCodes),
-    [functionGrantBaseTree, persistedGrantedCodes]
+      collectGrantedResourceKeysExcludingDisplayOnly(functionGrantBaseTree, grantedCodes),
+    [functionGrantBaseTree, grantedCodes]
   );
 
   const dataFilterPickOptions = useMemo(() => {
@@ -1091,7 +1112,8 @@ const RolesPermissionsPage: React.FC = () => {
         fieldFilterMode,
         fieldFilterTarget,
         fieldSearchKeyword,
-        fieldNameDisplayLabel
+        fieldNameDisplayLabel,
+        fieldKindFilter
       ),
     [
       fieldPolicies,
@@ -1102,6 +1124,7 @@ const RolesPermissionsPage: React.FC = () => {
       fieldFilterTarget,
       fieldSearchKeyword,
       fieldNameDisplayLabel,
+      fieldKindFilter,
     ]
   );
 
@@ -1110,11 +1133,25 @@ const RolesPermissionsPage: React.FC = () => {
     setSelectedFieldIndexes((prev) => prev.filter((i) => visible.has(i)));
   }, [visibleFieldPolicyIndexes]);
 
+  const fieldPoliciesRef = useRef(fieldPolicies);
+  const fieldPolicyBaselineRef = useRef(fieldPolicyBaseline);
+  fieldPoliciesRef.current = fieldPolicies;
+  fieldPolicyBaselineRef.current = fieldPolicyBaseline;
+
   useEffect(() => {
     if (permissionLayer !== 'field' || !selectedRole?.uuid) return;
+    let cancelled = false;
     void getRoleFieldPolicies(selectedRole.uuid)
-      .then(setFieldPolicies)
+      .then((rows) => {
+        if (cancelled) return;
+        if (fieldPoliciesDirty(fieldPoliciesRef.current, fieldPolicyBaselineRef.current)) return;
+        setFieldPolicies(rows);
+        setFieldPolicyBaseline(rows);
+      })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [permissionLayer, selectedRole?.uuid, grantedCodes.length]);
 
   const applyScopeToResources = useCallback(
@@ -1404,6 +1441,14 @@ const RolesPermissionsPage: React.FC = () => {
   }, [selectedRole?.uuid, canAssignRoleUsers, applyRoleUsersResult, messageApi, t]);
 
   const handleSelectRole = async (role: Role) => {
+    const loadId = ++rolePermissionLoadIdRef.current;
+    setDataPoliciesLoadedRoleUuid(null);
+    setRoleSearchNewHintOpen(false);
+    try {
+      localStorage.setItem(ROLE_MEMBER_SEARCH_NEW_HINT_STORAGE_KEY, '1');
+    } catch {
+      /* quota / private mode */
+    }
     try {
       setSelectedRoleLoading(true);
       setRoleUsers([]);
@@ -1417,22 +1462,46 @@ const RolesPermissionsPage: React.FC = () => {
       setFieldFilterMode('all');
       setFieldFilterTarget('');
       setFieldSearchKeyword('');
+      setFieldKindFilter('');
       setSelectedFieldIndexes([]);
+      setFieldPolicies([]);
+      setFieldPolicyBaseline([]);
       setSelectedRole(role);
 
       initializedExpandRef.current = false;
       await loadFunctionGrantsForRole(role.uuid);
+      if (loadId !== rolePermissionLoadIdRef.current) {
+        return;
+      }
       void loadRoleUsers(role.uuid);
       const [dataRes, fieldRes] = await Promise.allSettled([
         getRoleDataPolicies(role.uuid),
         getRoleFieldPolicies(role.uuid),
       ]);
-      setDataPolicies(dataRes.status === 'fulfilled' ? dataRes.value : []);
-      setFieldPolicies(fieldRes.status === 'fulfilled' ? fieldRes.value : []);
+      if (loadId !== rolePermissionLoadIdRef.current) {
+        return;
+      }
+      if (dataRes.status === 'fulfilled') {
+        setDataPolicies(dataRes.value);
+        setDataPolicyBaseline(dataRes.value);
+        setDataPoliciesLoadedRoleUuid(role.uuid);
+      } else {
+        const reason = dataRes.reason;
+        const failedMessage = reason instanceof Error ? reason.message : '';
+        messageApi.error(failedMessage || t('pages.system.roles.loadRolePermissionsFailed'));
+      }
+      const loadedFieldPolicies = fieldRes.status === 'fulfilled' ? fieldRes.value : [];
+      setFieldPolicies(loadedFieldPolicies);
+      setFieldPolicyBaseline(loadedFieldPolicies);
     } catch (error: any) {
+      if (loadId !== rolePermissionLoadIdRef.current) {
+        return;
+      }
       messageApi.error(error.message || t('pages.system.roles.loadRolePermissionsFailed'));
     } finally {
-      setSelectedRoleLoading(false);
+      if (loadId === rolePermissionLoadIdRef.current) {
+        setSelectedRoleLoading(false);
+      }
     }
   };
 
@@ -1445,42 +1514,72 @@ const RolesPermissionsPage: React.FC = () => {
       return;
     }
 
+    const dataSaveRequest =
+      permissionLayer === 'data'
+        ? dataTabSaveRequest({
+            policies: buildDataPolicySavePayload({
+              dataPolicies,
+              grantedKeys: grantedDataResourceKeys,
+            }),
+            hasUnsavedFunctionGrants,
+            functionCodes: grantedCodes,
+            dataPoliciesLoaded: dataPoliciesLoadedRoleUuid === selectedRole.uuid,
+          })
+        : null;
+    if (permissionLayer === 'data' && dataSaveRequest === null) {
+      return;
+    }
+
     try {
       setSavingPermissions(true);
-      if (permissionLayer === 'function') {
-        const refreshed = await replaceRoleFunctionGrants(selectedRole.uuid, grantedCodes);
+      let functionGrantsSaved = false;
+      const applySavedFunctionGrants = (refreshed: RoleFunctionGrants) => {
         setFunctionGrants(refreshed);
         const mergedGranted = mergeBaselinePermissionCodes(refreshed.granted_codes || []);
         setGrantedCodes(mergedGranted);
         setPersistedGrantedCodes(mergedGranted);
+        functionGrantsSaved = true;
+      };
+      if (permissionLayer === 'function') {
+        const refreshed = await replaceRoleFunctionGrants(selectedRole.uuid, grantedCodes);
+        applySavedFunctionGrants(refreshed);
         try {
-          const roleFieldPolicies = await getRoleFieldPolicies(selectedRole.uuid);
-          setFieldPolicies(roleFieldPolicies);
+          if (!fieldPoliciesDirty(fieldPolicies, fieldPolicyBaseline)) {
+            const roleFieldPolicies = await getRoleFieldPolicies(selectedRole.uuid);
+            setFieldPolicies(roleFieldPolicies);
+            setFieldPolicyBaseline(roleFieldPolicies);
+          }
         } catch {
           /* 字段策略刷新失败不阻断功能权限已保存 */
         }
         messageApi.success(t('pages.system.roles.functionGrantSuccess', { count: refreshed.granted_codes?.length ?? 0, defaultValue: `功能权限保存成功：${refreshed.granted_codes?.length ?? 0} 项` }));
-      } else if (permissionLayer === 'data') {
-        const payload = buildDataPolicySavePayload({
-          dataPolicies,
-          grantedKeys: grantedDataResourceKeys,
-        });
-        if (payload.length === 0) {
-          messageApi.warning(
-            t('pages.system.roles.dataSaveEmpty', {
-              defaultValue: '请先勾选资源，选择数据范围并点「应用到已选」，再保存',
+      } else if (permissionLayer === 'data' && dataSaveRequest) {
+        if (dataSaveRequest.kind === 'with-function-grants') {
+          const combined = await saveDataPoliciesWithFunctionGrants(
+            selectedRole.uuid,
+            dataSaveRequest.policies,
+            dataSaveRequest.functionCodes,
+          );
+          applySavedFunctionGrants(combined.function_grants);
+          setDataPolicies(combined.policies);
+          setDataPolicyBaseline(combined.policies);
+          messageApi.success(
+            t('pages.system.roles.dataGrantSuccess', {
+              count: combined.policies.length,
+              defaultValue: `数据权限保存成功：${combined.policies.length} 条`,
             })
           );
-          return;
+        } else {
+          const saved = await saveRoleDataPolicies(selectedRole.uuid, dataSaveRequest.policies);
+          setDataPolicies(saved);
+          setDataPolicyBaseline(saved);
+          messageApi.success(
+            t('pages.system.roles.dataGrantSuccess', {
+              count: saved.length,
+              defaultValue: `数据权限保存成功：${saved.length} 条`,
+            })
+          );
         }
-        const saved = await saveRoleDataPolicies(selectedRole.uuid, payload);
-        setDataPolicies(saved);
-        messageApi.success(
-          t('pages.system.roles.dataGrantSuccess', {
-            count: saved.length,
-            defaultValue: `数据权限保存成功：${saved.length} 条`,
-          })
-        );
       } else {
         const dedupMap = new Map<string, Pick<FieldPermissionPolicy, 'resource' | 'field_name' | 'mask_level'>>();
         fieldPolicies.forEach((x) => {
@@ -1497,11 +1596,20 @@ const RolesPermissionsPage: React.FC = () => {
           });
         });
         const payload = Array.from(dedupMap.values());
-        const savedFieldPolicies = await saveRoleFieldPolicies(
-          selectedRole.uuid,
-          payload
-        );
-        setFieldPolicies(savedFieldPolicies);
+        if (hasUnsavedFunctionGrants) {
+          const combined = await saveFieldPoliciesWithFunctionGrants(
+            selectedRole.uuid,
+            payload,
+            grantedCodes,
+          );
+          applySavedFunctionGrants(combined.function_grants);
+          setFieldPolicies(combined.policies);
+          setFieldPolicyBaseline(combined.policies);
+        } else {
+          const savedFieldPolicies = await saveRoleFieldPolicies(selectedRole.uuid, payload);
+          setFieldPolicies(savedFieldPolicies);
+          setFieldPolicyBaseline(savedFieldPolicies);
+        }
         messageApi.success(t('pages.system.roles.fieldGrantSuccess', { count: payload.length, defaultValue: `字段权限保存成功：${payload.length} 条（已自动去重）` }));
       }
 
@@ -1519,7 +1627,7 @@ const RolesPermissionsPage: React.FC = () => {
           /* 非阻塞：当前账号刷新失败时仍提示用户重新登录 */
         }
       }
-      if (permissionLayer === 'function') {
+      if (functionGrantsSaved) {
         useGlobalStore.getState().incrementApplicationMenuVersion();
       }
     } catch (error: any) {
@@ -2088,6 +2196,18 @@ const RolesPermissionsPage: React.FC = () => {
               {permissionLayer === 'function' && (
                 <div className="roles-permissions-grant-layer">
                   <div className="roles-permissions-grant-ops">
+                  {hasUnsavedFunctionGrants ? (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title={t('pages.system.roles.unsavedFunctionTitle', {
+                        defaultValue: '功能权限尚未保存',
+                      })}
+                      description={t('pages.system.roles.unsavedFunctionDesc', {
+                        defaultValue: '功能权限勾选已改动，请点「保存权限」。',
+                      })}
+                    />
+                  ) : null}
                   <div className="roles-permissions-grant-hint">
                     {t('pages.system.roles.functionGrantHint', {
                       defaultValue:
@@ -2214,17 +2334,29 @@ const RolesPermissionsPage: React.FC = () => {
               {permissionLayer === 'data' && (
                 <div className="roles-permissions-grant-layer">
                   <div className="roles-permissions-grant-ops">
-                  {hasUnsavedFunctionGrants ? (
+                  {hasUnsavedDataPolicies || hasUnsavedFunctionGrants ? (
                     <Alert
                       type="warning"
                       showIcon
-                      title={t('pages.system.roles.dataGrantUnsavedFunctionTitle', {
-                        defaultValue: '功能权限尚未保存',
-                      })}
-                      description={t('pages.system.roles.dataGrantUnsavedFunctionDesc', {
-                        defaultValue:
-                          '能看到哪些单据，要等功能权限保存后才会生效。请先在「功能权限」里点「保存权限」，再回来设置。',
-                      })}
+                      title={
+                        hasUnsavedDataPolicies
+                          ? t('pages.system.roles.unsavedDataTitle', {
+                              defaultValue: '数据权限尚未保存',
+                            })
+                          : t('pages.system.roles.unsavedFunctionTitle', {
+                              defaultValue: '功能权限尚未保存',
+                            })
+                      }
+                      description={
+                        hasUnsavedFunctionGrants
+                          ? t('pages.system.roles.pendingGrantsSavedTogetherDesc', {
+                              defaultValue:
+                                '尚未保存的功能权限会在本次保存中一并写入。失败则这次改动都不会生效。',
+                            })
+                          : t('pages.system.roles.unsavedDataDesc', {
+                              defaultValue: '数据范围已改动，请点「保存权限」。',
+                            })
+                      }
                     />
                   ) : null}
                   <div className="roles-permissions-grant-hint">
@@ -2364,17 +2496,29 @@ const RolesPermissionsPage: React.FC = () => {
               {permissionLayer === 'field' && (
                 <div className="roles-permissions-grant-layer">
                   <div className="roles-permissions-grant-ops">
-                  {hasUnsavedFunctionGrants ? (
+                  {hasUnsavedFieldPolicies || hasUnsavedFunctionGrants ? (
                     <Alert
                       type="warning"
                       showIcon
-                      title={t('pages.system.roles.dataGrantUnsavedFunctionTitle', {
-                        defaultValue: '功能权限尚未保存',
-                      })}
-                      description={t('pages.system.roles.fieldGrantUnsavedFunctionDesc', {
-                        defaultValue:
-                          '金额和名称怎么显示，要等功能权限保存后才会生效。请先在「功能权限」里点「保存权限」，再回来设置。',
-                      })}
+                      title={
+                        hasUnsavedFieldPolicies
+                          ? t('pages.system.roles.unsavedFieldTitle', {
+                              defaultValue: '字段权限尚未保存',
+                            })
+                          : t('pages.system.roles.unsavedFunctionTitle', {
+                              defaultValue: '功能权限尚未保存',
+                            })
+                      }
+                      description={
+                        hasUnsavedFunctionGrants
+                          ? t('pages.system.roles.pendingGrantsSavedTogetherDesc', {
+                              defaultValue:
+                                '尚未保存的功能权限会在本次保存中一并写入。失败则这次改动都不会生效。',
+                            })
+                          : t('pages.system.roles.unsavedFieldDesc', {
+                              defaultValue: '字段显示方式已改动，请点「保存权限」。',
+                            })
+                      }
                     />
                   ) : null}
                   <div className="roles-permissions-grant-hint">
@@ -2438,6 +2582,31 @@ const RolesPermissionsPage: React.FC = () => {
                         style={{ width: 168, flex: '0 0 auto' }}
                       />
                     ) : null}
+                    <Select
+                      allowClear
+                      style={{ width: 168, flex: '0 0 auto' }}
+                      placeholder={t('pages.system.roles.fieldKindPlaceholder', {
+                        defaultValue: '选择字段类别',
+                      })}
+                      value={fieldKindFilter || undefined}
+                      options={[
+                        {
+                          value: 'amount',
+                          label: t('pages.system.roles.filterFieldAmount', {
+                            defaultValue: '金额字段',
+                          }),
+                        },
+                        {
+                          value: 'party_name',
+                          label: t('pages.system.roles.filterFieldPartner', {
+                            defaultValue: '客商字段',
+                          }),
+                        },
+                      ]}
+                      onChange={(val) =>
+                        setFieldKindFilter((val as FieldKindFilter | undefined) ?? '')
+                      }
+                    />
                     <Divider orientation="vertical" style={{ margin: 0, height: 32 }} />
                     <Space
                       className="roles-permissions-text-actions"
@@ -2508,6 +2677,10 @@ const RolesPermissionsPage: React.FC = () => {
                           : fieldFilterMode === 'search' && !fieldSearchKeyword.trim()
                             ? t('pages.system.roles.searchFieldNeedKeyword', {
                                 defaultValue: '请输入关键词搜索资源或字段名',
+                              })
+                          : fieldKindFilter
+                            ? t('pages.system.roles.searchFieldKindEmpty', {
+                                defaultValue: '当前筛选下没有匹配的金额字段或客商字段',
                               })
                             : t('pages.system.roles.searchFieldEmpty', {
                                 defaultValue: '当前筛选下无匹配的字段策略',

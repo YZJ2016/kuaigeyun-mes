@@ -69,7 +69,6 @@ import {
   resolveLedgerListParams,
 } from '../../../utils/equipmentListCore';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import {
   renderEquipmentMasterRowActions,
@@ -427,22 +426,29 @@ const ToolLedgerPage: React.FC = () => {
       search: { order: 22 } as ProColumns['search'],
     },
     {
-      title: t('app.kuaizhizao.toolLedger.colNameCode'),
+      title: t('app.kuaizhizao.toolLedger.colCode'),
       dataIndex: 'code',
-      minWidth: 200,
-      uniTablePrimaryFlex: true,
-      uniTableRemainderFlex: true,
+      key: 'code',
+      width: 160,
+      minWidth: 160,
+      uniTableKeepWidth: true,
       resizable: false,
       ellipsis: false,
       fixed: 'left',
       sorter: true,
       search: { order: 30 } as ProColumns['search'],
-      render: (_, r) => (
-        <UniTableStackedPrimaryCell
-          primary={String(r.name ?? '') || '-'}
-          secondary={String(r.code ?? '') || '-'}
-        />
-      ),
+      render: (_, r) => String(r.code ?? '').trim() || null,
+    },
+    {
+      title: t('app.kuaizhizao.toolLedger.colName'),
+      dataIndex: 'name',
+      key: 'name',
+      minWidth: 160,
+      uniTableRemainderFlex: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) => String(r.name ?? '').trim() || null,
     },
     {
       title: t('app.kuaizhizao.toolLedger.colType'),
@@ -792,7 +798,7 @@ const ToolLedgerPage: React.FC = () => {
           helpViewConfig={buildListPageHelpViewConfig('kuaizhizao.toolsLedger')}
           headerTitle={t('app.kuaizhizao.toolLedger.title')}
           permissionResource="kuaizhizao:equipment-management-tool-ledger"
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.tool-ledger-r11-inventory-v1"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.tool-ledger-r11-inventory-v2"
           actionRef={actionRef}
           rowKey="uuid"
           columns={columns}

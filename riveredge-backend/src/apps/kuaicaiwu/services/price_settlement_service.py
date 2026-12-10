@@ -193,6 +193,8 @@ class PriceSettlementService(AppBaseService):
                     ),
                     suggested_unit_price=suggested,
                     after_unit_price=suggested,
+                    tax_rate=self._q_rate(item.tax_rate),
+                    price_type=self._stored_price_type(getattr(order, "price_type", None)),
                     order_date=order.order_date,
                 )
             )
@@ -275,10 +277,22 @@ class PriceSettlementService(AppBaseService):
                     ),
                     suggested_unit_price=suggested,
                     after_unit_price=suggested,
+                    tax_rate=self._q_rate(item.tax_rate),
+                    price_type=self._stored_price_type(getattr(order, "price_type", None)),
                     order_date=order.order_date,
                 )
             )
         return results
+
+    def _stored_price_type(self, value: Optional[str]) -> Optional[str]:
+        from apps.kuaicaiwu.services.finance_field_snapshots import stored_price_type_for_apply
+
+        return stored_price_type_for_apply(value)
+
+    def _q_rate(self, value) -> Optional[Decimal]:
+        if value is None:
+            return None
+        return Decimal(str(value))
 
     async def create_batch(
         self,
@@ -344,6 +358,8 @@ class PriceSettlementService(AppBaseService):
                     settled_quantity=candidate.settled_quantity,
                     before_unit_price=candidate.before_unit_price,
                     after_unit_price=after_price,
+                    tax_rate=candidate.tax_rate,
+                    price_type=candidate.price_type,
                     delta_amount=delta,
                 )
             batch.total_delta_amount = total_delta
@@ -411,6 +427,8 @@ class PriceSettlementService(AppBaseService):
                     settled_quantity=self._q(line.settled_quantity or 0),
                     before_unit_price=self._q(line.before_unit_price or 0),
                     after_unit_price=self._q(line.after_unit_price or 0),
+                    tax_rate=line.tax_rate,
+                    price_type=line.price_type,
                     delta_amount=self._q(line.delta_amount or 0),
                     finance_adjustment_id=line.finance_adjustment_id,
                     finance_adjustment_type=line.finance_adjustment_type,
@@ -518,6 +536,15 @@ class PriceSettlementService(AppBaseService):
         operator_id: int,
         settled_at,
     ) -> None:
+        from apps.kuaicaiwu.services.finance_field_snapshots import (
+            require_stored_line_price_type,
+        )
+
+        price_type = require_stored_line_price_type(
+            line.price_type,
+            line_id=line.id,
+            source_line_id=line.source_line_id,
+        )
         after_price = self._q(line.after_unit_price or 0)
         if side == "sales":
             item = await SalesOrderItem.get_or_none(
@@ -526,19 +553,15 @@ class PriceSettlementService(AppBaseService):
             if not item:
                 raise NotFoundError(f"销售订单行不存在: {line.source_line_id}")
             qty = Decimal(str(item.order_quantity or 0))
-            from apps.kuaizhizao.models.sales_order import SalesOrder
             from apps.kuaizhizao.utils.sales_price_amount import stored_sales_line_amount
 
-            order = await SalesOrder.get_or_none(
-                tenant_id=tenant_id, id=item.sales_order_id, deleted_at__isnull=True
-            )
             item.unit_price = after_price
             item.total_amount = self._q(
                 stored_sales_line_amount(
                     qty,
                     after_price,
-                    item.tax_rate or 0,
-                    getattr(order, "price_type", None) if order else None,
+                    line.tax_rate if line.tax_rate is not None else 0,
+                    price_type,
                     is_gift=bool(getattr(item, "is_gift", False)),
                 )
             )
@@ -567,22 +590,20 @@ class PriceSettlementService(AppBaseService):
         from apps.kuaicaiwu.services.purchase_settlement import (
             normalize_po_tax_rate_to_percent,
         )
-        from apps.kuaizhizao.models.purchase_order import PurchaseOrder
         from apps.kuaizhizao.utils.purchase_order_line_amounts import (
             load_price_amount_places,
             split_purchase_entered_line,
         )
 
-        order = await PurchaseOrder.get_or_none(
-            tenant_id=tenant_id, id=item.order_id, deleted_at__isnull=True
-        )
         price_places, amount_places = await load_price_amount_places(tenant_id)
-        tax_pct = normalize_po_tax_rate_to_percent(item.tax_rate)
+        tax_pct = normalize_po_tax_rate_to_percent(
+            line.tax_rate if line.tax_rate is not None else 0
+        )
         unit, excl, _tax, _incl = split_purchase_entered_line(
             qty,
             after_price,
             tax_pct,
-            getattr(order, "price_type", None) if order else None,
+            price_type,
             price_places=price_places,
             amount_places=amount_places,
         )
@@ -603,7 +624,9 @@ class PriceSettlementService(AppBaseService):
                 "updated_at",
             ]
         )
-        await self._recalc_purchase_order_total(tenant_id, item.order_id)
+        await self._recalc_purchase_order_total(
+            tenant_id, item.order_id, price_type=price_type
+        )
 
     async def _recalc_sales_order_total(self, tenant_id: int, order_id: int) -> None:
         items = await SalesOrderItem.filter(
@@ -616,7 +639,9 @@ class PriceSettlementService(AppBaseService):
             total_amount=total_amt,
         )
 
-    async def _recalc_purchase_order_total(self, tenant_id: int, order_id: int) -> None:
+    async def _recalc_purchase_order_total(
+        self, tenant_id: int, order_id: int, *, price_type: str
+    ) -> None:
         order = await PurchaseOrder.get_or_none(tenant_id=tenant_id, id=order_id)
         if not order:
             return
@@ -627,7 +652,9 @@ class PriceSettlementService(AppBaseService):
             compute_purchase_order_header_rollup,
         )
 
-        rolled = compute_purchase_order_header_rollup(order, items, amount_places=2)
+        rolled = compute_purchase_order_header_rollup(
+            order, items, amount_places=2, price_type=price_type
+        )
         if rolled is None:
             total_qty = sum(Decimal(str(i.ordered_quantity or 0)) for i in items)
             total_amt = sum(Decimal(str(i.total_price or 0)) for i in items)

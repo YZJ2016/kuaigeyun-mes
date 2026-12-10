@@ -28,7 +28,6 @@ import {
 } from '../../../utils/planListCore';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
 import { DemandComputationSourceCode } from '../../../../../components/linked-document-code/DemandComputationSourceCode';
-import { UNI_TABLE_STACKED_PRIMARY_COLUMN_DEFAULTS } from '../../../../../components/uni-table/stackedPrimaryColumn';
 
 const ComputationHistoryTab: React.FC = () => {
   const { t } = useTranslation();
@@ -130,9 +129,29 @@ const ComputationHistoryTab: React.FC = () => {
         ellipsis: true,
       },
       {
+        title: t('app.kuaizhizao.demandComputation.colSourceName'),
+        key: 'computation_source_label',
+        dataIndex: 'source_label',
+        width: 200,
+        minWidth: 200,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_: unknown, record: DemandComputation) => {
+          const name = String(record.source_label ?? '').trim();
+          return name || null;
+        },
+      },
+      {
         title: t('app.kuaizhizao.demandComputation.colSourceNo'),
+        key: 'demand_code',
         dataIndex: 'demand_code',
-        ...UNI_TABLE_STACKED_PRIMARY_COLUMN_DEFAULTS,
+        width: 196,
+        minWidth: 196,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: false,
         hideInSearch: false,
         sorter: true,
         render: (_: unknown, record: DemandComputation) => (
@@ -142,7 +161,7 @@ const ComputationHistoryTab: React.FC = () => {
             demandId={record.demand_id}
             demandIds={record.demand_ids}
             sourceId={record.source_id}
-            sourceLabel={record.source_label}
+            emptyText=""
           />
         ),
       },
@@ -358,7 +377,7 @@ const ComputationHistoryTab: React.FC = () => {
           }
         }}
         rowKey="id"
-        columnPersistenceId="apps.kuaizhizao.pages.plan-management.demand-computation.ComputationHistoryTab-source-label-v1"
+        columnPersistenceId="apps.kuaizhizao.pages.plan-management.demand-computation.ComputationHistoryTab-source-label-v2"
         viewTypes={['table']}
         showAdvancedSearch
         skipFuzzyPinyinClientFilter

@@ -24,7 +24,6 @@ const OVER_REPORT_MODE_MARKER_COLOR: Record<Exclude<OperationOverReportMode, 'no
   percent: 'orange',
 };
 
-const DEFECT_TYPE_MARKER_COLOR = 'warning';
 const PERSONNEL_MARKER_COLOR = 'cyan';
 const OVERFLOW_MARKER_COLOR = 'default';
 
@@ -97,25 +96,27 @@ export function renderOperationOverReportModeMarker(
 
 export function renderOperationDefectTypeMarkers(
   defectTypes?: DefectTypeMinimal[] | null,
-  maxVisible = 3,
+  _maxVisible?: number,
 ): React.ReactNode {
   const arr = Array.isArray(defectTypes) ? defectTypes : [];
-  if (!arr.length) return '-';
-  const visible = arr.slice(0, maxVisible);
-  const overflow = arr.length - visible.length;
+  const names = arr
+    .map((item) => String(item.name ?? item.code ?? '').trim())
+    .filter(Boolean);
+  if (!names.length) return '-';
+  const label = names.join('、');
   return React.createElement(
-    Space,
-    { size: 'small', wrap: true },
-    ...visible.map((item) =>
-      React.createElement(
-        MarkerTag,
-        { key: item.uuid ?? item.code ?? item.name, color: DEFECT_TYPE_MARKER_COLOR },
-        item.name ?? item.code ?? '-',
-      ),
-    ),
-    overflow > 0
-      ? React.createElement(MarkerTag, { color: OVERFLOW_MARKER_COLOR }, `+${overflow}`)
-      : null,
+    'span',
+    {
+      title: label,
+      style: {
+        display: 'block',
+        minWidth: 0,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+      },
+    },
+    label,
   );
 }
 

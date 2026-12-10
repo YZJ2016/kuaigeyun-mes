@@ -14,7 +14,6 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom';
 import { App, Button, Col, Descriptions, Form, Input, Modal, Result, Row, Space, Spin, Typography } from 'antd';
 import { UniTable } from '../../../../../components/uni-table';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
@@ -247,20 +246,26 @@ const QualityComplaintsPage: React.FC = () => {
       alignProColumns(
         [
           {
+            title: t('app.kuaizhizao.qualityComplaint.colCode'),
+            dataIndex: 'code',
+            key: 'code',
+            width: 196,
+            minWidth: 196,
+            uniTableKeepWidth: true,
+            resizable: false,
+            ellipsis: false,
+            fixed: 'left',
+            render: (_, record) => String(record.code ?? '').trim() || null,
+          },
+          {
             title: t('app.kuaizhizao.qualityComplaint.colTitle'),
             dataIndex: 'title',
             key: 'title',
             minWidth: 200,
             uniTableRemainderFlex: true,
-            uniTablePrimaryFlex: true,
             resizable: false,
-            ellipsis: false,
-            render: (_, record) => (
-              <UniTableStackedPrimaryCell
-                primary={record.title || '-'}
-                secondary={record.code || '-'}
-              />
-            ),
+            ellipsis: true,
+            render: (_, record) => String(record.title ?? '').trim() || null,
           },
           {
             title: t('app.kuaizhizao.qualityComplaint.colBusinessType'),
@@ -956,7 +961,7 @@ const QualityComplaintsPage: React.FC = () => {
   return (
     <ListPageTemplate>
       <UniTable<QualityComplaint>
-        columnPersistenceId="apps.kuaizhizao.pages.quality-management.quality-complaints-width-v4"
+        columnPersistenceId="apps.kuaizhizao.pages.quality-management.quality-complaints-width-v5"
         showAdvancedSearch
         skipFuzzyPinyinClientFilter
         permissionResource={RESOURCE}

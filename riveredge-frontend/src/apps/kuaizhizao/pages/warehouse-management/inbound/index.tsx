@@ -588,6 +588,48 @@ function renderInboundRowActions(nodes: React.ReactNode[], keyPrefix: string): R
   return nodes;
 }
 
+/**
+ * 叠列标题用的往来类型。与 resolveInboundStackedPrimary 的分支一致：
+ * 客户、供应商优先，其次工单（含委外工单），再仓库。
+ * 一种单据对不上这五个名称时返回 null，列标题保持「主体 / 单号」。
+ */
+type InboundListPartyKind = 'customer' | 'supplier' | 'work_order' | 'warehouse';
+
+const INBOUND_LIST_PARTY_TITLE_KEY: Record<InboundListPartyKind, string> = {
+  customer: 'app.kuaizhizao.warehouseInbound.col.customer',
+  supplier: 'app.kuaizhizao.warehouseInbound.col.supplier',
+  work_order: 'app.kuaizhizao.warehouseCommon.colWorkOrder',
+  warehouse: 'app.kuaizhizao.warehouseCommon.colWarehouse',
+};
+
+function inboundListPartyKind(receiptType: string): InboundListPartyKind | null {
+  switch (receiptType) {
+    case 'sales_return':
+    case 'customer_material':
+      return 'customer';
+    case 'purchase':
+      return 'supplier';
+    case 'finished_goods':
+    case 'semi_finished_goods':
+    case 'production_return':
+    case 'outsource_receipt':
+    case 'outsource_material_return':
+    case 'outsource_product_return':
+      return 'work_order';
+    case 'other_inbound':
+    case 'material_return':
+      return 'warehouse';
+    default:
+      return null;
+  }
+}
+
+function inboundStackedPartyColumnTitle(t: (key: string) => string, receiptType: string): string {
+  const kind = inboundListPartyKind(receiptType);
+  if (!kind) return t('app.kuaizhizao.warehouseInbound.col.subjectDocNo');
+  return t(INBOUND_LIST_PARTY_TITLE_KEY[kind]);
+}
+
 const InboundPage: React.FC<InboundHubPageProps> = ({
   fixedReceiptType,
   scopedReceiptTypes,
@@ -1991,7 +2033,7 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
       formItemProps: formDateRangeFormItemProps,
     },
     {
-      title: t('app.kuaizhizao.warehouseInbound.col.subjectDocNo'),
+      title: inboundStackedPartyColumnTitle(t, receiptTypeFilter),
       key: 'receipt_code',
       dataIndex: ['receipt_code', 'return_code'],
       width: 200,
@@ -2340,6 +2382,7 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
     inboundPerms,
     packingBindingPerms.canRead,
     showAmount,
+    receiptTypeFilter,
   ],
   );
 

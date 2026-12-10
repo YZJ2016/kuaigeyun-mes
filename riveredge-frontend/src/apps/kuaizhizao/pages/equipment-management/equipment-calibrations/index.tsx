@@ -48,7 +48,6 @@ import {
   resolveAssetWorkflowListParams,
 } from '../../../utils/equipmentListCore';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { MEASURING_INSTRUMENT_NATURE } from '../measuring-instruments/measuringInstrumentConstants';
 import {
   EQUIPMENT_CALIBRATION_LIST_PATH,
@@ -264,20 +263,27 @@ const EquipmentCalibrationsPage: React.FC = () => {
         search: { order: 30 } as ProColumns['search'],
       },
       {
+        title: t(`${P}.colEquipmentCode`),
+        dataIndex: 'equipment_code',
+        key: 'equipment_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => String(r.equipment_code ?? '').trim() || null,
+      },
+      {
         title: t(`${P}.colEquipmentName`),
         dataIndex: 'equipment_name',
-        minWidth: 200,
-        uniTablePrimaryFlex: true,
+        key: 'equipment_name',
+        minWidth: 160,
         uniTableRemainderFlex: true,
         resizable: false,
-        ellipsis: false,
+        ellipsis: true,
         hideInSearch: true,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.equipment_name ?? '') || '-'}
-            secondary={String(r.equipment_code ?? '') || '-'}
-          />
-        ),
+        render: (_, r) => String(r.equipment_name ?? '').trim() || null,
       },
       {
         title: t(`${P}.colCalibrationDate`),
@@ -488,7 +494,7 @@ const EquipmentCalibrationsPage: React.FC = () => {
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.equipmentCalibrations)}
         headerTitle={t(`${P}.title`)}
-        columnPersistenceId="apps.kuaizhizao.pages.equipment-management.equipment-calibrations-width-v4"
+        columnPersistenceId="apps.kuaizhizao.pages.equipment-management.equipment-calibrations-width-v5"
         actionRef={actionRef}
         enableRowSelection
         selectedRowKeys={selectedRowKeys}

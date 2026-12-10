@@ -48,6 +48,8 @@ export interface DocumentPushPreviewItem {
   unit?: string;
   quantity: number;
   pushed_quantity: number;
+  /** 不含超收容差的默认可入数量；上限仍是 max_push_quantity */
+  base_push_quantity?: number;
   max_push_quantity: number;
   supplier_id?: number;
   unit_price?: number;

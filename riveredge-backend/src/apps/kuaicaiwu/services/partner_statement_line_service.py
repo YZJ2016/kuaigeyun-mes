@@ -26,16 +26,27 @@ def _q_money(value: Any) -> Decimal:
     return Decimal(str(value or 0)).quantize(_MONEY, rounding=ROUND_HALF_UP)
 
 
+def _stored_money(line: Dict[str, Any], key: str) -> Optional[Decimal]:
+    """行上显式写下的空金额保持空。缺这个键时仍按 0 量化，和原来未传该字段一致。"""
+    if key in line and line.get(key) is None:
+        return None
+    return _q_money(line.get(key))
+
+
 def _material_line_basis_amount(
     item: Dict[str, Any],
     amount_basis: str,
-) -> tuple[Decimal, Dict[str, float]]:
+) -> tuple[Optional[Decimal], Dict[str, float]]:
     """物料行金额与单据头同一口径：有未税和价税就取已保存字段，否则用该行唯一金额。"""
     if item.get("amount_excluding_tax") is None or item.get("amount_including_tax") is None:
-        return _q_money(item.get("amount") or 0), {}
+        amount = item.get("amount")
+        if amount is None:
+            return None, {}
+        return _q_money(amount), {}
     excl = _q_money(item.get("amount_excluding_tax"))
     incl = _q_money(item.get("amount_including_tax"))
-    tax = _q_money(item.get("tax_amount") or 0)
+    tax_raw = item.get("tax_amount")
+    tax = None if tax_raw is None else _q_money(tax_raw)
     active = active_stored_amount(
         excl,
         incl,
@@ -45,7 +56,7 @@ def _material_line_basis_amount(
         incl = excl
     return active, {
         "amount_excluding_tax": float(excl),
-        "tax_amount": float(tax),
+        "tax_amount": None if tax is None else float(tax),
         "amount_including_tax": float(incl),
     }
 
@@ -136,6 +147,7 @@ class PartnerStatementLineService:
 
             for idx, it in enumerate(items):
                 line_amount, tax_parts = _material_line_basis_amount(it, amount_basis)
+                amount_value = None if line_amount is None else float(line_amount)
                 row = {
                     **{k: v for k, v in ln.items() if k not in header_only},
                     "line_kind": PARTNER_STATEMENT_LINE_KIND_MATERIAL,
@@ -147,16 +159,16 @@ class PartnerStatementLineService:
                     "material_spec": it.get("material_spec"),
                     "unit": it.get("unit"),
                     "quantity": it.get("quantity"),
-                    "doc_amount": float(line_amount),
+                    "doc_amount": amount_value,
                     "prior_stated_amount": 0.0,
-                    "statement_amount": float(line_amount),
-                    "remaining_amount": float(line_amount),
-                    "debit": 0.0 if is_credit else float(line_amount),
-                    "credit": float(line_amount) if is_credit else 0.0,
+                    "statement_amount": amount_value,
+                    "remaining_amount": amount_value,
+                    "debit": 0.0 if is_credit else amount_value,
+                    "credit": amount_value if is_credit else 0.0,
                     "doc_type_label": doc_type,
                     **tax_parts,
                 }
-                row["invoiceable_amount"] = float(line_amount)
+                row["invoiceable_amount"] = amount_value
                 out.append(row)
         return out
 
@@ -168,7 +180,31 @@ class PartnerStatementLineService:
         *,
         amount_basis: str,
         is_read_only: bool = False,
+        tax_map: Optional[Dict[tuple, Any]] = None,
     ) -> None:
+        from apps.kuaicaiwu.services.finance_field_snapshots import (
+            EMPTY_LINE_TAX,
+            load_statement_line_tax_map,
+            normalize_statement_source_doc_type,
+            statement_line_source_key,
+        )
+
+        existing_rows = await PartnerStatementLine.filter(
+            tenant_id=tenant_id,
+            statement_id=statement.id,
+        ).all()
+        preserved_tax = {
+            statement_line_source_key(
+                {
+                    "source_doc_type": row.source_doc_type,
+                    "source_doc_id": row.source_doc_id,
+                    "source_line_id": row.source_line_id,
+                }
+            ): row
+            for row in existing_rows
+        }
+        if tax_map is None:
+            tax_map = await load_statement_line_tax_map(tenant_id, lines)
         await PartnerStatementLine.filter(
             tenant_id=tenant_id,
             statement_id=statement.id,
@@ -186,24 +222,41 @@ class PartnerStatementLineService:
                 else:
                     doc_date = date.fromisoformat(str(doc_date_raw)[:10])
 
-            stmt_amt = _q_money(ln.get("statement_amount") or 0)
+            stmt_amt = _stored_money(ln, "statement_amount")
             inv_occ = _q_money(ln.get("invoice_occupied_amount") or 0)
-            raw_invoiceable = ln.get("invoiceable_amount")
-            invoiceable = (
-                _q_money(raw_invoiceable)
-                if raw_invoiceable is not None
-                else max(stmt_amt - inv_occ, Decimal("0"))
-            )
+            if "invoiceable_amount" in ln and ln.get("invoiceable_amount") is None:
+                invoiceable = None
+            elif ln.get("invoiceable_amount") is not None:
+                invoiceable = _q_money(ln.get("invoiceable_amount"))
+            elif stmt_amt is None:
+                invoiceable = None
+            else:
+                invoiceable = max(stmt_amt - inv_occ, Decimal("0"))
             src_doc_type = str(
                 ln.get("source_doc_type") or _normalize_source_doc_type(ln.get("doc_type"))
             )
             src_doc_id = int(ln.get("source_doc_id") or ln.get("doc_id") or 0)
             src_line_id = int(ln.get("source_line_id") or 0)
-            src_key = (src_doc_type, src_doc_id, src_line_id)
+            tax_key = (
+                normalize_statement_source_doc_type(src_doc_type),
+                src_doc_id,
+                src_line_id,
+            )
+            src_key = tax_key
             while src_key in seen_src_keys:
                 src_line_id = -(sort_index) if src_line_id == 0 else src_line_id + 1000000
                 src_key = (src_doc_type, src_doc_id, src_line_id)
             seen_src_keys.add(src_key)
+            preserved = preserved_tax.get(tax_key)
+            fresh_tax = tax_map.get(tax_key, EMPTY_LINE_TAX)
+            if preserved is not None:
+                line_tax_rate = preserved.tax_rate
+                line_untaxed_amount = preserved.untaxed_amount
+                line_tax_amount = preserved.tax_amount
+            else:
+                line_tax_rate = fresh_tax.tax_rate
+                line_untaxed_amount = fresh_tax.untaxed_amount
+                line_tax_amount = fresh_tax.tax_amount
 
             await PartnerStatementLine.create(
                 tenant_id=tenant_id,
@@ -221,20 +274,30 @@ class PartnerStatementLineService:
                 unit=ln.get("unit"),
                 quantity=ln.get("quantity"),
                 amount_basis=amount_basis,
-                doc_amount=_q_money(ln.get("doc_amount")),
+                tax_rate=line_tax_rate,
+                untaxed_amount=line_untaxed_amount,
+                tax_amount=line_tax_amount,
+                doc_amount=_stored_money(ln, "doc_amount"),
                 prior_stated_amount=_q_money(ln.get("prior_stated_amount")),
                 statement_amount=stmt_amt,
-                remaining_amount=_q_money(ln.get("remaining_amount")),
+                remaining_amount=_stored_money(ln, "remaining_amount"),
                 invoice_occupied_amount=inv_occ,
                 invoiceable_amount=invoiceable,
-                debit=_q_money(ln.get("debit")),
-                credit=_q_money(ln.get("credit")),
+                debit=_stored_money(ln, "debit"),
+                credit=_stored_money(ln, "credit"),
                 doc_type_label=str(ln.get("doc_type") or ln.get("doc_type_label") or ""),
                 is_read_only=is_read_only,
                 reconciliation_complete=bool(ln.get("reconciliation_complete")),
                 sort_index=sort_index,
                 line_snapshot=ln,
             )
+
+    async def stored_tax_rows(self, tenant_id: int, statement_id: int):
+        return await PartnerStatementLine.filter(
+            tenant_id=tenant_id,
+            statement_id=statement_id,
+            deleted_at__isnull=True,
+        ).order_by("sort_index", "id").all()
 
     async def list_line_dicts(self, tenant_id: int, statement_id: int) -> List[Dict[str, Any]]:
         rows = await PartnerStatementLine.filter(
@@ -257,14 +320,22 @@ class PartnerStatementLineService:
                 "material_spec": r.material_spec,
                 "unit": r.unit,
                 "quantity": float(r.quantity) if r.quantity is not None else None,
-                "doc_amount": float(r.doc_amount),
+                "tax_rate": float(r.tax_rate) if r.tax_rate is not None else None,
+                "untaxed_amount": float(r.untaxed_amount) if r.untaxed_amount is not None else None,
+                "tax_amount": float(r.tax_amount) if r.tax_amount is not None else None,
+                "amount_excluding_tax": (
+                    float(r.untaxed_amount) if r.untaxed_amount is not None else None
+                ),
+                "doc_amount": float(r.doc_amount) if r.doc_amount is not None else None,
                 "prior_stated_amount": float(r.prior_stated_amount),
-                "statement_amount": float(r.statement_amount),
-                "remaining_amount": float(r.remaining_amount),
+                "statement_amount": float(r.statement_amount) if r.statement_amount is not None else None,
+                "remaining_amount": float(r.remaining_amount) if r.remaining_amount is not None else None,
                 "invoice_occupied_amount": float(r.invoice_occupied_amount),
-                "invoiceable_amount": float(r.invoiceable_amount),
-                "debit": float(r.debit),
-                "credit": float(r.credit),
+                "invoiceable_amount": (
+                    float(r.invoiceable_amount) if r.invoiceable_amount is not None else None
+                ),
+                "debit": float(r.debit) if r.debit is not None else None,
+                "credit": float(r.credit) if r.credit is not None else None,
                 "doc_type": r.doc_type_label,
                 "is_read_only": r.is_read_only,
                 "reconciliation_complete": bool(r.reconciliation_complete),

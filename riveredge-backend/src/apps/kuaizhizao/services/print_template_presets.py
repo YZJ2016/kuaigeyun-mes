@@ -955,6 +955,124 @@ async def upgrade_purchase_order_print_tax_inclusive_amount(tenant_id: int) -> i
     return upgraded
 
 
+def _walk_print_schema_blocks(blocks: object, visit) -> None:
+    if not isinstance(blocks, list):
+        return
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        visit(block)
+        _walk_print_schema_blocks(block.get("blocks"), visit)
+        cols = block.get("cols")
+        if isinstance(cols, list):
+            for col in cols:
+                if isinstance(col, dict):
+                    _walk_print_schema_blocks(col.get("blocks"), visit)
+
+
+def _is_legacy_sales_print_totals_line(content: str) -> bool:
+    text = content.strip()
+    if "total_amount_uppercase" in text:
+        return False
+    if "价税合计" in text or "优惠" in text:
+        return False
+    if not text.startswith("总数量："):
+        return False
+    if "total_amount" not in text:
+        return False
+    return "总金额" in text or "合同总额" in text
+
+
+def patch_sales_print_discount_totals(schema: dict) -> bool:
+    """销售订单/销售合同合计区缺少价税合计和优惠时补上，并去掉大写标签上另拼的元/圆。"""
+    from apps.kuaizhizao.print.designer_presets import SALES_PRINT_TOTALS_TEXT
+
+    texts: list[str] = []
+
+    def collect(block: dict) -> None:
+        if block.get("type") == "text":
+            texts.append(str(block.get("content") or ""))
+
+    _walk_print_schema_blocks(schema.get("blocks"), collect)
+    blob = "\n".join(texts)
+    if "价税合计" in blob and "优惠" in blob:
+        return False
+
+    changed = False
+
+    def visit(block: dict) -> None:
+        nonlocal changed
+        if block.get("type") != "text":
+            return
+        content = str(block.get("content") or "")
+        if _is_legacy_sales_print_totals_line(content):
+            if content != SALES_PRINT_TOTALS_TEXT:
+                block["content"] = SALES_PRINT_TOTALS_TEXT
+                changed = True
+            return
+        if "total_amount_uppercase" in content and ("元" in content or "圆" in content):
+            cleaned = content.replace("元", "").replace("圆", "")
+            if cleaned != content:
+                block["content"] = cleaned
+                changed = True
+
+    _walk_print_schema_blocks(schema.get("blocks"), visit)
+    return changed
+
+
+async def upgrade_sales_print_discount_totals(
+    tenant_id: int,
+    document_type: str | None = None,
+) -> int:
+    """已落地的销售订单、销售合同打印模板：合计区补价税合计与优惠并重编译。"""
+    from apps.kuaizhizao.print.red_voucher_presets import recompile_designer_schema
+
+    document_types = (
+        (document_type,)
+        if document_type in ("sales_order", "sales_contract")
+        else ("sales_order", "sales_contract")
+    )
+    upgraded = 0
+    for current_type in document_types:
+        templates = await PrintTemplate.filter(
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+            config__contains={"document_type": current_type},
+        ).all()
+        for tpl in templates:
+            config_raw = tpl.config
+            if not isinstance(config_raw, dict):
+                continue
+            schema = config_raw.get("designer_schema")
+            if not isinstance(schema, dict):
+                continue
+            schema_copy = copy.deepcopy(schema)
+            if not patch_sales_print_discount_totals(schema_copy):
+                continue
+            try:
+                compiled = recompile_designer_schema(schema_copy)
+            except Exception as e:
+                logger.warning(
+                    "编译销售打印模板失败 tenant={} code={}: {}",
+                    tenant_id,
+                    tpl.code,
+                    e,
+                )
+                continue
+            next_config = dict(config_raw)
+            next_config["designer_schema"] = schema_copy
+            tpl.config = next_config
+            tpl.content = compiled
+            await tpl.save()
+            upgraded += 1
+            logger.info(
+                "销售打印模板已补价税合计与优惠 tenant={} code={}",
+                tenant_id,
+                tpl.code,
+            )
+    return upgraded
+
+
 def _schema_supports_site_name_banner(schema: dict) -> bool:
     if str(schema.get("cardKind") or "").strip():
         return False
@@ -1731,6 +1849,10 @@ async def load_kuaizhizao_print_template_presets(tenant_id: int) -> int:
         created += await upgrade_purchase_order_print_tax_inclusive_amount(tenant_id)
     except Exception as e:
         logger.warning("升级采购订单打印含税金额失败 tenant={}: {}", tenant_id, e)
+    try:
+        created += await upgrade_sales_print_discount_totals(tenant_id)
+    except Exception as e:
+        logger.warning("升级销售打印价税合计与优惠失败 tenant={}: {}", tenant_id, e)
     try:
         created += await upgrade_print_site_name_header(tenant_id)
     except Exception as e:

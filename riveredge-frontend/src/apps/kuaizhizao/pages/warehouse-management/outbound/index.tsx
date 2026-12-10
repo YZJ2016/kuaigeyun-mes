@@ -235,6 +235,42 @@ const OUTBOUND_WORKFLOW_APPROVED_STATUSES = ['已通过', '审核通过', 'appro
 const OUTBOUND_WORKFLOW_REJECTED_STATUSES = ['已驳回', '审核驳回', 'rejected', 'REJECTED'];
 const PURCHASE_RETURN_RESOURCE = 'kuaizhizao:purchase-return';
 
+/**
+ * 叠列标题用的往来类型。与 resolveOutboundStackedPrimary 的分支一致：
+ * 采购退货为供应商，销售出库为客户，有工单号（含委外发料）为工单，借料单为借料人。
+ * 一种单据对不上这五个名称时返回 null，列标题保持「主体 / 单号」。
+ */
+type OutboundListPartyKind = 'customer' | 'supplier' | 'work_order' | 'borrower';
+
+const OUTBOUND_LIST_PARTY_TITLE_KEY: Record<OutboundListPartyKind, string> = {
+  customer: 'app.kuaizhizao.warehouseOutbound.col.customer',
+  supplier: 'app.kuaizhizao.warehouseInbound.col.supplier',
+  work_order: 'app.kuaizhizao.warehouseCommon.colWorkOrder',
+  borrower: 'app.kuaizhizao.materialBorrow.col.borrower',
+};
+
+function outboundListPartyKind(outboundType: string): OutboundListPartyKind | null {
+  switch (outboundType) {
+    case 'sales_delivery':
+      return 'customer';
+    case 'purchase_return':
+      return 'supplier';
+    case 'production_picking':
+    case 'outsource_issue':
+      return 'work_order';
+    case 'material_borrow':
+      return 'borrower';
+    default:
+      return null;
+  }
+}
+
+function outboundStackedPartyColumnTitle(t: (key: string) => string, outboundType: string): string {
+  const kind = outboundListPartyKind(outboundType);
+  if (!kind) return t('app.kuaizhizao.warehouseOutbound.col.subjectDocNo');
+  return t(OUTBOUND_LIST_PARTY_TITLE_KEY[kind]);
+}
+
 const OutboundPage: React.FC<OutboundHubPageProps> = ({
   fixedOutboundType,
   scopedOutboundTypes,
@@ -1980,7 +2016,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
   const columns: ProColumns<OutboundOrder>[] = useMemo(
     () => alignProColumns<OutboundOrder>([
     {
-      title: t('app.kuaizhizao.warehouseOutbound.col.subjectDocNo'),
+      title: outboundStackedPartyColumnTitle(t, outboundTypeFilter),
       key: 'subject_doc',
       dataIndex: ['delivery_code', 'picking_code'],
       width: 200,
@@ -2349,6 +2385,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       handleSalesDeliveryAuditSuccess,
       hideRowExecutionActions,
       showAmount,
+      outboundTypeFilter,
     ],
   );
 

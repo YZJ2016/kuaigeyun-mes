@@ -1,12 +1,15 @@
 import type { FieldPermissionPolicy } from '../../../../services/role';
 import type { MenuTree } from '../../../../services/menu';
-import { canonicalizeFieldName } from '../../../../utils/fieldMaskPermission';
+import { canonicalizeFieldName, resolvePolicyKind } from '../../../../utils/fieldMaskPermission';
 import {
   filterDataResourceOptions,
   type DataPermissionFilterMode,
   type ResourceOption,
 } from './dataPermissionFilters';
 import { normalizeResourceKey } from './roleGrantedResourceScope';
+
+/** 与 fieldMaskPermission 的策略类一致：金额、客商。 */
+export type FieldKindFilter = 'amount' | 'party_name';
 
 function policyRowKey(resource: string, fieldName: string): string {
   return `${normalizeResourceKey(resource)}::${canonicalizeFieldName(fieldName)}`;
@@ -40,7 +43,8 @@ export function filterVisibleFieldPolicyIndexes(
   mode: DataPermissionFilterMode,
   target: string,
   keyword: string,
-  fieldLabelResolver: (item: FieldPermissionPolicy) => string
+  fieldLabelResolver: (item: FieldPermissionPolicy) => string,
+  fieldKind?: FieldKindFilter | ''
 ): number[] {
   if (grantedResourceKeys.size === 0) return [];
 
@@ -72,7 +76,7 @@ export function filterVisibleFieldPolicyIndexes(
       const fieldHit = label.includes(kw) || fieldName.includes(kw);
       if (resourceHit || fieldHit) indexes.push(idx);
     });
-    return indexes;
+    return narrowFieldIndexesByKind(policies, indexes, fieldKind);
   }
 
   const indexes: number[] = [];
@@ -80,5 +84,14 @@ export function filterVisibleFieldPolicyIndexes(
     const nk = normalizeResourceKey(item.resource || '');
     if (grantedResourceKeys.has(nk) && allowedResources.has(nk)) indexes.push(idx);
   });
-  return indexes;
+  return narrowFieldIndexesByKind(policies, indexes, fieldKind);
+}
+
+function narrowFieldIndexesByKind(
+  policies: FieldPermissionPolicy[],
+  indexes: number[],
+  fieldKind?: FieldKindFilter | ''
+): number[] {
+  if (fieldKind !== 'amount' && fieldKind !== 'party_name') return indexes;
+  return indexes.filter((idx) => resolvePolicyKind(policies[idx]?.field_name) === fieldKind);
 }

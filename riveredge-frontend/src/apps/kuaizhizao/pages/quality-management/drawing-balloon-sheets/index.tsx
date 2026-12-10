@@ -107,7 +107,7 @@ const DrawingBalloonSheetsPage: React.FC = () => {
         ellipsis: true,
         uniTableRemainderFlex: true,
       },
-      buildQualityInspectionListMaterialColumn(t),
+      ...buildQualityInspectionListMaterialColumn(t),
       ...buildQualityInspectionListMaterialHiddenColumns(t),
       ...buildDocumentAuditColumns(t),
       {
@@ -193,7 +193,7 @@ const DrawingBalloonSheetsPage: React.FC = () => {
           actionRef={actionRef}
           rowKey="id"
           permissionResource={RESOURCE}
-          columnPersistenceId="kuaizhizao-drawing-balloon-sheets-v2"
+          columnPersistenceId="kuaizhizao-drawing-balloon-sheets-v3"
           columns={columns}
           search={{ labelWidth: 'auto' }}
           form={{ syncToUrl: false }}

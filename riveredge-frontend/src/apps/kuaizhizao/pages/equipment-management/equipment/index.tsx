@@ -101,7 +101,6 @@ import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-manageme
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import {
   buildKeepWidthColumn,
-  buildLedgerNameCodeRemainderColumn,
 } from '../shared/equipmentTableColumns';
 import {
   formDateFormItemProps,
@@ -909,9 +908,31 @@ const EquipmentPage: React.FC = () => {
       hideInTable: true,
       search: { order: 25 } as ProColumns['search'],
     },
-    buildLedgerNameCodeRemainderColumn<Equipment>(t('app.kuaizhizao.equipment.colNameCode'), {
-      searchOrder: 30,
-    }),
+    {
+      title: t('app.kuaizhizao.equipment.colCode'),
+      dataIndex: 'code',
+      key: 'code',
+      width: 160,
+      minWidth: 160,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: false,
+      fixed: 'left',
+      sorter: true,
+      search: { order: 30 } as ProColumns['search'],
+      render: (_, record) => String(record.code ?? '').trim() || null,
+    },
+    {
+      title: t('app.kuaizhizao.equipment.colName'),
+      dataIndex: 'name',
+      key: 'name',
+      minWidth: 160,
+      uniTableRemainderFlex: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, record) => String(record.name ?? '').trim() || null,
+    },
     {
       title: t('app.kuaizhizao.equipment.colPhoto'),
       dataIndex: 'photo_file_uuid',
@@ -1449,7 +1470,7 @@ const EquipmentPage: React.FC = () => {
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('kuaizhizao.equipmentLedger')}
           headerTitle={t('app.kuaizhizao.equipment.title')}
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.equipment-plant-col-v1"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.equipment-plant-col-v2"
           actionRef={actionRef}
           formRef={searchFormRef}
           rowKey="uuid"

@@ -10,7 +10,6 @@ import { equipmentApi } from '../../../../services/equipment';
 import { formatDateTime, todaySiteDateString } from '../../../../../../utils/format';
 import { downloadRecordsAsXlsx } from '../../../../../../utils/exportRecordsXlsx';
 import { fetchAllListItems } from '../../../../../../utils/fetchAllListPages';
-import { UniTableStackedPrimaryCell } from '../../../../../../components/uni-table/stackedPrimaryColumn';
 import {
   EquipmentMasterDetailDrawer,
   useEquipmentDetailDrawer,
@@ -103,17 +102,35 @@ const MeasuringInstrumentCalibrationRemindersPage: React.FC = () => {
   const columns: ProColumns<CalibrationReminder>[] = useMemo(
     () => [
       {
+        title: t(`${P}.colInstrumentCode`),
+        dataIndex: 'equipment_code',
+        key: 'equipment_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => String(r.equipment_code ?? '').trim() || null,
+      },
+      {
         title: t(`${P}.colInstrumentName`),
         dataIndex: 'equipment_name',
-        uniTablePrimaryFlex: true,
+        key: 'equipment_name',
+        minWidth: 160,
+        uniTableRemainderFlex: true,
+        resizable: false,
+        ellipsis: true,
         hideInSearch: true,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.equipment_name ?? '') || '-'}
-            secondary={String(r.equipment_code ?? '') || '-'}
-            onPrimaryClick={() => handleDetail(r)}
-          />
-        ),
+        render: (_, r) => {
+          const name = String(r.equipment_name ?? '').trim();
+          if (!name) return null;
+          return (
+            <Button type="link" size="small" onClick={() => handleDetail(r)}>
+              {name}
+            </Button>
+          );
+        },
       },
       {
         title: t(`${P}.colDueDate`),
@@ -242,7 +259,7 @@ const MeasuringInstrumentCalibrationRemindersPage: React.FC = () => {
     <>
       <ListPageTemplate>
         <UniTable<CalibrationReminder>
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.measuring-instruments.calibration-reminders-v4"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.measuring-instruments.calibration-reminders-v5"
           showAdvancedSearch
           skipFuzzyPinyinClientFilter
           pinnedTabsField="due_type"

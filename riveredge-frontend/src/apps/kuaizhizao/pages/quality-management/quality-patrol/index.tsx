@@ -397,14 +397,14 @@ const QualityPatrolPage: React.FC = () => {
   const columns = useMemo(() => {
     const cols: ProColumns<QualityPatrolRow>[] = [
       buildQualityInspectionListCodeColumn(t),
-      buildQualityInspectionListKindColumn(t),
+      ...buildQualityInspectionListKindColumn(t),
       {
         title: t('app.kuaizhizao.quality.common.columns.inspectionKind'),
         key: 'inspection_plan_summary',
         search: false,
         render: (_, row) => renderQualityInspectionPlanSummary(row as Record<string, unknown>, t),
       },
-      buildQualityInspectionListMaterialColumn(t),
+      ...buildQualityInspectionListMaterialColumn(t),
       ...buildQualityInspectionListMaterialHiddenColumns(t),
       {
         title: t('app.kuaizhizao.quality.patrol.workshop', { defaultValue: '车间' }),
@@ -940,7 +940,7 @@ const QualityPatrolPage: React.FC = () => {
         actionRef={actionRef}
         columns={columns}
         rowKey="id"
-        columnPersistenceId="kuaizhizao-quality-patrol-v2"
+        columnPersistenceId="kuaizhizao-quality-patrol-v4"
         permissionResource={RESOURCE}
         search={{ labelWidth: 'auto' }}
         form={{ syncToUrl: false }}

@@ -103,6 +103,17 @@ def max_remaining_after_tolerance(
     return remaining if remaining > 0 else Decimal("0")
 
 
+def default_receipt_quantity(unreceived: Decimal, receivable_cap: Decimal) -> Decimal:
+    """采购入库默认数量是未入数量；容差后可收量只作为上限。"""
+    unreceived_dec = Decimal(str(unreceived or 0))
+    if unreceived_dec < 0:
+        unreceived_dec = Decimal("0")
+    cap = Decimal(str(receivable_cap or 0))
+    if cap <= 0:
+        return Decimal("0")
+    return min(unreceived_dec, cap)
+
+
 async def max_pushable_with_issue_tolerance(
     tenant_id: int,
     *,

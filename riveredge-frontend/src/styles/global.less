@@ -885,7 +885,6 @@
   justify-content: flex-end;
   align-items: center;
   gap: 12px;
-  opacity: 0.8;
   pointer-events: none;
 }
 
@@ -903,11 +902,13 @@
   outline: 1px solid currentColor;
   outline-offset: -6px;
   background: transparent;
-  font-family: 'Xiangcui Kesong Stamp', 'Xiangcui Kesong', '香萃刻宋', serif;
+  font-family: "宋体", SimSun, "Songti SC", STSong, "Noto Serif SC", serif;
+  font-weight: 700;
   user-select: none;
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='116' height='54'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.35' numOctaves='1' seed='2'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 28 -8'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='116' height='54'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.35' numOctaves='1' seed='2'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 28 -8'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   mask-size: 100% 100%;
+  -webkit-mask-size: 100% 100%;
 }
 
 .sales-order-basic-stamp-title,
@@ -917,8 +918,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1;
-  font-weight: 400;
+  font-weight: 700;
   letter-spacing: 0.02em;
+  transform: scale(0.8);
+  transform-origin: center center;
 }
 
 .sales-order-basic-stamp--wide {
@@ -2504,6 +2507,20 @@ code {
   }
   &::-webkit-scrollbar-corner {
     background: transparent;
+  }
+}
+
+/* 组织站点与平台登录配置页签：仍由页签主体滚动，只隐藏滚动条。其它页继续用 .scrollbar-like-modal。 */
+.login-config-hide-scrollbar {
+  .multi-tab-list-page-card.ant-card > .ant-card-body.multi-tab-list-page-card-body {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+
+    &::-webkit-scrollbar {
+      display: none !important;
+      width: 0;
+      height: 0;
+    }
   }
 }
 

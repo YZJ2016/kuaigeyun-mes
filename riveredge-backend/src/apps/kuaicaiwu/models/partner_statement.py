@@ -31,6 +31,17 @@ class PartnerStatement(BaseModel):
     partner_name = fields.CharField(max_length=200, description="往来单位名称")
     partner_type = fields.CharField(max_length=20, description="单位类型 (Customer/Supplier)")
 
+    # 保存时写入。合同只在全部来源出库单同属一份合同时有值。
+    department_id = fields.IntField(null=True, description="经办部门ID")
+    department_name = fields.CharField(max_length=200, null=True, description="经办部门名称")
+    owner_user_id = fields.IntField(null=True, description="归属人ID")
+    owner_user_name = fields.CharField(max_length=100, null=True, description="归属人姓名")
+    owner_role = fields.CharField(
+        max_length=20, null=True, description="归属人角色 salesman 业务员 / buyer 采购员"
+    )
+    contract_id = fields.IntField(null=True, description="销售合同ID，与销售订单 contract_id 同口径")
+    contract_code = fields.CharField(max_length=50, null=True, description="销售合同编码快照")
+
     statement_period = fields.CharField(max_length=20, description="对账周期 (YYYY-MM)")
     start_date = fields.DateField(description="开始日期")
     end_date = fields.DateField(description="结束日期")

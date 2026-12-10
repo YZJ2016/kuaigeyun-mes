@@ -2215,6 +2215,53 @@ _dispatch_kuaioa_training_plan = _make_kuaioa_dispatch(
 )
 
 
+async def _dispatch_engineering_bom(
+    action: str,
+    *,
+    tenant_id: int,
+    entity_id: int,
+    user_id: int,
+    reason: Optional[str],
+    payload: Optional[Dict[str, Any]] = None,
+) -> Any:
+    from apps.master_data.services.material_service import MaterialService
+
+    recursive = bool((payload or {}).get("recursive"))
+    if action == "submit":
+        return await MaterialService.submit_engineering_bom(
+            tenant_id, entity_id, user_id, recursive=recursive
+        )
+    if action == "approve":
+        return await MaterialService.decide_engineering_bom(
+            tenant_id,
+            entity_id,
+            user_id,
+            approved=True,
+            reason=reason,
+            recursive=recursive,
+        )
+    if action == "reject":
+        return await MaterialService.decide_engineering_bom(
+            tenant_id,
+            entity_id,
+            user_id,
+            approved=False,
+            reason=reason,
+            recursive=recursive,
+        )
+    if action == "withdraw":
+        return await MaterialService.withdraw_engineering_bom(tenant_id, entity_id, user_id)
+    if action == "revoke":
+        return await MaterialService.revoke_engineering_bom(
+            tenant_id,
+            entity_id,
+            user_id,
+            recursive=recursive,
+            reason=reason,
+        )
+    _unsupported("engineering_bom", action)
+
+
 HANDLERS: Dict[str, DispatchFn] = {
     "sales_order": _dispatch_sales_order,
     "sales_order_change": _dispatch_sales_order_change,
@@ -2261,6 +2308,7 @@ HANDLERS: Dict[str, DispatchFn] = {
     "lab_request": _dispatch_lab_request,
     "production_file": _dispatch_production_file,
     "engineering_drawing": _dispatch_engineering_drawing,
+    "engineering_bom": _dispatch_engineering_bom,
     "trial_flow": _dispatch_trial_flow,
     "rework_order": _dispatch_rework_order,
     "quality_complaint": _dispatch_quality_complaint,

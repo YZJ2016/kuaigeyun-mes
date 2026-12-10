@@ -73,6 +73,48 @@ function DocumentStamp({
   );
 }
 
+/** 基本信息表格右上的印章。打印次数不传则不画打印章。 */
+export function DocumentBasicStamps({
+  status,
+  printCount,
+  showSyncStamp = false,
+}: {
+  status?: string | null;
+  printCount?: number;
+  showSyncStamp?: boolean;
+}) {
+  const { t } = useTranslation();
+  const statusRaw = String(status ?? '').trim();
+  const statusKey = STATUS_LABEL_KEY[statusRaw];
+  const statusLabel = statusKey ? t(statusKey) : statusRaw;
+  const printCountValue = printCount != null && Number.isFinite(printCount) ? printCount : undefined;
+  const printed = printCountValue != null && printCountValue > 0;
+  if (!statusLabel && printCountValue == null && !showSyncStamp) return null;
+
+  return (
+    <div className="sales-order-basic-stamps">
+      {statusLabel ? (
+        <DocumentStamp color={stampTone(statusRaw)} title={statusLabel} />
+      ) : null}
+      {printCountValue != null ? (
+        <DocumentStamp
+          color={printed ? STAMP_BLUE_INK : 'var(--ant-color-text-secondary)'}
+          wide={printed}
+          title={printed
+            ? t('app.kuaizhizao.salesOrder.detailPage.stampPrintedLine', { count: printCountValue })
+            : t('app.kuaizhizao.salesOrder.detailPage.stampUnprinted')}
+        />
+      ) : null}
+      {showSyncStamp ? (
+        <DocumentStamp
+          color="var(--ant-color-success)"
+          title={t('app.kuaizhizao.salesOrder.detailPage.stampSyncHasApi')}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 export function SalesOrderBasicStamps({ order }: { order: SalesOrder }) {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
@@ -101,30 +143,13 @@ export function SalesOrderBasicStamps({ order }: { order: SalesOrder }) {
     };
   }, [messageApi, syncFlags.syncEnabled, t]);
 
-  const statusRaw = String(order.status ?? '').trim();
-  const statusKey = STATUS_LABEL_KEY[statusRaw];
-  const statusLabel = statusKey ? t(statusKey) : statusRaw;
   const printCount = Number(order.print_count ?? 0);
-  const printed = Number.isFinite(printCount) && printCount > 0;
 
   return (
-    <div className="sales-order-basic-stamps">
-      {statusLabel ? (
-        <DocumentStamp color={stampTone(statusRaw)} title={statusLabel} />
-      ) : null}
-      <DocumentStamp
-        color={printed ? STAMP_BLUE_INK : 'var(--ant-color-text-secondary)'}
-        wide={printed}
-        title={printed
-          ? t('app.kuaizhizao.salesOrder.detailPage.stampPrintedLine', { count: printCount })
-          : t('app.kuaizhizao.salesOrder.detailPage.stampUnprinted')}
-      />
-      {syncFlags.syncEnabled && syncHasApi ? (
-        <DocumentStamp
-          color="var(--ant-color-success)"
-          title={t('app.kuaizhizao.salesOrder.detailPage.stampSyncHasApi')}
-        />
-      ) : null}
-    </div>
+    <DocumentBasicStamps
+      status={order.status}
+      printCount={Number.isFinite(printCount) ? printCount : 0}
+      showSyncStamp={Boolean(syncFlags.syncEnabled && syncHasApi)}
+    />
   );
 }

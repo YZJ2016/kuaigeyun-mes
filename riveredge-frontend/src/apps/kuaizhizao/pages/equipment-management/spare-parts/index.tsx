@@ -48,7 +48,6 @@ import {
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 
 const P = 'app.kuaizhizao.sparePart';
 const RESOURCE = 'kuaizhizao:spare-part';
@@ -229,22 +228,29 @@ const SparePartsPage: React.FC = () => {
         search: { order: 20 } as ProColumns['search'],
       },
       {
-        title: t(`${P}.col.partNameCode`),
+        title: t(`${P}.col.partNo`),
         dataIndex: 'part_no',
-        minWidth: 200,
-        uniTablePrimaryFlex: true,
-        uniTableRemainderFlex: true,
+        key: 'part_no',
+        width: 160,
+        minWidth: 160,
+        uniTableKeepWidth: true,
         resizable: false,
         ellipsis: false,
         fixed: 'left',
         sorter: true,
         search: { order: 30 } as ProColumns['search'],
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.part_name ?? '') || '-'}
-            secondary={String(r.part_no ?? '') || '-'}
-          />
-        ),
+        render: (_, r) => String(r.part_no ?? '').trim() || null,
+      },
+      {
+        title: t(`${P}.col.partName`),
+        dataIndex: 'part_name',
+        key: 'part_name',
+        minWidth: 160,
+        uniTableRemainderFlex: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => String(r.part_name ?? '').trim() || null,
       },
       {
         title: t(`${P}.col.spec`),
@@ -546,7 +552,7 @@ const SparePartsPage: React.FC = () => {
               <UniTable<SparePart>
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.spareParts)}
-                columnPersistenceId="apps.kuaizhizao.pages.equipment-management.spare-parts.master-width-v4"
+                columnPersistenceId="apps.kuaizhizao.pages.equipment-management.spare-parts.master-width-v5"
                 actionRef={masterActionRef}
                 rowKey="id"
                 columns={masterColumns}

@@ -10,7 +10,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { ProForm, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
-import { App, Card, Button, Space, Upload, Form, ColorPicker, Row, Col, Input, Switch, Typography } from 'antd';
+import { App, Card, Spin, Button, Space, Upload, Form, ColorPicker, Row, Col, Input, Switch, Typography } from 'antd';
 import { UploadOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -805,9 +805,7 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
     });
   };
 
-  return (
-    <ListPageTemplate>
-      <Card loading={isLoading}>
+  const settingsForm = (
         <ProForm<PlatformSettingsUpdateRequest>
           form={form}
           layout="vertical"
@@ -1038,10 +1036,7 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
               </Row>
             </>
           ) : (
-            <Row gutter={[0, 16]}>
-              <Col span={24}>
-                <Card title={t('pages.infra.platform.loginConfig')} size="small">
-                  <Row gutter={[16, 16]}>
+            <Row gutter={[16, 16]}>
                     <Col span={24}>
                       <LoginPageEditorSplitPanel
                         preview={
@@ -1143,13 +1138,18 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
                         giteeSecretConfigured={Boolean(settings?.gitee_oauth_client_secret_configured)}
                       />
                     </Col>
-                  </Row>
-                </Card>
-              </Col>
             </Row>
           )}
         </ProForm>
-      </Card>
+  );
+
+  return (
+    <ListPageTemplate>
+      {mode === 'login' ? (
+        <Spin spinning={isLoading}>{settingsForm}</Spin>
+      ) : (
+        <Card loading={isLoading}>{settingsForm}</Card>
+      )}
 
       <ImageCropper
         open={cropModalVisible}

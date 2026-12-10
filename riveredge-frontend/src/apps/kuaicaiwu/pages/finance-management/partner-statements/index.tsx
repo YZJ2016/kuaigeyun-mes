@@ -828,6 +828,45 @@ const PartnerStatementsPage: React.FC = () => {
         },
       },
       {
+        title: t(`${PS}.col.department`),
+        dataIndex: 'department_name',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        ellipsis: true,
+        render: (_, r) => r.department_name || '',
+      },
+      {
+        title: t(`${PS}.col.owner`),
+        dataIndex: 'owner_user_name',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        ellipsis: true,
+        render: (_, r) => {
+          const name = (r.owner_user_name || '').trim();
+          if (!name) return '';
+          if (r.owner_role === 'salesman') return `${t(`${PS}.col.salesman`)} ${name}`;
+          if (r.owner_role === 'buyer') return `${t(`${PS}.col.buyer`)} ${name}`;
+          return name;
+        },
+      },
+      {
+        title: t(`${PS}.col.contract`),
+        dataIndex: 'contract_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        ellipsis: true,
+        render: (_, r) => r.contract_code || '',
+      },
+      {
         title: t(`${PS}.col.openingBalance`),
         dataIndex: 'opening_balance',
         width: 120,
@@ -1053,7 +1092,7 @@ const PartnerStatementsPage: React.FC = () => {
       selectedRowKeys={customerSelectedRowKeys}
       onRowSelectionChange={setCustomerSelectedRowKeys}
       rowKey="id"
-      columnPersistenceId="apps.kuaicaiwu.pages.finance-management.partner-statements.Customer.list-v8"
+      columnPersistenceId="apps.kuaicaiwu.pages.finance-management.partner-statements.Customer.list-v9"
       onCreate={() => {
         setActiveTab('Customer');
         resetCreate();
@@ -1120,7 +1159,7 @@ const PartnerStatementsPage: React.FC = () => {
       selectedRowKeys={supplierSelectedRowKeys}
       onRowSelectionChange={setSupplierSelectedRowKeys}
       rowKey="id"
-      columnPersistenceId="apps.kuaicaiwu.pages.finance-management.partner-statements.Supplier.list-v9"
+      columnPersistenceId="apps.kuaicaiwu.pages.finance-management.partner-statements.Supplier.list-v10"
       onCreate={() => {
         setActiveTab('Supplier');
         resetCreate();
@@ -1200,7 +1239,7 @@ const PartnerStatementsPage: React.FC = () => {
                 headerTitle={t(`${PS}.tabOutsource`)}
                 actionRef={supplierActionRef}
                 rowKey="id"
-                columnPersistenceId="apps.kuaicaiwu.pages.finance-management.partner-statements.Outsource.list-v3"
+                columnPersistenceId="apps.kuaicaiwu.pages.finance-management.partner-statements.Outsource.list-v4"
                 request={tableRequest('Outsource')}
                 columns={alignProColumns(buildColumns('Supplier'), SALES_DOC_LIST_FIELD_RANK)}
                 skipFuzzyPinyinClientFilter

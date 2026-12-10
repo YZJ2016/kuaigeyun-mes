@@ -44,6 +44,7 @@ import {
 import {
   enrichPurchaseOrderItemsMaterial,
   getOutstandingPoItems,
+  getPoItemDefaultReceiptQuantity,
   getPoItemReceivableMax,
   normalizePurchaseOrderDetail,
 } from './inboundPoReceiptEntryUtils';
@@ -298,7 +299,7 @@ const InboundPoPullEntryPage: React.FC = () => {
         const enrichedOutstanding = getOutstandingPoItems(detail);
         const qtyMap: Record<number, number> = {};
         enrichedOutstanding.forEach((it) => {
-          if (it.id != null) qtyMap[it.id] = getPoItemReceivableMax(it);
+          if (it.id != null) qtyMap[it.id] = getPoItemDefaultReceiptQuantity(it);
         });
         const headerWh =
           (detail as PurchaseOrder & { warehouse_id?: number }).warehouse_id != null

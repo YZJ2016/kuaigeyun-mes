@@ -976,6 +976,70 @@ class PermissionPolicyService:
         return await cls.list_field_policies(tenant_id=tenant_id, role_uuid=role_uuid)
 
     @classmethod
+    async def save_data_policies_with_function_grants(
+        cls,
+        *,
+        tenant_id: int,
+        role_uuid: str,
+        items: Iterable[DataPermissionPolicyUpsert],
+        function_codes: list[str],
+        current_user_id: int,
+    ):
+        """同一事务先替换功能授权，再写入数据策略。任一步失败则整次回滚。"""
+        from core.schemas.role_function_grants import RoleFunctionGrantsResponse
+        from core.services.authorization.role_permission_matrix_service import (
+            RolePermissionMatrixService,
+        )
+
+        async with in_transaction():
+            grants: RoleFunctionGrantsResponse = (
+                await RolePermissionMatrixService.replace_function_grants(
+                    tenant_id=tenant_id,
+                    role_uuid=role_uuid,
+                    codes=list(function_codes),
+                    current_user_id=current_user_id,
+                )
+            )
+            policies = await cls.save_data_policies(
+                tenant_id=tenant_id,
+                role_uuid=role_uuid,
+                items=items,
+            )
+        return grants, policies
+
+    @classmethod
+    async def save_field_policies_with_function_grants(
+        cls,
+        *,
+        tenant_id: int,
+        role_uuid: str,
+        items: Iterable[FieldPermissionPolicyUpsert],
+        function_codes: list[str],
+        current_user_id: int,
+    ):
+        """同一事务先替换功能授权，再写入字段策略。任一步失败则整次回滚。"""
+        from core.schemas.role_function_grants import RoleFunctionGrantsResponse
+        from core.services.authorization.role_permission_matrix_service import (
+            RolePermissionMatrixService,
+        )
+
+        async with in_transaction():
+            grants: RoleFunctionGrantsResponse = (
+                await RolePermissionMatrixService.replace_function_grants(
+                    tenant_id=tenant_id,
+                    role_uuid=role_uuid,
+                    codes=list(function_codes),
+                    current_user_id=current_user_id,
+                )
+            )
+            policies = await cls.save_field_policies(
+                tenant_id=tenant_id,
+                role_uuid=role_uuid,
+                items=items,
+            )
+        return grants, policies
+
+    @classmethod
     async def canonicalize_field_policies(
         cls,
         tenant_id: int,

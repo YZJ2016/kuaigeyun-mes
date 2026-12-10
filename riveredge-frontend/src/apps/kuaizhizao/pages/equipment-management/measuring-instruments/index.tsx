@@ -56,7 +56,6 @@ import {
   normalizeEquipmentListResponse,
   resolveLedgerListParams,
 } from '../../../utils/equipmentListCore';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { renderEquipmentMasterRowActions } from '../shared/equipmentMasterDataDetail';
 import { formatDateBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
@@ -417,23 +416,38 @@ const MeasuringInstrumentsPage: React.FC = () => {
             search: { order: 20 } as ProColumns['search'],
           },
           {
-            title: t(`${P}.colCodeName`),
+            title: t(`${P}.colCode`),
             dataIndex: 'code',
-            minWidth: 200,
-            uniTablePrimaryFlex: true,
-            uniTableRemainderFlex: true,
+            key: 'code',
+            width: 160,
+            minWidth: 160,
+            uniTableKeepWidth: true,
             resizable: false,
             ellipsis: false,
             fixed: 'left',
             sorter: true,
             search: { order: 30 } as ProColumns['search'],
-            render: (_, record) => (
-              <UniTableStackedPrimaryCell
-                primary={String(record.name ?? '') || '-'}
-                secondary={String(record.code ?? '') || '-'}
-                onPrimaryClick={perms.canRead ? () => handleDetail(record) : undefined}
-              />
-            ),
+            render: (_, record) => String(record.code ?? '').trim() || null,
+          },
+          {
+            title: t(`${P}.colName`),
+            dataIndex: 'name',
+            key: 'name',
+            minWidth: 160,
+            uniTableRemainderFlex: true,
+            resizable: false,
+            ellipsis: true,
+            hideInSearch: true,
+            render: (_, record) => {
+              const name = String(record.name ?? '').trim();
+              if (!name) return null;
+              if (!perms.canRead) return name;
+              return (
+                <Typography.Link onClick={() => handleDetail(record)}>
+                  {name}
+                </Typography.Link>
+              );
+            },
           },
           {
             title: t(`${P}.colModel`),
@@ -757,7 +771,7 @@ const MeasuringInstrumentsPage: React.FC = () => {
           rowKey="uuid"
           columns={columns}
           headerTitle={t(`${P}.title`)}
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.measuring-instruments-v5"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.measuring-instruments-v6"
           permissionResource="kuaizhizao:equipment-management-equipment"
           pinnedTabsField={MASTER_DATA_PINNED_ACTIVE_FIELD}
           showAdvancedSearch

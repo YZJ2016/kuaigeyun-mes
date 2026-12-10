@@ -308,7 +308,7 @@ const ReceiptNoticesPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const highlightOpenedRef = useRef(false);
   const tableRowsRef = useRef<ReceiptNotice[]>([]);
-  const [viewTypeState, setViewTypeState] = useState<'table' | 'help'>(() =>
+  const [viewTypeState] = useState<'table' | 'help'>(() =>
     readPersistedUniTableViewType(RECEIPT_NOTICE_LIST_PERSISTENCE_ID, 'table', [
       'table',
       'help',
@@ -2446,7 +2446,6 @@ const ReceiptNoticesPage: React.FC = () => {
     <>
       <ListPageTemplate statCards={statCards}>
         <UniTable
-          headerTitle={t('app.kuaizhizao.receiptNotice.title')}
           columnPersistenceId={RECEIPT_NOTICE_LIST_PERSISTENCE_ID}
           actionRef={actionRef}
           rowKey="id"
@@ -2454,10 +2453,6 @@ const ReceiptNoticesPage: React.FC = () => {
           viewTypes={['table', 'help']}
           defaultViewType={viewTypeState === 'help' ? 'table' : viewTypeState}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.receiptNotice)}
-          onViewTypeChange={(v) => {
-            setViewTypeState(v as 'table' | 'help');
-            setTimeout(() => actionRef.current?.reload(), 0);
-          }}
           showAdvancedSearch={true}
           skipFuzzyPinyinClientFilter
           pinnedTabsField={LIST_LIFECYCLE_STAGE_FIELD}

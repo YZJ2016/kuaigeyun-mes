@@ -873,6 +873,49 @@ const SettlementPage: React.FC = () => {
             ellipsis: true,
           },
           {
+            title: t(`${P}.history.col.sourceExchangeRate`),
+            dataIndex: 'source_exchange_rate',
+            width: 110,
+            minWidth: 110,
+            uniTableKeepWidth: true,
+            resizable: false,
+            hideInSearch: true,
+            render: (_, record) =>
+              record.source_exchange_rate == null ? '' : String(record.source_exchange_rate),
+          },
+          {
+            title: t(`${P}.history.col.department`),
+            dataIndex: 'department_name',
+            width: 140,
+            minWidth: 140,
+            uniTableKeepWidth: true,
+            resizable: false,
+            hideInSearch: true,
+            ellipsis: true,
+            render: (_, record) => record.department_name || '',
+          },
+          {
+            title: t(`${P}.history.col.owner`),
+            dataIndex: 'owner_user_name',
+            width: 140,
+            minWidth: 140,
+            uniTableKeepWidth: true,
+            resizable: false,
+            hideInSearch: true,
+            ellipsis: true,
+            render: (_, record) => {
+              const name = (record.owner_user_name || '').trim();
+              if (!name) return '';
+              if (record.owner_role === 'salesman') {
+                return `${t(`${P}.history.col.salesman`)} ${name}`;
+              }
+              if (record.owner_role === 'buyer') {
+                return `${t(`${P}.history.col.buyer`)} ${name}`;
+              }
+              return name;
+            },
+          },
+          {
             title: t(`${P}.history.col.amount`),
             key: 'finance_settlement_amount',
             dataIndex: 'amount',
@@ -938,7 +981,7 @@ const SettlementPage: React.FC = () => {
         rowKey="id"
         viewTypes={[...tableOnlyViewTypes, 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.settlement)}
-        columnPersistenceId="apps.kuaicaiwu.pages.finance-management.settlement.history-v3"
+        columnPersistenceId="apps.kuaicaiwu.pages.finance-management.settlement.history-v4"
         showAdvancedSearch
         skipFuzzyPinyinClientFilter
         request={async (params, sort, _filter, searchFormValues) => {

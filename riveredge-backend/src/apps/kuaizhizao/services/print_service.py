@@ -738,6 +738,34 @@ def _format_sales_contract_terms_for_print(contract_terms: Any) -> str:
     return "\n\n".join(chunks).strip()
 
 
+def sum_sales_line_tax_inclusive_amount(
+    lines: Any,
+    *,
+    price_type: Any,
+    amount_places: int = 2,
+) -> Decimal:
+    """明细价税合计之和。含税行金额即价税合计；未税行金额按行税率换算，不用未税小计冒充价税合计。"""
+    from apps.kuaizhizao.utils.sales_header_amount_split import split_stored_line_amount
+
+    total = Decimal("0")
+    for line in lines or []:
+        if isinstance(line, dict):
+            amount = line.get("total_amount")
+            tax_rate = line.get("tax_rate")
+        else:
+            amount = getattr(line, "total_amount", None)
+            tax_rate = getattr(line, "tax_rate", None)
+        _, _, inclusive = split_stored_line_amount(
+            amount,
+            tax_rate,
+            price_type,
+            amount_places,
+            stored="by_price_type",
+        )
+        total += inclusive
+    return total
+
+
 async def _mask_print_payload_for_viewer(
     tenant_id: int,
     viewer_user_id: Optional[int],
@@ -1092,6 +1120,15 @@ class DocumentPrintService:
                 await upgrade_purchase_order_print_tax_inclusive_amount(tenant_id)
             except Exception as e:
                 logger.warning("采购订单打印补含税金额失败 tenant={}: {}", tenant_id, e)
+        if document_type in ("sales_order", "sales_contract"):
+            try:
+                from apps.kuaizhizao.services.print_template_presets import (
+                    upgrade_sales_print_discount_totals,
+                )
+
+                await upgrade_sales_print_discount_totals(tenant_id, document_type)
+            except Exception as e:
+                logger.warning("销售打印补价税合计与优惠失败 tenant={}: {}", tenant_id, e)
         if document_type == "other_expense":
             try:
                 from apps.kuaizhizao.services.print_template_presets import (
@@ -2845,6 +2882,14 @@ class DocumentPrintService:
         )
         currency_code = getattr(order, "currency_code", None) or "CNY"
         exchange_rate = getattr(order, "exchange_rate", None) or Decimal("1")
+        price_type = getattr(order, "price_type", None) or DEFAULT_SALES_PRICE_TYPE
+        tax_inclusive_amount = fmt_amount(
+            sum_sales_line_tax_inclusive_amount(
+                items,
+                price_type=price_type,
+                amount_places=int(fmt["amount_decimal_places"]),
+            )
+        )
         customer_invoice_fields = await _resolve_customer_invoice_print_fields(
             order.tenant_id, getattr(order, "customer_id", None)
         )
@@ -2860,6 +2905,7 @@ class DocumentPrintService:
             "order_date": to_api_isoformat(order.order_date) if order.order_date else None,
             "delivery_date": to_api_isoformat(order.delivery_date) if order.delivery_date else None,
             "total_quantity": str(order.total_quantity),
+            "tax_inclusive_amount": tax_inclusive_amount,
             "total_amount": fmt_amount(order.total_amount),
             "discount_amount": fmt_amount(getattr(order, "discount_amount", None) or 0),
             "status": i18n.document_status(order.status),
@@ -2871,7 +2917,7 @@ class DocumentPrintService:
             "payment_terms": payment_terms_label,
             "currency_code": currency_code,
             "exchange_rate": str(exchange_rate),
-            "price_type": getattr(order, "price_type", None) or DEFAULT_SALES_PRICE_TYPE,
+            "price_type": price_type,
             "notes": getattr(order, "notes", None),
             # 销售合同模板别名：单据号/日期用订单真源；关联框架合同编码单独保留
             "contract_code": order.order_code,
@@ -3274,6 +3320,16 @@ class DocumentPrintService:
         )
         contract_type_label = _resolve_sales_contract_type_label(contract.contract_type)
         currency_code = contract.currency_code or "CNY"
+        fmt = await self._resolve_print_numeric_formatters(contract.tenant_id)
+        fmt_amount = fmt["fmt_amount"]
+        price_type = getattr(contract, "price_type", None) or DEFAULT_SALES_PRICE_TYPE
+        tax_inclusive_amount = fmt_amount(
+            sum_sales_line_tax_inclusive_amount(
+                items,
+                price_type=price_type,
+                amount_places=int(fmt["amount_decimal_places"]),
+            )
+        )
         customer_invoice_fields = await _resolve_customer_invoice_print_fields(
             contract.tenant_id, getattr(contract, "customer_id", None)
         )
@@ -3293,12 +3349,14 @@ class DocumentPrintService:
             "valid_from": to_api_isoformat(contract.valid_from) if contract.valid_from else None,
             "valid_to": to_api_isoformat(contract.valid_to) if contract.valid_to else None,
             "total_quantity": str(contract.total_quantity),
+            "tax_inclusive_amount": tax_inclusive_amount,
+            "discount_amount": fmt_amount(getattr(contract, "discount_amount", None) or 0),
             "total_amount": str(contract.total_amount),
             "released_quantity": str(contract.released_quantity or 0),
             "released_amount": str(contract.released_amount or 0),
             "remaining_quantity": str(rem_qty),
             "remaining_amount": str(rem_amt),
-            "price_type": getattr(contract, "price_type", None) or DEFAULT_SALES_PRICE_TYPE,
+            "price_type": price_type,
             "status": contract.status,
             "salesman_name": contract.salesman_name,
             "shipping_address": contract.shipping_address,

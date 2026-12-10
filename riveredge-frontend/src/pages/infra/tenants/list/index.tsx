@@ -1029,13 +1029,16 @@ const SuperAdminTenantList: React.FC = () => {
       ellipsis: true,
       sorter: true,
       responsive: ['md'],
+      onCell: () => ({ style: { verticalAlign: 'middle' } }),
       render: (_, record) => (
         <span
           style={{
             display: 'inline-flex',
             alignItems: 'center',
+            verticalAlign: 'middle',
             gap: 6,
             maxWidth: '100%',
+            lineHeight: '22px',
             whiteSpace: 'nowrap',
           }}
         >
@@ -1478,7 +1481,31 @@ const SuperAdminTenantList: React.FC = () => {
           };
         }
       }}
-      expandable={{ defaultExpandAllRows: true }}
+      expandable={{
+        defaultExpandAllRows: true,
+        // 勾选列在 flatten 下标 0。antd 在有 rowSelection 且下标大于 0 时会再减 1，
+        // 所以传入名称列下标 + 2，减 1 后展开钮和缩进落在组织名称列内。
+        expandIconColumnIndex: columns.findIndex((column) => column.key === 'name') + 2,
+        expandIcon: ({ expanded, onExpand, record, expandable: canExpand }) => {
+          if (!canExpand) {
+            return (
+              <span
+                className="ant-table-row-expand-icon ant-table-row-expand-icon-spaced"
+                style={{ verticalAlign: 'middle' }}
+              />
+            );
+          }
+          return (
+            <button
+              type="button"
+              className={`ant-table-row-expand-icon ${expanded ? 'ant-table-row-expand-icon-expanded' : 'ant-table-row-expand-icon-collapsed'}`}
+              style={{ verticalAlign: 'middle' }}
+              aria-expanded={expanded}
+              onClick={(event) => onExpand(record, event)}
+            />
+          );
+        },
+      }}
         />
       </ListPageTemplate>
     

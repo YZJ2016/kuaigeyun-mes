@@ -12,7 +12,6 @@ import {
 import { App, Button, Empty, Space, Spin, Typography } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { stackedPrimarySecondaryColumn } from '../components/qualityTableColumns';
 import { UniTable } from '../../../../../components/uni-table';
 import { UniUserSelect } from '../../../../../components/uni-user-select';
 import {
@@ -455,13 +454,30 @@ const EightDReportsPage: React.FC = () => {
       hideInTable: true,
       search: { order: 31 } as ProColumns['search'],
     },
-    stackedPrimarySecondaryColumn<Quality8DReport>(
-      t('app.kuaizhizao.eightD.columns.titleAndCode'),
-      'eightDStacked',
-      ['title'],
-      ['report_code', 'reportCode'],
-      { dataIndex: 'title', fixed: 'left', widthMode: 'remainder' },
-    ),
+    {
+      title: t('app.kuaizhizao.eightD.columns.reportCode'),
+      key: 'report_code',
+      dataIndex: 'report_code',
+      width: 160,
+      minWidth: 160,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: false,
+      fixed: 'left',
+      hideInSearch: true,
+      render: (_, record) => String(record.report_code ?? '').trim() || null,
+    },
+    {
+      title: t('app.kuaizhizao.eightD.columns.title'),
+      key: 'title',
+      dataIndex: 'title',
+      minWidth: 180,
+      uniTableRemainderFlex: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, record) => String(record.title ?? '').trim() || null,
+    },
     {
       title: t('app.kuaizhizao.eightD.columns.severity'),
       dataIndex: 'severity',
@@ -693,7 +709,7 @@ const EightDReportsPage: React.FC = () => {
           onRowSelectionChange={setSelectedRowKeys}
           permissionResource={EIGHT_D_RESOURCE}
           columns={columns}
-          columnPersistenceId="apps.kuaizhizao.pages.quality-management.eight-d-reports-cf-v1"
+          columnPersistenceId="apps.kuaizhizao.pages.quality-management.eight-d-reports-cf-v2"
           showAdvancedSearch
           pinnedTabsField={EIGHT_D_PINNED_STATUS_FIELD}
           skipFuzzyPinyinClientFilter

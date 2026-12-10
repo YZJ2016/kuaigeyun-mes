@@ -14,6 +14,11 @@ import { PlusOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import { UniTable } from '../../../../../components/uni-table';
+import { UniTableColumnSettingSwitch } from '../../../../../components/uni-table/UniTableColumnSettingSwitch';
+import {
+  readUiTablePreferenceEntry,
+  useUserPreferenceStore,
+} from '../../../../../stores/userPreferenceStore';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import { useOptionalLinkedDocumentDetail } from '../../../../../components/linked-document-detail';
 import {
@@ -82,8 +87,22 @@ function followUpPresetFromRecord(record: CustomerFollowUp): CustomerFollowUpPre
   return preset;
 }
 
+const CUSTOMER_FOLLOW_UP_LIST_ID =
+  'apps.kuaizhizao.pages.sales-management.customer-follow-ups-rank-v4';
+const HIGHLIGHT_REVISIT_OVERDUE_PREF = 'highlightRevisitOverdue';
+
 const CustomerFollowUpsPage: React.FC = () => {
   const { t } = useTranslation();
+  const highlightRevisitOverdue = useUserPreferenceStore((s) => {
+    const entry = readUiTablePreferenceEntry(s.preferences, CUSTOMER_FOLLOW_UP_LIST_ID);
+    const value = entry?.[HIGHLIGHT_REVISIT_OVERDUE_PREF];
+    return typeof value === 'boolean' ? value : true;
+  });
+  const setHighlightRevisitOverdue = useCallback((next: boolean) => {
+    void useUserPreferenceStore.getState().syncTablePreference(CUSTOMER_FOLLOW_UP_LIST_ID, {
+      [HIGHLIGHT_REVISIT_OVERDUE_PREF]: next,
+    });
+  }, []);
   const { message, modal } = App.useApp();
   const linkedDetail = useOptionalLinkedDocumentDetail();
   const actionRef = useRef<ActionType>(null);
@@ -635,7 +654,7 @@ const CustomerFollowUpsPage: React.FC = () => {
       `}</style>
       <ListPageTemplate style={{ padding: 0 }}>
         <UniTable<CustomerFollowUp>
-          columnPersistenceId="apps.kuaizhizao.pages.sales-management.customer-follow-ups-rank-v4"
+          columnPersistenceId={CUSTOMER_FOLLOW_UP_LIST_ID}
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('kuaizhizao.customerFollowUps')}
           selectedRowKeys={selectedRowKeys}
@@ -645,10 +664,23 @@ const CustomerFollowUpsPage: React.FC = () => {
           rowKey="id"
           columns={columns}
           enableRowSelection
-          rowClassName={(record) =>
-            isCustomerFollowUpRevisitOverdue(record) ? 'customer-follow-up-row-overdue' : ''
-          }
-          options={{ reload: true, density: true, setting: true }}
+          rowClassName={(record) => {
+            if (!highlightRevisitOverdue) return '';
+            return isCustomerFollowUpRevisitOverdue(record) ? 'customer-follow-up-row-overdue' : '';
+          }}
+          options={{
+            reload: true,
+            density: true,
+            setting: {
+              extra: (
+                <UniTableColumnSettingSwitch
+                  checked={highlightRevisitOverdue}
+                  onChange={setHighlightRevisitOverdue}
+                  label={t('app.kuaizhizao.customerFollowUp.highlightOverdue')}
+                />
+              ),
+            },
+          }}
           pagination={{
             defaultPageSize: 20,
             showSizeChanger: true,

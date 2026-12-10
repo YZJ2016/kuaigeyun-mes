@@ -1522,22 +1522,28 @@ const PackingBindingPage: React.FC = () => {
       {
         title: t('app.kuaizhizao.packingBinding.colSource'),
         dataIndex: 'source_type',
-        width: 168,
-        minWidth: 168,
+        width: 90,
+        minWidth: 90,
         uniTableKeepWidth: true,
+        uniTableMarkerBadgeColumn: true,
         resizable: false,
+        align: 'center',
         hideInSearch: false,
         valueType: 'select',
         valueEnum: packingBindingSourceValueEnum,
-        // 来源类型 + 来源单号叠列
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={getBindingSourceLabel(r)}
-            primaryContent={bindingSourceTag(r)}
-            secondary={getPackingBindingSourceDocCode(r) || '-'}
-            secondaryCopyable={false}
-          />
-        ),
+        render: (_, r) => bindingSourceTag(r),
+      },
+      {
+        title: t('app.kuaizhizao.packingBinding.colSourceCode'),
+        key: 'packing_source_code',
+        dataIndex: 'sales_delivery_code',
+        width: 196,
+        minWidth: 196,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: false,
+        hideInSearch: true,
+        render: (_, r) => getPackingBindingSourceDocCode(r) || null,
       },
       {
         title: t('app.kuaizhizao.packingBinding.colBatchNumber'),
@@ -2088,7 +2094,7 @@ const PackingBindingPage: React.FC = () => {
           headerTitle={t('app.kuaizhizao.packingBinding.title')}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.packingBinding)}
-          columnPersistenceId="apps.kuaizhizao.pages.production-execution.packing-binding-width-v4"
+          columnPersistenceId="apps.kuaizhizao.pages.production-execution.packing-binding-width-v5"
           actionRef={actionRef}
           rowKey="id"
           columns={columns}

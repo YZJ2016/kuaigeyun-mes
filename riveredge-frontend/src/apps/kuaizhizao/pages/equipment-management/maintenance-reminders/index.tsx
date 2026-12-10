@@ -42,7 +42,6 @@ import {
 } from '../../../utils/equipmentListCore';
 import { ROUTES } from '../../../constants/routes';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { MEASURING_INSTRUMENT_NATURE } from '../measuring-instruments/measuringInstrumentConstants';
 import { pickSearchString } from '../../../../../utils/tableQueryKey';
 
@@ -386,21 +385,28 @@ const MaintenanceRemindersPage: React.FC = () => {
           search: { order: 30 } as ProColumns['search'],
         },
         {
-          title: t(`${P}.col.equipmentName`),
-          dataIndex: 'equipment_name',
-          minWidth: 200,
-          uniTablePrimaryFlex: true,
-          uniTableRemainderFlex: true,
+          title: t(`${P}.col.equipmentCode`),
+          dataIndex: 'equipment_code',
+          key: 'equipment_code',
+          width: 140,
+          minWidth: 140,
+          uniTableKeepWidth: true,
           resizable: false,
-          ellipsis: false,
+          ellipsis: true,
           fixed: 'left',
           hideInSearch: true,
-          render: (_, r) => (
-            <UniTableStackedPrimaryCell
-              primary={String(r.equipment_name ?? '') || '-'}
-              secondary={String(r.equipment_code ?? '') || '-'}
-            />
-          ),
+          render: (_, r) => String(r.equipment_code ?? '').trim() || null,
+        },
+        {
+          title: t(`${P}.col.equipmentName`),
+          dataIndex: 'equipment_name',
+          key: 'equipment_name',
+          minWidth: 160,
+          uniTableRemainderFlex: true,
+          resizable: false,
+          ellipsis: true,
+          hideInSearch: true,
+          render: (_, r) => String(r.equipment_name ?? '').trim() || null,
         },
         {
           title: t(`${P}.col.reminderType`),
@@ -515,20 +521,27 @@ const MaintenanceRemindersPage: React.FC = () => {
   const calibrationColumns: ProColumns<EquipmentCalibrationReminder>[] = useMemo(
     () => [
       {
+        title: t(`${P}.calibration.colEquipmentCode`),
+        dataIndex: 'equipment_code',
+        key: 'equipment_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => String(r.equipment_code ?? '').trim() || null,
+      },
+      {
         title: t(`${P}.calibration.colEquipmentName`),
         dataIndex: 'equipment_name',
-        minWidth: 200,
-        uniTablePrimaryFlex: true,
+        key: 'equipment_name',
+        minWidth: 160,
         uniTableRemainderFlex: true,
         resizable: false,
-        ellipsis: false,
+        ellipsis: true,
         hideInSearch: true,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.equipment_name ?? '') || '-'}
-            secondary={String(r.equipment_code ?? '') || '-'}
-          />
-        ),
+        render: (_, r) => String(r.equipment_name ?? '').trim() || null,
       },
       {
         title: t(`${P}.calibration.colDueDate`),
@@ -591,7 +604,7 @@ const MaintenanceRemindersPage: React.FC = () => {
               <UniTable<MaintenanceReminder>
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.maintenanceReminders)}
-        columnPersistenceId="apps.kuaizhizao.pages.equipment-management.maintenance-reminders-width-v3"
+        columnPersistenceId="apps.kuaizhizao.pages.equipment-management.maintenance-reminders-width-v4"
         actionRef={actionRef}
         showAdvancedSearch
         skipFuzzyPinyinClientFilter
@@ -648,7 +661,7 @@ const MaintenanceRemindersPage: React.FC = () => {
             label: t(`${P}.tabCalibration`),
             children: (
               <UniTable<EquipmentCalibrationReminder>
-                columnPersistenceId="apps.kuaizhizao.pages.equipment-management.maintenance-reminders.calibration-width-v4"
+                columnPersistenceId="apps.kuaizhizao.pages.equipment-management.maintenance-reminders.calibration-width-v5"
                 actionRef={calibrationActionRef}
                 showAdvancedSearch
                 skipFuzzyPinyinClientFilter

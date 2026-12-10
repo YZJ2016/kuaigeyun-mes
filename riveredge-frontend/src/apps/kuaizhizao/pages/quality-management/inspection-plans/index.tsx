@@ -29,7 +29,7 @@ import { UniTable } from '../../../../../components/uni-table';
 import { rowActionCopyCreate, rowActionKind } from '../../../../../components/uni-action';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { stackedPrimarySecondaryColumn, buildInspectionPlanStepsColumn, buildInspectionPlanTypeColumn } from '../components/qualityTableColumns';
+import { buildInspectionPlanStepsColumn, buildInspectionPlanTypeColumn } from '../components/qualityTableColumns';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -395,19 +395,29 @@ const InspectionPlansPage: React.FC = () => {
         fieldProps: { allowClear: true },
       },
       {
-        ...stackedPrimarySecondaryColumn<InspectionPlan>(
-          t('app.kuaizhizao.quality.plans.columns.planStacked'),
-          'planStacked',
-          ['plan_name', 'planName'],
-          ['plan_code', 'planCode'],
-          { dataIndex: 'plan_name', fixed: 'left' },
-        ),
-        sorter: true,
-        width: 240,
-        minWidth: 240,
+        title: t('app.kuaizhizao.quality.plans.columns.planCode'),
+        key: 'plan_code',
+        dataIndex: 'plan_code',
+        width: 160,
+        minWidth: 160,
         uniTableKeepWidth: true,
-        uniTablePrimaryFlex: false,
         resizable: false,
+        ellipsis: false,
+        fixed: 'left',
+        sorter: true,
+        hideInSearch: true,
+        render: (_, record) => String(record.plan_code ?? '').trim() || null,
+      },
+      {
+        title: t('app.kuaizhizao.quality.plans.columns.planName'),
+        key: 'plan_name',
+        dataIndex: 'plan_name',
+        minWidth: 180,
+        uniTableRemainderFlex: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, record) => String(record.plan_name ?? '').trim() || null,
       },
       {
         title: t('app.kuaizhizao.quality.plans.columns.planType'),
@@ -794,7 +804,7 @@ const InspectionPlansPage: React.FC = () => {
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('kuaizhizao.inspectionPlans')}
         headerTitle={t('app.kuaizhizao.quality.plans.pageTitle')}
-        columnPersistenceId="apps.kuaizhizao.pages.quality-management.inspection-plans-cf-v1"
+        columnPersistenceId="apps.kuaizhizao.pages.quality-management.inspection-plans-cf-v2"
         showAdvancedSearch
         skipFuzzyPinyinClientFilter
         pinnedTabsField={INSPECTION_PLAN_PINNED_STATUS_FIELD}

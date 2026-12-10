@@ -64,8 +64,12 @@ def compute_purchase_order_header_rollup(
     items: Sequence[Any],
     *,
     amount_places: int = 2,
+    price_type: str | None = None,
 ) -> Tuple[Decimal, Decimal, Decimal, Decimal, Decimal] | None:
-    """按录入单价与价类正向拆分汇总。含税且缺 display_unit_price 时返回 None，禁止从未税单价回推。"""
+    """按录入单价与价类正向拆分汇总。含税且缺 display_unit_price 时返回 None，禁止从未税单价回推。
+
+    传入 price_type 时只用该值，不读订单头 price_type。月结定价生效必须传入明细上保存的价类。
+    """
     from apps.kuaizhizao.utils.document_line_amounts import calc_document_line_amounts
     from core.utils.amount_precision import quantize_business_amount
 
@@ -75,7 +79,12 @@ def compute_purchase_order_header_rollup(
     total_tax = Decimal("0")
     total_incl = Decimal("0")
     first_pct = Decimal("0")
-    header_price_type = str(getattr(order, "price_type", None) or "tax_exclusive")
+    if price_type is None:
+        header_price_type = str(getattr(order, "price_type", None) or "tax_exclusive")
+    elif price_type in ("tax_inclusive", "tax_exclusive"):
+        header_price_type = price_type
+    else:
+        raise ValueError(f"价格口径无效: {price_type}")
     for it in items:
         qty = Decimal(str(getattr(it, "ordered_quantity", 0) or 0))
         total_qty += qty

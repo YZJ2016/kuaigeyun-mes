@@ -332,6 +332,13 @@ class ReturnOpenBalanceOffsetService:
                 code = await settlement_svc.generate_code(
                     tenant_id, "SETTLEMENT_CODE", prefix=f"HX{today.strftime('%Y%m%d')}"
                 )
+                from apps.kuaicaiwu.services.finance_field_snapshots import (
+                    load_settlement_party_snapshot,
+                )
+
+                party_snapshot = await load_settlement_party_snapshot(
+                    tenant_id, debit_doc_type="Receivable", debit_doc_id=int(ar.id)
+                )
                 await SettlementRecord.create(
                     tenant_id=tenant_id,
                     settlement_code=code,
@@ -356,6 +363,7 @@ class ReturnOpenBalanceOffsetService:
                         },
                         ensure_ascii=False,
                     ),
+                    **party_snapshot,
                 )
                 await settlement_svc.sync_receivable_amounts_from_settlements(
                     tenant_id,
@@ -592,6 +600,13 @@ class ReturnOpenBalanceOffsetService:
                 code = await settlement_svc.generate_code(
                     tenant_id, "SETTLEMENT_CODE", prefix=f"HX{today.strftime('%Y%m%d')}"
                 )
+                from apps.kuaicaiwu.services.finance_field_snapshots import (
+                    load_settlement_party_snapshot,
+                )
+
+                party_snapshot = await load_settlement_party_snapshot(
+                    tenant_id, debit_doc_type="Payable", debit_doc_id=int(ap.id)
+                )
                 await SettlementRecord.create(
                     tenant_id=tenant_id,
                     settlement_code=code,
@@ -616,6 +631,7 @@ class ReturnOpenBalanceOffsetService:
                         },
                         ensure_ascii=False,
                     ),
+                    **party_snapshot,
                 )
                 await settlement_svc.sync_payable_amounts_from_settlements(
                     tenant_id,

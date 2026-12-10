@@ -41,7 +41,6 @@ import LineAttachmentsUpload from '../../../components/LineAttachmentsUpload';
 import { normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { moldApi } from '../../../services/equipment';
 import { useEquipmentDetailDrawer } from '../shared/equipmentMasterDataDetail';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
 import dayjs from 'dayjs';
 import { formatDateTime } from '../../../../../utils/format';
@@ -238,20 +237,27 @@ const MoldCalibrationsPage: React.FC = () => {
         search: { order: 30 } as ProColumns['search'],
       },
       {
+        title: t(`${P}.colMoldCode`),
+        dataIndex: 'mold_code',
+        key: 'mold_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => String(r.mold_code ?? '').trim() || null,
+      },
+      {
         title: t(`${P}.colMoldName`),
         dataIndex: 'mold_name',
-        minWidth: 200,
-        uniTablePrimaryFlex: true,
+        key: 'mold_name',
+        minWidth: 160,
         uniTableRemainderFlex: true,
         resizable: false,
-        ellipsis: false,
+        ellipsis: true,
         hideInSearch: true,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.mold_name ?? '') || '-'}
-            secondary={String(r.mold_code ?? '') || '-'}
-          />
-        ),
+        render: (_, r) => String(r.mold_name ?? '').trim() || null,
       },
       {
         title: t(`${P}.colCalibrationDate`),
@@ -435,7 +441,7 @@ const MoldCalibrationsPage: React.FC = () => {
           viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.moldCalibrations)}
           headerTitle={t(`${P}.title`)}
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.mold-calibrations-width-v4"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.mold-calibrations-width-v5"
           actionRef={actionRef}
           enableRowSelection
           selectedRowKeys={selectedRowKeys}

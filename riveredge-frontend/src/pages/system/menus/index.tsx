@@ -92,6 +92,7 @@ import CustomMenuLayoutEditor, {
 import { downloadRecordsAsXlsx } from '../../../utils/exportRecordsXlsx';
 import { renderMenuIconMarker, renderMenuSourceMarker } from './menuMeta';
 import { todaySiteDateString } from '../../../utils/format';
+import { siblingSortOrder } from '../../../utils/siblingSort';
 import { buildListPageHelpViewConfig } from '../../../components/page-help-wiki';
 
 const SYSTEM_CONFIG_ROOT_SORT_ORDER = 999;
@@ -129,11 +130,8 @@ function isSystemConfigRootMenu(record: Menu | MenuTree): boolean {
   return normalized === '/system';
 }
 
-function siblingSortOrder(item: MenuTree, siblings: MenuTree[]): number {
-  if (isSystemConfigRootMenu(item)) return SYSTEM_CONFIG_ROOT_SORT_ORDER;
-  const movable = siblings.filter((s) => !isSystemConfigRootMenu(s));
-  const movableIdx = movable.findIndex((m) => m.uuid === item.uuid);
-  return movableIdx >= 0 ? movableIdx * 10 : item.sort_order;
+function menuSiblingSortOrder(item: MenuTree, siblings: MenuTree[]): number {
+  return siblingSortOrder(item, siblings, isSystemConfigRootMenu, SYSTEM_CONFIG_ROOT_SORT_ORDER);
 }
 
 function applySiblingReorder(
@@ -144,7 +142,7 @@ function applySiblingReorder(
   if (tree.some((n) => n.uuid === targetUuid)) {
     return reordered.map((item) => {
       const node = tree.find((t) => t.uuid === item.uuid) ?? item;
-      return { ...node, sort_order: siblingSortOrder(item, reordered) };
+      return { ...node, sort_order: menuSiblingSortOrder(item, reordered) };
     });
   }
   return tree.map((node) => {
@@ -155,7 +153,7 @@ function applySiblingReorder(
         ...node,
         children: reordered.map((item) => {
           const child = node.children!.find((c) => c.uuid === item.uuid) ?? item;
-          return { ...child, sort_order: siblingSortOrder(item, reordered) };
+          return { ...child, sort_order: menuSiblingSortOrder(item, reordered) };
         }),
       };
     }

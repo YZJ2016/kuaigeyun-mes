@@ -823,6 +823,17 @@ export const bomApi = {
   /**
    * 批量审核BOM
    */
+  runAudit: async (
+    id: number,
+    action: 'submit' | 'approve' | 'reject' | 'revoke' | 'withdraw',
+    body?: { reason?: string; recursive?: boolean },
+  ): Promise<unknown> => {
+    return apiRequest(`/core/uni-audit/engineering_bom/${id}/${action}`, {
+      method: 'POST',
+      data: body ?? {},
+    });
+  },
+
   batchApprove: async (uuids: string[], approved: boolean, approvalComment?: string, recursive: boolean = false, isReverse: boolean = false): Promise<BOM[]> => {
     const data = {
       bom_uuids: uuids,
@@ -934,6 +945,8 @@ export const bomApi = {
       effective_date: data.effectiveDate,
       description: data.description,
       version_remark: data.versionRemark,
+      publish: data.publish === true,
+      ...(data.clearParentCode ? { clear_parent_code: data.clearParentCode } : {}),
     };
     const raw = await api.post<unknown[]>('/apps/master-data/materials/bom/batch-import', payload);
     const arr = Array.isArray(raw) ? raw : [];

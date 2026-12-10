@@ -40,6 +40,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | AOCI blocked orphan、gitignore pro 应用、maintain 无 candidates | `features/aoci-safe-inventory-orphan.md` |
 | 跨仓文档、架构总索引、PC/Mobile/Station 落点 | `principles/mes-vault-index.md` → `../docs/00.doc-map.md` |
 | 即时库存同步、batch_no 非空、无批号 | `features/inventory-sync-empty-batch-no.md` |
+| 收发存入出方向、线边备料、不良隔离、staging_to_line | `features/inventory-movement-report-sign.md` |
 | 同步/推送 Hub、外推、DocumentPush、preferIds、`:sync` / `:push` | `features/sync-push-hub-master-data.md` |
 | 多单位/批号管理/库位关系同步、其他同步下拉、location-ref | `features/master-data-inbound-sync-domains.md` |
 | SyncFromSource、多源映射、只补缺字段、match_key 合并 | `features/sync-from-source-multi-source-merge.md` |
@@ -235,6 +236,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/work-order-nested-split-list-tree.md` | 生产工单多级拆分列表树 | mes-production | 已交付 |
 | `features/mrp-work-order-bom-snapshot.md` | MRP 下推工单 BOM 版本快照 | mes-plan | 已交付 |
 | `features/inventory-sync-empty-batch-no.md` | 即时库存同步空批号落空串 | sync-from-source | 已交付 |
+| `features/inventory-movement-report-sign.md` | 收发存按流水符号分入出 | kuaizhizao-warehouse | 已交付 |
 | `features/sync-push-hub-master-data.md` | 物料/BOM/工序 SyncPushHub + 外推 | sync-push | 已交付 |
 | `features/sync-from-source-multi-source-merge.md` | 入站多源：只补缺字段 + 匹配键合并 | sync-from-source | 已交付 |
 | `features/notify-warehouse-nested-tx-deadlock.md` | 通知仓库 Nested 事务死锁修复 | kuaizhizao-warehouse | 已交付 |

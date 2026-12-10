@@ -18,22 +18,30 @@ def _event(movement_type: str, quantity: float, source_doc_type: str = "") -> di
     }
 
 
-def test_inbound_detail_excludes_outbound_types_even_when_qty_positive():
+def test_inbound_detail_includes_positive_staging_and_quarantine():
     events = [
-        _event("other_outbound", 4.0),
-        _event("sales_delivery", 6.0),
+        _event("other_outbound", -4.0),
+        _event("sales_delivery", -6.0),
+        _event("staging_to_line", 4.0, "batching_order"),
+        _event("defect_quarantine", 3.0, "defect_disposition"),
         _event("other_inbound", 3.0),
         _event("fg_receipt", 5.0),
     ]
     inbound = filter_inventory_movement_events_by_direction(events, "inbound")
-    assert len(inbound) == 2
+    assert len(inbound) == 4
+    assert {ev["movement_type"] for ev in inbound} == {
+        "staging_to_line",
+        "defect_quarantine",
+        "other_inbound",
+        "fg_receipt",
+    }
     assert all(float(ev["qty_in"]) != 0 for ev in inbound)
     assert all(float(ev.get("qty_out") or 0) == 0 for ev in inbound)
 
 
 def test_outbound_detail_excludes_inbound_types():
     events = [
-        _event("other_outbound", 4.0),
+        _event("other_outbound", -4.0),
         _event("other_inbound", 3.0),
         _event("fg_receipt_withdraw", -2.0),
     ]
@@ -50,7 +58,7 @@ def test_dual_side_rows_excluded_from_both_detail_reports():
         "inbound",
     )
     outbound = filter_inventory_movement_events_by_direction(
-        [dual, _event("other_outbound", 2.0)],
+        [dual, _event("other_outbound", -2.0)],
         "outbound",
     )
     assert len(inbound) == 1

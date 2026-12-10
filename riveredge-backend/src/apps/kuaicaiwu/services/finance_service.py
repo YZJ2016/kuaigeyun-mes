@@ -2318,6 +2318,13 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
         settlement_code = await self.generate_code(
             tenant_id, "SETTLEMENT_CODE", prefix=f"HX{day_key}"
         )
+        from apps.kuaicaiwu.services.finance_field_snapshots import (
+            load_settlement_party_snapshot,
+        )
+
+        party_snapshot = await load_settlement_party_snapshot(
+            tenant_id, debit_doc_type="Receivable", debit_doc_id=receivable.id
+        )
         await SettlementRecord.create(
             tenant_id=tenant_id,
             settlement_code=settlement_code,
@@ -2335,6 +2342,7 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             operator_id=operator_id,
             operator_name=user_name,
             notes=json.dumps({"backfill": True, "scene": "legacy_receivable_receipt"}, ensure_ascii=False),
+            **party_snapshot,
         )
         return receipt
 
@@ -2402,8 +2410,15 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             business_type="receivable",
             currency=currency,
         )
+        from apps.kuaicaiwu.services.finance_field_snapshots import (
+            load_settlement_party_snapshot,
+        )
 
-        # 1. 创建核销记录
+        party_snapshot = await load_settlement_party_snapshot(
+            tenant_id, debit_doc_type="Receivable", debit_doc_id=receivable_id
+        )
+
+        # 1. 创建核销记录。汇兑对比仍写在 notes。
         settlement = await SettlementRecord.create(
             tenant_id=tenant_id,
             settlement_code=settlement_code,
@@ -2421,6 +2436,7 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             operator_id=operator_id,
             operator_name=user_name,
             notes=json.dumps({"fx": fx_snapshot}, ensure_ascii=False) if fx_snapshot else None,
+            **party_snapshot,
         )
 
         write_off_limit = self._money(
@@ -2643,6 +2659,13 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             note_payload["fx"] = fx_snapshot
         if settlement_extra:
             note_payload.update(settlement_extra)
+        from apps.kuaicaiwu.services.finance_field_snapshots import (
+            load_settlement_party_snapshot,
+        )
+
+        party_snapshot = await load_settlement_party_snapshot(
+            tenant_id, debit_doc_type="Payable", debit_doc_id=payable_id
+        )
         settlement = await SettlementRecord.create(
             tenant_id=tenant_id,
             settlement_code=settlement_code,
@@ -2660,6 +2683,7 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             operator_id=operator_id,
             operator_name=user_name,
             notes=json.dumps(note_payload, ensure_ascii=False) if note_payload else None,
+            **party_snapshot,
         )
 
         write_off_limit = self._money(
@@ -3089,6 +3113,10 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
             settlement_code = await self.generate_code(
                 tenant_id, "SETTLEMENT_CODE", prefix=f"HX{today.strftime('%Y%m%d')}"
             )
+            from apps.kuaicaiwu.services.finance_field_snapshots import (
+                party_snapshot_kwargs_from_record,
+            )
+
             await SettlementRecord.create(
                 tenant_id=tenant_id,
                 settlement_code=settlement_code,
@@ -3116,6 +3144,7 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
                     },
                     ensure_ascii=False,
                 ),
+                **party_snapshot_kwargs_from_record(settlement),
             )
             already_reversed_by_settlement[int(settlement.id)] = quantize_money(already + chunk)
 
@@ -3254,6 +3283,10 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
                 tenant_id, "SETTLEMENT_CODE", prefix=f"HX{today.strftime('%Y%m%d')}"
             )
             refund_payment = await Payment.get_or_none(tenant_id=tenant_id, id=refund_payment_id)
+            from apps.kuaicaiwu.services.finance_field_snapshots import (
+                party_snapshot_kwargs_from_record,
+            )
+
             await SettlementRecord.create(
                 tenant_id=tenant_id,
                 settlement_code=settlement_code,
@@ -3280,6 +3313,7 @@ class AccountSettlementService(AppBaseService[SettlementRecord]):
                     },
                     ensure_ascii=False,
                 ),
+                **party_snapshot_kwargs_from_record(settlement),
             )
             already_reversed_by_settlement[int(settlement.id)] = quantize_money(already + chunk)
 

@@ -59,7 +59,6 @@ import type { ColumnsType } from 'antd/es/table';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../../components/uni-table';
 
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
 
@@ -750,20 +749,25 @@ const SupplierEvaluationsPage: React.FC = () => {
       alignProColumns(
         [
           {
+            title: t(`${P}.colPlanCode`),
+            dataIndex: 'code',
+            key: 'code',
+            width: 160,
+            minWidth: 160,
+            uniTableKeepWidth: true,
+            resizable: false,
+            ellipsis: false,
+            render: (_, record) => String(record.code ?? '').trim() || null,
+          },
+          {
             title: t(`${P}.colPlanName`),
             dataIndex: 'name',
             key: 'name',
             minWidth: 200,
             uniTableRemainderFlex: true,
-            uniTablePrimaryFlex: true,
             resizable: false,
-            ellipsis: false,
-            render: (_, record) => (
-              <UniTableStackedPrimaryCell
-                primary={record.name}
-                secondary={record.code || '-'}
-              />
-            ),
+            ellipsis: true,
+            render: (_, record) => String(record.name ?? '').trim() || null,
           },
           {
             title: t(`${P}.colTemplate`),
@@ -954,20 +958,25 @@ const SupplierEvaluationsPage: React.FC = () => {
       alignProColumns(
         [
           {
+            title: t(`${P}.colCode`),
+            dataIndex: 'code',
+            key: 'code',
+            width: 160,
+            minWidth: 160,
+            uniTableKeepWidth: true,
+            resizable: false,
+            ellipsis: false,
+            render: (_, record) => String(record.code ?? '').trim() || null,
+          },
+          {
             title: t(`${P}.colSupplier`),
             dataIndex: 'supplier_name',
             key: 'supplier_name',
             minWidth: 200,
             uniTableRemainderFlex: true,
-            uniTablePrimaryFlex: true,
             resizable: false,
-            ellipsis: false,
-            render: (_, record) => (
-              <UniTableStackedPrimaryCell
-                primary={record.supplier_name || '-'}
-                secondary={record.code || '-'}
-              />
-            ),
+            ellipsis: true,
+            render: (_, record) => String(record.supplier_name ?? '').trim() || null,
           },
           {
             title: t(`${P}.colTemplate`),
@@ -1299,20 +1308,25 @@ const SupplierEvaluationsPage: React.FC = () => {
       alignProColumns(
         [
           {
-            title: t(`${P}.colTemplate`),
+            title: t(`${P}.colTemplateCode`),
+            dataIndex: 'code',
+            key: 'code',
+            width: 160,
+            minWidth: 160,
+            uniTableKeepWidth: true,
+            resizable: false,
+            ellipsis: false,
+            render: (_, record) => String(record.code ?? '').trim() || null,
+          },
+          {
+            title: t(`${P}.colTemplateName`),
             dataIndex: 'name',
             key: 'name',
             minWidth: 200,
             uniTableRemainderFlex: true,
-            uniTablePrimaryFlex: true,
             resizable: false,
-            ellipsis: false,
-            render: (_, record) => (
-              <UniTableStackedPrimaryCell
-                primary={record.name}
-                secondary={record.code || '-'}
-              />
-            ),
+            ellipsis: true,
+            render: (_, record) => String(record.name ?? '').trim() || null,
           },
           {
             title: t(`${P}.colTemplateVersion`),
@@ -1419,22 +1433,36 @@ const SupplierEvaluationsPage: React.FC = () => {
       alignProColumns(
         [
           {
+            title: t(`${P}.colEnvTitle`),
+            dataIndex: 'title',
+            key: 'title',
+            minWidth: 200,
+            uniTableRemainderFlex: true,
+            resizable: false,
+            ellipsis: true,
+            render: (_, record) => String(record.title ?? '').trim() || null,
+          },
+          {
+            title: t(`${P}.colSupplierCode`),
+            dataIndex: 'supplier_code',
+            key: 'supplier_eval_supplier_code',
+            width: 140,
+            minWidth: 140,
+            uniTableKeepWidth: true,
+            resizable: false,
+            ellipsis: true,
+            render: (_, record) => String(record.supplier_code ?? '').trim() || null,
+          },
+          {
             title: t(`${P}.colSupplier`),
             dataIndex: 'supplier_name',
             key: 'supplier_name',
-            minWidth: 200,
-            uniTableRemainderFlex: true,
-            uniTablePrimaryFlex: true,
+            width: 160,
+            minWidth: 160,
+            uniTableKeepWidth: true,
             resizable: false,
-            ellipsis: false,
-            render: (_, record) => (
-              <UniTableStackedPrimaryCell
-                primary={record.title || '-'}
-                secondary={
-                  [record.supplier_code, record.supplier_name].filter(Boolean).join(' ') || '-'
-                }
-              />
-            ),
+            ellipsis: true,
+            render: (_, record) => String(record.supplier_name ?? '').trim() || null,
           },
           {
             title: t(`${P}.colMaterial`),
@@ -3090,7 +3118,7 @@ try {
 
               <UniTable<SupplierEvalPlan>
 
-                columnPersistenceId="apps.kuaizhizao.pages.quality-management.supplier-evaluations-plan-width-v2"
+                columnPersistenceId="apps.kuaizhizao.pages.quality-management.supplier-evaluations-plan-width-v3"
 
                 headerTitle={t(`${P}.tabPlan`)}
 
@@ -3412,7 +3440,7 @@ try {
 
               <UniTable<SupplierEvaluation>
 
-                columnPersistenceId="apps.kuaizhizao.pages.quality-management.supplier-evaluations-eval-width-v4"
+                columnPersistenceId="apps.kuaizhizao.pages.quality-management.supplier-evaluations-eval-width-v5"
 
                 headerTitle={t(`${P}.title`)}
 
@@ -3528,7 +3556,7 @@ try {
 
               <UniTable<SupplierEvalEnvDocument>
 
-                columnPersistenceId="apps.kuaizhizao.pages.quality-management.supplier-evaluations-env-width-v4"
+                columnPersistenceId="apps.kuaizhizao.pages.quality-management.supplier-evaluations-env-width-v5"
 
                 headerTitle={t(`${P}.tabEnv`)}
 
@@ -3602,7 +3630,7 @@ try {
 
               <UniTable<SupplierEvalTemplate>
 
-                columnPersistenceId="apps.kuaizhizao.pages.quality-management.supplier-evaluations-template-width-v6"
+                columnPersistenceId="apps.kuaizhizao.pages.quality-management.supplier-evaluations-template-width-v7"
 
                 headerTitle={t(`${P}.tabTemplate`)}
 

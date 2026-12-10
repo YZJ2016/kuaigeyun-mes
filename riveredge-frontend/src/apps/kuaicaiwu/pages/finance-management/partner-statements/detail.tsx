@@ -709,6 +709,21 @@ const PartnerStatementDetailPage: React.FC = () => {
               ? t(`${PS}.partnerType.customer`)
               : t(`${PS}.partnerType.supplier`)}
           </Descriptions.Item>
+          <Descriptions.Item label={t(`${PS}.col.department`)}>
+            {data.department_name || ''}
+          </Descriptions.Item>
+          <Descriptions.Item label={t(`${PS}.col.owner`)}>
+            {data.owner_user_name
+              ? data.owner_role === 'salesman'
+                ? `${t(`${PS}.col.salesman`)} ${data.owner_user_name}`
+                : data.owner_role === 'buyer'
+                  ? `${t(`${PS}.col.buyer`)} ${data.owner_user_name}`
+                  : data.owner_user_name
+              : ''}
+          </Descriptions.Item>
+          <Descriptions.Item label={t(`${PS}.col.contract`)}>
+            {data.contract_code || ''}
+          </Descriptions.Item>
           {showHeaderSettingReadonly ? (
             <Descriptions.Item label={t(`${PS}.ledgerPostingMode`)}>{ledgerModeLabel}</Descriptions.Item>
           ) : null}
@@ -793,7 +808,7 @@ const PartnerStatementDetailPage: React.FC = () => {
             rowKey={previewLineKey}
             pagination={false}
             dataSource={lines}
-            scroll={{ x: materialDetailMode ? 2000 : 1400 }}
+            scroll={{ x: materialDetailMode ? 2120 : 1520 }}
             columns={lineColumns}
             expandable={partnerStatementExpandableProps(lineDetailCache, loadLineDetail)}
           />

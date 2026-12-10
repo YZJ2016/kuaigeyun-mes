@@ -116,6 +116,7 @@ import { parseVariantAttributesValue } from '../../../../master-data/components/
 import { ListPageTemplate, DetailDrawerTemplate, DetailDrawerSection, DRAWER_CONFIG, MODAL_CONFIG, MODAL_ABOVE_DETAIL_SIDECHAIN_OFFSET, MODAL_NESTED_ABOVE_PARENT_OFFSET, DocumentFormPageLayout, DocumentFormPageHeaderActions, DOCUMENT_DETAIL_PAGE_TITLE_STYLE, useDetailDrawerDescriptionItems } from '../../../../../components/layout-templates';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell';
+import { DocumentBasicStamps } from '../sales-orders/components/SalesOrderBasicStamps';
 import { createListAuditPhaseColumn } from '../shared/listAuditPhaseColumn';
 import {
   SalesDocumentSalesmanListFilter,
@@ -4961,11 +4962,14 @@ const QuotationsPage: React.FC = () => {
         basic={
           quotationDetail ? (
             <>
-              <Descriptions
-                column={3}
-                size="small"
-                items={quotationDetailBasicItems}
-              />
+              <div className="sales-order-basic-groups">
+                <Descriptions
+                  column={3}
+                  size="small"
+                  items={quotationDetailBasicItems}
+                />
+                <DocumentBasicStamps status={quotationDetail.status} />
+              </div>
               {hasCustomFieldsDetailContent(quotationListCustomFields, quotationDetailCustomFieldValues) ? (
                 <div style={{ marginTop: 16 }}>
                   <CustomFieldsDetailSection

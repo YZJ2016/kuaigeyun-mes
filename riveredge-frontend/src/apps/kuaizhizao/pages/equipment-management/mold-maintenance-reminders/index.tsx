@@ -25,7 +25,6 @@ import {
   EquipmentMasterDetailDrawer,
   useEquipmentDetailDrawer,
 } from '../shared/equipmentMasterDataDetail';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
 import { buildOpsOpenCreateQuery } from '../shared/opsDocumentOpenCreate';
 
@@ -135,20 +134,27 @@ const MoldMaintenanceRemindersPage: React.FC = () => {
         search: { order: 30 } as ProColumns['search'],
       },
       {
+        title: t(`${P}.colMoldCode`),
+        dataIndex: 'mold_code',
+        key: 'mold_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => String(r.mold_code ?? '').trim() || null,
+      },
+      {
         title: t(`${P}.colMoldName`),
         dataIndex: 'mold_name',
-        minWidth: 200,
-        uniTablePrimaryFlex: true,
+        key: 'mold_name',
+        minWidth: 160,
         uniTableRemainderFlex: true,
         resizable: false,
-        ellipsis: false,
+        ellipsis: true,
         hideInSearch: true,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.mold_name ?? '') || '-'}
-            secondary={String(r.mold_code ?? '') || '-'}
-          />
-        ),
+        render: (_, r) => String(r.mold_name ?? '').trim() || null,
       },
       {
         title: t(`${P}.colTotalUsageCount`),
@@ -249,7 +255,7 @@ const MoldMaintenanceRemindersPage: React.FC = () => {
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('kuaizhizao.moldMaintenanceReminders')}
           headerTitle={t(`${P}.title`)}
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.mold-maintenance-reminders-width-v3"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.mold-maintenance-reminders-width-v4"
           actionRef={actionRef}
           enableRowSelection
           selectedRowKeys={selectedRowKeys}

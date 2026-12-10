@@ -54,6 +54,10 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   code: 10,
   /** 备件编号（台账名/码叠列身份） */
   part_no: 10,
+  /** 备件名称紧跟备件编号 */
+  part_name: 10.4,
+  /** 设备验收对象名称（单号 acceptance_no 在设备单据段） */
+  acceptance_target_name: 10.4,
   name_code: 10,
   /** 轻办公员工档案编号（须先于 phone，避免电话排第一） */
   employee_code: 10,
@@ -151,6 +155,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   /** 交付问题：问题类型（MarkerTag） */
   issue_type: 21,
   demand_code: 10,
+  /** 需求计算来源名称快照（客户或需求名称），与来源单号同段 */
+  computation_source_label: 10,
   computation_code: 10,
   /** 需求变更（重排任务）编码 */
   task_code: 10,
@@ -161,6 +167,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   /** 设备台账：厂区（紧挨图片之后、车间之前；车间最终段位见 51.2） */
   plant_name: 10.25,
   forecast_name: 10.3,
+  /** 采购申请名称：紧跟 requisition_code，先于来源编码 source_code */
+  requisition_name: 10.35,
   name: 10.4,
   /** 站点设置分支组织：域名紧跟组织名称 */
   branch_org_domain: 12.8,
@@ -175,8 +183,18 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   source_code: 10.6,
   /** 报工等：工单名称/编号叠列（列上须设 key=workOrderStacked） */
   workOrderStacked: 10,
-  /** 返工工单：产品名称/返工单编号叠列 */
+  /** 报工列表：工单编号、名称分列（工单列表本身仍用 workOrderStacked） */
+  reporting_work_order_code: 10,
+  reporting_work_order_name: 10.4,
+  reporting_product_code: 10.7,
+  reporting_product_name: 10.8,
+  reporting_product_spec: 10.9,
+  /** 返工工单：产品名称/返工单编号叠列（列表已分列，键保留给仍叠的页） */
   product_name_code_stacked: 10,
+  /** 返工列表：产品名称紧跟返工单编号 */
+  rework_product_name: 10.5,
+  /** 返工列表：销售订单号紧跟客户 */
+  rework_sales_order_code: 15.2,
   /** 装箱绑定：箱号 → 产品名码叠列 */
   box_no: 10,
   product_stacked: 11,
@@ -186,6 +204,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   /** 工序委外：供应商/单号叠列 → 工序名称/工单编号叠列（第二业务列） */
   supplier_code_stacked: 10,
   operation_work_order_stacked: 11,
+  /** 工序委外列表：工单编号紧跟工序名称 */
+  oo_work_order_code: 11.2,
   /** 工序委外：产品叠列（工序 / 工单叠列之后、客户之前） */
   oo_product_stacked: 14,
   /** 返工工单：返工类型 → 原工单号（第二、第三业务列） */
@@ -221,6 +241,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   partnerName: 15,
   partnerId: 15.1,
   supplier_name: 15.2,
+  /** 供应商评审资料：供应商编码紧挨供应商名称前 */
+  supplier_eval_supplier_code: 15.15,
   /** 客户/供应商价格本：伙伴编码/名称 → 物料编码/名称 → 伙伴料号/品名 */
   price_book_material_code: 15.4,
   price_book_material_name: 15.5,
@@ -263,14 +285,28 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
    */
   /** 不良处理：源检验单（紧跟台账编号） */
   nc_source_inspection: 10.6,
+  /** 不良处理：来源单号紧跟来源类型 */
+  nc_source_code: 10.65,
   /** 检验物料叠列（四单据：单号后第一业务列） */
   quality_inspection_material: 10.5,
+  /** 检验列表：物料编码在名称前，规格紧跟名称 */
+  quality_inspection_material_code: 10.45,
+  quality_inspection_material_spec: 10.55,
   supplierReceipt: 11,
+  /** 来料检验：入库单号紧跟供应商 */
+  supplierReceiptCode: 11.05,
   quality_inspection_partner_stacked: 11,
+  /** 检验四单据：第二业务单号紧跟伙伴/工序/工单 */
+  quality_inspection_partner_code: 11.05,
   /** 检验方案（简易/方案徽章 + 方案名称） */
   quality_inspection_kind: 11.5,
+  quality_inspection_plan_name: 11.55,
+  quality_inspection_plan_code: 11.6,
   /** 不良处理：物料叠列（须在工序/工单叠列之后，勿复用 quality_inspection_material） */
   nc_material_stacked: 12,
+  /** 不良处理：工单编号紧跟工序，物料编码紧跟工序/工单 */
+  nc_work_order_code: 11.1,
+  nc_material_code: 11.95,
   /**
    * 8D 报告：标题/编号叠列 → 严重度 → 阶段节点轴 → 来源 → 负责人 → 验证结果 → 计划完成
    */
@@ -447,6 +483,9 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   drawing_where_used_extra: 20.08,
   /** 工程 BOM 列表：物料叠列 → BOM 叠列 → 工艺路线 → 物料来源 → 版本 → 用量（含单位）/损耗 */
   bom_material_stacked: 10,
+  bom_material_code: 10,
+  bom_material_name: 10.2,
+  bom_code: 10.8,
   bom_name_stacked: 11,
   processRoute: 20.25,
   wasteRate: 33.4,
@@ -647,6 +686,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   /** 需求变更：重排模式（净变更/全量/what-if） */
   mode: 20.2,
   source_type: 20.3,
+  /** 装箱绑定：来源单号紧跟来源类型 */
+  packing_source_code: 20.35,
   version_no: 20.5,
   version: 20.5,
   /**
@@ -681,6 +722,9 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   cost_item_type: 21.3,
   /** 工单委外：产品名称/编码叠列（列上须设 key=owo_product_stacked），优先级紧随其后 */
   owo_product_stacked: 21.9,
+  /** 工单委外列表：产品编码、名称分列 */
+  owo_product_code: 21.85,
+  owo_product_name: 21.88,
   priority: 22,
   activity_type_code: 22,
   /** 客户跟进：跟进内容紧跟跟进方式（列上须设 key=follow_up_content，避免被正文段 content=79.2 覆盖） */
@@ -956,6 +1000,8 @@ export const GLOBAL_DOC_LIST_FIELD_RANK = {
   registered_at: 67,
   /** 报工：工序开始/完成时间叠列（须在 reported_at / 更新时间之前） */
   work_start_end_stacked: 67.05,
+  work_start_time: 67.05,
+  work_end_time: 67.06,
   reported_at: 67.1,
   /** 装箱绑定：绑定人/时间叠列 */
   bound_stacked: 67.2,
@@ -1105,6 +1151,10 @@ export const GLOBAL_DOC_DETAIL_TABLE_FIELD_RANK = {
   inquiry_code: 10,
   purchase_order_code: 10,
   requisition_code: 10,
+  /** 采购申请名称：紧跟申请编号、先于行号与物料 */
+  requisition_name: 10.4,
+  /** 销售预测名称：紧跟预测编号 */
+  forecast_name: 10.2,
   notice_code: 10,
   /** 行号：行标识，紧排在物料之前 */
   line_no: 15,

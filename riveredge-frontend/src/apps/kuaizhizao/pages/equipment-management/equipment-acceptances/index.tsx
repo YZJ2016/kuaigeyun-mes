@@ -31,7 +31,6 @@ import {
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { UniTable } from '../../../../../components/uni-table';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
@@ -388,22 +387,29 @@ const EquipmentAcceptancesPage: React.FC = () => {
             search: { order: 22 } as ProColumns['search'],
           },
           {
-            title: t(`${P}.col.nameCode`),
+            title: t(`${P}.col.acceptanceNo`),
             dataIndex: 'acceptance_no',
-            minWidth: 200,
-            uniTablePrimaryFlex: true,
-            uniTableRemainderFlex: true,
+            key: 'acceptance_no',
+            width: 160,
+            minWidth: 160,
+            uniTableKeepWidth: true,
             resizable: false,
             ellipsis: false,
             fixed: 'left',
             sorter: true,
             search: { order: 30 } as ProColumns['search'],
-            render: (_, r) => (
-              <UniTableStackedPrimaryCell
-                primary={String(r.target_name ?? '') || '-'}
-                secondary={String(r.acceptance_no ?? '') || '-'}
-              />
-            ),
+            render: (_, r) => String(r.acceptance_no ?? '').trim() || null,
+          },
+          {
+            title: t(`${P}.col.target`),
+            dataIndex: 'target_name',
+            key: 'acceptance_target_name',
+            minWidth: 160,
+            uniTableRemainderFlex: true,
+            resizable: false,
+            ellipsis: true,
+            hideInSearch: true,
+            render: (_, r) => String(r.target_name ?? '').trim() || null,
           },
           {
             title: t(`${P}.col.targetType`),
@@ -709,7 +715,7 @@ const EquipmentAcceptancesPage: React.FC = () => {
       <ListPageTemplate>
         <UniTable<EquipmentAcceptanceRow>
           headerTitle={t(`${P}.title`)}
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.equipment-acceptances-r10-v3"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.equipment-acceptances-r10-v4"
           actionRef={actionRef}
           rowKey="id"
           columns={columns}

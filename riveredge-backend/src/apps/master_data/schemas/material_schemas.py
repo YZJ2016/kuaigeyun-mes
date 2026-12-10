@@ -1485,7 +1485,11 @@ class BOMBatchImport(BaseModel):
     支持使用任意部门编码，系统自动映射到主编码。
     """
     
-    items: List[BOMBatchImportItem] = Field(..., min_items=1, description="BOM导入项列表")
+    items: List[BOMBatchImportItem] = Field(default_factory=list, description="BOM导入项列表；子件已全部删除时为空，并同时传 clear_parent_code")
+    clear_parent_code: Optional[str] = Field(
+        None,
+        description="子件已全部删除时，清空该父件目标版本上由升版复制来的行",
+    )
     base_quantity: Decimal = Field(
         default=Decimal("1"),
         gt=0,
@@ -1497,13 +1501,21 @@ class BOMBatchImport(BaseModel):
     effective_date: Optional[datetime] = Field(None, description="生效日期（可选）")
     description: Optional[str] = Field(None, description="描述（可选）")
     version_remark: Optional[str] = Field(None, description="版本变更备注（可选，写入本版本所有BOM行）")
+    publish: bool = Field(
+        False,
+        description="保存并生效。审核关闭时在本次写入事务内直接生效；审核开启时保持草稿，由提交进入审核",
+    )
     
-    @validator("items")
-    def validate_items(cls, v):
-        """验证导入项列表"""
-        if not v or len(v) == 0:
+    @model_validator(mode="after")
+    def validate_items_or_clear(self):
+        """有导入行，或明确清空某一父件的目标版本。"""
+        if self.items:
+            return self
+        code = (self.clear_parent_code or "").strip()
+        version = (self.version or "").strip()
+        if not code or not version:
             raise ValueError("至少需要添加一个BOM导入项")
-        return v
+        return self
 
 
 RelationImportEntity = Literal["material", "processRoute", "operation", "performance"]

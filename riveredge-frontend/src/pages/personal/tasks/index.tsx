@@ -33,6 +33,15 @@ import {
 } from '../../../apps/kuaiplm/components/kuaiplmMeta';
 import { buildListPageHelpViewConfig } from '../../../components/page-help-wiki';
 import { pickSearchString } from '../../../utils/tableQueryKey';
+import {
+  activeColumnSort,
+  compareText,
+  compareTime,
+  loadPagesUntilTotal,
+  pageSlice,
+  shouldSortFullLoadedSet,
+  sortLoadedRows,
+} from '../../../utils/boundedListSort';
 
 /** 后端写入的中文变更类型 → i18n key（与码表对齐，覆盖尚未出现的全部类型） */
 const APPROVAL_CHANGE_TYPE_LABEL_TO_I18N: Record<string, string> = {
@@ -287,6 +296,7 @@ const UserTasksPage: React.FC = () => {
       title: t('pages.personal.tasks.title'),
       dataIndex: 'title',
       key: 'title',
+      sorter: true,
       width: 220,
       minWidth: 220,
       uniTableKeepWidth: true,
@@ -309,6 +319,7 @@ const UserTasksPage: React.FC = () => {
       title: t('pages.personal.tasks.content'),
       dataIndex: 'content',
       key: 'content',
+      sorter: true,
       minWidth: 180,
       uniTableRemainderFlex: true,
       uniTablePrimaryFlex: true,
@@ -321,6 +332,7 @@ const UserTasksPage: React.FC = () => {
       title: taskType === 'submitted' ? t('pages.personal.tasks.currentApproverId') : t('pages.personal.tasks.submitter'),
       dataIndex: taskType === 'submitted' ? 'current_approver_name' : 'submitter_name',
       key: 'relation',
+      sorter: true,
       width: 120,
       minWidth: 120,
       uniTableKeepWidth: true,
@@ -350,6 +362,7 @@ const UserTasksPage: React.FC = () => {
       title: t('common.status'),
       dataIndex: 'status',
       key: 'lifecycle',
+      sorter: true,
       width: 100,
       minWidth: 100,
       uniTableKeepWidth: true,
@@ -534,7 +547,7 @@ const UserTasksPage: React.FC = () => {
           actionRef={actionRef}
           columns={columns}
           params={{ taskType }} // 声明并绑定 taskType 参数，值变化时由 ProTable 自动触发请求，解决逻辑竞争
-          request={async (params, _sort, _filter, searchFormValues) => {
+          request={async (params, sort, _filter, searchFormValues) => {
             try {
               // 映射逻辑集中管理
               const reqTaskType = params.taskType === 'submitted'
@@ -543,15 +556,64 @@ const UserTasksPage: React.FC = () => {
                   ? 'processed'
                   : 'pending';
               const defaultStatus = params.taskType === 'pending' ? 'pending' : (params.taskType === 'processed' ? 'approved,rejected' : undefined);
-              
-              const response = await getUserTasks({
-                page: params.current || 1,
-                page_size: params.pageSize || 20,
+              const page = params.current || 1;
+              const pageSize = params.pageSize || 20;
+              const query = {
                 status: pickSearchString(searchFormValues, 'status') ?? defaultStatus,
                 task_type: reqTaskType as any,
+              };
+              const response = await getUserTasks({
+                page,
+                page_size: pageSize,
+                ...query,
               });
+              const active = activeColumnSort(sort);
+              if (!active) {
+                return {
+                  data: response.items,
+                  success: true,
+                  total: response.total,
+                };
+              }
+              const relationText = (record: UserTask) =>
+                reqTaskType === 'submitted'
+                  ? record.current_approver_name || String(record.current_approver_id ?? '')
+                  : record.submitter_name || String(record.submitter_id ?? '');
+              const compare = (a: UserTask, b: UserTask) => {
+                switch (active.columnKey) {
+                  case 'title':
+                    return compareText(formatApprovalTaskTitle(a.title, t), formatApprovalTaskTitle(b.title, t));
+                  case 'content':
+                    return compareText(formatApprovalTaskContent(a.content, t), formatApprovalTaskContent(b.content, t));
+                  case 'relation':
+                    return compareText(relationText(a), relationText(b));
+                  case 'submitted_at':
+                    return compareTime(a.submitted_at, b.submitted_at);
+                  case 'lifecycle':
+                  case 'status':
+                    return compareText(a.status, b.status);
+                  default:
+                    return 0;
+                }
+              };
+              let source = response.items;
+              if (shouldSortFullLoadedSet(response.total) && response.total > response.items.length) {
+                // 接口 page_size 上限是 100。按该上限逐页取齐，不另设排序条数分界。
+                source = await loadPagesUntilTotal(response.total, 100, async (pageNo, size) => {
+                  const pageResponse = await getUserTasks({
+                    page: pageNo,
+                    page_size: size,
+                    ...query,
+                  });
+                  return pageResponse.items;
+                });
+              }
+              const ordered = sortLoadedRows(source, active.order, compare);
+              const data = shouldSortFullLoadedSet(response.total)
+                ? pageSlice(ordered, page, pageSize)
+                : ordered;
               return {
-                data: response.items,
+                data,
                 success: true,
                 total: response.total,
               };

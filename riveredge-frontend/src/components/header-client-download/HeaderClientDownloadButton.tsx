@@ -15,12 +15,20 @@ import {
 import { normalizeFilePreviewUrl } from '../../services/file';
 import { getTenantId } from '../../utils/auth';
 import {
+  buildSiteSettingQueryKey,
+  fetchSiteSettingRecord,
+  siteSettingQueryOptions,
+} from '../../config/sessionQueries';
+import {
   isLoopbackDownloadUrl,
   isPageLoopback,
   resolvePublicDownloadUrl,
 } from '../../utils/resolvePublicDownloadUrl';
 
 const { Text } = Typography;
+
+const WINDOWS_INSTALLER_CLIENT_KEY = 'touch-terminal-windows';
+const ANDROID_INSTALLER_CLIENT_KEY = 'touch-terminal-android';
 
 const QR_SIZE = 136;
 const TITLE_MIN_HEIGHT = 20;
@@ -197,6 +205,18 @@ export const HeaderClientDownloadButton: React.FC = () => {
     retry: 1,
   });
 
+  const {
+    data: siteSetting,
+    isLoading: siteSettingLoading,
+    isError: siteSettingFailed,
+    refetch: refetchSiteSetting,
+  } = useQuery({
+    queryKey: buildSiteSettingQueryKey(tenantId),
+    queryFn: fetchSiteSettingRecord,
+    enabled: tenantId != null,
+    ...siteSettingQueryOptions,
+  });
+
   const { data: qrOrigin, isLoading: originLoading, refetch: refetchOrigin } = useQuery({
     queryKey: ['clientDownloadQrOrigin', tenantId, frontendPort],
     queryFn: async () => {
@@ -216,17 +236,29 @@ export const HeaderClientDownloadButton: React.FC = () => {
     retry: 1,
   });
 
-  const visibleDownloads = useMemo(
-    () => downloads.filter((item) => Boolean(item.url)),
-    [downloads],
-  );
+  const visibleDownloads = useMemo(() => {
+    // 成功对象才读开关。查询失败，或 helper 吞掉错误后返回 null，都没有这份对象。
+    let winEnabled = false;
+    let androidEnabled = false;
+    if (!siteSettingFailed && siteSetting != null) {
+      const settings = siteSetting.settings;
+      winEnabled = settings?.login_client_win_enabled !== false;
+      androidEnabled = settings?.login_client_android_enabled !== false;
+    }
+    return downloads.filter((item) => {
+      if (!item.url) return false;
+      if (item.client_key === WINDOWS_INSTALLER_CLIENT_KEY) return winEnabled;
+      if (item.client_key === ANDROID_INSTALLER_CLIENT_KEY) return androidEnabled;
+      return true;
+    });
+  }, [downloads, siteSetting, siteSettingFailed]);
 
   const miniprogramImageUrl = miniprogram?.image_url
     ? normalizeFilePreviewUrl(miniprogram.image_url)
     : null;
   const showMiniprogram = Boolean(miniprogram?.enabled && miniprogramImageUrl);
   const showDownloads = visibleDownloads.length > 0;
-  const initialLoading = downloadsLoading || miniprogramLoading;
+  const initialLoading = downloadsLoading || miniprogramLoading || siteSettingLoading;
   const columnCount = (showMiniprogram ? 1 : 0) + visibleDownloads.length;
   const popupWidth = columnCount <= 1 ? 260 : Math.min(520, columnCount * 240 + 32);
 
@@ -285,6 +317,7 @@ export const HeaderClientDownloadButton: React.FC = () => {
         if (next) {
           void refetchDownloads();
           void refetchMiniprogram();
+          void refetchSiteSetting();
           if (showDownloads) {
             void refetchOrigin();
           }

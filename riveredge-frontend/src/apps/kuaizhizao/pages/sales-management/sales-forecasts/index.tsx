@@ -131,7 +131,7 @@ const SALES_FORECAST_RESOURCE = 'kuaizhizao:sales-forecast'
 const SALES_FORECAST_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_sales_forecasts'
 const SALES_FORECAST_LIST_PATH = '/apps/kuaizhizao/sales-management/sales-forecasts'
 const SALES_FORECAST_LIST_PERSISTENCE_ID =
-  'apps.kuaizhizao.pages.sales-management.sales-forecasts-width-v2'
+  'apps.kuaizhizao.pages.sales-management.sales-forecasts-width-v3'
 const SALES_FORECAST_CREATE_PATH = `${SALES_FORECAST_LIST_PATH}/new`
 
 function pickSalesForecastCustomFieldProps(record: Record<string, unknown>): Record<string, unknown> {
@@ -1283,29 +1283,27 @@ export default function SalesForecastsPage() {
 
   const columns: ProColumns<SalesForecast>[] = [
     {
-      title: t('app.kuaizhizao.salesForecast.colForecastPrimary'),
+      title: t('app.kuaizhizao.salesForecast.forecastCode'),
       key: 'forecast_code',
       dataIndex: 'forecast_code',
-      width: 240,
-      minWidth: 240,
+      width: 196,
+      minWidth: 196,
       uniTableKeepWidth: true,
-      uniTablePrimaryFlex: false,
       resizable: false,
+      ellipsis: false,
       fixed: 'left',
       sorter: true,
       fieldProps: { placeholder: t('app.kuaizhizao.salesForecast.enterForecastCode') },
-      render: (_text, record) => (
-        <UniTableStackedPrimaryCell
-          primary={String(record.forecast_name ?? '')}
-          secondary={String(record.forecast_code ?? '')}
-        />
-      ),
     },
     {
       title: t('app.kuaizhizao.salesForecast.forecastName'),
+      key: 'forecast_name',
       dataIndex: 'forecast_name',
+      width: 200,
+      minWidth: 200,
+      uniTableKeepWidth: true,
+      resizable: false,
       ellipsis: true,
-      hideInTable: true,
       fieldProps: { placeholder: t('app.kuaizhizao.salesForecast.forecastName') },
     },
     {
@@ -1447,7 +1445,6 @@ export default function SalesForecastsPage() {
       hideInSearch: true,
       render: (_, record) => {
         const canEdit = record.capabilities?.update?.allowed === true && forecastPerms.canUpdate;
-        const canDelete = record.capabilities?.delete?.allowed === true && forecastPerms.canDelete;
         const parts: React.ReactNode[] = [
           <Button {...rowActionKind('read')} key="d" onClick={() => handleDetail(record)}>
             {t('common.detail')}
@@ -1464,24 +1461,6 @@ export default function SalesForecastsPage() {
             </Button>,
           );
         }
-        parts.push(
-          <UniWorkflowActions
-            {...rowActionKind('skip')}
-            key="workflow-actions"
-            record={record}
-            {...salesForecastWorkflowProps}
-            onSuccess={() => {
-              if (record.id != null) {
-                refreshForecastAfterPush(record.id);
-              } else {
-                invalidateStatistics();
-                invalidateMenuBadge();
-                setTrackingRefreshKey((k) => k + 1);
-    actionRef.current?.reload();
-              }
-            }}
-          />,
-        );
         return parts;
       },
     },
@@ -1492,28 +1471,27 @@ export default function SalesForecastsPage() {
       alignProColumns<SalesForecastItemRow>(
         [
       {
-        title: t('app.kuaizhizao.salesForecast.colForecastPrimary'),
+        title: t('app.kuaizhizao.salesForecast.forecastCode'),
         key: 'forecast_code',
         dataIndex: 'forecast_code',
-        width: 240,
-        minWidth: 240,
+        width: 196,
+        minWidth: 196,
         uniTableKeepWidth: true,
-        uniTablePrimaryFlex: false,
         resizable: false,
+        ellipsis: false,
         fixed: 'left',
         hideInSearch: false,
         fieldProps: { placeholder: t('app.kuaizhizao.salesForecast.enterForecastCode') },
-        render: (_, record) => (
-          <UniTableStackedPrimaryCell
-            primary={String(record.forecast_name ?? '')}
-            secondary={String(record.forecast_code ?? '')}
-          />
-        ),
       },
       {
         title: t('app.kuaizhizao.salesForecast.forecastName'),
+        key: 'forecast_name',
         dataIndex: 'forecast_name',
-        hideInTable: true,
+        width: 200,
+        minWidth: 200,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
       },
       {
         title: t('app.kuaizhizao.salesForecast.material'),
@@ -1660,24 +1638,6 @@ export default function SalesForecastsPage() {
               </Button>,
             );
           }
-          parts.push(
-            <UniWorkflowActions
-              {...rowActionKind('skip')}
-              key="workflow-actions"
-              record={header}
-              {...salesForecastWorkflowProps}
-              onSuccess={() => {
-                if (record.forecast_id) {
-                  refreshForecastAfterPush(record.forecast_id);
-                } else {
-                  invalidateStatistics();
-                  invalidateMenuBadge();
-                  setTrackingRefreshKey((k) => k + 1);
-    actionRef.current?.reload();
-                }
-              }}
-            />,
-          );
           return parts;
         },
       },
@@ -1689,7 +1649,6 @@ export default function SalesForecastsPage() {
       forecastPerms.canDelete,
       forecastPerms.canUpdate,
       salesForecastAuditColumn,
-      salesForecastWorkflowProps,
       t,
     ],
   );
@@ -2067,6 +2026,7 @@ export default function SalesForecastsPage() {
                   name="start_date"
                   label={t('app.kuaizhizao.salesForecast.startDate')}
                   required
+                  rules={[{ required: true, message: t('app.kuaizhizao.salesForecast.startDateRequired') }]}
                   fieldProps={{ style: { width: '100%' } }}
                 />
               </Col>
@@ -2075,6 +2035,7 @@ export default function SalesForecastsPage() {
                   name="end_date"
                   label={t('app.kuaizhizao.salesForecast.endDate')}
                   required
+                  rules={[{ required: true, message: t('app.kuaizhizao.salesForecast.endDateRequired') }]}
                   fieldProps={buildFutureDateShortcutFieldProps({
                     getForm: () => formRef.current,
                     fieldName: 'end_date',

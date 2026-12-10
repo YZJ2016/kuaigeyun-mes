@@ -487,6 +487,15 @@ export const DemandComputationDetailDrawer: React.FC<DemandComputationDetailDraw
         ),
       },
         {
+          title: t('app.kuaizhizao.demandComputation.colSourceName'),
+          dataIndex: 'source_label',
+          key: 'computation_source_label',
+          render: (_, record) => {
+            const name = String(record.source_label ?? '').trim()
+            return <span>{name}</span>
+          },
+        },
+        {
           title: t('app.kuaizhizao.demandComputation.colSourceNo'),
           dataIndex: 'demand_code',
           key: 'linked_demand_code',
@@ -497,7 +506,7 @@ export const DemandComputationDetailDrawer: React.FC<DemandComputationDetailDraw
               demandId={record.demand_id}
               demandIds={record.demand_ids}
               sourceId={record.source_id}
-              sourceLabel={record.source_label}
+              emptyText=""
             />
           ),
         },
@@ -537,7 +546,20 @@ export const DemandComputationDetailDrawer: React.FC<DemandComputationDetailDraw
           render: (_, record) => normalizeComputationSourceNote(record, t) || '—',
         },
     ]
-    return alignDescriptionColumns(cols as unknown as ProDescriptionsItemProps<Record<string, unknown>>[])
+    const aligned = alignDescriptionColumns(
+      cols as unknown as ProDescriptionsItemProps<Record<string, unknown>>[],
+    )
+    // 详情字段序没有该名称键，对齐后会排到备注后面。名称须紧挨来源单号。
+    const nameKey = 'computation_source_label'
+    const numberKey = 'linked_demand_code'
+    const nameIdx = aligned.findIndex((col) => col.key === nameKey)
+    const numberIdx = aligned.findIndex((col) => col.key === numberKey)
+    if (nameIdx >= 0 && numberIdx >= 0 && nameIdx !== numberIdx - 1) {
+      const [nameCol] = aligned.splice(nameIdx, 1)
+      const insertAt = aligned.findIndex((col) => col.key === numberKey)
+      if (nameCol && insertAt >= 0) aligned.splice(insertAt, 0, nameCol)
+    }
+    return aligned
   }, [t, handleCopy])
 
   const title = computation?.computation_code ? (

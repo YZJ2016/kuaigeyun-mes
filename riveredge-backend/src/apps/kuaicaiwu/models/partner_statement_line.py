@@ -31,15 +31,32 @@ class PartnerStatementLine(BaseModel):
     quantity = fields.DecimalField(max_digits=12, decimal_places=4, null=True, description="数量")
 
     amount_basis = fields.CharField(max_length=20, default="tax_inclusive", description="含税/未税口径")
-    doc_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="单据金额")
+    tax_rate = fields.DecimalField(
+        max_digits=6, decimal_places=2, null=True, description="来源行或来源单据税率"
+    )
+    untaxed_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, description="来源已保存未税金额"
+    )
+    tax_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, description="来源已保存税额"
+    )
+    doc_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, default=0, description="单据金额"
+    )
     prior_stated_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="已对账")
-    statement_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="本次对账")
-    remaining_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="未对金额")
+    statement_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, default=0, description="本次对账"
+    )
+    remaining_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, default=0, description="未对金额"
+    )
     invoice_occupied_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="已开票占用")
-    invoiceable_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="可开票")
+    invoiceable_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, default=0, description="可开票"
+    )
 
-    debit = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="借方")
-    credit = fields.DecimalField(max_digits=16, decimal_places=4, default=0, description="贷方")
+    debit = fields.DecimalField(max_digits=16, decimal_places=4, null=True, default=0, description="借方")
+    credit = fields.DecimalField(max_digits=16, decimal_places=4, null=True, default=0, description="贷方")
     doc_type_label = fields.CharField(max_length=50, null=True, description="展示用单据类型")
 
     is_read_only = fields.BooleanField(default=False, description="已审核快照只读")

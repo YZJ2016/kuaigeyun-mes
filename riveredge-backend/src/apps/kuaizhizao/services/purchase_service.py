@@ -3200,6 +3200,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         material_fallback = await self._load_material_fallback_for_po_items(tenant_id, order_items)
         from apps.kuaizhizao.utils.over_qty_tolerance import (
             OverQtyToleranceResolver,
+            default_receipt_quantity,
             max_remaining_after_tolerance,
         )
 
@@ -3234,20 +3235,27 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             material_code, material_name = self._resolve_po_item_material_display(
                 item, material_fallback
             )
-            preview_items.append(
-                {
-                    "item_id": int(item.id),
-                    "material_id": item.material_id,
-                    "material_code": material_code,
-                    "material_name": material_name,
-                    "material_spec": item.material_spec,
-                    "unit": item.unit,
-                    "quantity": ordered,
-                    "pushed_quantity": pushed_quantity,
-                    "max_push_quantity": max_push,
-                    "over_receipt_tolerance_pct": float(receipt_pct),
-                }
-            )
+            preview_row: Dict[str, Any] = {
+                "item_id": int(item.id),
+                "material_id": item.material_id,
+                "material_code": material_code,
+                "material_name": material_name,
+                "material_spec": item.material_spec,
+                "unit": item.unit,
+                "quantity": ordered,
+                "pushed_quantity": pushed_quantity,
+                "max_push_quantity": max_push,
+                "over_receipt_tolerance_pct": float(receipt_pct),
+            }
+            if subtract_draft_occupied:
+                unreceived_available = max(0.0, outstanding - occupied)
+                preview_row["base_push_quantity"] = float(
+                    default_receipt_quantity(
+                        Decimal(str(unreceived_available)),
+                        Decimal(str(max_push)),
+                    )
+                )
+            preview_items.append(preview_row)
         return preview_items, order_items
 
     async def _enrich_po_push_preview_items_with_warehouse(

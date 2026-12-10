@@ -141,7 +141,13 @@ import {
   resolvePurchaseRequisitionListApiParams,
 } from '../../../utils/purchaseRequisitionLifecycle';
 import { LIST_LIFECYCLE_STAGE_FIELD } from '../../../../../utils/listLifecycleStage';
-import { formatPurchaseRequisitionSourceType } from '../../../utils/purchaseRequisitionSourceType';
+import { MarkerTag } from '../../../../../constants/statusBadges';
+import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
+import {
+  formatPurchaseRequisitionSourceType,
+  PURCHASE_REQUISITION_ACTIVE_SOURCE_MARKER_COLOR,
+  purchaseRequisitionSourceMarkerColor,
+} from '../../../utils/purchaseRequisitionSourceType';
 import { renderDemandBusinessModeMarkerTag } from '../../../utils/businessMode';
 import { getDocumentLifecycleStageTagProps } from '../../../../../utils/documentLifecycleStatusTag';
 import { ListUniLifecycleCell } from '../../sales-management/shared/ListUniLifecycleCell';
@@ -433,7 +439,7 @@ function rebuildPurchaseRequisitionHeadersFromDetailRows(
 }
 
 const PURCHASE_REQUISITION_LIST_PERSISTENCE_ID =
-  'apps.kuaizhizao.pages.purchase-management.purchase-requisitions-rank-v11';
+  'apps.kuaizhizao.pages.purchase-management.purchase-requisitions-rank-v12';
 
 const PURCHASE_REQUISITION_ORDER_TYPE_FALLBACK: Pick<DictionaryItem, 'value' | 'label' | 'is_system_managed' | 'sort_order'>[] = [
   { value: '标准采购', label: '标准采购', is_system_managed: true, sort_order: 0 },
@@ -2620,78 +2626,89 @@ const PurchaseRequisitionsPage: React.FC = () => {
       ellipsis: true,
     },
     {
-      title: t('app.kuaizhizao.purchaseRequisition.col.nameAndCode'),
+      title: t('app.kuaizhizao.purchaseRequisition.col.code'),
       key: 'requisition_code',
       dataIndex: 'requisition_code',
-      width: 240,
-      minWidth: 240,
+      width: 196,
+      minWidth: 196,
       uniTableKeepWidth: true,
-      uniTablePrimaryFlex: false,
       resizable: false,
+      ellipsis: false,
       fixed: 'left',
       sorter: true,
       hideInSearch: false,
-      render: (_, record) => (
-        <UniTableStackedPrimaryCell
-          primary={String(record.requisition_name ?? '')}
-          secondary={String(record.requisition_code ?? '')}
-        />
-      ),
     },
     {
-      title: t('app.kuaizhizao.purchaseRequisition.col.code'),
-      dataIndex: 'requisition_code',
-      hideInTable: true,
-      hideInSearch: false,
-    },
-    { title: t('app.kuaizhizao.purchaseRequisition.col.name'), dataIndex: 'requisition_name', hideInTable: true, hideInSearch: false, ellipsis: true },
-    {
-      title: t('app.kuaizhizao.purchaseRequisition.col.sourceCode'),
-      dataIndex: 'source_code',
-      hideInTable: true,
-      hideInSearch: false,
-      ellipsis: true,
-    },
-    {
-      title: `${t('app.kuaizhizao.purchaseRequisition.col.sourceType')} / ${t('app.kuaizhizao.purchaseRequisition.col.sourceCode')}`,
-      dataIndex: 'source_type',
-      width: 180,
-      minWidth: 180,
+      title: t('app.kuaizhizao.purchaseRequisition.col.name'),
+      key: 'requisition_name',
+      dataIndex: 'requisition_name',
+      width: 200,
+      minWidth: 200,
       uniTableKeepWidth: true,
       resizable: false,
+      ellipsis: true,
       hideInSearch: false,
-      // 叠列两行；ellipsis 会破坏居中，补货建议等较长单号时易看起来左对齐
+    },
+    {
+      title: t('app.kuaizhizao.purchaseRequisition.col.sourceCode'),
+      key: 'source_code',
+      dataIndex: 'source_code',
+      width: 196,
+      minWidth: 196,
+      uniTableKeepWidth: true,
+      resizable: false,
       ellipsis: false,
-      align: 'center',
+      hideInSearch: false,
+      render: (_, record) => {
+        const sourceCode = String(record.source_code ?? '').trim();
+        if (!sourceCode) return null;
+        return (
+          <SourceDocumentCode
+            sourceType={record.source_type}
+            sourceId={record.source_id}
+            sourceCode={sourceCode}
+            emptyText=""
+          />
+        );
+      },
+    },
+    {
+      title: t('app.kuaizhizao.purchaseRequisition.col.sourceType'),
+      dataIndex: 'source_type',
+      ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
+      hideInSearch: false,
       valueEnum: {
         DemandComputation: {
           text: formatPurchaseRequisitionSourceType('DemandComputation', t),
         },
+        WorkOrder: {
+          text: formatPurchaseRequisitionSourceType('WorkOrder', t),
+        },
+        SalesOrder: {
+          text: formatPurchaseRequisitionSourceType('SalesOrder', t),
+        },
         ReplenishmentSuggestion: {
           text: formatPurchaseRequisitionSourceType('ReplenishmentSuggestion', t),
+        },
+        MaterialCallRequest: {
+          text: formatPurchaseRequisitionSourceType('MaterialCallRequest', t),
         },
       },
       render: (_, record) => {
         const sourceCode = String(record.source_code ?? '').trim();
+        const rawType = String(record.source_type ?? '').trim();
         if (!sourceCode) {
-          return t('app.kuaizhizao.purchaseRequisition.col.sourceTypeActiveRequest');
+          return (
+            <MarkerTag color={PURCHASE_REQUISITION_ACTIVE_SOURCE_MARKER_COLOR}>
+              {t('app.kuaizhizao.purchaseRequisition.col.sourceTypeActiveRequest')}
+            </MarkerTag>
+          );
         }
+        if (!rawType) return null;
         return (
-          <Space
-            orientation="vertical"
-            size={0}
-            align="center"
-            style={{ lineHeight: 1.35, width: '100%' }}
-          >
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {formatPurchaseRequisitionSourceType(record.source_type, t)}
-            </Typography.Text>
-            <SourceDocumentCode
-              sourceType={record.source_type}
-              sourceId={record.source_id}
-              sourceCode={sourceCode}
-            />
-          </Space>
+          <MarkerTag color={purchaseRequisitionSourceMarkerColor(rawType)}>
+            {formatPurchaseRequisitionSourceType(rawType, t)}
+          </MarkerTag>
         );
       },
     },
@@ -2829,33 +2846,28 @@ const PurchaseRequisitionsPage: React.FC = () => {
       alignProColumns<PurchaseRequisitionItemRow>(
         [
           {
-            title: t('app.kuaizhizao.purchaseRequisition.col.nameAndCode'),
+            title: t('app.kuaizhizao.purchaseRequisition.col.code'),
             key: 'requisition_code',
             dataIndex: 'requisition_code',
-            width: 240,
-            minWidth: 240,
+            width: 196,
+            minWidth: 196,
             uniTableKeepWidth: true,
-            uniTablePrimaryFlex: false,
             resizable: false,
+            ellipsis: false,
             fixed: 'left',
             hideInSearch: false,
             fieldProps: { placeholder: t('app.kuaizhizao.purchaseRequisition.col.code') },
-            render: (_, record) => (
-              <UniTableStackedPrimaryCell
-                primary={String(record.requisition_name ?? '')}
-                secondary={String(record.requisition_code ?? '')}
-              />
-            ),
-          },
-          {
-            title: t('app.kuaizhizao.purchaseRequisition.col.code'),
-            dataIndex: 'requisition_code',
-            hideInTable: true,
           },
           {
             title: t('app.kuaizhizao.purchaseRequisition.col.name'),
+            key: 'requisition_name',
             dataIndex: 'requisition_name',
-            hideInTable: true,
+            width: 200,
+            minWidth: 200,
+            uniTableKeepWidth: true,
+            resizable: false,
+            ellipsis: true,
+            hideInSearch: false,
           },
           {
             title: t('app.kuaizhizao.purchaseRequisition.col.materialName'),
@@ -3002,7 +3014,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
           ...(purchaseRequisitionAuditColumn
             ? [purchaseRequisitionAuditColumn as ProColumns<PurchaseRequisitionItemRow>]
             : []),
-          buildDocumentAttachmentsListColumn<PurchaseRequisitionItemRow>(t),
+          buildDocumentAttachmentsListColumn<PurchaseRequisitionItemRow>(t, { allowPreview: true }),
           {
             title: t('app.kuaizhizao.purchaseRequisition.col.lifecycle'),
             key: 'lifecycle',

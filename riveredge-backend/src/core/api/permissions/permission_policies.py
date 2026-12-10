@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 
 from core.api.deps.access import require_permission_codes
 from core.api.deps.deps import get_current_tenant, get_current_user
@@ -15,10 +16,11 @@ from core.schemas.permission_policy import (
     FieldPermissionPolicyResponse,
     FieldPermissionPolicyUpsert,
 )
+from core.schemas.role_function_grants import RoleFunctionGrantsResponse
 from core.services.authorization.permission_policy_service import PermissionPolicyService
 from tortoise.exceptions import IntegrityError
 
-from infra.exceptions.exceptions import ValidationError
+from infra.exceptions.exceptions import AuthorizationError, NotFoundError, ValidationError
 
 router = APIRouter(prefix="/permission-policies", tags=["Core - Permission Policies"])
 
@@ -85,6 +87,91 @@ async def list_role_field_policies(
     tenant_id: int = Depends(get_current_tenant),
 ):
     return await PermissionPolicyService.list_field_policies(tenant_id=tenant_id, role_uuid=role_uuid)
+
+
+class _DataPoliciesWithFunctionGrantsBody(BaseModel):
+    policies: List[DataPermissionPolicyUpsert] = Field(default_factory=list)
+    function_codes: List[str] = Field(default_factory=list)
+
+
+class _FieldPoliciesWithFunctionGrantsBody(BaseModel):
+    policies: List[FieldPermissionPolicyUpsert] = Field(default_factory=list)
+    function_codes: List[str] = Field(default_factory=list)
+
+
+class DataPoliciesWithFunctionGrantsResponse(BaseModel):
+    policies: List[DataPermissionPolicyResponse]
+    function_grants: RoleFunctionGrantsResponse
+
+
+class FieldPoliciesWithFunctionGrantsResponse(BaseModel):
+    policies: List[FieldPermissionPolicyResponse]
+    function_grants: RoleFunctionGrantsResponse
+
+
+def _raise_layer_save_http(exc: Exception) -> None:
+    if isinstance(exc, NotFoundError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, ValidationError):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    if isinstance(exc, AuthorizationError):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if isinstance(exc, IntegrityError):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"权限记录冲突，请刷新后重试: {exc}",
+        )
+    raise exc
+
+
+@router.put(
+    "/roles/{role_uuid}/data-with-function-grants",
+    response_model=DataPoliciesWithFunctionGrantsResponse,
+)
+async def replace_role_data_policies_with_function_grants(
+    role_uuid: str,
+    body: _DataPoliciesWithFunctionGrantsBody,
+    _auth: object = Depends(_role_data_field_write),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """同一事务替换功能授权并写入数据策略。"""
+    try:
+        grants, policies = await PermissionPolicyService.save_data_policies_with_function_grants(
+            tenant_id=tenant_id,
+            role_uuid=role_uuid,
+            items=body.policies,
+            function_codes=body.function_codes,
+            current_user_id=current_user.id,
+        )
+        return DataPoliciesWithFunctionGrantsResponse(policies=policies, function_grants=grants)
+    except (NotFoundError, ValidationError, AuthorizationError, IntegrityError) as exc:
+        _raise_layer_save_http(exc)
+
+
+@router.put(
+    "/roles/{role_uuid}/field-with-function-grants",
+    response_model=FieldPoliciesWithFunctionGrantsResponse,
+)
+async def replace_role_field_policies_with_function_grants(
+    role_uuid: str,
+    body: _FieldPoliciesWithFunctionGrantsBody,
+    _auth: object = Depends(_role_data_field_write),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """同一事务替换功能授权并写入字段策略。"""
+    try:
+        grants, policies = await PermissionPolicyService.save_field_policies_with_function_grants(
+            tenant_id=tenant_id,
+            role_uuid=role_uuid,
+            items=body.policies,
+            function_codes=body.function_codes,
+            current_user_id=current_user.id,
+        )
+        return FieldPoliciesWithFunctionGrantsResponse(policies=policies, function_grants=grants)
+    except (NotFoundError, ValidationError, AuthorizationError, IntegrityError) as exc:
+        _raise_layer_save_http(exc)
 
 
 @router.put("/roles/{role_uuid}/field", response_model=List[FieldPermissionPolicyResponse])

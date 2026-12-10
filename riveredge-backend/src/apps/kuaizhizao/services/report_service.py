@@ -352,19 +352,12 @@ class ReportService:
         else:
             raise ValidationError(f"不支持的报表类型: {report_type}")
 
-    async def _get_inventory_summary_v2(
+    async def _grouped_on_hand_balances(
         self,
         tenant_id: int,
         warehouse_id: Optional[int] = None,
-        date_start: Optional[datetime] = None,
-        date_end: Optional[datetime] = None,
-        keyword: Optional[str] = None,
-        skip: int = 0,
-        limit: int = 100,
-    ) -> Dict[str, Any]:
-        """收发存汇总：批次/线边此刻结存 + 期间流水回算期初/入/出。"""
-        from apps.kuaizhizao.services.report_enhancements import build_inventory_summary
-
+    ) -> List[Dict[str, Any]]:
+        """即时库存按物料+仓库合计。收发存汇总与明细共用这一份快照。"""
         rows = await self._load_inventory_rows(
             tenant_id,
             warehouse_id=warehouse_id,
@@ -388,10 +381,24 @@ class ReportService:
                     "quantity": 0.0,
                 }
             grouped[key]["quantity"] += qty
+        return list(grouped.values())
+
+    async def _get_inventory_summary_v2(
+        self,
+        tenant_id: int,
+        warehouse_id: Optional[int] = None,
+        date_start: Optional[datetime] = None,
+        date_end: Optional[datetime] = None,
+        keyword: Optional[str] = None,
+        skip: int = 0,
+        limit: int = 100,
+    ) -> Dict[str, Any]:
+        """收发存汇总：批次/线边此刻结存 + 期间流水回算期初/入/出。"""
+        from apps.kuaizhizao.services.report_enhancements import build_inventory_summary
 
         return await build_inventory_summary(
             tenant_id,
-            list(grouped.values()),
+            await self._grouped_on_hand_balances(tenant_id, warehouse_id),
             date_start=date_start,
             date_end=date_end,
             warehouse_id=warehouse_id,
@@ -5440,6 +5447,7 @@ class ReportService:
             from apps.kuaizhizao.services.report_enhancements import build_inventory_ledger
             return self._wrap_report_payload(await build_inventory_ledger(
                 tenant_id,
+                current_balances=await self._grouped_on_hand_balances(tenant_id, warehouse_id),
                 date_start=date_start,
                 date_end=date_end,
                 warehouse_id=warehouse_id,

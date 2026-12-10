@@ -16,6 +16,15 @@ import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../apps/kuaizhiz
 import { rowActionKind } from '../uni-action';
 import { pickListSearchKeyword } from '../../utils/tableQueryKey';
 import {
+  activeColumnSort,
+  compareBoolean,
+  compareText,
+  compareTime,
+  pageSlice,
+  shouldSortFullLoadedSet,
+  sortLoadedRows,
+} from '../../utils/boundedListSort';
+import {
   getScheduledTaskList,
   getScheduledTaskByUuid,
   syncScheduledTaskPresets,
@@ -241,6 +250,7 @@ export const ScheduledTasksPanel: React.FC<ScheduledTasksPanelProps> = ({
             title: t('pages.system.configCenter.scheduledTasks.colName'),
             dataIndex: 'name',
             key: 'name',
+            sorter: true,
             minWidth: 160,
             uniTableRemainderFlex: true,
             resizable: false,
@@ -250,6 +260,7 @@ export const ScheduledTasksPanel: React.FC<ScheduledTasksPanelProps> = ({
             title: t('pages.system.configCenter.scheduledTasks.colModule'),
             dataIndex: 'preset_module',
             key: 'preset_module',
+            sorter: true,
             width: 120,
             minWidth: 120,
             uniTableKeepWidth: true,
@@ -262,6 +273,7 @@ export const ScheduledTasksPanel: React.FC<ScheduledTasksPanelProps> = ({
             title: t('pages.system.configCenter.scheduledTasks.colSchedule'),
             dataIndex: 'trigger_config',
             key: 'trigger_config',
+            sorter: true,
             width: 148,
             minWidth: 148,
             uniTableKeepWidth: true,
@@ -274,6 +286,7 @@ export const ScheduledTasksPanel: React.FC<ScheduledTasksPanelProps> = ({
             title: t('pages.system.configCenter.scheduledTasks.colEnabled'),
             dataIndex: 'is_active',
             key: 'is_active',
+            sorter: true,
             width: 76,
             minWidth: 76,
             uniTableKeepWidth: true,
@@ -292,6 +305,7 @@ export const ScheduledTasksPanel: React.FC<ScheduledTasksPanelProps> = ({
             title: t('pages.system.configCenter.scheduledTasks.colLastRun'),
             dataIndex: 'last_run_at',
             key: 'last_run_at',
+            sorter: true,
             width: 180,
             minWidth: 180,
             uniTableKeepWidth: true,
@@ -304,6 +318,7 @@ export const ScheduledTasksPanel: React.FC<ScheduledTasksPanelProps> = ({
             title: t('pages.system.configCenter.scheduledTasks.colLastStatus'),
             dataIndex: 'last_run_status',
             key: 'lifecycle',
+            sorter: true,
             fixed: 'right',
             hideInSearch: true,
             render: (_, record) => {
@@ -484,7 +499,7 @@ export const ScheduledTasksPanel: React.FC<ScheduledTasksPanelProps> = ({
         deleteConfirmDescription={(count) =>
           t('field.scheduledTask.batchDeleteConfirmDescription', { count })
         }
-        request={async (_params, _sort, _filter, searchFormValues) => {
+        request={async (params, sort, _filter, searchFormValues) => {
           const items = await getScheduledTaskList({ limit: 200 });
           const presetItems = items.filter((row) => row.is_preset);
           const keyword = (pickListSearchKeyword(searchFormValues) ?? '').trim().toLowerCase();
@@ -499,7 +514,39 @@ export const ScheduledTasksPanel: React.FC<ScheduledTasksPanelProps> = ({
                 );
               })
             : presetItems;
-          return { data: filtered, success: true, total: filtered.length };
+          const active = activeColumnSort(sort);
+          if (!active) {
+            return { data: filtered, success: true, total: filtered.length };
+          }
+          const compare = (a: ScheduledTask, b: ScheduledTask) => {
+            switch (active.columnKey) {
+              case 'name':
+                return compareText(a.name, b.name);
+              case 'preset_module':
+                return compareText(resolveScheduledTaskModuleLabel(a, t), resolveScheduledTaskModuleLabel(b, t));
+              case 'trigger_config':
+                return compareText(formatScheduledTaskSchedule(a, t), formatScheduledTaskSchedule(b, t));
+              case 'is_active':
+                return compareBoolean(a.is_active, b.is_active);
+              case 'last_run_at':
+                return compareTime(a.last_run_at, b.last_run_at);
+              case 'lifecycle':
+              case 'last_run_status':
+                return compareText(a.last_run_status, b.last_run_status);
+              default:
+                return 0;
+            }
+          };
+          const page = Number(params?.current ?? 1);
+          const pageSize = Number(params?.pageSize ?? 20);
+          const sortable = shouldSortFullLoadedSet(filtered.length)
+            ? filtered
+            : pageSlice(filtered, page, pageSize);
+          return {
+            data: sortLoadedRows(sortable, active.order, compare),
+            success: true,
+            total: filtered.length,
+          };
         }}
         toolBarActionsAfterBatch={[
           <Button

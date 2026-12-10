@@ -67,7 +67,7 @@ import {
   buildQualityInspectionListNotesColumn,
   buildQualityInspectionListQuantityResultColumns,
   buildQualityInspectionListSearchColumns,
-  stackedPrimarySecondaryColumn,
+  buildQualityInspectionPartnerStackedColumn,
   renderQualityInspectionPartyField,
 } from '../components/qualityTableColumns';
 import {
@@ -1709,10 +1709,10 @@ const IncomingInspectionPage: React.FC = () => {
       inspectionQualityStatusValueEnum,
     ),
     buildQualityInspectionListCodeColumn<IncomingInspection>(t),
-    buildQualityInspectionListKindColumn<IncomingInspection>(t),
-    stackedPrimarySecondaryColumn<IncomingInspection>(
-      t('app.kuaizhizao.quality.common.columns.supplierReceipt'),
-      'supplierReceipt',
+    ...buildQualityInspectionListKindColumn<IncomingInspection>(t),
+    ...buildQualityInspectionPartnerStackedColumn<IncomingInspection>(
+      t('app.kuaizhizao.quality.common.columns.supplier'),
+      t('app.kuaizhizao.quality.common.columns.purchaseReceiptCode'),
       ['supplier_name', 'supplierName'],
       ['purchase_receipt_code', 'purchaseReceiptCode'],
       {
@@ -1731,7 +1731,7 @@ const IncomingInspectionPage: React.FC = () => {
       hideInTable: true,
       ellipsis: true,
     },
-    buildQualityInspectionListMaterialColumn<IncomingInspection>(t),
+    ...buildQualityInspectionListMaterialColumn<IncomingInspection>(t),
     ...buildQualityInspectionListMaterialHiddenColumns<IncomingInspection>(t),
     buildInspectorNameColumn<IncomingInspection>(t('app.kuaizhizao.quality.common.columns.inspector')),
     ...buildQualityInspectionListQuantityResultColumns<IncomingInspection>(t, [
@@ -1924,7 +1924,7 @@ const IncomingInspectionPage: React.FC = () => {
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.incomingInspection)}
         headerTitle={t('app.kuaizhizao.quality.incoming.pageTitle')}
-        columnPersistenceId="apps.kuaizhizao.pages.quality-management.incoming-inspection-width-v6"
+        columnPersistenceId="apps.kuaizhizao.pages.quality-management.incoming-inspection-width-v8"
         formRef={tableSearchFormRef}
         actionRef={actionRef}
         rowKey="id"

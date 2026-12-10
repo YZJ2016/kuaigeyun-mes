@@ -1294,9 +1294,10 @@ const FinishedGoodsInspectionPage: React.FC = () => {
       inspectionQualityStatusValueEnum,
     ),
     buildQualityInspectionListCodeColumn<FinishedGoodsInspection>(t),
-    buildQualityInspectionListKindColumn<FinishedGoodsInspection>(t),
-    buildQualityInspectionPartnerStackedColumn<FinishedGoodsInspection>(
-      t('app.kuaizhizao.quality.common.columns.workOrderSalesOrder'),
+    ...buildQualityInspectionListKindColumn<FinishedGoodsInspection>(t),
+    ...buildQualityInspectionPartnerStackedColumn<FinishedGoodsInspection>(
+      t('app.kuaizhizao.quality.common.columns.workOrderCode'),
+      t('app.kuaizhizao.quality.common.columns.salesOrderCode'),
       ['work_order_code', 'workOrderCode'],
       ['sales_order_code', 'salesOrderCode'],
       { dataIndex: 'work_order_code' },
@@ -1311,7 +1312,7 @@ const FinishedGoodsInspectionPage: React.FC = () => {
       dataIndex: 'sales_order_code',
       hideInTable: true,
     },
-    buildQualityInspectionListMaterialColumn<FinishedGoodsInspection>(t),
+    ...buildQualityInspectionListMaterialColumn<FinishedGoodsInspection>(t),
     ...buildQualityInspectionListMaterialHiddenColumns<FinishedGoodsInspection>(t),
     buildInspectorNameColumn<FinishedGoodsInspection>(t('app.kuaizhizao.quality.common.columns.inspector')),
     ...buildQualityInspectionListQuantityResultColumns<FinishedGoodsInspection>(t, [
@@ -1513,7 +1514,7 @@ const FinishedGoodsInspectionPage: React.FC = () => {
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.finishedGoodsInspection)}
         headerTitle={t('app.kuaizhizao.quality.finished.pageTitle')}
-        columnPersistenceId="apps.kuaizhizao.pages.quality-management.finished-goods-inspection-width-v5"
+        columnPersistenceId="apps.kuaizhizao.pages.quality-management.finished-goods-inspection-width-v7"
         actionRef={actionRef}
         rowKey="id"
         columns={columns}

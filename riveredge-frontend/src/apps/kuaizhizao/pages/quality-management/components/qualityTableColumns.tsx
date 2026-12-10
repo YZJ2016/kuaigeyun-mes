@@ -14,7 +14,6 @@ import type { TFunction } from 'i18next';
 import type { InspectionPlanStepItem } from '../../../components/InspectionPlanStepEditor';
 import type { DefectLedgerItem } from '../../../services/quality-improvement';
 import {
-  MaterialStackedCell,
   UniTableStackedPrimaryCell,
   UNI_TABLE_STACKED_IDENTITY_CLASS,
 } from '../../../../../components/uni-table/stackedPrimaryColumn';
@@ -45,7 +44,11 @@ import {
   getInspectionTemplateSource,
   hasInspectionPlanSteps,
 } from './inspectionTemplateUtils';
-import { renderNcSourceInspectionStackedCell } from '../nonconforming-ledger/ncLedgerSource';
+import {
+  sourceInspectionLabel,
+  sourceInspectionPath,
+  sourceInspectionTypeText,
+} from '../nonconforming-ledger/ncLedgerSource';
 import { resolveQualityInspectionKindMarkerColor } from './qualityMeta';
 
 /** 不良处理源检验单列 key → rank 10.6（台账编号后） */
@@ -95,24 +98,48 @@ export function renderUnqualifiedQuantity(value: unknown, record?: Record<string
   return <Typography.Text type="danger">{formatQuantity(value)}</Typography.Text>;
 }
 
-/** 不良处理台账：源检验单（类型 + 单号堆叠，定宽） */
+/** 不良处理台账：来源类型、来源单号各一列 */
 export function buildNcSourceInspectionStackedColumn<T extends object>(
   t: TFunction,
   navigate: (path: string) => void,
-): ProColumns<T> {
-  return {
-    title: t('app.kuaizhizao.quality.nc.columns.sourceInspection'),
-    key: NC_SOURCE_INSPECTION_KEY,
-    dataIndex: NC_SOURCE_INSPECTION_KEY,
-    width: NC_SOURCE_INSPECTION_COLUMN_WIDTH,
-    minWidth: NC_SOURCE_INSPECTION_COLUMN_WIDTH,
-    uniTableKeepWidth: true,
-    resizable: false,
-    ellipsis: false,
-    hideInSearch: true,
-    onCell: () => ({ style: { whiteSpace: 'normal' } }),
-    render: (_, row) => renderNcSourceInspectionStackedCell(t, row as DefectLedgerItem, navigate),
-  };
+): ProColumns<T>[] {
+  return [
+    {
+      title: t('app.kuaizhizao.quality.nc.columns.sourceType'),
+      key: NC_SOURCE_INSPECTION_KEY,
+      dataIndex: NC_SOURCE_INSPECTION_KEY,
+      width: 120,
+      minWidth: 120,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, row) => sourceInspectionTypeText(t, row as DefectLedgerItem) || null,
+    },
+    {
+      title: t('app.kuaizhizao.quality.nc.columns.sourceCode'),
+      key: 'nc_source_code',
+      dataIndex: 'source_code',
+      width: NC_SOURCE_INSPECTION_COLUMN_WIDTH,
+      minWidth: NC_SOURCE_INSPECTION_COLUMN_WIDTH,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: false,
+      hideInSearch: true,
+      render: (_, row) => {
+        const item = row as DefectLedgerItem;
+        const label = sourceInspectionLabel(item);
+        if (!label) return null;
+        const path = sourceInspectionPath(item);
+        if (!path) return label;
+        return (
+          <Typography.Link onClick={(event) => { event.stopPropagation(); navigate(path); }}>
+            {label}
+          </Typography.Link>
+        );
+      },
+    },
+  ];
 }
 
 function sortInspectionPlanStepLabels(steps: InspectionPlanStepItem[] | undefined): string[] {
@@ -232,8 +259,48 @@ export function stackedPrimarySecondaryColumn<T extends object>(
  * 检验四单据第二业务列（来料：供应商/入库单；过程：工序/工单；成品：工单/销售订单；出货：客户/发货通知）。
  * key 固定为 QUALITY_INSPECTION_PARTNER_STACKED_KEY，勿在页面改 key。
  */
-export function buildQualityInspectionPartnerStackedColumn<T extends object>(
+function inspectionTextColumn<T extends object>(
   title: string,
+  key: string,
+  keys: string[],
+  options?: {
+    dataIndex?: string;
+    width?: number;
+    ellipsis?: boolean;
+    partyFieldPermission?: QualityInspectionPartyFieldPermission;
+  },
+): ProColumns<T> {
+  const width = options?.width ?? 160;
+  return {
+    title,
+    key,
+    dataIndex: options?.dataIndex ?? keys[0],
+    width,
+    minWidth: width,
+    uniTableKeepWidth: true,
+    resizable: false,
+    ellipsis: options?.ellipsis ?? true,
+    hideInSearch: true,
+    render: (_, record) => {
+      const rec = record as Record<string, unknown>;
+      const partyPerm = options?.partyFieldPermission;
+      if (partyPerm) {
+        const party = resolveDocumentStackedPartyPrimary(
+          partyPerm.resource,
+          rec as { customer_name?: string; supplier_name?: string },
+        );
+        if (party?.primaryContent) return party.primaryContent;
+        const partyText = String(party?.primary ?? '').trim();
+        if (partyText) return partyText;
+      }
+      return pickRecordText(rec, ...keys) || null;
+    },
+  };
+}
+
+export function buildQualityInspectionPartnerStackedColumn<T extends object>(
+  primaryTitle: string,
+  secondaryTitle: string,
   primaryKeys: string[],
   secondaryKeys: string[],
   options?: {
@@ -241,14 +308,18 @@ export function buildQualityInspectionPartnerStackedColumn<T extends object>(
     fixed?: 'left' | 'right';
     partyFieldPermission?: QualityInspectionPartyFieldPermission;
   },
-): ProColumns<T> {
-  return stackedPrimarySecondaryColumn<T>(
-    title,
-    QUALITY_INSPECTION_PARTNER_STACKED_KEY,
-    primaryKeys,
-    secondaryKeys,
-    options,
-  );
+): ProColumns<T>[] {
+  return [
+    inspectionTextColumn<T>(primaryTitle, QUALITY_INSPECTION_PARTNER_STACKED_KEY, primaryKeys, {
+      dataIndex: options?.dataIndex,
+      width: 160,
+      partyFieldPermission: options?.partyFieldPermission,
+    }),
+    inspectionTextColumn<T>(secondaryTitle, 'quality_inspection_partner_code', secondaryKeys, {
+      width: 196,
+      ellipsis: false,
+    }),
+  ];
 }
 
 /** 检验四单据检验员列：只展示人名，不叠检验时间（时间在高级搜索） */
@@ -363,42 +434,65 @@ export function buildQualityInspectionListSearchColumns<T extends object>(
   ];
 }
 
-/** 检验方案列宽：简易质检徽章 / 方案名称+编号叠列 */
+/** 检验方案列宽：简易质检 / 方案质检徽章 */
 const QUALITY_INSPECTION_KIND_COLUMN_WIDTH = 160;
 
-/** 检验四单据方案列：简易质检显示徽章；方案质检直接叠列方案名称 / 方案编号 */
-export function buildQualityInspectionListKindColumn<T extends object>(t: TFunction): ProColumns<T> {
-  return {
-    title: t('app.kuaizhizao.quality.common.columns.inspectionKind'),
-    key: QUALITY_INSPECTION_KIND_KEY,
-    dataIndex: QUALITY_INSPECTION_KIND_KEY,
-    width: QUALITY_INSPECTION_KIND_COLUMN_WIDTH,
-    minWidth: QUALITY_INSPECTION_KIND_COLUMN_WIDTH,
-    uniTableKeepWidth: true,
-    resizable: false,
-    hideInSearch: true,
-    ellipsis: true,
-    render: (_, record) => {
-      const row = record as Record<string, unknown>;
-      const isPlan = hasInspectionPlanSteps(getInspectionTemplateSource(row));
-      if (!isPlan) {
+/** 检验四单据方案列：类型徽章，方案名称和方案编号各一列 */
+export function buildQualityInspectionListKindColumn<T extends object>(t: TFunction): ProColumns<T>[] {
+  return [
+    {
+      title: t('app.kuaizhizao.quality.common.columns.inspectionKind'),
+      key: QUALITY_INSPECTION_KIND_KEY,
+      dataIndex: QUALITY_INSPECTION_KIND_KEY,
+      width: QUALITY_INSPECTION_KIND_COLUMN_WIDTH,
+      minWidth: QUALITY_INSPECTION_KIND_COLUMN_WIDTH,
+      uniTableKeepWidth: true,
+      resizable: false,
+      hideInSearch: true,
+      ellipsis: true,
+      render: (_, record) => {
+        const row = record as Record<string, unknown>;
+        const isPlan = hasInspectionPlanSteps(getInspectionTemplateSource(row));
         return (
-          <MarkerTag color={resolveQualityInspectionKindMarkerColor(false)}>
-            {t('app.kuaizhizao.quality.common.inspectionKind.simple')}
+          <MarkerTag color={resolveQualityInspectionKindMarkerColor(isPlan)}>
+            {isPlan
+              ? t('app.kuaizhizao.quality.common.inspectionKind.plan')
+              : t('app.kuaizhizao.quality.common.inspectionKind.simple')}
           </MarkerTag>
         );
-      }
-      const { name, code } = getInspectionPlanNameAndCode(row);
-      return (
-        <UniTableStackedPrimaryCell
-          primary={name || '-'}
-          secondary={code || '-'}
-          secondaryCopyable={!!code}
-          skipLinkedDocumentLink
-        />
-      );
+      },
     },
-  };
+    {
+      title: t('app.kuaizhizao.quality.plans.columns.planName'),
+      key: 'quality_inspection_plan_name',
+      dataIndex: 'plan_name',
+      width: 180,
+      minWidth: 180,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, record) => {
+        const { name } = getInspectionPlanNameAndCode(record as Record<string, unknown>);
+        return name || null;
+      },
+    },
+    {
+      title: t('app.kuaizhizao.quality.plans.columns.planCode'),
+      key: 'quality_inspection_plan_code',
+      dataIndex: 'plan_code',
+      width: 160,
+      minWidth: 160,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: false,
+      hideInSearch: true,
+      render: (_, record) => {
+        const { code } = getInspectionPlanNameAndCode(record as Record<string, unknown>);
+        return code || null;
+      },
+    },
+  ];
 }
 
 /** 检验单号定宽：LLJY+日期+流水约 16 位 + 复制图标；单号不得省略号截断 */
@@ -436,30 +530,46 @@ export function buildQualityInspectionListCodeColumn<T extends object>(t: TFunct
   };
 }
 
-export function buildQualityInspectionListMaterialColumn<T extends object>(t: TFunction): ProColumns<T> {
-  return {
-    title: t('app.kuaizhizao.quality.common.columns.material'),
-    // 与 GLOBAL_DOC_LIST_FIELD_RANK.quality_inspection_material 对齐（勿用 material_name）
-    key: 'quality_inspection_material',
-    dataIndex: 'material_name',
-    // 余量列留给检验备注；物料叠列 ContentKeepWidth
-    width: 200,
-    minWidth: 200,
-    uniTableKeepWidth: true,
-    uniTablePrimaryFlex: false,
-    resizable: false,
-    ellipsis: false,
-    render: (_, r) => {
-      const row = r as Record<string, unknown>;
-      return (
-        <MaterialStackedCell
-          material_name={row.material_name as string | undefined}
-          material_code={row.material_code as string | undefined}
-          material_spec={row.material_spec as string | undefined}
-        />
-      );
+export function buildQualityInspectionListMaterialColumn<T extends object>(t: TFunction): ProColumns<T>[] {
+  const text = (row: Record<string, unknown>, key: string) => String(row[key] ?? '').trim() || null;
+  return [
+    {
+      title: t('app.kuaizhizao.quality.common.columns.materialCode'),
+      key: 'quality_inspection_material_code',
+      dataIndex: 'material_code',
+      width: 140,
+      minWidth: 140,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) => text(r as Record<string, unknown>, 'material_code'),
     },
-  };
+    {
+      title: t('app.kuaizhizao.quality.common.columns.materialName'),
+      key: 'quality_inspection_material',
+      dataIndex: 'material_name',
+      width: 180,
+      minWidth: 180,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) => text(r as Record<string, unknown>, 'material_name'),
+    },
+    {
+      title: t('app.kuaizhizao.quality.common.columns.materialSpec'),
+      key: 'quality_inspection_material_spec',
+      dataIndex: 'material_spec',
+      width: 140,
+      minWidth: 140,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) => text(r as Record<string, unknown>, 'material_spec'),
+    },
+  ];
 }
 
 /**

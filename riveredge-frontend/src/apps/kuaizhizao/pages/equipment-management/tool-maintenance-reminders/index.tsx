@@ -21,7 +21,6 @@ import {
   resolveReminderListParams,
 } from '../../../utils/equipmentListCore';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
 import {
   EquipmentMasterDetailDrawer,
@@ -228,20 +227,27 @@ const ToolMaintenanceRemindersPage: React.FC = () => {
   const maintenanceColumns: ProColumns<ToolMaintenanceReminder>[] = useMemo(
     () => [
       {
+        title: t(`${P}.colToolCode`),
+        dataIndex: 'tool_code',
+        key: 'tool_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => String(r.tool_code ?? '').trim() || null,
+      },
+      {
         title: t(`${P}.colToolName`),
         dataIndex: 'tool_name',
-        minWidth: 200,
-        uniTablePrimaryFlex: true,
+        key: 'tool_name',
+        minWidth: 160,
         uniTableRemainderFlex: true,
         resizable: false,
-        ellipsis: false,
+        ellipsis: true,
         hideInSearch: true,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.tool_name ?? '') || '-'}
-            secondary={String(r.tool_code ?? '') || '-'}
-          />
-        ),
+        render: (_, r) => String(r.tool_name ?? '').trim() || null,
       },
       {
         title: t(`${P}.colTriggerType`),
@@ -354,20 +360,27 @@ const ToolMaintenanceRemindersPage: React.FC = () => {
   const calibrationColumns: ProColumns<ToolCalibrationReminder>[] = useMemo(
     () => [
       {
+        title: t(`${P}.colToolCode`),
+        dataIndex: 'tool_code',
+        key: 'tool_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => String(r.tool_code ?? '').trim() || null,
+      },
+      {
         title: t(`${P}.colToolName`),
         dataIndex: 'tool_name',
-        minWidth: 200,
-        uniTablePrimaryFlex: true,
+        key: 'tool_name',
+        minWidth: 160,
         uniTableRemainderFlex: true,
         resizable: false,
-        ellipsis: false,
+        ellipsis: true,
         hideInSearch: true,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.tool_name ?? '') || '-'}
-            secondary={String(r.tool_code ?? '') || '-'}
-          />
-        ),
+        render: (_, r) => String(r.tool_name ?? '').trim() || null,
       },
       {
         title: t(`${P}.colDueDate`),
@@ -459,7 +472,7 @@ const ToolMaintenanceRemindersPage: React.FC = () => {
               <UniTable<ToolMaintenanceReminder>
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('kuaizhizao.toolMaintenanceReminders')}
-                columnPersistenceId="apps.kuaizhizao.pages.equipment-management.tool-maintenance-reminders.maintenance-width-v3"
+                columnPersistenceId="apps.kuaizhizao.pages.equipment-management.tool-maintenance-reminders.maintenance-width-v4"
                 actionRef={maintenanceActionRef}
                 showAdvancedSearch
                 skipFuzzyPinyinClientFilter
@@ -504,7 +517,7 @@ const ToolMaintenanceRemindersPage: React.FC = () => {
             label: t(`${P}.tabCalibration`),
             children: (
               <UniTable<ToolCalibrationReminder>
-                columnPersistenceId="apps.kuaizhizao.pages.equipment-management.tool-maintenance-reminders.calibration-width-v4"
+                columnPersistenceId="apps.kuaizhizao.pages.equipment-management.tool-maintenance-reminders.calibration-width-v5"
                 actionRef={calibrationActionRef}
                 showAdvancedSearch
                 skipFuzzyPinyinClientFilter

@@ -16,9 +16,6 @@ import { DeleteOutlined, PlusOutlined, MinusCircleOutlined, CheckCircleOutlined,
 import { useLocation, useNavigate } from 'react-router-dom';
 import { UniTable, type UniTableRequestMeta, readPersistedUniTableViewType, uniTableViewTypePreferencePath } from '../../../../../components/uni-table';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
-import {
-  UniTableStackedPrimaryCell,
-} from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
 import { UniBatchMenuButton } from '../../../../../components/uni-batch';
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
@@ -132,7 +129,7 @@ const BOM_CUSTOM_FIELD_TABLE = 'master_data_boms';
 const BOM_RESOURCE = 'master-data:process:engineering-bom';
 const BOM_LIST_PATH = '/apps/master-data/process/engineering-bom';
 const BOM_CREATE_PATH = `${BOM_LIST_PATH}/new`;
-const BOM_LIST_COLUMN_PERSISTENCE_ID = 'apps.master-data.pages.materials.bom.layout-v9';
+const BOM_LIST_COLUMN_PERSISTENCE_ID = 'apps.master-data.pages.materials.bom.layout-v10';
 const BOM_FORM_COL_FLEX = { flex: '1 1 0', style: { minWidth: 0 } } as const;
 const BOM_LIST_VIEW_TYPES = ['productBom', 'semiProductBom', 'allBom'] as const;
 type BomListViewType = (typeof BOM_LIST_VIEW_TYPES)[number];
@@ -517,6 +514,7 @@ const BOMPage: React.FC = () => {
   const [approvalRecursive, setApprovalRecursive] = useState(false);
   /** 打开审核弹窗时锁定的子件 uuid，避免 request 预取覆盖当前页映射 */
   const approvalUuidsRef = useRef<string[]>([]);
+  const approvalBomIdRef = useRef<number | null>(null);
   
   // 批量导入加载状态
   const [batchImportLoading, setBatchImportLoading] = useState(false);
@@ -1189,10 +1187,35 @@ const BOMPage: React.FC = () => {
   /**
    * 处理单条撤销审核（按组：该 BOM 版本下所有子件行一并撤销审核，支持可选递归子BOM）
    */
+  const bomAnchorId = (record: BOMGroupRow): number =>
+    Number(record.firstItem?.id ?? record.items?.[0]?.id ?? 0);
+
+  const handleSubmitGroup = (record: BOMGroupRow) => {
+    const bomId = bomAnchorId(record);
+    if (!bomId) {
+      messageApi.error(t('app.master-data.bom.getRecordFailed'));
+      return;
+    }
+    getAntdModal().confirm({
+      title: t('app.master-data.bom.submitTitle'),
+      content: t('app.master-data.bom.submitConfirm', { bomCode: record.bomCode, version: record.version }),
+      okText: t('app.master-data.bom.submit'),
+      cancelText: t('common.cancel'),
+      onOk: async () => {
+        try {
+          await bomApi.runAudit(bomId, 'submit');
+          messageApi.success(t('app.master-data.bom.submitSuccess'));
+          actionRef.current?.reload();
+        } catch (error: any) {
+          messageApi.error(error.message || t('app.master-data.bom.submitFailed'));
+        }
+      },
+    });
+  };
+
   const handleUnapproveGroup = (record: BOMGroupRow) => {
-    const fromRow = collectUuidsFromGroupRow(record);
-    const uuids = fromRow.length > 0 ? fromRow : groupKeyToUuidsRef.current.get(record.groupKey);
-    if (!uuids?.length) {
+    const bomId = bomAnchorId(record);
+    if (!bomId) {
       messageApi.error(t('app.master-data.bom.getRecordFailed'));
       return;
     }
@@ -1215,7 +1238,10 @@ const BOMPage: React.FC = () => {
       cancelText: t('common.cancel'),
       onOk: async () => {
         try {
-          await bomApi.batchApprove(uuids, true, t('app.master-data.bom.unapproveComment'), recursiveUnapproveRef.current, true);
+          await bomApi.runAudit(bomId, 'revoke', {
+            reason: t('app.master-data.bom.unapproveComment'),
+            recursive: recursiveUnapproveRef.current,
+          });
           messageApi.success(t('app.master-data.bom.unapproveSuccess'));
     actionRef.current?.reload();
         } catch (error: any) {
@@ -1229,10 +1255,13 @@ const BOMPage: React.FC = () => {
    * 处理打开审核Modal
    */
   const handleOpenApproval = (record: BOMGroupRow) => {
+    const bomId = bomAnchorId(record);
+    if (!bomId) {
+      messageApi.error(t('app.master-data.bom.getRecordFailed'));
+      return;
+    }
     setApprovalGroupKey(record.groupKey);
-    const fromRow = collectUuidsFromGroupRow(record);
-    approvalUuidsRef.current =
-      fromRow.length > 0 ? fromRow : (groupKeyToUuidsRef.current.get(record.groupKey) ?? []);
+    approvalBomIdRef.current = bomId;
     setApprovalComment('');
     setApprovalRecursive(false);
     setApprovalModalVisible(true);
@@ -1242,24 +1271,23 @@ const BOMPage: React.FC = () => {
    * 处理审核BOM（支持递归审核子BOM）
    */
   const handleApprove = async (approved: boolean) => {
-    if (!approvalGroupKey) return;
-    const uuids =
-      approvalUuidsRef.current.length > 0
-        ? approvalUuidsRef.current
-        : groupKeyToUuidsRef.current.get(approvalGroupKey);
-    if (!uuids?.length) {
+    const bomId = approvalBomIdRef.current;
+    if (!bomId) {
       messageApi.error(t('app.master-data.bom.getRecordFailed'));
       return;
     }
 
     try {
       setApprovalLoading(true);
-      await bomApi.batchApprove(uuids, approved, approvalComment || undefined, approvalRecursive, false);
+      await bomApi.runAudit(bomId, approved ? 'approve' : 'reject', {
+        reason: approvalComment || undefined,
+        recursive: approvalRecursive,
+      });
       messageApi.success(approved ? t('app.master-data.bom.approvePass') : t('app.master-data.bom.approveReject'));
       setApprovalModalVisible(false);
       setApprovalComment('');
       setApprovalGroupKey(null);
-      approvalUuidsRef.current = [];
+      approvalBomIdRef.current = null;
       actionRef.current?.reload();
     } catch (error: any) {
       messageApi.error(error.message || t('app.master-data.bom.approveFailed'));
@@ -1402,6 +1430,37 @@ const BOMPage: React.FC = () => {
   /**
    * 处理批量审核BOM
    */
+  const handleBatchSubmit = (keys?: React.Key[]) => {
+    const targetKeys = keys ?? selectedRowKeys;
+    if (targetKeys.length === 0) {
+      messageApi.warning(t('app.master-data.bom.selectToOperate'));
+      return;
+    }
+    const ids = resolveBomIdsFromRowKeys(targetKeys);
+    if (ids.length === 0) {
+      messageApi.warning(t('app.master-data.bom.noOperateRecords'));
+      return;
+    }
+    getAntdModal().confirm({
+      title: t('app.master-data.bom.submitTitle'),
+      content: t('app.master-data.bom.batchSubmitContent', { count: ids.length }),
+      okText: t('app.master-data.bom.submit'),
+      cancelText: t('common.cancel'),
+      onOk: async () => {
+        try {
+          for (const id of ids) {
+            await bomApi.runAudit(id, 'submit');
+          }
+          messageApi.success(t('app.master-data.bom.submitSuccess'));
+          setSelectedRowKeys([]);
+          actionRef.current?.reload();
+        } catch (error: any) {
+          messageApi.error(error.message || t('app.master-data.bom.submitFailed'));
+        }
+      },
+    });
+  };
+
   const handleBatchApprove = (keys?: React.Key[]) => {
     const targetKeys = keys ?? selectedRowKeys;
     if (targetKeys.length === 0) {
@@ -1409,17 +1468,8 @@ const BOMPage: React.FC = () => {
       return;
     }
 
-    const toProcess: string[] = [];
-    for (const key of targetKeys) {
-      const k = String(key);
-      if (k.startsWith('group:')) {
-        const uuids = groupKeyToUuidsRef.current.get(k);
-        if (uuids?.length) toProcess.push(...uuids);
-      } else {
-        toProcess.push(k);
-      }
-    }
-    const count = toProcess.length;
+    const ids = resolveBomIdsFromRowKeys(targetKeys);
+    const count = ids.length;
     if (count === 0) {
       messageApi.warning(t('app.master-data.bom.noApproveRecords'));
       return;
@@ -1444,8 +1494,12 @@ const BOMPage: React.FC = () => {
       cancelText: t('common.cancel'),
       onOk: async () => {
         try {
-          // 直接调用批量审核API
-          await bomApi.batchApprove(toProcess, true, t('app.master-data.bom.batchApproveComment'), recursiveApprovalRef.current, false);
+          for (const id of ids) {
+            await bomApi.runAudit(id, 'approve', {
+              reason: t('app.master-data.bom.batchApproveComment'),
+              recursive: recursiveApprovalRef.current,
+            });
+          }
           messageApi.success(t('app.master-data.bom.approveSuccess', { count }));
           setSelectedRowKeys([]);
     actionRef.current?.reload();
@@ -1466,17 +1520,8 @@ const BOMPage: React.FC = () => {
       return;
     }
 
-    const toProcess: string[] = [];
-    for (const key of targetKeys) {
-        const k = String(key);
-        if (k.startsWith('group:')) {
-            const uuids = groupKeyToUuidsRef.current.get(k);
-            if (uuids?.length) toProcess.push(...uuids);
-        } else {
-            toProcess.push(k);
-        }
-    }
-    const count = toProcess.length;
+    const ids = resolveBomIdsFromRowKeys(targetKeys);
+    const count = ids.length;
     if (count === 0) {
         messageApi.warning(t('app.master-data.bom.noOperateRecords'));
         return;
@@ -1503,7 +1548,12 @@ const BOMPage: React.FC = () => {
       cancelText: t('common.cancel'),
       onOk: async () => {
         try {
-          await bomApi.batchApprove(toProcess, true, t('app.master-data.bom.batchUnapproveComment'), recursiveApprovalRef.current, true);
+          for (const id of ids) {
+            await bomApi.runAudit(id, 'revoke', {
+              reason: t('app.master-data.bom.batchUnapproveComment'),
+              recursive: recursiveApprovalRef.current,
+            });
+          }
           messageApi.success(t('app.master-data.bom.unapproveCountSuccess', { count }));
           setSelectedRowKeys([]);
     actionRef.current?.reload();
@@ -3047,16 +3097,15 @@ const BOMPage: React.FC = () => {
 
   const groupColumns: MaterialBOMProColumn[] = [
     {
-      // 三桶：物料 KeepWidth；BOM 名称唯一 RemainderFlex；其余业务列 KeepWidth；审核 StatusTag 右固
-      title: t('app.master-data.bom.materialTitle'),
-      key: 'bom_material_stacked',
+      // 物料编码定宽；名称另列。BOM 名称是唯一 RemainderFlex。
+      title: t('app.master-data.bom.colMaterialCode'),
+      key: 'bom_material_code',
       dataIndex: 'materialId',
-      width: 240,
-      minWidth: 240,
+      width: 160,
+      minWidth: 160,
       uniTableKeepWidth: true,
-      uniTablePrimaryFlex: false,
       resizable: false,
-      ellipsis: false,
+      ellipsis: true,
       order: 10,
       sorter: true,
       renderFormItem: (_schema, _config, form) => (
@@ -3079,35 +3128,27 @@ const BOMPage: React.FC = () => {
         />
       ),
       render: (_, r: any) => {
-        if (isRootRow(r)) {
-          const parts = getMaterialParts(r.materialId);
-          return (
-            <UniTableStackedPrimaryCell
-              primary={parts.name}
-              secondary={parts.code}
-              secondaryCopyable={!parts.missing && Boolean(parts.code)}
-            />
-          );
-        }
+        if (isRootRow(r)) return getMaterialParts(r.materialId).code || null;
         const fromRowCode = String(r.componentCode ?? '').trim();
+        if (fromRowCode) return fromRowCode;
+        return getMaterialParts(r.componentId).code || null;
+      },
+    },
+    {
+      title: t('app.master-data.bom.colMaterialName'),
+      key: 'bom_material_name',
+      dataIndex: 'componentName',
+      width: 180,
+      minWidth: 180,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r: any) => {
+        if (isRootRow(r)) return getMaterialParts(r.materialId).name || null;
         const fromRowName = String(r.componentName ?? '').trim();
-        if (fromRowCode || fromRowName) {
-          return (
-            <UniTableStackedPrimaryCell
-              primary={fromRowName || '-'}
-              secondary={fromRowCode}
-              secondaryCopyable={Boolean(fromRowCode)}
-            />
-          );
-        }
-        const parts = getMaterialParts(r.componentId);
-        return (
-          <UniTableStackedPrimaryCell
-            primary={parts.name}
-            secondary={parts.code}
-            secondaryCopyable={!parts.missing && Boolean(parts.code)}
-          />
-        );
+        if (fromRowName) return fromRowName;
+        return getMaterialParts(r.componentId).name || null;
       },
     },
     {
@@ -3178,41 +3219,37 @@ const BOMPage: React.FC = () => {
       },
     },
     {
-      // BOM 名称/编码长短不一：唯一 RemainderFlex
+      title: t('app.master-data.bom.bomCode'),
+      key: 'bom_code',
+      dataIndex: 'bomCode',
+      width: 160,
+      minWidth: 160,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: false,
+      hideInSearch: true,
+      render: (_, r: any) => {
+        if (isRootRow(r)) return String(r.bomCode || r.firstItem?.bomCode || '').trim() || null;
+        const code = String(r._bomCode || '').trim();
+        return code && code !== '-' ? code : null;
+      },
+    },
+    {
       title: t('app.master-data.bom.bomName'),
       key: 'bom_name_stacked',
       dataIndex: 'bomName',
       minWidth: 200,
       uniTableRemainderFlex: true,
-      uniTablePrimaryFlex: true,
       resizable: false,
-      ellipsis: false,
+      ellipsis: true,
       order: 8,
       fieldProps: {
         placeholder: t('app.master-data.bom.bomNameSearchPlaceholder'),
       },
       sorter: true,
       render: (_, r: any) => {
-        if (isRootRow(r)) {
-          const name = r.bomName || r.firstItem?.bomName || '';
-          const code = r.bomCode || r.firstItem?.bomCode || '';
-          return (
-            <UniTableStackedPrimaryCell
-              primary={name || '-'}
-              secondary={code}
-              secondaryCopyable={Boolean(code && code !== '-')}
-            />
-          );
-        }
-        const code = r._bomCode || '';
-        if (!code || code === '-') return '-';
-        return (
-          <UniTableStackedPrimaryCell
-            primary="-"
-            secondary={code}
-            secondaryCopyable
-          />
-        );
+        if (!isRootRow(r)) return null;
+        return String(r.bomName || r.firstItem?.bomName || '').trim() || null;
       },
     },
     {
@@ -3425,8 +3462,20 @@ const BOMPage: React.FC = () => {
             {t('app.master-data.bom.design')}
           </Button>
           ) : null,
-          r.approvalStatus !== 'approved' ? (
-            bomPerms.canAction?.('audit') ? (
+          r.approvalStatus === 'draft' || r.approvalStatus === 'rejected' ? (
+            bomPerms.canAction?.('submit') ? (
+            <Button
+              key="submit"
+              {...rowActionKind('submit')}
+              {...rowActionLabelKeep()}
+              onClick={() => handleSubmitGroup(record)}
+              title={t('app.master-data.bom.submitTitle')}
+            >
+              {t('app.master-data.bom.submit')}
+            </Button>
+            ) : null
+          ) : r.approvalStatus === 'pending' ? (
+            bomPerms.canAction?.('audit') || bomPerms.canAction?.('approve') ? (
             <Button
               key="approve"
               {...rowActionKind('audit')}
@@ -4838,13 +4887,19 @@ const BOMPage: React.FC = () => {
           <Button key="bom-inquiry" icon={<SearchOutlined />} onClick={() => setInquiryDrawerOpen(true)}>
             {t('app.master-data.bom.inquiryTitle')}
           </Button>,
-          ...(bomPerms.canAction?.('audit') || bomPerms.canAction?.('revoke') ? [
+          ...(bomPerms.canAction?.('submit') || bomPerms.canAction?.('audit') || bomPerms.canAction?.('approve') || bomPerms.canAction?.('revoke') ? [
           <UniBatchMenuButton
             key="bom-batch-actions"
             selectedRowKeys={selectedRowKeys}
             buttonText={t('components.uniBatch.batchActions')}
             menuItems={[
-              ...(bomPerms.canAction?.('audit') ? [{
+              ...(bomPerms.canAction?.('submit') ? [{
+                key: 'batch-submit',
+                label: t('app.master-data.bom.batchSubmitBtn'),
+                onClick: handleBatchSubmit,
+                icon: <CheckCircleOutlined />,
+              }] : []),
+              ...(bomPerms.canAction?.('audit') || bomPerms.canAction?.('approve') ? [{
                 key: 'batch-approve',
                 label: t('app.master-data.bom.batchApproveBtn'),
                 onClick: handleBatchApprove,
@@ -5311,6 +5366,7 @@ const BOMPage: React.FC = () => {
           setApprovalModalVisible(false);
           setApprovalComment('');
           setApprovalGroupKey(null);
+          approvalBomIdRef.current = null;
           approvalUuidsRef.current = [];
         }}
         footer={[

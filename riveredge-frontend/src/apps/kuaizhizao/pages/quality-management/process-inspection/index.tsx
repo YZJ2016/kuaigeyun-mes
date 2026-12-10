@@ -998,10 +998,11 @@ const ProcessInspectionPage: React.FC = () => {
       inspectionQualityStatusValueEnum,
     ),
     buildQualityInspectionListCodeColumn<ProcessInspection>(t),
-    buildQualityInspectionListMaterialColumn<ProcessInspection>(t),
+    ...buildQualityInspectionListMaterialColumn<ProcessInspection>(t),
     ...buildQualityInspectionListMaterialHiddenColumns<ProcessInspection>(t),
-    buildQualityInspectionPartnerStackedColumn<ProcessInspection>(
-      t('app.kuaizhizao.quality.common.columns.operationWorkOrder'),
+    ...buildQualityInspectionPartnerStackedColumn<ProcessInspection>(
+      t('app.kuaizhizao.quality.common.columns.operationName'),
+      t('app.kuaizhizao.quality.common.columns.workOrderCode'),
       ['operation_name', 'operationName'],
       ['work_order_code', 'workOrderCode'],
       { dataIndex: 'operation_name' },
@@ -1017,7 +1018,7 @@ const ProcessInspectionPage: React.FC = () => {
       hideInTable: true,
       ellipsis: true,
     },
-    buildQualityInspectionListKindColumn<ProcessInspection>(t),
+    ...buildQualityInspectionListKindColumn<ProcessInspection>(t),
     buildInspectorNameColumn<ProcessInspection>(t('app.kuaizhizao.quality.common.columns.inspector')),
     ...buildQualityInspectionListQuantityResultColumns<ProcessInspection>(t),
     buildQualityInspectionListNotesColumn<ProcessInspection>(t),
@@ -1207,7 +1208,7 @@ const ProcessInspectionPage: React.FC = () => {
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.processInspection)}
         headerTitle={t('app.kuaizhizao.quality.process.pageTitle')}
-        columnPersistenceId="apps.kuaizhizao.pages.quality-management.process-inspection-width-v5"
+        columnPersistenceId="apps.kuaizhizao.pages.quality-management.process-inspection-width-v7"
         actionRef={actionRef}
         rowKey="id"
         columns={columns}

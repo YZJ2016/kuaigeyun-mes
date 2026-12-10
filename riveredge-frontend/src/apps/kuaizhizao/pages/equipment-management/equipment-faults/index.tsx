@@ -74,7 +74,6 @@ import { UniUserSelect } from '../../../../../components/uni-user-select';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 const P = 'app.kuaizhizao.equipmentFault';
 const P_REPAIR = 'app.kuaizhizao.equipmentRepair';
 const FAULT_RESOURCE = 'kuaizhizao:equipment-fault';
@@ -819,21 +818,28 @@ const EquipmentFaultsPage: React.FC = () => {
       ),
     },
     {
-      title: t(`${P}.col.equipmentNameCode`),
-      dataIndex: 'equipment_name',
-      minWidth: 200,
-      uniTablePrimaryFlex: true,
-      uniTableRemainderFlex: true,
+      title: t(`${P}.col.equipmentCode`),
+      dataIndex: 'equipment_code',
+      key: 'equipment_code',
+      width: 140,
+      minWidth: 140,
+      uniTableKeepWidth: true,
       resizable: false,
-      ellipsis: false,
+      ellipsis: true,
       sorter: true,
       hideInSearch: true,
-      render: (_, r) => (
-        <UniTableStackedPrimaryCell
-          primary={String(r.equipment_name ?? '') || '-'}
-          secondary={String(r.equipment_code ?? '') || '-'}
-        />
-      ),
+      render: (_, r) => String(r.equipment_code ?? '').trim() || null,
+    },
+    {
+      title: t(`${P}.col.equipmentName`),
+      dataIndex: 'equipment_name',
+      key: 'equipment_name',
+      minWidth: 160,
+      uniTableRemainderFlex: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) => String(r.equipment_name ?? '').trim() || null,
     },
     {
       title: t(`${P}.col.faultDate`),
@@ -1092,7 +1098,7 @@ const EquipmentFaultsPage: React.FC = () => {
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.equipmentFaults)}
           headerTitle={t(`${P}.title`)}
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.equipment-faults-width-v3"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.equipment-faults-width-v4"
           actionRef={actionRef}
           rowKey="uuid"
           columns={columns}

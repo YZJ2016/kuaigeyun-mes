@@ -12,6 +12,12 @@ export interface SettlementRecord {
   credit_doc_code: string;
   amount: number;
   currency: string;
+  source_exchange_rate?: number | null;
+  department_id?: number | null;
+  department_name?: string | null;
+  owner_user_id?: number | null;
+  owner_user_name?: string | null;
+  owner_role?: string | null;
   settlement_date: string;
   operator_id?: number;
   operator_name?: string;

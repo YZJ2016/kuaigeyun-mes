@@ -3,7 +3,8 @@
 - 报价单、销售合同、订单评审、销售订单、发货通知、销售出库、销售退货七张表头加 untaxed_amount / tax_amount。
 - 两列是明细行金额的分解（折扣前）：按行上已存金额与行税率、价格类型逐行取整后求和。
   含税单的行金额是价税合计，不含税单存未税金额；报价行金额恒为价税合计；评审行的金额列是 amount。
-- 存量按明细回填；没有明细的单据（金额总框合同等）保持 0。
+- 报价单、销售合同、销售订单在本迁移按明细回填；没有明细的单据（金额总框合同等）保持 0。
+- 订单评审、发货通知、销售出库、销售退货的 price_type 晚于本文件排序键，这两列的回填在 20261210190000。
 - 销售变更单、送货单不设这两列（变更单只记前后差额；送货单是签收凭证，金额随出库单）。
 """
 
@@ -66,23 +67,7 @@ async def upgrade(db: BaseDBAsyncClient) -> str:
             "total_amount", by_price_type=True, line_has_deleted_at=True,
         ),
         _backfill(
-            "apps_kuaizhizao_sales_reviews", "apps_kuaizhizao_sales_review_items", "sales_review_id",
-            "amount", by_price_type=True, line_has_deleted_at=False,
-        ),
-        _backfill(
             "apps_kuaizhizao_sales_orders", "apps_kuaizhizao_sales_order_items", "sales_order_id",
-            "total_amount", by_price_type=True, line_has_deleted_at=True,
-        ),
-        _backfill(
-            "apps_kuaizhizao_shipment_notices", "apps_kuaizhizao_shipment_notice_items", "notice_id",
-            "total_amount", by_price_type=True, line_has_deleted_at=True,
-        ),
-        _backfill(
-            "apps_kuaizhizao_sales_deliveries", "apps_kuaizhizao_sales_delivery_items", "delivery_id",
-            "total_amount", by_price_type=True, line_has_deleted_at=True,
-        ),
-        _backfill(
-            "apps_kuaizhizao_sales_returns", "apps_kuaizhizao_sales_return_items", "return_id",
             "total_amount", by_price_type=True, line_has_deleted_at=True,
         ),
     ])

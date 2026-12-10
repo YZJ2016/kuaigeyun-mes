@@ -46,10 +46,6 @@ import {
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
-import {
-  UniTableStackedPrimaryCell,
-  UNI_TABLE_STACKED_BADGE_DATETIME_COLUMN_DEFAULTS,
-} from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { UniPullQueryModal, useUniPullQuery } from '../../../../../components/uni-pull-query';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
 import {
@@ -140,7 +136,6 @@ import { applySupplierFormFieldsWhenSelected } from '../../purchase-management/s
 import { DEFAULT_PURCHASE_PRICE_TYPE } from '../../purchase-management/shared/purchasePriceType';
 import { KUAIZHIZAO_OUTSOURCE_ORDER_FIELD_RESOURCE as OO } from '../../../constants/fieldPermissionResources';
 import { AmountDisplay } from '../../../../../components/permission';
-import { MaterialStackedCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 const OUTSOURCE_ORDER_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_outsource_orders';
 const OUTSOURCE_ORDER_HOST_RESOURCE = 'kuaizhizao:outsource-order';
 /** 选中供应商时回填到工序委外表单的字段（表单没有采购员 / 结算 / 付款字段） */
@@ -1166,92 +1161,103 @@ export const OutsourceOrdersTable: React.FC = () => {
       },
       {
         title: t('app.kuaizhizao.outsourceOrder.colCode'),
+        key: 'code',
         dataIndex: 'code',
-        width: 168,
-        ellipsis: true,
+        width: 196,
+        minWidth: 196,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: false,
+        fixed: 'left',
         sorter: true,
-        hideInTable: true,
         hideInSearch: false,
-        render: (_, r) => (
-          <Typography.Text copyable={{ text: String(r.code ?? '') }} ellipsis>
-            {r.code ?? '-'}
-          </Typography.Text>
-        ),
+        render: (_, r) => String(r.code ?? '').trim() || null,
       },
       {
-        title: `${t('app.kuaizhizao.outsourceOrder.colSupplierName')} / ${t('app.kuaizhizao.outsourceOrder.colCode')}`,
-        key: 'supplier_code_stacked',
+        title: t('app.kuaizhizao.outsourceOrder.colSupplierName'),
+        key: 'supplier_name',
         dataIndex: 'supplier_name',
-        // 无行项目明细：供应商/单号叠列吃掉视口剩余（RemainderFlex）
-        fixed: 'left',
-        minWidth: 200,
-        uniTablePrimaryFlex: true,
+        minWidth: 160,
         uniTableRemainderFlex: true,
         resizable: false,
-        ellipsis: false,
+        ellipsis: true,
         hideInSearch: true,
-        render: (_, record) => (
-          <UniTableStackedPrimaryCell
-            primary={String(record.supplier_name ?? '-')}
-            secondary={String(record.code ?? '-')}
-          />
-        ),
+        render: (_, record) => String(record.supplier_name ?? '').trim() || null,
       },
       {
-        title: `${t('app.kuaizhizao.outsourceOrder.colPlannedStart')} / ${t('app.kuaizhizao.outsourceOrder.colPlannedEnd')}`,
-        key: 'planned_range_stacked',
+        title: t('app.kuaizhizao.outsourceOrder.colPlannedStart'),
+        key: 'planned_start_date',
         dataIndex: 'planned_start_date',
-        ...UNI_TABLE_STACKED_BADGE_DATETIME_COLUMN_DEFAULTS,
+        width: 200,
+        minWidth: 200,
+        uniTableKeepWidth: true,
+        resizable: false,
         sorter: true,
         hideInSearch: true,
-        render: (_, record) => (
-          <UniTableStackedPrimaryCell
-            primary={record.planned_start_date ? formatDateTimeBySiteSetting(record.planned_start_date) : '-'}
-            secondary={record.planned_end_date ? formatDateTimeBySiteSetting(record.planned_end_date) : '-'}
-            secondaryCopyable={false}
-            uniformText
-            primaryBadge={t('common.start')}
-            secondaryBadge={t('common.end')}
-          />
-        ),
+        render: (_, record) =>
+          record.planned_start_date ? formatDateTimeBySiteSetting(record.planned_start_date) : null,
       },
       {
-        title: `${t('app.kuaizhizao.outsourceOrder.colOperationName')} / ${t('app.kuaizhizao.outsourceOrder.colWorkOrderCode')}`,
-        key: 'operation_work_order_stacked',
+        title: t('app.kuaizhizao.outsourceOrder.colPlannedEnd'),
+        key: 'planned_end_date',
+        dataIndex: 'planned_end_date',
+        width: 200,
+        minWidth: 200,
+        uniTableKeepWidth: true,
+        resizable: false,
+        hideInSearch: true,
+        render: (_, record) =>
+          record.planned_end_date ? formatDateTimeBySiteSetting(record.planned_end_date) : null,
+      },
+      {
+        title: t('app.kuaizhizao.outsourceOrder.colOperationName'),
+        key: 'operation_name',
         dataIndex: 'operation_name',
-        width: 200,
-        minWidth: 200,
+        width: 160,
+        minWidth: 160,
         uniTableKeepWidth: true,
-        uniTablePrimaryFlex: false,
         resizable: false,
-        ellipsis: false,
-        hideInSearch: true,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.operation_name ?? '-')}
-            secondary={String(r.work_order_code ?? '-')}
-            secondaryCopyable={false}
-          />
-        ),
+        ellipsis: true,
+        sorter: true,
+        hideInSearch: false,
+        render: (_, r) => String(r.operation_name ?? '').trim() || null,
       },
       {
-        // 产品为建单时从来源工单带的快照
-        title: t('app.kuaizhizao.outsourceWorkOrder.colProduct'),
-        key: 'oo_product_stacked',
-        dataIndex: 'product_name',
-        width: 200,
-        minWidth: 200,
+        title: t('app.kuaizhizao.outsourceOrder.colWorkOrderCode'),
+        key: 'oo_work_order_code',
+        dataIndex: 'work_order_code',
+        width: 196,
+        minWidth: 196,
         uniTableKeepWidth: true,
-        uniTablePrimaryFlex: false,
         resizable: false,
         ellipsis: false,
+        sorter: true,
+        hideInSearch: false,
+        render: (_, r) => String(r.work_order_code ?? '').trim() || null,
+      },
+      {
+        title: t('app.kuaizhizao.outsourceWorkOrder.colProductCode'),
+        key: 'owo_product_code',
+        dataIndex: 'product_code',
+        width: 160,
+        minWidth: 160,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
         hideInSearch: true,
-        render: (_, record) => (
-          <MaterialStackedCell
-            material_name={record.product_name}
-            material_code={record.product_code}
-          />
-        ),
+        render: (_, record) => String(record.product_code ?? '').trim() || null,
+      },
+      {
+        title: t('app.kuaizhizao.outsourceWorkOrder.colProductName'),
+        key: 'owo_product_name',
+        dataIndex: 'product_name',
+        width: 180,
+        minWidth: 180,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, record) => String(record.product_name ?? '').trim() || null,
       },
       {
         // 销售订单 / 客户 / 需求日期随来源工单带出
@@ -1362,29 +1368,6 @@ export const OutsourceOrdersTable: React.FC = () => {
         render: (_, record) => ooText(record.sales_order_code),
       },
       {
-        title: t('app.kuaizhizao.outsourceOrder.colWorkOrderCode'),
-        dataIndex: 'work_order_code',
-        width: 148,
-        ellipsis: true,
-        sorter: true,
-        hideInTable: true,
-        hideInSearch: false,
-        render: (_, r) => (
-          <Typography.Text copyable={{ text: String(r.work_order_code ?? '') }} ellipsis>
-            {r.work_order_code ?? '-'}
-          </Typography.Text>
-        ),
-      },
-      {
-        title: t('app.kuaizhizao.outsourceOrder.colOperationName'),
-        dataIndex: 'operation_name',
-        width: 150,
-        ellipsis: true,
-        sorter: true,
-        hideInTable: true,
-        hideInSearch: false,
-      },
-      {
         title: t('app.kuaizhizao.outsourceOrder.colSupplierName'),
         dataIndex: 'supplier_id',
         width: 150,
@@ -1460,30 +1443,6 @@ export const OutsourceOrdersTable: React.FC = () => {
         valueType: 'digit',
         sorter: true,
         hideInSearch: true,
-      },
-      {
-        title: t('app.kuaizhizao.outsourceOrder.colPlannedStart'),
-        dataIndex: 'planned_start_date',
-        valueType: 'dateTime',
-        width: 132,
-        uniTableKeepWidth: true,
-        sorter: true,
-        hideInTable: true,
-        hideInSearch: true,
-        render: (_, record) =>
-          record.planned_start_date ? formatDateTimeBySiteSetting(record.planned_start_date) : '-',
-      },
-      {
-        title: t('app.kuaizhizao.outsourceOrder.colPlannedEnd'),
-        dataIndex: 'planned_end_date',
-        valueType: 'dateTime',
-        width: 132,
-        uniTableKeepWidth: true,
-        sorter: true,
-        hideInTable: true,
-        hideInSearch: true,
-        render: (_, record) =>
-          record.planned_end_date ? formatDateTimeBySiteSetting(record.planned_end_date) : '-',
       },
       ...buildDocumentAuditColumns<OutsourceOrder>(t),
       {
@@ -1772,7 +1731,7 @@ export const OutsourceOrdersTable: React.FC = () => {
         headerTitle={t('app.kuaizhizao.outsourceOrder.title')}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.outsourceOrder)}
-        columnPersistenceId="apps.kuaizhizao.pages.outsource-management.outsource-orders-width-v7"
+        columnPersistenceId="apps.kuaizhizao.pages.outsource-management.outsource-orders-width-v8"
         actionRef={actionRef}
         columns={columns}
         request={handleRequest}

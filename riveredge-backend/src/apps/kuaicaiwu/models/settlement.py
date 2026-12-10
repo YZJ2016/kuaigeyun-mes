@@ -44,6 +44,18 @@ class SettlementRecord(BaseModel):
     amount = fields.DecimalField(max_digits=16, decimal_places=4, description="本次核销金额")
     currency = fields.CharField(max_length=10, default="CNY", description="币种")
 
+    # 保存时从来源应收/应付的来源单据复制。汇兑损益对比仍在 notes，不另建汇兑列。
+    source_exchange_rate = fields.DecimalField(
+        max_digits=12, decimal_places=6, null=True, description="来源汇率"
+    )
+    department_id = fields.IntField(null=True, description="来源部门ID")
+    department_name = fields.CharField(max_length=200, null=True, description="来源部门名称")
+    owner_user_id = fields.IntField(null=True, description="归属人ID，应收为业务员，应付为采购员")
+    owner_user_name = fields.CharField(max_length=100, null=True, description="归属人姓名")
+    owner_role = fields.CharField(
+        max_length=20, null=True, description="归属人角色 salesman 业务员 / buyer 采购员"
+    )
+
     settlement_date = fields.DateField(description="核销日期")
     operator_id = fields.IntField(null=True, description="核销人ID")
     operator_name = fields.CharField(max_length=100, null=True, description="核销人姓名")

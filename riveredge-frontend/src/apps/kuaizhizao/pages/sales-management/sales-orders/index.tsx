@@ -471,6 +471,29 @@ function resolveDefaultSalesOrderSalesman(): {
   return { salesman_id: id, salesman_name: name };
 }
 
+/**
+ * 复制进草稿的明细去掉发货进度、工单和预测来源。
+ * 只有销售预测下推新建才保留 forecast_item_id。
+ */
+function omitSalesOrderLineFulfillmentSource(
+  line: Record<string, unknown>,
+  options?: { keepForecastSource?: boolean },
+): Record<string, unknown> {
+  const {
+    delivered_quantity: _delivered,
+    remaining_quantity: _remaining,
+    delivery_status: _deliveryStatus,
+    work_order_id: _workOrderId,
+    work_order_code: _workOrderCode,
+    forecast_item_id: forecastItemId,
+    ...rest
+  } = line;
+  if (!options?.keepForecastSource) return rest;
+  const forecastId = Number(forecastItemId);
+  if (!Number.isFinite(forecastId) || forecastId <= 0) return rest;
+  return { ...rest, forecast_item_id: forecastId };
+}
+
 /** 销售明细行（订单 + 明细合并，用于明细表格平铺） */
 type SalesOrderItemRow = SalesOrderItem & {
   _rowKey: string;
@@ -1385,21 +1408,27 @@ const SalesOrdersPage: React.FC = () => {
         ...rawValues
       } = flowBody;
       const hydrated = hydrateDocumentFlowCreateFormValues(rawValues);
-      const items = normalizeFormListItems<any>(hydrated.items).map((item) => ({
-        ...item,
-        material_id: item.material_id != null ? Number(item.material_id) : undefined,
-        required_quantity: Number(item.required_quantity) || 0,
-        unit_price: item.unit_price != null ? Number(item.unit_price) : undefined,
-        tax_rate: item.tax_rate != null ? Number(item.tax_rate) : 0,
-        item_amount: item.item_amount != null ? Number(item.item_amount) : undefined,
-        is_gift: Boolean(item.is_gift),
-        delivery_date:
-          item.delivery_date != null ? coerceFormDate(item.delivery_date) ?? undefined : undefined,
-        variant_attributes: (() => {
-          const va = item.variant_attributes;
-          return parseVariantAttributesValue(va) ?? (va == null ? undefined : va);
-        })(),
-      }));
+      const keepForecastSource = _sourceType === 'sales_forecast';
+      const items = normalizeFormListItems<any>(hydrated.items).map((item) => {
+        const line = omitSalesOrderLineFulfillmentSource(item as Record<string, unknown>, {
+          keepForecastSource,
+        });
+        return {
+          ...line,
+          material_id: line.material_id != null ? Number(line.material_id) : undefined,
+          required_quantity: Number(line.required_quantity) || 0,
+          unit_price: line.unit_price != null ? Number(line.unit_price) : undefined,
+          tax_rate: line.tax_rate != null ? Number(line.tax_rate) : 0,
+          item_amount: line.item_amount != null ? Number(line.item_amount) : undefined,
+          is_gift: Boolean(line.is_gift),
+          delivery_date:
+            line.delivery_date != null ? coerceFormDate(line.delivery_date) ?? undefined : undefined,
+          variant_attributes: (() => {
+            const va = line.variant_attributes;
+            return parseVariantAttributesValue(va) ?? (va == null ? undefined : va);
+          })(),
+        };
+      });
       const customerIdRaw = hydrated.customer_id;
       const discountRaw = hydrated.discount_amount;
       return {
@@ -2162,6 +2191,15 @@ const SalesOrdersPage: React.FC = () => {
           throw new Error(t('app.kuaizhizao.salesOrder.deliveryDateBeforeOrderDate'));
         }
         const giftFields = mapGiftFieldsForSubmit(it as any);
+        const keepLineForecastSource =
+          (isEditPage && editRouteId != null) ||
+          documentFlowSubmitExtrasRef.current?.documentFlowSourceType === 'sales_forecast';
+        const forecastItemId =
+          keepLineForecastSource &&
+          (it as any).forecast_item_id != null &&
+          Number((it as any).forecast_item_id) > 0
+            ? Number((it as any).forecast_item_id)
+            : undefined;
         return {
           material_id: (it as any).material_id,
           material_code: (it as any).material_code ?? '',
@@ -2187,10 +2225,7 @@ const SalesOrdersPage: React.FC = () => {
           is_gift: giftFields.is_gift,
           gift_ref_unit_price: giftFields.gift_ref_unit_price,
           notes: (it as any).notes,
-          forecast_item_id:
-            (it as any).forecast_item_id != null && Number((it as any).forecast_item_id) > 0
-              ? Number((it as any).forecast_item_id)
-              : undefined,
+          forecast_item_id: forecastItemId,
           attachments: normalizeDocumentAttachments((it as any).attachments),
           customer_order_no: headerCustomerOrderNo || undefined,
           // 明细表录了副数量/副单位/行换算率，提交要带上，否则保存即丢
@@ -4596,19 +4631,8 @@ const SalesOrdersPage: React.FC = () => {
     try {
       const data = await getSalesOrder(record.id);
       const items = (data.items ?? []).map((it) => {
-        const {
-          id: _id,
-          delivered_quantity: _delivered,
-          remaining_quantity: _remaining,
-          work_order_id: _wo,
-          ...rest
-        } = it as SalesOrderItem & {
-          id?: number;
-          delivered_quantity?: number;
-          remaining_quantity?: number;
-          work_order_id?: number;
-        };
-        return rest;
+        const { id: _id, ...withoutId } = it as SalesOrderItem & { id?: number };
+        return omitSalesOrderLineFulfillmentSource(withoutId as unknown as Record<string, unknown>);
       });
       navigate(SALES_ORDER_CREATE_PATH, {
         state: {

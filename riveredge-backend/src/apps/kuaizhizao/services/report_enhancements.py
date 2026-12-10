@@ -53,36 +53,51 @@ OTHER_OUTBOUND_WITHDRAW_SOURCE_TYPES = frozenset({
     "other_outbound_revoke",
     "other_outbound_withdraw",
 })
+# 领料/借料撤回：过账回库仍沿用出库 movement_type，来源单据标明撤回。正数回库计入库。
+STOCK_RESTORE_INBOUND_SOURCE_TYPES = frozenset({
+    "production_picking_withdraw",
+    "material_borrow_withdraw",
+})
+STOCK_RESTORE_INBOUND_SOURCE_LABELS: Dict[str, str] = {
+    "production_picking_withdraw": "生产领料撤回",
+    "material_borrow_withdraw": "借料撤回",
+}
 
-# 收发存/入出库明细：移动类型决定入/出，禁止仅靠 quantity 正负（历史/旁路过账可能为正数出库）
-REPORT_OUTBOUND_MOVEMENT_TYPES = frozenset({
+# 过账实际写入的有符号流水。正数是该行库存增加，负数是该行库存减少。
+# 同一 movement_type 可以一出一入（线边备料、调拨各写来源仓减少和目标仓增加）。
+# 盘点 adjust_inventory 直接改余额，不写 MaterialStockMovement，不在此集合。
+SIGNED_STOCK_POSTING_MOVEMENT_TYPES = frozenset({
     "staging_to_line",
     "production_issue",
+    "production_return",
     "backflush_consume",
+    "semi_fg_receipt",
+    "fg_receipt",
+    "fg_receipt_withdraw",
+    "semi_fg_receipt_withdraw",
+    "purchase_receipt_withdraw",
+    "other_inbound_withdraw",
     "scrap",
     "defect_scrap",
     "defect_scrap_writeoff",
     "defect_quarantine",
     "defect_quarantine_revoke",
+    "transfer",
     "outsource_issue",
-    "other_outbound",
-    "sales_delivery",
-    "purchase_return",
-    "assembly_consume",
-    "disassembly_consume",
-})
-REPORT_INBOUND_MOVEMENT_TYPES = frozenset({
-    "production_return",
-    "semi_fg_receipt",
-    "fg_receipt",
-    "other_inbound",
     "outsource_receipt",
-    "assembly_receipt",
-    "disassembly_receipt",
-    "sales_delivery_withdraw",
+    "other_inbound",
+    "other_outbound",
     "other_outbound_withdraw",
     "purchase_receipt",
+    "purchase_return",
     "purchase_return_withdraw",
+    "assembly_consume",
+    "assembly_receipt",
+    "disassembly_consume",
+    "disassembly_receipt",
+    "sales_delivery",
+    "sales_delivery_withdraw",
+    "material_binding",
 })
 
 # 收发存/入出库明细/台账：移动类型 → 展示中文（禁止落库码原样展示）
@@ -170,10 +185,13 @@ def resolve_inventory_movement_report_quantities(
     movement_type: Optional[str],
     quantity: float,
     source_doc_type: Optional[str] = None,
+    movement_id: Optional[int] = None,
 ) -> tuple[float, float]:
     """
     收发存汇总/明细/台账：有符号流水 → 本期入/出。
     入库撤回记为负向入库，避免取消入库被统计成出库。
+    过账写入的类型按该行已存储的正负：正数入库，负数出库。
+    空白或未写入的类型不猜测方向。
     """
     mt = (movement_type or "").strip()
     src = (source_doc_type or "").strip()
@@ -184,28 +202,22 @@ def resolve_inventory_movement_report_quantities(
         return qty, 0.0
     if src in LEGACY_INBOUND_REVOKE_SOURCE_TYPES and qty < 0 and mt in ("semi_fg_receipt", "fg_receipt"):
         return qty, 0.0
-    # 其他出库撤回：回补为正数入库；禁止因 movement_type=other_outbound 被 abs 成出库
-    if _is_other_outbound_withdraw_movement(mt, src):
+    # 撤回回库：正数计入库。出库 movement_type 不得把回补 abs 成出库。
+    if _is_other_outbound_withdraw_movement(mt, src) or src in STOCK_RESTORE_INBOUND_SOURCE_TYPES:
         if qty == 0:
             return 0.0, 0.0
         if qty > 0:
             return abs(qty), 0.0
         return 0.0, abs(qty)
-    if mt in REPORT_OUTBOUND_MOVEMENT_TYPES:
-        if qty == 0:
-            return 0.0, 0.0
-        return 0.0, abs(qty)
-    if mt in REPORT_INBOUND_MOVEMENT_TYPES:
-        if qty == 0:
-            return 0.0, 0.0
-        if qty < 0 and mt not in INBOUND_WITHDRAW_MOVEMENT_TYPES:
+    if mt in SIGNED_STOCK_POSTING_MOVEMENT_TYPES:
+        if qty > 0:
             return qty, 0.0
-        return abs(qty) if qty > 0 else qty, 0.0
-    if qty > 0:
-        return qty, 0.0
-    if qty < 0:
-        return 0.0, abs(qty)
-    return 0.0, 0.0
+        if qty < 0:
+            return 0.0, abs(qty)
+        return 0.0, 0.0
+    raise ValidationError(
+        f"库存流水无法判断入出方向: movement_id={movement_id} movement_type={mt!r}"
+    )
 
 
 def resolve_inventory_movement_report_doc_type(
@@ -227,6 +239,8 @@ def resolve_inventory_movement_report_doc_type(
         return LEGACY_INBOUND_REVOKE_DOC_TYPE_LABELS[src]
     if _is_other_outbound_withdraw_movement(mt, src):
         return "其他出库撤回"
+    if src in STOCK_RESTORE_INBOUND_SOURCE_LABELS:
+        return STOCK_RESTORE_INBOUND_SOURCE_LABELS[src]
     labels = default_labels or INVENTORY_MOVEMENT_REPORT_TYPE_LABELS
     if mt and mt in labels:
         return labels[mt]
@@ -584,6 +598,52 @@ async def _enrich_inventory_movement_material_fields(
             ev["material_unit"] = info.get("base_unit") or ""
 
 
+def split_movement_qty_by_cutoff(
+    events: List[dict],
+    end_exclusive: datetime,
+) -> Tuple[Dict[tuple, Dict[str, float]], Dict[tuple, Dict[str, float]]]:
+    """按过账时间把流水拆成期间内与截止日之后。event_time 即 MaterialStockMovement.created_at。"""
+    period: Dict[tuple, Dict[str, float]] = {}
+    post: Dict[tuple, Dict[str, float]] = {}
+    for ev in events:
+        key = _ledger_balance_key(ev)
+        et = _event_time_utc(ev.get("event_time"))
+        bucket = period if et is None or et < end_exclusive else post
+        rec = bucket.setdefault(key, {"qty_in": 0.0, "qty_out": 0.0})
+        rec["qty_in"] += float(ev.get("qty_in") or 0)
+        rec["qty_out"] += float(ev.get("qty_out") or 0)
+    return period, post
+
+
+def inventory_closing_opening(
+    current_qty: float,
+    period_in: float,
+    period_out: float,
+    post_in: float,
+    post_out: float,
+) -> Tuple[float, float]:
+    """
+    期末 = 即时库存减去截止日之后的过账净额。
+    期初 = 期末 - 本期入 + 本期出。不另造一套结存。
+    """
+    closing = float(current_qty) - float(post_in) + float(post_out)
+    opening = closing - float(period_in) + float(period_out)
+    return closing, opening
+
+
+def apply_material_warehouse_running_balance(
+    events: List[dict],
+    opening_by_key: Dict[tuple, float],
+) -> None:
+    """明细/台账：从期初按过账顺序滚动，最后一笔结存等于该物料该仓库的期末。"""
+    balance = {key: float(qty) for key, qty in opening_by_key.items()}
+    for row in events:
+        key = _ledger_balance_key(row)
+        delta = float(row.get("qty_in") or 0) - float(row.get("qty_out") or 0)
+        balance[key] = balance.get(key, 0.0) + delta
+        row["balance_qty"] = round(balance[key], 4)
+
+
 async def collect_inventory_movement_events(
     tenant_id: int,
     *,
@@ -593,222 +653,87 @@ async def collect_inventory_movement_events(
     material_id: Optional[int] = None,
 ) -> List[dict]:
     """
-    收发存/台账共用流水。
+    收发存汇总、明细、台账共用库存流水。
+    统计时间只用 MaterialStockMovement.created_at（余额过账写入时刻）。
     date_start / date_end 为 UTC，date_end 为开区间上界；None 表示不截尾。
-    采销走单据，流水排除 purchase_receipt / sales_delivery，避免双计。
     """
+    from tortoise.expressions import Q
+
+    from apps.kuaizhizao.models.material_stock_movement import MaterialStockMovement
+
+    mq = MaterialStockMovement.filter(
+        tenant_id=tenant_id,
+        created_at__gte=date_start,
+    )
+    if date_end is not None:
+        mq = mq.filter(created_at__lt=date_end)
+    if material_id:
+        mq = mq.filter(material_id=material_id)
+    if warehouse_id is not None:
+        mq = mq.filter(
+            Q(balance_warehouse_id=warehouse_id)
+            | Q(from_warehouse_id=warehouse_id)
+            | Q(to_warehouse_id=warehouse_id)
+        )
+    rows = await mq.order_by("created_at", "id").values(
+        "id",
+        "created_at",
+        "movement_type",
+        "source_doc_type",
+        "source_doc_code",
+        "material_id",
+        "material_code",
+        "material_name",
+        "batch_no",
+        "quantity",
+        "balance_warehouse_id",
+        "from_warehouse_id",
+        "to_warehouse_id",
+        "from_warehouse_name",
+        "to_warehouse_name",
+        "operator_name",
+    )
     events: List[dict] = []
-
-    async def _append_outbound_delivery():
-        from apps.kuaizhizao.models.sales_delivery import SalesDelivery
-        from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
-
-        dq = SalesDelivery.filter(
-            tenant_id=tenant_id,
-            deleted_at__isnull=True,
-            delivery_time__gte=date_start,
-        ).exclude(status__in=["待出库", "CANCELLED", "已取消"])
-        if date_end is not None:
-            dq = dq.filter(delivery_time__lt=date_end)
-        if warehouse_id:
-            dq = dq.filter(warehouse_id=warehouse_id)
-        heads = {
-            h["id"]: h
-            for h in await dq.values(
-                "id", "delivery_code", "warehouse_id", "warehouse_name", "delivery_time", "deliverer_name"
-            )
-        }
-        if not heads:
-            return
-        item_q = SalesDeliveryItem.filter(tenant_id=tenant_id, delivery_id__in=list(heads.keys()))
-        if material_id:
-            item_q = item_q.filter(material_id=material_id)
-        for row in await item_q.values(
-            "delivery_id",
-            "material_id",
-            "material_code",
-            "material_name",
-            "material_spec",
-            "material_unit",
-            "batch_number",
-            "delivery_quantity",
-        ):
-            head = heads.get(row["delivery_id"], {})
-            events.append({
-                "event_time": head.get("delivery_time"),
-                "doc_type": "销售出库",
-                "doc_code": head.get("delivery_code"),
-                "material_id": row.get("material_id"),
-                "material_code": row.get("material_code"),
-                "material_name": row.get("material_name"),
-                "material_spec": row.get("material_spec") or "",
-                "material_unit": row.get("material_unit") or "",
-                "batch_number": row.get("batch_number") or "",
-                "warehouse_id": head.get("warehouse_id"),
-                "warehouse_name": head.get("warehouse_name") or "",
-                "qty_in": 0.0,
-                "qty_out": float(row.get("delivery_quantity") or 0),
-                "operator": head.get("deliverer_name") or "",
-            })
-
-    async def _append_inbound_receipt():
-        from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
-        from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
-
-        rq = PurchaseReceipt.filter(
-            tenant_id=tenant_id,
-            deleted_at__isnull=True,
-            receipt_time__gte=date_start,
+    for r in rows:
+        qty = float(r.get("quantity") or 0)
+        qty_in, qty_out = resolve_inventory_movement_report_quantities(
+            movement_type=r.get("movement_type"),
+            quantity=qty,
+            source_doc_type=r.get("source_doc_type"),
+            movement_id=r.get("id"),
         )
-        if date_end is not None:
-            rq = rq.filter(receipt_time__lt=date_end)
-        if warehouse_id:
-            rq = rq.filter(warehouse_id=warehouse_id)
-        heads = {
-            h["id"]: h
-            for h in await rq.values(
-                "id", "receipt_code", "warehouse_id", "warehouse_name", "receipt_time", "receiver_name"
-            )
-        }
-        if not heads:
-            return
-        item_q = PurchaseReceiptItem.filter(tenant_id=tenant_id, receipt_id__in=list(heads.keys()))
-        if material_id:
-            item_q = item_q.filter(material_id=material_id)
-        for row in await item_q.values(
-            "receipt_id",
-            "material_id",
-            "material_code",
-            "material_name",
-            "material_spec",
-            "material_unit",
-            "batch_number",
-            "receipt_quantity",
-        ):
-            head = heads.get(row["receipt_id"], {})
-            events.append({
-                "event_time": head.get("receipt_time"),
-                "doc_type": "采购入库",
-                "doc_code": head.get("receipt_code"),
-                "material_id": row.get("material_id"),
-                "material_code": row.get("material_code"),
-                "material_name": row.get("material_name"),
-                "material_spec": row.get("material_spec") or "",
-                "material_unit": row.get("material_unit") or "",
-                "batch_number": row.get("batch_number") or "",
-                "warehouse_id": head.get("warehouse_id"),
-                "warehouse_name": head.get("warehouse_name") or "",
-                "qty_in": float(row.get("receipt_quantity") or 0),
-                "qty_out": 0.0,
-                "operator": head.get("receiver_name") or "",
-            })
-
-    async def _append_production_movements():
-        from tortoise.expressions import Q
-
-        from apps.kuaizhizao.models.material_stock_movement import MaterialStockMovement
-
-        type_labels = {
-            "staging_to_line": "线边备料",
-            "production_issue": "生产领料",
-            "production_return": "生产退料",
-            "backflush_consume": "报工倒冲",
-            "semi_fg_receipt": "半成品入库",
-            "fg_receipt": "成品入库",
-            "fg_receipt_withdraw": "成品入库撤回",
-            "semi_fg_receipt_withdraw": "半成品入库撤回",
-            "purchase_receipt_withdraw": "采购入库撤回",
-            "other_inbound_withdraw": "其他入库撤回",
-            "scrap": "报废",
-            "transfer": "调拨",
-            "outsource_issue": "委外发料",
-            "outsource_receipt": "委外收货",
-            "adjust": "库存调整",
-            "other_inbound": "其他入库",
-            "other_outbound": "其他出库",
-            "purchase_return": "采购退货",
-            "purchase_return_withdraw": "采购退货撤回",
-            "assembly_consume": "组装领料",
-            "assembly_receipt": "组装入库",
-            "disassembly_consume": "拆卸领料",
-            "disassembly_receipt": "拆卸入库",
-        }
-        mq = MaterialStockMovement.filter(
-            tenant_id=tenant_id,
-            created_at__gte=date_start,
+        bal_wh = r.get("balance_warehouse_id")
+        from_wh = r.get("from_warehouse_id")
+        to_wh = r.get("to_warehouse_id")
+        wh_id = bal_wh or from_wh or to_wh
+        wh_name = (
+            (r.get("from_warehouse_name") if bal_wh == from_wh else None)
+            or (r.get("to_warehouse_name") if bal_wh == to_wh else None)
+            or r.get("from_warehouse_name")
+            or r.get("to_warehouse_name")
+            or ""
         )
-        if date_end is not None:
-            mq = mq.filter(created_at__lt=date_end)
-        mq = mq.exclude(movement_type__in=["purchase_receipt", "sales_delivery"])
-        if material_id:
-            mq = mq.filter(material_id=material_id)
-        # 仓库条件下推 SQL，避免先 .all() 再在 Python 里丢弃
-        if warehouse_id is not None:
-            mq = mq.filter(
-                Q(balance_warehouse_id=warehouse_id)
-                | Q(from_warehouse_id=warehouse_id)
-                | Q(to_warehouse_id=warehouse_id)
-            )
-        rows = await mq.order_by("created_at", "id").values(
-            "created_at",
-            "movement_type",
-            "source_doc_type",
-            "source_doc_code",
-            "material_id",
-            "material_code",
-            "material_name",
-            "batch_no",
-            "quantity",
-            "balance_warehouse_id",
-            "from_warehouse_id",
-            "to_warehouse_id",
-            "from_warehouse_name",
-            "to_warehouse_name",
-            "operator_name",
-        )
-        for r in rows:
-            qty = float(r.get("quantity") or 0)
-            qty_in, qty_out = resolve_inventory_movement_report_quantities(
+        events.append({
+            "movement_id": r.get("id"),
+            "event_time": r.get("created_at"),
+            "doc_type": resolve_inventory_movement_report_doc_type(
                 movement_type=r.get("movement_type"),
-                quantity=qty,
                 source_doc_type=r.get("source_doc_type"),
-            )
-            bal_wh = r.get("balance_warehouse_id")
-            from_wh = r.get("from_warehouse_id")
-            to_wh = r.get("to_warehouse_id")
-            wh_id = bal_wh or from_wh or to_wh
-            wh_name = (
-                (r.get("from_warehouse_name") if bal_wh == from_wh else None)
-                or (r.get("to_warehouse_name") if bal_wh == to_wh else None)
-                or r.get("from_warehouse_name")
-                or r.get("to_warehouse_name")
-                or ""
-            )
-            events.append({
-                "event_time": r.get("created_at"),
-                "doc_type": resolve_inventory_movement_report_doc_type(
-                    movement_type=r.get("movement_type"),
-                    source_doc_type=r.get("source_doc_type"),
-                    quantity=qty,
-                    default_labels=type_labels,
-                ),
-                "doc_code": r.get("source_doc_code") or "",
-                "material_id": r.get("material_id"),
-                "material_code": r.get("material_code") or "",
-                "material_name": r.get("material_name") or "",
-                "material_spec": "",
-                "material_unit": "",
-                "batch_number": r.get("batch_no") or "",
-                "warehouse_id": wh_id,
-                "warehouse_name": wh_name,
-                "qty_in": qty_in,
-                "qty_out": qty_out,
-                "operator": r.get("operator_name") or "",
-            })
-
-    await _append_outbound_delivery()
-    await _append_inbound_receipt()
-    await _append_production_movements()
+                quantity=qty,
+            ),
+            "doc_code": r.get("source_doc_code") or "",
+            "material_id": r.get("material_id"),
+            "material_code": r.get("material_code") or "",
+            "material_name": r.get("material_name") or "",
+            "material_spec": "",
+            "material_unit": "",
+            "batch_number": r.get("batch_no") or "",
+            "warehouse_id": wh_id,
+            "warehouse_name": wh_name,
+            "qty_in": qty_in,
+            "qty_out": qty_out,
+            "operator": r.get("operator_name") or "",
+        })
     await _enrich_inventory_movement_material_fields(tenant_id, events)
     return events
 
@@ -841,14 +766,7 @@ async def build_inventory_summary(
         warehouse_id=warehouse_id,
     )
 
-    period: Dict[tuple, Dict[str, float]] = {}
-    post: Dict[tuple, Dict[str, float]] = {}
     meta: Dict[tuple, Dict[str, Any]] = {}
-
-    def _touch(store: Dict[tuple, Dict[str, float]], key: tuple) -> Dict[str, float]:
-        if key not in store:
-            store[key] = {"qty_in": 0.0, "qty_out": 0.0}
-        return store[key]
 
     def _remember(key: tuple, row: Dict[str, Any]) -> None:
         cur = meta.get(key) or {}
@@ -868,13 +786,9 @@ async def build_inventory_summary(
         meta[key]["current_qty"] = meta[key].get("current_qty", 0.0) + float(bal.get("quantity") or 0)
 
     for ev in events:
-        key = _ledger_balance_key(ev)
-        _remember(key, ev)
-        et = _event_time_utc(ev.get("event_time"))
-        bucket = period if et is None or et < end_exclusive else post
-        rec = _touch(bucket, key)
-        rec["qty_in"] += float(ev.get("qty_in") or 0)
-        rec["qty_out"] += float(ev.get("qty_out") or 0)
+        _remember(_ledger_balance_key(ev), ev)
+
+    period, post = split_movement_qty_by_cutoff(events, end_exclusive)
 
     items: List[Dict[str, Any]] = []
     for key, info in meta.items():
@@ -883,8 +797,9 @@ async def build_inventory_summary(
         post_out = float(post.get(key, {}).get("qty_out") or 0)
         inbound = float(period.get(key, {}).get("qty_in") or 0)
         outbound = float(period.get(key, {}).get("qty_out") or 0)
-        closing = current_qty - post_in + post_out
-        opening = closing - inbound + outbound
+        closing, opening = inventory_closing_opening(
+            current_qty, inbound, outbound, post_in, post_out,
+        )
         if opening == 0 and inbound == 0 and outbound == 0 and closing == 0:
             continue
         wid = info.get("warehouse_id")
@@ -932,6 +847,7 @@ async def build_inventory_summary(
 async def build_inventory_ledger(
     tenant_id: int,
     *,
+    current_balances: List[Dict[str, Any]],
     date_start: Optional[datetime] = None,
     date_end: Optional[datetime] = None,
     warehouse_id: Optional[int] = None,
@@ -940,62 +856,79 @@ async def build_inventory_ledger(
     skip: int = 0,
     limit: int = 100,
 ) -> Dict[str, Any]:
-    """库存收发明细：按物料+仓库滚动结存（非跨物料合计）。"""
+    """库存收发明细与台账：按物料+仓库从期初滚动，期末等于截止日即时库存。"""
     start_utc, end_exclusive = resolve_inventory_report_period(
         date_start, date_end, default_start_days=90,
     )
+    now_utc = resolve_business_datetime()
+    collect_end = now_utc if now_utc > end_exclusive else end_exclusive
     events = await collect_inventory_movement_events(
         tenant_id,
         date_start=start_utc,
-        date_end=end_exclusive,
+        date_end=collect_end,
         warehouse_id=warehouse_id,
         material_id=material_id,
     )
-    kw = (keyword or "").strip().lower()
+    period_events = [
+        ev
+        for ev in events
+        if (et := _event_time_utc(ev.get("event_time"))) is None or et < end_exclusive
+    ]
+    current_by_key: Dict[tuple, float] = {}
+    for bal in current_balances:
+        key = _ledger_balance_key(bal)
+        current_by_key[key] = current_by_key.get(key, 0.0) + float(bal.get("quantity") or 0)
+    period_sums, post_sums = split_movement_qty_by_cutoff(events, end_exclusive)
+    opening: Dict[tuple, float] = {}
+    for key in set(current_by_key) | set(period_sums) | set(post_sums):
+        _, opening_qty = inventory_closing_opening(
+            current_by_key.get(key, 0.0),
+            float(period_sums.get(key, {}).get("qty_in") or 0),
+            float(period_sums.get(key, {}).get("qty_out") or 0),
+            float(post_sums.get(key, {}).get("qty_in") or 0),
+            float(post_sums.get(key, {}).get("qty_out") or 0),
+        )
+        opening[key] = opening_qty
 
-    # 时间正序滚动结存，再倒序展示（新在前）
-    events.sort(
+    period_events.sort(
         key=lambda e: (
             e.get("event_time") or datetime.min,
             int(e.get("material_id") or 0),
+            int(e.get("movement_id") or 0),
             str(e.get("doc_code") or ""),
         )
     )
-    balance: Dict[tuple, float] = {}
-    for idx, row in enumerate(events):
-        key = _ledger_balance_key(row)
-        delta = float(row.get("qty_in") or 0) - float(row.get("qty_out") or 0)
-        balance[key] = balance.get(key, 0.0) + delta
-        row["balance_qty"] = round(balance[key], 4)
+    for row in period_events:
+        row["quantity"] = float(row.get("qty_in") or 0) - float(row.get("qty_out") or 0)
+    apply_material_warehouse_running_balance(period_events, opening)
+    for idx, row in enumerate(period_events):
         et = row.get("event_time")
         row["event_date"] = et.strftime("%Y-%m-%d %H:%M") if et else None
         row["order_code"] = row.get("doc_code")
         row["type"] = row.get("doc_type")
-        row["quantity"] = delta
         row["id"] = (
+            f"{row.get('movement_id') or ''}:"
             f"{row.get('doc_code') or ''}:{row.get('material_id') or row.get('material_code') or ''}:"
             f"{row.get('warehouse_id') or ''}:{idx}"
         )
 
-    # 关键词仅影响展示，不打断结存累计
+    kw = (keyword or "").strip().lower()
     if kw:
-        events = [
+        period_events = [
             e
-            for e in events
+            for e in period_events
             if kw in str(e.get("material_code") or "").lower()
             or kw in str(e.get("material_name") or "").lower()
             or kw in str(e.get("doc_code") or "").lower()
             or kw in str(e.get("warehouse_name") or "").lower()
         ]
 
-    events.reverse()
-
-    total_in = sum(float(e.get("qty_in") or 0) for e in events)
-    total_out = sum(float(e.get("qty_out") or 0) for e in events)
-    total = len(events)
-
+    period_events.reverse()
+    total_in = sum(float(e.get("qty_in") or 0) for e in period_events)
+    total_out = sum(float(e.get("qty_out") or 0) for e in period_events)
+    total = len(period_events)
     return {
-        "data": events,
+        "data": period_events,
         "total": total,
         "success": True,
         "summary": {

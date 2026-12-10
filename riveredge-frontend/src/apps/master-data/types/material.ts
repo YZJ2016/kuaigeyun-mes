@@ -836,6 +836,8 @@ export interface BOMBatchImportItem {
  */
 export interface BOMBatchImport {
   items: BOMBatchImportItem[]; // BOM导入项列表
+  /** 子件已全部删除时，清空该父件新版本上由升版复制来的行 */
+  clearParentCode?: string;
   baseQuantity?: number;
   bomName?: string | null;
   version?: string; // BOM版本号（可选，默认：1.0）
@@ -843,6 +845,8 @@ export interface BOMBatchImport {
   effectiveDate?: string; // 生效日期（可选）
   description?: string; // 描述（可选）
   versionRemark?: string; // 版本变更备注（可选，写入本版本所有BOM行）
+  /** 保存并生效。审核关闭时由服务端在同一事务内直接生效 */
+  publish?: boolean;
 }
 
 export type BOMRelationImportEntity = 'material' | 'processRoute' | 'operation' | 'performance';

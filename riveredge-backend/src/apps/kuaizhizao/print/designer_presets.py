@@ -1026,6 +1026,14 @@ def build_certificate_designer_schema() -> dict[str, Any]:
     }
 
 
+SALES_PRINT_TOTALS_TEXT = (
+    "总数量：{{ total_quantity | number }}    "
+    "价税合计：{{ tax_inclusive_amount | money }}    "
+    "优惠：{{ discount_amount | money }}    "
+    "总额：{{ total_amount | money }}"
+)
+
+
 def build_sales_contract_general_schema() -> dict[str, Any]:
     """销售合同通用模板（视觉组件版，甲方信息预留空白）。"""
     return {
@@ -1071,7 +1079,7 @@ def build_sales_contract_general_schema() -> dict[str, Any]:
                 ],
             ),
             _text(
-                "总数量：{{ total_quantity | number }}    合同总额：{{ total_amount | money }}",
+                SALES_PRINT_TOTALS_TEXT,
                 style={"textAlign": "right", "fontSize": "11px", "fontWeight": "600"},
             ),
             _text(
@@ -1139,6 +1147,8 @@ def build_designer_schema(layout: DocumentLayout) -> dict[str, Any]:
             )
         elif layout.document_type == "other_expense":
             totals_text = "合计金额：{{ total_amount | money }}"
+        elif layout.document_type in ("sales_order", "sales_contract"):
+            totals_text = SALES_PRINT_TOTALS_TEXT
         else:
             totals_text = (
                 "总数量：{{ total_quantity | number }}    "
@@ -1151,7 +1161,7 @@ def build_designer_schema(layout: DocumentLayout) -> dict[str, Any]:
             )
         )
         if layout.document_type in ("sales_contract", "sales_order"):
-            label = "合同总额（大写）" if layout.document_type == "sales_contract" else "总金额（大写）"
+            label = "合同总额（大写）" if layout.document_type == "sales_contract" else "总额（大写）"
             blocks.append(
                 _text(
                     f"{label}：{{{{ total_amount_uppercase }}}}",

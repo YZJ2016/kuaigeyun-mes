@@ -2,7 +2,7 @@
  * 采购明细收票列表页（settlement_mode=detail，与汇总「采购发票」分菜单）
  * 取单套件懒加载：勾选/筛选不得驱动 UniPullQuery 与预览表单重绘。
  */
-import React, { useRef, useState, useMemo, useCallback, lazy, Suspense, useEffect } from 'react';
+import React, { useRef, useState, useMemo, useCallback, lazy, Suspense, useEffect, useLayoutEffect } from 'react';
 import type { PurchaseDetailInvoicePullHandle } from './PurchaseDetailInvoicePullSuite';
 import { rowActionKind, rowActionFillInvoiceNumber } from '../../../../../components/uni-action';
 import { ActionType, ProColumns } from '@ant-design/pro-components';
@@ -55,6 +55,16 @@ import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../../../kuaizhiz
 import { createListAuditPhaseColumn } from '../../../../kuaizhizao/pages/sales-management/shared/listAuditPhaseColumn';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
+import {
+  listReturnKeyword,
+  nextListKeywordLocation,
+  normalizeListPage,
+  persistPurchaseDetailInvoiceListReturn,
+  PurchaseDetailInvoiceListReturnStorageError,
+  readPurchaseDetailInvoiceListReturn,
+  sanitizeListQuery,
+  type PurchaseDetailInvoiceListReturn,
+} from './purchaseDetailInvoiceListReturn';
 
 const P = 'app.kuaicaiwu.purchaseInvoice';
 const PAGE = 'app.kuaicaiwu.purchaseDetailInvoice';
@@ -104,6 +114,42 @@ const PurchaseInvoiceList: React.FC = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
+  const listReturnReadRef = useRef<{
+    snapshot: PurchaseDetailInvoiceListReturn | undefined
+    error: unknown
+  } | null>(null);
+  let listReturnRead = listReturnReadRef.current;
+  if (listReturnRead === null) {
+    try {
+      listReturnRead = { snapshot: readPurchaseDetailInvoiceListReturn(), error: null };
+    } catch (error) {
+      listReturnRead = { snapshot: undefined, error };
+    }
+    listReturnReadRef.current = listReturnRead;
+  }
+  const listReturnRef = useRef(listReturnRead.snapshot);
+  const searchParamsRef = useRef<Record<string, any> | undefined>(
+    listReturnRead.error ? undefined : listReturnRef.current?.query,
+  );
+  const listKeywordNext = listReturnRead.error
+    ? null
+    : nextListKeywordLocation(
+      location.pathname,
+      location.search,
+      listReturnKeyword(listReturnRef.current?.query),
+    );
+  useLayoutEffect(() => {
+    if (!listKeywordNext) return;
+    navigate(listKeywordNext, { replace: true, state: location.state });
+  }, [listKeywordNext, location.state, navigate]);
+  const restoredListPagination = useMemo(
+    () => (
+      listReturnRef.current && listReturnRef.current.page > 1
+        ? { defaultCurrent: listReturnRef.current.page }
+        : undefined
+    ),
+    [],
+  );
   const reviewStatusEnum = useMemo(() => buildReviewStatusEnum(t), [t]);
 
   const locationState = (location.state ?? null) as {
@@ -564,7 +610,24 @@ const PurchaseInvoiceList: React.FC = () => {
   );
 
   const listRequest = useCallback(
-    async (params: Record<string, any>, sort: Record<string, any> | undefined, _filter: unknown, searchFormValues: Record<string, unknown>) => {
+    async (
+      params: Record<string, any>,
+      sort: Record<string, any> | undefined,
+      _filter: unknown,
+      searchFormValues: Record<string, unknown>,
+      meta?: { purpose?: string },
+    ) => {
+      const readError = listReturnReadRef.current?.error;
+      if (readError) {
+        if (meta?.purpose !== 'prefetch') {
+          messageApi.error(
+            readError instanceof PurchaseDetailInvoiceListReturnStorageError && readError.operation === 'write'
+              ? t(`${PAGE}.listReturnStorageWriteFailed`)
+              : t(`${PAGE}.listReturnStorageReadFailed`),
+          );
+        }
+        return { data: [], total: 0, success: false };
+      }
       const listParams = resolvePurchaseInvoiceListParams(searchFormValues, sort);
       lastListParamsRef.current = listParams;
       const apiParams: PurchaseInvoiceListParams = {
@@ -574,6 +637,12 @@ const PurchaseInvoiceList: React.FC = () => {
         ...listParams,
       };
       try {
+        if (meta?.purpose !== 'prefetch') {
+          persistPurchaseDetailInvoiceListReturn(
+            normalizeListPage(params.current) ?? 1,
+            sanitizeListQuery(searchFormValues),
+          );
+        }
         const res = await purchaseInvoiceService.list(apiParams);
         return {
           data: res.items || [],
@@ -581,7 +650,15 @@ const PurchaseInvoiceList: React.FC = () => {
           success: true,
         };
       } catch (error: any) {
-        messageApi.error(error?.message || t('app.kuaicaiwu.common.loadListFailed'));
+        messageApi.error(
+          error instanceof PurchaseDetailInvoiceListReturnStorageError
+            ? t(
+              error.operation === 'write'
+                ? `${PAGE}.listReturnStorageWriteFailed`
+                : `${PAGE}.listReturnStorageReadFailed`,
+            )
+            : error?.message || t('app.kuaicaiwu.common.loadListFailed'),
+        );
         return { data: [], total: 0, success: false };
       }
     },
@@ -598,7 +675,10 @@ const PurchaseInvoiceList: React.FC = () => {
     <>
     <FinanceInvoiceSettlementModeAlert pageMode="detail" kind="purchase">
     <ListPageTemplate>
+      {listKeywordNext ? null : (
       <UniTable<PurchaseInvoice>
+        searchParamsRef={searchParamsRef}
+        pagination={restoredListPagination}
         headerTitle={t(`${PAGE}.pageTitle`)}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.purchaseInvoice)}
@@ -674,6 +754,7 @@ const PurchaseInvoiceList: React.FC = () => {
           />,
         ]}
       />
+      )}
 
       <InvoiceFaceEditModal
         kind="purchase"

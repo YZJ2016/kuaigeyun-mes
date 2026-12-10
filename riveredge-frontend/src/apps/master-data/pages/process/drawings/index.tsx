@@ -39,7 +39,6 @@ import {
   UploadOutlined,
 } from '@ant-design/icons';
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import {
   normalizeActionTree,
   renderRowActionsOverflow,
@@ -1874,26 +1873,26 @@ ${data.previewUrl ? `<img src="${escapeHtml(data.previewUrl)}" alt="${escapeHtml
       const customFieldColumns = generateCustomFieldColumns();
       return [
       {
-        // 名称/图号叠列 = 唯一 RemainderFlex（长短不一；禁止再叠 primaryFlexMax）
-        title: t('app.master-data.drawings.name'),
-        dataIndex: 'name',
-        minWidth: 200,
-        uniTableRemainderFlex: true,
-        uniTablePrimaryFlex: true,
+        title: t('app.master-data.drawings.drawingNo'),
+        dataIndex: 'code',
+        key: 'code',
+        width: 160,
+        minWidth: 160,
+        uniTableKeepWidth: true,
         resizable: false,
         ellipsis: false,
         fixed: 'left' as const,
-        render: (_, record) => (
-          <UniTableStackedPrimaryCell
-            primary={String(record.name ?? '')}
-            secondary={String(record.code ?? '')}
-          />
-        ),
+        render: (_, record) => String(record.code ?? '').trim() || null,
       },
       {
-        title: t('app.master-data.drawings.code'),
-        dataIndex: 'code',
-        hideInTable: true,
+        title: t('app.master-data.drawings.name'),
+        dataIndex: 'name',
+        key: 'name',
+        minWidth: 200,
+        uniTableRemainderFlex: true,
+        resizable: false,
+        ellipsis: true,
+        render: (_, record) => String(record.name ?? '').trim() || null,
       },
       {
         title: t('app.master-data.drawings.revision'),
@@ -2105,7 +2104,7 @@ ${data.previewUrl ? `<img src="${escapeHtml(data.previewUrl)}" alt="${escapeHtml
           helpViewConfig={buildListPageHelpViewConfig('masterData.drawings')}
           actionRef={actionRef}
           rowKey="uuid"
-          columnPersistenceId="apps.master-data.pages.process.drawings.folder-v9"
+          columnPersistenceId="apps.master-data.pages.process.drawings.folder-v10"
           showAdvancedSearch
           permissionResource={DRAWING_PERMISSION}
           params={{ drawingTreeFilter: treeFilter, listView }}

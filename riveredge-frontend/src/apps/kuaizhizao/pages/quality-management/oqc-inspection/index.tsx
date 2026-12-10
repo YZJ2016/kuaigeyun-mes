@@ -713,9 +713,10 @@ const OQCInspectionPage: React.FC = () => {
         inspectionQualityStatusValueEnum,
       ),
       buildQualityInspectionListCodeColumn<OQCInspection>(t),
-      buildQualityInspectionListKindColumn<OQCInspection>(t),
-      buildQualityInspectionPartnerStackedColumn<OQCInspection>(
+      ...buildQualityInspectionListKindColumn<OQCInspection>(t),
+      ...buildQualityInspectionPartnerStackedColumn<OQCInspection>(
         t('app.kuaizhizao.quality.oqc.columns.customer'),
+        t('app.kuaizhizao.quality.oqc.columns.shipmentNotice'),
         ['customer_name'],
         ['shipment_notice_code', 'shipmentNoticeCode'],
         {
@@ -725,7 +726,7 @@ const OQCInspectionPage: React.FC = () => {
       ),
       { title: t('app.kuaizhizao.quality.oqc.columns.shipmentNotice'), dataIndex: 'shipment_notice_code', hideInTable: true },
       { title: t('app.kuaizhizao.quality.oqc.columns.customer'), dataIndex: 'customer_name', hideInTable: true, hideInSearch: true },
-      buildQualityInspectionListMaterialColumn<OQCInspection>(t),
+      ...buildQualityInspectionListMaterialColumn<OQCInspection>(t),
       ...buildQualityInspectionListMaterialHiddenColumns<OQCInspection>(t),
       buildInspectorNameColumn<OQCInspection>(t('app.kuaizhizao.quality.common.columns.inspector')),
       ...buildQualityInspectionListQuantityResultColumns<OQCInspection>(t, [
@@ -927,7 +928,7 @@ const OQCInspectionPage: React.FC = () => {
           onRowSelectionChange={setSelectedRowKeys}
           permissionResource={OQC_RESOURCE}
           columns={columns}
-          columnPersistenceId="apps.kuaizhizao.pages.quality-management.oqc-inspection-cf-v1"
+          columnPersistenceId="apps.kuaizhizao.pages.quality-management.oqc-inspection-cf-v3"
           showAdvancedSearch
           pinnedTabsField={QUALITY_INSPECTION_PINNED_STATUS_FIELD}
           skipFuzzyPinyinClientFilter

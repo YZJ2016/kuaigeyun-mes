@@ -1028,7 +1028,9 @@ async def batch_import_bom(
     - 生成BOM层级结构
     """
     try:
-        return await MaterialService.batch_import_bom(tenant_id, data)
+        return await MaterialService.batch_import_bom(
+            tenant_id, data, current_user_id=current_user.id
+        )
     except ValidationError as e:
         raise _http_error(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except NotFoundError as e:

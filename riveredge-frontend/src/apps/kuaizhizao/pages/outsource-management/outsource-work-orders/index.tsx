@@ -65,11 +65,6 @@ import {
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
-import {
-  MaterialStackedCell,
-  UniTableStackedPrimaryCell,
-  UNI_TABLE_STACKED_BADGE_DATETIME_COLUMN_DEFAULTS,
-} from '../../../../../components/uni-table/stackedPrimaryColumn';
 import CodeField from '../../../../../components/code-field';
 import { buildFutureDateShortcutFieldProps } from '../../../../../utils/futureDatePickerShortcuts';
 import {
@@ -1774,17 +1769,17 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
       },
       {
         title: t('app.kuaizhizao.outsourceWorkOrder.colCode'),
+        key: 'code',
         dataIndex: 'code',
-        width: 168,
-        ellipsis: true,
+        width: 196,
+        minWidth: 196,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: false,
+        fixed: 'left',
         sorter: true,
-        hideInTable: true,
         hideInSearch: false,
-        render: (_, r) => (
-          <Typography.Text copyable={{ text: String(r.code ?? '') }} ellipsis>
-            {r.code ?? '-'}
-          </Typography.Text>
-        ),
+        render: (_, r) => String(r.code ?? '').trim() || null,
       },
       {
         title: t('app.kuaizhizao.outsourceWorkOrder.colName'),
@@ -1796,60 +1791,41 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         hideInSearch: false,
       },
       {
-        title: t('app.kuaizhizao.outsourceWorkOrder.colProduct'),
-        key: 'owo_product_stacked',
-        dataIndex: 'product_name',
-        width: 200,
-        minWidth: 200,
-        uniTableKeepWidth: true,
-        uniTablePrimaryFlex: false,
-        resizable: false,
-        ellipsis: false,
-        sorter: true,
-        hideInSearch: true,
-        render: (_, record) => (
-          <MaterialStackedCell
-            material_name={record.productName || record.product_name}
-            material_code={record.productCode || record.product_code}
-          />
-        ),
-      },
-      {
         title: t('app.kuaizhizao.outsourceWorkOrder.colProductCode'),
+        key: 'owo_product_code',
         dataIndex: 'product_code',
-        width: 128,
+        width: 160,
+        minWidth: 160,
+        uniTableKeepWidth: true,
+        resizable: false,
         ellipsis: true,
         sorter: true,
-        hideInTable: true,
         hideInSearch: true,
+        render: (_, record) => String(record.productCode || record.product_code || '').trim() || null,
       },
       {
         title: t('app.kuaizhizao.outsourceWorkOrder.colProductName'),
+        key: 'owo_product_name',
         dataIndex: 'product_name',
-        width: 200,
+        width: 180,
+        minWidth: 180,
+        uniTableKeepWidth: true,
+        resizable: false,
         ellipsis: true,
         sorter: true,
-        hideInTable: true,
         hideInSearch: false,
+        render: (_, record) => String(record.productName || record.product_name || '').trim() || null,
       },
       {
-        title: `${t('app.kuaizhizao.outsourceWorkOrder.colSupplier')} / ${t('app.kuaizhizao.outsourceWorkOrder.colCode')}`,
-        key: 'supplier_code_stacked',
+        title: t('app.kuaizhizao.outsourceWorkOrder.colSupplier'),
+        key: 'supplier_name',
         dataIndex: 'supplier_name',
-        // 无行项目明细：供应商/单号叠列吃掉视口剩余（RemainderFlex）
-        fixed: 'left',
-        minWidth: 200,
-        uniTablePrimaryFlex: true,
+        minWidth: 160,
         uniTableRemainderFlex: true,
         resizable: false,
-        ellipsis: false,
+        ellipsis: true,
         hideInSearch: true,
-        render: (_, record) => (
-          <UniTableStackedPrimaryCell
-            primary={String(record.supplierName || record.supplier_name || '').trim() || '-'}
-            secondary={String(record.code || '').trim() || '-'}
-          />
-        ),
+        render: (_, record) => String(record.supplierName || record.supplier_name || '').trim() || null,
       },
       {
         title: t('app.kuaizhizao.outsourceWorkOrder.colSupplier'),
@@ -2024,46 +2000,33 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         },
       },
       {
-        title: t('app.kuaizhizao.outsourceWorkOrder.colPlannedRange'),
-        key: 'planned_range_stacked',
+        title: t('app.kuaizhizao.outsourceWorkOrder.colPlannedStart'),
+        key: 'planned_start_date',
         dataIndex: 'planned_start_date',
-        ...UNI_TABLE_STACKED_BADGE_DATETIME_COLUMN_DEFAULTS,
+        width: 200,
+        minWidth: 200,
+        uniTableKeepWidth: true,
+        resizable: false,
         sorter: true,
         hideInSearch: true,
         render: (_, record) => {
           const start = record.plannedStartDate || record.planned_start_date;
-          const end = record.plannedEndDate || record.planned_end_date;
-          return (
-            <UniTableStackedPrimaryCell
-              primary={start ? formatDateTime(start, 'YYYY-MM-DD HH:mm:ss') : '-'}
-              secondary={end ? formatDateTime(end, 'YYYY-MM-DD HH:mm:ss') : '-'}
-              secondaryCopyable={false}
-              uniformText
-              primaryBadge={t('common.start')}
-              secondaryBadge={t('common.end')}
-            />
-          );
+          return start ? formatDateTime(start, 'YYYY-MM-DD HH:mm:ss') : null;
         },
       },
       {
-        title: t('app.kuaizhizao.outsourceWorkOrder.colPlannedStart'),
-        dataIndex: 'planned_start_date',
-        valueType: 'dateTime',
-        width: 132,
-        uniTableKeepWidth: true,
-        sorter: true,
-        hideInTable: true,
-        hideInSearch: true,
-      },
-      {
         title: t('app.kuaizhizao.outsourceWorkOrder.colPlannedEnd'),
+        key: 'planned_end_date',
         dataIndex: 'planned_end_date',
-        valueType: 'dateTime',
-        width: 132,
+        width: 200,
+        minWidth: 200,
         uniTableKeepWidth: true,
-        sorter: true,
-        hideInTable: true,
+        resizable: false,
         hideInSearch: true,
+        render: (_, record) => {
+          const end = record.plannedEndDate || record.planned_end_date;
+          return end ? formatDateTime(end, 'YYYY-MM-DD HH:mm:ss') : null;
+        },
       },
       {
         title: t('app.kuaizhizao.outsourceHeader.orderDate'),
@@ -2498,7 +2461,7 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
           headerTitle={t('app.kuaizhizao.outsourceWorkOrder.title')}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.outsourceWorkOrder)}
-          columnPersistenceId="apps.kuaizhizao.pages.production-execution.outsource-work-orders-width-v1"
+          columnPersistenceId="apps.kuaizhizao.pages.outsource-management.outsource-work-orders-width-v2"
           actionRef={actionRef}
           rowKey="id"
           columns={columns}

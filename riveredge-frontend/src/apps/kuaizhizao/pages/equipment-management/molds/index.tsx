@@ -81,7 +81,6 @@ import {
   renderIsActiveTag,
 } from '../shared/equipmentMasterDataDetail';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { buildMoldDetailPath, KUAIZHIZAO_MOLD_LIST_PATH, moldCreatePath, moldEditPath } from './moldPaths';
 import {
@@ -519,22 +518,29 @@ const MoldsPage: React.FC = () => {
       search: { order: 23 } as ProColumns['search'],
     },
     {
-      title: t('app.kuaizhizao.mold.colNameCode'),
+      title: t('app.kuaizhizao.mold.colCode'),
       dataIndex: 'code',
-      minWidth: 200,
-      uniTablePrimaryFlex: true,
-      uniTableRemainderFlex: true,
+      key: 'code',
+      width: 160,
+      minWidth: 160,
+      uniTableKeepWidth: true,
       resizable: false,
       ellipsis: false,
       fixed: 'left',
       sorter: true,
       search: { order: 30 } as ProColumns['search'],
-      render: (_, r) => (
-        <UniTableStackedPrimaryCell
-          primary={String(r.name ?? '') || '-'}
-          secondary={String(r.code ?? '') || '-'}
-        />
-      ),
+      render: (_, r) => String(r.code ?? '').trim() || null,
+    },
+    {
+      title: t('app.kuaizhizao.mold.colName'),
+      dataIndex: 'name',
+      key: 'name',
+      minWidth: 160,
+      uniTableRemainderFlex: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, r) => String(r.name ?? '').trim() || null,
     },
     {
       title: t('app.kuaizhizao.mold.colType'),
@@ -942,7 +948,7 @@ const MoldsPage: React.FC = () => {
           helpViewConfig={buildListPageHelpViewConfig('kuaizhizao.moldsLedger')}
           headerTitle={t('app.kuaizhizao.mold.title')}
           permissionResource="kuaizhizao:equipment-management-molds"
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.molds-signback-r10-v1"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.molds-signback-r10-v2"
           actionRef={actionRef}
           rowKey="uuid"
           columns={columns}

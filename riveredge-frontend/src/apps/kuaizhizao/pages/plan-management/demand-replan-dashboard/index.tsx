@@ -44,6 +44,18 @@ import { buildListPageHelpViewConfig } from '../../../../../components/page-help
 
 const isActionableTaskStatus = (status?: string) => status === 'pending' || status === 'failed';
 
+function demandChangeTypeSourceLabel(typeLabel: string, sourceLabel: string): string {
+  const typeText = typeLabel.trim();
+  const sourceText = sourceLabel.trim();
+  if (!typeText) return sourceText;
+  if (!sourceText || typeText === sourceText) return typeText;
+  return `${typeText} ${sourceText}`;
+}
+
+function demandChangeDisplayLabel(translated: string | undefined, raw?: string): string {
+  return (translated ?? raw ?? '').trim();
+}
+
 function formatReplanTaskError(
   task: DemandReplanTaskItem,
   t: (key: string, options?: Record<string, unknown>) => string,
@@ -599,7 +611,7 @@ const DemandReplanDashboardPage: React.FC = () => {
   );
 
   const leftEventList = (
-    <div style={{ padding: 8 }}>
+    <div style={{ width: '100%', margin: 0, padding: 0 }}>
       {eventsLoading ? (
         <div style={{ textAlign: 'center', padding: '40px 8px' }}>
           <Spin />
@@ -607,9 +619,19 @@ const DemandReplanDashboardPage: React.FC = () => {
       ) : eventRows.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('app.kuaizhizao.demandReplan.emptyEvents')} />
       ) : (
-        eventRows.map((row) => {
+        eventRows.map((row, index) => {
           const active = selectedEventId === row.id;
           const hasActionableTask = eventHasActionableTask(row.id);
+          const typeSourceLabel = demandChangeTypeSourceLabel(
+            demandChangeDisplayLabel(
+              eventTypeText[row.event_type as keyof typeof eventTypeText],
+              row.event_type,
+            ),
+            demandChangeDisplayLabel(
+              sourceTypeText[row.source_type as keyof typeof sourceTypeText],
+              row.source_type,
+            ),
+          );
           return (
             <button
               key={row.id}
@@ -619,15 +641,19 @@ const DemandReplanDashboardPage: React.FC = () => {
                 setSelectedEventCode(row.event_code || row.source_code || '');
               }}
               style={{
+                display: 'block',
                 width: '100%',
+                boxSizing: 'border-box',
                 textAlign: 'left',
-                border: active
-                  ? `1px solid ${token.colorPrimary}`
-                  : `1px solid ${token.colorBorderSecondary}`,
+                border: 'none',
+                borderBottom:
+                  index < eventRows.length - 1
+                    ? `1px solid ${token.colorBorderSecondary}`
+                    : 'none',
                 background: active ? token.colorPrimaryBg : token.colorBgContainer,
-                borderRadius: token.borderRadiusLG,
-                padding: 10,
-                marginBottom: 8,
+                borderRadius: 0,
+                padding: '10px 12px',
+                margin: 0,
                 cursor: 'pointer',
               }}
             >
@@ -642,8 +668,7 @@ const DemandReplanDashboardPage: React.FC = () => {
               </div>
               <div style={{ marginTop: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {eventTypeText[row.event_type as keyof typeof eventTypeText] || row.event_type} 
-                  {sourceTypeText[row.source_type as keyof typeof sourceTypeText] || row.source_type}
+                  {typeSourceLabel}
                 </Typography.Text>
                 <Space size={4}>
                   <Button

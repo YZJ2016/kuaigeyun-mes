@@ -7,7 +7,7 @@
 
 import React, { useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { App, Form, Input, Switch, Button, Upload, Space, Select, Row, Col, InputNumber, Card, ColorPicker, Modal, Typography, theme, Radio, Cascader } from 'antd';
+import { App, Form, Input, Switch, Button, Upload, Space, Select, Row, Col, InputNumber, ColorPicker, Modal, Typography, theme, Radio, Cascader } from 'antd';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import dayjs from 'dayjs';
 import { SaveOutlined, ReloadOutlined, UploadOutlined, DeleteOutlined, InfoCircleOutlined, SettingOutlined, CloudDownloadOutlined, ApartmentOutlined, GlobalOutlined, FolderOpenOutlined, BgColorsOutlined } from '@ant-design/icons';
@@ -2297,16 +2297,9 @@ const SiteSettingsPage: React.FC = () => {
   );
 
   const loginPageSettingsContent = (
-    <Row gutter={[0, 16]}>
+    <Row gutter={[16, 16]}>
       <Col span={24}>
-        <Card
-          title={t('pages.infra.platform.loginConfig')}
-          size="small"
-          className="detail-drawer-section-title-accent"
-        >
-          <Row gutter={[16, 16]}>
-            <Col span={24}>
-              <LoginPageEditorSplitPanel
+        <LoginPageEditorSplitPanel
                 preview={
                   <>
                     <div className="login-page-editor-split-preview-header">
@@ -2412,11 +2405,8 @@ const SiteSettingsPage: React.FC = () => {
                 }
               />
             </Col>
-            <Col span={24}>
-              <LoginFeatureSwitchesBlock />
-            </Col>
-          </Row>
-        </Card>
+      <Col span={24}>
+        <LoginFeatureSwitchesBlock />
       </Col>
     </Row>
   );
@@ -2627,6 +2617,7 @@ const SiteSettingsPage: React.FC = () => {
         }
       `}</style>
       <MultiTabListPageTemplate
+        className={activeTabKey === 'login-page' ? 'login-config-hide-scrollbar' : undefined}
         style={{ flex: 1, minHeight: 0 }}
         activeTabKey={activeTabKey}
         onTabChange={setActiveTabKey}

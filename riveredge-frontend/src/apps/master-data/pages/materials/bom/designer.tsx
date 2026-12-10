@@ -20,6 +20,7 @@ import {
   useAntGraphsApi,
 } from '../../../../../components/common/lazyAntGraphs';
 import { formatQuantity } from '../../../../../utils/format';
+import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 
 const DEFAULT_EXPAND_LEVEL = 5;
 
@@ -238,14 +239,14 @@ const BOM_MINDMAP_LAYOUT = {
   getVGap: () => 18,
 };
 
-/** 根节点不显示右侧折叠图标；其余折叠按钮放底部 */
+/** 根节点不显示折叠图标；有子节点的卡片把折叠钮放在右侧中点，与连出的线对齐 */
 const BOM_MINDMAP_TRANSFORMS = (prev: Array<Record<string, unknown> | string>) =>
   prev.map((t) => {
     if (typeof t === 'string' || t?.key !== 'collapse-expand-react-node') return t;
     return {
       ...t,
       enable: (data: { id?: string }) => data.id !== 'root',
-      iconPlacement: () => 'bottom',
+      iconPlacement: () => 'right',
     };
   });
 
@@ -358,6 +359,7 @@ const BOMDesignerPage: React.FC = () => {
     if (graphsApi) getNodeSideImpl = graphsApi.getNodeSide;
   }, [graphsApi]);
   const bomPerms = useResourcePermissions(BOM_RESOURCE);
+  const bomAuditEnabled = useAuditRequired('engineering_bom', false);
   const getSourceTypeLabel = (key: string) => (SOURCE_TYPE_I18N_KEYS[key] ? t(SOURCE_TYPE_I18N_KEYS[key]) : key);
   const issueMethodOptions = useMemo(
     () => [
@@ -405,6 +407,8 @@ const BOMDesignerPage: React.FC = () => {
   const [loadingSubBomNodeId, setLoadingSubBomNodeId] = useState<string | null>(null);
   /** 本会话中修改过的节点 ID，用于升版时仅对涉及变动的上级父件升版并写版本变更备注 */
   const dirtyNodeIdsRef = useRef<Set<string>>(new Set());
+  /** 子件行被删除的父节点。删光后没有子件，比较时仍要包含该父件。 */
+  const dirtyLineOwnerIdsRef = useRef<Set<string>>(new Set());
   /** 标记节点被修改，升版时用于计算需一起升版的上级父件并生成版本变更备注（需在引用它的 useCallback 之前定义） */
   const addDirtyNode = useCallback((nodeId: string) => {
     dirtyNodeIdsRef.current.add(nodeId);
@@ -711,8 +715,9 @@ const BOMDesignerPage: React.FC = () => {
   /**
    * 加载 BOM 数据
    */
-  const loadBOMData = async () => {
+  const loadBOMData = async (versionOverride?: string) => {
     if (!materialId) return;
+    const requestedVersion = versionOverride ?? version;
 
     try {
       setLoading(true);
@@ -730,7 +735,7 @@ const BOMDesignerPage: React.FC = () => {
       setRootMaterial(material);
 
       // 获取BOM层级结构
-      const hierarchy = await bomApi.getHierarchy(materialIdNum, version || undefined);
+      const hierarchy = await bomApi.getHierarchy(materialIdNum, requestedVersion || undefined);
       const componentIds = collectBomHierarchyMaterialIds(hierarchy.items || []);
       const componentRes = componentIds.length
         ? await materialApi.list({ ids: componentIds, isActive: true })
@@ -745,7 +750,7 @@ const BOMDesignerPage: React.FC = () => {
       setBomName(hierarchy.bomName ?? undefined);
 
       // URL 无 version 时，写入实际版本以保证刷新、分享链接正确
-      if (!version) {
+      if (!requestedVersion) {
         setSearchParams(
           (prev) => {
             const next = new URLSearchParams(prev);
@@ -771,6 +776,7 @@ const BOMDesignerPage: React.FC = () => {
       setMindMapData(data);
       setHistory({ past: [], future: [] }); // Reset history on load
       dirtyNodeIdsRef.current.clear();
+      dirtyLineOwnerIdsRef.current.clear();
 
       // 刷新版本列表（便于切换版本下拉与刷新后一致）
       loadVersionList().catch(() => {});
@@ -1159,6 +1165,8 @@ const BOMDesignerPage: React.FC = () => {
       okText: t('common.confirm'),
       cancelText: t('common.cancel'),
       onOk: () => {
+        const tree = mindMapDataRef.current;
+        const parent = tree ? findParentNode(tree, nodeId) : null;
         handleDeleteNode(
           nodeId,
           mindMapDataRef,
@@ -1167,9 +1175,13 @@ const BOMDesignerPage: React.FC = () => {
           messageApi,
           t
         );
+        if (!parent || !mindMapDataRef.current) return;
+        if (findNode(mindMapDataRef.current, nodeId)) return;
+        addDirtyNode(parent.id);
+        dirtyLineOwnerIdsRef.current.add(parent.id);
       },
     });
-  }, [messageApi, t, handleUpdateBOM]);
+  }, [messageApi, t, handleUpdateBOM, addDirtyNode]);
 
   /**
    * 从已拉取的 BOM 列表中解析版本：默认版本优先，否则最新已审核，否则最新版本
@@ -1430,12 +1442,13 @@ const BOMDesignerPage: React.FC = () => {
 
   /**
    * 根据本会话修改过的节点，计算需要一起升版的上级父件（含根）。
-   * 仅包含「有子件的节点」即成品/半成品；未涉及子件变动的半成品不升版。
+   * 有子件的成品/半成品要比较；删过子件、行已变空的父件也要比较。
    */
   const getAffectedParentMaterialIds = useCallback((
     tree: MindMapNode,
     rootMaterialId: number,
-    dirtyNodeIds: Set<string>
+    dirtyNodeIds: Set<string>,
+    lineOwnerIds: Set<string>
   ): Array<{ materialId: number; depth: number }> => {
     const rootId = tree.id;
     const { parentMap, depthMap } = buildParentMapAndDepth(tree);
@@ -1455,7 +1468,8 @@ const BOMDesignerPage: React.FC = () => {
         const depth = depthMap.get(current.id) ?? 0;
         const hasChildren = current.children && current.children.length > 0;
         const materialId = current.id === rootId ? rootMaterialId : (current.componentId ?? (current.material as any)?.id);
-        if (materialId != null && (current.id === rootId || hasChildren) && !seen.has(materialId)) {
+        const linesChanged = lineOwnerIds.has(current.id);
+        if (materialId != null && (current.id === rootId || hasChildren || linesChanged) && !seen.has(materialId)) {
           seen.add(materialId);
           result.push({ materialId: Number(materialId), depth });
         }
@@ -1613,7 +1627,8 @@ const BOMDesignerPage: React.FC = () => {
   };
 
   /**
-   * 保存并生效：先 batchImport，再对本批新建行批量审核通过（无需依赖独立「审核流程」开关）
+   * 保存并生效。审核是否开启由服务端 AuditBinding 决定：
+   * 关闭时本次导入事务内直接生效；开启时返回草稿，再走统一提交。
    */
   const handleSaveAndPublish = async () => {
     if (!materialId || !rootMaterial || !mindMapData) return;
@@ -1635,25 +1650,24 @@ const BOMDesignerPage: React.FC = () => {
         return;
       }
       const targetVersion = resolvedVersion ?? '1.0';
-      const created = await bomApi.batchImport({ items, version: targetVersion, baseQuantity: bomBaseQuantity, bomName });
-      const uuids = [...new Set((created ?? []).map((b) => b.uuid).filter(Boolean))];
-      if (uuids.length === 0) {
+      const created = await bomApi.batchImport({
+        items,
+        version: targetVersion,
+        baseQuantity: bomBaseQuantity,
+        bomName,
+        publish: true,
+      });
+      const head = (created ?? []).find((row) => Number(row.id) > 0);
+      if (!head) {
         messageApi.warning(t('common.saveFailed'));
         await loadBOMData();
         return;
       }
-      try {
-        await bomApi.batchApprove(
-          uuids,
-          true,
-          t('app.master-data.bom.saveAndPublishComment'),
-          true,
-          false
-        );
-        messageApi.success(t('app.master-data.bom.saveAndPublishSuccess'));
-      } catch (approveErr: any) {
-        messageApi.warning(approveErr?.message || t('app.master-data.bom.saveAndPublishApproveFailed'));
+      const landed = String(head.approvalStatus || '');
+      if (landed === 'draft' || landed === 'rejected') {
+        await bomApi.runAudit(head.id, 'submit');
       }
+      messageApi.success(t('app.master-data.bom.saveAndPublishSuccess'));
       await loadBOMData();
     } catch (error: any) {
       messageApi.error(error.message || t('common.saveFailed'));
@@ -1690,7 +1704,8 @@ const BOMDesignerPage: React.FC = () => {
     const rootMaterialId = rootMaterial.id ?? materialIdNum;
 
     const rootItems = getRootLevelBOMItems(latestTree as MindMapNode, rootMaterial);
-    if (rootItems.length === 0) {
+    const rootLineOwnerCleared = dirtyLineOwnerIdsRef.current.has((latestTree as MindMapNode).id);
+    if (rootItems.length === 0 && !rootLineOwnerCleared) {
       messageApi.warning(t('app.master-data.bom.addAtLeastOneChildMaterial'));
       return;
     }
@@ -1789,6 +1804,7 @@ const BOMDesignerPage: React.FC = () => {
         latestTree as MindMapNode,
         rootMaterialId,
         dirtyNodeIdsRef.current,
+        dirtyLineOwnerIdsRef.current,
       );
       const versionRemark = buildVersionRemark(dirtyNodeIdsRef.current, latestTree as MindMapNode);
 
@@ -1796,8 +1812,17 @@ const BOMDesignerPage: React.FC = () => {
         materialId: number;
         isRoot: boolean;
         partItems: any[];
+        parentCode: string;
       };
       const jobs: ReviseJob[] = [];
+
+      const parentCodeOf = (isRoot: boolean, node: MindMapNode): string => {
+        const material = isRoot ? rootMaterial : node.material;
+        if (!material) return '';
+        return String(
+          (material as any).mainCode ?? (material as any).main_code ?? material.code ?? '',
+        ).trim();
+      };
 
       for (const { materialId: parentMaterialId } of affected) {
         const isRoot = parentMaterialId === rootMaterialId;
@@ -1808,7 +1833,7 @@ const BOMDesignerPage: React.FC = () => {
         const partItems = isRoot
           ? getRootLevelBOMItems(latestTree as MindMapNode, rootMaterial)
           : getDirectChildrenBOMItems(node);
-        if (partItems.length === 0) continue;
+        const parentCode = parentCodeOf(isRoot, node);
 
         // 拉全量再按「根=当前查看版本 / 半成品=默认或最新」过滤，避免多版本行混比
         const allForCompare = await bomApi.getByMaterial(
@@ -1818,12 +1843,13 @@ const BOMDesignerPage: React.FC = () => {
           true,
         );
         if (!allForCompare?.length) {
+          if (partItems.length === 0) continue;
           if (isRoot) {
             messageApi.error(t('app.master-data.bom.cannotUpgrade'));
             return;
           }
           // 半成品尚无 BOM 行却树里有子件：视为有变更，升版时由 batchImport 写入
-          jobs.push({ materialId: parentMaterialId, isRoot, partItems });
+          jobs.push({ materialId: parentMaterialId, isRoot, partItems, parentCode });
           continue;
         }
         const compareVersion = isRoot
@@ -1833,11 +1859,13 @@ const BOMDesignerPage: React.FC = () => {
           (b) => String(b.version ?? '') === String(compareVersion),
         );
         if (!currentVersionBoms.length) {
-          jobs.push({ materialId: parentMaterialId, isRoot, partItems });
+          if (partItems.length > 0) {
+            jobs.push({ materialId: parentMaterialId, isRoot, partItems, parentCode });
+          }
           continue;
         }
         if (!linesEqual(currentVersionBoms, partItems)) {
-          jobs.push({ materialId: parentMaterialId, isRoot, partItems });
+          jobs.push({ materialId: parentMaterialId, isRoot, partItems, parentCode });
         }
       }
 
@@ -1856,6 +1884,10 @@ const BOMDesignerPage: React.FC = () => {
         }
         const sorted = [...allBoms].sort(compareVersionDesc);
         const maxBom = sorted[0];
+        if (job.partItems.length === 0 && !job.parentCode) {
+          messageApi.error(t('app.master-data.bom.cannotUpgrade'));
+          return;
+        }
         const newBom = await bomApi.revise(maxBom.uuid, undefined, versionRemark || undefined);
         await bomApi.batchImport({
           items: job.partItems,
@@ -1863,6 +1895,7 @@ const BOMDesignerPage: React.FC = () => {
           versionRemark: versionRemark || undefined,
           baseQuantity: bomBaseQuantity,
           bomName,
+          clearParentCode: job.partItems.length === 0 ? job.parentCode : undefined,
         });
         if (job.isRoot) rootNewVersion = newBom.version;
       }
@@ -1872,6 +1905,7 @@ const BOMDesignerPage: React.FC = () => {
       }
 
       dirtyNodeIdsRef.current.clear();
+      dirtyLineOwnerIdsRef.current.clear();
       if (rootNewVersion) {
         setSearchParams(
           (prev) => {
@@ -1889,7 +1923,11 @@ const BOMDesignerPage: React.FC = () => {
           version: (rootNewVersion || resolvedVersion) ?? '',
         }),
       );
-      await loadBOMData();
+      if (rootNewVersion) {
+        await loadBOMData(rootNewVersion);
+      } else {
+        setHistory({ past: [], future: [] });
+      }
     } catch (error: any) {
       messageApi.error(error.message || t('app.master-data.bom.saveAsNewVersionFailed'));
     } finally {
@@ -2562,7 +2600,6 @@ const BOMDesignerPage: React.FC = () => {
           lineWidth: 1.2,
         }
       },
-      // 根节点不显示右侧折叠图标（占根→一级连线区）；其余放底部，不占一级→二级右侧
       transforms: BOM_MINDMAP_TRANSFORMS,
       node: {
         style: {
@@ -3071,7 +3108,7 @@ const BOMDesignerPage: React.FC = () => {
                 {t('app.master-data.bom.saveDraft')}
               </Button>
               ) : null}
-              {bomPerms.canUpdate && bomPerms.canAction?.('audit') ? (
+              {bomPerms.canUpdate && (!bomAuditEnabled || bomPerms.canAction?.('submit')) ? (
               <Button
                 type="primary"
                 icon={<SaveOutlined />}

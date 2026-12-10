@@ -63,16 +63,19 @@ async def _to_response(obj, *, hydrate_lines: bool = True) -> PartnerStatementRe
     resp = PartnerStatementResponse.model_validate(obj)
     details = resp.transaction_details
     if hydrate_lines and isinstance(details, dict):
-        lines = details.get("lines")
-        if isinstance(lines, list) and lines:
-            hydrated = await service.ensure_statement_line_hierarchy(
-                obj.tenant_id,
-                obj.partner_type,
-                obj.opening_balance,
-                lines,
-            )
+        from apps.kuaicaiwu.services.finance_field_snapshots import (
+            build_partner_statement_detail_lines,
+        )
+        from apps.kuaicaiwu.services.partner_statement_line_service import (
+            PartnerStatementLineService,
+        )
+
+        stored_rows = await PartnerStatementLineService().stored_tax_rows(
+            obj.tenant_id, obj.id
+        )
+        if stored_rows:
             new_details = dict(details)
-            new_details["lines"] = hydrated
+            new_details["lines"] = build_partner_statement_detail_lines(stored_rows)
             resp = resp.model_copy(update={"transaction_details": new_details})
     # 供前端展示「立账方式」：客商默认按月结，或本单明细已是月结业务源单
     uses_statement_ledger = await service._statement_supports_ledger_modes(obj)

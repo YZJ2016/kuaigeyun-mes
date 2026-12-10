@@ -66,6 +66,8 @@ import {
   resolvePresetDepartmentName,
 } from '../../../../utils/presetEntityI18n';
 import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../utils/format';
+import { compareBoolean, compareNumber, compareText, compareTime } from '../../../../utils/boundedListSort';
+import { compareSiblingRows } from '../../../../utils/siblingSort';
 import { importExcelMatrixInChunks } from '../../../../utils/chunkedBulkImport';
 import { buildListPageHelpViewConfig } from '../../../../components/page-help-wiki';
 
@@ -579,6 +581,10 @@ const DepartmentListPage: React.FC = () => {
       uniTableKeepWidth: true,
       resizable: false,
       ellipsis: true,
+      sorter: (a, b) =>
+        compareSiblingRows(a, b, (row) => row.parent_uuid, (x, y) =>
+          compareText(resolvePresetDepartmentName(x, t), resolvePresetDepartmentName(y, t)),
+        ),
       render: (_, record) => (
         <span
           style={{
@@ -605,6 +611,7 @@ const DepartmentListPage: React.FC = () => {
       resizable: false,
       copyable: true,
       ellipsis: true,
+      sorter: (a, b) => compareSiblingRows(a, b, (row) => row.parent_uuid, (x, y) => compareText(x.code, y.code)),
     },
     {
       title: t('field.department.managerName'),
@@ -615,6 +622,8 @@ const DepartmentListPage: React.FC = () => {
       resizable: false,
       ellipsis: true,
       hideInSearch: true,
+      sorter: (a, b) =>
+        compareSiblingRows(a, b, (row) => row.parent_uuid, (x, y) => compareText(x.manager_name, y.manager_name)),
       render: (_, record) => record.manager_name || '-',
     },
     {
@@ -626,6 +635,8 @@ const DepartmentListPage: React.FC = () => {
       resizable: false,
       ellipsis: true,
       hideInSearch: true,
+      sorter: (a, b) =>
+        compareSiblingRows(a, b, (row) => row.parent_uuid, (x, y) => compareText(x.description, y.description)),
     },
     {
       title: t('field.department.userCount'),
@@ -636,6 +647,8 @@ const DepartmentListPage: React.FC = () => {
       resizable: false,
       align: 'center',
       hideInSearch: true,
+      sorter: (a, b) =>
+        compareSiblingRows(a, b, (row) => row.parent_uuid, (x, y) => compareNumber(x.user_count, y.user_count)),
       render: (_, record) =>
         record.user_count
           ? renderSystemTypeMarker(t('field.department.userCountTag', { count: record.user_count }), 'processing')
@@ -650,7 +663,8 @@ const DepartmentListPage: React.FC = () => {
       resizable: false,
       valueType: 'digit',
       hideInSearch: true,
-      sorter: (a, b) => a.sort_order - b.sort_order,
+      sorter: (a, b) =>
+        compareSiblingRows(a, b, (row) => row.parent_uuid, (x, y) => compareNumber(x.sort_order, y.sort_order)),
     },
     {
       title: t('common.status'),
@@ -662,10 +676,34 @@ const DepartmentListPage: React.FC = () => {
         true: { text: t('common.enabled'), status: 'Success' },
         false: { text: t('common.disabled'), status: 'Default' },
       },
+      sorter: (a, b) =>
+        compareSiblingRows(a, b, (row) => row.parent_uuid, (x, y) => compareBoolean(x.is_active, y.is_active)),
       render: (_, record) =>
         renderSystemActiveTag(t, record.is_active, 'common.enabled', 'common.disabled'),
     },
-    ...masterCrudCreatedUpdatedSnakeColumns<Department>(t, { stackedAudit: false }),
+    ...masterCrudCreatedUpdatedSnakeColumns<Department>(t, { stackedAudit: false }).map((col) => {
+      if (col.hideInTable) return col;
+      if (col.dataIndex === 'updated_at') {
+        return {
+          ...col,
+          sorter: (a: Department, b: Department) =>
+            compareSiblingRows(a, b, (row) => row.parent_uuid, (x, y) => compareTime(x.updated_at, y.updated_at)),
+        };
+      }
+      if (col.dataIndex === 'updated_by_name') {
+        return {
+          ...col,
+          sorter: (a: Department, b: Department) =>
+            compareSiblingRows(a, b, (row) => row.parent_uuid, (x, y) =>
+              compareText(
+                (x as Department & { updated_by_name?: string }).updated_by_name,
+                (y as Department & { updated_by_name?: string }).updated_by_name,
+              ),
+            ),
+        };
+      }
+      return col;
+    }),
     {
       title: t('common.actions'),
       key: 'action',

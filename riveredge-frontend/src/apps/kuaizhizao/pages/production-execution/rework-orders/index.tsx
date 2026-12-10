@@ -35,10 +35,6 @@ import { MarkerTag } from '../../../../../constants/statusBadges';
 import { ArrowLeftOutlined, EditOutlined, DeleteOutlined, FormOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
-import {
-  UniTableStackedPrimaryCell,
-  UNI_TABLE_STACKED_BADGE_DATETIME_COLUMN_DEFAULTS,
-} from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import { UniUserSelect } from '../../../../../components/uni-user-select';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
@@ -884,48 +880,54 @@ const ReworkOrdersPage: React.FC = () => {
       formItemProps: formDateRangeFormItemProps,
     },
     {
-      title: `${t('app.kuaizhizao.reworkOrder.colProductName')} / ${t('app.kuaizhizao.reworkOrder.colCode')}`,
-      key: 'product_name_code_stacked',
+      title: t('app.kuaizhizao.reworkOrder.colCode'),
+      key: 'code',
       dataIndex: 'code',
-      // 无行项目明细：产品/单号叠列吃掉视口剩余（RemainderFlex）
-      minWidth: 200,
-      uniTablePrimaryFlex: true,
-      uniTableRemainderFlex: true,
+      width: 196,
+      minWidth: 196,
+      uniTableKeepWidth: true,
       resizable: false,
       ellipsis: false,
       fixed: 'left',
       sorter: true,
-      hideInSearch: true,
-      render: (_, record) => (
-        <UniTableStackedPrimaryCell
-          primary={String(record.product_name ?? '-')}
-          secondary={String(record.code ?? '-')}
-        />
-      ),
+      hideInSearch: false,
+      render: (_, record) => String(record.code ?? '').trim() || null,
     },
     {
-      title: `${t('app.kuaizhizao.reworkOrder.colPlannedStart')} / ${t('app.kuaizhizao.reworkOrder.colPlannedEnd')}`,
-      key: 'planned_start_end_stacked',
+      title: t('app.kuaizhizao.reworkOrder.colProductName'),
+      key: 'rework_product_name',
+      dataIndex: 'product_name',
+      minWidth: 160,
+      uniTableRemainderFlex: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: false,
+      render: (_, record) => String(record.product_name ?? '').trim() || null,
+    },
+    {
+      title: t('app.kuaizhizao.reworkOrder.colPlannedStart'),
+      key: 'planned_start_date',
       dataIndex: 'planned_start_date',
-      ...UNI_TABLE_STACKED_BADGE_DATETIME_COLUMN_DEFAULTS,
+      width: 200,
+      minWidth: 200,
+      uniTableKeepWidth: true,
+      resizable: false,
       sorter: true,
       hideInSearch: true,
-      render: (_, record) => (
-        <UniTableStackedPrimaryCell
-          primary={record.planned_start_date ? formatDateTimeBySiteSetting(record.planned_start_date) : '-'}
-          secondary={record.planned_end_date ? formatDateTimeBySiteSetting(record.planned_end_date) : '-'}
-          secondaryCopyable={false}
-          uniformText
-          primaryBadge={t('common.start')}
-          secondaryBadge={t('common.end')}
-        />
-      ),
+      render: (_, record) =>
+        record.planned_start_date ? formatDateTimeBySiteSetting(record.planned_start_date) : null,
     },
     {
-      title: t('app.kuaizhizao.reworkOrder.colCode'),
-      dataIndex: 'code',
-      hideInTable: true,
-      hideInSearch: false,
+      title: t('app.kuaizhizao.reworkOrder.colPlannedEnd'),
+      key: 'planned_end_date',
+      dataIndex: 'planned_end_date',
+      width: 200,
+      minWidth: 200,
+      uniTableKeepWidth: true,
+      resizable: false,
+      hideInSearch: true,
+      render: (_, record) =>
+        record.planned_end_date ? formatDateTimeBySiteSetting(record.planned_end_date) : null,
     },
     {
       title: t('app.kuaizhizao.reworkOrder.colOriginalWorkOrderId'),
@@ -949,34 +951,28 @@ const ReworkOrdersPage: React.FC = () => {
       render: (_, record) => (record.rework_date ? String(record.rework_date).slice(0, 10) : '-'),
     },
     {
-      // 销售订单 / 客户随原工单带出：主行客户名称，次行销售订单号
       title: t('app.kuaizhizao.reworkOrder.colCustomer'),
       dataIndex: 'customer_name',
       key: 'customer_name',
-      width: 180,
-      minWidth: 180,
+      width: 160,
+      minWidth: 160,
       uniTableKeepWidth: true,
       resizable: false,
       hideInSearch: true,
-      ellipsis: false,
-      render: (_, record) => {
-        const customer = String(record.customer_name ?? '').trim();
-        const salesOrder = String(record.sales_order_code ?? '').trim();
-        if (!customer && !salesOrder) return '-';
-        return (
-          <UniTableStackedPrimaryCell
-            primary={customer || '-'}
-            secondary={salesOrder}
-            secondaryCopyable={false}
-          />
-        );
-      },
+      ellipsis: true,
+      render: (_, record) => String(record.customer_name ?? '').trim() || null,
     },
     {
-      title: t('app.kuaizhizao.reworkOrder.colProductName'),
-      dataIndex: 'product_name',
-      hideInTable: true,
-      hideInSearch: false,
+      title: t('app.kuaizhizao.reworkOrder.colSalesOrder'),
+      dataIndex: 'sales_order_code',
+      key: 'rework_sales_order_code',
+      width: 196,
+      minWidth: 196,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: false,
+      hideInSearch: true,
+      render: (_, record) => String(record.sales_order_code ?? '').trim() || null,
     },
     {
       title: t('app.kuaizhizao.reworkOrder.colAssignees'),
@@ -2331,7 +2327,7 @@ const ReworkOrdersPage: React.FC = () => {
       {!isFormPage ? (
         <ListPageTemplate>
       <UniTable<ReworkOrder>
-        columnPersistenceId="apps.kuaizhizao.pages.production-execution.rework-orders-width-v4"
+        columnPersistenceId="apps.kuaizhizao.pages.production-execution.rework-orders-width-v5"
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.reworkOrder)}
         headerTitle={t('app.kuaizhizao.reworkOrder.title')}

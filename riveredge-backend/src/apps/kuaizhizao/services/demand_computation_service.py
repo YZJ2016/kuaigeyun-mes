@@ -1036,6 +1036,7 @@ class DemandComputationService(AppBaseService):
                 "demand_id": demand.id,
                 "demand_ids": demand_id_list,
                 "demand_code": demand_codes,
+                "source_label": self._resolve_computation_source_label(demand, demand.demand_type),
                 "demand_type": demand.demand_type,
                 "business_mode": merged_business_mode,
                 "computation_type": persist_computation_type,
@@ -1432,10 +1433,10 @@ class DemandComputationService(AppBaseService):
         customer = str(getattr(demand, "customer_name", "") or "").strip()
         plan_name = str(getattr(demand, "demand_name", "") or "").strip()
         if dtype in ("sales_order", "sales_forecast"):
-            return customer or plan_name or None
+            return customer or None
         if dtype == "demand_plan":
-            return plan_name or customer or None
-        return customer or plan_name or None
+            return plan_name or None
+        return None
 
     def _computation_to_options_response(
         self,
@@ -1533,7 +1534,8 @@ class DemandComputationService(AppBaseService):
 
         display_demand_code = computation.demand_code or ""
         first_demand_row: Optional[Demand] = None
-        source_label: Optional[str] = None
+        stored_source_label = str(getattr(computation, "source_label", "") or "").strip()
+        source_label: Optional[str] = stored_source_label or None
         if demand_id_list:
             first_demand_row = await Demand.get_or_none(
                 tenant_id=computation.tenant_id,
@@ -1546,9 +1548,6 @@ class DemandComputationService(AppBaseService):
                     source_id = first_demand_row.id
                 elif dtype in ("sales_order", "sales_forecast") and first_demand_row.source_id:
                     source_id = int(first_demand_row.source_id)
-                source_label = self._resolve_computation_source_label(
-                    first_demand_row, dtype
-                )
 
         # 多来源统一展示：第一个等N个（兼容历史逗号拼接）
         source_count = len(demand_id_list)

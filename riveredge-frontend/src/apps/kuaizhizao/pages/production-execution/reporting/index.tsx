@@ -311,7 +311,7 @@ const REPORTING_DETAIL_BINDINGS_MIN_WIDTH = 1100;
 const REPORTING_DETAIL_SCRAP_MIN_WIDTH = 1860;
 
 function getReportingWorkOrderName(record: ReportingRecord): string {
-  return String(record.work_order_name ?? record.workOrderName ?? '').trim() || '-';
+  return String(record.work_order_name ?? record.workOrderName ?? '').trim();
 }
 
 /** 工单 name 可选；展示/报工落库时回退到产品名称或编码 */
@@ -329,7 +329,7 @@ function resolveWorkOrderDisplayName(workOrder?: {
 }
 
 function getReportingWorkOrderCode(record: ReportingRecord): string {
-  return String(record.work_order_code ?? record.workOrderCode ?? '').trim() || '-';
+  return String(record.work_order_code ?? record.workOrderCode ?? '').trim();
 }
 
 /** 获取报工员工信息：优先使用工序派工的 assigned_worker，否则使用当前登录用户 */
@@ -1716,61 +1716,65 @@ const ReportingPage: React.FC = () => {
       formItemProps: formDateRangeFormItemProps,
     },
     {
-      title: t('app.kuaizhizao.workReporting.colWorkOrderStacked'),
-      key: 'workOrderStacked',
+      title: t('app.kuaizhizao.workReporting.colWorkOrderCode'),
+      key: 'reporting_work_order_code',
       dataIndex: 'work_order_code',
-      // 无行项目明细：工单叠列吃掉视口剩余（RemainderFlex）
-      minWidth: 200,
-      uniTablePrimaryFlex: true,
-      uniTableRemainderFlex: true,
+      width: 196,
+      minWidth: 196,
+      uniTableKeepWidth: true,
       resizable: false,
       ellipsis: false,
       fixed: 'left',
       sorter: true,
       hideInSearch: false,
-      render: (_, record) => (
-        <UniTableStackedPrimaryCell
-          primary={getReportingWorkOrderName(record)}
-          secondary={getReportingWorkOrderCode(record)}
-        />
-      ),
-    },
-    {
-      title: t('app.kuaizhizao.workReporting.colWorkOrderCode'),
-      dataIndex: 'work_order_code',
-      hideInTable: true,
-      hideInSearch: false,
+      render: (_, record) => getReportingWorkOrderCode(record) || null,
     },
     {
       title: t('app.kuaizhizao.workReporting.colWorkOrderName'),
+      key: 'reporting_work_order_name',
       dataIndex: 'work_order_name',
-      hideInTable: true,
-      hideInSearch: false,
+      minWidth: 160,
+      uniTableRemainderFlex: true,
+      resizable: false,
       ellipsis: true,
+      hideInSearch: false,
+      render: (_, record) => getReportingWorkOrderName(record) || null,
     },
     {
-      // 产品：记录上的工单产品快照（名称 + 编码 / 规格）
-      title: t('app.kuaizhizao.workReporting.colProduct'),
-      dataIndex: 'product_name',
-      key: 'product_stacked',
-      width: 172,
+      title: t('app.kuaizhizao.workReporting.colProductCode'),
+      key: 'reporting_product_code',
+      dataIndex: 'product_code',
+      width: 160,
       minWidth: 160,
       uniTableKeepWidth: true,
       resizable: false,
-      ellipsis: false,
+      ellipsis: true,
       hideInSearch: true,
-      render: (_, record) => (
-        <UniTableStackedPrimaryCell
-          primary={String(record.product_name ?? '').trim() || '—'}
-          secondary={
-            [record.product_code, record.product_spec]
-              .map((part) => String(part ?? '').trim())
-              .filter(Boolean)
-              .join(' / ') || '—'
-          }
-          secondaryCopyable={false}
-        />
-      ),
+      render: (_, record) => String(record.product_code ?? '').trim() || null,
+    },
+    {
+      title: t('app.kuaizhizao.workReporting.colProductName'),
+      key: 'reporting_product_name',
+      dataIndex: 'product_name',
+      width: 180,
+      minWidth: 180,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, record) => String(record.product_name ?? '').trim() || null,
+    },
+    {
+      title: t('app.kuaizhizao.workReporting.colProductSpec'),
+      key: 'reporting_product_spec',
+      dataIndex: 'product_spec',
+      width: 140,
+      minWidth: 140,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_, record) => String(record.product_spec ?? '').trim() || null,
     },
     {
       title: t('field.document.department'),
@@ -1915,27 +1919,31 @@ const ReportingPage: React.FC = () => {
       hideInSearch: true,
     },
     {
-      title: t('app.kuaizhizao.workReporting.colWorkStartEndStacked'),
-      key: 'work_start_end_stacked',
+      title: t('app.kuaizhizao.workReporting.colWorkStartTime'),
+      key: 'work_start_time',
       dataIndex: 'work_start_time',
-      width: 148,
-      minWidth: 148,
+      width: 168,
+      minWidth: 168,
       uniTableKeepWidth: true,
       resizable: false,
       hideInSearch: true,
       render: (_, record) => {
         const startRaw = record.work_start_time ?? record.workStartTime
+        return startRaw ? formatDateTime(String(startRaw), 'YYYY-MM-DD HH:mm') : null
+      },
+    },
+    {
+      title: t('app.kuaizhizao.workReporting.colWorkEndTime'),
+      key: 'work_end_time',
+      dataIndex: 'work_end_time',
+      width: 168,
+      minWidth: 168,
+      uniTableKeepWidth: true,
+      resizable: false,
+      hideInSearch: true,
+      render: (_, record) => {
         const endRaw = record.work_end_time ?? record.workEndTime
-        const start = startRaw ? formatDateTime(String(startRaw), 'YYYY-MM-DD HH:mm') : '—'
-        const end = endRaw ? formatDateTime(String(endRaw), 'YYYY-MM-DD HH:mm') : '—'
-        return (
-          <UniTableStackedPrimaryCell
-            primary={start}
-            secondary={end}
-            secondaryCopyable={false}
-            uniformText
-          />
-        )
+        return endRaw ? formatDateTime(String(endRaw), 'YYYY-MM-DD HH:mm') : null
       },
     },
     {
@@ -2399,7 +2407,7 @@ const ReportingPage: React.FC = () => {
         headerTitle={t('app.kuaizhizao.menu.production-execution.reporting')}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.reporting)}
-        columnPersistenceId="apps.kuaizhizao.pages.production-execution.reporting-width-v5"
+        columnPersistenceId="apps.kuaizhizao.pages.production-execution.reporting-width-v6"
         actionRef={actionRef}
         rowKey="id"
         columns={alignProColumns(columns, SALES_DOC_LIST_FIELD_RANK)}

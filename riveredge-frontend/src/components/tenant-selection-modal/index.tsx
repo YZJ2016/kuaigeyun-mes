@@ -151,7 +151,7 @@ export default function TenantSelectionModal({
           padding: '12px 14px',
           textAlign: 'left',
           cursor: confirming ? 'wait' : 'pointer',
-          borderRadius: 8,
+          borderRadius: token.borderRadiusLG,
           border: `1px solid ${selected ? token.colorPrimary : token.colorBorderSecondary}`,
           background: selected ? token.colorPrimaryBg : token.colorBgContainer,
           boxShadow: 'none',

@@ -2341,13 +2341,29 @@ const DemandComputationPage: React.FC = () => {
       },
     },
     {
-      title: t('app.kuaizhizao.demandComputation.colSourceNo'),
-      dataIndex: 'demand_code',
-      width: 240,
-      minWidth: 240,
+      title: t('app.kuaizhizao.demandComputation.colSourceName'),
+      key: 'computation_source_label',
+      dataIndex: 'source_label',
+      width: 200,
+      minWidth: 200,
       uniTableKeepWidth: true,
-      uniTablePrimaryFlex: false,
       resizable: false,
+      ellipsis: true,
+      hideInSearch: true,
+      render: (_: unknown, record: DemandComputation) => {
+        const name = String(record.source_label ?? '').trim();
+        return name || null;
+      },
+    },
+    {
+      title: t('app.kuaizhizao.demandComputation.colSourceNo'),
+      key: 'demand_code',
+      dataIndex: 'demand_code',
+      width: 196,
+      minWidth: 196,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: false,
       hideInSearch: false,
       sorter: true,
       render: (_: unknown, record: DemandComputation) => (
@@ -2357,7 +2373,7 @@ const DemandComputationPage: React.FC = () => {
           demandId={record.demand_id}
           demandIds={record.demand_ids}
           sourceId={record.source_id}
-          sourceLabel={record.source_label}
+          emptyText=""
         />
       ),
     },
@@ -2675,7 +2691,7 @@ const DemandComputationPage: React.FC = () => {
   const listTabContent = (
       <>
       <UniTable<DemandComputation>
-        columnPersistenceId="apps.kuaizhizao.pages.plan-management.demand-computation-width-v4"
+        columnPersistenceId="apps.kuaizhizao.pages.plan-management.demand-computation-width-v5"
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.demandComputation)}
         actionRef={actionRef}

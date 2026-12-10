@@ -371,6 +371,31 @@ const PriceSettlementPanel: React.FC<SettlementPanelProps> = ({
             render: (_, row) => dashText(row.material_unit),
           },
           {
+            title: t(`${P}.col.taxRate`),
+            dataIndex: 'tax_rate',
+            align: 'right',
+            width: 90,
+            minWidth: 90,
+            uniTableKeepWidth: true,
+            resizable: false,
+            hideInSearch: true,
+            render: (_, row) => (row.tax_rate == null ? '' : String(row.tax_rate)),
+          },
+          {
+            title: t(`${P}.col.priceType`),
+            dataIndex: 'price_type',
+            width: 90,
+            minWidth: 90,
+            uniTableKeepWidth: true,
+            resizable: false,
+            hideInSearch: true,
+            render: (_, row) => {
+              if (row.price_type === 'tax_inclusive') return t(`${P}.priceType.taxInclusive`);
+              if (row.price_type === 'tax_exclusive') return t(`${P}.priceType.taxExclusive`);
+              return row.price_type || '';
+            },
+          },
+          {
             title: t(`${P}.col.settledQty`),
             key: 'finance_price_settled_qty',
             dataIndex: 'settled_quantity',
@@ -555,7 +580,7 @@ const PriceSettlementPanel: React.FC<SettlementPanelProps> = ({
           tableRowsRef.current = rows as PriceSettlementRow[];
         }}
         rowKey="source_line_id"
-        columnPersistenceId={`apps.kuaicaiwu.pages.finance-management.price-settlement.${side}.list-v4`}
+        columnPersistenceId={`apps.kuaicaiwu.pages.finance-management.price-settlement.${side}.list-v5`}
         columns={columns}
         loading={loading}
         showFuzzySearch={false}

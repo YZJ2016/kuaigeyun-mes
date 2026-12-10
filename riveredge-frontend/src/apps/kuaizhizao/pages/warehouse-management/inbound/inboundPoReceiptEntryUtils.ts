@@ -181,6 +181,15 @@ export function getPoItemReceivableMax(it: PurchaseOrderItem): number {
   return Number(it.outstanding_quantity ?? 0);
 }
 
+/** 采购入库默认数量：未入数量。容差后可收量只做输入上限。 */
+export function getPoItemDefaultReceiptQuantity(it: PurchaseOrderItem): number {
+  const cap = getPoItemReceivableMax(it);
+  const outstanding = Number(it.outstanding_quantity ?? 0);
+  const unreceived = Number.isFinite(outstanding) && outstanding > 0 ? outstanding : 0;
+  if (!(cap > 0)) return 0;
+  return Math.min(unreceived, cap);
+}
+
 export function normalizePurchaseOrderDetail(detail: PurchaseOrder): PurchaseOrder {
   const raw = detail as PurchaseOrder & Record<string, unknown>;
   return {

@@ -446,38 +446,6 @@ def _normalize_statement_line_amounts(ln: Dict[str, Any]) -> Dict[str, Any]:
     return _apply_statement_amount_to_line(row, statement_amount, doc_amount, prior, remaining)
 
 
-def _extract_waste_quantities(other_checks: Any) -> Tuple[Optional[float], Optional[float]]:
-    """从检验 other_checks JSON 提取工废/料废数量。"""
-    if not isinstance(other_checks, dict):
-        return None, None
-
-    def _pick(*keys: str) -> Optional[float]:
-        for key in keys:
-            val = other_checks.get(key)
-            if val is not None and val != "":
-                try:
-                    return float(val)
-                except (TypeError, ValueError):
-                    continue
-        return None
-
-    process_waste = _pick("process_waste_qty", "process_waste", "工废", "工废数量")
-    material_waste = _pick("material_waste_qty", "material_waste", "料废", "料废数量")
-    return process_waste, material_waste
-
-
-def _inspection_passed(inspection: Any) -> Optional[bool]:
-    if inspection is None:
-        return None
-    result = str(getattr(inspection, "inspection_result", "") or "").strip()
-    quality = str(getattr(inspection, "quality_status", "") or "").strip()
-    if result in ("合格", "通过") or quality == "合格":
-        return True
-    if result in ("不合格", "未通过", "拒收") or quality == "不合格":
-        return False
-    return None
-
-
 def period_to_date_range(period: str) -> Tuple[date, date]:
     """YYYY-MM -> (月初, 月末)"""
     try:
@@ -982,85 +950,8 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         tenant_id: int,
         lines: List[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
-        """对账单行补开票日期：应付单→采购收票，应收单→销项发票（多张取最近）。"""
-        if not lines:
-            return lines
-        from apps.kuaicaiwu.models.invoice import Invoice
-        from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
-        from apps.kuaizhizao.models.document_relation import DocumentRelation
-
-        excluded_statuses = ("已作废", "已红冲")
-        payable_ids = [
-            int(ln["doc_id"])
-            for ln in lines
-            if ln.get("doc_type") == "应付单" and ln.get("doc_id")
-        ]
-        receivable_ids = [
-            int(ln["doc_id"])
-            for ln in lines
-            if ln.get("doc_type") == "应收单" and ln.get("doc_id")
-        ]
-        if not payable_ids and not receivable_ids:
-            return lines
-
-        dates_by_doc: Dict[Tuple[str, int], List[date]] = defaultdict(list)
-        if payable_ids:
-            relations = await DocumentRelation.filter(
-                tenant_id=tenant_id,
-                source_type="payable",
-                source_id__in=payable_ids,
-                target_type="purchase_invoice",
-            ).all()
-            invoice_ids = [int(r.target_id) for r in relations if r.target_id]
-            if invoice_ids:
-                date_by_id = {
-                    int(inv.id): inv.invoice_date
-                    for inv in await PurchaseInvoice.filter(
-                        tenant_id=tenant_id,
-                        id__in=invoice_ids,
-                        deleted_at__isnull=True,
-                    ).exclude(status__in=list(excluded_statuses))
-                    if inv.invoice_date
-                }
-                for rel in relations:
-                    if not rel.source_id or not rel.target_id:
-                        continue
-                    inv_date = date_by_id.get(int(rel.target_id))
-                    if inv_date:
-                        dates_by_doc[("应付单", int(rel.source_id))].append(inv_date)
-
-        if receivable_ids:
-            relations = await DocumentRelation.filter(
-                tenant_id=tenant_id,
-                source_type="receivable",
-                source_id__in=receivable_ids,
-                target_type="sales_invoice",
-            ).all()
-            invoice_ids = [int(r.target_id) for r in relations if r.target_id]
-            if invoice_ids:
-                date_by_id = {
-                    int(inv.id): inv.invoice_date
-                    for inv in await Invoice.filter(
-                        tenant_id=tenant_id,
-                        id__in=invoice_ids,
-                        category="OUT",
-                        deleted_at__isnull=True,
-                    ).exclude(status__in=list(excluded_statuses))
-                    if inv.invoice_date
-                }
-                for rel in relations:
-                    if not rel.source_id or not rel.target_id:
-                        continue
-                    inv_date = date_by_id.get(int(rel.target_id))
-                    if inv_date:
-                        dates_by_doc[("应收单", int(rel.source_id))].append(inv_date)
-
-        for ln in lines:
-            if ln.get("doc_id") is None:
-                continue
-            dates = dates_by_doc.get((str(ln.get("doc_type") or ""), int(ln["doc_id"])))
-            if dates:
-                ln["invoice_date"] = to_api_isoformat(max(dates))
+        """开票日期只保留行上已经有的值。不查询发票或单据关系来补一个日期。"""
+        _ = tenant_id
         return lines
 
     async def ensure_statement_line_hierarchy(
@@ -1070,17 +961,17 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
         opening_balance: Decimal,
         lines: List[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
-        """补齐层级并重算行余额（含本次对账金额）。"""
+        """按行上已有的借贷重算余额。
+
+        税率、未税金额、税额、父子层级和开票日期只保留调用方已经放在行上的值。
+        没有这些字段就保持空，不回查出库单、入库单、发票或核销记录补写。
+        partner_type 仍由调用方传入，本读取不再按客商类型回查核销层级。
+        """
+        _ = partner_type
         if not lines:
             return lines
         working = [_normalize_statement_line_amounts(dict(ln)) for ln in lines]
-        # 始终按核销真源重排：付款已嵌套时，退货冲减仍需挂到蓝字应付/应收下
-        ordered = await self._order_lines_by_settlement_hierarchy(
-            tenant_id, partner_type, working
-        )
-        _, _, _, with_bal = self._apply_running_balance(opening_balance, ordered)
-        await self._attach_purchase_receipt_amount_parts(tenant_id, with_bal)
-        await self._attach_sales_delivery_amount_parts(tenant_id, with_bal)
+        _, _, _, with_bal = self._apply_running_balance(opening_balance, working)
         return await self.enrich_lines_invoice_dates(tenant_id, with_bal)
 
     def _apply_running_balance(
@@ -1692,6 +1583,17 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
             material_lines = _enrich_material_lines_with_prior(
                 material_lines, prior_for_lines, closed_keys
             )
+        from apps.kuaicaiwu.services.finance_field_snapshots import (
+            copy_statement_line_tax_from_stored_source,
+            load_statement_header_snapshot,
+            stamp_statement_lines_tax,
+        )
+
+        tax_map = await copy_statement_line_tax_from_stored_source(tenant_id, material_lines)
+        stamp_statement_lines_tax(material_lines, tax_map)
+        header_snapshot = await load_statement_header_snapshot(
+            tenant_id, partner_type, material_lines
+        )
         details["lines"] = material_lines
 
         from tortoise.transactions import in_transaction
@@ -1721,9 +1623,15 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
                 created_by_name=user_info["name"],
                 updated_by=created_by,
                 updated_by_name=user_info["name"],
+                **header_snapshot.as_kwargs(),
             )
             await line_svc.replace_statement_lines(
-                tenant_id, obj, material_lines, amount_basis=basis, is_read_only=False
+                tenant_id,
+                obj,
+                material_lines,
+                amount_basis=basis,
+                is_read_only=False,
+                tax_map=tax_map,
             )
         return obj
 
@@ -3244,219 +3152,130 @@ class PartnerStatementService(AppBaseService[PartnerStatement]):
     async def get_statement_line_detail(
         self, tenant_id: int, doc_type: str, doc_id: int
     ) -> Dict[str, Any]:
-        """返回采购入库、销售出库或委外收货明细行（含质检字段），供对账单明细展开与弹窗。"""
+        """采购入库、销售出库和委外收货只读对账行已保存的列。没有对账行则明细为空。"""
         kind = self._normalize_inbound_doc_type(doc_type)
         if kind == "purchase_receipt":
             return await self._build_purchase_receipt_line_detail(tenant_id, doc_id)
         if kind == "sales_delivery":
             return await self._build_sales_delivery_line_detail(tenant_id, doc_id)
-        return await self._build_outsource_receipt_line_detail(tenant_id, doc_id)
+        return await self._build_outsource_receipt_line_detail(tenant_id, doc_type, doc_id)
 
     async def _build_sales_delivery_line_detail(
         self, tenant_id: int, delivery_id: int
     ) -> Dict[str, Any]:
-        from apps.kuaizhizao.models.sales_delivery import SalesDelivery
-        from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
-        from apps.kuaizhizao.constants.price_type import normalize_price_type
-        from apps.kuaizhizao.utils.sales_price_amount import calc_sales_line_amounts
-
-        delivery = await SalesDelivery.get_or_none(
-            tenant_id=tenant_id, id=delivery_id, deleted_at__isnull=True
+        return await self._build_stored_source_line_detail(
+            tenant_id, "sales_delivery", delivery_id
         )
-        if not delivery:
-            raise NotFoundError(f"销售出库单不存在: {delivery_id}")
-        price_type = normalize_price_type(getattr(delivery, "price_type", None))
-        items = await SalesDeliveryItem.filter(
-            tenant_id=tenant_id, delivery_id=delivery_id, deleted_at__isnull=True
-        ).order_by("id").all()
-        detail_items: List[Dict[str, Any]] = []
-        for item in items:
-            qty = Decimal(str(item.delivery_quantity or 0))
-            unit_price = Decimal(str(item.unit_price or 0))
-            tax_rate = Decimal(str(getattr(item, "tax_rate", 0) or 0))
-            if bool(getattr(item, "is_gift", False)):
-                excl = tax = incl = Decimal("0")
-            else:
-                excl, tax, incl = calc_sales_line_amounts(qty, unit_price, tax_rate, price_type)
-            line_amount = incl if price_type == "tax_inclusive" else excl
-            detail_items.append({
-                "id": item.id,
-                "source_line_id": item.id,
-                "material_id": item.material_id,
-                "material_code": item.material_code,
-                "material_name": item.material_name,
-                "material_spec": getattr(item, "material_spec", None),
-                "unit": item.material_unit,
-                "quantity": float(qty),
-                "unit_price": float(unit_price),
-                "amount": float(line_amount),
-                "amount_excluding_tax": float(excl),
-                "tax_amount": float(tax),
-                "amount_including_tax": float(incl),
-            })
-        return {
-            "doc_type": "sales_delivery",
-            "doc_id": delivery.id,
-            "doc_code": delivery.delivery_code,
-            "partner_name": delivery.customer_name,
-            "items": detail_items,
-        }
 
     async def _build_purchase_receipt_line_detail(
         self, tenant_id: int, receipt_id: int
     ) -> Dict[str, Any]:
-        from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
-        from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
-        from apps.kuaizhizao.models.incoming_inspection import IncomingInspection
-
-        receipt = await PurchaseReceipt.get_or_none(
-            tenant_id=tenant_id, id=receipt_id, deleted_at__isnull=True
+        return await self._build_stored_source_line_detail(
+            tenant_id, "purchase_receipt", receipt_id
         )
-        if not receipt:
-            raise NotFoundError(f"采购入库单不存在: {receipt_id}")
 
-        items = await PurchaseReceiptItem.filter(
-            tenant_id=tenant_id, receipt_id=receipt_id, deleted_at__isnull=True
-        ).order_by("id").all()
-        inspections = await IncomingInspection.filter(
+    async def _build_stored_source_line_detail(
+        self, tenant_id: int, source_doc_type: str, source_doc_id: int
+    ) -> Dict[str, Any]:
+        """同一来源单可能写在多张对账单上，只取最近一次保存的那张对账行。
+
+        税率、未税金额、税额和单据金额只复制对账行上的列。价税合计和单价没有单独列，
+        只在行快照里已经有该键时带回。没有对账行则明细为空，不回查来源单据。
+        """
+        from apps.kuaicaiwu.models.partner_statement_line import PartnerStatementLine
+
+        snapshot_keys = (
+            "unit_price",
+            "amount_including_tax",
+            "inspection_quantity",
+            "qualified_quantity",
+            "unqualified_quantity",
+            "quality_status",
+            "inspection_date",
+            "inspection_passed",
+            "defect_reason",
+            "process_waste_qty",
+            "material_waste_qty",
+        )
+        rows = await PartnerStatementLine.filter(
             tenant_id=tenant_id,
-            purchase_receipt_id=receipt_id,
+            source_doc_type=source_doc_type,
+            source_doc_id=source_doc_id,
             deleted_at__isnull=True,
         ).all()
-        inspection_by_material: Dict[int, IncomingInspection] = {}
-        for insp in inspections:
-            mid = int(insp.material_id)
-            if mid not in inspection_by_material:
-                inspection_by_material[mid] = insp
-
+        chosen: List[Any] = []
+        if rows:
+            latest_statement_id = max(rows, key=lambda row: int(row.id)).statement_id
+            chosen = [row for row in rows if row.statement_id == latest_statement_id]
+            chosen.sort(key=lambda row: (int(row.sort_index), int(row.id)))
         detail_items: List[Dict[str, Any]] = []
-        for item in items:
-            insp = inspection_by_material.get(int(item.material_id))
-            process_waste, material_waste = _extract_waste_quantities(
-                getattr(insp, "other_checks", None) if insp else None
-            )
-            inspection_date = None
-            if insp and insp.inspection_time:
-                inspection_date = to_api_isoformat(insp.inspection_time)
-            insp_qty = None
-            if insp is not None and getattr(insp, "inspection_quantity", None) is not None:
-                insp_qty = float(insp.inspection_quantity)
-            detail_items.append({
-                "id": item.id,
-                "source_line_id": item.id,
-                "material_id": item.material_id,
-                "material_code": item.material_code,
-                "material_name": item.material_name,
-                "material_spec": item.material_spec,
-                "unit": item.material_unit,
-                "quantity": float(item.receipt_quantity or 0),
-                "unit_price": float(item.unit_price or 0),
-                "amount": float(item.total_amount or 0),
-                "amount_excluding_tax": float(item.total_amount or 0),
-                "tax_amount": float(item.tax_amount or 0),
-                "amount_including_tax": float(item.net_amount or 0),
-                "inspection_quantity": insp_qty,
-                "qualified_quantity": float(
-                    (insp.qualified_quantity if insp and insp.qualified_quantity is not None else item.qualified_quantity)
-                    or 0
+        doc_code = None
+        for row in chosen:
+            if doc_code is None:
+                doc_code = row.doc_code
+            snapshot = row.line_snapshot if isinstance(row.line_snapshot, dict) else {}
+            item: Dict[str, Any] = {
+                "id": row.source_line_id,
+                "source_line_id": row.source_line_id,
+                "material_id": row.material_id,
+                "material_code": row.material_code,
+                "material_name": row.material_name,
+                "material_spec": row.material_spec,
+                "unit": row.unit,
+                "quantity": None if row.quantity is None else float(row.quantity),
+                "amount": None if row.doc_amount is None else float(row.doc_amount),
+                "tax_rate": None if row.tax_rate is None else float(row.tax_rate),
+                "untaxed_amount": None if row.untaxed_amount is None else float(row.untaxed_amount),
+                "tax_amount": None if row.tax_amount is None else float(row.tax_amount),
+                "amount_excluding_tax": (
+                    None if row.untaxed_amount is None else float(row.untaxed_amount)
                 ),
-                "unqualified_quantity": float(
-                    (
-                        insp.unqualified_quantity
-                        if insp and insp.unqualified_quantity is not None
-                        else item.unqualified_quantity
-                    )
-                    or 0
-                ),
-                "quality_status": (
-                    getattr(insp, "quality_status", None) if insp else None
-                ) or item.quality_status,
-                "inspection_date": inspection_date,
-                "inspection_passed": _inspection_passed(insp),
-                "defect_reason": getattr(insp, "nonconformance_reason", None) if insp else None,
-                "process_waste_qty": process_waste,
-                "material_waste_qty": material_waste,
-            })
-
+            }
+            for key in snapshot_keys:
+                if key in snapshot:
+                    item[key] = snapshot[key]
+                else:
+                    item[key] = None
+            detail_items.append(item)
         return {
-            "doc_type": "purchase_receipt",
-            "doc_id": receipt.id,
-            "doc_code": receipt.receipt_code,
-            "partner_name": receipt.supplier_name,
+            "doc_type": source_doc_type,
+            "doc_id": source_doc_id,
+            "doc_code": doc_code,
+            "partner_name": None,
             "items": detail_items,
         }
 
     async def _build_outsource_receipt_line_detail(
-        self, tenant_id: int, receipt_id: int
+        self, tenant_id: int, doc_type: str, doc_id: int
     ) -> Dict[str, Any]:
-        from apps.kuaizhizao.models.outsource_work_order import (
-            OutsourceMaterialReceipt,
-            OutsourceWorkOrder,
+        """委外收货只读对账行已保存的列和行快照。没有对账行则明细为空。
+
+        单价没有单独列，只在行快照里已经有该键时带回。不读收货单，不读委外工单，不把空数量或空物料写成 0 或空字符串。
+        """
+        from apps.kuaicaiwu.services.partner_statement_line_service import (
+            _normalize_source_doc_type,
         )
 
-        receipt = await OutsourceMaterialReceipt.get_or_none(
-            tenant_id=tenant_id, id=receipt_id, deleted_at__isnull=True
+        return await self._build_stored_source_line_detail(
+            tenant_id, _normalize_source_doc_type(doc_type), doc_id
         )
-        if not receipt:
-            raise NotFoundError(f"委外收货单不存在: {receipt_id}")
-
-        work_order = await OutsourceWorkOrder.get_or_none(
-            tenant_id=tenant_id,
-            id=receipt.outsource_work_order_id,
-            deleted_at__isnull=True,
-        )
-        unit_price = Decimal(str(work_order.unit_price or 0)) if work_order else Decimal("0")
-        receipt_qty = Decimal(str(receipt.quantity or 0))
-        # 与应付生成一致：按合格数量（无合格则按收货数量）× 委外单价
-        settle_qty = Decimal(str(receipt.qualified_quantity or receipt.quantity or 0))
-        amount = (settle_qty * unit_price).quantize(_MONEY)
-        inspection_date = (
-            to_api_isoformat(receipt.received_at) if receipt.received_at else None
-        )
-        unqualified = Decimal(str(receipt.unqualified_quantity or 0))
-        qualified = Decimal(str(receipt.qualified_quantity or 0))
-        passed = None
-        if receipt.received_at is not None or (qualified + unqualified) > 0:
-            passed = unqualified <= 0
-        process_waste_raw = receipt.process_waste_qty
-        material_waste_raw = receipt.material_waste_qty
-        defect_reason = receipt.nonconformance_reason or ((receipt.remarks or "").strip() or None)
-
-        detail_items = [{
-            "material_code": work_order.product_code if work_order else "",
-            "material_name": work_order.product_name if work_order else "",
-            "material_spec": getattr(work_order, "product_spec", None) if work_order else None,
-            "unit": receipt.unit,
-            "quantity": float(receipt_qty),
-            "unit_price": float(unit_price),
-            "amount": float(amount),
-            "inspection_quantity": float(receipt_qty),
-            "qualified_quantity": float(qualified),
-            "unqualified_quantity": float(unqualified),
-            "quality_status": "合格" if passed else ("不合格" if passed is False else None),
-            "inspection_date": inspection_date,
-            "inspection_passed": passed,
-            "defect_reason": defect_reason,
-            "process_waste_qty": float(process_waste_raw) if process_waste_raw is not None else None,
-            "material_waste_qty": float(material_waste_raw) if material_waste_raw is not None else None,
-        }]
-
-        return {
-            "doc_type": "outsource_material_receipt",
-            "doc_id": receipt.id,
-            "doc_code": receipt.code,
-            "partner_name": work_order.supplier_name if work_order else None,
-            "items": detail_items,
-        }
 
     async def _statement_export_context(self, obj: PartnerStatement) -> Dict[str, Any]:
         details = dict(obj.transaction_details or {})
-        lines = await self.ensure_statement_line_hierarchy(
-            obj.tenant_id,
-            obj.partner_type,
-            _q_money(obj.opening_balance),
-            list(details.get("lines") or []),
+        from apps.kuaicaiwu.services.finance_field_snapshots import (
+            build_partner_statement_detail_lines,
         )
+        from apps.kuaicaiwu.services.partner_statement_line_service import (
+            PartnerStatementLineService,
+        )
+
+        stored_rows = await PartnerStatementLineService().stored_tax_rows(
+            obj.tenant_id, obj.id
+        )
+        if stored_rows:
+            lines = build_partner_statement_detail_lines(stored_rows)
+        else:
+            lines = list(details.get("lines") or [])
         return {
             "statement_code": obj.statement_code,
             "company_name": obj.company_name or "本公司",

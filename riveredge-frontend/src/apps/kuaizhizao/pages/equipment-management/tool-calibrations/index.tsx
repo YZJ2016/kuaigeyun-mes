@@ -57,7 +57,6 @@ import {
   normalizeEquipmentListResponse,
   resolveAssetWorkflowListParams,
 } from '../../../utils/equipmentListCore';
-import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../../utils/uniTableLayoutColumns';
 import {
   clearOpsOpenCreateParams,
@@ -311,21 +310,28 @@ const ToolCalibrationsPage: React.FC = () => {
         search: { order: 30 } as ProColumns['search'],
       },
       {
+        title: t(`${P}.colToolCode`),
+        dataIndex: 'tool_code',
+        key: 'tool_code',
+        width: 140,
+        minWidth: 140,
+        uniTableKeepWidth: true,
+        resizable: false,
+        ellipsis: true,
+        hideInSearch: true,
+        render: (_, r) => String(r.tool_code ?? '').trim() || null,
+      },
+      {
         title: t(`${P}.colToolName`),
         dataIndex: 'tool_name',
-        minWidth: 200,
-        uniTablePrimaryFlex: true,
+        key: 'tool_name',
+        minWidth: 160,
         uniTableRemainderFlex: true,
         resizable: false,
-        ellipsis: false,
+        ellipsis: true,
         sorter: true,
         hideInSearch: true,
-        render: (_, r) => (
-          <UniTableStackedPrimaryCell
-            primary={String(r.tool_name ?? '') || '-'}
-            secondary={String(r.tool_code ?? '') || '-'}
-          />
-        ),
+        render: (_, r) => String(r.tool_name ?? '').trim() || null,
       },
       {
         title: t(`${P}.colCalibrationDate`),
@@ -539,7 +545,7 @@ const ToolCalibrationsPage: React.FC = () => {
           viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.toolCalibrations)}
           headerTitle={t(`${P}.title`)}
-          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.tool-calibrations-width-v4"
+          columnPersistenceId="apps.kuaizhizao.pages.equipment-management.tool-calibrations-width-v5"
           actionRef={actionRef}
           enableRowSelection
           selectedRowKeys={selectedRowKeys}

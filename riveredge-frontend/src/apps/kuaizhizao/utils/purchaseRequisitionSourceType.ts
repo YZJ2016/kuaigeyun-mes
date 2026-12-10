@@ -21,6 +21,24 @@ const SOURCE_TYPE_TO_DOC_SUFFIX: Record<string, string> = {
   material_call_request: 'material_call_request',
 };
 
+/** 六种来源徽章色，彼此不同。主动申请没有来源单号，用 default。 */
+const SOURCE_SUFFIX_MARKER_COLOR: Record<string, string> = {
+  demand_computation: 'purple',
+  work_order: 'green',
+  sales_order: 'blue',
+  replenishment_suggestion: 'gold',
+  material_call_request: 'cyan',
+};
+
+export const PURCHASE_REQUISITION_ACTIVE_SOURCE_MARKER_COLOR = 'default';
+
+export function purchaseRequisitionSourceMarkerColor(raw: string | undefined | null): string {
+  const norm = String(raw ?? '').trim();
+  if (!norm) return PURCHASE_REQUISITION_ACTIVE_SOURCE_MARKER_COLOR;
+  const suffix = SOURCE_TYPE_TO_DOC_SUFFIX[norm] ?? pascalToSnakeCase(norm);
+  return SOURCE_SUFFIX_MARKER_COLOR[suffix] ?? 'magenta';
+}
+
 function pascalToSnakeCase(s: string): string {
   return s
     .replace(/([a-z\d])([A-Z])/g, '$1_$2')

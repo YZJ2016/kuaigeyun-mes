@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 from apps.kuaizhizao.utils.over_qty_tolerance import (
+    default_receipt_quantity,
     max_allowed,
     max_remaining_after_tolerance,
     _optional_pct,
@@ -31,6 +32,13 @@ def test_max_remaining_zero_tolerance_matches_strict_outstanding():
     assert max_remaining_after_tolerance(
         Decimal("100"), Decimal("80"), Decimal("0")
     ) == Decimal("20")
+
+
+def test_default_receipt_quantity_is_unreceived_not_tolerance_cap():
+    assert default_receipt_quantity(Decimal("10"), Decimal("12")) == Decimal("10")
+    assert default_receipt_quantity(Decimal("10"), Decimal("8")) == Decimal("8")
+    assert default_receipt_quantity(Decimal("0"), Decimal("12")) == Decimal("0")
+    assert default_receipt_quantity(Decimal("10"), Decimal("0")) == Decimal("0")
 
 
 def test_optional_pct_clamps_and_null():

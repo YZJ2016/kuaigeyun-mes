@@ -45,7 +45,6 @@ import {
   buildQualityInspectionListMaterialColumn,
   buildQualityInspectionListMaterialHiddenColumns,
 } from '../components/qualityTableColumns';
-import { MaterialStackedCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { faiOrderApi, FaiCharacteristic, FaiOrder } from '../../../services/fai-order';
 import {
   drawingBalloonSheetApi,
@@ -778,23 +777,7 @@ const FaiOrdersPage: React.FC = () => {
             dataIndex: 'keyword',
             hideInTable: true,
           },
-          {
-            ...buildQualityInspectionListMaterialColumn<FaiOrder>(t),
-            // 本页余量已给标题：物料改 ContentKeepWidth，避免双 RemainderFlex
-            width: 200,
-            minWidth: 200,
-            uniTableKeepWidth: true,
-            uniTablePrimaryFlex: false,
-            uniTableRemainderFlex: false,
-            resizable: false,
-            ellipsis: false,
-            render: (_, r) => (
-              <MaterialStackedCell
-                material_name={r.material_name || r.part_name}
-                material_code={r.material_code || r.part_number}
-              />
-            ),
-          },
+          ...buildQualityInspectionListMaterialColumn<FaiOrder>(t),
           ...buildQualityInspectionListMaterialHiddenColumns<FaiOrder>(t),
           {
             title: t('app.kuaizhizao.quality.fai.workOrder'),
@@ -1240,7 +1223,7 @@ const FaiOrdersPage: React.FC = () => {
           onRowSelectionChange={setSelectedRowKeys}
           columns={columns}
           showAdvancedSearch
-          columnPersistenceId="apps.kuaizhizao.pages.quality-management.fai-orders-cf-v1"
+          columnPersistenceId="apps.kuaizhizao.pages.quality-management.fai-orders-cf-v3"
           skipFuzzyPinyinClientFilter
           onTableDataChange={(rows) => {
             tableRowsRef.current = rows;
