@@ -44,6 +44,11 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: "warehouse-notice-push-price-type-r01",
+    type: "fix",
+    date: "2026-05-12",
+  },
+  {
     id: 'two-stage-commit-review-r01',
     date: '2026-12-10',
     type: 'feature',
