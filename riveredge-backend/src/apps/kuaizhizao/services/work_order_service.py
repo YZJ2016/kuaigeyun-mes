@@ -41,7 +41,9 @@ from apps.kuaizhizao.services.document_action_policy.work_order import (
     _DRAFT as _WORK_ORDER_DRAFT_STATUSES,
     _review_approved,
     _review_pending,
+    assert_work_order_can_start,
     assert_work_order_capability,
+    assert_work_order_split_status,
     derive_work_order_capabilities,
 )
 from apps.kuaizhizao.services.document_action_policy.enricher import (
@@ -3538,6 +3540,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             refresh_stale_readiness=include_readiness,
             include_downstream_push_progress=include_downstream_push_progress,
         )
+        result = WorkOrderTreeService().compose_list_forest(result)
 
         return result, total
 
@@ -5701,7 +5704,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
 
             # 获取原工单
             original_work_order = await self.get_by_id(tenant_id, work_order_id, raise_if_not_found=True)
-            is_follow_up_split = (original_work_order.status or "") == "split"
+            is_follow_up_split = assert_work_order_split_status(original_work_order)
             remaining_qty: Optional[Decimal] = None
 
             if is_follow_up_split:
@@ -5710,10 +5713,6 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                     raise BusinessLogicError(
                         "主工单无剩余数量可拆分，请删除拆分工单释放数量后再新建子工单"
                     )
-            elif original_work_order.status not in ['draft', 'released']:
-                raise BusinessLogicError(
-                    f"只能拆分草稿、已下达或已拆分（有剩余数量）的工单，当前状态：{original_work_order.status}"
-                )
 
             # 检查是否已报工（只能拆分未报工部分；已拆分主工单本身不可报工）
             if not is_follow_up_split:
@@ -7524,12 +7523,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                         + f"。当前受参数 parameters.work_order.material_shortage_block_level={block_level} 控制"
                     )
 
-            # 检查工单状态
-            if (work_order.status or "") == "split":
-                raise BusinessLogicError("已拆分主工单不可开工，请将剩余数量拆分为子工单后由子工单执行")
-
-            if work_order.status not in ['released', 'in_progress']:
-                raise BusinessLogicError("需要先下达工单才能开工")
+            assert_work_order_can_start(work_order)
 
             # 获取工单工序
             work_order_operation = await WorkOrderOperation.get_or_none(

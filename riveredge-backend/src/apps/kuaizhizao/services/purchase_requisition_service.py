@@ -2224,43 +2224,11 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         item_ids: List[int],
     ) -> Tuple[Dict[int, Decimal], Dict[int, Decimal]]:
         """按申请行汇总下游采购订单占用数量（含草稿；删除的 PO 不计）。返回 (主, 副)。"""
-        if not item_ids:
-            return {}, {}
-        from apps.kuaizhizao.models.purchase_order import PurchaseOrder, PurchaseOrderItem
-
-        pois = await PurchaseOrderItem.filter(
-            tenant_id=tenant_id,
-            source_id__in=item_ids,
-            deleted_at__isnull=True,
-        ).all()
-        if not pois:
-            return {}, {}
-        order_ids = {int(pi.order_id) for pi in pois if pi.order_id}
-        live_order_ids = set(
-            await PurchaseOrder.filter(
-                tenant_id=tenant_id,
-                id__in=list(order_ids),
-                deleted_at__isnull=True,
-            ).values_list("id", flat=True)
+        from apps.kuaizhizao.services.downstream_draft_occupancy import (
+            occupied_purchase_order_qty_by_requisition_item_ids,
         )
-        occupied: Dict[int, Decimal] = {}
-        occupied_aux: Dict[int, Decimal] = {}
-        for pi in pois:
-            if int(pi.order_id or 0) not in live_order_ids:
-                continue
-            if not is_purchase_requisition_source_type(getattr(pi, "source_type", None)):
-                continue
-            sid = int(pi.source_id or 0)
-            if sid <= 0:
-                continue
-            occupied[sid] = occupied.get(sid, Decimal("0")) + Decimal(
-                str(pi.ordered_quantity or 0)
-            )
-            if getattr(pi, "aux_quantity", None) is not None:
-                occupied_aux[sid] = occupied_aux.get(sid, Decimal("0")) + Decimal(
-                    str(pi.aux_quantity or 0)
-                )
-        return occupied, occupied_aux
+
+        return await occupied_purchase_order_qty_by_requisition_item_ids(tenant_id, item_ids)
 
     async def _occupied_inquiry_qty_by_requisition_item_ids(
         self,
@@ -2268,38 +2236,11 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         item_ids: List[int],
     ) -> Tuple[Dict[int, Decimal], Dict[int, Decimal]]:
         """按申请行汇总下游询价占用数量（含草稿；删除的询价不计）。返回 (主, 副)。"""
-        if not item_ids:
-            return {}, {}
-        from apps.kuaizhizao.models.purchase_inquiry import PurchaseInquiry, PurchaseInquiryItem
-
-        rows = await PurchaseInquiryItem.filter(
-            tenant_id=tenant_id,
-            source_requisition_item_id__in=item_ids,
-        ).all()
-        if not rows:
-            return {}, {}
-        inquiry_ids = {int(r.inquiry_id) for r in rows if r.inquiry_id}
-        live_inquiry_ids = set(
-            await PurchaseInquiry.filter(
-                tenant_id=tenant_id,
-                id__in=list(inquiry_ids),
-                deleted_at__isnull=True,
-            ).values_list("id", flat=True)
+        from apps.kuaizhizao.services.downstream_draft_occupancy import (
+            occupied_inquiry_qty_by_requisition_item_ids,
         )
-        occupied: Dict[int, Decimal] = {}
-        occupied_aux: Dict[int, Decimal] = {}
-        for row in rows:
-            if int(row.inquiry_id or 0) not in live_inquiry_ids:
-                continue
-            sid = int(row.source_requisition_item_id or 0)
-            if sid <= 0:
-                continue
-            occupied[sid] = occupied.get(sid, Decimal("0")) + Decimal(str(row.quantity or 0))
-            if getattr(row, "aux_quantity", None) is not None:
-                occupied_aux[sid] = occupied_aux.get(sid, Decimal("0")) + Decimal(
-                    str(row.aux_quantity or 0)
-                )
-        return occupied, occupied_aux
+
+        return await occupied_inquiry_qty_by_requisition_item_ids(tenant_id, item_ids)
 
     async def list_purchase_order_pull_lines(
         self,

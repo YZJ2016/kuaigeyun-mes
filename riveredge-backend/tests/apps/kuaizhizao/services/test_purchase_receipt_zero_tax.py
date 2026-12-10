@@ -11,12 +11,19 @@ from apps.kuaicaiwu.services.purchase_settlement import (
 from apps.kuaizhizao.services.warehouse_service import (
     _purchase_receipt_persisted_line_tax_rate,
 )
+from apps.kuaizhizao.utils.purchase_order_line_amounts import coalesce_purchase_tax_percent
 
 
 def test_purchase_receipt_persists_explicit_zero_tax_rate():
     assert _purchase_receipt_persisted_line_tax_rate(Decimal("0")) == 0.0
     assert _purchase_receipt_persisted_line_tax_rate(Decimal("13")) == 13.0
     assert _purchase_receipt_persisted_line_tax_rate(None) is None
+
+
+def test_coalesce_purchase_tax_keeps_explicit_zero():
+    assert coalesce_purchase_tax_percent(0, 13) == Decimal("0")
+    assert coalesce_purchase_tax_percent(None, "") == Decimal("13")
+    assert coalesce_purchase_tax_percent(Decimal("0.13")) == Decimal("13.00")
 
 
 def test_resolve_purchase_line_tax_rate_keeps_explicit_zero():

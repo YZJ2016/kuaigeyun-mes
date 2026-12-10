@@ -900,6 +900,8 @@ async def collect_sales_order_buy_push_lines(
         supplier_name = resolve_default_supplier_name_from_material(material) or ""
         unit_price = Decimal("0")
         suggested_tax_rate = None
+        partner_material_code = None
+        partner_material_name = None
         if material and supplier_id:
             from apps.master_data.services.partner_material_price_resolver import (
                 PartnerMaterialPriceResolver,
@@ -912,9 +914,12 @@ async def collect_sales_order_buy_push_lines(
                 mid,
                 quantity=max_qty,
             )
-            if resolved.found and resolved.unit_price > 0:
-                unit_price = resolved.unit_price
-                suggested_tax_rate = resolved.tax_rate
+            if resolved.found:
+                partner_material_code = resolved.partner_material_code
+                partner_material_name = resolved.partner_material_name
+                if resolved.unit_price > 0:
+                    unit_price = resolved.unit_price
+                    suggested_tax_rate = resolved.tax_rate
         elif material:
             from apps.kuaizhizao.utils.material_source_helper import (
                 resolve_material_purchase_line_unit_price,
@@ -954,6 +959,8 @@ async def collect_sales_order_buy_push_lines(
                 "supplier_name": str(supplier_name or ""),
                 "suggested_unit_price": unit_price or Decimal("0"),
                 "suggested_tax_rate": suggested_tax_rate,
+                "partner_material_code": partner_material_code,
+                "partner_material_name": partner_material_name,
                 "material": material,
                 # 副数量按本次下推量带过去（部分下推按主数量比例缩放），采购行沿用销售行的副单位
                 **document_line_dual_quantity_for_push(
@@ -1358,6 +1365,8 @@ async def plan_purchase_orders_from_sales_order(
                     material_code=row["material_code"],
                     material_name=row["material_name"],
                     material_spec=row["material_spec"],
+                    partner_material_code=row.get("partner_material_code"),
+                    partner_material_name=row.get("partner_material_name"),
                     ordered_quantity=qty,
                     unit=row["unit"],
                     **{

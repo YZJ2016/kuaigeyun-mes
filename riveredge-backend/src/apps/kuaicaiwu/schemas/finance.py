@@ -17,6 +17,7 @@ from apps.kuaicaiwu.constants.finance_source_types import (
     PAYABLE_SOURCE_PURCHASE_INVOICE_DISCOUNT,
     PAYABLE_SOURCE_PURCHASE_INVOICE_PRICE_ADJUST,
     PAYABLE_SOURCE_PURCHASE_RETURN,
+    RECEIVABLE_SOURCE_PRICE_SETTLEMENT,
     is_payable_red_total_source,
     payable_total_must_be_negative,
 )
@@ -343,9 +344,9 @@ class ReceivableBase(BaseSchema):
     source_code: str = Field(..., max_length=50, description="来源单据编码")
     customer_id: int = Field(..., description="客户ID")
     customer_name: str = Field(..., max_length=200, description="客户名称")
-    total_amount: Decimal = Field(..., gt=0, description="应收总金额")
+    total_amount: Decimal = Field(..., description="应收总金额（销售调价可为负）")
     received_amount: Decimal = Field(Decimal("0"), ge=0, description="已收金额")
-    remaining_amount: Decimal = Field(..., ge=0, description="剩余金额")
+    remaining_amount: Decimal = Field(..., description="剩余金额（销售调价可为负）")
     due_date: date = Field(..., description="到期日期")
     payment_terms: Optional[str] = Field(None, max_length=100, description="收款条件")
     status: str = Field("未收款", max_length=20, description="收款状态")
@@ -361,6 +362,22 @@ class ReceivableBase(BaseSchema):
     review_remarks: Optional[str] = Field(None, description="审核备注")
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
+
+    @model_validator(mode="after")
+    def _validate_receivable_total_amount_sign(self) -> "ReceivableBase":
+        src = str(self.source_type or "").strip()
+        amt = Decimal(str(self.total_amount or 0))
+        remaining = Decimal(str(self.remaining_amount or 0))
+        if src == RECEIVABLE_SOURCE_PRICE_SETTLEMENT:
+            if amt == 0:
+                raise ValueError("应收金额不能为 0")
+        elif amt <= 0:
+            raise ValueError("应收总金额须大于 0")
+        if amt > 0 and remaining < 0:
+            raise ValueError("剩余金额不能为负")
+        if amt < 0 and remaining > 0:
+            raise ValueError("红字应收剩余金额不能为正")
+        return self
 
 
 class ReceivableCreate(ReceivableBase):

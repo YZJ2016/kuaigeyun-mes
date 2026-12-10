@@ -411,6 +411,15 @@ export default {
   'ui.placeholder.loading': '加载中...',
   'ui.placeholder.searchMenu': '搜索菜单、功能...',
   'ui.search.menuPinyinLoading': '正在匹配菜单，请稍候',
+  'pages.dashboard.updateLog.entries.work-order-list-tree-and-report-cap.title': '工单列表树和报工上限只由后端给出',
+  'pages.dashboard.updateLog.entries.work-order-list-tree-and-report-cap.description':
+    '工单列表的组、BOM 和拆分子单由接口组好。报工可报数量使用工序上的报工上限，不再在页面里按超报字段重算。',
+  'pages.dashboard.updateLog.entries.purchase-line-explicit-zero-tax.title': '采购下推保留明细上的 0% 税率',
+  'pages.dashboard.updateLog.entries.purchase-line-explicit-zero-tax.description':
+    '销售下推采购、预测下推等取采购行税率时，明细已经写成 0% 会保持 0%，不再当成没填而改成 13%。一行都没给税率时，仍用 13%。',
+  'pages.dashboard.updateLog.entries.confirm-line-location-master.title': '确认出入库时库位编码取库位主数据',
+  'pages.dashboard.updateLog.entries.confirm-line-location-master.description':
+    '生产领料、销售出库、采购入库、销售退货、其他出入库和借料在确认时，库位编码改为库位主数据上的编码。主数据没有编码时确认失败，不再写成占位编码。主数量不大于 0 时提示「确认主数量须大于 0」。',
   'pages.dashboard.updateLog.entries.spec235-bom-delete-revise.title': '另存后被删子件不会回到新版本',
   'pages.dashboard.updateLog.entries.spec235-bom-delete-revise.description':
     '键盘删除子件后另存，会给拥有该行的父件升版。新版本只保留还在的子件；根上最后一个子件删掉后，升版复制出来的旧行会被清掉。没有删除且明细相同则不升版。已审核清单的工具栏删除按钮仍然隐藏。',

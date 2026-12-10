@@ -44,10 +44,14 @@ def resolve_purchase_line_tax_rate_percent(
     line_tax_rate: Any = None,
     header_tax_rate: Any = None,
 ) -> Decimal:
-    """行税率优先（百分比或小数均可）。显式 0 保持 0；仅缺失/None 用头税率。"""
-    if line_tax_rate is not None:
-        return normalize_po_tax_rate_to_percent(line_tax_rate)
-    return normalize_po_tax_rate_to_percent(header_tax_rate)
+    """行税率优先（百分比或小数均可）。显式 0 保持 0；仅缺失时用头税率，再没有则为 0。"""
+    from apps.kuaizhizao.utils.purchase_order_line_amounts import coalesce_purchase_tax_percent
+
+    return coalesce_purchase_tax_percent(
+        line_tax_rate,
+        header_tax_rate,
+        default=Decimal("0"),
+    )
 
 
 def coerce_purchase_order_display_unit_price(raw: Any, price_places: int) -> Decimal | None:

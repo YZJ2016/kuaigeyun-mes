@@ -360,3 +360,235 @@ class WorkOrderTreeService:
                 )
             )
         return result
+
+    def compose_list_forest(
+        self,
+        rows: List[WorkOrderListResponse],
+    ) -> List[WorkOrderListResponse]:
+        """列表树：工单组、BOM 层级、拆分/返工/委外都在这里组好。"""
+        import re
+
+        from apps.kuaizhizao.services.work_order_operation_steps import (
+            as_route_only_operation_steps,
+        )
+
+        split_code = re.compile(r"^(.+)-(\d{3})$")
+
+        def flatten(nodes: List[WorkOrderListResponse]) -> List[WorkOrderListResponse]:
+            out: List[WorkOrderListResponse] = []
+            for node in nodes:
+                children = list(node.children or [])
+                out.append(node.model_copy(update={"children": None}))
+                out.extend(flatten(children))
+            return out
+
+        flat = flatten(list(rows))
+        by_id = {int(row.id): row for row in flat}
+        changed = True
+        while changed:
+            changed = False
+            for row in list(by_id.values()):
+                if row.work_order_group_id is not None or row.parent_work_order_id is None:
+                    continue
+                parent = by_id.get(int(row.parent_work_order_id))
+                if parent is None or parent.work_order_group_id is None:
+                    continue
+                updated = row.model_copy(
+                    update={"work_order_group_id": int(parent.work_order_group_id)}
+                )
+                by_id[int(row.id)] = updated
+                changed = True
+        flat = list(by_id.values())
+        grouped: dict[int, List[WorkOrderListResponse]] = defaultdict(list)
+        ungrouped: List[WorkOrderListResponse] = []
+        for row in flat:
+            if row.work_order_group_id is not None:
+                grouped[int(row.work_order_group_id)].append(row)
+            else:
+                ungrouped.append(row)
+
+        def sort_children(children: List[WorkOrderListResponse]) -> None:
+            children.sort(
+                key=lambda item: (
+                    {"split": 0, "rework": 1, "outsource": 2}.get(item.row_kind or "split", 3),
+                    item.code or "",
+                )
+            )
+
+        def attach_family(
+            row_by_id: dict[int, WorkOrderListResponse],
+            member_ids: set[int],
+        ) -> set[int]:
+            row_by_code = {str(row.code): row for row in row_by_id.values() if row.code}
+            child_ids: set[int] = set()
+
+            def attach(parent: WorkOrderListResponse, child: WorkOrderListResponse) -> None:
+                if child.id == parent.id:
+                    return
+                existing = list(parent.children or [])
+                if any(item.id == child.id for item in existing):
+                    child_ids.add(int(child.id))
+                    return
+                kind = child.row_kind or "split"
+                own_steps = list(child.operation_steps or [])
+                step_dicts = [
+                    step if isinstance(step, dict) else {
+                        "name": getattr(step, "name", "") or "",
+                        "sequence": getattr(step, "sequence", 0) or 0,
+                    }
+                    for step in own_steps
+                ]
+                parent_steps = [
+                    step if isinstance(step, dict) else {
+                        "name": getattr(step, "name", "") or "",
+                        "sequence": getattr(step, "sequence", 0) or 0,
+                    }
+                    for step in list(parent.operation_steps or [])
+                ]
+                steps = step_dicts
+                if not steps and kind == "split":
+                    steps = as_route_only_operation_steps(parent_steps)
+                attached = child.model_copy(
+                    update={
+                        "row_kind": kind,
+                        "parent_work_order_id": parent.id,
+                        "operation_steps": steps or None,
+                    }
+                )
+                parent.children = [*existing, attached]
+                row_by_id[int(child.id)] = attached
+                child_ids.add(int(child.id))
+
+            for row in list(row_by_id.values()):
+                if int(row.id) not in member_ids:
+                    continue
+                if (row.row_kind or "") == "work_order_group":
+                    continue
+                parent = None
+                if row.parent_work_order_id is not None and int(row.parent_work_order_id) in member_ids:
+                    parent = row_by_id.get(int(row.parent_work_order_id))
+                if parent is None and row.code and (row.row_kind or "work_order") in ("split", "work_order"):
+                    match = split_code.match(str(row.code))
+                    if match:
+                        parent = row_by_code.get(match.group(1))
+                if parent is not None:
+                    attach(parent, row)
+            return child_ids
+
+        def attach_bom(
+            row_by_id: dict[int, WorkOrderListResponse],
+            member_ids: set[int],
+            split_child_ids: set[int],
+        ) -> set[int]:
+            bom_child_ids: set[int] = set()
+            for row in list(row_by_id.values()):
+                if int(row.id) not in member_ids or int(row.id) in split_child_ids:
+                    continue
+                bom_parent_id = row.bom_parent_work_order_id
+                if bom_parent_id is None or int(bom_parent_id) not in member_ids:
+                    continue
+                parent = row_by_id.get(int(bom_parent_id))
+                if parent is None:
+                    continue
+                existing = list(parent.children or [])
+                parent.children = [
+                    *existing,
+                    row.model_copy(
+                        update={
+                            "row_kind": row.row_kind or "work_order",
+                            "list_tree_depth": (parent.list_tree_depth or 1) + 1,
+                        }
+                    ),
+                ]
+                bom_child_ids.add(int(row.id))
+            return bom_child_ids
+
+        def apply_depth(row: WorkOrderListResponse, depth: int) -> None:
+            row.list_tree_depth = depth
+            children = list(row.children or [])
+            if not children:
+                return
+            sort_children(children)
+            row.children = children
+            for child in children:
+                apply_depth(child, depth + 1)
+
+        group_nodes: List[WorkOrderListResponse] = []
+        for group_id, members in grouped.items():
+            row_by_id = {
+                int(member.id): member.model_copy(update={"children": None})
+                for member in members
+            }
+            member_ids = set(row_by_id)
+            split_child_ids = attach_family(row_by_id, member_ids)
+            bom_child_ids = attach_bom(row_by_id, member_ids, split_child_ids)
+            attached_ids = split_child_ids | bom_child_ids
+            roots = [
+                row
+                for row in row_by_id.values()
+                if int(row.id) in member_ids and int(row.id) not in attached_ids
+            ]
+            roots.sort(
+                key=lambda item: (
+                    0 if item.group_role == "root" else 1,
+                    item.code or "",
+                )
+            )
+            for root in roots:
+                apply_depth(root, 1)
+            if not roots:
+                continue
+            group_code = next((m.group_code for m in members if m.group_code), f"WG-{group_id}")
+            group_name = next(
+                (str(m.group_name).strip() for m in members if str(m.group_name or "").strip()),
+                "",
+            )
+            root_member = next((m for m in members if m.group_role == "root"), None)
+            work_order_members = [
+                m for m in members if (m.row_kind or "work_order") == "work_order"
+            ]
+            is_peer = root_member is None and len(work_order_members) > 1
+            if group_name:
+                display_name = group_name
+            elif root_member is not None:
+                display_name = (
+                    f"{root_member.product_name or root_member.product_code or group_code} 工单组"
+                )
+            else:
+                display_name = f"平级工单组（{len(members)} 张）"
+            group_nodes.append(
+                WorkOrderListResponse(
+                    id=-int(group_id),
+                    uuid=f"work-order-group-{group_id}",
+                    code=group_code,
+                    name=display_name,
+                    product_name=display_name,
+                    quantity=Decimal("0"),
+                    production_mode="—",
+                    status="",
+                    created_at=members[0].created_at,
+                    row_kind="work_order_group",
+                    group_code=group_code,
+                    group_name=group_name or None,
+                    work_order_group_id=int(group_id),
+                    member_count=len(work_order_members),
+                    group_layout="peer" if is_peer else "bom_tree",
+                    list_tree_depth=0,
+                    children=roots,
+                )
+            )
+        group_nodes.sort(key=lambda item: item.code or "")
+
+        ungrouped_by_id = {
+            int(row.id): row.model_copy(update={"children": None}) for row in ungrouped
+        }
+        ungrouped_ids = set(ungrouped_by_id)
+        ungrouped_child_ids = attach_family(ungrouped_by_id, ungrouped_ids)
+        ungrouped_roots = [
+            row
+            for row in ungrouped_by_id.values()
+            if int(row.id) not in ungrouped_child_ids
+        ]
+        for root in ungrouped_roots:
+            apply_depth(root, 0)
+        return [*group_nodes, *ungrouped_roots]

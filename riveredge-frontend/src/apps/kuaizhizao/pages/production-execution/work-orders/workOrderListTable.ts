@@ -15,12 +15,7 @@ import { parseSalesReportDateRange } from '../../../services/reports'
 import { swallowRequestCancellation } from '../../../../../utils/requestCancellation'
 import { resolveWorkOrderListStatusFilter } from '../../../utils/workOrderLifecycle'
 import { workOrderApi } from '../../../services/production'
-import {
-  buildWorkOrderGroupForest,
-  flattenWorkOrderListRows,
-} from './workOrderListGroupTree'
 import type { WorkOrderListRow } from './workOrderListTreeTypes'
-import { asRouteOnlyWorkOrderOperationSteps } from './workOrderOperationSteps'
 
 export const WORK_ORDER_LIST_TANSTACK_PREFIX = ['kuaizhizao', 'work-orders', 'list'] as const
 
@@ -195,169 +190,14 @@ function tenantIdForSnapshot(): string {
   }
 }
 
-const SPLIT_CHILD_CODE = /^(.+)-(\d{3})$/
-
-/**
- * 拆分子行 / 返工单 / 委外单通常不带 work_order_group_id，需从父工单继承以便留在组树内展示。
- * 多级拆分时沿 parent 链迭代传递，避免孙单因父行本身也是拆分子行而丢组。
- */
-function propagateWorkOrderGroupIdFromParent(flat: WorkOrderListRow[]): WorkOrderListRow[] {
-  const rows = flat.map((row) => ({ ...row }))
-  const byId = new Map<number, WorkOrderListRow>()
-  for (const row of rows) {
-    if (row.id != null) byId.set(Number(row.id), row)
-  }
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const row of rows) {
-      if (row.work_order_group_id != null || row.parent_work_order_id == null) continue
-      const parent = byId.get(Number(row.parent_work_order_id))
-      if (parent?.work_order_group_id == null) continue
-      row.work_order_group_id = Number(parent.work_order_group_id)
-      changed = true
-    }
-  }
-  return rows
-}
-
-/** 仅拆分子行在自身无工序摘要时继承主工单路线名（无进度）；BOM 子工单不得继承上级成品工序 */
-function inheritOperationStepsFromParent(rows: WorkOrderListRow[]): WorkOrderListRow[] {
-  return rows.map((row) => {
-    if (!Array.isArray(row.children) || row.children.length === 0) {
-      return row
-    }
-    const children = row.children.map((child: WorkOrderListRow) => {
-      const kind = child.row_kind || 'work_order'
-      const ownSteps =
-        Array.isArray(child.operation_steps) && child.operation_steps.length > 0
-          ? child.operation_steps
-          : undefined
-      if (ownSteps) {
-        return { ...child, operation_steps: ownSteps }
-      }
-      if (kind === 'split') {
-        return {
-          ...child,
-          operation_steps: asRouteOnlyWorkOrderOperationSteps(row.operation_steps),
-        }
-      }
-      return child
-    })
-    return {
-      ...row,
-      children: inheritOperationStepsFromParent(children),
-    }
-  })
-}
-
-function normalizeUngroupedWorkOrderTree(rows: WorkOrderListRow[]): WorkOrderListRow[] {
-  if (!rows.length) return []
-
-  const rowById = new Map<number, WorkOrderListRow>()
-  const rowByCode = new Map<string, WorkOrderListRow>()
-  for (const row of rows) {
-    if (row.id == null) continue
-    const copy = { ...row, children: undefined as WorkOrderListRow[] | undefined }
-    rowById.set(Number(row.id), copy)
-    if (row.code) rowByCode.set(String(row.code), copy)
-  }
-
-  const childIds = new Set<number>()
-
-  const attachChild = (parent: WorkOrderListRow, child: WorkOrderListRow) => {
-    if (child.id == null || parent.id == null || child.id === parent.id) return
-    if (parent.children?.some((c) => c.id === child.id)) {
-      childIds.add(Number(child.id))
-      return
-    }
-    const kind = child.row_kind || 'split'
-    const ownSteps =
-      Array.isArray(child.operation_steps) && child.operation_steps.length > 0
-        ? child.operation_steps
-        : undefined
-    child.row_kind = kind
-    child.parent_work_order_id = parent.id
-    if (!ownSteps && kind === 'split') {
-      child.operation_steps = asRouteOnlyWorkOrderOperationSteps(parent.operation_steps)
-    }
-    if (!parent.children) parent.children = []
-    parent.children.push(child)
-    childIds.add(Number(child.id))
-  }
-
-  for (const row of rowById.values()) {
-    let parent: WorkOrderListRow | undefined
-    const parentId = row.parent_work_order_id
-    if (parentId != null) {
-      parent = rowById.get(Number(parentId))
-    }
-    if (!parent && row.code) {
-      const match = SPLIT_CHILD_CODE.exec(String(row.code))
-      if (match) {
-        parent = rowByCode.get(match[1])
-      }
-    }
-    if (parent) {
-      attachChild(parent, row)
-    }
-  }
-
-  const sortChildren = (children: WorkOrderListRow[]) => {
-    children.sort((a, b) => {
-      const order = (row: WorkOrderListRow) => {
-        const kind = row.row_kind || 'split'
-        if (kind === 'split') return 0
-        if (kind === 'rework') return 1
-        if (kind === 'outsource') return 2
-        return 3
-      }
-      const kindDiff = order(a) - order(b)
-      return kindDiff !== 0 ? kindDiff : String(a.code ?? '').localeCompare(String(b.code ?? ''))
-    })
-  }
-
-  const applyDepth = (row: WorkOrderListRow, depth: number) => {
-    row.list_tree_depth = depth
-    if (!row.children?.length) return
-    sortChildren(row.children)
-    for (const child of row.children) applyDepth(child, depth + 1)
-  }
-
-  const roots = [...rowById.values()].filter((row) => row.id == null || !childIds.has(Number(row.id)))
-  for (const root of roots) {
-    applyDepth(root, 0)
-  }
-  return roots
-}
-
-/**
- * 将列表行组装为 ProTable 树形 dataSource：
- * - 有 work_order_group_id 的按组建树（组 → BOM → 拆分子行）
- * - 无组的按 parent_work_order_id / 编码 xxx-NNN 挂拆分子行
- */
+/** 列表树由后端组好：工单组、BOM、拆分、返工、委外。 */
 export function normalizeWorkOrderListTreeData(rows: WorkOrderListRow[]): WorkOrderListRow[] {
-  if (!rows?.length) return []
-
-  const flat = propagateWorkOrderGroupIdFromParent(
-    flattenWorkOrderListRows(rows).map((row) => ({
-      ...row,
-      row_kind: row.row_kind || 'work_order',
-    }))
-  )
-
-  const groupedFlat = flat.filter((r) => r.work_order_group_id != null && r.id != null)
-  const ungroupedFlat = flat.filter((r) => r.work_order_group_id == null)
-
-  const groupForest = buildWorkOrderGroupForest(groupedFlat)
-  const ungroupedRoots = normalizeUngroupedWorkOrderTree(ungroupedFlat)
-
-  return inheritOperationStepsFromParent([...groupForest, ...ungroupedRoots])
+  return rows?.length ? rows : []
 }
 
 function listSnapshotStoragePrefix(): string {
-  /* v16：多级拆分默认展开 + 工序模板回落归档 */
-  return `riveredge.woList.v16:${tenantIdForSnapshot()}:`
+  /* v17：列表树由后端组好，不再复用前端组树快照 */
+  return `riveredge.woList.v17:${tenantIdForSnapshot()}:`
 }
 
 function listSnapshotStorageKey(queryKey: readonly unknown[]): string {

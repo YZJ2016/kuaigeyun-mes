@@ -203,13 +203,14 @@ class SalesInvoiceAuditService:
                 tenant_id, invoice_id, user_id
             )
             if str(invoice_row.status or "").strip() == "已审核":
-                from apps.kuaicaiwu.services.sales_invoice_receivable_auto import (
-                    ensure_receivable_after_sales_invoice_approved,
+                from apps.kuaicaiwu.services.finance_approval_completion import (
+                    complete_finance_document_approval,
                 )
 
-                await ensure_receivable_after_sales_invoice_approved(
+                await complete_finance_document_approval(
                     tenant_id=tenant_id,
-                    invoice_id=invoice_id,
+                    node_key="sales_invoice",
+                    doc_id=invoice_id,
                     user_id=user_id,
                 )
         return out

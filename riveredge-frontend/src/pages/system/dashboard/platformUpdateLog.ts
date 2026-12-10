@@ -44,6 +44,27 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'work-order-list-tree-and-report-cap',
+    date: '2026-12-10',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.work-order-list-tree-and-report-cap.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.work-order-list-tree-and-report-cap.description',
+  },
+  {
+    id: 'purchase-line-explicit-zero-tax',
+    date: '2026-12-10',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-line-explicit-zero-tax.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.purchase-line-explicit-zero-tax.description',
+  },
+  {
+    id: 'confirm-line-location-master',
+    date: '2026-12-10',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.confirm-line-location-master.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.confirm-line-location-master.description',
+  },
+  {
     id: 'spec236-empty-data-save-r01',
     date: '2026-12-10',
     type: 'fix',

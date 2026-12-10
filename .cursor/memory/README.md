@@ -30,6 +30,11 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 工位工时计时、暂停含停机、多次报工翻倍 | `features/station-work-hours-timer.md` |
 | 工序暂停与 PC/移动对齐、停机原因码 | `features/station-pause-cross-client.md` |
 | 生产入库待入库筛出退料、待退料混入 | `features/inbound-hub-pending-excludes-returns.md` |
+| 确认落行、库位占位、确认主数量 | `features/confirm-line-plan.md` |
+| 采购行税率、0% 被改成 13%、coalesce_purchase_tax_percent | `features/purchase-line-tax-rate.md` |
+| 工单拆分状态、已拆分主单开工 | `features/work-order-execution-status.md` |
+| 发票审核立账、complete_finance_document_approval | `features/finance-approval-completion.md` |
+| 下游占用、草稿占用、可下推余量 | `features/downstream-draft-occupancy.md` |
 | 返工单起始工序不显示、返工报工起始工序 | `features/rework-order-start-operation-display.md` |
 | 生产工单二次拆分、列表看不到子单、拆分子单进度串、拆分完工进度 0% | `features/work-order-nested-split-list-tree.md` |
 | 需求计算 BOM 版本、下推工单 BOM 不一致、MRP 齐套版本 | `features/mrp-work-order-bom-snapshot.md` |
@@ -193,6 +198,11 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 
 | slug | 标题 | domain | 状态 |
 |------|------|--------|------|
+| `features/confirm-line-plan.md` | 确认落行：库位编码与主副数量 | kuaizhizao-warehouse | 已交付 |
+| `features/purchase-line-tax-rate.md` | 采购行税率保留显式 0 | kuaizhizao-purchase | 已交付 |
+| `features/work-order-execution-status.md` | 工单拆分与开工状态资格 | kuaizhizao-shopfloor | 已交付 |
+| `features/finance-approval-completion.md` | 发票审核通过后的立账入口 | kuaicaiwu | 已交付 |
+| `features/downstream-draft-occupancy.md` | 下游占用状态判断 | kuaizhizao-purchase | 已交付 |
 | `features/kuaioa-annual-payroll-stats-import.md` | 年度工资统计车间联动与月度工资导入 | kuaioa-hr | 已交付 |
 | `features/app-enable-disable-perf.md` | 应用启用/禁用增量权限同步 | core-platform | 已交付 |
 | `features/funide-oa-rd-electronics-structure-menu.md` | 定制研发电子/结构菜单 | funide-oa | 已交付 |

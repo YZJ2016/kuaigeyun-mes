@@ -1254,13 +1254,14 @@ class PurchaseInvoiceService(AppBaseService[PurchaseInvoice]):
         async def _after_approve(resp: PurchaseInvoiceResponse) -> PurchaseInvoiceResponse:
             if rejection_reason:
                 return resp
-            from apps.kuaicaiwu.services.purchase_invoice_payable_auto import (
-                ensure_payable_after_purchase_invoice_approved,
+            from apps.kuaicaiwu.services.finance_approval_completion import (
+                complete_finance_document_approval,
             )
 
-            await ensure_payable_after_purchase_invoice_approved(
+            await complete_finance_document_approval(
                 tenant_id=tenant_id,
-                invoice_id=invoice_id,
+                node_key="purchase_invoice",
+                doc_id=invoice_id,
                 user_id=approved_by,
             )
             return await self.get_purchase_invoice_by_id(tenant_id, invoice_id)

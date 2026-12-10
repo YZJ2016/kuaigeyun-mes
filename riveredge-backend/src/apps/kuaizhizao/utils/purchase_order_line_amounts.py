@@ -12,7 +12,7 @@ def coalesce_purchase_tax_percent(
     *candidates: Any,
     default: Decimal = DEFAULT_PURCHASE_TAX_RATE_PERCENT,
 ) -> Decimal:
-    """取第一个大于 0 的税率（小数或百分比均可）。都没有时用默认 13%。"""
+    """取第一个已经给出的税率，显式 0 保持 0。都没有给出时用默认 13%。"""
     from apps.kuaicaiwu.services.purchase_settlement import (
         normalize_po_tax_rate_to_percent,
     )
@@ -20,9 +20,7 @@ def coalesce_purchase_tax_percent(
     for raw in candidates:
         if raw is None or raw == "":
             continue
-        pct = normalize_po_tax_rate_to_percent(raw)
-        if pct > 0:
-            return pct
+        return normalize_po_tax_rate_to_percent(raw)
     return default
 
 

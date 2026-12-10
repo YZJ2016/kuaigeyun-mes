@@ -448,3 +448,25 @@ def assert_work_order_capability(
     if not cap.allowed:
         msg = CAPABILITY_REASON_MESSAGES.get(cap.reason or "", cap.reason or "操作不允许")
         raise BusinessLogicError(msg)
+
+
+def assert_work_order_split_status(wo: Any) -> bool:
+    """状态是否允许拆分。已拆分主单返回 True，表示按剩余数量继续拆。"""
+    status = getattr(wo, "status", None)
+    raw = status or ""
+    if raw == "split":
+        return True
+    if raw not in ("draft", "released"):
+        raise BusinessLogicError(
+            f"只能拆分草稿、已下达或已拆分（有剩余数量）的工单，当前状态：{status}"
+        )
+    return False
+
+
+def assert_work_order_can_start(wo: Any) -> None:
+    """已下达或执行中的工单才能开工。已拆分主单不能开工。"""
+    status = getattr(wo, "status", None) or ""
+    if status == "split":
+        raise BusinessLogicError("已拆分主工单不可开工，请将剩余数量拆分为子工单后由子工单执行")
+    if status not in ("released", "in_progress"):
+        raise BusinessLogicError("需要先下达工单才能开工")

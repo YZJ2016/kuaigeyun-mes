@@ -57,10 +57,8 @@ def test_explicit_zero_line_tax_does_not_fall_back_to_header():
         display_unit_price=None,
         purchase_order_item_id=None,
     )
-    _excl, tax_fb, _gross = compute_purchase_receipt_line_settlement_amounts(
-        receipt, missing, {}
-    )
-    assert tax_fb == Decimal("13.00")
+    with pytest.raises(ValueError, match="采购入库明细税率不能为空"):
+        compute_purchase_receipt_line_settlement_amounts(receipt, missing, {})
 
 
 def test_normalize_po_tax_rate_decimal_to_percent():

@@ -154,6 +154,11 @@ from apps.kuaizhizao.schemas.warehouse import (
 from apps.common.base_service import AppBaseService
 from apps.kuaizhizao.services.inspection_policy_service import assert_oqc_before_sales_delivery_confirm
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
+from apps.kuaizhizao.services.downstream_draft_occupancy import (
+    purchase_receipt_draft_occupies,
+    purchase_receipt_not_void,
+    sales_delivery_not_void,
+)
 from infra.services.business_config_service import BusinessConfigService
 from infra.models.user import User
 
@@ -805,6 +810,39 @@ async def _load_document_line_materials(
     return {int(row.id): row for row in rows}
 
 
+async def _write_confirm_location(
+    item_update: Dict[str, Any],
+    *,
+    tenant_id: int,
+    warehouse_id: Optional[int],
+    location_id: Optional[int],
+    location_code: Optional[str],
+    material_label: str,
+    direction_label: str,
+    accept_code_without_id: bool = False,
+) -> None:
+    """确认落行的库位写入。有 id 时编码来自主数据，不写占位编码。"""
+    from apps.kuaizhizao.services.confirm_line_plan import (
+        StorageLocationLookup,
+        plan_confirm_location,
+    )
+
+    write = await plan_confirm_location(
+        tenant_id=tenant_id,
+        warehouse_id=warehouse_id,
+        location_id=location_id,
+        location_code=location_code,
+        material_label=material_label,
+        direction_label=direction_label,
+        lookup=StorageLocationLookup(),
+        accept_code_without_id=accept_code_without_id,
+    )
+    if write is None:
+        return
+    item_update["location_id"] = write.location_id
+    item_update["location_code"] = write.location_code
+
+
 def _apply_confirm_ledger_quantities_to_item_update(
     item_update: Dict[str, Any],
     item_data: Any,
@@ -812,13 +850,16 @@ def _apply_confirm_ledger_quantities_to_item_update(
     quantity_field: str,
 ) -> None:
     """确认体 primary/secondary → 行主数量 + aux_quantity（与库存台账口径一致）。"""
-    if getattr(item_data, "primary_quantity", None) is not None:
-        qty = Decimal(str(item_data.primary_quantity))
-        if qty <= 0:
-            raise BusinessLogicError("确认主数量须大于 0")
-        item_update[quantity_field] = qty
-    if getattr(item_data, "secondary_quantity", None) is not None:
-        item_update["aux_quantity"] = Decimal(str(item_data.secondary_quantity))
+    from apps.kuaizhizao.services.confirm_line_plan import confirm_line_quantities
+
+    primary, secondary = confirm_line_quantities(
+        primary_quantity=getattr(item_data, "primary_quantity", None),
+        secondary_quantity=getattr(item_data, "secondary_quantity", None),
+    )
+    if primary is not None:
+        item_update[quantity_field] = primary
+    if secondary is not None:
+        item_update["aux_quantity"] = secondary
 
 
 async def _enrich_other_doc_item_responses_ledger(
@@ -2196,9 +2237,7 @@ async def _sum_pending_purchase_receipt_qty_for_po_item(
         if rid is None:
             continue
         status = str(row.get("status") or "").strip()
-        if status in _PURCHASE_RECEIPT_VOID_STATUSES:
-            continue
-        if status in _PURCHASE_RECEIPT_CONFIRMED_STATUSES:
+        if not purchase_receipt_draft_occupies(status):
             continue
         pending_receipt_ids.add(int(rid))
 
@@ -2273,9 +2312,7 @@ async def occupied_purchase_receipt_qty_by_po_item_ids(
     occupying_receipt_ids: List[int] = []
     for rid in receipt_id_set:
         status = status_by_receipt_id.get(rid, "")
-        if status in _PURCHASE_RECEIPT_VOID_STATUSES:
-            continue
-        if status in _PURCHASE_RECEIPT_CONFIRMED_STATUSES:
+        if not purchase_receipt_draft_occupies(status):
             continue
         occupying_receipt_ids.append(rid)
 
@@ -2367,9 +2404,7 @@ async def occupied_purchase_receipt_aux_qty_by_po_item_ids(
     occupying_receipt_ids: List[int] = []
     for rid in receipt_id_set:
         status = status_by_receipt_id.get(rid, "")
-        if status in _PURCHASE_RECEIPT_VOID_STATUSES:
-            continue
-        if status in _PURCHASE_RECEIPT_CONFIRMED_STATUSES:
+        if not purchase_receipt_draft_occupies(status):
             continue
         occupying_receipt_ids.append(rid)
 
@@ -2422,7 +2457,7 @@ async def occupied_purchase_receipt_qty_by_notice_item_ids(
     occupying_ids = {
         int(row["id"])
         for row in status_rows
-        if str(row.get("status") or "").strip() not in _PURCHASE_RECEIPT_VOID_STATUSES
+        if purchase_receipt_not_void(str(row.get("status") or ""))
     }
     occupied: dict[int, Decimal] = {}
     for row in item_rows:
@@ -2463,7 +2498,7 @@ async def occupied_purchase_receipt_aux_qty_by_notice_item_ids(
     occupying_ids = {
         int(row["id"])
         for row in status_rows
-        if str(row.get("status") or "").strip() not in _PURCHASE_RECEIPT_VOID_STATUSES
+        if purchase_receipt_not_void(str(row.get("status") or ""))
     }
     occupied: dict[int, Decimal] = {}
     for row in item_rows:
@@ -2507,7 +2542,7 @@ async def occupied_sales_delivery_qty_by_notice_item_ids(
     occupying_ids = {
         int(row["id"])
         for row in status_rows
-        if str(row.get("status") or "").strip() not in _SALES_DELIVERY_VOID_STATUSES
+        if sales_delivery_not_void(str(row.get("status") or ""))
     }
     occupied: dict[int, Decimal] = {}
     for row in item_rows:
@@ -2548,7 +2583,7 @@ async def occupied_sales_delivery_aux_qty_by_notice_item_ids(
     occupying_ids = {
         int(row["id"])
         for row in status_rows
-        if str(row.get("status") or "").strip() not in _SALES_DELIVERY_VOID_STATUSES
+        if sales_delivery_not_void(str(row.get("status") or ""))
     }
     occupied: dict[int, Decimal] = {}
     for row in item_rows:
@@ -4441,13 +4476,17 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         item_update: Dict[str, Any],
     ) -> None:
         """生产领料多批分摊：更新首行并按批克隆追加明细。"""
-        qty_eps = Decimal("0.0001")
-        alloc_sum = sum((q for _, q in cleaned_allocs), Decimal(0))
-        if abs(alloc_sum - target_qty) > qty_eps:
-            raise ValidationError(
-                f"物料 {item.material_code} 多批分摊合计({alloc_sum})须等于本行发料量({target_qty})"
-            )
-        first_batch, first_qty = cleaned_allocs[0]
+        from apps.kuaizhizao.services.confirm_line_plan import plan_batch_split
+
+        plan = plan_batch_split(
+            allocations=cleaned_allocs,
+            target_quantity=target_qty,
+            material_label=item.material_code or str(item.material_id),
+            quantity_name="发料量",
+            location_id=item_update.get("location_id", item.location_id),
+            location_code=item_update.get("location_code", item.location_code),
+        )
+        first_batch, first_qty = plan.first.batch_number, plan.first.quantity
         item_update["batch_number"] = first_batch
         item_update["required_quantity"] = first_qty
         item_update["picked_quantity"] = first_qty
@@ -4464,7 +4503,8 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         next_line_no = await next_component_line_no(
             ProductionPickingItem, tenant_id, fk_field="picking_id", header_id=picking_id
         )
-        for offset, (batch_no, qty) in enumerate(cleaned_allocs[1:]):
+        for offset, draft in enumerate(plan.drafts):
+            batch_no, qty = draft.batch_number, draft.quantity
             production_date, expiry_date = await batch_date_pair(
                 tenant_id, int(item.material_id), batch_no
             )
@@ -4517,17 +4557,15 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     item_data.warehouse_id,
                     item_data.warehouse_name,
                 )
-            if item_data.location_id:
-                item_update["location_id"] = item_data.location_id
-                # 库位编码取库位主数据（顺带校验归属本仓），不再写「库位{id}」占位
-                _, item_update["location_code"] = await _resolve_line_location_pair(
-                    tenant_id,
-                    warehouse_id=item_update.get("warehouse_id") or item.warehouse_id,
-                    location_id=item_data.location_id,
-                    location_code=None,
-                    material_label=item.material_code or str(item.material_id),
-                    direction_label="出库",
-                )
+            await _write_confirm_location(
+                item_update,
+                tenant_id=tenant_id,
+                warehouse_id=item_update.get("warehouse_id") or item.warehouse_id,
+                location_id=item_data.location_id,
+                location_code=item_data.location_code,
+                material_label=item.material_code or str(item.material_id),
+                direction_label="出库",
+            )
             if item_data.serial_numbers is not None:
                 item_update["serial_numbers"] = json.dumps(item_data.serial_numbers)
 
@@ -10833,10 +10871,14 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                             item_updates["location_id"] = None
                             item_updates["location_code"] = None
                         else:
-                            item_updates["location_id"] = int(line.location_id)
-                            item_updates["location_code"] = (
-                                str(line.location_code or "").strip()
-                                or f"库位{line.location_id}"
+                            await _write_confirm_location(
+                                item_updates,
+                                tenant_id=tenant_id,
+                                warehouse_id=item_updates.get("warehouse_id") or item.warehouse_id,
+                                location_id=int(line.location_id),
+                                location_code=None,
+                                material_label=item.material_code or str(item.material_id),
+                                direction_label="出库",
                             )
                     elif "location_code" in line_fields:
                         code = str(line.location_code or "").strip()
@@ -13173,13 +13215,17 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         item_update: Dict[str, Any],
     ) -> None:
         """销售出库多批分摊：更新首行并按批克隆追加明细。"""
-        qty_eps = Decimal("0.0001")
-        alloc_sum = sum((q for _, q in cleaned_allocs), Decimal(0))
-        if abs(alloc_sum - target_qty) > qty_eps:
-            raise ValidationError(
-                f"物料 {item.material_code} 多批分摊合计({alloc_sum})须等于本行出库量({target_qty})"
-            )
-        first_batch, first_qty = cleaned_allocs[0]
+        from apps.kuaizhizao.services.confirm_line_plan import plan_batch_split
+
+        plan = plan_batch_split(
+            allocations=cleaned_allocs,
+            target_quantity=target_qty,
+            material_label=item.material_code or str(item.material_id),
+            quantity_name="出库量",
+            location_id=item_update.get("location_id", item.location_id),
+            location_code=item_update.get("location_code", item.location_code),
+        )
+        first_batch, first_qty = plan.first.batch_number, plan.first.quantity
         unit_price = Decimal(str(item.unit_price or 0))
         from apps.kuaizhizao.constants.price_type import normalize_price_type
         from apps.kuaizhizao.utils.sales_price_amount import stored_sales_line_amount
@@ -13200,7 +13246,8 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
             tenant_id=tenant_id, id=item.id, delivery_id=delivery_id
         ).update(**item_update)
         item = await SalesDeliveryItem.get(tenant_id=tenant_id, id=item.id)
-        for batch_no, qty in cleaned_allocs[1:]:
+        for draft in plan.drafts:
+            batch_no, qty = draft.batch_number, draft.quantity
             await SalesDeliveryItem.create(
                 tenant_id=tenant_id,
                 delivery_id=delivery_id,
@@ -13267,14 +13314,16 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                     wid,
                     item_data.warehouse_name,
                 )
-            if item_data.location_id:
-                item_update["location_id"] = item_data.location_id
-                item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
-            elif item_data.location_code is not None:
-                code = str(item_data.location_code or "").strip()
-                item_update["location_code"] = code or None
-                if not code:
-                    item_update["location_id"] = None
+            await _write_confirm_location(
+                item_update,
+                tenant_id=tenant_id,
+                warehouse_id=item_update.get("warehouse_id") or item.warehouse_id,
+                location_id=item_data.location_id,
+                location_code=item_data.location_code,
+                material_label=item.material_code or str(item.material_id),
+                direction_label="出库",
+                accept_code_without_id=True,
+            )
             if item_data.serial_numbers is not None:
                 item_update["serial_numbers"] = json.dumps(item_data.serial_numbers)
 
@@ -16829,9 +16878,20 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                                 item_data.warehouse_id,
                                 item_data.warehouse_name,
                             )
-                        if item_data.location_id:
-                            item_update["location_id"] = item_data.location_id
-                            item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
+                        existing = await PurchaseReceiptItem.get_or_none(
+                            tenant_id=tenant_id, id=item_data.item_id, receipt_id=receipt_id
+                        )
+                        await _write_confirm_location(
+                            item_update,
+                            tenant_id=tenant_id,
+                            warehouse_id=item_update.get("warehouse_id")
+                            or getattr(existing, "warehouse_id", None),
+                            location_id=item_data.location_id,
+                            location_code=item_data.location_code,
+                            material_label=getattr(existing, "material_code", None)
+                            or str(item_data.item_id),
+                            direction_label="入库",
+                        )
                         if item_data.batch_number:
                             item_update["batch_number"] = item_data.batch_number
                         if item_data.serial_numbers:
@@ -16840,24 +16900,17 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                             item_update["expiry_date"] = item_data.expiry_date
                         if item_data.manufacturing_date:
                             item_update["manufacturing_date"] = item_data.manufacturing_date
-                        if item_data.primary_quantity is not None:
-                            qty = Decimal(str(item_data.primary_quantity))
-                            if qty <= 0:
-                                raise BusinessLogicError("确认入库主数量须大于 0")
-                            item_update["receipt_quantity"] = qty
-                            existing = await PurchaseReceiptItem.get_or_none(
-                                tenant_id=tenant_id, id=item_data.item_id, receipt_id=receipt_id
-                            )
-                            if existing is not None:
-                                unit_price = getattr(existing, "unit_price", None)
-                                if unit_price is not None:
-                                    item_update["total_amount"] = line_total_qty_unit_price(
-                                        qty, unit_price
-                                    )
-                        if getattr(item_data, "secondary_quantity", None) is not None:
-                            item_update["aux_quantity"] = Decimal(
-                                str(item_data.secondary_quantity)
-                            )
+                        _apply_confirm_ledger_quantities_to_item_update(
+                            item_update,
+                            item_data,
+                            quantity_field="receipt_quantity",
+                        )
+                        if "receipt_quantity" in item_update and existing is not None:
+                            unit_price = getattr(existing, "unit_price", None)
+                            if unit_price is not None:
+                                item_update["total_amount"] = line_total_qty_unit_price(
+                                    item_update["receipt_quantity"], unit_price
+                                )
 
                         if item_update:
                             await PurchaseReceiptItem.filter(
@@ -20034,9 +20087,20 @@ class SalesReturnService(AppBaseService[SalesReturn]):
                                 item_data.warehouse_id,
                                 item_data.warehouse_name,
                             )
-                        if item_data.location_id:
-                            item_update["location_id"] = item_data.location_id
-                            item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
+                        return_line = await SalesReturnItem.get_or_none(
+                            tenant_id=tenant_id, id=item_data.item_id, return_id=return_id
+                        )
+                        await _write_confirm_location(
+                            item_update,
+                            tenant_id=tenant_id,
+                            warehouse_id=item_update.get("warehouse_id")
+                            or getattr(return_line, "warehouse_id", None),
+                            location_id=item_data.location_id,
+                            location_code=item_data.location_code,
+                            material_label=getattr(return_line, "material_code", None)
+                            or str(item_data.item_id),
+                            direction_label="入库",
+                        )
                         if item_data.batch_number:
                             item_update["batch_number"] = item_data.batch_number
                         if item_data.expiry_date:
@@ -24235,9 +24299,19 @@ class OtherInboundService(AppBaseService[OtherInbound]):
                     for item_data in confirmation_data.items:
                         item_update = {}
                         # OtherInboundItem has no warehouse_id; the warehouse is stored on the header.
-                        if item_data.location_id:
-                            item_update["location_id"] = item_data.location_id
-                            item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
+                        inbound_line = await OtherInboundItem.get_or_none(
+                            tenant_id=tenant_id, id=item_data.item_id, inbound_id=inbound_id
+                        )
+                        await _write_confirm_location(
+                            item_update,
+                            tenant_id=tenant_id,
+                            warehouse_id=inbound.warehouse_id,
+                            location_id=item_data.location_id,
+                            location_code=item_data.location_code,
+                            material_label=getattr(inbound_line, "material_code", None)
+                            or str(item_data.item_id),
+                            direction_label="入库",
+                        )
                         if item_data.batch_number:
                             item_update["batch_number"] = item_data.batch_number
                         manufacturing_date = getattr(item_data, "manufacturing_date", None)
@@ -24945,9 +25019,14 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                             item_updates["location_id"] = None
                             item_updates["location_code"] = None
                         else:
-                            item_updates["location_id"] = int(line.location_id)
-                            item_updates["location_code"] = (
-                                str(line.location_code or "").strip() or f"库位{line.location_id}"
+                            await _write_confirm_location(
+                                item_updates,
+                                tenant_id=tenant_id,
+                                warehouse_id=item_updates.get("warehouse_id") or item.warehouse_id,
+                                location_id=int(line.location_id),
+                                location_code=None,
+                                material_label=item.material_code or str(item.material_id),
+                                direction_label="出库",
                             )
                     elif "location_code" in line_fields:
                         code = str(line.location_code or "").strip()
@@ -25082,13 +25161,17 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
         item_update: Dict[str, Any],
     ) -> None:
         """其他出库多批分摊：更新首行并按批克隆追加明细。"""
-        qty_eps = Decimal("0.0001")
-        alloc_sum = sum((q for _, q in cleaned_allocs), Decimal(0))
-        if abs(alloc_sum - target_qty) > qty_eps:
-            raise ValidationError(
-                f"物料 {item.material_code} 多批分摊合计({alloc_sum})须等于本行出库量({target_qty})"
-            )
-        first_batch, first_qty = cleaned_allocs[0]
+        from apps.kuaizhizao.services.confirm_line_plan import plan_batch_split
+
+        plan = plan_batch_split(
+            allocations=cleaned_allocs,
+            target_quantity=target_qty,
+            material_label=item.material_code or str(item.material_id),
+            quantity_name="出库量",
+            location_id=item_update.get("location_id", item.location_id),
+            location_code=item_update.get("location_code", item.location_code),
+        )
+        first_batch, first_qty = plan.first.batch_number, plan.first.quantity
         unit_price = Decimal(str(item.unit_price or 0))
         # 每个拆分行对应一个批号：生产日期 / 有效期按各自批号从批号档案取快照落到行上
         batch_dates = await load_batch_date_snapshots(
@@ -25111,7 +25194,8 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
             tenant_id=tenant_id, outbound_id=outbound_id
         ).values_list("line_no", flat=True)
         next_line_no = max((int(v or 0) for v in existing_line_nos), default=0)
-        for batch_no, qty in cleaned_allocs[1:]:
+        for draft in plan.drafts:
+            batch_no, qty = draft.batch_number, draft.quantity
             next_line_no += 1
             production_date, expiry_date = batch_dates.get(
                 normalize_batch_date_key(item.material_id, batch_no), (None, None)
@@ -25148,6 +25232,7 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
         items: List[OutboundConfirmationItem],
     ) -> None:
         """确认其他出库前写入库位/批号；多批分摊时按批拆明细。"""
+        header = await OtherOutbound.get_or_none(tenant_id=tenant_id, id=outbound_id)
         for item_data in items:
             item = await OtherOutboundItem.get_or_none(
                 tenant_id=tenant_id, id=item_data.item_id, outbound_id=outbound_id
@@ -25156,9 +25241,15 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                 raise NotFoundError(f"出库明细不存在: {item_data.item_id}")
 
             item_update: Dict[str, Any] = {}
-            if item_data.location_id:
-                item_update["location_id"] = item_data.location_id
-                item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
+            await _write_confirm_location(
+                item_update,
+                tenant_id=tenant_id,
+                warehouse_id=item.warehouse_id or getattr(header, "warehouse_id", None),
+                location_id=item_data.location_id,
+                location_code=item_data.location_code,
+                material_label=item.material_code or str(item.material_id),
+                direction_label="出库",
+            )
 
             cleaned_allocs = _clean_outbound_batch_allocations(item_data.batch_allocations)
             _apply_confirm_ledger_quantities_to_item_update(
@@ -26024,9 +26115,14 @@ class MaterialBorrowService(AppBaseService[MaterialBorrow]):
                             item_updates["location_id"] = None
                             item_updates["location_code"] = None
                         else:
-                            item_updates["location_id"] = int(line.location_id)
-                            item_updates["location_code"] = (
-                                str(line.location_code or "").strip() or f"库位{line.location_id}"
+                            await _write_confirm_location(
+                                item_updates,
+                                tenant_id=tenant_id,
+                                warehouse_id=item_updates.get("warehouse_id") or item.warehouse_id,
+                                location_id=int(line.location_id),
+                                location_code=None,
+                                material_label=item.material_code or str(item.material_id),
+                                direction_label="出库",
                             )
                     elif "location_code" in line_fields:
                         code = str(line.location_code or "").strip()
@@ -26132,13 +26228,17 @@ class MaterialBorrowService(AppBaseService[MaterialBorrow]):
         item_update: Dict[str, Any],
     ) -> None:
         """借料多批分摊：更新首行并按批克隆追加明细。"""
-        qty_eps = Decimal("0.0001")
-        alloc_sum = sum((q for _, q in cleaned_allocs), Decimal(0))
-        if abs(alloc_sum - target_qty) > qty_eps:
-            raise ValidationError(
-                f"物料 {item.material_code} 多批分摊合计({alloc_sum})须等于本行借出量({target_qty})"
-            )
-        first_batch, first_qty = cleaned_allocs[0]
+        from apps.kuaizhizao.services.confirm_line_plan import plan_batch_split
+
+        plan = plan_batch_split(
+            allocations=cleaned_allocs,
+            target_quantity=target_qty,
+            material_label=item.material_code or str(item.material_id),
+            quantity_name="借出量",
+            location_id=item_update.get("location_id", item.location_id),
+            location_code=item_update.get("location_code", item.location_code),
+        )
+        first_batch, first_qty = plan.first.batch_number, plan.first.quantity
         # 每个拆分行对应一个批号：生产日期 / 有效期按各自批号从批号档案取快照落到行上
         batch_dates = await load_batch_date_snapshots(
             tenant_id, [(item.material_id, batch_no) for batch_no, _ in cleaned_allocs]
@@ -26159,7 +26259,8 @@ class MaterialBorrowService(AppBaseService[MaterialBorrow]):
             tenant_id=tenant_id, borrow_id=borrow_id
         ).values_list("line_no", flat=True)
         next_line_no = max((int(v or 0) for v in existing_line_nos), default=0)
-        for batch_no, qty in cleaned_allocs[1:]:
+        for draft in plan.drafts:
+            batch_no, qty = draft.batch_number, draft.quantity
             next_line_no += 1
             production_date, expiry_date = batch_dates.get(
                 normalize_batch_date_key(item.material_id, batch_no), (None, None)
@@ -26209,9 +26310,15 @@ class MaterialBorrowService(AppBaseService[MaterialBorrow]):
                     item_data.warehouse_id,
                     item_data.warehouse_name,
                 )
-            if item_data.location_id:
-                item_update["location_id"] = item_data.location_id
-                item_update["location_code"] = item_data.location_code or f"库位{item_data.location_id}"
+            await _write_confirm_location(
+                item_update,
+                tenant_id=tenant_id,
+                warehouse_id=item_update.get("warehouse_id") or item.warehouse_id,
+                location_id=item_data.location_id,
+                location_code=item_data.location_code,
+                material_label=item.material_code or str(item.material_id),
+                direction_label="出库",
+            )
 
             cleaned_allocs = _clean_outbound_batch_allocations(item_data.batch_allocations)
 

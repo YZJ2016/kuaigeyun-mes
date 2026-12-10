@@ -529,7 +529,7 @@ class WorkOrderListResponse(BaseSchema):
     )
     row_kind: str = Field(
         default="work_order",
-        description="列表行类型：work_order（原工单）| split（拆分工单）| rework（返工单）| outsource（工序委外单）",
+        description="列表行类型：work_order | split | rework | outsource | work_order_group",
     )
     parent_work_order_id: Optional[int] = Field(None, description="原工单 ID（子行）")
     children: Optional[List["WorkOrderListResponse"]] = Field(
@@ -546,6 +546,9 @@ class WorkOrderListResponse(BaseSchema):
     group_name: Optional[str] = Field(None, description="工单组名称")
     group_role: Optional[str] = Field(None, description="组内角色 root/component/outsource_component")
     bom_parent_work_order_id: Optional[int] = Field(None, description="BOM 上级工单 ID")
+    group_layout: Optional[str] = Field(None, description="工单组布局 bom_tree/peer")
+    member_count: Optional[int] = Field(None, description="组内工单张数")
+    list_tree_depth: Optional[int] = Field(None, description="列表树深度")
     supply_mode: Optional[str] = Field(None, description="供应模式 stocked/direct")
     external_sync_at: Optional[datetime] = Field(
         None, description="最近从外部接口/数据集同步时间", serialization_alias="externalSyncAt"

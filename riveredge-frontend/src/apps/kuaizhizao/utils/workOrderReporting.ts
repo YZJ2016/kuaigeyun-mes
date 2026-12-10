@@ -12,47 +12,13 @@ function quantizeBusinessQuantity(value: number): number {
   return Math.round(value * factor) / factor;
 }
 
-/** percent 模式：超报值为百分数 0–100（误填如 10000 时按 100 处理） */
-function clampOverReportValue(mode: string, val: number): number {
-  if (mode === 'percent') {
-    if (val > 100) return 100;
-    if (val < 0) return 0;
-  }
-  return val < 0 ? 0 : val;
-}
-
 /**
- * 本道累计完成上限（含超报）。
- * 按工序行超报（行 none 时回落工单头）现场计算，不用接口里的 maxReportableQuantity：
- * 改超报后列表/展开缓存里的 max 常是旧快照，会把可报卡死在旧上限。
+ * 本道累计完成上限。只读工序上的 max_reportable_quantity，由后端按超报规则算好。
  */
-export function getMaxReportableQuantityForOperation(
-  operation: any,
-  workOrderQuantity: number,
-  workOrder?: any,
-): number {
-  const plan = Number(workOrderQuantity) || 0;
-  let mode = String(operation?.over_report_mode ?? operation?.overReportMode ?? 'none')
-    .trim()
-    .toLowerCase();
-  let rawVal = Number(operation?.over_report_value ?? operation?.overReportValue ?? 0) || 0;
-  if (mode === 'none' || !mode) {
-    const hm = String(workOrder?.over_report_mode ?? workOrder?.overReportMode ?? '')
-      .trim()
-      .toLowerCase();
-    if (hm === 'fixed' || hm === 'percent') {
-      mode = hm;
-      rawVal = Number(workOrder?.over_report_value ?? workOrder?.overReportValue ?? 0) || 0;
-    }
-  }
-  const val = clampOverReportValue(mode, rawVal);
-  if (mode === 'fixed') {
-    return Math.max(0, plan + val);
-  }
-  if (mode === 'percent') {
-    return Math.max(0, plan + (plan * val) / 100);
-  }
-  return Math.max(0, plan);
+export function getMaxReportableQuantityForOperation(operation: any): number {
+  const raw = operation?.max_reportable_quantity ?? operation?.maxReportableQuantity
+  const cap = Number(raw)
+  return Number.isFinite(cap) ? Math.max(0, cap) : 0
 }
 
 /** 工序 IPQC 质检模式（none / simple / plan） */
