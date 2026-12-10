@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-07T06:04:21Z",
-  "updated_at": "2026-12-09T21:46:20Z",
+  "updated_at": "2026-12-10T06:00:46Z",
   "files": {
     ".agents/skills/banner-design/SKILL.md": {
       "role": "index",
@@ -561,12 +561,6 @@
       "size": 6112,
       "normalized_sha256": "b9945e0f883c1e163fbb0a3602d4982b5e0e84b3bb12ad698fe7858091bed967"
     },
-    "AGENTS.md": {
-      "role": "index",
-      "sha256": "6010cd521f618092484cc4a098a826c7f5bdab828a77ef37be2d69d3cb08e7fe",
-      "size": 13642,
-      "normalized_sha256": "6010cd521f618092484cc4a098a826c7f5bdab828a77ef37be2d69d3cb08e7fe"
-    },
     "LICENSE": {
       "role": "index",
       "sha256": "e970b81609ba2681bf0f079d5bce97a9c3b5c53c716f7c212f64b7718a9eee44",
@@ -581,9 +575,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "03f3c9ae94dbbee9a02121ed7bb92f33db0d2dab8844b3648fa81baa61a16656",
-      "size": 2303210,
-      "normalized_sha256": "03f3c9ae94dbbee9a02121ed7bb92f33db0d2dab8844b3648fa81baa61a16656"
+      "sha256": "4ee9c0606c147d198c0cf8d5a9d3def20eb24693a9714d96ab2f072d73c0859c",
+      "size": 2302161,
+      "normalized_sha256": "4ee9c0606c147d198c0cf8d5a9d3def20eb24693a9714d96ab2f072d73c0859c"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -722,30 +716,6 @@
       "sha256": "d9865801fc19484232b3ff6649799cb448e3309c5f1a793b9d7cf4ea35ab5932",
       "size": 3349,
       "normalized_sha256": "d9865801fc19484232b3ff6649799cb448e3309c5f1a793b9d7cf4ea35ab5932"
-    },
-    "docs/core/aoci-cursor-setup.md": {
-      "role": "index",
-      "sha256": "d1ee4dab1d51c867ff4c5aa52cbdd9bb0fcef3852a280b3866e28ee48f81559f",
-      "size": 1389,
-      "normalized_sha256": "d1ee4dab1d51c867ff4c5aa52cbdd9bb0fcef3852a280b3866e28ee48f81559f"
-    },
-    "docs/core/application-layer-contract.md": {
-      "role": "index",
-      "sha256": "c2e1e319c5fa39441a63052659b76f1686efe3f1bc93eaee59177a5f9363a343",
-      "size": 5386,
-      "normalized_sha256": "25bfe280484f853ac30d9f3e81b9cbb04451b7fe8301bbdad53ccb836daeef38"
-    },
-    "docs/core/permission-contract.md": {
-      "role": "index",
-      "sha256": "10ad16f12c8e351a18c252ff6bbda807e43ccbab27cf0037b864ec04c2ef338d",
-      "size": 4174,
-      "normalized_sha256": "6b52036f793e2dd419216a26795f33512d0e1fb71effa3440c2fc127fd573a29"
-    },
-    "docs/core/permission-responsibility.md": {
-      "role": "index",
-      "sha256": "d9984755200d3fbad778aaaa957223d773e8b6f9ae02555380be096707d992e0",
-      "size": 2912,
-      "normalized_sha256": "dc3e06bb7d3d814563b1e23e772f8cac03c87561838292a42e4e7eb44e40d910"
     },
     "docs/core/realtime-im.md": {
       "role": "index",

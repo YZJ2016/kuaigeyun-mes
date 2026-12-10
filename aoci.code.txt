@@ -3,7 +3,6 @@
 ===D:/kuaigeyun-pro/kuaigeyun/===
 .gitattributes[XV1T]: F:git LF lock | R:- | A:eol=lf | S:no autocrlf; bytes-stable; 5L
 .gitignore[FC6M]: F:Git忽略唯一清单：构建产物、运行时、密钥、定制应用源码、部署配置与IDE工作区，含AOCI/.cursor、契约扫描及perf门禁脚本白名单放行 | R:- | A:- | S:riveredge-frontend/dist不入库由部署机现构建；.aoci/.cursor/scripts/perf靠白名单放行勿整夹忽略；.zcode/与perf/last_run.json不入库
-AGENTS.md[SG8T]: F:本仓 Agent 契约：工作区必须从外层根仓打开 + AOCI 仓库认知块（认知建立/维护/收尾规则） | R:- | A:- | S:aoci:begin/end 块内协议由 AOCI 工具维护禁止手工篡改
 LICENSE[SV1S]: F:Apache 2.0 | R:- | A:Apache-2.0 | S:211L
 README.md[SG5M]: F:产品门户文档：定位与能力表、插件分层（开源/行业/高级）、终端形态、快速开始与文档导航 | R:- | A:- | S:-
 
@@ -38,11 +37,7 @@ drawings.md[SB3T]: F:工程图纸受控契约：状态机、权限码、发放�
 sop.md[SB3T]: F:SOP carrier lifecycle | R:- | A:electronic+paper | S:4 st; 75L
 
 ===D:/kuaigeyun-pro/kuaigeyun/docs/core/===
-application-layer-contract.md[SC7T]: F:应用四层（基础/专业/行业/定制）分层契约：判定三问、industry_extensions 扩展点、定制租户绑定与菜单接管规则 | R:- | A:- | S:基础应用禁止 import 行业/定制应用；定制菜单路径须落 /apps/{dedicated}/ 但 REST/表/权限码仍走宿主
-permission-contract.md[SS5M]: F:RBAC permission contract | R:- | A:require_* helpers | S:module param bare; no double-prefix; 69L
-permission-responsibility.md[SS4M]: F:permission duty split | R:- | A:manifest→route→UI | S:composite page material pilot; 64L
 realtime-im.md[SM3T]: F:realtime IM transport | R:- | A:3 backends | S:socketio default; centrifugo separate; 56L
-aoci-cursor-setup.md[SC4T]: F:私有 Fork 单仓 AOCI 接入约定：单仓索引、只读对照仓边界、Git 提交资产白名单 | R:- | A:- | S:禁止把外层 kuaigeyun-aoci 仓 .aoci 覆盖本仓；本机 MCP/CLI 路径不入库
 金蝶强一致实施-SOP.md[SW4T]: F:单租户金蝶强一致实施SOP:审计清红灯→基础资料→库存→金额→复核执行序 | R:code:riveredge-backend/scripts/tenant_kingdee_strong_consistency.py | A:一致口径五条,执行顺序,连枝横专项治理 | S:基础资料禁手工改编码不同步;撤回须金蝶成功再本地;空仓位归无货架再全量入站
 服务采购做单说明.md[SW4S]: F:服务采购全链做单说明:服务物料→申请→订单→入库→应付/发票→完成 | R:- | A:服务采购类型,取单衔接,存货类别约束 | S:存货类别勿填实物类;不入库不写库存不外推金蝶
 

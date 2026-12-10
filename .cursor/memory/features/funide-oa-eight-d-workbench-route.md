@@ -53,5 +53,5 @@ standard: 列表 navigate 到 `/apps/funide-oa/quality-management/eight-d-report
 
 ## 关联
 
-- `../.agents/skills/dedicated-page-split/SKILL.md`
+- [外层定制页面隔离契约](../../../../docs/03.design/contracts/core/dedicated-page-isolation.md)
 - `features/platform-update-log.md`（dedicated `funide-oa-eight-d-workbench-route-r01`）

@@ -49,4 +49,4 @@ CLI：`C:/Users/Administrator/Tools/aoci/aoci.exe`（与 `C:/aoci/bin/aoci.exe` 
 ## 关联
 
 - `principles/three-repo-map.md`
-- `docs/core/aoci-cursor-setup.md`
+- [外层 AOCI 接入与维护](../../../../docs/05.manuals/04.aoci-setup.md)
