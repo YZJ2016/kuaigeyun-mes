@@ -478,6 +478,7 @@ async def test_other_outbound_withdraw_without_location_uses_posted_locations():
         id=9,
         material_id=10,
         outbound_quantity=Decimal("10"),
+        warehouse_id=2,
         material_unit="个",
         batch_number=None,
         serial_numbers=None,
@@ -536,6 +537,7 @@ async def test_other_outbound_withdraw_with_location_still_uses_that_location():
         id=9,
         material_id=10,
         outbound_quantity=Decimal("10"),
+        warehouse_id=2,
         material_unit="个",
         batch_number="B1",
         serial_numbers=None,
@@ -585,6 +587,10 @@ async def test_other_outbound_withdraw_with_location_still_uses_that_location():
     assert increase.await_args.kwargs["location_id"] == 3
 
 
+class _NamedBinDeducted(AssertionError):
+    """已知缺陷：未分库位入库的撤回扣减了同仓的命名库位。"""
+
+
 async def _withdraw_blank_location_receipt(service, method_name, item_model_path, header_model_path, extra_patches):
     receipt = SimpleNamespace(
         id=4,
@@ -599,7 +605,7 @@ async def _withdraw_blank_location_receipt(service, method_name, item_model_path
         receipt_quantity=Decimal("3"),
         qualified_quantity=Decimal("3"),
         material_unit="个",
-        warehouse_id=None,
+        warehouse_id=6,
         location_id=None,
         location_code="",
         batch_number=None,
@@ -612,7 +618,33 @@ async def _withdraw_blank_location_receipt(service, method_name, item_model_path
     item_qs.update = AsyncMock()
     header_qs = MagicMock()
     header_qs.update = AsyncMock()
-    decrease = AsyncMock()
+    def stock_row(row_id, code, quantity):
+        return SimpleNamespace(
+            id=row_id, warehouse_id=6, location_code=code,
+            location_id=3 if code else None, batch_no="DEFAULT",
+            quantity=Decimal(quantity), base_quantity=Decimal(quantity),
+            aux_quantity=None, save=AsyncMock(),
+        )
+
+    named_bin = stock_row(1, "A-01", "9")
+    blank_bin = stock_row(2, "", "3")
+    batch_query = MagicMock()
+    batch_query.select_for_update.return_value = batch_query
+    batch_query.all = AsyncMock(return_value=[named_bin, blank_bin])
+    scoped_query = MagicMock()
+    scoped_query.select_for_update.return_value = scoped_query
+    scoped_query.all = AsyncMock(return_value=[blank_bin])
+
+    def filter_batches(condition):
+        if condition == InventoryService._scoped_location_filter(""):
+            return scoped_query
+        return batch_query
+
+    batch_query.filter.side_effect = filter_batches
+    movement_query = MagicMock()
+    movement_query.using_db.return_value = movement_query
+    movement_query.values_list = AsyncMock(return_value=[])
+    stock_config = AsyncMock(return_value={"parameters": {"warehouse": {"fifo_mode": "batch_id"}}})
     svc = service()
     if hasattr(svc, "get_finished_goods_receipt_by_id"):
         svc.get_finished_goods_receipt_by_id = AsyncMock(return_value=receipt)
@@ -624,10 +656,16 @@ async def _withdraw_blank_location_receipt(service, method_name, item_model_path
         patch(header_model_path + ".get_or_none", new=AsyncMock(return_value=receipt)),
         patch(item_model_path + ".filter", return_value=item_qs),
         patch(header_model_path + ".filter", return_value=header_qs),
-        patch(
-            "apps.kuaizhizao.services.inventory_service.InventoryService._decrease_stock_no_atomic",
-            decrease,
-        ),
+        patch.object(MaterialStockMovement, "filter", return_value=movement_query),
+        patch("apps.master_data.models.material_batch.MaterialBatch.filter", return_value=batch_query),
+        patch("apps.master_data.models.warehouse.Warehouse.get_or_none",
+              new=AsyncMock(return_value=SimpleNamespace(warehouse_type="normal"))),
+        patch("apps.master_data.models.material.Material.get_or_none", new=AsyncMock(return_value=None)),
+        patch.object(InventoryService, "_get_allow_negative_inventory", new=AsyncMock(return_value=True)),
+        patch.object(InventoryService, "_get_warehouse_management_flags", new=AsyncMock(return_value=(False, False))),
+        patch("apps.kuaizhizao.services.inventory_service.BusinessConfigService.get_business_config", new=stock_config),
+        patch.object(InventoryService, "_record_stock_movement", new=AsyncMock()),
+        patch("apps.kuaizhizao.services.work_order_readiness_service.notify_inventory_changed", new=AsyncMock()),
         *extra_patches,
     ]
     for item_patch in patches:
@@ -637,10 +675,13 @@ async def _withdraw_blank_location_receipt(service, method_name, item_model_path
     finally:
         for item_patch in reversed(patches):
             item_patch.stop()
-    assert decrease.await_args.kwargs["location_scoped"] is True
-    assert decrease.await_args.kwargs["location_code"] == ""
+    if (named_bin.quantity, blank_bin.quantity) == (Decimal("6"), Decimal("3")):
+        raise _NamedBinDeducted("A-01 被扣 3 件，未分库位库存保持 3 件")
+    assert named_bin.quantity == Decimal("9")
+    assert blank_bin.quantity == Decimal("0")
 
 
+@pytest.mark.xfail(strict=True, raises=_NamedBinDeducted, reason="Spec 254: 空库位撤回落入仓级 FIFO")
 @pytest.mark.asyncio
 async def test_finished_goods_withdraw_without_location_does_not_touch_other_bins():
     binding_qs = MagicMock()
@@ -667,6 +708,7 @@ async def test_finished_goods_withdraw_without_location_does_not_touch_other_bin
     )
 
 
+@pytest.mark.xfail(strict=True, raises=_NamedBinDeducted, reason="Spec 254: 空库位撤回落入仓级 FIFO")
 @pytest.mark.asyncio
 async def test_semi_finished_withdraw_without_location_does_not_touch_other_bins():
     mat_qs = MagicMock()
