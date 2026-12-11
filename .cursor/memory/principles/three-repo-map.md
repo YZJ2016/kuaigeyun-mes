@@ -42,7 +42,7 @@ standard: 业务代码单仓聚合在 kuaigeyun-mes；工程文档在外层 star
 | 点检/保养方案绑定执行 | BE：`EquipmentSchemeBinding`；PC 点检单+保养计划页 | `riveredge-app-mobile/` 点检/保养执行；`riveredge-app-station/` 设备状态面板 | `equipment-spot-check:create` / `maintenance-plan`；渠道 pc/mobile/station | `features/equip-ops-scheme-bind-clients.md` + `maintenance-plan-scheme-bind.md` |
 | 工位 ST2 安全与报工 | BE：`/apps/kuaizhizao/station/...`；头 `X-Station-Operator` | `riveredge-app-station/`（Electron 壳，业务页仍在 `riveredge-frontend/`） | 渠道 `station`；报工 `device_info.workstation_id` | `features/station-st2-security-contract.md` |
 | 移动端 S2 门禁 | BE 对照：报工 `:assign`、仓储 `.../confirm` | `riveredge-app-mobile/`（uni-app x） | 渠道 `android`/`ios`/`mobile_h5`/`miniprogram` | `features/mobile-v2-s2-contract-fixes.md` |
-| API 写防护 / 渠道头 | `interactive_client_guard`、`client_channel.py`；手册 `riveredge-backend/docs/api-write-protection-ops.md` | 各端写请求带 `X-Client-Channel` | `pc\|station\|android\|ios\|mobile_h5\|miniprogram\|integration` | `principles/api-write-protection.md` |
+| API 写防护 / 渠道头 | `interactive_client_guard`、`client_channel.py`；手册为[API 写防护](../../../../docs/05.manuals/14.api-write-protection.md) | 各端写请求带 `X-Client-Channel` | `pc\|station\|android\|ios\|mobile_h5\|miniprogram\|integration` | `principles/api-write-protection.md` |
 | 快数采 kuaiiot | 本仓 `riveredge-{backend,frontend}/src/apps/kuaiiot/`（已收归主仓） | - | 权限见前后端 `manifest.json`；MES 写回走 MesGuard | `features/kuaiiot-phased-hardening.md` |
 
 ## 交付时回写

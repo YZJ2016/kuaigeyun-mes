@@ -38,7 +38,6 @@ sop.md[SB3T]: F:SOP carrier lifecycle | R:- | A:electronic+paper | S:4 st; 75L
 
 ===D:/kuaigeyun-pro/kuaigeyun/docs/core/===
 realtime-im.md[SM3T]: F:realtime IM transport | R:- | A:3 backends | S:socketio default; centrifugo separate; 56L
-金蝶强一致实施-SOP.md[SW4T]: F:单租户金蝶强一致实施SOP:审计清红灯→基础资料→库存→金额→复核执行序 | R:code:riveredge-backend/scripts/tenant_kingdee_strong_consistency.py | A:一致口径五条,执行顺序,连枝横专项治理 | S:基础资料禁手工改编码不同步;撤回须金蝶成功再本地;空仓位归无货架再全量入站
 服务采购做单说明.md[SW4S]: F:服务采购全链做单说明:服务物料→申请→订单→入库→应付/发票→完成 | R:- | A:服务采购类型,取单衔接,存货类别约束 | S:存货类别勿填实物类;不入库不写库存不外推金蝶
 
 ===D:/kuaigeyun-pro/kuaigeyun/docs/===
@@ -121,7 +120,6 @@ start-worker.sh[OU5T]: F:SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)" cd "$SCRIPT
 uv.lock[DU5L]: F:uv lockfile钉死后端py==3.11全量依赖及pdf/ocr/kuaiai-rag/dev extras版本，override禁GUI版opencv-python | R:code:riveredge-backend/pyproject.toml | A:requires-python,provides-extras,manifest.overrides | S:revision3;playwright钉死版本勿随升降
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-backend/docs/===
-api-write-protection-ops.md[SO5M]: F:全站API写防护改动总结与运维手册(渠道/限流/幂等/开放API) | R:code:riveredge-backend/src/core/utils/interactive_client_guard.py | A:X-Client-Channel,Idempotency-Key,_CRITICAL_PATH_RE,INTEGRATION_CLIENT_IP_ALLOWLIST,CLIENT_CHANNEL_DEVICE_LABELS,update_where_expected | S:写须X-Client-Channel否则403;限流429/幂等409;改.env重启
 config-center-ops.md[SO2T]: F:config center ops | R:- | A:3 control points | S:check_node_enabled deprecated; 38L
 
 ===D:/kuaigeyun-pro/kuaigeyun/riveredge-backend/migrations/models/===

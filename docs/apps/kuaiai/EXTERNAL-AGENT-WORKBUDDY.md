@@ -96,5 +96,5 @@ Sidecar 自动换票并缓存 Token；所有业务请求带 `X-Client-Channel: i
 
 ## 相关文档
 
-- [API 写防护与开放 API 运维](../../riveredge-backend/docs/api-write-protection-ops.md)
+- [API 写防护与开放 API 运维](../../../../docs/05.manuals/14.api-write-protection.md)
 - [KU-AI ROADMAP](./ROADMAP.md)

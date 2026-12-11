@@ -10,14 +10,14 @@ keywords:
   - interactive_client_guard
   - integration
   - OPEN_API
-standard: riveredge-backend/docs/api-write-protection-ops.md
+standard: ../docs/05.manuals/14.api-write-protection.md
 ---
 
 # API 写防护
 
 - 写入：2026-10-03
-- 同步规则：`.cursor/rules/api-write-protection.mdc`
-- 运维手册：`riveredge-backend/docs/api-write-protection-ops.md`
+- 同步规则：[API 写防护规则](../../../../.cursor/rules/api-write-protection.mdc)
+- 运维手册：[API 写防护](../../../../docs/05.manuals/14.api-write-protection.md)
 
 ## 原则
 
@@ -37,5 +37,5 @@ standard: riveredge-backend/docs/api-write-protection-ops.md
 
 ## 关联
 
-- `.cursor/rules/api-write-protection.mdc`
-- `riveredge-backend/docs/api-write-protection-ops.md`
+- [API 写防护规则](../../../../.cursor/rules/api-write-protection.mdc)
+- [API 写防护](../../../../docs/05.manuals/14.api-write-protection.md)

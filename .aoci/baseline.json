@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-07T06:04:21Z",
-  "updated_at": "2026-12-10T06:00:46Z",
+  "updated_at": "2026-12-10T07:45:33Z",
   "files": {
     ".agents/skills/banner-design/SKILL.md": {
       "role": "index",
@@ -575,9 +575,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "4ee9c0606c147d198c0cf8d5a9d3def20eb24693a9714d96ab2f072d73c0859c",
-      "size": 2302161,
-      "normalized_sha256": "4ee9c0606c147d198c0cf8d5a9d3def20eb24693a9714d96ab2f072d73c0859c"
+      "sha256": "ca23de3b5d0bd2b3bfb45703ce3044bca977685acfa0fe15598a4eab3da2cae6",
+      "size": 2301387,
+      "normalized_sha256": "ca23de3b5d0bd2b3bfb45703ce3044bca977685acfa0fe15598a4eab3da2cae6"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -728,12 +728,6 @@
       "sha256": "ef7eae9f6e47000ef54c3af9285ae210ef1bb0ebf10d53b8b2a5ea0c0c1bddf9",
       "size": 5421,
       "normalized_sha256": "ef7eae9f6e47000ef54c3af9285ae210ef1bb0ebf10d53b8b2a5ea0c0c1bddf9"
-    },
-    "docs/core/金蝶强一致实施-SOP.md": {
-      "role": "index",
-      "sha256": "5a4e18683f8f5ecb4c1a4f535c0278f798283368c6228f986c73d490077adb73",
-      "size": 2613,
-      "normalized_sha256": "5a4e18683f8f5ecb4c1a4f535c0278f798283368c6228f986c73d490077adb73"
     },
     "docs/功能清单.md": {
       "role": "index",
@@ -3217,12 +3211,6 @@
       "sha256": "9d4fc245cf0900964d406aa2aa2d3fb507ec4a7b11dd444cbff15b1761195663",
       "size": 9276,
       "normalized_sha256": "9d4fc245cf0900964d406aa2aa2d3fb507ec4a7b11dd444cbff15b1761195663"
-    },
-    "riveredge-backend/docs/api-write-protection-ops.md": {
-      "role": "index",
-      "sha256": "a4da8d356fef39e75704493d2b1173e09f736a1ee3dc4d3d57daca037f851085",
-      "size": 12273,
-      "normalized_sha256": "a4da8d356fef39e75704493d2b1173e09f736a1ee3dc4d3d57daca037f851085"
     },
     "riveredge-backend/docs/config-center-ops.md": {
       "role": "index",
