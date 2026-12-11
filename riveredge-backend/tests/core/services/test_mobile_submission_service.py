@@ -135,26 +135,44 @@ async def test_task_intent_is_saved_with_completed_submission(storage):
 
 
 @pytest.mark.asyncio
-async def test_completed_response_survives_database_connection_restart(tmp_path):
+@pytest.mark.parametrize("directory", ["plain", "submission # replay %"])
+async def test_completed_response_survives_database_connection_restart(tmp_path, directory):
     execute = service()
-    url = "sqlite://" + str(tmp_path / "submission.sqlite3")
-    modules = {"models": ["core.models.mobile_submission"]}
-    await Tortoise.init(db_url=url, modules=modules)
-    await Tortoise.generate_schemas()
-
-    async def business():
-        return {"id": 71}
-
-    args = dict(tenant_id=1, user_id=7, operation_key="mob-op-restart", method="POST",
-                path="/reporting/quick", query="", body=b"{}")
-    first = await execute(**args, execute=business)
-    await Tortoise.close_connections()
-    await Tortoise.init(db_url=url, modules=modules)
-
-    async def must_not_run():
-        raise AssertionError("restart must replay stored response, not run business")
-
+    database_dir = tmp_path / directory
+    database_dir.mkdir()
+    database_path = database_dir / "submission.sqlite3"
+    # 文件路径不是 URL；直接传 file_path，避免 # 被解析成 fragment 后截断路径。
+    config = {
+        "connections": {
+            "default": {
+                "engine": "tortoise.backends.sqlite",
+                "credentials": {"file_path": str(database_path)},
+            },
+        },
+        "apps": {
+            "models": {
+                "models": ["core.models.mobile_submission"],
+                "default_connection": "default",
+            },
+        },
+    }
+    await Tortoise.init(config=config)
     try:
+        await Tortoise.generate_schemas()
+        assert database_path.is_file()
+
+        async def business():
+            return {"id": 71}
+
+        args = dict(tenant_id=1, user_id=7, operation_key="mob-op-restart", method="POST",
+                    path="/reporting/quick", query="", body=b"{}")
+        first = await execute(**args, execute=business)
+        await Tortoise.close_connections()
+        await Tortoise.init(config=config)
+
+        async def must_not_run():
+            raise AssertionError("restart must replay stored response, not run business")
+
         replay = await execute(**args, execute=must_not_run)
         assert replay.body == first.body
         assert replay.replayed
