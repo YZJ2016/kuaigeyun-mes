@@ -16,4 +16,4 @@ standard: 已保存发票按原入库行结算上限重建；删除前查真实�
 - 采购入库撤回在调用金蝶撤回前先检查发票来源；`warehouse_service.py` 本轮以外已有大量用户变动，维护时避免整文件覆盖。
 - 用户 2026-12-11 明确选择：保留原下推关系和历史，目标应付删除后显示“目标已删除”，无成功标记且不可跳转。`DocumentTrackingService` 传递 `is_deleted`，`DocumentTrackingTimelineBody` 消费；不删历史关系。
 - 聚焦测试位于 `tests/apps/kuaicaiwu/test_detail_invoice_closed_line_rebuild.py`、`test_purchase_receipt_invoice_delete_guards.py`、`tests/core/test_document_tracking_deleted_payable.py`；外部 ORM/存储替身不代表真实过账已通过。
-- 独立复核发现汇总收票提前门禁遗漏，已用三类证据红转绿；扩大聚焦 37 passed。最终全量 36 failed / 5423 passed / 85 errors / 27 skipped，全部失败/错误均出现在改前对照集合，不能称全量通过。真实保存/补立/撤回仍待隔离环境；未整体验收，不标 delivered。
+- 独立复核发现汇总收票提前门禁遗漏，已用三类证据红转绿；扩大聚焦 37 passed。修复移动提交重放测试的 SQLite 路径污染后，最终全量 14 failed / 5531 passed / 0 errors / 27 skipped；14 个剩余失败全部在 255 改前对照集合，不能称全量通过。真实保存/补立/撤回仍待隔离环境；未整体验收，不标 delivered。
