@@ -73,7 +73,7 @@ function lineBody(line: LineForm, withReceipt: boolean): UTSJSONObject | null {
 	if (auxText.length > 0) {
 		const aux = parseFloat(auxText)
 		if (!isNaN(aux) && aux >= 0) {
-			item.set('aux_quantity', aux)
+			item.set('secondary_quantity', aux)
 		}
 	}
 	setText(item, 'aux_unit', line.auxUnit)
@@ -89,7 +89,7 @@ function lineBody(line: LineForm, withReceipt: boolean): UTSJSONObject | null {
 		if (text.length > 0) {
 			const qty = parseFloat(text)
 			if (!isNaN(qty) && qty > 0) {
-				item.set('receipt_quantity', qty)
+				item.set('primary_quantity', qty)
 			}
 		}
 	}

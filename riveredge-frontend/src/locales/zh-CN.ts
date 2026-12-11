@@ -16,6 +16,10 @@ import helpPagesRichZhReportCommon from './help-pages/rich/zh-CN/report-common';
 import helpPagesRichZhModuleCenters from './help-pages/rich/zh-CN/module-centers';
 
 export default {
+  'pages.dashboard.updateLog.entries.mobile-audit-follow-config-r01.title': '手机报工和领料跟随审核配置',
+  'pages.dashboard.updateLog.entries.mobile-audit-follow-config-r01.description': '需要审核时，手机报工可提交审核，待审领料单可先审核通过再确认领料；免审时仍直接生效或确认。',
+  'pages.dashboard.updateLog.entries.mobile-purchase-receipt-confirm-qty-r01.title': '手机采购入库按填写的实收数量过账',
+  'pages.dashboard.updateLog.entries.mobile-purchase-receipt-confirm-qty-r01.description': '确认采购入库时，填写的实收数量会作为确认主数量过账，不再按单据上原来的入库数量入账。',
   'pages.dashboard.updateLog.entries.tracking-deleted-target-state.title': '下推历史标明目标单据已删除',
   'pages.dashboard.updateLog.entries.tracking-deleted-target-state.description': '保留下推历史，目标单据删除后显示“目标已删除”，取消成功标记并停用跳转。',
   'pages.dashboard.updateLog.entries.purchase-receipt-invoice-delete-guard.title': '采购收票保护与应付占用释放',

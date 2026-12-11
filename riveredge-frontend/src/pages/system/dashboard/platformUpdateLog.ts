@@ -44,6 +44,20 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'mobile-audit-follow-config-r01',
+    date: '2026-12-11',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.mobile-audit-follow-config-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.mobile-audit-follow-config-r01.description',
+  },
+  {
+    id: 'mobile-purchase-receipt-confirm-qty-r01',
+    date: '2026-12-11',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.mobile-purchase-receipt-confirm-qty-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.mobile-purchase-receipt-confirm-qty-r01.description',
+  },
+  {
     id: 'tracking-deleted-target-state',
     date: '2026-12-11',
     type: 'fix',

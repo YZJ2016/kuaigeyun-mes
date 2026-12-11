@@ -11,6 +11,8 @@
 		<action-button label="查询工单" tone="secondary" :disabled="loading || submitting" @press="resolveManual" />
 		<view v-if="successText.length > 0" class="card">
 			<text class="title">报工已提交</text><text class="sub">{{ successText }}</text>
+			<text v-if="createdNeedsSubmit" class="hint">组织要求审核时，报工先进入草稿。提交审核后才会出现在报工审核。</text>
+			<action-button v-if="createdNeedsSubmit" label="提交审核" tone="primary" :busy="submitting" busy-label="提交审核中" :disabled="loading || submitting" @press="submitCreatedReview" />
 			<action-button label="查看我的报工" tone="secondary" :disabled="loading || submitting" @press="openHistory" />
 		</view>
 		<view v-if="pendingKey.length > 0" class="card">
@@ -53,6 +55,7 @@
 	import { scanRaw, nowIso, toast, readWorkOrderRows } from '../json.uts'
 	import { readCurrentUser } from '../session.uts'
 	import { navigateToPage } from '../../../shared/ui/navigate.uts'
+	import { advanceReportingSubmit, reportingNeedsSubmit } from '../audit.uts'
 
 	const workerName = ref('')
 	const codeText = ref('')
@@ -69,6 +72,10 @@
 	const submitting = ref(false)
 	const manualCode = ref('')
 	const successText = ref('')
+	const createdReport = ref<any | null>(null)
+	const createdNeedsSubmit = computed((): boolean => {
+		return reportingNeedsSubmit(createdReport.value)
+	})
 	const reportedError = ref('')
 	const unqualifiedError = ref('')
 	const hoursError = ref('')
@@ -156,6 +163,7 @@
 			return
 		}
 		pendingKey.value = ''
+		createdReport.value = out.data
 		showSubmitted(body)
 		toast('报工已提交')
 		selectedOrder.value = null
@@ -164,6 +172,24 @@
 		manualCode.value = ''
 		clearQuantities()
 		formError.value = ''
+	}
+
+	async function submitCreatedReview() {
+		if (submitting.value || loading.value || createdReport.value == null) {
+			return
+		}
+		submitting.value = true
+		errorTextValue.value = ''
+		try {
+			const updated = await advanceReportingSubmit(createdReport.value)
+			createdReport.value = updated == null ? createdReport.value : updated
+			if (!reportingNeedsSubmit(createdReport.value)) {
+				toast('已提交审核')
+			}
+		} catch (err) {
+			errorTextValue.value = errorText(err)
+		}
+		submitting.value = false
 	}
 
 	async function recoverPending() {

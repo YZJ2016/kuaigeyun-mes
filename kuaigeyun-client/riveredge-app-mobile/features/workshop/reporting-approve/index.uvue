@@ -24,6 +24,7 @@
 	import { request } from '../../../shared/api/index.uts'
 	import { readRows, fieldText, fieldNumber, errorText } from '../../../shared/api/fields.uts'
 	import { toast } from '../json.uts'
+	import { approveReporting, capAllowed } from '../audit.uts'
 	import EmptyState from '../../../shared/ui/empty-state.uvue'
 
 	const rows = ref<any[]>([])
@@ -83,10 +84,12 @@
 	}
 
 	function reportingApproveAllowed(row : any) : boolean {
+		if (capAllowed(row, 'approve')) {
+			return true
+		}
 		const caps = objectField(row, 'capabilities')
-		const approve = caps == null ? null : objectField(caps, 'approve')
-		if (approve != null) {
-			return fieldText(approve, 'allowed') == 'true'
+		if (caps != null) {
+			return false
 		}
 		const status = fieldText(row, 'status')
 		const draft = status == 'draft' || status == '草稿' || status.toLowerCase() == 'draft'
@@ -171,12 +174,7 @@
 		approvalPosting.value = true
 		errorTextValue.value = ''
 		try {
-			await request({
-				method: 'POST',
-				path: '/api/v1/apps/kuaizhizao/reporting/' + recordId + '/approve',
-				query: null,
-				body: null,
-			})
+			await approveReporting(recordId)
 			toast('已审核')
 			rows.value = rows.value.filter((row : any) : boolean => fieldNumber(row, 'id') != recordId)
 		} catch (err) {

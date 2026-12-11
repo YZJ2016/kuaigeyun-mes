@@ -26,6 +26,9 @@
 			<text class="title">{{ detailTitle }}</text>
 			<text v-if="detailStatus.length > 0" :class="statusClass(detailStatus)">{{ detailStatus }}</text>
 			<text v-if="salesBlockedHint.length > 0" class="hint">{{ salesBlockedHint }}</text>
+			<text v-if="pickingHint.length > 0" class="hint">{{ pickingHint }}</text>
+			<action-button v-if="pickingSubmitAllowed" label="提交审核" tone="primary" :busy="busy" busy-label="提交审核中" :disabled="loading" @press="submitPickingAudit('submit')" />
+			<action-button v-if="pickingApproveAllowed && !pickingConfirmAllowed" label="审核通过" tone="primary" :busy="busy" busy-label="审核中" :disabled="loading" @press="submitPickingAudit('approve')" />
 			<text class="hint">{{ stepLabel }}</text>
 
 			<view v-if="wizardStep == 1 && showHeader">
@@ -112,7 +115,7 @@
 					<text v-if="showReceipt && line.receiptQuantityText.length > 0" class="meta">实收 {{ line.receiptQuantityText }}</text>
 				</view>
 				<action-button label="返回修改" tone="secondary" v-if="showHeader" @press="goStep(2)" />
-				<action-button v-if="salesBlockedHint.length == 0" :label="actionLabel" tone="primary" :busy="busy" :disabled="loading" @press="askSubmit" />
+				<action-button v-if="salesBlockedHint.length == 0 && pickingConfirmReady" :label="actionLabel" tone="primary" :busy="busy" :disabled="loading" @press="askSubmit" />
 			</view>
 		</view>
 	</scroll-view>
@@ -174,6 +177,10 @@
 	const salesAuditEnabled = ref(false)
 	const salesConfirmAllowed = ref(true)
 	const salesConfirmKnown = ref(false)
+	const pickingConfirmAllowed = ref(true)
+	const pickingConfirmKnown = ref(false)
+	const pickingApproveAllowed = ref(false)
+	const pickingSubmitAllowed = ref(false)
 	const warehouseIdText = ref('')
 	const warehouseName = ref('')
 	const personIdText = ref('')
@@ -314,6 +321,50 @@
 		return null
 	}
 
+	function resetPickingGate() : void {
+		pickingConfirmAllowed.value = true
+		pickingConfirmKnown.value = false
+		pickingApproveAllowed.value = false
+		pickingSubmitAllowed.value = false
+	}
+
+	function capAllowed(row : any | null, key : string) : boolean {
+		const cap = row == null ? null : childObject(row, key)
+		if (cap == null) {
+			return false
+		}
+		if (fieldBool(cap, 'allowed', false)) {
+			return true
+		}
+		return fieldText(cap, 'allowed') == 'true'
+	}
+
+	const pickingConfirmReady = computed((): boolean => {
+		if (currentKind() != 'pickings') {
+			return true
+		}
+		if (!pickingConfirmKnown.value) {
+			return true
+		}
+		return pickingConfirmAllowed.value
+	})
+
+	const pickingHint = computed((): string => {
+		if (currentKind() != 'pickings') {
+			return ''
+		}
+		if (pickingSubmitAllowed.value) {
+			return '组织开启领料审核时，草稿须先提交审核。'
+		}
+		if (pickingApproveAllowed.value && !pickingConfirmAllowed.value) {
+			return '这张领料单待审核，通过后才能确认领料。'
+		}
+		if (pickingConfirmKnown.value && !pickingConfirmAllowed.value) {
+			return '当前领料单不能确认。'
+		}
+		return ''
+	})
+
 	function readSalesGate(raw : any | null) : void {
 		resetSalesGate()
 		if (currentKind() != 'sales-deliveries') {
@@ -334,6 +385,29 @@
 			salesConfirmKnown.value = true
 			salesConfirmAllowed.value = fieldBool(confirm, 'allowed', false)
 		}
+	}
+
+	function readPickingGate(raw : any | null) : void {
+		resetPickingGate()
+		if (currentKind() != 'pickings') {
+			return
+		}
+		const obj = asJsonObject(unwrap(raw))
+		if (obj == null) {
+			return
+		}
+		const status = fieldText(obj, 'status')
+		if (status.length > 0) {
+			detailStatus.value = status
+		}
+		const caps = childObject(obj, 'capabilities')
+		if (caps == null) {
+			return
+		}
+		pickingConfirmKnown.value = true
+		pickingConfirmAllowed.value = capAllowed(caps, 'confirm')
+		pickingApproveAllowed.value = capAllowed(caps, 'approve')
+		pickingSubmitAllowed.value = capAllowed(caps, 'submit')
 	}
 
 	const personLabel = computed((): string => {
@@ -536,12 +610,14 @@
 		loading.value = true
 		hint.value = ''
 		resetSalesGate()
+		resetPickingGate()
 		try {
 			const raw = await apiGet(detailPath(currentKind(), detailId), null)
 			if (ticket != mine) {
 				return
 			}
 			readSalesGate(raw)
+			readPickingGate(raw)
 			const form = readDetail(currentKind(), raw)
 			warehouseIdText.value = form.warehouseIdText
 			warehouseName.value = form.warehouseName
@@ -689,6 +765,24 @@
 			return
 		}
 		void submitMain()
+	}
+
+	async function submitPickingAudit(action : string) : Promise<void> {
+		if (busy.value || selectedId.value <= 0) {
+			return
+		}
+		if (action != 'submit' && action != 'approve') {
+			return
+		}
+		busy.value = true
+		hint.value = ''
+		try {
+			await apiPost('/core/uni-audit/production_picking/' + selectedId.value.toString() + '/' + action, null)
+			await loadDetail()
+		} catch (err) {
+			hint.value = errorText(err)
+		}
+		busy.value = false
 	}
 
 	async function submitMain(): Promise<void> {

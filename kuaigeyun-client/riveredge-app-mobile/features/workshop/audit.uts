@@ -1,0 +1,76 @@
+import { request } from '../../shared/api/index.uts'
+import { fieldBool, fieldNumber, fieldText } from '../../shared/api/fields.uts'
+
+function childObject(row : any | null, key : string) : any | null {
+	if (row == null) {
+		return null
+	}
+	if (row instanceof UTSJSONObject) {
+		const json = (row as UTSJSONObject).getJSON(key)
+		if (json != null) {
+			return json
+		}
+	}
+	const record = row as UTSJSONObject
+	const value = record[key]
+	if (value != null && typeof value == 'object') {
+		return value
+	}
+	return null
+}
+
+/** 单据 capabilities 上的动作是否允许。布尔和字符串 true 都认。 */
+export function capAllowed(row : any | null, key : string) : boolean {
+	const caps = childObject(row, 'capabilities')
+	const cap = caps == null ? null : childObject(caps, key)
+	if (cap == null) {
+		return false
+	}
+	if (fieldBool(cap, 'allowed', false)) {
+		return true
+	}
+	return fieldText(cap, 'allowed') == 'true'
+}
+
+export function reportingNeedsSubmit(row : any | null) : boolean {
+	return capAllowed(row, 'submit') || capAllowed(row, 'submit_review')
+}
+
+function auditPath(entity : string, id : number, action : string) : string {
+	return '/api/v1/core/uni-audit/' + entity + '/' + id.toString() + '/' + action
+}
+
+async function postAudit(entity : string, id : number, action : string) : Promise<any | null> {
+	return await request({
+		method: 'POST',
+		path: auditPath(entity, id, action),
+		query: null,
+		body: null,
+	})
+}
+
+/**
+ * 跟随单据能力走报工提交。
+ * 草稿先提交再提交审核；已提交只提交审核。免审或已待审时能力为假，不调用。
+ */
+export async function advanceReportingSubmit(row : any | null) : Promise<any | null> {
+	const id = fieldNumber(row, 'id')
+	if (id <= 0) {
+		throw new Error('报工记录无效')
+	}
+	if (capAllowed(row, 'submit')) {
+		await postAudit('reporting_record', id, 'submit')
+		return await postAudit('reporting_record', id, 'submit_review')
+	}
+	if (capAllowed(row, 'submit_review')) {
+		return await postAudit('reporting_record', id, 'submit_review')
+	}
+	throw new Error('这张报工当前不能提交审核')
+}
+
+export async function approveReporting(id : number) : Promise<any | null> {
+	if (id <= 0) {
+		throw new Error('报工记录无效')
+	}
+	return await postAudit('reporting_record', id, 'approve')
+}

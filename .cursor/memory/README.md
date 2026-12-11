@@ -42,6 +42,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 追溯报告导出、Maximum call stack、桑基图爆栈、快制造应用加载错误 | `features/traceability-sankey-stack-overflow.md` |
 | 工位字被裁、看不清、ellipsis、中区滚不动 | `features/station-hmi-info-visibility.md` |
 | 移动端 S2 门禁、代报 assign、仓储 confirm、tokenRefresh 误登出 | `features/mobile-v2-s2-contract-fixes.md` |
+| 移动端报工提交审核、领料待审核后再确认、跟随组织审核配置 | `features/mobile-audit-follow-config.md` |
 | 多仓拓扑、跨端落点、kuaigeyun-client、4 PRO 真源 | `principles/three-repo-map.md` |
 | AOCI blocked orphan、gitignore pro 应用、maintain 无 candidates | `features/aoci-safe-inventory-orphan.md` |
 | 跨仓文档、架构总索引、PC/Mobile/Station 落点 | `principles/mes-vault-index.md` → `../docs/00.doc-map.md` |
@@ -299,6 +300,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/station-st2-security-contract.md` | 工位 ST2 IPC/刷脸/报工/文档打印契约 | mes-station | 已交付 |
 | `features/station-hmi-info-visibility.md` | 工位 HMI 信息可见性 | mes-station | 已交付 |
 | `features/mobile-v2-s2-contract-fixes.md` | 移动端第二轮 S2 静态门禁 | mobile | 已交付 |
+| `features/mobile-audit-follow-config.md` | 移动端报工与领料跟随审核配置 | mobile | 已交付 |
 | `features/role-create-position-reuse-code.md` | 角色同步创建职位遇已有代码则复用 | system | 已交付 |
 | `features/sop-shopfloor-match-domain.md` | SOP 现场匹配与分域隔离 | master-data | 已交付 |
 | `features/platform-update-log.md` | 平台更新日志每次交付补一条 | system | 有效 |

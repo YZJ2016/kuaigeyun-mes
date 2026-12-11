@@ -10,6 +10,7 @@
 		<view v-for="(row, index) in rows" :key="index" class="card">
 			<text class="title">{{ lineTitle(row) }}</text>
 			<text class="sub">{{ lineSub(row) }}</text>
+			<action-button v-if="needsSubmit(row)" label="提交审核" tone="primary" :busy="submitting && submittingIndex == index" busy-label="提交审核中" :disabled="loading || submitting" @press="submitReview(index)" />
 		</view>
 		<load-feedback :active="loading && loadMode == 'more'" mode="more" />
 		<text v-if="total > 0" class="list-count">已显示 {{ rows.length }} / 共 {{ total }} 条</text>
@@ -25,6 +26,8 @@
 	import { request } from '../../../shared/api/index.uts'
 	import { readRows, fieldText, fieldNumber, errorText } from '../../../shared/api/fields.uts'
 	import { readCurrentUser } from '../session.uts'
+	import { advanceReportingSubmit, reportingNeedsSubmit } from '../audit.uts'
+	import { toast } from '../json.uts'
 	import EmptyState from '../../../shared/ui/empty-state.uvue'
 
 	const pageSize = 20
@@ -34,14 +37,25 @@
 	const loadMode = ref('initial')
 	const errorTextValue = ref('')
 	const total = ref(0)
+	const submitting = ref(false)
+	const submittingIndex = ref(-1)
 	let ticket = 0
+
+	function needsSubmit(row : any) : boolean {
+		return reportingNeedsSubmit(row)
+	}
 
 	function lineTitle(row : any) : string {
 		return fieldText(row, 'work_order_code') + ' ' + fieldText(row, 'operation_name')
 	}
 
 	function lineSub(row : any) : string {
-		return '数量 ' + fieldText(row, 'reported_quantity') + '  ' + fieldText(row, 'status')
+		const review = fieldText(row, 'review_status')
+		let text = '数量 ' + fieldText(row, 'reported_quantity') + '  ' + fieldText(row, 'status')
+		if (review.length > 0) {
+			text = text + '  ' + review
+		}
+		return text
 	}
 
 	async function load(append : boolean = false) {
@@ -87,6 +101,26 @@
 			return
 		}
 		loading.value = false
+	}
+
+	async function submitReview(index : number) {
+		if (submitting.value || loading.value || index < 0 || index >= rows.value.length) {
+			return
+		}
+		submitting.value = true
+		submittingIndex.value = index
+		errorTextValue.value = ''
+		try {
+			const updated = await advanceReportingSubmit(rows.value[index])
+			if (updated != null) {
+				rows.value[index] = updated
+			}
+			toast('已提交审核')
+		} catch (err) {
+			errorTextValue.value = errorText(err)
+		}
+		submittingIndex.value = -1
+		submitting.value = false
 	}
 
 	async function refreshList() { await load(false) }
