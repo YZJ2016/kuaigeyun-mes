@@ -282,7 +282,7 @@ export const DocumentTrackingTimelineBody: React.FC<{
             code={code}
             documentType={item.target_type}
             documentId={Number(item.target_id)}
-            linkable={canOpenRelationLink}
+            linkable={canOpenRelationLink && !item.is_deleted}
             onOpen={openLinkedDocument}
           />
           <span>）</span>
@@ -303,7 +303,9 @@ export const DocumentTrackingTimelineBody: React.FC<{
       ) : (
         <span className="document-tracking-record-event">
           <span>{relationDetailNode}</span>
-          {item.type === 'push' && (item.target_code || item.target_id) ? (
+          {item.type === 'push' && item.is_deleted ? (
+            <TrackingMarker semantic="danger">{t('components.documentTrackingPanel.targetDeleted')}</TrackingMarker>
+          ) : item.type === 'push' && (item.target_code || item.target_id) ? (
             <TrackingMarker semantic="success">{t('components.documentTrackingPanel.pushSuccess')}</TrackingMarker>
           ) : null}
           {item.type === 'push' && item.is_repush ? (

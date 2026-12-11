@@ -34,6 +34,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 采购行税率、0% 被改成 13%、coalesce_purchase_tax_percent | `features/purchase-line-tax-rate.md` |
 | 工单拆分状态、已拆分主单开工 | `features/work-order-execution-status.md` |
 | 发票审核立账、complete_finance_document_approval | `features/finance-approval-completion.md` |
+| 收票补写、已收完行上限为零、应付删除保护、下推目标已删除 | `features/purchase-receipt-invoice-protection.md` |
 | 下游占用、草稿占用、可下推余量 | `features/downstream-draft-occupancy.md` |
 | 返工单起始工序不显示、返工报工起始工序 | `features/rework-order-start-operation-display.md` |
 | 生产工单二次拆分、列表看不到子单、拆分子单进度串、拆分完工进度 0% | `features/work-order-nested-split-list-tree.md` |

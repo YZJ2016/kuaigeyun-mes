@@ -16,6 +16,14 @@ import helpPagesRichZhReportCommon from './help-pages/rich/zh-CN/report-common';
 import helpPagesRichZhModuleCenters from './help-pages/rich/zh-CN/module-centers';
 
 export default {
+  'pages.dashboard.updateLog.entries.tracking-deleted-target-state.title': '下推历史标明目标单据已删除',
+  'pages.dashboard.updateLog.entries.tracking-deleted-target-state.description': '保留下推历史，目标单据删除后显示“目标已删除”，取消成功标记并停用跳转。',
+  'pages.dashboard.updateLog.entries.purchase-receipt-invoice-delete-guard.title': '采购收票保护与应付占用释放',
+  'pages.dashboard.updateLog.entries.purchase-receipt-invoice-delete-guard.description': '已收票时阻止删除关联应付或撤回入库；未收票应付删除时释放原行占用，供后续重新取单。',
+  'pages.dashboard.updateLog.entries.purchase-detail-invoice-occupancy-rebuild.title': '修复已收完入库行的发票占用补写',
+  'pages.dashboard.updateLog.entries.purchase-detail-invoice-occupancy-rebuild.description': '补写已有发票占用时使用原入库行结算上限，同单其他行可继续开票，重建失败保留原占用。',
+  'pages.dashboard.updateLog.entries.purchase-detail-invoice-three-percent-tax.title': '明细采购发票支持 3% 税率',
+  'pages.dashboard.updateLog.entries.purchase-detail-invoice-three-percent-tax.description': '补齐明细采购发票取单表单的 3% 税率选项，沿用原有金额计算和保存流程。',
   'errors.operationTimeout.title': '操作超时',
   'errors.operationTimeout.content': '处理已超过时限并已中断。页面已填写内容仍然保留，请重新提交。',
   'errors.operationTimeout.ok': '确定',
@@ -54773,6 +54781,7 @@ export default {
   'components.documentTrackingPanel.approvalAction.document_edit': '审核中改单',
   'components.documentTrackingPanel.approvalAction.timeout_escalate': '超时升级',
   'components.documentTrackingPanel.relationDeleted': '已删除',
+  'components.documentTrackingPanel.targetDeleted': '目标已删除',
   'components.documentTrackingPanel.relationChangedAfterLink': '下推后已变更',
   'components.documentTrackingPanel.docType.demand': '需求',
   'components.documentTrackingPanel.docType.sales_order': '销售订单',

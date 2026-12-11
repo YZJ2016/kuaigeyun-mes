@@ -110,7 +110,7 @@ async def test_record_detail_writes_occupancy_for_both_receipts_on_one_invoice()
     }
     recorded: list[tuple[int, list]] = []
 
-    async def fake_record(tenant_id, receipt_id, invoice_id, amount, *, line_selections=None, created_by=None, allow_append=False):
+    async def fake_record(tenant_id, receipt_id, invoice_id, amount, *, line_selections=None, created_by=None, allow_append=False, max_push_by_item=None):
         recorded.append((int(receipt_id), list(line_selections or [])))
 
     with patch(
@@ -124,6 +124,15 @@ async def test_record_detail_writes_occupancy_for_both_receipts_on_one_invoice()
     ), patch(
         "apps.kuaicaiwu.services.purchase_invoice_detail_occupancy.record_purchase_receipt_invoice_occupancy",
         new=AsyncMock(side_effect=fake_record),
+    ), patch(
+        "apps.kuaicaiwu.services.purchase_invoice_detail_occupancy._line_gross_caps_for_receipt",
+        new=AsyncMock(side_effect=lambda _tenant, rid: {
+            100: {10: Decimal("745.80"), 11: Decimal("1494.60")},
+            200: {20: Decimal("135.60"), 21: Decimal("1239.50")},
+        }[rid]),
+    ), patch(
+        "apps.kuaicaiwu.services.purchase_receipt_line_finance_occupancy_service.PurchaseReceiptLineFinanceOccupancyService._sum_occupied_by_item",
+        new=AsyncMock(return_value={}),
     ), patch(
         "apps.kuaicaiwu.services.purchase_invoice_pull_service.PurchaseInvoicePullService"
     ) as pull_cls, patch(

@@ -762,6 +762,7 @@ async def record_purchase_receipt_invoice_occupancy(
     line_selections: Optional[List[Any]] = None,
     created_by: Optional[int] = None,
     allow_append: bool = False,
+    max_push_by_item: Optional[Dict[int, Decimal]] = None,
 ) -> None:
     from apps.kuaicaiwu.services.purchase_receipt_finance_pull_lines import (
         build_slices_from_pull_receipt_line_selections,
@@ -775,6 +776,7 @@ async def record_purchase_receipt_invoice_occupancy(
             "invoice",
             line_selections,
             header_amount=amount,
+            max_push_by_item=max_push_by_item,
         )
         await svc.record_receipt_finance_occupancy_explicit(
             tenant_id,

@@ -725,7 +725,30 @@ class PayableService(AppBaseService[Payable]):
             raise BusinessLogicError("已有付款记录的应付单不能删除")
         if self._money(getattr(payable, "refunded_amount", 0) or 0) > Decimal("0.00"):
             raise BusinessLogicError("已有退款记录的应付单不能删除")
-        await Payable.filter(tenant_id=tenant_id, id=payable_id).delete()
+        if bool(getattr(payable, "invoice_received", False)) or await PurchaseInvoice.filter(
+            tenant_id=tenant_id, payable_id=payable_id, deleted_at__isnull=True,
+        ).exists():
+            raise BusinessLogicError("已有收票或关联采购发票的应付单不能删除，请先处理发票")
+        from apps.kuaicaiwu.services.purchase_receipt_finance_pull_lines import (
+            resolve_purchase_receipt_id_from_payable,
+        )
+        from apps.kuaicaiwu.services.finance_integration_hooks import (
+            assert_purchase_receipt_not_invoiced,
+        )
+        from apps.kuaicaiwu.services.purchase_receipt_line_finance_occupancy_service import (
+            PurchaseReceiptLineFinanceOccupancyService,
+        )
+
+        receipt_id = resolve_purchase_receipt_id_from_payable(
+            payable.source_type, payable.source_id,
+        )
+        if receipt_id:
+            await assert_purchase_receipt_not_invoiced(tenant_id, receipt_id)
+        async with reuse_or_begin_transaction():
+            await PurchaseReceiptLineFinanceOccupancyService().soft_delete_by_target(
+                tenant_id, "Payable", payable_id,
+            )
+            await Payable.filter(tenant_id=tenant_id, id=payable_id).delete()
 
 
 class PurchaseInvoiceService(AppBaseService[PurchaseInvoice]):

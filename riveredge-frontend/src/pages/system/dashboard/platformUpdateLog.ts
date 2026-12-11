@@ -44,6 +44,34 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'tracking-deleted-target-state',
+    date: '2026-12-11',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.tracking-deleted-target-state.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.tracking-deleted-target-state.description',
+  },
+  {
+    id: 'purchase-receipt-invoice-delete-guard',
+    date: '2026-12-11',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-receipt-invoice-delete-guard.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.purchase-receipt-invoice-delete-guard.description',
+  },
+  {
+    id: 'purchase-detail-invoice-occupancy-rebuild',
+    date: '2026-12-11',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-detail-invoice-occupancy-rebuild.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.purchase-detail-invoice-occupancy-rebuild.description',
+  },
+  {
+    id: 'purchase-detail-invoice-three-percent-tax',
+    date: '2026-12-11',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-detail-invoice-three-percent-tax.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.purchase-detail-invoice-three-percent-tax.description',
+  },
+  {
     id: 'work-order-list-tree-and-report-cap',
     date: '2026-12-10',
     type: 'fix',

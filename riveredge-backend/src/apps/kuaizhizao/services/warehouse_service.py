@@ -17162,6 +17162,12 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
         updated_by: int,
     ) -> PurchaseReceiptWithItemsResponse:
         """撤回已确认的采购入库：按明细冲减即时库存，单据回到待入库。"""
+        from apps.kuaicaiwu.services.finance_integration_hooks import (
+            assert_purchase_receipt_not_invoiced,
+        )
+
+        # 先检查收票，再执行外部撤回或清理占用，避免账务拒绝时金蝶已撤回。
+        await assert_purchase_receipt_not_invoiced(tenant_id, receipt_id)
         from apps.kuaizhizao.services.kingdee_warehouse_write_hooks import (
             sync_purchase_receipt_kingdee_after_withdraw_if_configured,
         )

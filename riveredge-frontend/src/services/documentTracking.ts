@@ -37,6 +37,8 @@ export interface DocumentTrackingTimelineItem {
   target_type?: string;
   target_id?: number;
   target_code?: string;
+  /** 下推目标当前已删除；历史记录保留但不可跳转。 */
+  is_deleted?: boolean;
   source_type?: string;
   source_id?: number;
   source_code?: string;

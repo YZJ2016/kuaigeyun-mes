@@ -7,11 +7,13 @@ from decimal import Decimal
 from typing import DefaultDict, Dict, List, Tuple
 
 from infra.exceptions.exceptions import ValidationError
+from core.utils.db_transaction import reuse_or_begin_transaction
 
 from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
 from apps.kuaicaiwu.models.purchase_invoice_item import PurchaseInvoiceItem
 from apps.kuaicaiwu.services.purchase_receipt_line_finance_occupancy_service import (
     PurchaseReceiptLineFinanceOccupancyService,
+    _line_gross_caps_for_receipt,
     record_purchase_receipt_invoice_occupancy,
 )
 from apps.kuaicaiwu.services.purchase_invoice_detail_post_approve import (
@@ -184,15 +186,16 @@ async def rebuild_detail_purchase_invoice_occupancy(
     skip_pull_relation: bool = False,
 ) -> None:
     """按发票明细 quantity 重写入库收票占用（先软删该票占用，避免历史金额比例件数残留）。"""
-    occ_svc = PurchaseReceiptLineFinanceOccupancyService()
-    await occ_svc.soft_delete_by_target(tenant_id, "PurchaseInvoice", int(invoice_id))
-    await record_detail_purchase_invoice_occupancy(
-        tenant_id,
-        invoice_id,
-        created_by=created_by,
-        skip_occupy_purge=True,
-        skip_pull_relation=skip_pull_relation,
-    )
+    async with reuse_or_begin_transaction():
+        occ_svc = PurchaseReceiptLineFinanceOccupancyService()
+        await occ_svc.soft_delete_by_target(tenant_id, "PurchaseInvoice", int(invoice_id))
+        await record_detail_purchase_invoice_occupancy(
+            tenant_id,
+            invoice_id,
+            created_by=created_by,
+            skip_occupy_purge=True,
+            skip_pull_relation=skip_pull_relation,
+        )
 
 
 async def record_detail_purchase_invoice_occupancy(
@@ -289,12 +292,22 @@ async def record_detail_purchase_invoice_occupancy(
             }
             for sid, amt, qty in slices
         ]
+        # 已保存发票的占用重建不能使用新开票候选：收票结束的行会从候选中排除。
+        # 仍按原入库行价税合计减其他发票占用校验，不放宽新开票入口的结束行门禁。
+        occ_svc = PurchaseReceiptLineFinanceOccupancyService()
+        gross_caps = await _line_gross_caps_for_receipt(tenant_id, receipt_id)
+        occupied = await occ_svc._sum_occupied_by_item(tenant_id, receipt_id, _KIND_INVOICE)
+        remaining_caps = {
+            sid: max(Decimal("0"), _q_money(gross - occupied.get(sid, Decimal("0"))))
+            for sid, gross in gross_caps.items()
+        }
         await record_purchase_receipt_invoice_occupancy(
             tenant_id,
             receipt_id,
             int(invoice_id),
             _q_money(total),
             line_selections=line_selections,
+            max_push_by_item=remaining_caps,
             created_by=created_by,
             allow_append=True,
         )

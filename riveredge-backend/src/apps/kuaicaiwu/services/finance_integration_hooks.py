@@ -223,6 +223,60 @@ async def _unwind_payable_review_for_receipt_cleanup(
     )
 
 
+async def assert_purchase_receipt_not_invoiced(tenant_id: int, receipt_id: int) -> None:
+    """按原始发票关联保护入库，不能依赖可能缺失的应付或行占用。"""
+    from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
+    from apps.kuaicaiwu.models.purchase_invoice_item import PurchaseInvoiceItem
+    from apps.kuaicaiwu.models.payable import Payable
+    from apps.kuaicaiwu.constants.finance_source_types import PAYABLE_SOURCE_PURCHASE_RECEIPT
+    from apps.kuaizhizao.models.document_relation import DocumentRelation
+    from infra.exceptions.exceptions import BusinessLogicError
+
+    reason = "采购入库单已有收票，不能删除关联应付或撤回、删除入库单，请先处理发票"
+    source_types = [PAYABLE_SOURCE_PURCHASE_RECEIPT, "purchase_receipt"]
+    payables = {
+        int(row.id): row for row in await Payable.filter(
+            tenant_id=tenant_id, source_type__in=source_types,
+            source_id=int(receipt_id), deleted_at__isnull=True,
+        ).all()
+    }
+    related_payable_ids = await DocumentRelation.filter(
+        tenant_id=tenant_id, source_type="purchase_receipt", source_id=int(receipt_id),
+        target_type="payable",
+    ).values_list("target_id", flat=True)
+    if related_payable_ids:
+        for row in await Payable.filter(
+            tenant_id=tenant_id, id__in=related_payable_ids, source_type__in=source_types,
+            deleted_at__isnull=True,
+        ).all():
+            payables[int(row.id)] = row
+    payable_ids = list(payables)
+    if any(bool(getattr(row, "invoice_received", False)) for row in payables.values()):
+        raise BusinessLogicError(reason)
+    if payable_ids and await PurchaseInvoice.filter(
+        tenant_id=tenant_id, payable_id__in=payable_ids, deleted_at__isnull=True,
+    ).exists():
+        raise BusinessLogicError(reason)
+
+    invoice_ids = set(await PurchaseInvoiceItem.filter(
+        tenant_id=tenant_id, source_doc_type="purchase_receipt",
+        source_doc_id=int(receipt_id), deleted_at__isnull=True,
+    ).values_list("purchase_invoice_id", flat=True))
+    invoice_ids.update(await DocumentRelation.filter(
+        tenant_id=tenant_id, source_type="purchase_receipt", source_id=int(receipt_id),
+        target_type="purchase_invoice",
+    ).values_list("target_id", flat=True))
+    if payable_ids:
+        invoice_ids.update(await DocumentRelation.filter(
+            tenant_id=tenant_id, source_type="payable", source_id__in=payable_ids,
+            target_type="purchase_invoice",
+        ).values_list("target_id", flat=True))
+    if invoice_ids and await PurchaseInvoice.filter(
+        tenant_id=tenant_id, id__in=list(invoice_ids), deleted_at__isnull=True,
+    ).exists():
+        raise BusinessLogicError(reason)
+
+
 async def cleanup_payables_for_purchase_receipt(
     *,
     tenant_id: int,
@@ -247,6 +301,7 @@ async def cleanup_payables_for_purchase_receipt(
     from infra.exceptions.exceptions import BusinessLogicError, NotFoundError
 
     receipt_id = int(receipt_id)
+    await assert_purchase_receipt_not_invoiced(tenant_id, receipt_id)
     source_types = (PAYABLE_SOURCE_PURCHASE_RECEIPT, "purchase_receipt")
     by_id: dict[int, Any] = {}
 

@@ -843,6 +843,9 @@ async def test_purchase_receipt_withdraw_clears_occupancy_before_stock_reversal(
     svc.get_user_info = AsyncMock(return_value={"name": "tester"})
     svc.get_purchase_receipt_by_id = AsyncMock(return_value=receipt)
     with patch(
+        "apps.kuaicaiwu.services.finance_integration_hooks.assert_purchase_receipt_not_invoiced",
+        new=AsyncMock(),
+    ), patch(
         "apps.kuaizhizao.utils.stock_posting.reuse_or_begin_transaction", _noop_tx
     ), patch(
         "apps.kuaizhizao.utils.stock_posting._lock", new=AsyncMock()

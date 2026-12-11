@@ -668,6 +668,7 @@ class DocumentTrackingService:
                     "target_type": rel.target_type,
                     "target_id": rel.target_id,
                     "target_code": rel.target_code,
+                    "is_deleted": rel_flags["is_deleted"],
                 })
 
             # 作为 target（本单是下游，source 是上游）

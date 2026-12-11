@@ -42,6 +42,10 @@ async def test_withdraw_receipt_passes_serial_nos_to_decrease():
 
     with (
         patch(
+            "apps.kuaicaiwu.services.finance_integration_hooks.assert_purchase_receipt_not_invoiced",
+            AsyncMock(return_value=None),
+        ),
+        patch(
             "apps.kuaizhizao.services.warehouse_service.PurchaseReceipt.get_or_none",
             AsyncMock(return_value=receipt),
         ),
