@@ -33,6 +33,28 @@ async def load_price_amount_places(tenant_id: int) -> tuple[int, int]:
     return price_places, amount_places
 
 
+def purchase_line_entered_amounts(
+    qty: Any,
+    unit_price: Any,
+    *tax_candidates: Any,
+    price_type: str | None,
+    price_places: int,
+    amount_places: int,
+    default_tax: Decimal = DEFAULT_PURCHASE_TAX_RATE_PERCENT,
+) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal]:
+    """采购行：税率、录入单价、未税、税额、价税合计。显式 0 税率保持 0。"""
+    tax_pct = coalesce_purchase_tax_percent(*tax_candidates, default=default_tax)
+    unit, excl, tax_amt, incl = split_purchase_entered_line(
+        qty,
+        unit_price,
+        tax_pct,
+        price_type,
+        price_places=price_places,
+        amount_places=amount_places,
+    )
+    return tax_pct, unit, excl, tax_amt, incl
+
+
 def split_purchase_entered_line(
     qty: Any,
     unit_price: Any,

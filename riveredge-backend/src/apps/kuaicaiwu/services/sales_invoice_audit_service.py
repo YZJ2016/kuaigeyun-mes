@@ -263,13 +263,14 @@ class SalesInvoiceAuditService:
         self, tenant_id: int, invoice_id: int, user_id: int
     ) -> None:
         await self._record_detail_occupancy_if_approved(tenant_id, invoice_id, user_id)
-        from apps.kuaicaiwu.services.sales_invoice_receivable_auto import (
-            ensure_receivable_after_sales_invoice_approved,
+        from apps.kuaicaiwu.services.finance_approval_completion import (
+            complete_finance_document_approval,
         )
 
-        await ensure_receivable_after_sales_invoice_approved(
+        await complete_finance_document_approval(
             tenant_id=tenant_id,
-            invoice_id=invoice_id,
+            node_key="sales_invoice",
+            doc_id=invoice_id,
             user_id=user_id,
         )
 

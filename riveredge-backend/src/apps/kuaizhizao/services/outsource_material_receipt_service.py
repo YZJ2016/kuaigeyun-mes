@@ -718,56 +718,23 @@ class OutsourceMaterialReceiptService(AppBaseService[OutsourceMaterialReceipt]):
             raise BusinessLogicError("委外工单未维护供应商，无法自动生成应付单")
 
         try:
-            from apps.kuaicaiwu.services.finance_due_date import resolve_partner_due_date
+            from apps.kuaicaiwu.services.source_open_item_posting import post_supplier_payable
 
-            payable_service = PayableService()
-            biz_date = to_site_date(resolve_business_datetime())
-            due_date = await resolve_partner_due_date(
-                tenant_id, "supplier", int(outsource_work_order.supplier_id), biz_date
-            )
-            payable_data = PayableCreate(
+            await post_supplier_payable(
+                tenant_id=tenant_id,
+                created_by=created_by,
                 source_type=PAYABLE_SOURCE_OUTSOURCE_RECEIPT,
                 source_id=material_receipt.id,
                 source_code=material_receipt.code,
-                supplier_id=outsource_work_order.supplier_id,
+                supplier_id=int(outsource_work_order.supplier_id),
                 supplier_name=outsource_work_order.supplier_name,
-                total_amount=float(total_amount),
-                paid_amount=0.0,
-                remaining_amount=float(total_amount),
-                due_date=due_date,
-                business_date=biz_date,
-                status="未付款",
+                total_amount=total_amount,
                 notes=f"由委外收货单 {material_receipt.code} 自动生成",
-            )
-            payable = await payable_service.create_payable(
-                tenant_id=tenant_id,
-                payable_data=payable_data,
-                created_by=created_by,
-            )
-            await link_finance_document_relation(
-                tenant_id=tenant_id,
-                source_type="outsource_material_receipt",
-                source_id=material_receipt.id,
-                source_code=material_receipt.code,
-                target_type="payable",
-                target_id=payable.id,
-                target_code=getattr(payable, "payable_code", None),
+                relation_source_type="outsource_material_receipt",
                 relation_desc="委外收货自动生成应付单",
-                created_by=created_by,
-            )
-            await record_finance_accounting_event(
-                tenant_id=tenant_id,
                 event_type="OUTSOURCE_RECEIPT_TO_PAYABLE",
-                business_type="payable",
-                source_doc_type="outsource_material_receipt",
-                source_doc_id=material_receipt.id,
-                source_doc_code=material_receipt.code,
-                target_doc_type="Payable",
-                target_doc_id=payable.id,
-                target_doc_code=payable.payable_code,
-                amount=total_amount,
-                operator_id=created_by,
-                notes=f"委外收货单 {material_receipt.code} 自动生成应付单",
+                event_source_doc_type="outsource_material_receipt",
+                event_amount=total_amount,
             )
         except Exception as e:
             # spec 176：失败继续上抛。调用方在收货事务提交后 await，并包装成 BusinessLogicError。

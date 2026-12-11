@@ -1312,15 +1312,13 @@ async def plan_purchase_orders_from_sales_order(
     if not lines:
         raise BusinessLogicError("销售订单无可下推采购件，无法生成采购订单")
 
-    from apps.kuaizhizao.utils.document_line_amounts import calc_document_line_amounts
     from apps.kuaizhizao.utils.purchase_order_line_amounts import (
-        coalesce_purchase_tax_percent,
         load_price_amount_places,
+        purchase_line_entered_amounts,
     )
     from apps.master_data.services.partner_material_price_defaults import (
         material_default_tax_rate,
     )
-    from core.utils.price_precision import quantize_business_price
 
     price_places, amount_places = await load_price_amount_places(tenant_id)
     today = to_site_date(resolve_business_datetime())
@@ -1352,10 +1350,14 @@ async def plan_purchase_orders_from_sales_order(
                 if material is not None
                 else None
             )
-            tax_pct = coalesce_purchase_tax_percent(row.get("suggested_tax_rate"), mat_tax)
-            entered_unit = quantize_business_price(unit_price, price_places)
-            excl, _tax, _incl = calc_document_line_amounts(
-                qty, entered_unit, tax_pct, "tax_exclusive", amount_places
+            tax_pct, entered_unit, excl, _tax, _incl = purchase_line_entered_amounts(
+                qty,
+                unit_price,
+                row.get("suggested_tax_rate"),
+                mat_tax,
+                price_type="tax_exclusive",
+                price_places=price_places,
+                amount_places=amount_places,
             )
             req_date = row["required_date"] or today
             required_dates.append(req_date)

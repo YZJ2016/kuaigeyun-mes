@@ -2212,130 +2212,20 @@ async def _sum_pending_purchase_receipt_qty_for_po_item(
     *,
     exclude_receipt_id: Optional[int] = None,
 ) -> Decimal:
-    """统计采购订单行被其他未完成入库单占用的数量（草稿/待入库，不含已入库与作废）。"""
-    historical_items = await PurchaseReceiptItem.filter(
-        tenant_id=tenant_id,
-        purchase_order_item_id=purchase_order_item_id,
-    ).all()
-    if not historical_items:
-        return Decimal("0")
+    from apps.kuaizhizao.services.downstream_draft_occupancy import _sum_pending_purchase_receipt_qty_for_po_item
 
-    receipt_ids = {int(h.receipt_id) for h in historical_items}
-    if exclude_receipt_id is not None:
-        receipt_ids.discard(int(exclude_receipt_id))
-    if not receipt_ids:
-        return Decimal("0")
-
-    receipts = await PurchaseReceipt.filter(
-        tenant_id=tenant_id,
-        id__in=list(receipt_ids),
-        deleted_at__isnull=True,
-    ).values("id", "status")
-    pending_receipt_ids: set[int] = set()
-    for row in receipts:
-        rid = row.get("id")
-        if rid is None:
-            continue
-        status = str(row.get("status") or "").strip()
-        if not purchase_receipt_draft_occupies(status):
-            continue
-        pending_receipt_ids.add(int(rid))
-
-    total = Decimal("0")
-    for historical in historical_items:
-        rid = int(historical.receipt_id)
-        if rid not in pending_receipt_ids:
-            continue
-        total += Decimal(str(historical.receipt_quantity or 0))
-    return total
-
+    return await _sum_pending_purchase_receipt_qty_for_po_item(tenant_id, purchase_order_item_id, exclude_receipt_id=exclude_receipt_id)
 
 async def occupied_purchase_receipt_qty_by_po_item_ids(
     tenant_id: int,
     order_ids: List[int],
 ) -> dict[int, Decimal]:
-    """
-    统计采购订单行被未完成入库单占用的数量（草稿/待入库等，不含已入库与作废）。
-    对齐销售出库下推预览：避免重复下推生成多张占用同一余量的入库草稿。
-    除表头 purchase_order_id 外，亦按明细 purchase_order_item_id 关联，避免表头丢链后重复下推。
-    """
-    from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem
-    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
-    from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
+    """采购订单行被未完成入库单占用的数量。实现在 downstream_draft_occupancy。"""
+    from apps.kuaizhizao.services.downstream_draft_occupancy import (
+        query_occupied_purchase_receipt_qty_by_po_item_ids,
+    )
 
-    if not order_ids:
-        return {}
-
-    po_item_ids = [
-        int(x)
-        for x in await PurchaseOrderItem.filter(
-            tenant_id=tenant_id,
-            order_id__in=order_ids,
-        ).values_list("id", flat=True)
-    ]
-    if not po_item_ids:
-        return {}
-
-    receipt_id_set: set[int] = set()
-    header_rows = await PurchaseReceipt.filter(
-        tenant_id=tenant_id,
-        purchase_order_id__in=order_ids,
-        deleted_at__isnull=True,
-    ).values("id", "status")
-    item_linked_rows = await PurchaseReceiptItem.filter(
-        tenant_id=tenant_id,
-        purchase_order_item_id__in=po_item_ids,
-    ).values_list("receipt_id", flat=True)
-    receipt_id_set.update(int(x) for x in item_linked_rows if x is not None)
-
-    status_by_receipt_id: dict[int, str] = {}
-    for row in header_rows:
-        rid = row.get("id")
-        if rid is None:
-            continue
-        receipt_id_set.add(int(rid))
-        status_by_receipt_id[int(rid)] = str(row.get("status") or "").strip()
-
-    missing_ids = receipt_id_set - set(status_by_receipt_id)
-    if missing_ids:
-        extra_rows = await PurchaseReceipt.filter(
-            tenant_id=tenant_id,
-            id__in=list(missing_ids),
-            deleted_at__isnull=True,
-        ).values("id", "status")
-        for row in extra_rows:
-            rid = row.get("id")
-            if rid is None:
-                continue
-            status_by_receipt_id[int(rid)] = str(row.get("status") or "").strip()
-
-    occupying_receipt_ids: List[int] = []
-    for rid in receipt_id_set:
-        status = status_by_receipt_id.get(rid, "")
-        if not purchase_receipt_draft_occupies(status):
-            continue
-        occupying_receipt_ids.append(rid)
-
-    if not occupying_receipt_ids:
-        return {}
-
-    occupied_by_po_item: dict[int, Decimal] = {}
-    item_rows = await PurchaseReceiptItem.filter(
-        tenant_id=tenant_id,
-        receipt_id__in=occupying_receipt_ids,
-        purchase_order_item_id__in=po_item_ids,
-    ).values("purchase_order_item_id", "receipt_quantity")
-    for row in item_rows:
-        po_item_id = int(row.get("purchase_order_item_id") or 0)
-        if po_item_id <= 0:
-            continue
-        qty = Decimal(str(row.get("receipt_quantity") or 0))
-        if qty <= 0:
-            continue
-        occupied_by_po_item[po_item_id] = occupied_by_po_item.get(po_item_id, Decimal("0")) + qty
-    return occupied_by_po_item
-
-
+    return await query_occupied_purchase_receipt_qty_by_po_item_ids(tenant_id, order_ids)
 _SALES_DELIVERY_VOID_STATUSES = frozenset(
     {"已取消", "cancelled", "CANCELLED", "已作废", "作废", "void", "VOID"}
 )
@@ -2345,258 +2235,41 @@ async def occupied_purchase_receipt_aux_qty_by_po_item_ids(
     tenant_id: int,
     order_ids: List[int],
 ) -> dict[int, Decimal]:
-    """采购订单行被未完成入库单占用的副数量（规则与 occupied_purchase_receipt_qty_by_po_item_ids 一致）。
+    from apps.kuaizhizao.services.downstream_draft_occupancy import query_occupied_purchase_receipt_aux_qty_by_po_item_ids
 
-    仅草稿/待入库；已入库那批的副数量不在此处。开口取单的「已转副数量」必须再叠加
-    received_aux_qty_by_purchase_order_item_ids（见 list_purchase_order_receipt_pull_lines），
-    否则分批入库第二次取单会漏掉已入库批次。
-    """
-    from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem
-    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
-    from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
-
-    if not order_ids:
-        return {}
-
-    po_item_ids = [
-        int(x)
-        for x in await PurchaseOrderItem.filter(
-            tenant_id=tenant_id,
-            order_id__in=order_ids,
-        ).values_list("id", flat=True)
-    ]
-    if not po_item_ids:
-        return {}
-
-    receipt_id_set: set[int] = set()
-    header_rows = await PurchaseReceipt.filter(
-        tenant_id=tenant_id,
-        purchase_order_id__in=order_ids,
-        deleted_at__isnull=True,
-    ).values("id", "status")
-    item_linked_rows = await PurchaseReceiptItem.filter(
-        tenant_id=tenant_id,
-        purchase_order_item_id__in=po_item_ids,
-    ).values_list("receipt_id", flat=True)
-    receipt_id_set.update(int(x) for x in item_linked_rows if x is not None)
-
-    status_by_receipt_id: dict[int, str] = {}
-    for row in header_rows:
-        rid = row.get("id")
-        if rid is None:
-            continue
-        receipt_id_set.add(int(rid))
-        status_by_receipt_id[int(rid)] = str(row.get("status") or "").strip()
-
-    missing_ids = receipt_id_set - set(status_by_receipt_id)
-    if missing_ids:
-        extra_rows = await PurchaseReceipt.filter(
-            tenant_id=tenant_id,
-            id__in=list(missing_ids),
-            deleted_at__isnull=True,
-        ).values("id", "status")
-        for row in extra_rows:
-            rid = row.get("id")
-            if rid is None:
-                continue
-            status_by_receipt_id[int(rid)] = str(row.get("status") or "").strip()
-
-    occupying_receipt_ids: List[int] = []
-    for rid in receipt_id_set:
-        status = status_by_receipt_id.get(rid, "")
-        if not purchase_receipt_draft_occupies(status):
-            continue
-        occupying_receipt_ids.append(rid)
-
-    if not occupying_receipt_ids:
-        return {}
-
-    occupied_by_po_item: dict[int, Decimal] = {}
-    item_rows = await PurchaseReceiptItem.filter(
-        tenant_id=tenant_id,
-        receipt_id__in=occupying_receipt_ids,
-        purchase_order_item_id__in=po_item_ids,
-    ).values("purchase_order_item_id", "aux_quantity")
-    for row in item_rows:
-        po_item_id = int(row.get("purchase_order_item_id") or 0)
-        if po_item_id <= 0:
-            continue
-        aux = row.get("aux_quantity")
-        if aux is None:
-            continue
-        qty = Decimal(str(aux))
-        if qty <= 0:
-            continue
-        occupied_by_po_item[po_item_id] = occupied_by_po_item.get(po_item_id, Decimal("0")) + qty
-    return occupied_by_po_item
-
+    return await query_occupied_purchase_receipt_aux_qty_by_po_item_ids(tenant_id, order_ids)
 
 async def occupied_purchase_receipt_qty_by_notice_item_ids(
     tenant_id: int,
     notice_item_ids: List[int],
 ) -> dict[int, Decimal]:
-    """收货通知行被未作废采购入库占用的数量（草稿与已入库都计入）。"""
-    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
-    from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
+    from apps.kuaizhizao.services.downstream_draft_occupancy import query_occupied_purchase_receipt_qty_by_notice_item_ids
 
-    selected_ids = [int(v) for v in notice_item_ids if v is not None]
-    if not selected_ids:
-        return {}
-    item_rows = await PurchaseReceiptItem.filter(
-        tenant_id=tenant_id,
-        receipt_notice_item_id__in=selected_ids,
-    ).values("receipt_id", "receipt_notice_item_id", "receipt_quantity")
-    receipt_ids = sorted({int(row["receipt_id"]) for row in item_rows if row.get("receipt_id")})
-    if not receipt_ids:
-        return {}
-    status_rows = await PurchaseReceipt.filter(
-        tenant_id=tenant_id,
-        id__in=receipt_ids,
-        deleted_at__isnull=True,
-    ).values("id", "status")
-    occupying_ids = {
-        int(row["id"])
-        for row in status_rows
-        if purchase_receipt_not_void(str(row.get("status") or ""))
-    }
-    occupied: dict[int, Decimal] = {}
-    for row in item_rows:
-        notice_item_id = int(row.get("receipt_notice_item_id") or 0)
-        receipt_id = int(row.get("receipt_id") or 0)
-        if notice_item_id <= 0 or receipt_id not in occupying_ids:
-            continue
-        qty = Decimal(str(row.get("receipt_quantity") or 0))
-        if qty <= 0:
-            continue
-        occupied[notice_item_id] = occupied.get(notice_item_id, Decimal("0")) + qty
-    return occupied
-
+    return await query_occupied_purchase_receipt_qty_by_notice_item_ids(tenant_id, notice_item_ids)
 
 async def occupied_purchase_receipt_aux_qty_by_notice_item_ids(
     tenant_id: int,
     notice_item_ids: List[int],
 ) -> dict[int, Decimal]:
-    """收货通知行被未作废采购入库占用的副数量。"""
-    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
-    from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
+    from apps.kuaizhizao.services.downstream_draft_occupancy import query_occupied_purchase_receipt_aux_qty_by_notice_item_ids
 
-    selected_ids = [int(v) for v in notice_item_ids if v is not None]
-    if not selected_ids:
-        return {}
-    item_rows = await PurchaseReceiptItem.filter(
-        tenant_id=tenant_id,
-        receipt_notice_item_id__in=selected_ids,
-    ).values("receipt_id", "receipt_notice_item_id", "aux_quantity")
-    receipt_ids = sorted({int(row["receipt_id"]) for row in item_rows if row.get("receipt_id")})
-    if not receipt_ids:
-        return {}
-    status_rows = await PurchaseReceipt.filter(
-        tenant_id=tenant_id,
-        id__in=receipt_ids,
-        deleted_at__isnull=True,
-    ).values("id", "status")
-    occupying_ids = {
-        int(row["id"])
-        for row in status_rows
-        if purchase_receipt_not_void(str(row.get("status") or ""))
-    }
-    occupied: dict[int, Decimal] = {}
-    for row in item_rows:
-        notice_item_id = int(row.get("receipt_notice_item_id") or 0)
-        receipt_id = int(row.get("receipt_id") or 0)
-        if notice_item_id <= 0 or receipt_id not in occupying_ids:
-            continue
-        aux = row.get("aux_quantity")
-        if aux is None:
-            continue
-        qty = Decimal(str(aux))
-        if qty <= 0:
-            continue
-        occupied[notice_item_id] = occupied.get(notice_item_id, Decimal("0")) + qty
-    return occupied
-
+    return await query_occupied_purchase_receipt_aux_qty_by_notice_item_ids(tenant_id, notice_item_ids)
 
 async def occupied_sales_delivery_qty_by_notice_item_ids(
     tenant_id: int,
     notice_item_ids: List[int],
 ) -> dict[int, Decimal]:
-    """发货通知行被未作废销售出库占用的数量（待出库与已出库都计入）。"""
-    from apps.kuaizhizao.models.sales_delivery import SalesDelivery
-    from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
+    from apps.kuaizhizao.services.downstream_draft_occupancy import query_occupied_sales_delivery_qty_by_notice_item_ids
 
-    selected_ids = [int(v) for v in notice_item_ids if v is not None]
-    if not selected_ids:
-        return {}
-    item_rows = await SalesDeliveryItem.filter(
-        tenant_id=tenant_id,
-        shipment_notice_item_id__in=selected_ids,
-    ).values("delivery_id", "shipment_notice_item_id", "delivery_quantity")
-    delivery_ids = sorted({int(row["delivery_id"]) for row in item_rows if row.get("delivery_id")})
-    if not delivery_ids:
-        return {}
-    status_rows = await SalesDelivery.filter(
-        tenant_id=tenant_id,
-        id__in=delivery_ids,
-        deleted_at__isnull=True,
-    ).values("id", "status")
-    occupying_ids = {
-        int(row["id"])
-        for row in status_rows
-        if sales_delivery_not_void(str(row.get("status") or ""))
-    }
-    occupied: dict[int, Decimal] = {}
-    for row in item_rows:
-        notice_item_id = int(row.get("shipment_notice_item_id") or 0)
-        delivery_id = int(row.get("delivery_id") or 0)
-        if notice_item_id <= 0 or delivery_id not in occupying_ids:
-            continue
-        qty = Decimal(str(row.get("delivery_quantity") or 0))
-        if qty <= 0:
-            continue
-        occupied[notice_item_id] = occupied.get(notice_item_id, Decimal("0")) + qty
-    return occupied
-
+    return await query_occupied_sales_delivery_qty_by_notice_item_ids(tenant_id, notice_item_ids)
 
 async def occupied_sales_delivery_aux_qty_by_notice_item_ids(
     tenant_id: int,
     notice_item_ids: List[int],
 ) -> dict[int, Decimal]:
-    """发货通知行被未作废销售出库占用的副数量。"""
-    from apps.kuaizhizao.models.sales_delivery import SalesDelivery
-    from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
+    from apps.kuaizhizao.services.downstream_draft_occupancy import query_occupied_sales_delivery_aux_qty_by_notice_item_ids
 
-    selected_ids = [int(v) for v in notice_item_ids if v is not None]
-    if not selected_ids:
-        return {}
-    item_rows = await SalesDeliveryItem.filter(
-        tenant_id=tenant_id,
-        shipment_notice_item_id__in=selected_ids,
-    ).values("delivery_id", "shipment_notice_item_id", "aux_quantity")
-    delivery_ids = sorted({int(row["delivery_id"]) for row in item_rows if row.get("delivery_id")})
-    if not delivery_ids:
-        return {}
-    status_rows = await SalesDelivery.filter(
-        tenant_id=tenant_id,
-        id__in=delivery_ids,
-        deleted_at__isnull=True,
-    ).values("id", "status")
-    occupying_ids = {
-        int(row["id"])
-        for row in status_rows
-        if sales_delivery_not_void(str(row.get("status") or ""))
-    }
-    occupied: dict[int, Decimal] = {}
-    for row in item_rows:
-        notice_item_id = int(row.get("shipment_notice_item_id") or 0)
-        delivery_id = int(row.get("delivery_id") or 0)
-        if notice_item_id <= 0 or delivery_id not in occupying_ids:
-            continue
-        qty = Decimal(str(row.get("aux_quantity") or 0))
-        if qty <= 0:
-            continue
-        occupied[notice_item_id] = occupied.get(notice_item_id, Decimal("0")) + qty
-    return occupied
-
+    return await query_occupied_sales_delivery_aux_qty_by_notice_item_ids(tenant_id, notice_item_ids)
 
 async def _default_location_if_required(
     tenant_id: int,
@@ -16624,34 +16297,22 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                         tenant_id, receipt_for_payable
                     )
                     if total_amount > 0:
-                        from apps.kuaicaiwu.services.finance_due_date import resolve_partner_due_date
-
-                        biz_date = to_site_date(resolve_business_datetime())
-                        due_date = await resolve_partner_due_date(
-                            tenant_id, "supplier", int(receipt_for_payable.supplier_id), biz_date
-                        )
                         from core.utils.amount_precision import quantize_business_amount
+                        from apps.kuaicaiwu.services.source_open_item_posting import (
+                            post_supplier_payable,
+                        )
 
                         money_total = quantize_business_amount(Decimal(str(total_amount)), 2)
-                        payable_data = PayableCreate(
+                        payable = await post_supplier_payable(
+                            tenant_id=tenant_id,
+                            created_by=confirmed_by,
                             source_type="采购入库",
                             source_id=receipt_id,
                             source_code=receipt_for_payable.receipt_code,
-                            supplier_id=receipt_for_payable.supplier_id,
+                            supplier_id=int(receipt_for_payable.supplier_id),
                             supplier_name=receipt_for_payable.supplier_name,
                             total_amount=money_total,
-                            paid_amount=0.0,
-                            remaining_amount=money_total,
-                            due_date=due_date,
-                            business_date=biz_date,
-                            status="未付款",
-                            notes=f"由采购入库单 {receipt_for_payable.receipt_code} 自动生成"
-                        )
-
-                        payable = await payable_service.create_payable(
-                            tenant_id=tenant_id,
-                            payable_data=payable_data,
-                            created_by=confirmed_by
+                            notes=f"由采购入库单 {receipt_for_payable.receipt_code} 自动生成",
                         )
                         auto_payable_id = int(payable.id)
                         try:
@@ -23397,69 +23058,28 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
                 and supplier_id
                 and should_auto_payable_on_purchase_return(return_strategy)
             ):
-                from apps.kuaicaiwu.services.finance_due_date import resolve_partner_due_date
-
-                payable_service = PayableService()
-                biz_date = to_site_date(resolve_business_datetime())
-                due_date = await resolve_partner_due_date(
-                    tenant_id, "supplier", supplier_id, biz_date
+                from apps.kuaicaiwu.services.source_open_item_posting import (
+                    post_supplier_payable,
                 )
-                payable_data = PayableCreate(
+
+                payable = await post_supplier_payable(
+                    tenant_id=tenant_id,
+                    created_by=confirmed_by,
                     source_type="采购退货",
                     source_id=return_id,
                     source_code=ret_obj.return_code,
-                    supplier_id=ret_obj.supplier_id,
+                    supplier_id=supplier_id,
                     supplier_name=ret_obj.supplier_name,
                     total_amount=-gross_amount,
-                    paid_amount=0.0,
-                    # 冲减台账：不进入待付款；对账贷方取 total_amount 绝对值
-                    remaining_amount=0.0,
-                    due_date=due_date,
-                    business_date=biz_date,
+                    remaining_amount=Decimal("0"),
                     status="已冲减",
                     notes=f"采购退货冲减-由采购退货单 {ret_obj.return_code} 自动生成",
+                    relation_source_type="purchase_return",
+                    relation_desc="采购退货确认自动生成红字应付单",
+                    event_type="PURCHASE_RETURN_TO_PAYABLE",
+                    event_source_doc_type="purchase_return",
+                    event_amount=-gross_amount,
                 )
-
-                payable = await payable_service.create_payable(
-                    tenant_id=tenant_id,
-                    payable_data=payable_data,
-                    created_by=confirmed_by,
-                )
-                try:
-                    from apps.kuaicaiwu.services.finance_integration_hooks import (
-                        link_finance_document_relation,
-                        record_finance_accounting_event,
-                    )
-
-                    await link_finance_document_relation(
-                        tenant_id=tenant_id,
-                        source_type="purchase_return",
-                        source_id=return_id,
-                        source_code=ret_obj.return_code,
-                        target_type="payable",
-                        target_id=payable.id,
-                        target_code=getattr(payable, "payable_code", None),
-                        relation_desc="采购退货确认自动生成红字应付单",
-                        created_by=confirmed_by,
-                    )
-                    await record_finance_accounting_event(
-                        tenant_id=tenant_id,
-                        event_type="PURCHASE_RETURN_TO_PAYABLE",
-                        business_type="payable",
-                        source_doc_type="purchase_return",
-                        source_doc_id=return_id,
-                        source_doc_code=ret_obj.return_code,
-                        target_doc_type="Payable",
-                        target_doc_id=payable.id,
-                        target_doc_code=payable.payable_code,
-                        amount=-gross_amount,
-                        operator_id=confirmed_by,
-                        notes=f"采购退货单 {ret_obj.return_code} 自动生成红字应付单",
-                    )
-                except Exception as rel_e:
-                    # spec 142：关联/会计事件失败向上抛，不得仅记日志当成功
-                    logger.error("采购退货确认-创建应付单关联/会计事件失败: %s", rel_e)
-                    raise
                 red_payable_id = int(payable.id)
         except Exception as fin_e:
             logger.exception("采购退货确认-创建红字应付单失败: %s", fin_e)

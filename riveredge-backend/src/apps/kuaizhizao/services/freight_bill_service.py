@@ -234,60 +234,24 @@ class FreightBillService(AppBaseService):
             return
         carrier = await self._resolve_payable_carrier(tenant_id, bill)
         require_finance_orm()
-        from apps.kuaicaiwu.schemas.finance import PayableCreate
-        from apps.kuaicaiwu.services.finance_due_date import resolve_partner_due_date
-        from apps.kuaicaiwu.services.finance_service import PayableService
-        from apps.kuaicaiwu.services.finance_integration_hooks import (
-            link_finance_document_relation,
-            record_finance_accounting_event,
-        )
+        from apps.kuaicaiwu.services.source_open_item_posting import post_supplier_payable
 
-        biz_date = to_site_date(resolve_business_datetime())
-        due_date = await resolve_partner_due_date(tenant_id, "supplier", int(carrier.supplier_id), biz_date)
         total_amount = Decimal(str(bill.total_amount or 0))
-        payable_data = PayableCreate(
+        payable = await post_supplier_payable(
+            tenant_id=tenant_id,
+            created_by=operator_id,
             source_type="运费单",
             source_id=int(bill.id),
             source_code=bill.bill_code,
             supplier_id=int(carrier.supplier_id),
             supplier_name=carrier.name,
             total_amount=total_amount,
-            paid_amount=Decimal("0"),
-            remaining_amount=total_amount,
-            due_date=due_date,
-            business_date=biz_date,
-            status="未付款",
             notes=f"由运费单 {bill.bill_code} 审核通过自动生成",
-        )
-        payable_service = PayableService()
-        payable = await payable_service.create_payable(
-            tenant_id=tenant_id,
-            payable_data=payable_data,
-            created_by=operator_id,
-        )
-        await link_finance_document_relation(
-            tenant_id=tenant_id,
-            source_type="freight_bill",
-            source_id=int(bill.id),
-            source_code=bill.bill_code,
-            target_type="payable",
-            target_id=payable.id,
-            target_code=getattr(payable, "payable_code", None),
+            relation_source_type="freight_bill",
             relation_desc="运费单审核通过自动生成应付单",
-            created_by=operator_id,
-        )
-        await record_finance_accounting_event(
-            tenant_id=tenant_id,
             event_type="FREIGHT_BILL_TO_PAYABLE",
-            business_type="payable",
-            source_doc_type="freight_bill",
-            source_doc_id=int(bill.id),
-            source_doc_code=bill.bill_code,
-            target_doc_type="Payable",
-            target_doc_id=payable.id,
-            target_doc_code=payable.payable_code,
-            amount=total_amount,
-            operator_id=operator_id,
+            event_source_doc_type="freight_bill",
+            event_amount=total_amount,
         )
         bill.payable_id = payable.id
         bill.payable_code = payable.payable_code

@@ -158,38 +158,50 @@ class PaymentApplicationPushService:
                 created_by=current_user.id,
             )
 
+            # 关联按「来源单 → 本付款单」登记一次；同一应付 / 采购订单的多条申请行只影响各行付款分配
             line_payments: List[tuple[int, Decimal]] = []
             if settlement_type == "normal":
+                linked_payable_ids: set[int] = set()
                 for line, amt in pay_lines:
+                    line_payments.append((int(line.id), amt))
+                    payable_id = int(line.payable_id)
+                    if payable_id in linked_payable_ids:
+                        continue
+                    linked_payable_ids.add(payable_id)
                     await self._payment_pull.create_pull_relation(
                         tenant_id=tenant_id,
                         source_type="payable",
-                        source_id=int(line.payable_id),
+                        source_id=payable_id,
                         source_code=str(line.payable_code or ""),
                         payment_id=int(payment.id),
                         payment_code=str(payment.payment_code),
                         created_by=current_user.id,
                     )
-                    line_payments.append((int(line.id), amt))
             else:
+                linked_order_ids: set[int] = set()
                 for line, amt in prepay_lines:
-                    if line.source_type == "purchase_order" and line.source_id:
-                        await rel_svc.create_relation(
-                            tenant_id=tenant_id,
-                            relation_data=DocumentRelationCreate(
-                                source_type="purchase_order",
-                                source_id=int(line.source_id),
-                                source_code=str(line.source_code or ""),
-                                target_type="payment",
-                                target_id=int(payment.id),
-                                target_code=payment.payment_code,
-                                relation_type="source",
-                                relation_mode="push",
-                                relation_desc="预付付款申请关联订单",
-                            ),
-                            created_by=current_user.id,
-                        )
                     line_payments.append((int(line.id), amt))
+                    if line.source_type != "purchase_order" or not line.source_id:
+                        continue
+                    order_id = int(line.source_id)
+                    if order_id in linked_order_ids:
+                        continue
+                    linked_order_ids.add(order_id)
+                    await rel_svc.create_relation(
+                        tenant_id=tenant_id,
+                        relation_data=DocumentRelationCreate(
+                            source_type="purchase_order",
+                            source_id=order_id,
+                            source_code=str(line.source_code or ""),
+                            target_type="payment",
+                            target_id=int(payment.id),
+                            target_code=payment.payment_code,
+                            relation_type="source",
+                            relation_mode="push",
+                            relation_desc="预付付款申请关联订单",
+                        ),
+                        created_by=current_user.id,
+                    )
 
         # 已付回写在付款单确认时执行（见 payment_application_payment_hooks）
 

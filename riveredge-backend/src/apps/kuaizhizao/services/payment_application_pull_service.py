@@ -277,19 +277,26 @@ class PaymentApplicationPullService:
         return result
 
     async def prepayment_reserved_by_order_ids(
-        self, tenant_id: int, purchase_order_ids: List[int]
+        self,
+        tenant_id: int,
+        purchase_order_ids: List[int],
+        *,
+        exclude_application_id: Optional[int] = None,
     ) -> Dict[int, Decimal]:
         result: Dict[int, Decimal] = {oid: Decimal("0") for oid in purchase_order_ids}
         if not purchase_order_ids:
             return result
         from apps.kuaizhizao.models.payment_application import PaymentApplication, PaymentApplicationLine
 
-        lines = await PaymentApplicationLine.filter(
+        line_query = PaymentApplicationLine.filter(
             tenant_id=tenant_id,
             source_type="purchase_order",
             source_id__in=purchase_order_ids,
             line_kind="prepayment",
-        ).all()
+        )
+        if exclude_application_id is not None:
+            line_query = line_query.exclude(application_id=int(exclude_application_id))
+        lines = await line_query.all()
         if not lines:
             return result
         app_ids = {int(l.application_id) for l in lines}
@@ -351,6 +358,34 @@ class PaymentApplicationPullService:
             tenant_id, [purchase_order_id]
         )
         return reserved_map.get(purchase_order_id, Decimal("0"))
+
+    async def max_prepayment_request_by_order_ids(
+        self,
+        tenant_id: int,
+        purchase_order_ids: Sequence[int],
+        *,
+        exclude_application_id: Optional[int] = None,
+    ) -> Dict[int, Decimal]:
+        """各采购订单当前可预付请款额度（与 preview_from_purchase_order 同口径，可排除正在编辑的申请）。"""
+        ids = sorted({int(oid) for oid in purchase_order_ids if int(oid) > 0})
+        if not ids:
+            return {}
+        orders = await PurchaseOrder.filter(tenant_id=tenant_id, id__in=ids)
+        order_by_id = {int(o.id): o for o in orders}
+        missing = [oid for oid in ids if oid not in order_by_id]
+        if missing:
+            raise NotFoundError(f"采购订单不存在: {missing[0]}")
+        reserved = await self.prepayment_reserved_by_order_ids(
+            tenant_id, ids, exclude_application_id=exclude_application_id
+        )
+        occupied = await self.prepayment_payment_occupied_by_order_ids(tenant_id, ids)
+        return {
+            oid: compute_prepayment_application_remaining(
+                order_by_id[oid],
+                reserved.get(oid, Decimal("0")) + occupied.get(oid, Decimal("0")),
+            )
+            for oid in ids
+        }
 
     async def preview_from_purchase_order(
         self,

@@ -263,13 +263,12 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             coerce_purchase_order_display_unit_price,
             resolve_purchase_line_tax_rate_percent,
         )
-        from apps.kuaizhizao.utils.document_line_amounts import calc_document_line_amounts
+        from apps.kuaizhizao.utils.purchase_order_line_amounts import split_purchase_entered_line
 
         if getattr(item_data, "total_price", None) is not None:
             return quantize_money(item_data.total_price)
 
         price_type = str(order_price_type or "tax_exclusive")
-        # 行税率显式 0% 有效，不得回退表头（与采购入库同一口径）
         line_tax_pct = resolve_purchase_line_tax_rate_percent(
             line_tax_rate=getattr(item_data, "tax_rate", None),
             header_tax_rate=header_tax_rate,
@@ -286,8 +285,13 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         if display is None:
             display = Decimal("0")
 
-        excl, _tax, _incl = calc_document_line_amounts(
-            qty, display, line_tax_pct, price_type, amount_decimal_places
+        _unit, excl, _tax, _incl = split_purchase_entered_line(
+            qty,
+            display,
+            line_tax_pct,
+            price_type,
+            price_places=price_decimal_places,
+            amount_places=amount_decimal_places,
         )
         return quantize_money(excl)
 
