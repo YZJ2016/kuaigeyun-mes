@@ -279,7 +279,7 @@ class MaterialCallService(AppBaseService[MaterialCallRequest]):
                 alloc = min(req, max(Decimal("0"), remaining))
             else:
                 ratio = req / total_req
-                alloc = (td * ratio).quantize(Decimal("0.0001"))
+                alloc = (td * ratio).quantize(Decimal("0.000001"))
                 alloc = min(alloc, req, remaining)
             i.delivered_quantity = alloc
             remaining -= alloc

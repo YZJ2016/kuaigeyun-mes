@@ -1823,37 +1823,52 @@ const QuotationsPage: React.FC = () => {
     }
   };
 
+  const batchOperationRunningRef = useRef(false);
+
   const handleBatchOperation = async (
     keys: React.Key[],
     actionName: string,
     action: (id: number) => Promise<any>
   ) => {
-    if (keys.length === 0) return;
-    let successCount = 0;
-    let failedCount = 0;
-    const failedItems: Array<{ id: number; error: string }> = [];
-    for (const k of keys) {
-      const id = Number(k);
-      try {
-        await action(id);
-        successCount += 1;
-      } catch (error: any) {
-        failedCount += 1;
-        failedItems.push({ id, error: error?.message || t('app.kuaizhizao.quotation.batchOperationFailed', { action: actionName }) });
+    if (keys.length === 0 || batchOperationRunningRef.current) return;
+    batchOperationRunningRef.current = true;
+    try {
+      let successCount = 0;
+      let failedCount = 0;
+      const failedItems: Array<{ id: number; error: string }> = [];
+      for (const k of keys) {
+        const id = Number(k);
+        try {
+          await action(id);
+          successCount += 1;
+        } catch (error: any) {
+          failedCount += 1;
+          failedItems.push({
+            id,
+            error: getApiErrorMessage(error, t('app.kuaizhizao.quotation.batchOperationFailed', { action: actionName })),
+          });
+        }
       }
-    }
-    if (failedCount === 0) {
-      messageApi.success(t('app.kuaizhizao.quotation.batchOperationSuccess', { action: actionName, count: successCount }));
-    } else {
-      messageApi.warning(t('app.kuaizhizao.quotation.batchOperationPartial', { action: actionName, success: successCount, failed: failedCount }));
-      if (failedItems.length > 0) {
-        console.error(`${actionName}失败详情:`, failedItems);
+      if (failedCount === 0) {
+        messageApi.success(t('app.kuaizhizao.quotation.batchOperationSuccess', { action: actionName, count: successCount }));
+      } else {
+        messageApi.warning(t('app.kuaizhizao.quotation.batchOperationPartial', {
+          action: actionName,
+          success: successCount,
+          failed: failedCount,
+          reason: failedItems[0]?.error || t('app.kuaizhizao.quotation.batchOperationFailed', { action: actionName }),
+        }));
+        if (failedItems.length > 0) {
+          console.error(`${actionName}失败详情:`, failedItems);
+        }
       }
-    }
-    invalidateMenuBadgeCounts();
+      invalidateMenuBadgeCounts();
 
-    actionRef.current?.reload();
-    clearTableSelection();
+      actionRef.current?.reload();
+      clearTableSelection();
+    } finally {
+      batchOperationRunningRef.current = false;
+    }
   };
 
   const resolveQuotationByRowKey = useCallback(
@@ -1900,7 +1915,12 @@ const QuotationsPage: React.FC = () => {
 
   const handleBatchConfirmCustomer = (keys: React.Key[]) => {
     const confirmableKeys = keys.filter((key) => {
-      const q = resolveQuotationByRowKey(key);
+      const q =
+        keys.length === 1 &&
+        toolbarSingleSelectionQuotation &&
+        String(toolbarSingleSelectionQuotation.id) === String(key)
+          ? toolbarSingleSelectionQuotation
+          : resolveQuotationByRowKey(key);
       return q != null && q.capabilities?.confirm_customer?.allowed === true && quotationPerms.canAction?.('execute');
     });
     if (confirmableKeys.length === 0) return;
@@ -1913,7 +1933,12 @@ const QuotationsPage: React.FC = () => {
 
   const handleBatchCancelCustomerConfirm = (keys: React.Key[]) => {
     const cancelableKeys = keys.filter((key) => {
-      const q = resolveQuotationByRowKey(key);
+      const q =
+        keys.length === 1 &&
+        toolbarSingleSelectionQuotation &&
+        String(toolbarSingleSelectionQuotation.id) === String(key)
+          ? toolbarSingleSelectionQuotation
+          : resolveQuotationByRowKey(key);
       return (
         q != null &&
         q.capabilities?.cancel_customer_confirm?.allowed === true &&
@@ -2284,7 +2309,7 @@ const QuotationsPage: React.FC = () => {
           error?.detail ||
           (pushPreviewTarget === 'sales_order'
             ? t('app.kuaizhizao.quotation.convertFailed')
-            : t('app.kuaizhizao.quotation.pushToSalesReviewFailed', { defaultValue: '下推订单评审失败' })),
+            : t('app.kuaizhizao.quotation.pushToSalesReviewFailed', { defaultValue: '下推合同评审失败' })),
       );
     } finally {
       setPushPreviewConfirming(false);
@@ -2330,7 +2355,11 @@ const QuotationsPage: React.FC = () => {
     showQuotationPushPreview(record, 'sales_review');
   };
 
+  const detailCustomerConfirmRunningRef = useRef(false);
+
   const executeConfirmCustomer = async (record: Quotation) => {
+    if (detailCustomerConfirmRunningRef.current) return;
+    detailCustomerConfirmRunningRef.current = true;
     try {
       const updated = await confirmCustomerQuotation(record.id!);
       messageApi.success(t('app.kuaizhizao.quotation.customerConfirmSuccess'));
@@ -2339,10 +2368,14 @@ const QuotationsPage: React.FC = () => {
       setQuotationDetail((prev) => (prev?.id === record.id ? updated : prev));
     } catch (e: any) {
       messageApi.error(e?.message || e?.detail || t('common.operationFailed'));
+    } finally {
+      detailCustomerConfirmRunningRef.current = false;
     }
   };
 
   const executeCancelCustomerConfirm = async (record: Quotation) => {
+    if (detailCustomerConfirmRunningRef.current) return;
+    detailCustomerConfirmRunningRef.current = true;
     try {
       const updated = await cancelCustomerConfirmQuotation(record.id!);
       messageApi.success(t('app.kuaizhizao.quotation.cancelCustomerConfirmSuccess'));
@@ -2351,6 +2384,8 @@ const QuotationsPage: React.FC = () => {
       setQuotationDetail((prev) => (prev?.id === record.id ? updated : prev));
     } catch (e: any) {
       messageApi.error(e?.message || e?.detail || t('common.operationFailed'));
+    } finally {
+      detailCustomerConfirmRunningRef.current = false;
     }
   };
 
@@ -2542,6 +2577,29 @@ const QuotationsPage: React.FC = () => {
         quotationPerms.canAction?.('execute'),
     );
   }, [selectedRowKeys, quotationPerms, resolveQuotationByRowKey, toolbarSingleSelectionQuotation]);
+
+  /**
+   * 客户确认与取消确认在同一动作位置互斥：按真实状态（已接受=已确认）选择分支，
+   * capability 与权限只决定该分支是否可点，两个相反按钮不同时出现。
+   */
+  const toolbarCustomerConfirmBranch = useMemo<'confirm' | 'cancel'>(() => {
+    const isCustomerConfirmed = (q: Quotation | null | undefined) =>
+      (q?.status ?? '').trim() === '已接受';
+    if (selectedRowKeys.length === 1) {
+      const target =
+        toolbarSingleSelectionQuotation ?? resolveQuotationByRowKey(selectedRowKeys[0]);
+      return isCustomerConfirmed(target) ? 'cancel' : 'confirm';
+    }
+    if (selectedRowKeys.length > 1) {
+      const selected = selectedRowKeys
+        .map((key) => resolveQuotationByRowKey(key))
+        .filter((q): q is Quotation => q != null);
+      if (selected.length === selectedRowKeys.length && selected.every(isCustomerConfirmed)) {
+        return 'cancel';
+      }
+    }
+    return 'confirm';
+  }, [selectedRowKeys, toolbarSingleSelectionQuotation, resolveQuotationByRowKey]);
 
   const selectedQuotationsForToolbar = useMemo(
     () =>
@@ -4604,56 +4662,59 @@ const QuotationsPage: React.FC = () => {
               buttonText={t('components.uniBatch.batchActions')}
               appendAuditDetail={false}
             />,
-            <UniBatchButton
-              key="quotation-confirm-customer"
-              selectedRowKeys={selectedRowKeys}
-              onAction={handleBatchConfirmCustomer}
-              disabled={!canToolbarConfirmCustomer}
-              icon={<CommentOutlined />}
-              size="medium"
-              color="green"
-              variant="solid"
-              requireConfirm
-              confirmTitle={(count) =>
-                count === 1
-                  ? t('app.kuaizhizao.quotation.customerConfirm')
-                  : t('app.kuaizhizao.quotation.batchConfirm')
-              }
-              confirmDescription={(count) =>
-                count === 1
-                  ? t('app.kuaizhizao.quotation.customerConfirmContent')
-                  : t('app.kuaizhizao.quotation.batchConfirmCustomerConfirm', { count })
-              }
-            >
-              {selectedRowKeys.length <= 1
-                ? t('app.kuaizhizao.quotation.customerConfirm')
-                : t('app.kuaizhizao.quotation.batchConfirm')}
-            </UniBatchButton>,
-            <UniBatchButton
-              key="quotation-cancel-customer-confirm"
-              selectedRowKeys={selectedRowKeys}
-              onAction={handleBatchCancelCustomerConfirm}
-              disabled={!canToolbarCancelCustomerConfirm}
-              icon={<CloseCircleOutlined />}
-              size="medium"
-              color="orange"
-              variant="solid"
-              requireConfirm
-              confirmTitle={(count) =>
-                count === 1
+            toolbarCustomerConfirmBranch === 'cancel' ? (
+              <UniBatchButton
+                key="quotation-cancel-customer-confirm"
+                selectedRowKeys={selectedRowKeys}
+                onAction={handleBatchCancelCustomerConfirm}
+                disabled={!canToolbarCancelCustomerConfirm}
+                icon={<CloseCircleOutlined />}
+                size="medium"
+                color="orange"
+                variant="solid"
+                requireConfirm
+                confirmTitle={(count) =>
+                  count === 1
+                    ? t('app.kuaizhizao.quotation.cancelCustomerConfirm')
+                    : t('app.kuaizhizao.quotation.batchCancelCustomerConfirm')
+                }
+                confirmDescription={(count) =>
+                  count === 1
+                    ? t('app.kuaizhizao.quotation.cancelCustomerConfirmContent')
+                    : t('app.kuaizhizao.quotation.batchCancelCustomerConfirmContent', { count })
+                }
+              >
+                {selectedRowKeys.length <= 1
                   ? t('app.kuaizhizao.quotation.cancelCustomerConfirm')
-                  : t('app.kuaizhizao.quotation.batchCancelCustomerConfirm')
-              }
-              confirmDescription={(count) =>
-                count === 1
-                  ? t('app.kuaizhizao.quotation.cancelCustomerConfirmContent')
-                  : t('app.kuaizhizao.quotation.batchCancelCustomerConfirmContent', { count })
-              }
-            >
-              {selectedRowKeys.length <= 1
-                ? t('app.kuaizhizao.quotation.cancelCustomerConfirm')
-                : t('app.kuaizhizao.quotation.batchCancelCustomerConfirm')}
-            </UniBatchButton>,
+                  : t('app.kuaizhizao.quotation.batchCancelCustomerConfirm')}
+              </UniBatchButton>
+            ) : (
+              <UniBatchButton
+                key="quotation-confirm-customer"
+                selectedRowKeys={selectedRowKeys}
+                onAction={handleBatchConfirmCustomer}
+                disabled={!canToolbarConfirmCustomer}
+                icon={<CommentOutlined />}
+                size="medium"
+                color="green"
+                variant="solid"
+                requireConfirm
+                confirmTitle={(count) =>
+                  count === 1
+                    ? t('app.kuaizhizao.quotation.customerConfirm')
+                    : t('app.kuaizhizao.quotation.batchConfirm')
+                }
+                confirmDescription={(count) =>
+                  count === 1
+                    ? t('app.kuaizhizao.quotation.customerConfirmContent')
+                    : t('app.kuaizhizao.quotation.batchConfirmCustomerConfirm', { count })
+                }
+              >
+                {selectedRowKeys.length <= 1
+                  ? t('app.kuaizhizao.quotation.customerConfirm')
+                  : t('app.kuaizhizao.quotation.batchConfirm')}
+              </UniBatchButton>
+            ),
             <Button
               key="toolbar-revision-direct"
               icon={<BranchesOutlined />}

@@ -32,7 +32,10 @@ import {
 } from '../../../utils/financeSharedOptions';
 import { canDeleteSalesInvoice } from '../../../utils/salesInvoiceUi';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
-import { formatDateTime, formatAmount } from '../../../../../utils/format';
+import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
+import { isDetailTimeFieldHidden } from '../../../../kuaizhizao/constants/detailDrawerTimeFields';
+import { useKuaizhizaoPrintModal } from '../../../../kuaizhizao/hooks/useKuaizhizaoPrintModal';
+import { formatBusinessDateOnly, formatDateTimeBySiteSetting, formatAmount } from '../../../../../utils/format';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 const P = 'app.kuaicaiwu.salesInvoice';
 const SALES_INVOICE_RESOURCE = 'kuaicaiwu:sales-invoice';
@@ -129,6 +132,10 @@ const SalesInvoiceDetailPage: React.FC = () => {
     : '/apps/kuaicaiwu/finance-management/sales-invoices';
   const { t } = useTranslation();
   const salesInvoicePerms = useResourcePermissions(SALES_INVOICE_RESOURCE);
+  const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
+  const { basicUpdatedAtEnabled, timeFieldHidden } = useDetailDrawerFeatures();
+  const hideSalesInvoiceTimeField = (fieldKey: string) =>
+    isDetailTimeFieldHidden(fieldKey, 'sales_invoice', timeFieldHidden, basicUpdatedAtEnabled);
   const [form] = Form.useForm();
   const voidReasonRef = useRef('');
   const redLetterReasonRef = useRef('');
@@ -420,6 +427,11 @@ const SalesInvoiceDetailPage: React.FC = () => {
           {t(`${P}.applyRedLetter`)}
         </Button>
       ) : null}
+      {salesInvoicePerms.canPrint ? (
+        <Button onClick={() => openPrint({ documentType: 'sales_invoice', documentId: data.id })}>
+          {t('common.print')}
+        </Button>
+      ) : null}
     </Space>
   ) : null;
 
@@ -432,6 +444,7 @@ const SalesInvoiceDetailPage: React.FC = () => {
         {pageActions}
       </div>
       {body}
+      {PrintModal}
     </div>
   );
 
@@ -485,10 +498,16 @@ const SalesInvoiceDetailPage: React.FC = () => {
             {data.partner_address_phone || '—'}
           </ProDescriptions.Item>
           <ProDescriptions.Item label={t(`${P}.sourceOrder`)}>{data.sales_order_code || '—'}</ProDescriptions.Item>
-          <ProDescriptions.Item label={t('app.kuaicaiwu.common.invoiceDate')}>{data.invoice_date || '—'}</ProDescriptions.Item>
-          <ProDescriptions.Item label={t(`${P}.col.settlementClosingDate`)}>
-            {data.settlement_closing_date || '—'}
-          </ProDescriptions.Item>
+          {hideSalesInvoiceTimeField('invoice_date') ? null : (
+            <ProDescriptions.Item label={t('app.kuaicaiwu.common.invoiceDate')}>
+              {formatBusinessDateOnly(data.invoice_date)}
+            </ProDescriptions.Item>
+          )}
+          {hideSalesInvoiceTimeField('settlement_closing_date') ? null : (
+            <ProDescriptions.Item label={t(`${P}.col.settlementClosingDate`)}>
+              {data.settlement_closing_date ? formatBusinessDateOnly(data.settlement_closing_date) : '—'}
+            </ProDescriptions.Item>
+          )}
           <ProDescriptions.Item label={t('app.kuaizhizao.purchase.field.department', '部门')}>
             {data.department_name || '—'}
           </ProDescriptions.Item>
@@ -500,7 +519,7 @@ const SalesInvoiceDetailPage: React.FC = () => {
           {data.void_reason ? (
             <ProDescriptions.Item label={t(`${P}.voidReason`)} span={2}>
               <Typography.Text type="danger">{data.void_reason}</Typography.Text>
-              {data.voided_at ? `（${formatDateTime(data.voided_at, 'YYYY-MM-DD HH:mm')}）` : null}
+              {data.voided_at ? `（${formatDateTimeBySiteSetting(data.voided_at)}）` : null}
             </ProDescriptions.Item>
           ) : null}
         </ProDescriptions>
@@ -555,7 +574,11 @@ const SalesInvoiceDetailPage: React.FC = () => {
             <ProDescriptions.Item label={t('app.kuaicaiwu.invoice.col.invoiceNumber')}>
               {data.invoice_number?.trim() ? data.invoice_number : '—'}
             </ProDescriptions.Item>
-            <ProDescriptions.Item label={t('app.kuaicaiwu.common.invoiceDate')}>{data.invoice_date}</ProDescriptions.Item>
+            {hideSalesInvoiceTimeField('invoice_date') ? null : (
+              <ProDescriptions.Item label={t('app.kuaicaiwu.common.invoiceDate')}>
+                {formatBusinessDateOnly(data.invoice_date)}
+              </ProDescriptions.Item>
+            )}
             <ProDescriptions.Item label={t(`${P}.col.invoiceType`)}>{formatChineseInvoiceType(data.invoice_type, t)}</ProDescriptions.Item>
             <ProDescriptions.Item label={t(`${P}.col.taxRate`)}>{data.tax_rate}%</ProDescriptions.Item>
             <ProDescriptions.Item label={t(`${P}.col.exclTax`)}>¥{moneyCell(data.invoice_amount)}</ProDescriptions.Item>

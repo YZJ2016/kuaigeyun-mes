@@ -107,6 +107,36 @@ _INQUIRY_LIFECYCLE_STATUS_VALUES: Dict[str, Tuple[str, ...]] = {
 
 
 class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
+    @staticmethod
+    def _assert_inquiry_lines_open_for_po_finalize(
+        items: Sequence[Any],
+        po_items: Sequence[Any],
+        occupied_po: Dict[int, Decimal],
+    ) -> None:
+        """落库前按最新占用校验询价行剩余量，并拒绝同单重复引用。"""
+        item_by_id = {int(i.id): i for i in items if getattr(i, "id", None) is not None}
+        used_source_ids: set[int] = set()
+        eps = Decimal("0.000001")
+        for po_item in po_items:
+            if not is_purchase_inquiry_source_type(getattr(po_item, "source_type", None)):
+                continue
+            source_id = int(getattr(po_item, "source_id", 0) or 0)
+            if source_id <= 0 or source_id not in item_by_id:
+                continue
+            if source_id in used_source_ids:
+                raise BusinessLogicError(f"采购订单明细重复引用询价行 {source_id}")
+            used_source_ids.add(source_id)
+            item = item_by_id[source_id]
+            line_qty = Decimal(str(getattr(item, "quantity", 0) or 0))
+            already = occupied_po.get(source_id, Decimal("0"))
+            remaining = line_qty - already
+            qty = Decimal(str(getattr(po_item, "ordered_quantity", 0) or 0))
+            if qty - remaining > eps:
+                raise BusinessLogicError(
+                    f"询价行可转数量不足：{getattr(item, 'material_code', '')} "
+                    f"{getattr(item, 'material_name', '')} 剩余 {remaining}，本次 {qty}"
+                )
+
     def __init__(self):
         super().__init__(PurchaseInquiry)
         self.purchase_service = PurchaseService()
@@ -1682,6 +1712,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         self,
         tenant_id: int,
         item_ids: List[int],
+        exclude_order_id: int | None = None,
     ) -> Tuple[Dict[int, Decimal], Dict[int, Decimal]]:
         """按询价行汇总下游采购订单占用（含草稿；删除的 PO 不计）。返回 (主, 副)。"""
         if not item_ids:
@@ -1708,6 +1739,8 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         for pi in pois:
             if int(pi.order_id or 0) not in live_order_ids:
                 continue
+            if exclude_order_id is not None and int(pi.order_id or 0) == int(exclude_order_id):
+                continue
             if not is_purchase_inquiry_source_type(getattr(pi, "source_type", None)):
                 continue
             sid = int(pi.source_id or 0)
@@ -1721,6 +1754,138 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                     str(pi.aux_quantity or 0)
                 )
         return occupied, occupied_aux
+
+    async def sync_inquiry_item_po_links(
+        self,
+        tenant_id: int,
+        inquiry_item_ids: List[int],
+        *,
+        operator_id: int,
+    ) -> None:
+        """按真实下游订单行修复询价行的采购订单链接。
+
+        `purchase_order_id` 只是单链接展示/生命周期标记，数量占用始终以
+        下游 PO 行的 `source_type/source_id` 为真源。采购订单编辑或删除后，
+        这里只保留仍存在的明确来源行；没有有效下游行时释放链接，避免询价行
+        因悬空单号被误判为已转单。
+        """
+        item_ids = sorted({int(v) for v in inquiry_item_ids if int(v or 0) > 0})
+        if not item_ids:
+            return
+        from apps.kuaizhizao.models.purchase_order import PurchaseOrder, PurchaseOrderItem
+
+        items = await PurchaseInquiryItem.filter(
+            tenant_id=tenant_id,
+            id__in=item_ids,
+        ).order_by("id").select_for_update().all()
+        if not items:
+            return
+
+        po_rows = await PurchaseOrderItem.filter(
+            tenant_id=tenant_id,
+            source_id__in=item_ids,
+            deleted_at__isnull=True,
+        ).order_by("id").all()
+        source_rows = [
+            row for row in po_rows
+            if is_purchase_inquiry_source_type(getattr(row, "source_type", None))
+        ]
+        order_ids = sorted({int(row.order_id) for row in source_rows if row.order_id})
+        live_order_ids = set()
+        if order_ids:
+            live_order_ids = set(
+                await PurchaseOrder.filter(
+                    tenant_id=tenant_id,
+                    id__in=order_ids,
+                    deleted_at__isnull=True,
+                ).values_list("id", flat=True)
+            )
+        valid_by_source: Dict[int, List[Any]] = {}
+        for row in source_rows:
+            if int(row.order_id or 0) not in live_order_ids:
+                continue
+            sid = int(row.source_id or 0)
+            if sid > 0:
+                valid_by_source.setdefault(sid, []).append(row)
+
+        inquiry_ids = sorted({int(item.inquiry_id) for item in items if item.inquiry_id})
+        requisition_item_ids = sorted({
+            int(item.source_requisition_item_id)
+            for item in items
+            if int(item.source_requisition_item_id or 0) > 0
+        })
+        operator_name = None
+        if operator_id:
+            try:
+                user_info = await self.get_user_info(operator_id)
+                operator_name = user_info.get("name")
+            except Exception:
+                operator_name = None
+        for item in items:
+            if item.id is None:
+                continue
+            valid_rows = valid_by_source.get(int(item.id), [])
+            chosen = None
+            current_order_id = int(item.purchase_order_id or 0)
+            current_item_id = int(item.purchase_order_item_id or 0)
+            for row in valid_rows:
+                if int(row.order_id or 0) == current_order_id and int(row.id or 0) == current_item_id:
+                    chosen = row
+                    break
+            if chosen is None and valid_rows:
+                chosen = valid_rows[0]
+            next_order_id = int(chosen.order_id) if chosen is not None else None
+            next_item_id = int(chosen.id) if chosen is not None and chosen.id is not None else None
+            if (
+                int(item.purchase_order_id or 0) != int(next_order_id or 0)
+                or int(item.purchase_order_item_id or 0) != int(next_item_id or 0)
+            ):
+                update_payload: Dict[str, Any] = {
+                    "purchase_order_id": next_order_id,
+                    "purchase_order_item_id": next_item_id,
+                }
+                if operator_id:
+                    update_payload["updated_by"] = operator_id
+                    if operator_name:
+                        update_payload["updated_by_name"] = operator_name
+                await item.update_from_dict(update_payload).save()
+
+        if requisition_item_ids:
+            from apps.kuaizhizao.services.purchase_requisition_service import (
+                PurchaseRequisitionService,
+            )
+
+            pr_svc = PurchaseRequisitionService()
+            for requisition_item_id in requisition_item_ids:
+                await pr_svc.sync_requisition_item_to_po_occupation(
+                    tenant_id, requisition_item_id
+                )
+            requisition_ids = await PurchaseRequisitionItem.filter(
+                tenant_id=tenant_id,
+                id__in=requisition_item_ids,
+            ).values_list("requisition_id", flat=True)
+            for requisition_id in sorted({int(v) for v in requisition_ids if v}):
+                requisition = await PurchaseRequisition.get_or_none(
+                    tenant_id=tenant_id,
+                    id=requisition_id,
+                    deleted_at__isnull=True,
+                )
+                if requisition:
+                    await pr_svc.merge_split_requisition_items(tenant_id, requisition_id)
+                    await pr_svc._recalc_conversion_status(tenant_id, requisition)
+
+        if inquiry_ids:
+            inquiry_rows = await PurchaseInquiry.filter(
+                tenant_id=tenant_id,
+                id__in=inquiry_ids,
+                deleted_at__isnull=True,
+            ).all()
+            await self._refresh_inquiry_statuses_after_po_links(
+                tenant_id,
+                inquiry_ids,
+                {int(row.id): row for row in inquiry_rows if row.id is not None},
+                operator_id,
+            )
 
     async def list_purchase_order_pull_lines(
         self,
@@ -1839,8 +2004,8 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         tenant_id: int,
         item_ids: List[int],
     ) -> List["_InquiryPoPlan"]:
-        """所选已定标询价行合并为一张采购订单；定标供应商不一致时表头为待定供应商。"""
-        selected_ids = [int(v) for v in item_ids if v is not None]
+        """所选已定标询价行按实际定标供应商拆采购订单；供应商组按首次勾选顺序排列。"""
+        selected_ids = list(dict.fromkeys(int(v) for v in item_ids if v is not None))
         if not selected_ids:
             raise BusinessLogicError("请至少选择一条可下推询价明细")
 
@@ -1903,19 +2068,7 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         for inquiry in inquiries:
             assert_purchase_inquiry_capability(inquiry, "push_purchase_order")
 
-        # 多张询价单合并转一张订单：订单头只有一个币种、一个价类，来源必须一致
-        header_terms = {
-            (
-                extract_sales_order_currency(inq)[0],
-                normalize_price_type(
-                    getattr(inq, "price_type", None), fallback=DEFAULT_PURCHASE_PRICE_TYPE
-                ),
-            )
-            for inq in inquiries
-        }
-        if len(header_terms) > 1:
-            raise BusinessLogicError("所选询价行的币种或价格类型不一致，无法合并为一张采购订单，请分开转单")
-
+        # 币种与价类在同一供应商组内必须一致；不同供应商拆成不同订单后可分别携带。
         awarded_supplier_ids = {
             int(i.awarded_supplier_id)
             for i in ordered_items
@@ -1931,29 +2084,27 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             if sid not in supplier_by_id:
                 raise NotFoundError(f"供应商不存在: {sid}")
 
-        if len(awarded_supplier_ids) == 1:
-            supplier_id = next(iter(awarded_supplier_ids))
-            supplier_name = supplier_by_id[supplier_id].name
-        else:
-            supplier_id = 0
-            supplier_name = "待定供应商"
-
         today = to_site_date(resolve_business_datetime())
-        max_required = max((i.required_date or today for i in ordered_items), default=today)
-        source_inq_ids = sorted({int(i.inquiry_id) for i in ordered_items})
-        primary = inq_by_id[source_inq_ids[0]]
-        source_codes = " ".join(inq_by_id[iid].inquiry_code for iid in source_inq_ids)
+        max_required_by_supplier: Dict[int, date] = {}
+        supplier_group_order: List[int] = []
+        for item in ordered_items:
+            sid = int(item.awarded_supplier_id or 0)
+            if sid > 0 and sid not in supplier_group_order:
+                supplier_group_order.append(sid)
+            line_required = item.required_date or today
+            current_max = max_required_by_supplier.get(sid)
+            if current_max is None or line_required > current_max:
+                max_required_by_supplier[sid] = line_required
         po_items: List[PurchaseOrderItemCreate] = []
-        line_inquiry_item_ids: List[int] = []
+        included_inquiry_items: List[PurchaseInquiryItem] = []
 
         # 请购行上的来源回链（销售预测 / 需求计算 / 工单）与采购类型经询价行带回，转单不断链
         source_req_item_ids = sorted(
             {int(i.source_requisition_item_id) for i in ordered_items if i.source_requisition_item_id}
         )
         req_lineage_by_inquiry_item: Dict[int, Any] = {}
-        primary_order_type: Optional[str] = None
+        req_header_by_id: Dict[int, Any] = {}
         if source_req_item_ids:
-            from apps.kuaizhizao.constants.purchase_order_type import normalize_purchase_order_type
 
             source_req_items = await PurchaseRequisitionItem.filter(
                 tenant_id=tenant_id, id__in=source_req_item_ids
@@ -1969,15 +2120,6 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                     tenant_id=tenant_id, id__in=source_req_header_ids
                 ).all()
                 req_header_by_id = {int(r.id): r for r in source_req_headers}
-                # 多张申请合并时以所选首行所在的申请为准
-                for item in ordered_items:
-                    src = req_lineage_by_inquiry_item.get(int(item.id or 0))
-                    header = req_header_by_id.get(int(src.requisition_id)) if src else None
-                    if header is not None:
-                        primary_order_type = normalize_purchase_order_type(
-                            getattr(header, "order_type", None)
-                        )
-                        break
 
         for item in ordered_items:
             line_qty = Decimal(str(item.quantity or 0))
@@ -2035,7 +2177,8 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                     tax_rate=tax_pct,
                     received_quantity=Decimal(0),
                     outstanding_quantity=qty,
-                    required_date=delivery or max_required,
+                    required_date=delivery
+                    or max_required_by_supplier.get(int(item.awarded_supplier_id or 0), today),
                     source_type="PurchaseInquiry",
                     source_id=item.id,
                     sales_forecast_item_id=getattr(lineage, "sales_forecast_item_id", None),
@@ -2054,45 +2197,91 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                     **partner_snapshot_fields_from_source_line(item),
                 )
             )
-            if item.id is not None:
-                line_inquiry_item_ids.append(int(item.id))
+            included_inquiry_items.append(item)
 
         if not po_items:
             raise BusinessLogicError("所选明细的剩余可转数量均为 0，无法生成采购订单")
 
-        # 币种、汇率、价类取询价单表头（上面已校验所选询价单一致）
-        currency_code, exchange_rate = extract_sales_order_currency(primary)
-        po_create = PurchaseOrderCreate(
-            supplier_id=supplier_id,
-            supplier_name=supplier_name,
-            order_date=today,
-            delivery_date=max_required,
-            # 采购类型沿用来源申请（资产 / 服务采购），没有来源申请时为标准采购
-            order_type=primary_order_type or "标准采购",
-            status=DocumentStatus.DRAFT.value,
-            price_type=normalize_price_type(
-                getattr(primary, "price_type", None), fallback=DEFAULT_PURCHASE_PRICE_TYPE
-            ),
-            currency=currency_code,
-            exchange_rate=exchange_rate,
-            source_type="PurchaseInquiry",
-            source_id=primary.id,
-            department_id=getattr(primary, "department_id", None),
-            department_name=getattr(primary, "department_name", None),
-            notes=f"由询价单{source_codes}转单生成",
-            items=po_items,
-            **supplier_header_contact_fields(
-                supplier_by_id.get(supplier_id) if supplier_id else None
-            ),
-        )
-        return [
-            self._InquiryPoPlan(
-                po_create=po_create,
-                supplier_id=supplier_id,
-                inquiry_item_ids=line_inquiry_item_ids,
-                inquiry_ids=source_inq_ids,
+        rows_by_supplier: Dict[int, List[Tuple[PurchaseInquiryItem, PurchaseOrderItemCreate]]] = {}
+        for item, po_line in zip(included_inquiry_items, po_items):
+            rows_by_supplier.setdefault(int(item.awarded_supplier_id or 0), []).append((item, po_line))
+
+        from apps.kuaizhizao.constants.purchase_order_type import normalize_purchase_order_type
+
+        plans: List["_InquiryPoPlan"] = []
+        for supplier_id in supplier_group_order:
+            rows = rows_by_supplier.get(supplier_id) or []
+            if not rows:
+                continue
+            group_items = [row[0] for row in rows]
+            group_po_items = [row[1] for row in rows]
+            source_inq_ids = sorted({int(item.inquiry_id) for item in group_items})
+            group_inquiries = [inq_by_id[iid] for iid in source_inq_ids]
+            header_terms = {
+                (
+                    extract_sales_order_currency(inq)[0],
+                    normalize_price_type(
+                        getattr(inq, "price_type", None), fallback=DEFAULT_PURCHASE_PRICE_TYPE
+                    ),
+                )
+                for inq in group_inquiries
+            }
+            if len(header_terms) > 1:
+                raise BusinessLogicError("同一供应商组所选询价行的币种或价格类型不一致，无法合并为一张采购订单，请分开转单")
+
+            primary = inq_by_id[source_inq_ids[0]]
+            source_codes = " ".join(inq_by_id[iid].inquiry_code for iid in source_inq_ids)
+            group_order_type: Optional[str] = None
+            for item in group_items:
+                src = req_lineage_by_inquiry_item.get(int(item.id or 0))
+                header = req_header_by_id.get(int(src.requisition_id)) if src else None
+                if header is not None:
+                    group_order_type = normalize_purchase_order_type(
+                        getattr(header, "order_type", None)
+                    )
+                    break
+
+            currency_code, exchange_rate = extract_sales_order_currency(primary)
+            group_delivery_date = max(
+                (line.required_date or today for line in group_po_items),
+                default=today,
             )
-        ]
+            supplier = supplier_by_id.get(supplier_id)
+            po_create = PurchaseOrderCreate(
+                supplier_id=supplier_id,
+                supplier_name=supplier.name if supplier else "待定供应商",
+                order_date=today,
+                delivery_date=group_delivery_date,
+                # 采购类型沿用来源申请（资产 / 服务采购），没有来源申请时为标准采购
+                order_type=group_order_type or "标准采购",
+                status=DocumentStatus.DRAFT.value,
+                price_type=normalize_price_type(
+                    getattr(primary, "price_type", None), fallback=DEFAULT_PURCHASE_PRICE_TYPE
+                ),
+                currency=currency_code,
+                exchange_rate=exchange_rate,
+                source_type="PurchaseInquiry",
+                source_id=primary.id,
+                department_id=getattr(primary, "department_id", None),
+                department_name=getattr(primary, "department_name", None),
+                notes=f"由询价单{source_codes}转单生成",
+                items=group_po_items,
+                **supplier_header_contact_fields(supplier),
+            )
+            plans.append(
+                self._InquiryPoPlan(
+                    po_create=po_create,
+                    supplier_id=supplier_id,
+                    inquiry_item_ids=[
+                        int(item.id) for item in group_items if item.id is not None
+                    ],
+                    inquiry_ids=source_inq_ids,
+                )
+            )
+
+        if not plans:
+            raise BusinessLogicError("所选明细的剩余可转数量均为 0，无法生成采购订单")
+        return plans
 
     async def draft_purchase_orders_from_inquiry_convert(
         self,
@@ -2160,9 +2349,16 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             return
         inquiry_items = await PurchaseInquiryItem.filter(
             tenant_id=tenant_id, id__in=[int(v) for v in inquiry_item_ids]
-        ).all()
+        ).order_by("id").select_for_update().all()
         if not inquiry_items:
             return
+
+        occupied_po, _occupied_po_aux = await self._occupied_purchase_order_qty_by_inquiry_item_ids(
+            tenant_id,
+            [int(i.id) for i in inquiry_items if i.id is not None],
+            exclude_order_id=purchase_order_id,
+        )
+        self._assert_inquiry_lines_open_for_po_finalize(inquiry_items, po_items, occupied_po)
 
         po_by_inquiry_item_id: Dict[int, Any] = {}
         for po_item in po_items:
@@ -2186,12 +2382,17 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
 
         rel_svc = DocumentRelationNewService()
         relations_created: set[int] = set()
+        requisition_ids: set[int] = set()
 
         for item in inquiry_items:
             if item.id is None:
                 continue
             po_item = po_by_inquiry_item_id.get(int(item.id))
-            po_item_id = getattr(po_item, "id", None) if po_item else None
+            if po_item is None or not getattr(po_item, "id", None):
+                # 只回写实际落库且明确带来源的订单行。用户在采购订单表单删掉
+                # 某条来源明细时，不能把 handoff 快照里的询价行标成已关联。
+                continue
+            po_item_id = getattr(po_item, "id", None)
             await item.update_from_dict({
                 "purchase_order_id": purchase_order_id,
                 "purchase_order_item_id": po_item_id,
@@ -2200,12 +2401,14 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 pr_item = await PurchaseRequisitionItem.get_or_none(
                     tenant_id=tenant_id, id=item.source_requisition_item_id
                 )
-                if pr_item and not pr_item.purchase_order_id:
-                    await pr_item.update_from_dict({
-                        "purchase_order_id": purchase_order_id,
-                        "purchase_order_item_id": po_item_id,
-                        "supplier_id": item.awarded_supplier_id,
-                    }).save()
+                if pr_item:
+                    requisition_ids.add(int(pr_item.requisition_id))
+                    if not pr_item.purchase_order_id:
+                        await pr_item.update_from_dict({
+                            "purchase_order_id": purchase_order_id,
+                            "purchase_order_item_id": po_item_id,
+                            "supplier_id": item.awarded_supplier_id,
+                        }).save()
             iid = int(item.inquiry_id)
             if iid in relations_created:
                 continue
@@ -2234,6 +2437,20 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             except Exception as e:
                 logger.warning("创建询价单→采购订单 单据关联失败: %s", e)
 
+        if requisition_ids:
+            from apps.kuaizhizao.services.purchase_requisition_service import (
+                PurchaseRequisitionService,
+            )
+
+            requisitions = await PurchaseRequisition.filter(
+                tenant_id=tenant_id,
+                id__in=list(requisition_ids),
+                deleted_at__isnull=True,
+            ).all()
+            requisition_service = PurchaseRequisitionService()
+            for requisition in requisitions:
+                await requisition_service._recalc_conversion_status(tenant_id, requisition)
+
         await self._refresh_inquiry_statuses_after_po_links(
             tenant_id, inquiry_ids, inq_by_id, created_by
         )
@@ -2243,46 +2460,80 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         tenant_id: int,
         plans: List["_InquiryPoPlan"],
         created_by: int,
-    ) -> List[Dict[str, Any]]:
+    ) -> Dict[str, List[Dict[str, Any]]]:
         push_mode = await BusinessConfigService().get_push_default_mode(tenant_id)
         push_as_confirm = push_mode == "confirm"
         purchase_orders_out: List[Dict[str, Any]] = []
+        purchase_order_results: List[Dict[str, Any]] = []
+        failed_purchase_orders: List[Dict[str, Any]] = []
+
+        from apps.kuaizhizao.models import PurchaseOrderItem
 
         for plan in plans:
-            po = await self.purchase_service.create_purchase_order(
-                tenant_id=tenant_id, order_data=plan.po_create, created_by=created_by
-            )
-            if push_as_confirm:
-                try:
-                    po = await self.purchase_service.submit_purchase_order(
-                        tenant_id=tenant_id, order_id=po.id, submitted_by=created_by
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "询价转单后自动提交采购订单失败: po_id={} err={}",
-                        po.id,
-                        e,
-                    )
-            from apps.kuaizhizao.models import PurchaseOrderItem
-
-            po_items = await PurchaseOrderItem.filter(
-                tenant_id=tenant_id, order_id=int(po.id)
-            ).all()
-            await self.finalize_inquiry_items_after_purchase_order_created(
-                tenant_id=tenant_id,
-                purchase_order_id=int(po.id),
-                purchase_order_code=getattr(po, "order_code", str(po.id)),
-                po_items=po_items,
-                inquiry_item_ids=plan.inquiry_item_ids,
-                created_by=created_by,
-            )
-            purchase_orders_out.append({
-                "purchase_order_id": po.id,
-                "purchase_order_code": getattr(po, "order_code", str(po.id)),
+            result_base: Dict[str, Any] = {
                 "supplier_id": plan.supplier_id,
-            })
+                "inquiry_ids": list(plan.inquiry_ids),
+                "inquiry_item_ids": list(plan.inquiry_item_ids),
+            }
+            try:
+                async with in_transaction():
+                    po = await self.purchase_service.create_purchase_order(
+                        tenant_id=tenant_id, order_data=plan.po_create, created_by=created_by
+                    )
+                    if push_as_confirm:
+                        try:
+                            po = await self.purchase_service.submit_purchase_order(
+                                tenant_id=tenant_id, order_id=po.id, submitted_by=created_by
+                            )
+                        except Exception as e:
+                            logger.warning(
+                                "询价转单后自动提交采购订单失败: po_id={} err={}",
+                                po.id,
+                                e,
+                            )
+                    po_items = await PurchaseOrderItem.filter(
+                        tenant_id=tenant_id, order_id=int(po.id)
+                    ).all()
+                    await self.finalize_inquiry_items_after_purchase_order_created(
+                        tenant_id=tenant_id,
+                        purchase_order_id=int(po.id),
+                        purchase_order_code=getattr(po, "order_code", str(po.id)),
+                        po_items=po_items,
+                        inquiry_item_ids=plan.inquiry_item_ids,
+                        created_by=created_by,
+                    )
+                success_entry = {
+                    **result_base,
+                    "success": True,
+                    "purchase_order_id": po.id,
+                    "purchase_order_code": getattr(po, "order_code", str(po.id)),
+                }
+                purchase_orders_out.append(success_entry)
+                purchase_order_results.append(success_entry)
+            except Exception as exc:
+                logger.exception(
+                    "询价转采购订单单张失败: supplier_id={} inquiry_ids={}",
+                    plan.supplier_id,
+                    plan.inquiry_ids,
+                )
+                detail = (
+                    str(exc)
+                    if isinstance(exc, (BusinessLogicError, NotFoundError, ValidationError))
+                    else "采购订单创建失败"
+                )
+                failure_entry = {
+                    **result_base,
+                    "success": False,
+                    "error": detail,
+                }
+                failed_purchase_orders.append(failure_entry)
+                purchase_order_results.append(failure_entry)
 
-        return purchase_orders_out
+        return {
+            "purchase_orders": purchase_orders_out,
+            "purchase_order_results": purchase_order_results,
+            "failed_purchase_orders": failed_purchase_orders,
+        }
 
     async def convert_to_purchase_order(
         self,
@@ -2312,10 +2563,30 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
 
         selected_ids = [int(i.id) for i in items if i.id is not None]
         plans = await self.plan_purchase_orders_from_inquiry_items(tenant_id, selected_ids)
-        purchase_orders_out = await self._execute_inquiry_po_plans(
+        execution = await self._execute_inquiry_po_plans(
             tenant_id, plans, created_by
         )
-        return {"purchase_orders": purchase_orders_out, "inquiry_id": inquiry_id}
+        purchase_orders_out = execution["purchase_orders"]
+        failed_purchase_orders = execution["failed_purchase_orders"]
+        if failed_purchase_orders and purchase_orders_out:
+            message = f"转单部分完成，成功 {len(purchase_orders_out)} 张，失败 {len(failed_purchase_orders)} 张"
+        elif failed_purchase_orders:
+            message = f"转单失败，{len(failed_purchase_orders)} 张采购订单未生成"
+        else:
+            message = (
+                f"转单成功，共生成 {len(purchase_orders_out)} 张采购订单"
+                if len(purchase_orders_out) > 1
+                else "转单成功"
+            )
+        return {
+            "success": not failed_purchase_orders,
+            "partial_success": bool(purchase_orders_out and failed_purchase_orders),
+            "message": message,
+            "purchase_orders": purchase_orders_out,
+            "purchase_order_results": execution["purchase_order_results"],
+            "failed_purchase_orders": failed_purchase_orders,
+            "inquiry_id": inquiry_id,
+        }
 
     async def convert_selected_items_to_purchase_orders(
         self,
@@ -2323,28 +2594,38 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
         item_ids: List[int],
         created_by: int,
     ) -> Dict[str, Any]:
-        """按询价行 id 转采购订单，可跨多张询价单；同定标供应商合并一张订单。"""
-        selected_ids = [int(v) for v in item_ids if v is not None]
+        """按询价行 id 转采购订单；按定标供应商拆多张时逐张独立落库并返回逐张结果。"""
+        selected_ids = list(dict.fromkeys(int(v) for v in item_ids if v is not None))
         if not selected_ids:
             raise BusinessLogicError("请至少选择一条可下推询价明细")
 
         plans = await self.plan_purchase_orders_from_inquiry_items(tenant_id, selected_ids)
-        purchase_orders_out = await self._execute_inquiry_po_plans(
+        execution = await self._execute_inquiry_po_plans(
             tenant_id, plans, created_by
         )
+        purchase_orders_out = execution["purchase_orders"]
+        failed_purchase_orders = execution["failed_purchase_orders"]
 
-        first = purchase_orders_out[0]
-        msg = (
-            f"转单成功，共生成 {len(purchase_orders_out)} 张采购订单"
-            if len(purchase_orders_out) > 1
-            else "转单成功"
-        )
+        first = purchase_orders_out[0] if purchase_orders_out else {}
+        if failed_purchase_orders and purchase_orders_out:
+            msg = f"转单部分完成，成功 {len(purchase_orders_out)} 张，失败 {len(failed_purchase_orders)} 张"
+        elif failed_purchase_orders:
+            msg = f"转单失败，{len(failed_purchase_orders)} 张采购订单未生成"
+        else:
+            msg = (
+                f"转单成功，共生成 {len(purchase_orders_out)} 张采购订单"
+                if len(purchase_orders_out) > 1
+                else "转单成功"
+            )
         return {
-            "success": True,
+            "success": not failed_purchase_orders,
+            "partial_success": bool(purchase_orders_out and failed_purchase_orders),
             "message": msg,
-            "purchase_order_id": first["purchase_order_id"],
-            "purchase_order_code": first["purchase_order_code"],
+            "purchase_order_id": first.get("purchase_order_id"),
+            "purchase_order_code": first.get("purchase_order_code"),
             "purchase_orders": purchase_orders_out,
+            "purchase_order_results": execution["purchase_order_results"],
+            "failed_purchase_orders": failed_purchase_orders,
         }
 
     async def commit_inquiry(self, tenant_id: int, inquiry_id: int, user_id: int) -> PurchaseInquiryResponse:

@@ -14,6 +14,15 @@ import {
   prepareLoginDecorationAnimation,
 } from '../../utils/loginDecorationLottie';
 import { prepareLoginDecorationLottie } from '../../utils/lottieTheme';
+import {
+  DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+  DEFAULT_LOGIN_LOGO_HEIGHT,
+  resolveLoginLeftBackgroundColor,
+  resolveLoginLeftContentWidth,
+  resolveLoginLeftTextPalette,
+  resolveLoginLogoDimensions,
+} from '../../utils/loginPageAppearance';
+import type { LoginLeftTextColorMode, LoginLogoAspectMode } from '../../utils/loginPageAppearance';
 
 import './login-page-editor.less';
 
@@ -47,6 +56,20 @@ export interface LoginLeftColumnPreviewProps {
   backgroundEnabled?: boolean;
 
   backgroundLinesEnabled?: boolean;
+
+  leftBackgroundColor?: string | null;
+
+  vignetteEnabled?: boolean;
+
+  textColorMode?: LoginLeftTextColorMode;
+
+  contentWidth?: number;
+
+  logoCircleBackgroundEnabled?: boolean;
+
+  logoAspectMode?: LoginLogoAspectMode;
+
+  logoHeight?: number;
 
   locale?: 'zh-CN' | 'en-US';
 
@@ -82,6 +105,20 @@ const LoginLeftColumnPreview: React.FC<LoginLeftColumnPreviewProps> = ({
 
   backgroundLinesEnabled = true,
 
+  leftBackgroundColor,
+
+  vignetteEnabled = true,
+
+  textColorMode,
+
+  contentWidth = DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+
+  logoCircleBackgroundEnabled = true,
+
+  logoAspectMode,
+
+  logoHeight = DEFAULT_LOGIN_LOGO_HEIGHT,
+
   locale = 'zh-CN',
 
   variant = 'default',
@@ -95,6 +132,13 @@ const LoginLeftColumnPreview: React.FC<LoginLeftColumnPreviewProps> = ({
   const showBackgroundImage = isLoginVisualLayerEnabled(backgroundEnabled);
 
   const showBackgroundLines = isLoginVisualLayerEnabled(backgroundLinesEnabled);
+
+  const effectiveLeftBackgroundColor = resolveLoginLeftBackgroundColor(leftBackgroundColor, themeColor);
+  const textPalette = resolveLoginLeftTextPalette(textColorMode, effectiveLeftBackgroundColor);
+  const effectiveContentWidth = resolveLoginLeftContentWidth(contentWidth);
+  const logoDimensions = resolveLoginLogoDimensions(logoAspectMode, logoHeight);
+  const logoCssWidth = logoDimensions.width === 'auto' ? 'auto' : `${logoDimensions.width}px`;
+  const showVignette = vignetteEnabled;
 
 
 
@@ -240,10 +284,17 @@ const LoginLeftColumnPreview: React.FC<LoginLeftColumnPreviewProps> = ({
 
     <div
 
-      className={`login-left-column-preview${locale === 'en-US' ? ' lang-en' : ''}${variant === 'editor-fill' ? ' login-left-column-preview--editor-fill' : ''}`}
+      className={`login-left-column-preview${locale === 'en-US' ? ' lang-en' : ''}${variant === 'editor-fill' ? ' login-left-column-preview--editor-fill' : ''}${logoCircleBackgroundEnabled ? '' : ' login-left-column-preview--logo-no-circle'}`}
 
       style={{
-        background: showBackgroundImage && !backgroundUrl ? themeColor : themeColor,
+        background: effectiveLeftBackgroundColor,
+        ['--login-content-ref-width' as string]: String(effectiveContentWidth),
+        ['--login-logo-height' as string]: `${logoDimensions.height}px`,
+        ['--login-logo-width' as string]: logoCssWidth,
+        ['--login-left-text-color' as string]: textPalette.body,
+        ['--login-left-text-secondary-color' as string]: textPalette.secondary,
+        ['--login-left-text-heading-color' as string]: textPalette.heading,
+        ['--login-left-text-link-color' as string]: textPalette.link,
       }}
 
     >
@@ -262,7 +313,7 @@ const LoginLeftColumnPreview: React.FC<LoginLeftColumnPreviewProps> = ({
         <div className="login-left-column-preview-lines" aria-hidden />
       ) : null}
 
-      {showBackgroundImage || showBackgroundLines ? (
+      {showVignette ? (
         <div className="login-left-column-preview-bg-overlay" aria-hidden />
       ) : null}
 

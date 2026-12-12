@@ -157,6 +157,16 @@ export const MiscVoucherDetailDrawer: React.FC<MiscVoucherDetailDrawerProps> = (
         dataIndex: 'counterparty_name',
         render: (_, row) => row.counterparty_name || '—',
       },
+      {
+        key: 'counterparty_kind',
+        title: t(`${i18nPrefix}.field.counterpartyKind`),
+        dataIndex: 'counterparty_kind',
+        render: (_, row) => {
+          const kind = String(row.counterparty_kind ?? '').trim();
+          if (!kind) return '—';
+          return t(`${i18nPrefix}.counterparty.${kind}`, { defaultValue: kind });
+        },
+      },
     ];
 
     if (
@@ -185,14 +195,12 @@ export const MiscVoucherDetailDrawer: React.FC<MiscVoucherDetailDrawerProps> = (
       render: (_, row) => row.department_name || '—',
     });
 
-    if (!isExpenseApplication) {
-      cols.push({
-        key: 'payment_method',
-        title: t(`${i18nPrefix}.field.paymentMethod`),
-        dataIndex: 'payment_method',
-        render: (_, row) => formatPaymentMethod(row.payment_method, t),
-      });
-    }
+    cols.push({
+      key: 'payment_method',
+      title: t(`${i18nPrefix}.field.paymentMethod`),
+      dataIndex: 'payment_method',
+      render: (_, row) => formatPaymentMethod(row.payment_method, t),
+    });
 
     if (isOtherExpenseDoc) {
       cols.push({
@@ -203,14 +211,6 @@ export const MiscVoucherDetailDrawer: React.FC<MiscVoucherDetailDrawerProps> = (
             ? t('common.yes')
             : t('common.no'),
       });
-      if (isEmployeeAdvancePaymentMethod(effective.payment_method)) {
-        cols.push({
-          key: 'advance_payee',
-          title: t('app.kuaicaiwu.payment.advancePayee'),
-          render: () =>
-            effective.lines?.find((l) => l.payee_name)?.payee_name || '—',
-        });
-      }
     }
 
     if (kind === 'income' && bankAccountLabel) {
@@ -369,8 +369,17 @@ export const MiscVoucherDetailDrawer: React.FC<MiscVoucherDetailDrawerProps> = (
         dataIndex: 'amount',
         render: (v: number) => formatCurrencyAmount(v),
       },
+      ...(kind === 'expense'
+        ? [
+            {
+              title: t('app.kuaicaiwu.otherExpense.line.payee'),
+              dataIndex: 'payee_name',
+              render: (v: string) => v || '—',
+            },
+          ]
+        : []),
     ],
-    [i18nPrefix, isExpenseApplication, t],
+    [i18nPrefix, isExpenseApplication, kind, t],
   );
 
   if (!open) return null;

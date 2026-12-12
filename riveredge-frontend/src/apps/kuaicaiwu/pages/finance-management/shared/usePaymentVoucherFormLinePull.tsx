@@ -195,11 +195,14 @@ export function handlePaymentVoucherFormValuesChange(
 
 export function readPaymentPullLineFormFields(row: Record<string, unknown>) {
   const paymentAmount = Number(row.paymentAmount ?? row.amount ?? 0);
+  const purchaseOrderId = Number(row.purchaseOrderId ?? row.purchase_order_id ?? 0);
   return {
     sourceType: String(row.sourceType ?? row.source_type ?? '').trim(),
     sourceId: Number(row.sourceId ?? row.source_id ?? 0),
     sourceCode: String(row.sourceCode ?? row.source_code ?? '').trim(),
     paymentAmount: Number.isFinite(paymentAmount) ? paymentAmount : 0,
+    purchaseOrderId: Number.isFinite(purchaseOrderId) && purchaseOrderId > 0 ? purchaseOrderId : 0,
+    purchaseOrderCode: String(row.purchaseOrderCode ?? row.purchase_order_code ?? '').trim(),
   };
 }
 
@@ -468,6 +471,19 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
     [],
   );
 
+  const linkedPrepaymentOrderScope = useCallback((): Set<number> | null => {
+    const offsetRows = normalizeFormListItems<Record<string, unknown>>(
+      formRef.current?.getFieldValue('offset_prepayment_lines'),
+    );
+    if (!offsetRows.length) return null;
+    const orderIds = new Set(
+      offsetRows
+        .map((row) => Number(row.purchaseOrderId ?? row.purchase_order_id ?? 0))
+        .filter((id) => Number.isFinite(id) && id > 0),
+    );
+    return orderIds.size > 0 ? orderIds : null;
+  }, [formRef]);
+
   const pullPayableQuery = useUniPullQuery<PaymentPullCandidate>({
     rowKey: 'id',
     selectionType: 'checkbox',
@@ -478,12 +494,21 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
       const supplierId = assertSupplierSelected();
       if (supplierId == null) return { data: [], total: 0 };
       try {
+        const orderScope = linkedPrepaymentOrderScope();
         return await loadFinancePullCandidatePage(
           params,
           params.scope,
           (row) => row.capabilities?.pull_payment?.allowed !== false,
           (api) => paymentService.listPayablePullCandidates(api),
-          { supplierId },
+          {
+            supplierId,
+            rowFilter: orderScope
+              ? (row) => {
+                  const poId = Number(row.purchase_order_id ?? 0);
+                  return poId > 0 && orderScope.has(poId);
+                }
+              : undefined,
+          },
         );
       } catch (e) {
         messageApi.error(getApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
@@ -544,6 +569,8 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
             sourceCode: String(item.source_code ?? sourceId),
             maxAmount,
             paymentAmount: maxAmount,
+            purchaseOrderId: Number(item.purchase_order_id ?? 0) || undefined,
+            purchaseOrderCode: String(item.purchase_order_code ?? '').trim() || undefined,
           });
         }
         if (!newLines.length) {
@@ -974,6 +1001,12 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
               <Input />
             </Form.Item>
             <Form.Item name={[field.name, 'maxAmount']} hidden>
+              <Input />
+            </Form.Item>
+            <Form.Item name={[field.name, 'purchaseOrderId']} hidden>
+              <Input />
+            </Form.Item>
+            <Form.Item name={[field.name, 'purchaseOrderCode']} hidden>
               <Input />
             </Form.Item>
             <Form.Item name={[field.name, 'materialName']} hidden>

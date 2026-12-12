@@ -71,7 +71,18 @@ import {
 } from '../../../../../components/uni-pull-query';
 import { formatQuantityWithUnit } from '../../../../../utils/materialUnitDisplay';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
-import { coerceFormDate, toApiBusinessDocumentDateTime, toApiDateString } from '../../../../../utils/formDate';
+import {
+  coerceFormDate,
+  formDateFormItemProps,
+  toApiBusinessDocumentDateTime,
+  toApiDateString,
+} from '../../../../../utils/formDate';
+import {
+  coerceProductionPickingBusinessDate,
+  productionPickingBusinessDatePayload,
+  productionPickingBusinessDateString,
+  productionPickingBusinessDateUpdatePayload,
+} from './productionPickingBusinessDate';
 import {
   buildDocumentDetailSpecModelFormColumns,
   withMaterialLineFillMapping,
@@ -507,6 +518,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
   const formMountKey = isCreatePage ? 'create' : `edit-${editingId ?? 'none'}`;
   const [formLoading, setFormLoading] = useState(false);
   const [editDocumentCode, setEditDocumentCode] = useState('');
+  const editInitialPickingDateRef = useRef<string | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [departmentOptions, setDepartmentOptions] = useState<
@@ -777,6 +789,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
     const hydrateEdit = async () => {
       if (!isEdit || editingId == null) {
         setEditDocumentCode('');
+        editInitialPickingDateRef.current = null;
         return;
       }
       setFormLoading(true);
@@ -840,12 +853,15 @@ export const ProductionPickingCreateModal: React.FC = () => {
             notes: line.notes != null ? String(line.notes) : undefined,
           };
         });
-        const pickingTimeRaw = detail.picking_time ?? detail.picking_date;
+        const pickingTimeRaw = detail.picking_time;
+        editInitialPickingDateRef.current =
+          productionPickingBusinessDateString(detail.picking_date) ?? null;
         formRef.current?.setFieldsValue({
           picking_code: String(detail.picking_code ?? ''),
           picker_id: Number(detail.picker_id) > 0 ? Number(detail.picker_id) : defaultPerson.id,
           picker_name: String(detail.picker_name ?? '').trim() || defaultPerson.name,
           picking_time: pickingTimeRaw ? dayjs(String(pickingTimeRaw)) : dayjs(),
+          picking_date: coerceProductionPickingBusinessDate(detail.picking_date) ?? undefined,
           pick_department_id:
             Number(detail.pick_department_id) > 0 ? Number(detail.pick_department_id) : undefined,
           pick_department_code: String(detail.pick_department_code ?? '') || undefined,
@@ -1465,6 +1481,11 @@ export const ProductionPickingCreateModal: React.FC = () => {
       values.picking_time && typeof (values.picking_time as { format?: unknown }).format === 'function'
         ? toApiBusinessDocumentDateTime(values.picking_time as dayjs.Dayjs)
         : undefined;
+    const pickingDatePayload = isEdit
+      ? productionPickingBusinessDateUpdatePayload(values.picking_date, {
+          clearWhenEmpty: Boolean(editInitialPickingDateRef.current),
+        })
+      : productionPickingBusinessDatePayload(values.picking_date);
 
     try {
       if (isEdit && editingId != null) {
@@ -1479,6 +1500,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
           picker_id: values.picker_id != null ? Number(values.picker_id) : undefined,
           picker_name: String(values.picker_name ?? '').trim() || undefined,
           picking_time: pickingTime,
+          ...pickingDatePayload,
           pick_department_id:
             values.pick_department_id != null ? Number(values.pick_department_id) : undefined,
           pick_department_code: String(values.pick_department_code ?? '').trim() || undefined,
@@ -1528,6 +1550,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
           picker_id: values.picker_id != null ? Number(values.picker_id) : undefined,
           picker_name: String(values.picker_name ?? '').trim() || undefined,
           picking_time: pickingTime,
+          ...pickingDatePayload,
           pick_department_id:
             values.pick_department_id != null ? Number(values.pick_department_id) : undefined,
           pick_department_code: String(values.pick_department_code ?? '').trim() || undefined,
@@ -1940,6 +1963,14 @@ export const ProductionPickingCreateModal: React.FC = () => {
               },
             ]}
             fieldProps={{ style: { width: '100%' } }}
+          />
+        </Col>
+        <Col span={12}>
+          <ProFormDatePicker
+            name="picking_date"
+            label={t('app.kuaizhizao.warehouseOutbound.field.pickingBusinessDate')}
+            fieldProps={{ style: { width: '100%' } }}
+            formItemProps={formDateFormItemProps}
           />
         </Col>
         <Col span={12}>

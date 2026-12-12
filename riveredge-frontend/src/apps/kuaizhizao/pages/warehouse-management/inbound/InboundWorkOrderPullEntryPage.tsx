@@ -91,6 +91,10 @@ import {
   type ConfirmPreviewMaterialMeta,
 } from './inboundItemTracking';
 import {
+  calculateProductionReceiptExpiryDate,
+  inferProductionReceiptExpiryManual,
+} from './productionReceiptExpiry';
+import {
   materialBatchApi,
   materialSerialApi,
   MATERIAL_SERIAL_GENERATE_MAX_COUNT,
@@ -154,6 +158,8 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
   // 行上的批次日期（选填）：没填由后端按入库日期 / 物料保质期落
   const [productionDate, setProductionDate] = useState<Dayjs | null>(null);
   const [expiryDate, setExpiryDate] = useState<Dayjs | null>(null);
+  // 空有效期不是持久化的手工空值覆盖；清空会回到自动计算模式
+  const [expiryDateManual, setExpiryDateManual] = useState(false);
   const [attachments, setAttachments] = useState<UploadFile[]>([]);
   // 经办部门：默认当前登录人所在部门；用户改过（含清空）后不再覆盖
   const currentUser = useCurrentUser();
@@ -192,6 +198,7 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
       serialNumbers,
       productionDate: productionDate ? productionDate.format('YYYY-MM-DD') : null,
       expiryDate: expiryDate ? expiryDate.format('YYYY-MM-DD') : null,
+      expiryDateManual,
       departmentId: departmentId ?? null,
       receiptTime,
       receiptNotes,
@@ -208,6 +215,7 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
     serialNumbers,
     productionDate,
     expiryDate,
+    expiryDateManual,
     departmentId,
     receiptTime,
     receiptNotes,
@@ -265,11 +273,13 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
         setPreview(previewRaw);
         setWorkOrder(woRaw as Record<string, unknown>);
         const firstLine = previewRaw.lines[0];
+        let lineMetaForDraft: ConfirmPreviewMaterialMeta | null = null;
         if (firstLine?.material_id) {
           const metaMap = await loadConfirmPreviewMaterialMeta([
             { ...firstLine, id: firstLine.material_id },
           ]);
-          setLineMaterialMeta(metaMap[firstLine.material_id] ?? null);
+          lineMetaForDraft = metaMap[firstLine.material_id] ?? null;
+          setLineMaterialMeta(lineMetaForDraft);
         }
         const ln = previewRaw.lines[0];
         const unit = ln.material_unit || '个';
@@ -300,7 +310,21 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
           const draftProductionDate = draft.productionDate ? coerceFormDate(draft.productionDate) : null;
           if (draftProductionDate) setProductionDate(draftProductionDate);
           const draftExpiryDate = draft.expiryDate ? coerceFormDate(draft.expiryDate) : null;
-          if (draftExpiryDate) setExpiryDate(draftExpiryDate);
+          const draftExpiryManual =
+            typeof draft.expiryDateManual === 'boolean'
+              ? draft.expiryDateManual
+              : inferProductionReceiptExpiryManual({
+                  productionDate: draftProductionDate,
+                  expiryDate: draftExpiryDate,
+                  material: lineMetaForDraft,
+                });
+          setExpiryDateManual(draftExpiryManual);
+          // 未手改时草稿恢复也走同一自动口径；清空不是持久化手改覆盖
+          setExpiryDate(
+            draftExpiryManual
+              ? draftExpiryDate
+              : (calculateProductionReceiptExpiryDate(draftProductionDate, lineMetaForDraft) ?? null),
+          );
           const draftDepartmentId = draftOptionalNumber(draft.departmentId);
           if (draftDepartmentId != null) {
             departmentTouchedRef.current = true;
@@ -676,7 +700,15 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
               size="small"
               style={{ width: '100%' }}
               value={productionDate}
-              onChange={(v) => setProductionDate(v ? v.startOf('day') : null)}
+              onChange={(v) => {
+                const nextProductionDate = v ? v.startOf('day') : null;
+                setProductionDate(nextProductionDate);
+                if (!expiryDateManual) {
+                  setExpiryDate(
+                    calculateProductionReceiptExpiryDate(nextProductionDate, lineMaterialMeta) ?? null,
+                  );
+                }
+              }}
             />
           ) : (
             '—'
@@ -692,7 +724,16 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
               size="small"
               style={{ width: '100%' }}
               value={expiryDate}
-              onChange={(v) => setExpiryDate(v ? v.startOf('day') : null)}
+              onChange={(v) => {
+                if (v) {
+                  setExpiryDate(v.startOf('day'));
+                  setExpiryDateManual(true);
+                  return;
+                }
+                // 明确空值语义：清空不是持久化手改覆盖；回到未手改并按当前生产日期重算（无保质期则保持空）
+                setExpiryDateManual(false);
+                setExpiryDate(calculateProductionReceiptExpiryDate(productionDate, lineMaterialMeta) ?? null);
+              }}
             />
           ) : (
             '—'
@@ -769,6 +810,9 @@ const InboundWorkOrderPullEntryPage: React.FC = () => {
       displayPendingQty,
       trackingFlags,
       lineMaterialMeta,
+      productionDate,
+      expiryDate,
+      expiryDateManual,
       batchNumber,
       serialNumbers,
       generatingBatch,

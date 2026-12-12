@@ -174,6 +174,8 @@ export const QualityInspectionItemsManageModal: React.FC<QualityInspectionItemsM
         <UniTable<QualityInspectionItemRecord>
           embedded
           columnPersistenceId="apps.kuaizhizao.quality-management.inspection-items-manage-modal-v3"
+          // 管理弹窗内嵌表：无「离开列表返回继续查询」语义，禁用返回状态
+          disableListReturnState
           actionRef={actionRef}
           rowKey="id"
           columns={columns}

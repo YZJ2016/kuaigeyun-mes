@@ -3319,7 +3319,7 @@ class QuotationService:
             await self._load_quotation_push_context(tenant_id, quotation_id)
         )
         if not items:
-            raise BusinessLogicError("报价单无明细，无法下推订单评审")
+            raise BusinessLogicError("报价单无明细，无法下推合同评审")
 
         push_allowed = caps.convert_to_sales_review.allowed
         already_pushed = bool(getattr(quotation, "sales_review_id", None)) and not review_missing
@@ -3329,7 +3329,7 @@ class QuotationService:
             already_pushed=already_pushed,
         )
         if not preview_items:
-            raise BusinessLogicError("报价单无有效明细数量，无法下推订单评审")
+            raise BusinessLogicError("报价单无有效明细数量，无法下推合同评审")
 
         pushable_count = sum(
             1 for row in preview_items if float(row.get("max_push_quantity") or 0) > 0
@@ -3339,14 +3339,14 @@ class QuotationService:
             "summary": (
                 f"请确认将下推的报价明细（{pushable_count}/{len(preview_items)} 行可下推）"
                 if push_allowed
-                else "当前报价单不可下推订单评审"
+                else "当前报价单不可下推合同评审"
             ),
             "items": preview_items,
             "has_blocking_issues": not push_allowed,
             "blocking_reason": (
                 caps.convert_to_sales_review.reason if not push_allowed else None
             ),
-            "tip": "确认后将按报价明细创建订单评审草稿；报价单状态不变，后续由订单评审下推销售订单。",
+            "tip": "确认后将按报价明细创建合同评审草稿；报价单状态不变，后续由合同评审下推销售订单。",
         }
 
     async def build_sales_review_create_from_quotation(
@@ -3387,13 +3387,13 @@ class QuotationService:
             sales_review_downstream_missing=review_missing,
         )
         if quotation.sales_review_id and not review_missing:
-            raise BusinessLogicError("该报价单已关联订单评审，无法重复转换")
+            raise BusinessLogicError("该报价单已关联合同评审，无法重复转换")
 
         items = await QuotationItem.filter(
             tenant_id=tenant_id, quotation_id=quotation_id
         ).order_by("id")
         if not items:
-            raise BusinessLogicError("报价单无明细，无法转为订单评审")
+            raise BusinessLogicError("报价单无明细，无法转为合同评审")
 
         if selected_item_ids is not None:
             selected_ids = {
@@ -3414,7 +3414,7 @@ class QuotationService:
             }
             if selected_ids != all_item_ids:
                 raise BusinessLogicError(
-                    "报价单须整单下推订单评审，请在下推预览中确认全部可下推明细"
+                    "报价单须整单下推合同评审，请在下推预览中确认全部可下推明细"
                 )
 
         from apps.kuaizhizao.schemas.sales_review import (
@@ -3455,7 +3455,7 @@ class QuotationService:
             if (it.quote_quantity or Decimal("0")) > 0
         ]
         if not review_items:
-            raise BusinessLogicError("报价单无有效明细数量，无法转为订单评审")
+            raise BusinessLogicError("报价单无有效明细数量，无法转为合同评审")
 
         review_date = to_site_date(resolve_business_datetime())
         # 项目名称读报价单表头；早期报价没有项目名称时用报价单号
@@ -3529,7 +3529,7 @@ class QuotationService:
                     target_name=project_name or sales_review_code,
                     relation_type="source",
                     relation_mode="push",
-                    relation_desc="报价单下推订单评审",
+                    relation_desc="报价单下推合同评审",
                 ),
                 created_by=created_by,
             )

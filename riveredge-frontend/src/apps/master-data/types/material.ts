@@ -104,10 +104,10 @@ export interface MaterialUnit {
   numerator?: number;
   /** 固定换算：分母（存库为约分后的正整数） */
   denominator?: number;
-  /** 界面回显：用户录入的分子（可与 numerator 不同，如 1 对应 2/19） */
-  numeratorInput?: number;
-  /** 界面回显：用户录入的分母（如 9.5） */
-  denominatorInput?: number;
+  /** 界面回显：用户录入的分子（可与 numerator 不同，如 1 对应 2/19）；null 表示已清空待校验 */
+  numeratorInput?: number | null;
+  /** 界面回显：用户录入的分母（如 9.5）；null 表示已清空待校验 */
+  denominatorInput?: number | null;
   /** 使用场景（purchase/sale/production/inventory） */
   scenarios?: string[];
 }
@@ -117,8 +117,6 @@ export interface MaterialUnits {
   units: MaterialUnit[];
   /** 场景对应的单位映射 */
   scenarios?: {
-    purchase?: string; // 采购单位
-    sale?: string; // 销售单位
     production?: string; // 生产单位
     inventory?: string; // 库存单位（默认等于baseUnit）
   };
@@ -256,7 +254,6 @@ export interface MaterialDefaults {
   defaultPurchasePrice?: number; // 默认采购价格
   /** 默认采购价格价类：tax_inclusive 含税 / tax_exclusive 不含税，新建默认含税 */
   defaultPurchasePriceType?: 'tax_inclusive' | 'tax_exclusive';
-  defaultPurchaseUnit?: string; // 默认采购单位
   defaultPurchaseLeadTime?: number; // 默认采购周期（天数）
   
   // 销售默认值
@@ -271,7 +268,6 @@ export interface MaterialDefaults {
   marketFixedSalePrice?: number;
   marketFloatFormula?: string;
   marketProcessFee?: number;
-  defaultSaleUnit?: string; // 默认销售单位
   defaultCustomers?: Array<{
     customerId: number;
     customerUuid?: string;

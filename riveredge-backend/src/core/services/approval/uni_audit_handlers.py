@@ -703,7 +703,9 @@ async def _dispatch_reporting_record(
     if action == "revoke":
         return await svc.revoke_reporting_approval(tenant_id, entity_id, user_id)
     if action == "submit":
-        return await svc.submit_reporting_record(tenant_id, entity_id, user_id)
+        return await svc.commit_reporting_record(tenant_id, entity_id, user_id)
+    if action == "submit_review":
+        return await svc.submit_reporting_record_for_review(tenant_id, entity_id, user_id)
     if action == "withdraw":
         return await svc.withdraw_reporting_submit(tenant_id, entity_id, user_id)
     _unsupported("reporting_record", action)

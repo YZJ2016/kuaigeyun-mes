@@ -210,7 +210,7 @@ def resolve_stored_ledger_quantities(
         return primary, Decimal("0")
 
     aux = _decimal(aux_quantity_raw)
-    if aux < 0 or abs(aux - expected_aux) > Decimal("0.0001"):
+    if aux < 0 or abs(aux - expected_aux) > Decimal("0.000001"):
         return primary, expected_aux
     return primary, aux
 

@@ -97,6 +97,7 @@ async def test_delete_uninvoiced_payable_releases_payable_line_occupancy(monkeyp
     service.get_payable_by_id = AsyncMock(return_value=payable)
     monkeypatch.setattr(Payable, "filter", lambda **_kw: _Query(deleted=deleted))
     monkeypatch.setattr(PurchaseInvoice, "filter", lambda **_kw: _Query())
+    monkeypatch.setattr(DocumentRelation, "filter", lambda **_kw: _Query())
     monkeypatch.setattr(PurchaseReceiptLineFinanceOccupancy, "filter", lambda **kw: _Query(
         updated=updates if kw.get("target_doc_type") == "Payable" and kw.get("target_doc_id") == 3 else None
     ))

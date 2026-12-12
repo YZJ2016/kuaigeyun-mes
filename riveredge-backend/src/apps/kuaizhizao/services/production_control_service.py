@@ -384,7 +384,7 @@ class ProductionControlService:
         requirements = await calculate_material_requirements_from_bom(
             tenant_id=tenant_id,
             material_id=product_id,
-            required_quantity=float(quantity)
+            required_quantity=Decimal(str(quantity or 0))
         )
         
         shortage_items = []
@@ -435,7 +435,7 @@ class ProductionControlService:
                 v_requirements = await calculate_material_requirements_from_bom(
                     tenant_id=tenant_id,
                     material_id=victim.product_id,
-                    required_quantity=float(victim.quantity),
+                    required_quantity=Decimal(str(victim.quantity or 0)),
                     **bom_expand_kwargs_from_work_order(victim),
                 )
                 

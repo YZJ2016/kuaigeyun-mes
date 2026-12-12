@@ -37,7 +37,7 @@ def test_material_fields_prefers_payload_unit_over_base_unit():
     assert unit == "千克"
 
 
-def test_material_fields_falls_back_to_sale_scenario_unit():
+def test_material_fields_falls_back_to_main_unit_instead_of_sale_scenario():
     material = _material()
     item = SimpleNamespace(
         material_id=1,
@@ -49,7 +49,7 @@ def test_material_fields_falls_back_to_sale_scenario_unit():
     _, _, _, unit = SalesOrderService._material_fields_from_master_or_payload(
         item, {1: material}
     )
-    assert unit == "千克"
+    assert unit == "克"
 
 
 def test_material_fields_without_master_uses_payload_unit():
@@ -76,6 +76,6 @@ def test_item_material_unit_for_response_falls_back_to_master_when_line_empty():
     assert SalesOrderService._item_material_unit_for_response(item, mat_fallback) == "千克"
 
 
-def test_material_master_unit_fallback_uses_sale_scenario():
+def test_material_master_unit_fallback_uses_main_unit():
     material = _material()
-    assert SalesOrderService._material_master_unit_fallback(material) == "千克"
+    assert SalesOrderService._material_master_unit_fallback(material) == "克"

@@ -102,6 +102,10 @@ import {
   readMaterialTrackingFromPicker,
 } from './inboundItemTracking';
 import {
+  inferProductionReceiptExpiryManual,
+  resolveExpiryAfterProductionDateChange,
+} from './productionReceiptExpiry';
+import {
   resolveDocumentLineMaterialModel,
   resolveDocumentLineMaterialSpec,
 } from './inboundPoReceiptEntryUtils';
@@ -152,6 +156,8 @@ const defaultLineItem = {
   batch_number: undefined as string | undefined,
   production_date: undefined as unknown,
   expiry_date: undefined as unknown,
+  // 仅表单会话内使用：空有效期不是持久化的手工空值覆盖；清空会回到自动计算模式
+  expiry_date_manual: false,
   notes: undefined as string | undefined,
   batch_managed: false,
   serial_managed: false,
@@ -460,6 +466,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
         return;
       }
       let batchManaged = !!(material.batchManaged ?? (material as { batch_managed?: boolean }).batch_managed);
+      let shelfLifeSource: unknown = material;
       const fromPicker = readMaterialTrackingFromPicker(material as unknown as Record<string, unknown>);
       if (fromPicker) {
         applyMaterialTrackingToFormRow(
@@ -473,6 +480,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
         const id = Number(material.id);
         if (id > 0) {
           const resolved = await fetchMaterialForUnitSelectCache(id);
+          if (resolved) shelfLifeSource = resolved;
           const meta = resolved
             ? readMaterialTrackingFromPicker(resolved as unknown as Record<string, unknown>)
             : null;
@@ -490,6 +498,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
       if (material.uuid) {
         try {
           const full = await materialApi.get(material.uuid);
+          shelfLifeSource = full;
           batchManaged = !!full.batchManaged;
           const meta = readMaterialTrackingFromPicker(full as unknown as Record<string, unknown>);
           if (meta) {
@@ -515,8 +524,64 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
         ['items', index, 'serial_managed'],
         isMaterialSerialEntryEnabled(trackingFlags, serialManaged),
       );
+      // 编辑重开没有持久化的“手改”标记：仍等于当前自动值的有效期继续随生产日期重算，其余非空值按手改保护
+      formRef.current.setFieldValue(
+        ['items', index, 'expiry_date_manual'],
+        inferProductionReceiptExpiryManual({
+          productionDate: formRef.current.getFieldValue(['items', index, 'production_date']),
+          expiryDate: formRef.current.getFieldValue(['items', index, 'expiry_date']),
+          material: shelfLifeSource,
+        }),
+      );
     },
     [trackingFlags],
+  );
+
+  const recalculateLineExpiryForProductionDate = useCallback(
+    async (index: number, productionDate: unknown) => {
+      if (!formRef.current) return;
+      const manual = !!formRef.current.getFieldValue(['items', index, 'expiry_date_manual']);
+      if (manual) return;
+      const materialId = Number(formRef.current.getFieldValue(['items', index, 'material_id']));
+      let material: Material | null = null;
+      try {
+        material = materialId > 0 ? await fetchMaterialForUnitSelectCache(materialId) : null;
+      } catch (err) {
+        console.warn('[FinishedGoodsReceiptCreateModal] 加载物料保质期失败', materialId, err);
+        messageApi.warning(t('app.kuaizhizao.warehouseInbound.msg.loadMaterialShelfLifeFailed'));
+        return;
+      }
+      const nextExpiry = resolveExpiryAfterProductionDateChange({
+        productionDate,
+        currentExpiryDate: formRef.current.getFieldValue(['items', index, 'expiry_date']),
+        expiryDateManual: manual,
+        material,
+      });
+      formRef.current.setFieldValue(['items', index, 'expiry_date'], nextExpiry);
+    },
+    [messageApi, t],
+  );
+
+  const handleProductionDateChange = useCallback(
+    (index: number, value: unknown) => {
+      void recalculateLineExpiryForProductionDate(index, value);
+    },
+    [recalculateLineExpiryForProductionDate],
+  );
+
+  const handleExpiryDateChange = useCallback(
+    (index: number, value: unknown) => {
+      // 明确空值语义：清空不是持久化手改覆盖；它回到“未手改”，有保质期时立即按当前生产日期重算
+      const manual = value != null;
+      formRef.current?.setFieldValue(['items', index, 'expiry_date_manual'], manual);
+      if (!manual) {
+        void recalculateLineExpiryForProductionDate(
+          index,
+          formRef.current?.getFieldValue(['items', index, 'production_date']),
+        );
+      }
+    },
+    [recalculateLineExpiryForProductionDate],
   );
 
   const resetForm = useCallback(() => {
@@ -1036,6 +1101,9 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
             <AntForm.Item name={[index, 'serial_managed']} hidden>
               <Input />
             </AntForm.Item>
+            <AntForm.Item name={[index, 'expiry_date_manual']} hidden>
+              <Input />
+            </AntForm.Item>
             <AntForm.Item name={[index, 'material_uuid']} hidden>
               <Input />
             </AntForm.Item>
@@ -1066,6 +1134,7 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
                 formRef.current?.setFieldValue(['items', index, 'serial_numbers'], undefined);
                 formRef.current?.setFieldValue(['items', index, 'production_date'], undefined);
                 formRef.current?.setFieldValue(['items', index, 'expiry_date'], undefined);
+                formRef.current?.setFieldValue(['items', index, 'expiry_date_manual'], false);
                 if (!material) {
                   void syncLineMaterialTracking(index, undefined);
                   return;
@@ -1178,7 +1247,11 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
               }
               return (
                 <AntForm.Item name={[index, 'production_date']} style={{ margin: 0 }}>
-                  <DatePicker size={DOCUMENT_DETAIL_CONTROL_SIZE} style={{ width: '100%' }} />
+                  <DatePicker
+                    size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                    style={{ width: '100%' }}
+                    onChange={(value) => handleProductionDateChange(index, value)}
+                  />
                 </AntForm.Item>
               );
             }}
@@ -1204,7 +1277,11 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
               }
               return (
                 <AntForm.Item name={[index, 'expiry_date']} style={{ margin: 0 }}>
-                  <DatePicker size={DOCUMENT_DETAIL_CONTROL_SIZE} style={{ width: '100%' }} />
+                  <DatePicker
+                    size={DOCUMENT_DETAIL_CONTROL_SIZE}
+                    style={{ width: '100%' }}
+                    onChange={(value) => handleExpiryDateChange(index, value)}
+                  />
                 </AntForm.Item>
               );
             }}
@@ -1333,7 +1410,9 @@ export const FinishedGoodsReceiptCreateModal: React.FC = () => {
     editingId,
     generatingBatchIdx,
     generatingSerialIdx,
+    handleExpiryDateChange,
     handleGenerateBatch,
+    handleProductionDateChange,
     messageApi,
     quantityDecimals,
     syncLineMaterialTracking,

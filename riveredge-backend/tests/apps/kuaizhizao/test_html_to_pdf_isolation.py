@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from unittest.mock import MagicMock, patch
 
@@ -11,17 +12,6 @@ from apps.kuaizhizao.services.html_to_pdf_engine import (
     inject_base_href_for_playwright,
     parse_css_page_size,
 )
-from core.services.pdf.playwright_engine import (
-    _PLACEHOLDER_DATA_IMAGE,
-    _is_playwright_set_content_timeout,
-    _is_playwright_target_crashed,
-    describe_print_html_for_error,
-    replace_all_data_images_with_placeholder,
-    should_inject_base_href_for_pdf,
-    shrink_data_image_url,
-    strip_chromium_risky_print_margin_boxes,
-    wrap_html_document_for_print,
-)
 from apps.kuaizhizao.services.print_service import (
     _MAX_PRINT_HTML_BYTES,
     _MAX_PRINT_INLINE_IMAGES,
@@ -29,6 +19,18 @@ from apps.kuaizhizao.services.print_service import (
     _inline_local_file_images_in_html,
     _print_child_as_limit_bytes,
     _run_html_to_pdf_subprocess,
+)
+from core.services.pdf.playwright_engine import (
+    _PLACEHOLDER_DATA_IMAGE,
+    _is_playwright_set_content_timeout,
+    _is_playwright_target_crashed,
+    describe_print_html_for_error,
+    find_playwright_chromium_executable,
+    replace_all_data_images_with_placeholder,
+    should_inject_base_href_for_pdf,
+    shrink_data_image_url,
+    strip_chromium_risky_print_margin_boxes,
+    wrap_html_document_for_print,
 )
 from infra.exceptions.exceptions import BusinessLogicError, ValidationError
 
@@ -151,3 +153,36 @@ async def test_inline_too_many_images_raises():
     html = "<html><body>" + "".join(tags) + "</body></html>"
     with pytest.raises(ValidationError, match="打印图片超过"):
         await _inline_local_file_images_in_html(1, html)
+
+
+def test_find_playwright_chromium_executable_supports_macos_layout(tmp_path, monkeypatch):
+    exe = (
+        tmp_path
+        / "chromium_headless_shell-1223"
+        / "chrome-headless-shell-mac-arm64"
+        / "chrome-headless-shell"
+    )
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    exe.chmod(0o755)
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+
+    assert find_playwright_chromium_executable() == str(exe)
+
+
+def test_find_playwright_chromium_executable_supports_new_linux_and_windows_headless_layouts(
+    tmp_path, monkeypatch
+):
+    for relative in (
+        "chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell",
+        "chromium_headless_shell-1223/chrome-headless-shell-win64/chrome-headless-shell.exe",
+    ):
+        for child in tmp_path.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child)
+        exe = tmp_path / relative
+        exe.parent.mkdir(parents=True)
+        exe.write_text("#!/bin/sh\n", encoding="utf-8")
+        exe.chmod(0o755)
+        monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+        assert find_playwright_chromium_executable() == str(exe)

@@ -25,13 +25,13 @@ async def test_ensure_approval_document_url_prefers_connector_base_url():
 
     assert (
         variables["document_url"]
-        == "https://erp.example.com:16666/mobile/approval/detail"
+        == "https://erp.example.com:16666/h5/approval/detail"
         "?uuid=a1b2c3d4-e5f6-7890-abcd-ef1234567890&tenant_id=1"
     )
 
 
 @pytest.mark.asyncio
-async def test_ensure_approval_document_url_falls_back_to_mobile_home():
+async def test_ensure_approval_document_url_falls_back_to_h5_my_applications():
     variables: dict = {"detail_path": "/personal/tasks"}
 
     with patch(
@@ -40,7 +40,7 @@ async def test_ensure_approval_document_url_falls_back_to_mobile_home():
     ):
         await svc.ensure_approval_document_url(7, variables)
 
-    assert variables["document_url"] == "https://erp.example.com:16666/mobile/?tenant_id=7"
+    assert variables["document_url"] == "https://erp.example.com:16666/h5/approval/my?tenant_id=7"
 
 
 @pytest.mark.asyncio

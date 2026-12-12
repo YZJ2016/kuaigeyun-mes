@@ -29,8 +29,8 @@ class MaterialCallRequest(BaseModel):
     material_unit = fields.CharField(max_length=20, null=True, description="单位")
     
     # 数量信息（明细汇总）
-    requested_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="请求数量合计")
-    delivered_quantity = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="已送达数量合计")
+    requested_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="请求数量合计")
+    delivered_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="已送达数量合计")
     
     # 仓库信息
     source_warehouse_id = fields.IntField(null=True, description="来源仓库ID（通常为主仓）")

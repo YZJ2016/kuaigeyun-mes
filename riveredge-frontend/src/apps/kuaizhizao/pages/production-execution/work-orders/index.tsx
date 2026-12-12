@@ -121,9 +121,16 @@ import {
   resolveWorkOrderGroupIdFromListRow,
   resolveWorkOrderIdsFromListRowKeys,
   isWorkOrderListRowPrintTarget,
+  fetchAllUnfinishedWorkOrderTree,
+  getWorkOrderInProgressTreeQueryKey,
+  WORK_ORDER_IN_PROGRESS_TREE_QUERY_KEY,
   WORK_ORDER_LIST_STALE_MS,
   WORK_ORDER_LIST_UNITABLE_QUERY_KEY,
 } from './workOrderListTable'
+import {
+  projectUnfinishedWorkOrderTree,
+  unfinishedWorkOrderTreeQuantity,
+} from './workOrderInProgressTree'
 import {
   collectDefaultExpandedWorkOrderTreeKeys,
   isBomTreeWorkOrderGroup,
@@ -418,6 +425,7 @@ import {
 } from './workOrderRowExpandCache'
 import {
   captureWorkOrderListScrollSnapshot,
+  reloadWorkOrderListFromCommittedCachePreservingScroll,
   reloadWorkOrderListPreservingScroll,
 } from './workOrderListScrollPreserve'
 const LazyUniMaterialSelect = lazy(() => import('../../../../../components/uni-material-select'))
@@ -1165,23 +1173,47 @@ function renderWorkOrderPriorityTag(
   )
 }
 
-function formatWorkOrderListQuantity(record: WorkOrder): string {
+function resolveWorkOrderListQuantityLabels(record: WorkOrder): {
+  plannedLabel: string
+  splitRemainingLabel?: string
+} {
   const planned = formatWorkOrderDisplayQuantity(record, 'quantity')
-  const qtyLabel = formatQuantityWithUnit(planned.value, planned.unit)
+  const plannedLabel = formatQuantityWithUnit(planned.value, planned.unit)
+  const rowKind = record.row_kind || 'work_order'
+  const normalizedStatus = String(record.status || '').trim().toLowerCase()
   const isSplitParent =
-    (record.row_kind || 'work_order') === 'work_order' &&
-    ['split', '已拆分'].includes(record.status || '')
+    (rowKind === 'work_order' || rowKind === 'split') &&
+    (normalizedStatus === 'split' || normalizedStatus === '已拆分')
   if (isSplitParent && record.split_remaining_quantity != null) {
     const remaining = formatWorkOrderDisplayQuantity(record, 'split_remaining_quantity')
-    const remainingLabel = formatQuantityWithUnit(
+    const splitRemainingLabel = formatQuantityWithUnit(
       remaining.value,
       remaining.unit || planned.unit,
     )
-    if (remainingLabel !== '—') {
-      return `${qtyLabel}(${remainingLabel})`
+    if (splitRemainingLabel !== '—') {
+      return { plannedLabel, splitRemainingLabel }
     }
   }
-  return qtyLabel
+  return { plannedLabel }
+}
+
+/** 拆分弹窗等纯文本场景沿用旧的括号紧凑格式；列表单元格使用下行独立余量。 */
+function formatWorkOrderListQuantity(record: WorkOrder): string {
+  const { plannedLabel, splitRemainingLabel } = resolveWorkOrderListQuantityLabels(record)
+  return splitRemainingLabel ? `${plannedLabel}(${splitRemainingLabel})` : plannedLabel
+}
+
+function renderWorkOrderListQuantity(record: WorkOrder, splitRemainingText: string): React.ReactNode {
+  const { plannedLabel, splitRemainingLabel } = resolveWorkOrderListQuantityLabels(record)
+  if (!splitRemainingLabel) return plannedLabel
+  return (
+    <span className="wo-quantity-stack">
+      <span className="wo-quantity-stack__planned">{plannedLabel}</span>
+      <span className="wo-quantity-stack__remaining">
+        {splitRemainingText} {splitRemainingLabel}
+      </span>
+    </span>
+  )
 }
 
 function isSplitParentWorkOrder(record: WorkOrder): boolean {
@@ -1769,6 +1801,210 @@ const WorkOrderTreeProductCodeCell = React.memo(function WorkOrderTreeProductCod
   )
 })
 
+type WorkOrderInProgressTreeMode = 'product' | 'order'
+
+type WorkOrderInProgressViewRow = WorkOrder & {
+  key: string
+  title?: string
+  isParent?: boolean
+  children?: WorkOrderInProgressViewRow[]
+}
+
+function decorateInProgressWorkOrderNode(row: WorkOrder): WorkOrderInProgressViewRow {
+  const children = (row.children ?? []).map(decorateInProgressWorkOrderNode)
+  const idPart = row.id != null ? String(row.id) : String(row.code ?? 'unknown')
+  return {
+    ...row,
+    key: `wo-${idPart}`,
+    title: row.code,
+    quantity: Number(row.quantity ?? 0),
+    isParent: false,
+    children: children.length > 0 ? children : undefined,
+  }
+}
+
+/** 在制产品/在制订单共用视图：数据独立按未完结树拉取，不再吃普通列表当前页。 */
+function WorkOrderInProgressTreeView({ mode }: { mode: WorkOrderInProgressTreeMode }) {
+  const { t } = useTranslation()
+  const {
+    data: unfinishedRows,
+    isLoading,
+    isError,
+    error,
+  } = useQuery({
+    queryKey: getWorkOrderInProgressTreeQueryKey(),
+    queryFn: fetchAllUnfinishedWorkOrderTree,
+    staleTime: WORK_ORDER_LIST_STALE_MS,
+    gcTime: 5 * 60 * 1000,
+  })
+
+  const treeData = useMemo(() => {
+    const projected = projectUnfinishedWorkOrderTree((unfinishedRows ?? []) as WorkOrder[])
+    const groups = new Map<string, WorkOrder[]>()
+    const unknownLabel = t('app.kuaizhizao.workOrder.unknownProduct')
+    const noSalesOrderLabel = t('app.kuaizhizao.workOrder.noSalesOrder')
+    projected.forEach((wo) => {
+      const key =
+        mode === 'product'
+          ? String(wo.product_id ?? wo.product_code ?? wo.product_name ?? unknownLabel)
+          : wo.sales_order_code || (wo.sales_order_id != null ? String(wo.sales_order_id) : '_no_sales_')
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key)!.push(wo)
+    })
+    return Array.from(groups.entries()).map(([key, orders]) => {
+      const quantity = orders.reduce((sum, order) => sum + unfinishedWorkOrderTreeQuantity(order), 0)
+      const title =
+        mode === 'product'
+          ? orders[0]?.product_name || orders[0]?.product_code || key
+          : key === '_no_sales_'
+            ? noSalesOrderLabel
+            : orders[0]?.sales_order_name || orders[0]?.sales_order_code || key
+      return {
+        key: `${mode}-${key}`,
+        title,
+        product_name: mode === 'product' ? title : undefined,
+        sales_order_code:
+          mode === 'order' && key !== '_no_sales_' ? orders[0]?.sales_order_code ?? key : undefined,
+        quantity,
+        orderCount: orders.length,
+        isParent: true,
+        children: orders.map(decorateInProgressWorkOrderNode),
+      }
+    })
+  }, [mode, t, unfinishedRows])
+
+  const treeColumns = useMemo(() => {
+    const firstTitle =
+      mode === 'product'
+        ? t('app.kuaizhizao.workOrder.colProductWorkOrder')
+        : t('app.kuaizhizao.workOrder.colSalesOrderWorkOrder')
+    const columns = [
+      {
+        title: firstTitle,
+        dataIndex: 'title',
+        key: 'title',
+        width: 180,
+        render: (_: any, record: any) =>
+          record.isParent ? (
+            <strong>{record.title}</strong>
+          ) : (
+            <WorkOrderTreeProductCodeCell record={record} />
+          ),
+      },
+      {
+        title: t('common.quantity'),
+        dataIndex: 'quantity',
+        key: 'quantity',
+        width: 132,
+        align: 'right' as const,
+        render: (_: any, record: any) =>
+          record.isParent
+            ? formatQuantity(record.quantity)
+            : renderWorkOrderListQuantity(record, t('app.kuaizhizao.workOrder.splitRemainingQuantity')),
+      },
+      {
+        title: t('app.kuaizhizao.workOrder.colMode'),
+        key: 'productionManufacturingMode',
+        dataIndex: 'production_mode',
+        width: 120,
+        render: (_: any, r: any) => (r.isParent ? null : renderProductionManufacturingStacked(r)),
+      },
+    ]
+    if (mode === 'product') {
+      columns.push({
+        title: t('app.kuaizhizao.workOrder.colSalesOrder'),
+        dataIndex: 'sales_order_code',
+        key: 'sales_order_code',
+        width: 130,
+        render: (_: any, record: any) =>
+          record.isParent ? null : (
+            record.production_mode === 'MTO' ? <Tag color="blue" variant="filled">{record.sales_order_code || '-'}</Tag> : <span style={{ color: '#999' }}>{t('app.kuaizhizao.workOrder.none')}</span>
+          ),
+      })
+    }
+    columns.push(
+      {
+        title: t('app.kuaizhizao.workOrder.colWorkshop'),
+        dataIndex: 'workshop_name',
+        key: 'workshop_name',
+        width: 100,
+        render: (_: any, r: any) => (r.isParent ? null : (r.workshop_name || '-')),
+      },
+      {
+        title: t('common.status'),
+        dataIndex: 'status',
+        key: 'status',
+        width: 160,
+        render: (_: any, record: any) => {
+          if (record.isParent) return null
+          const isOverdue = isWorkOrderPlannedEndOverdue(record)
+          return (
+            <Space size={4} wrap>
+              {renderWorkOrderListLifecycle(record)}
+              {isOverdue && <Tag color="error" variant="filled">{t('app.kuaizhizao.workOrder.tagOverdue')}</Tag>}
+              {record.is_frozen && <Tag color="warning" variant="filled">{t('app.kuaizhizao.workOrder.tagFrozen')}</Tag>}
+            </Space>
+          )
+        },
+      },
+      {
+        title: t('app.kuaizhizao.workOrder.colPlannedStartSearch'),
+        dataIndex: 'planned_start_date',
+        key: 'planned_start_date',
+        width: 110,
+        render: (_: any, record: any) => (record.isParent ? null : (record.planned_start_date ? formatDateTime(record.planned_start_date, 'YYYY-MM-DD') : '-')),
+      },
+      {
+        title: t('app.kuaizhizao.workOrder.colPlannedEndSearch'),
+        dataIndex: 'planned_end_date',
+        key: 'planned_end_date',
+        width: 110,
+        render: (_: any, record: any) => (record.isParent ? null : (record.planned_end_date ? formatDateTime(record.planned_end_date, 'YYYY-MM-DD') : '-')),
+      },
+    )
+    return columns
+  }, [mode, t])
+
+  if (isLoading) {
+    return (
+      <div style={{ padding: 48, textAlign: 'center' }}>
+        <Spin size="small" />
+      </div>
+    )
+  }
+  if (isError) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title={t('app.kuaizhizao.workOrder.inProgressTreeLoadFailed')}
+        description={error instanceof Error ? error.message : undefined}
+        style={{ margin: 16 }}
+      />
+    )
+  }
+  if (treeData.length === 0) {
+    return (
+      <Empty
+        description={t('app.kuaizhizao.workOrder.emptyInProgressTree')}
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
+        style={{ marginTop: 60 }}
+      />
+    )
+  }
+  return (
+    <Table
+      columns={treeColumns}
+      dataSource={treeData}
+      pagination={false}
+      size="small"
+      defaultExpandAllRows
+      rowKey="key"
+      scroll={{ x: 'max-content' }}
+    />
+  )
+}
+
 const WorkOrderPlannedRangeCell = React.memo(function WorkOrderPlannedRangeCell({
   record,
 }: {
@@ -2077,12 +2313,15 @@ const WorkOrdersPage: React.FC = () => {
       queryKey: [...WORK_ORDER_LIST_UNITABLE_QUERY_KEY],
       exact: false,
     })
+    queryClient.invalidateQueries({ queryKey: [...WORK_ORDER_IN_PROGRESS_TREE_QUERY_KEY] })
   }
 
   /** 业务主动刷新时重算齐套率与下推进度；首屏与翻页保持轻量读库 */
   const workOrderListHeavyMetricsRef = useRef(false)
   /** 齐套「库位与补料」Modal 打开中：禁止 softReload，避免表格重挂载把弹窗卸掉 */
   const readinessModalOpenRef = useRef(false)
+  /** 当前单齐套率已写回列表缓存；关闭后只需用 fresh 缓存重绘，不再整页重算 */
+  const readinessRatePatchedRef = useRef(false)
   const [readinessModalTarget, setReadinessModalTarget] = useState<{
     workOrderId: number
     workOrderCode?: string
@@ -2096,31 +2335,35 @@ const WorkOrdersPage: React.FC = () => {
       queryKey: [...WORK_ORDER_LIST_UNITABLE_QUERY_KEY],
       exact: false,
     })
+    void queryClient.invalidateQueries({ queryKey: [...WORK_ORDER_IN_PROGRESS_TREE_QUERY_KEY] })
     void reloadWorkOrderListPreservingScroll(actionRef)
   }, [queryClient])
 
   const openWorkOrderReadinessModal = useCallback((workOrderId: number, workOrderCode?: string) => {
     readinessModalOpenRef.current = true
+    readinessRatePatchedRef.current = false
     setReadinessModalTarget({ workOrderId, workOrderCode })
+  }, [])
+
+  const handleReadinessRatePatched = useCallback(() => {
+    readinessRatePatchedRef.current = true
   }, [])
 
   const closeWorkOrderReadinessModal = useCallback(() => {
     const snapshot = captureWorkOrderListScrollSnapshot()
+    const shouldRepaintPatchedRow = readinessRatePatchedRef.current
     readinessModalOpenRef.current = false
+    readinessRatePatchedRef.current = false
     setReadinessModalTarget(null)
-    // 关闭后再拉一次列表，刷新圆环（打开查看时后端可能已写回齐套率）
-    workOrderListHeavyMetricsRef.current = true
-    void queryClient.invalidateQueries({
-      queryKey: [...WORK_ORDER_LIST_UNITABLE_QUERY_KEY],
-      exact: false,
-    })
-    // 须在 Modal 关闭、滚动锁释放后再 reload，并用关闭前的滚动快照恢复（含 uni-tabs-content）
+    if (!shouldRepaintPatchedRow) return
+    // 齐套分析接口已只重算当前单并写回列表缓存；这里按已提交缓存重绘，
+    // 不 invalidate、不置 heavyMetrics、不触发整页列表网络请求或齐套重算。
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        void reloadWorkOrderListPreservingScroll(actionRef, snapshot)
+        void reloadWorkOrderListFromCommittedCachePreservingScroll(actionRef, snapshot)
       })
     })
-  }, [queryClient])
+  }, [])
 
   const secondaryStatsReady = useDeferAfterPaint()
   const { data: statistics } = useQuery({
@@ -2403,8 +2646,9 @@ const WorkOrdersPage: React.FC = () => {
           searchFormValues,
           {
             include_readiness: !isPrefetch && heavyMetrics,
-            include_downstream_push_progress: !isPrefetch,
-            // 工序列是展示列；prefetch 结果在 staleTime 内会直接当展示页，不能关
+            // 下推进度与工序列都是展示字段；prefetch 结果在 staleTime 内会直接当展示页，
+            // queryKey 不包含 include 选项，因此预取必须和展示请求同口径。
+            include_downstream_push_progress: true,
             include_operation_steps: true,
             persistSnapshot: !isPrefetch,
           },
@@ -2413,9 +2657,9 @@ const WorkOrdersPage: React.FC = () => {
           // 行索引不得在此同步：UniTable prefetchNextPage 也走本 request，
           // 若此处重建 map 会用下一页数据覆盖当前页，导致下推误报「不在当前列表」。
           // 唯一真源：onTableDataChange（仅当前展示页）。
-          const data = isPrefetch
-            ? result.data
-            : await enrichWorkOrderRecordsWithCustomFields(result.data)
+          // 自定义字段也是可展示列；prefetch 缓存随后会原样成为展示页，
+          // 因此预取与展示必须走同一个批量 enrich 口径（空闲时转移成本，而不是缺字段）。
+          const data = await enrichWorkOrderRecordsWithCustomFields(result.data)
           return { ...result, data }
         }
         return result
@@ -8526,252 +8770,11 @@ const WorkOrdersPage: React.FC = () => {
     )
   }
 
-  /** 未完成工单状态集合（排除已完成、已取消） */
-  const IN_PROGRESS_STATUSES = ['draft', 'released', 'in_progress', '草稿', '已下达', '执行中']
+  /** 在制产品视图：独立查询全部未完结工单树，不再受普通列表当前页截断 */
+  const renderProductTree = (_data: WorkOrder[]) => <WorkOrderInProgressTreeView mode="product" />
 
-  /**
-   * 在制产品视图：以产品为维度树形展示未完成工单
-   */
-  const renderProductTree = (data: WorkOrder[]) => {
-    const inProgress = data.filter((r) => r.status && IN_PROGRESS_STATUSES.includes(r.status))
-    const byProduct = new Map<string, WorkOrder[]>()
-    inProgress.forEach((wo) => {
-      const key = String(wo.product_id ?? wo.product_code ?? wo.product_name ?? '未知')
-      if (!byProduct.has(key)) byProduct.set(key, [])
-      byProduct.get(key)!.push(wo)
-    })
-    const treeData = Array.from(byProduct.entries()).map(([key, orders]) => ({
-      key: `product-${key}`,
-      title: orders[0]?.product_name || orders[0]?.product_code || key,
-      product_name: orders[0]?.product_name || orders[0]?.product_code || key,
-      quantity: orders.reduce((s, o) => s + Number(o.quantity ?? 0), 0),
-      orderCount: orders.length,
-      isParent: true,
-      children: orders.map((wo) => ({
-        key: `wo-${wo.id}`,
-        ...wo,
-        title: wo.code,
-        quantity: Number(wo.quantity ?? 0),
-        isParent: false,
-      })),
-    }))
-    const treeColumns = [
-      {
-        title: t('app.kuaizhizao.workOrder.colProductWorkOrder'),
-        dataIndex: 'title',
-        key: 'title',
-        width: 180,
-        render: (_: any, record: any) =>
-          record.isParent ? (
-            <strong>{record.product_name}</strong>
-          ) : (
-            <WorkOrderTreeProductCodeCell record={record} />
-          ),
-      },
-      {
-        title: t('common.quantity'),
-        dataIndex: 'quantity',
-        key: 'quantity',
-        width: 100,
-        align: 'right' as const,
-        render: (_: any, record: any) => formatQuantity(record.quantity),
-      },
-      {
-        title: t('app.kuaizhizao.workOrder.colMode'),
-        key: 'productionManufacturingMode',
-        dataIndex: 'production_mode',
-        width: 120,
-        render: (_: any, r: any) => (r.isParent ? null : renderProductionManufacturingStacked(r)),
-      },
-      {
-        title: t('app.kuaizhizao.workOrder.colSalesOrder'),
-        dataIndex: 'sales_order_code',
-        key: 'sales_order_code',
-        width: 130,
-        render: (_: any, record: any) =>
-          record.isParent ? null : (
-            record.production_mode === 'MTO' ? <Tag color="blue" variant="filled">{record.sales_order_code || '-'}</Tag> : <span style={{ color: '#999' }}>{t('app.kuaizhizao.workOrder.none')}</span>
-          ),
-      },
-      {
-        title: t('app.kuaizhizao.workOrder.colWorkshop'),
-        dataIndex: 'workshop_name',
-        key: 'workshop_name',
-        width: 100,
-        render: (_: any, r: any) => (r.isParent ? null : (r.workshop_name || '-')),
-      },
-      {
-        title: '状态',
-        dataIndex: 'status',
-        key: 'status',
-        width: 140,
-        render: (_: any, record: any) => {
-          if (record.isParent) return null
-          const lifecycle = getWorkOrderLifecycle(record)
-          const colorMap: Record<string, string> = { success: 'success', exception: 'error', active: 'processing', normal: 'default' }
-          const isOverdue = isWorkOrderPlannedEndOverdue(record)
-          return (
-            <Space size={4}>
-              <Tag color={colorMap[lifecycle.status || 'normal'] || 'default'} variant="solid">{lifecycle.stageName || '-'}</Tag>
-              {isOverdue && <Tag color="error" variant="solid">{t('app.kuaizhizao.workOrder.tagOverdue')}</Tag>}
-              {record.is_frozen && <Tag color="warning" variant="solid">{t('app.kuaizhizao.workOrder.tagFrozen')}</Tag>}
-            </Space>
-          )
-        },
-      },
-      {
-        title: t('app.kuaizhizao.workOrder.colPlannedStartSearch'),
-        dataIndex: 'planned_start_date',
-        key: 'planned_start_date',
-        width: 110,
-        render: (_: any, record: any) => (record.isParent ? null : (record.planned_start_date ? formatDateTime(record.planned_start_date, 'YYYY-MM-DD') : '-')),
-      },
-      {
-        title: t('app.kuaizhizao.workOrder.colPlannedEndSearch'),
-        dataIndex: 'planned_end_date',
-        key: 'planned_end_date',
-        width: 110,
-        render: (_: any, record: any) => (record.isParent ? null : (record.planned_end_date ? formatDateTime(record.planned_end_date, 'YYYY-MM-DD') : '-')),
-      },
-    ]
-    if (treeData.length === 0) {
-      return (
-        <Empty
-          description="暂无在制工单"
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          style={{ marginTop: 60 }}
-        />
-      )
-    }
-    return (
-      <Table
-        columns={treeColumns}
-        dataSource={treeData}
-        pagination={false}
-        size="small"
-        defaultExpandAllRows
-        rowKey="key"
-        scroll={{ x: 'max-content' }}
-      />
-    )
-  }
-
-  /**
-   * 在制订单视图：以销售订单为维度树形展示未完成工单
-   */
-  const renderOrderTree = (data: WorkOrder[]) => {
-    const inProgress = data.filter((r) => r.status && IN_PROGRESS_STATUSES.includes(r.status))
-    const byOrder = new Map<string, WorkOrder[]>()
-    inProgress.forEach((wo) => {
-      const key = wo.sales_order_code || (wo.sales_order_id != null ? String(wo.sales_order_id) : '_no_sales_')
-      if (!byOrder.has(key)) byOrder.set(key, [])
-      byOrder.get(key)!.push(wo)
-    })
-    const treeData = Array.from(byOrder.entries()).map(([key, orders]) => ({
-      key: `order-${key}`,
-      title: key === '_no_sales_' ? '无销售订单' : (orders[0]?.sales_order_name || orders[0]?.sales_order_code || key),
-      sales_order_code: key === '_no_sales_' ? '' : (orders[0]?.sales_order_code ?? key),
-      quantity: orders.reduce((s, o) => s + Number(o.quantity ?? 0), 0),
-      orderCount: orders.length,
-      isParent: true,
-      children: orders.map((wo) => ({
-        key: `wo-${wo.id}`,
-        ...wo,
-        title: wo.code,
-        quantity: Number(wo.quantity ?? 0),
-        isParent: false,
-      })),
-    }))
-    const treeColumns = [
-      {
-        title: t('app.kuaizhizao.workOrder.colSalesOrderWorkOrder'),
-        dataIndex: 'title',
-        key: 'title',
-        width: 180,
-        render: (_: any, record: any) =>
-          record.isParent ? (
-            <strong>{record.title}</strong>
-          ) : (
-            <WorkOrderTreeProductCodeCell record={record} />
-          ),
-      },
-      {
-        title: t('common.quantity'),
-        dataIndex: 'quantity',
-        key: 'quantity',
-        width: 100,
-        align: 'right' as const,
-        render: (_: any, record: any) => formatQuantity(record.quantity),
-      },
-      {
-        title: t('app.kuaizhizao.workOrder.colMode'),
-        key: 'productionManufacturingMode',
-        dataIndex: 'production_mode',
-        width: 120,
-        render: (_: any, r: any) => (r.isParent ? null : renderProductionManufacturingStacked(r)),
-      },
-      {
-        title: t('app.kuaizhizao.workOrder.colWorkshop'),
-        dataIndex: 'workshop_name',
-        key: 'workshop_name',
-        width: 100,
-        render: (_: any, r: any) => (r.isParent ? null : (r.workshop_name || '-')),
-      },
-      {
-        title: '状态',
-        dataIndex: 'status',
-        key: 'status',
-        width: 140,
-        render: (_: any, record: any) => {
-          if (record.isParent) return null
-          const lifecycle = getWorkOrderLifecycle(record)
-          const colorMap: Record<string, string> = { success: 'success', exception: 'error', active: 'processing', normal: 'default' }
-          const isOverdue = isWorkOrderPlannedEndOverdue(record)
-          return (
-            <Space size={4}>
-              <Tag color={colorMap[lifecycle.status || 'normal'] || 'default'} variant="solid">{lifecycle.stageName || '-'}</Tag>
-              {isOverdue && <Tag color="error" variant="solid">{t('app.kuaizhizao.workOrder.tagOverdue')}</Tag>}
-              {record.is_frozen && <Tag color="warning" variant="solid">{t('app.kuaizhizao.workOrder.tagFrozen')}</Tag>}
-            </Space>
-          )
-        },
-      },
-      {
-        title: t('app.kuaizhizao.workOrder.colPlannedStartSearch'),
-        dataIndex: 'planned_start_date',
-        key: 'planned_start_date',
-        width: 110,
-        render: (_: any, record: any) => (record.isParent ? null : (record.planned_start_date ? formatDateTime(record.planned_start_date, 'YYYY-MM-DD') : '-')),
-      },
-      {
-        title: t('app.kuaizhizao.workOrder.colPlannedEndSearch'),
-        dataIndex: 'planned_end_date',
-        key: 'planned_end_date',
-        width: 110,
-        render: (_: any, record: any) => (record.isParent ? null : (record.planned_end_date ? formatDateTime(record.planned_end_date, 'YYYY-MM-DD') : '-')),
-      },
-    ]
-    if (treeData.length === 0) {
-      return (
-        <Empty
-          description="暂无在制工单"
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          style={{ marginTop: 60 }}
-        />
-      )
-    }
-    return (
-      <Table
-        columns={treeColumns}
-        dataSource={treeData}
-        pagination={false}
-        size="small"
-        defaultExpandAllRows
-        rowKey="key"
-        scroll={{ x: 'max-content' }}
-      />
-    )
-  }
+  /** 在制订单视图：与在制产品共用同一未完结树查询缓存 */
+  const renderOrderTree = (_data: WorkOrder[]) => <WorkOrderInProgressTreeView mode="order" />
 
   /**
    * 表格列定义
@@ -8848,7 +8851,9 @@ const WorkOrdersPage: React.FC = () => {
       onHeaderCell: () => ({ className: 'wo-quantity-cell' }),
       sorter: true,
       render: (_, record) =>
-        isWorkOrderGroupListRow(record) ? null : formatWorkOrderListQuantity(record),
+        isWorkOrderGroupListRow(record)
+          ? null
+          : renderWorkOrderListQuantity(record, t('app.kuaizhizao.workOrder.splitRemainingQuantity')),
     },
       {
         title: t('app.kuaizhizao.workOrder.colMode'),
@@ -11122,6 +11127,7 @@ const WorkOrdersPage: React.FC = () => {
             workOrderId={readinessModalTarget.workOrderId}
             workOrderCode={readinessModalTarget.workOrderCode}
             onReadinessSynced={softReloadWorkOrderList}
+            onReadinessRatePatched={handleReadinessRatePatched}
           />
         </Suspense>
       ) : null}

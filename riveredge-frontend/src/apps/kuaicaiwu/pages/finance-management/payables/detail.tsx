@@ -56,13 +56,19 @@ import { MarkerTag } from '../../../../../constants/statusBadges';
 
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
-import { isDetailOperationLogEnabledForDocument } from '../../../../kuaizhizao/constants/detailDrawerTimeFields';
+import {
+  isDetailOperationLogEnabledForDocument,
+  isDetailTimeFieldHidden,
+} from '../../../../kuaizhizao/constants/detailDrawerTimeFields';
+import { useKuaizhizaoPrintModal } from '../../../../kuaizhizao/hooks/useKuaizhizaoPrintModal';
+import { formatBusinessDateOnly } from '../../../../../utils/format';
 
 
 
 const P = 'app.kuaicaiwu.payable';
 
 const PAYMENT_RESOURCE = 'kuaicaiwu:payment';
+const PAYABLE_RESOURCE = 'kuaicaiwu:payable';
 
 
 
@@ -72,14 +78,24 @@ const PayableDetail: React.FC = () => {
   const amountDecimals = useNumericPrecisionPlaces('amount');
 
   const linked = useLinkedDocumentDetail();
-  const { operationLogEnabled, timeFieldHidden } = useDetailDrawerFeatures();
+  const {
+    fullChainEnabled,
+    operationLogEnabled,
+    basicUpdatedAtEnabled,
+    timeFieldHidden,
+  } = useDetailDrawerFeatures();
   const showPayableOperationLog = isDetailOperationLogEnabledForDocument(
     'payable',
     timeFieldHidden,
     operationLogEnabled,
   );
+  const showPayableRelations = fullChainEnabled;
+  const hidePayableTimeField = (fieldKey: string) =>
+    isDetailTimeFieldHidden(fieldKey, 'payable', timeFieldHidden, basicUpdatedAtEnabled);
 
   const paymentPerms = useResourcePermissions(PAYMENT_RESOURCE);
+  const payablePerms = useResourcePermissions(PAYABLE_RESOURCE);
+  const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
 
   const purchaseInvoicePerms = useResourcePermissions('kuaicaiwu:purchase-invoice');
 
@@ -161,9 +177,10 @@ const PayableDetail: React.FC = () => {
 
 
 
+  // 跟踪数据仅服务上下游关系区与操作记录栏；两者都随配置隐藏时不预加载
   const documentTracking = useDocumentTracking(
 
-    data?.id != null ? 'payable' : undefined,
+    data?.id != null && (showPayableOperationLog || showPayableRelations) ? 'payable' : undefined,
 
     data?.id
 
@@ -241,6 +258,12 @@ const PayableDetail: React.FC = () => {
 
       />
 
+      {payablePerms.canPrint ? (
+        <Button onClick={() => openPrint({ documentType: 'payable', documentId: data.id })}>
+          {t('common.print')}
+        </Button>
+      ) : null}
+
       {!isOffsetPayable && purchaseInvoicePerms.canCreate ? (
 
         <Button onClick={openInvoiceFromPayable}>{t(`${P}.createInvoice`)}</Button>
@@ -280,6 +303,8 @@ const PayableDetail: React.FC = () => {
       </div>
 
       {body}
+
+      {PrintModal}
 
     </div>
 
@@ -347,9 +372,17 @@ const PayableDetail: React.FC = () => {
               )}
             </ProDescriptions.Item>
 
-            <ProDescriptions.Item label={t('app.kuaicaiwu.common.businessDate')}>{data.business_date}</ProDescriptions.Item>
+            {hidePayableTimeField('business_date') ? null : (
+              <ProDescriptions.Item label={t('app.kuaicaiwu.common.businessDate')}>
+                {formatBusinessDateOnly(data.business_date)}
+              </ProDescriptions.Item>
+            )}
 
-            <ProDescriptions.Item label={t('app.kuaicaiwu.common.dueDate')}>{data.due_date}</ProDescriptions.Item>
+            {hidePayableTimeField('due_date') ? null : (
+              <ProDescriptions.Item label={t('app.kuaicaiwu.common.dueDate')}>
+                {formatBusinessDateOnly(data.due_date)}
+              </ProDescriptions.Item>
+            )}
 
             <ProDescriptions.Item label={t('app.kuaicaiwu.common.sourceDoc')}>
 
@@ -504,6 +537,7 @@ const PayableDetail: React.FC = () => {
 
             })()}
 
+            {showPayableRelations ? (
             <div
 
               style={{
@@ -551,6 +585,7 @@ const PayableDetail: React.FC = () => {
               )}
 
             </div>
+            ) : null}
 
           </div>
 

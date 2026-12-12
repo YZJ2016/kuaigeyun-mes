@@ -127,6 +127,202 @@ class PartnerMaterialPriceTrendService:
         exclusive = normalize_stored_unit_price_to_exclusive(raw_price, tax_rate, price_type)
         return exclusive, tax_rate if tax_rate > 0 else None
 
+    async def get_latest_purchase_exclusive_unit_prices(
+        self,
+        tenant_id: int,
+        pairs: List[tuple[int, int]],
+    ) -> Dict[tuple[int, int], tuple[Optional[Decimal], Optional[Decimal]]]:
+        """批量取（供应商, 物料）最近成交未税价与税率。
+
+        每个供应商仍只扫描其最近 _PURCHASE_ORDER_SCAN 张已审核订单，语义与
+        get_latest_purchase_exclusive_unit_price 一致；SQL 分区计数避免把
+        一个供应商的扫描额度挤占另一个供应商。
+        """
+        normalized_pairs = sorted({(int(sid), int(mid)) for sid, mid in pairs if sid and mid})
+        if not normalized_pairs:
+            return {}
+        from tortoise import Tortoise
+
+        from apps.master_data.services.partner_material_price_defaults import (
+            normalize_stored_unit_price_to_exclusive,
+        )
+
+        supplier_ids = sorted({sid for sid, _mid in normalized_pairs})
+        material_ids = sorted({mid for _sid, mid in normalized_pairs})
+        conn = Tortoise.get_connection("default")
+        rows = await conn.execute_query_dict(
+            """
+            WITH ranked_orders AS (
+              SELECT
+                id,
+                supplier_id,
+                order_date,
+                price_type,
+                ROW_NUMBER() OVER (
+                  PARTITION BY supplier_id
+                  ORDER BY order_date DESC, id DESC
+                ) AS order_rn
+              FROM apps_kuaizhizao_purchase_orders
+              WHERE tenant_id = $1
+                AND supplier_id = ANY($2::int[])
+                AND status = ANY($3::text[])
+                AND deleted_at IS NULL
+            ),
+            scoped_orders AS (
+              SELECT * FROM ranked_orders WHERE order_rn <= $5
+            ),
+            ranked_items AS (
+              SELECT
+                o.supplier_id,
+                i.material_id,
+                i.unit_price,
+                i.display_unit_price,
+                i.tax_rate,
+                o.price_type,
+                ROW_NUMBER() OVER (
+                  PARTITION BY o.supplier_id, i.material_id
+                  ORDER BY o.order_date DESC, o.id DESC, i.created_at DESC, i.id DESC
+                ) AS item_rn
+              FROM scoped_orders o
+              JOIN apps_kuaizhizao_purchase_order_items i ON i.order_id = o.id
+              WHERE i.tenant_id = $1
+                AND i.material_id = ANY($4::int[])
+                AND i.deleted_at IS NULL
+            )
+            SELECT
+              supplier_id,
+              material_id,
+              unit_price,
+              display_unit_price,
+              tax_rate,
+              price_type
+            FROM ranked_items
+            WHERE item_rn = 1
+            """,
+            [
+                tenant_id,
+                supplier_ids,
+                list(LEGACY_AUDITED_VALUES),
+                material_ids,
+                _PURCHASE_ORDER_SCAN,
+            ],
+        )
+        latest_by_pair: Dict[tuple[int, int], tuple[Optional[Decimal], Optional[Decimal]]] = {}
+        row_by_pair = {
+            (int(row["supplier_id"]), int(row["material_id"])): row
+            for row in rows
+        }
+        for pair in normalized_pairs:
+            row = row_by_pair.get(pair)
+            if row is None:
+                latest_by_pair[pair] = (None, None)
+                continue
+            raw_price = Decimal(str(row.get("unit_price") or 0))
+            display_price = Decimal(str(row.get("display_unit_price") or 0))
+            if raw_price <= 0 and display_price <= 0:
+                latest_by_pair[pair] = (None, None)
+                continue
+            tax_rate = Decimal(str(row.get("tax_rate") or 0))
+            price_type = row.get("price_type") or "tax_inclusive"
+            if price_type == "tax_inclusive":
+                if display_price > 0:
+                    exclusive = normalize_stored_unit_price_to_exclusive(
+                        display_price, tax_rate, price_type
+                    )
+                else:
+                    exclusive = raw_price
+            else:
+                exclusive = raw_price if raw_price > 0 else display_price
+            latest_by_pair[pair] = (exclusive, tax_rate if tax_rate > 0 else None)
+        return latest_by_pair
+
+    async def get_latest_sales_exclusive_unit_prices(
+        self,
+        tenant_id: int,
+        pairs: List[tuple[int, int]],
+    ) -> Dict[tuple[int, int], tuple[Optional[Decimal], Optional[Decimal]]]:
+        """批量取（客户, 物料）最近成交未税价与税率，语义同单行销售入口。"""
+        normalized_pairs = sorted({(int(cid), int(mid)) for cid, mid in pairs if cid and mid})
+        if not normalized_pairs:
+            return {}
+        from tortoise import Tortoise
+
+        from apps.master_data.services.partner_material_price_defaults import (
+            normalize_stored_unit_price_to_exclusive,
+        )
+
+        customer_ids = sorted({cid for cid, _mid in normalized_pairs})
+        material_ids = sorted({mid for _cid, mid in normalized_pairs})
+        conn = Tortoise.get_connection("default")
+        rows = await conn.execute_query_dict(
+            """
+            WITH ranked_orders AS (
+              SELECT
+                id,
+                customer_id,
+                order_date,
+                price_type,
+                ROW_NUMBER() OVER (
+                  PARTITION BY customer_id
+                  ORDER BY order_date DESC, id DESC
+                ) AS order_rn
+              FROM apps_kuaizhizao_sales_orders
+              WHERE tenant_id = $1
+                AND customer_id = ANY($2::int[])
+                AND status = ANY($3::text[])
+            ),
+            scoped_orders AS (
+              SELECT * FROM ranked_orders WHERE order_rn <= $5
+            ),
+            ranked_items AS (
+              SELECT
+                o.customer_id,
+                i.material_id,
+                i.unit_price,
+                i.tax_rate,
+                o.price_type,
+                ROW_NUMBER() OVER (
+                  PARTITION BY o.customer_id, i.material_id
+                  ORDER BY o.order_date DESC, o.id DESC, i.created_at DESC, i.id DESC
+                ) AS item_rn
+              FROM scoped_orders o
+              JOIN apps_kuaizhizao_sales_order_items i ON i.sales_order_id = o.id
+              WHERE i.tenant_id = $1
+                AND i.material_id = ANY($4::int[])
+                AND i.is_gift = FALSE
+            )
+            SELECT customer_id, material_id, unit_price, tax_rate, price_type
+            FROM ranked_items
+            WHERE item_rn = 1
+            """,
+            [
+                tenant_id,
+                customer_ids,
+                list(LEGACY_AUDITED_VALUES),
+                material_ids,
+                _SALES_ORDER_SCAN,
+            ],
+        )
+        latest_by_pair: Dict[tuple[int, int], tuple[Optional[Decimal], Optional[Decimal]]] = {}
+        row_by_pair = {
+            (int(row["customer_id"]), int(row["material_id"])): row
+            for row in rows
+        }
+        for pair in normalized_pairs:
+            row = row_by_pair.get(pair)
+            if row is None:
+                latest_by_pair[pair] = (None, None)
+                continue
+            raw_price = Decimal(str(row.get("unit_price") or 0))
+            if raw_price <= 0:
+                latest_by_pair[pair] = (None, None)
+                continue
+            tax_rate = Decimal(str(row.get("tax_rate") or 0))
+            price_type = row.get("price_type") or "tax_inclusive"
+            exclusive = normalize_stored_unit_price_to_exclusive(raw_price, tax_rate, price_type)
+            latest_by_pair[pair] = (exclusive, tax_rate if tax_rate > 0 else None)
+        return latest_by_pair
+
     async def get_latest_purchase_unit_price(
         self,
         tenant_id: int,

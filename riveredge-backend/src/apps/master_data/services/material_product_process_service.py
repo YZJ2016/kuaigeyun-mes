@@ -1264,6 +1264,11 @@ class MaterialProductProcessService:
             defaults = dict(defaults or {})
             defaults["defaultProcessRouteUuid"] = process_route.uuid
             defaults["defaultProcessRoute"] = pr_id
+            from apps.master_data.services.material_defaults_pricing import (
+                normalize_material_default_trade_units,
+            )
+
+            defaults = normalize_material_default_trade_units(defaults, material.base_unit)
             await material.update_from_dict(
                 {
                     "process_route_id": pr_id,

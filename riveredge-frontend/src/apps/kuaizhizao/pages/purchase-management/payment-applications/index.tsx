@@ -194,6 +194,7 @@ import {
   resolveFormPaymentApplicationLineRow,
   usePaymentApplicationPayableMaterialPreviewMap,
 } from './PaymentApplicationFormPayableMaterialPreviews';
+import { applyHeaderAmountToPrepaymentLines } from './paymentApplicationPrepaymentAllocation';
 
 const RESOURCE = 'kuaizhizao:payment-application';
 
@@ -352,38 +353,6 @@ async function buildPaymentApplicationEditFormItems(
       }
     }),
   );
-}
-
-function applyHeaderAmountToPrepaymentLines(
-  headerAmount: number,
-  rows: Record<string, unknown>[],
-): Record<string, unknown>[] {
-  if (!rows.length) {
-    return rows;
-  }
-  if (rows.length === 1) {
-    return [{ ...rows[0], requestAmount: headerAmount }];
-  }
-  const weights = rows.map((row) => {
-    const w = Number(row.sourceOrderAmount ?? row.maxRequestAmount ?? 0);
-    return w > 0 ? w : 1;
-  });
-  const weightSum = weights.reduce((acc, w) => acc + w, 0);
-  let allocated = 0;
-  return rows.map((row, index) => {
-    const cap = Number(row.maxRequestAmount ?? 0);
-    let part: number;
-    if (index === rows.length - 1) {
-      part = headerAmount - allocated;
-    } else {
-      part = Number(((headerAmount * weights[index]) / weightSum).toFixed(2));
-      allocated += part;
-    }
-    if (cap > 0 && part > cap) {
-      part = cap;
-    }
-    return { ...row, requestAmount: part };
-  });
 }
 
 /** 明细表 5 列业务字段 + 订单总金额 + 申请金额 + 操作列 */

@@ -27,6 +27,7 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable, readPersistedUniTableViewType } from '../../../../../components/uni-table';
+import { useUniTableListReturnState } from '../../../../../components/uni-table/useUniTableListReturnState';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import {
   UniTableStackedPrimaryCell,
@@ -497,6 +498,9 @@ const PurchaseRequisitionsPage: React.FC = () => {
   const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const navigate = useNavigate();
   const location = useLocation();
+  const listReturnState = useUniTableListReturnState({
+    pageKey: PURCHASE_REQUISITION_LIST_PERSISTENCE_ID,
+  });
   const [searchParams] = useSearchParams();
   const isCreatePage = location.pathname.endsWith('/purchase-requisitions/new');
   const editRouteMatch = location.pathname.match(/\/purchase-requisitions\/(\d+)\/edit$/);
@@ -2340,7 +2344,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
     }
     setPushPoPreviewConfirming(true);
     try {
-      await handoffRequisitionToPurchaseOrderCreate(navigate, {
+      const handoffResult = await handoffRequisitionToPurchaseOrderCreate(navigate, {
         item_ids: selectedIds,
         supplier_id: supplierId || undefined,
         supplier_name: supplierName || undefined,
@@ -2349,11 +2353,15 @@ const PurchaseRequisitionsPage: React.FC = () => {
         item_suppliers: Object.fromEntries(selectedIds.map((id) => [id, itemSuppliers[id]])),
         persist_default_supplier_to_material: persistDefaultSupplier,
       });
-      messageApi.success(
-        t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
-          target: pushToPurchaseOrderAction.targetLabel,
-        }),
-      );
+      if (handoffResult === 'resumed_existing') {
+        messageApi.warning(t('app.kuaizhizao.documentFlow.resumedExistingDraft'));
+      } else {
+        messageApi.success(
+          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+            target: pushToPurchaseOrderAction.targetLabel,
+          }),
+        );
+      }
       resetPushPoPreviewModal();
     } catch (error: unknown) {
       messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.purchaseRequisition.pushFailed')));
@@ -3605,6 +3613,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
       {purchaseRequisitionListInitiatorModal}
       <ListPageTemplate>
         <UniTable
+          listReturnState={listReturnState}
           headerTitle={t('app.kuaizhizao.menu.purchase-management.purchase-requisitions')}
           columnPersistenceId={PURCHASE_REQUISITION_LIST_PERSISTENCE_ID}
           actionRef={actionRef}

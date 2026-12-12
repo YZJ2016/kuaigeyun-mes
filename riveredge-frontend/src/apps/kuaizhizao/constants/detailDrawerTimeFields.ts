@@ -534,7 +534,45 @@ export const DETAIL_DRAWER_TIME_GROUPS: DetailDrawerTimeGroup[] = [
   {
     documentType: 'payable',
     titleKey: 'app.kuaizhizao.timeconfig.group.payable',
-    fields: [field('payable', '__operation_log__')],
+    fields: [
+      field('payable', '__operation_log__'),
+      field('payable', 'business_date'),
+      field('payable', 'due_date'),
+    ],
+  },
+  {
+    documentType: 'receivable',
+    titleKey: 'app.kuaizhizao.timeconfig.group.receivable',
+    fields: [
+      field('receivable', '__operation_log__'),
+      field('receivable', 'business_date'),
+      field('receivable', 'due_date'),
+    ],
+  },
+  {
+    documentType: 'purchase_invoice',
+    titleKey: 'app.kuaizhizao.timeconfig.group.purchase_invoice',
+    fields: [
+      field('purchase_invoice', '__operation_log__'),
+      field('purchase_invoice', 'invoice_date'),
+      field('purchase_invoice', 'settlement_closing_date'),
+    ],
+  },
+  {
+    documentType: 'sales_invoice',
+    titleKey: 'app.kuaizhizao.timeconfig.group.sales_invoice',
+    fields: [
+      field('sales_invoice', 'invoice_date'),
+      field('sales_invoice', 'settlement_closing_date'),
+    ],
+  },
+  {
+    documentType: 'partner_statement',
+    titleKey: 'app.kuaizhizao.timeconfig.group.partner_statement',
+    fields: [
+      field('partner_statement', 'start_date'),
+      field('partner_statement', 'end_date'),
+    ],
   },
   {
     documentType: 'nonconforming_ledger',

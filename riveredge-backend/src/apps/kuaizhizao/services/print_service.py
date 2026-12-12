@@ -830,6 +830,11 @@ class DocumentPrintService:
         "product_quality_certificate": "PRODUCT_QUALITY_CERTIFICATE_PRINT",
         "equipment_card": "EQUIPMENT_CARD_PRINT",
         "mold_card": "MOLD_CARD_PRINT",
+        "receivable": "RECEIVABLE_PRINT",
+        "payable": "PAYABLE_PRINT",
+        "purchase_invoice": "PURCHASE_INVOICE_PRINT",
+        "sales_invoice": "SALES_INVOICE_PRINT",
+        "partner_statement": "PARTNER_STATEMENT_PRINT",
     }
 
     @staticmethod
@@ -1669,7 +1674,7 @@ class DocumentPrintService:
                 tenant_id=tenant_id, id=document_id, deleted_at__isnull=True
             )
             if not document:
-                raise NotFoundError(f"订单评审不存在: {document_id}")
+                raise NotFoundError(f"合同评审不存在: {document_id}")
             return await self._format_sales_review_data(document)
 
         elif document_type == "quotation":
@@ -1801,6 +1806,89 @@ class DocumentPrintService:
             document_id,
                 document,
                 await self._format_eight_d_report_data_async(tenant_id, document, loc),
+            )
+
+        elif document_type == "receivable":
+            from apps.kuaicaiwu.models.receivable import Receivable
+
+            document = await Receivable.get_or_none(
+                tenant_id=tenant_id, id=document_id, deleted_at__isnull=True
+            )
+            if not document:
+                raise NotFoundError(f"应收单不存在: {document_id}")
+            return await self._finalize_print_context(
+            tenant_id,
+            document_type,
+            document_id,
+                document,
+                await self._format_receivable_data(document),
+            )
+
+        elif document_type == "payable":
+            from apps.kuaicaiwu.models.payable import Payable
+
+            document = await Payable.get_or_none(
+                tenant_id=tenant_id, id=document_id, deleted_at__isnull=True
+            )
+            if not document:
+                raise NotFoundError(f"应付单不存在: {document_id}")
+            return await self._finalize_print_context(
+            tenant_id,
+            document_type,
+            document_id,
+                document,
+                await self._format_payable_data(document),
+            )
+
+        elif document_type == "purchase_invoice":
+            from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
+
+            document = await PurchaseInvoice.get_or_none(
+                tenant_id=tenant_id, id=document_id, deleted_at__isnull=True
+            )
+            if not document:
+                raise NotFoundError(f"采购发票不存在: {document_id}")
+            return await self._finalize_print_context(
+            tenant_id,
+            document_type,
+            document_id,
+                document,
+                await self._format_purchase_invoice_data(document),
+            )
+
+        elif document_type == "sales_invoice":
+            from apps.kuaicaiwu.models.invoice import Invoice
+
+            document = await Invoice.get_or_none(
+                tenant_id=tenant_id,
+                id=document_id,
+                category="OUT",
+                deleted_at__isnull=True,
+            )
+            if not document:
+                raise NotFoundError(f"销售发票不存在: {document_id}")
+            return await self._finalize_print_context(
+            tenant_id,
+            document_type,
+            document_id,
+                document,
+                await self._format_sales_invoice_data(document),
+            )
+
+        elif document_type == "partner_statement":
+            from apps.kuaicaiwu.models.partner_statement import PartnerStatement
+
+            document = await PartnerStatement.get_or_none(
+                tenant_id=tenant_id, id=document_id, deleted_at__isnull=True
+            )
+            if not document:
+                raise NotFoundError(f"往来对账单不存在: {document_id}")
+            return await self._finalize_print_context(
+            tenant_id,
+            document_type,
+            document_id,
+                document,
+                await self._format_partner_statement_data(document),
             )
 
         else:
@@ -2008,33 +2096,67 @@ class DocumentPrintService:
         """格式化生产领料单数据"""
         items = await ProductionPickingItem.filter(
             tenant_id=picking.tenant_id, picking_id=picking.id
-        ).all()
-        items_data = [
-            {
-                "material_code": i.material_code,
-                "material_name": i.material_name,
-                "material_spec": i.material_spec,
-                "material_unit": i.material_unit,
-                "required_quantity": str(i.required_quantity),
-                "picked_quantity": str(i.picked_quantity),
-                "remaining_quantity": str(i.remaining_quantity),
-                "warehouse_name": i.warehouse_name,
-                "location_code": i.location_code,
-                "batch_number": i.batch_number,
-                "status": i.status,
-                "notes": i.notes,
-            }
-            for i in items
-        ]
+        ).order_by("id")
+        items_data = []
+        total_qty = Decimal("0")
+        for i in items:
+            picked = i.picked_quantity
+            required = i.required_quantity
+            has_picked = picked is not None and Decimal(str(picked)) != Decimal("0")
+            qty = picked if has_picked else required
+            if qty is not None:
+                total_qty += Decimal(str(qty))
+            items_data.append(
+                {
+                    "material_code": i.material_code,
+                    "material_name": i.material_name,
+                    "material_spec": getattr(i, "material_spec", None) or "",
+                    "material_unit": i.material_unit,
+                    "required_quantity": str(i.required_quantity) if i.required_quantity is not None else "",
+                    "picked_quantity": str(i.picked_quantity) if i.picked_quantity is not None else "",
+                    "quantity": str(qty) if qty is not None else "",
+                    "unit_price": "",
+                    "total_amount": "",
+                    "remaining_quantity": str(i.remaining_quantity) if i.remaining_quantity is not None else "",
+                    "warehouse_name": getattr(i, "warehouse_name", None) or "",
+                    "location_code": i.location_code,
+                    "batch_number": i.batch_number,
+                    "status": i.status,
+                    "notes": i.notes,
+                }
+            )
+        picking_time_text = to_api_isoformat(picking.picking_time) if picking.picking_time else None
+        picking_date_raw = getattr(picking, "picking_date", None)
+        # 领料业务日：独立字段优先；空则落制单/表头日期 picking_time 的站点日历日；
+        # 两者皆空则为 None，绝不用当前日期代填。
+        if picking_date_raw:
+            picking_business_date = picking_date_raw.isoformat()
+        elif picking_time_text:
+            picking_business_date = picking_time_text[:10]
+        else:
+            picking_business_date = None
         return {
             "document_type": "production_picking",
             "code": picking.picking_code,
+            "bill_type_label": "标准生产领料单",
             "work_order_code": picking.work_order_code,
             "workshop_name": picking.workshop_name,
             "pick_department_name": getattr(picking, "pick_department_name", None) or "",
             "status": picking.status,
-            "picker_name": picking.picker_name,
-            "picking_time": to_api_isoformat(picking.picking_time) if picking.picking_time else None,
+            "picker_name": getattr(picking, "picker_name", None) or "",
+            "reviewer_name": await self._resolve_print_reviewer_name(
+                tenant_id=picking.tenant_id,
+                entity_type="production_picking",
+                entity_id=picking.id,
+                fallback=getattr(picking, "reviewer_name", None),
+            ),
+            "deliverer_name": "",
+            "created_by_name": getattr(picking, "created_by_name", None) or "",
+            "total_quantity": str(total_qty) if total_qty != 0 else "",
+            "total_amount": "",
+            "picking_date": picking_date_raw.isoformat() if picking_date_raw else None,
+            "picking_business_date": picking_business_date,
+            "picking_time": picking_time_text,
             "created_at": to_api_isoformat(picking.created_at) if picking.created_at else None,
             "items": items_data,
         }
@@ -2703,6 +2825,372 @@ class DocumentPrintService:
             "items": [],
         }
 
+    _AR_AP_SOURCE_TYPE_LABELS = {
+        "SalesInvoice": "销售发票",
+        "PurchaseInvoice": "采购发票",
+    }
+
+    @classmethod
+    def _resolve_ar_ap_source_type_label(cls, source_type: Any) -> str:
+        raw = str(source_type or "").strip()
+        if not raw:
+            return ""
+        return cls._AR_AP_SOURCE_TYPE_LABELS.get(raw, raw)
+
+    async def _format_receivable_data(self, receivable: Any) -> Dict[str, Any]:
+        """格式化应收单打印数据（真实表头字段；应收无明细行）"""
+        from core.utils.amount_precision import format_business_amount
+        from infra.services.business_config_service import BusinessConfigService
+
+        amount_places = await BusinessConfigService().get_amount_decimal_places(
+            receivable.tenant_id
+        )
+
+        def _amount(value: Any) -> str:
+            return format_business_amount(value, amount_places)
+
+        return {
+            "document_type": "receivable",
+            "code": receivable.receivable_code,
+            "receivable_code": receivable.receivable_code,
+            "customer_name": receivable.customer_name or "",
+            "business_date": to_api_isoformat(receivable.business_date)
+            if receivable.business_date
+            else None,
+            "due_date": to_api_isoformat(receivable.due_date)
+            if receivable.due_date
+            else None,
+            "source_type": self._resolve_ar_ap_source_type_label(receivable.source_type),
+            "source_code": receivable.source_code or "",
+            "total_amount": _amount(receivable.total_amount),
+            "received_amount": _amount(receivable.received_amount),
+            "remaining_amount": _amount(receivable.remaining_amount),
+            "refunded_amount": _amount(getattr(receivable, "refunded_amount", None) or 0),
+            "amount_decimal_places": amount_places,
+            "status": str(receivable.status or ""),
+            "review_status": str(receivable.review_status or ""),
+            "payment_terms": receivable.payment_terms or "",
+            "reviewer_name": await self._resolve_print_reviewer_name(
+                tenant_id=receivable.tenant_id,
+                entity_type="receivable",
+                entity_id=int(receivable.id),
+                fallback=getattr(receivable, "reviewer_name", None),
+            ),
+            "review_time": to_api_isoformat(receivable.review_time)
+            if receivable.review_time
+            else None,
+            "created_by_name": getattr(receivable, "created_by_name", None) or "",
+            "notes": receivable.notes or "",
+            "created_at": to_api_isoformat(receivable.created_at)
+            if receivable.created_at
+            else None,
+            "items": [],
+        }
+
+    async def _format_payable_data(self, payable: Any) -> Dict[str, Any]:
+        """格式化应付单打印数据（真实表头字段；应付无明细行）"""
+        from core.utils.amount_precision import format_business_amount
+        from infra.services.business_config_service import BusinessConfigService
+
+        amount_places = await BusinessConfigService().get_amount_decimal_places(
+            payable.tenant_id
+        )
+
+        def _amount(value: Any) -> str:
+            return format_business_amount(value, amount_places)
+
+        return {
+            "document_type": "payable",
+            "code": payable.payable_code,
+            "payable_code": payable.payable_code,
+            "supplier_name": payable.supplier_name or "",
+            "business_date": to_api_isoformat(payable.business_date)
+            if payable.business_date
+            else None,
+            "due_date": to_api_isoformat(payable.due_date)
+            if payable.due_date
+            else None,
+            "source_type": self._resolve_ar_ap_source_type_label(payable.source_type),
+            "source_code": payable.source_code or "",
+            "total_amount": _amount(payable.total_amount),
+            "paid_amount": _amount(payable.paid_amount),
+            "remaining_amount": _amount(payable.remaining_amount),
+            "refunded_amount": _amount(getattr(payable, "refunded_amount", None) or 0),
+            "amount_decimal_places": amount_places,
+            "status": str(payable.status or ""),
+            "review_status": str(payable.review_status or ""),
+            "payment_terms": payable.payment_terms or "",
+            "reviewer_name": await self._resolve_print_reviewer_name(
+                tenant_id=payable.tenant_id,
+                entity_type="payable",
+                entity_id=int(payable.id),
+                fallback=getattr(payable, "reviewer_name", None),
+            ),
+            "review_time": to_api_isoformat(payable.review_time)
+            if payable.review_time
+            else None,
+            "created_by_name": getattr(payable, "created_by_name", None) or "",
+            "notes": payable.notes or "",
+            "created_at": to_api_isoformat(payable.created_at)
+            if payable.created_at
+            else None,
+            "items": [],
+        }
+
+    _INVOICE_TYPE_PRINT_LABELS = {
+        "VAT_SPECIAL": "增值税专用发票",
+        "VAT_NORMAL": "增值税普通发票",
+        "ELECTRONIC": "电子发票",
+    }
+
+    @classmethod
+    def _resolve_invoice_type_label(cls, invoice_type: Any) -> str:
+        raw = str(invoice_type or "").strip()
+        if not raw:
+            return ""
+        return cls._INVOICE_TYPE_PRINT_LABELS.get(raw, raw)
+
+    @staticmethod
+    def _normalize_invoice_tax_rate_percent(value: Any) -> str:
+        """税率统一按存储百分比数值展示（如 13 / 6 / 3 / 1），不做小数倍率猜测。"""
+        if value is None or str(value).strip() == "":
+            return ""
+        dec = Decimal(str(value).strip()).normalize()
+        if dec == Decimal("0"):
+            return "0"
+        return format(dec, "f").rstrip("0").rstrip(".")
+
+    async def _format_invoice_items_data(
+        self,
+        items: list,
+        *,
+        fmt: Dict[str, Any],
+    ) -> list:
+        fmt_qty = fmt["fmt_qty"]
+        fmt_price = fmt["fmt_price"]
+        fmt_amount = fmt["fmt_amount"]
+        return [
+            {
+                "item_name": str(getattr(line, "item_name", None) or ""),
+                "spec_model": str(getattr(line, "spec_model", None) or ""),
+                "unit": str(getattr(line, "unit", None) or ""),
+                "quantity": fmt_qty(getattr(line, "quantity", None)),
+                "unit_price": fmt_price(getattr(line, "unit_price", None)),
+                "amount": fmt_amount(getattr(line, "amount", None)),
+                "tax_rate": self._normalize_invoice_tax_rate_percent(getattr(line, "tax_rate", None)),
+                "tax_amount": fmt_amount(getattr(line, "tax_amount", None)),
+                "invoice_number": str(getattr(line, "invoice_number", None) or ""),
+            }
+            for line in items
+        ]
+
+    async def _format_purchase_invoice_data(self, invoice: Any) -> Dict[str, Any]:
+        """格式化采购发票（进项）打印数据：表头真实字段 + 发票明细行"""
+        from apps.kuaicaiwu.models.purchase_invoice_item import PurchaseInvoiceItem
+        from core.utils.amount_precision import format_business_amount
+
+        fmt = await self._resolve_print_numeric_formatters(invoice.tenant_id)
+        amount_places = fmt.get("amount_decimal_places", 2)
+
+        def _amount(value: Any) -> str:
+            return format_business_amount(value, amount_places)
+
+        lines = await PurchaseInvoiceItem.filter(
+            tenant_id=invoice.tenant_id,
+            purchase_invoice_id=int(invoice.id),
+            deleted_at__isnull=True,
+        ).order_by("id")
+        items_data = await self._format_invoice_items_data(lines, fmt=fmt)
+        ledger_mode = str(getattr(invoice, "ledger_posting_mode", None) or "").strip()
+        return {
+            "document_type": "purchase_invoice",
+            "code": invoice.invoice_code,
+            "invoice_code": invoice.invoice_code,
+            "invoice_number": invoice.invoice_number or "",
+            "supplier_name": invoice.supplier_name or "",
+            "purchase_order_code": invoice.purchase_order_code or "",
+            "payable_code": invoice.payable_code or "",
+            "invoice_date": to_api_isoformat(invoice.invoice_date)
+            if invoice.invoice_date
+            else None,
+            "settlement_closing_date": to_api_isoformat(invoice.settlement_closing_date)
+            if getattr(invoice, "settlement_closing_date", None)
+            else None,
+            "department_name": str(getattr(invoice, "department_name", None) or ""),
+            "ledger_posting_mode": "发票立账" if ledger_mode == "by_invoice" else "已立账",
+            "invoice_type": self._resolve_invoice_type_label(invoice.invoice_type),
+            "tax_rate": self._normalize_invoice_tax_rate_percent(invoice.tax_rate),
+            "invoice_amount": _amount(invoice.invoice_amount),
+            "tax_amount": _amount(invoice.tax_amount),
+            "total_amount": _amount(invoice.total_amount),
+            "discount_amount": _amount(getattr(invoice, "discount_amount", None) or 0),
+            "amount_decimal_places": amount_places,
+            "status": str(invoice.status or ""),
+            "review_status": str(invoice.review_status or ""),
+            "reviewer_name": await self._resolve_print_reviewer_name(
+                tenant_id=invoice.tenant_id,
+                entity_type="purchase_invoice",
+                entity_id=int(invoice.id),
+                fallback=getattr(invoice, "reviewer_name", None),
+            ),
+            "review_time": to_api_isoformat(invoice.review_time)
+            if invoice.review_time
+            else None,
+            "created_by_name": getattr(invoice, "created_by_name", None) or "",
+            "notes": invoice.notes or "",
+            "created_at": to_api_isoformat(invoice.created_at)
+            if invoice.created_at
+            else None,
+            "items": items_data,
+        }
+
+    async def _format_sales_invoice_data(self, invoice: Any) -> Dict[str, Any]:
+        """格式化销售发票（销项，Invoice category=OUT）打印数据：表头真实字段 + 发票明细行"""
+        from apps.kuaicaiwu.models.invoice import InvoiceItem
+        from core.utils.amount_precision import format_business_amount
+
+        fmt = await self._resolve_print_numeric_formatters(invoice.tenant_id)
+        amount_places = fmt.get("amount_decimal_places", 2)
+
+        def _amount(value: Any) -> str:
+            return format_business_amount(value, amount_places)
+
+        lines = await InvoiceItem.filter(
+            tenant_id=invoice.tenant_id,
+            invoice_id=int(invoice.id),
+            deleted_at__isnull=True,
+        ).order_by("id")
+        items_data = await self._format_invoice_items_data(lines, fmt=fmt)
+        ledger_mode = str(getattr(invoice, "ledger_posting_mode", None) or "").strip()
+        return {
+            "document_type": "sales_invoice",
+            "code": invoice.invoice_code,
+            "invoice_code": invoice.invoice_code,
+            "invoice_number": invoice.invoice_number or "",
+            "customer_name": invoice.partner_name or "",
+            "partner_tax_no": getattr(invoice, "partner_tax_no", None) or "",
+            "partner_bank_info": getattr(invoice, "partner_bank_info", None) or "",
+            "partner_address_phone": getattr(invoice, "partner_address_phone", None) or "",
+            "receivable_code": getattr(invoice, "receivable_code", None) or "",
+            "source_document_code": getattr(invoice, "source_document_code", None) or "",
+            "invoice_date": to_api_isoformat(invoice.invoice_date)
+            if invoice.invoice_date
+            else None,
+            "settlement_closing_date": to_api_isoformat(invoice.settlement_closing_date)
+            if getattr(invoice, "settlement_closing_date", None)
+            else None,
+            "department_name": str(getattr(invoice, "department_name", None) or ""),
+            "ledger_posting_mode": "发票立账" if ledger_mode == "by_invoice" else "立即立账",
+            "invoice_type": self._resolve_invoice_type_label(invoice.invoice_type),
+            "invoice_color": "红字" if str(getattr(invoice, "invoice_color", "") or "") == "red" else "蓝字",
+            "tax_rate": self._normalize_invoice_tax_rate_percent(invoice.tax_rate),
+            "invoice_amount": _amount(invoice.amount_excluding_tax),
+            "tax_amount": _amount(invoice.tax_amount),
+            "total_amount": _amount(invoice.total_amount),
+            "amount_decimal_places": amount_places,
+            "status": str(invoice.status or ""),
+            "review_status": str(invoice.review_status or ""),
+            "void_reason": getattr(invoice, "void_reason", None) or "",
+            "voided_at": to_api_isoformat(invoice.voided_at)
+            if getattr(invoice, "voided_at", None)
+            else None,
+            "reviewer_name": await self._resolve_print_reviewer_name(
+                tenant_id=invoice.tenant_id,
+                entity_type="sales_invoice",
+                entity_id=int(invoice.id),
+                fallback="",
+            ),
+            "created_by_name": getattr(invoice, "created_by_name", None) or "",
+            "notes": getattr(invoice, "description", None) or "",
+            "created_at": to_api_isoformat(invoice.created_at)
+            if invoice.created_at
+            else None,
+            "items": items_data,
+        }
+
+    async def _format_partner_statement_data(self, statement: Any) -> Dict[str, Any]:
+        """格式化往来对账单打印数据：表头真实字段 + 对账明细行（与导出同一真源）"""
+        from apps.kuaicaiwu.services.partner_statement_service import PartnerStatementService
+        from core.utils.amount_precision import format_business_amount
+        from infra.services.business_config_service import BusinessConfigService
+
+        amount_places = await BusinessConfigService().get_amount_decimal_places(
+            statement.tenant_id
+        )
+
+        def _amount(value: Any) -> str:
+            if value is None:
+                return ""
+            return format_business_amount(value, amount_places)
+
+        ctx = await PartnerStatementService()._statement_export_context(statement)
+        summary = ctx.get("summary") or {}
+        items_data = []
+        for ln in ctx.get("lines") or []:
+            items_data.append(
+                {
+                    "date": str(ln.get("date") or ""),
+                    "doc_type": PartnerStatementService._export_doc_type_label(ln),
+                    "doc_code": str(ln.get("doc_code") or ""),
+                    "summary": str(ln.get("summary") or ""),
+                    "invoice_date": str(ln.get("invoice_date") or ""),
+                    "amount_excluding_tax": _amount(ln.get("amount_excluding_tax")),
+                    "tax_amount": _amount(ln.get("tax_amount")),
+                    "amount_including_tax": _amount(ln.get("amount_including_tax")),
+                    "doc_amount": _amount(ln.get("doc_amount")),
+                    "debit": _amount(ln.get("debit")),
+                    "credit": _amount(ln.get("credit")),
+                    "balance": _amount(ln.get("balance")),
+                }
+            )
+        partner_type_raw = str(statement.partner_type or "")
+        return {
+            "document_type": "partner_statement",
+            "code": statement.statement_code,
+            "statement_code": statement.statement_code,
+            "company_name": ctx.get("company_name") or "",
+            "partner_name": statement.partner_name or "",
+            "partner_type": {"Customer": "客户", "Supplier": "供应商", "Outsource": "委外"}.get(
+                partner_type_raw, partner_type_raw
+            ),
+            "statement_period": statement.statement_period or "",
+            "start_date": to_api_isoformat(statement.start_date)
+            if statement.start_date
+            else None,
+            "end_date": to_api_isoformat(statement.end_date)
+            if statement.end_date
+            else None,
+            "department_name": str(getattr(statement, "department_name", None) or ""),
+            "owner_user_name": str(getattr(statement, "owner_user_name", None) or ""),
+            "contract_code": str(getattr(statement, "contract_code", None) or ""),
+            "opening_balance": _amount(summary.get("opening_balance")),
+            "debit_total": _amount(summary.get("debit_total")),
+            "credit_total": _amount(summary.get("credit_total")),
+            "closing_balance": _amount(summary.get("closing_balance")),
+            "balance_label": ctx.get("balance_label") or "余额",
+            "amount_decimal_places": amount_places,
+            "status": str(statement.status or ""),
+            "review_status": str(statement.review_status or ""),
+            "reviewer_name": await self._resolve_print_reviewer_name(
+                tenant_id=statement.tenant_id,
+                entity_type="partner_statement",
+                entity_id=int(statement.id),
+                fallback=getattr(statement, "reviewer_name", None),
+            ),
+            "sent_at": to_api_isoformat(statement.sent_at)
+            if getattr(statement, "sent_at", None)
+            else None,
+            "ledger_posted_at": to_api_isoformat(statement.ledger_posted_at)
+            if getattr(statement, "ledger_posted_at", None)
+            else None,
+            "created_by_name": getattr(statement, "created_by_name", None) or "",
+            "notes": statement.notes or "",
+            "created_at": to_api_isoformat(statement.created_at)
+            if statement.created_at
+            else None,
+            "items": items_data,
+        }
+
     async def _format_purchase_receipt_data(self, receipt: PurchaseReceipt) -> Dict[str, Any]:
         """格式化采购入库单数据"""
         items = await PurchaseReceiptItem.filter(
@@ -3116,15 +3604,21 @@ class DocumentPrintService:
 
     async def _format_other_outbound_data(self, outbound: OtherOutbound) -> Dict[str, Any]:
         """格式化其他出库单数据"""
-        items = await OtherOutboundItem.filter(tenant_id=outbound.tenant_id, outbound_id=outbound.id).all()
+        items = await OtherOutboundItem.filter(
+            tenant_id=outbound.tenant_id,
+            outbound_id=outbound.id,
+        ).order_by("id")
         items_data = [
             {
                 "material_code": i.material_code,
                 "material_name": i.material_name,
+                "material_spec": getattr(i, "material_spec", None) or "",
                 "material_unit": i.material_unit,
-                "outbound_quantity": str(i.outbound_quantity),
-                "unit_price": str(i.unit_price),
-                "total_amount": str(i.total_amount),
+                "outbound_quantity": str(i.outbound_quantity) if i.outbound_quantity is not None else "",
+                "unit_price": str(i.unit_price) if i.unit_price is not None else "",
+                "total_amount": str(i.total_amount) if i.total_amount is not None else "",
+                "warehouse_name": getattr(i, "warehouse_name", None) or outbound.warehouse_name or "",
+                "location_code": getattr(i, "location_code", None) or "",
                 "batch_number": i.batch_number,
                 "notes": i.notes,
             }
@@ -3133,12 +3627,22 @@ class DocumentPrintService:
         return {
             "document_type": "other_outbound",
             "code": outbound.outbound_code,
+            "bill_type_label": "标准其他出库单",
             "reason_type": outbound.reason_type,
             "reason_desc": outbound.reason_desc,
             "warehouse_name": outbound.warehouse_name,
             "pick_department_name": getattr(outbound, "pick_department_name", None) or "",
-            "total_quantity": str(outbound.total_quantity),
-            "total_amount": str(outbound.total_amount),
+            "picker_name": getattr(outbound, "picker_name", None) or "",
+            "pick_date": outbound.pick_date.isoformat() if getattr(outbound, "pick_date", None) else None,
+            "reviewer_name": await self._resolve_print_reviewer_name(
+                tenant_id=outbound.tenant_id,
+                entity_type="other_outbound",
+                entity_id=outbound.id,
+                fallback=getattr(outbound, "reviewer_name", None),
+            ),
+            "created_by_name": getattr(outbound, "created_by_name", None) or "",
+            "total_quantity": str(outbound.total_quantity) if outbound.total_quantity is not None else "",
+            "total_amount": str(outbound.total_amount) if outbound.total_amount is not None else "",
             "status": outbound.status,
             "deliverer_name": outbound.deliverer_name,
             "delivery_time": to_api_isoformat(outbound.delivery_time) if outbound.delivery_time else None,

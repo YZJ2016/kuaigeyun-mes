@@ -142,6 +142,7 @@ export function UniReport<T extends Record<string, unknown> = Record<string, unk
   templateId,
   permissionResource,
   columnPersistenceId,
+  disableListReturnState,
   columns: columnsProp,
   request,
   summaryRequest,
@@ -454,6 +455,7 @@ export function UniReport<T extends Record<string, unknown> = Record<string, unk
       {children}
       <UniTable<T>
           columnPersistenceId={columnPersistenceId}
+          disableListReturnState={disableListReturnState}
           actionRef={actionRef}
           searchParamsRef={searchParamsRef}
           rowKey={rowKey as string}

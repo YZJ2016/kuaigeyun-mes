@@ -57,6 +57,7 @@ import {
 } from '../../../../../master-data/utils/partner-static-labels';
 import { OrderPaymentMilestonesReadOnly } from '../../shared/orderPaymentMilestonesFields';
 import { useResourcePermissions } from '../../../../../../hooks/useResourcePermissions';
+import { useDetailDrawerFeatures } from '../../../../../../hooks/useDetailDrawerFeatures';
 import {
   CustomFieldsDetailSection,
   hasCustomFieldsDetailContent,
@@ -143,7 +144,13 @@ export const SalesOrderDetailProvider: React.FC<
 
   const [internalFee, setInternalFee] = useState<any[]>([]);
   const [internalShipping, setInternalShipping] = useState<Array<{ label: string; value: string }>>([]);
-  const tracking = useDocumentTracking(order?.id ? 'sales_order' : undefined, order?.id, trackingRefreshKey);
+  // 操作记录随显示配置关闭时不再预加载跟踪数据（时间线是该数据的唯一消费方）
+  const { operationLogEnabled } = useDetailDrawerFeatures();
+  const tracking = useDocumentTracking(
+    operationLogEnabled && order?.id ? 'sales_order' : undefined,
+    order?.id,
+    trackingRefreshKey,
+  );
 
   const feeTypeOptions = feeProp ?? internalFee;
   const shippingMethodOptions = shippingProp ?? internalShipping;

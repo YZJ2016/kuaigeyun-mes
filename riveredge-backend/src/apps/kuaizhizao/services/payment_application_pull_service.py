@@ -370,7 +370,9 @@ class PaymentApplicationPullService:
         ids = sorted({int(oid) for oid in purchase_order_ids if int(oid) > 0})
         if not ids:
             return {}
-        orders = await PurchaseOrder.filter(tenant_id=tenant_id, id__in=ids)
+        orders = await PurchaseOrder.filter(
+            tenant_id=tenant_id, id__in=ids, deleted_at__isnull=True
+        )
         order_by_id = {int(o.id): o for o in orders}
         missing = [oid for oid in ids if oid not in order_by_id]
         if missing:

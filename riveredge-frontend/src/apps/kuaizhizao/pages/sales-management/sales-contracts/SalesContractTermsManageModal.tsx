@@ -283,6 +283,8 @@ export const SalesContractTermsManageModal: React.FC<SalesContractTermsManageMod
                 <UniTable<SalesContractTermItem>
                   embedded
                   columnPersistenceId="apps.kuaizhizao.sales-contracts.terms-items-width-v1"
+                  // 管理弹窗内嵌表：无「离开列表返回继续查询」语义，禁用返回状态
+                  disableListReturnState
                   actionRef={itemActionRef}
                   rowKey="id"
                   showFuzzySearch={false}
@@ -324,6 +326,8 @@ export const SalesContractTermsManageModal: React.FC<SalesContractTermsManageMod
                 <UniTable<SalesContractTermGroup>
                   embedded
                   columnPersistenceId="apps.kuaizhizao.sales-contracts.terms-groups-width-v1"
+                  // 管理弹窗内嵌表：无「离开列表返回继续查询」语义，禁用返回状态
+                  disableListReturnState
                   actionRef={groupActionRef}
                   rowKey="id"
                   showFuzzySearch={false}

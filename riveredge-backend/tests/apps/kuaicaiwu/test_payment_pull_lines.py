@@ -255,3 +255,108 @@ def test_offset_allows_statement_payable_with_other_po_prep():
         )
         is None
     )
+
+
+def test_offset_cross_order_rejection_names_target_order():
+    err = prepayment_offset_po_coverage_error(
+        prep_by_po={2: Decimal("100")},
+        unlinked_prep=Decimal("0"),
+        payable_by_po={1: Decimal("80")},
+        unlinked_payable=Decimal("0"),
+        offset_total=Decimal("100"),
+        po_labels={1: "PO-A", 2: "PO-B"},
+    )
+    assert err is not None
+    assert "其他采购订单" in err
+    assert "PO-A" in err
+    assert "同订单预付款" in err
+
+
+def test_offset_same_order_shortage_rejection_includes_amounts():
+    err = prepayment_offset_po_coverage_error(
+        prep_by_po={1: Decimal("50")},
+        unlinked_prep=Decimal("0"),
+        payable_by_po={1: Decimal("80")},
+        unlinked_payable=Decimal("0"),
+        offset_total=Decimal("50"),
+        po_labels={1: "PO-A"},
+    )
+    assert err is not None
+    assert "PO-A" in err
+    assert "50.00" in err
+    assert "80.00" in err
+
+
+class _RowsAwaitable:
+    def __init__(self, rows):
+        self._rows = list(rows)
+
+    def __await__(self):
+        async def _run():
+            return list(self._rows)
+
+        return _run().__await__()
+
+
+class _RowsQuery:
+    def __init__(self, rows):
+        self._rows = list(rows)
+
+    def all(self):
+        return _RowsAwaitable(self._rows)
+
+    def values_list(self, *_args, **_kwargs):
+        return _RowsAwaitable(self._rows)
+
+    def order_by(self, *_args, **_kwargs):
+        return self
+
+
+@pytest.mark.asyncio
+async def test_open_payables_for_order_include_invoice_posted_payable(monkeypatch):
+    from apps.kuaicaiwu.constants.finance_source_types import PAYABLE_SOURCE_PURCHASE_INVOICE
+    from apps.kuaicaiwu.services.payable_prepayment_apply_service import (
+        PayablePrepaymentApplyService,
+    )
+
+    invoice = SimpleNamespace(id=77, payable_id=None)
+    payable = SimpleNamespace(
+        id=501,
+        source_type=PAYABLE_SOURCE_PURCHASE_INVOICE,
+        source_id=77,
+        remaining_amount=Decimal("100"),
+    )
+
+    monkeypatch.setattr(
+        "apps.kuaizhizao.models.purchase_receipt.PurchaseReceipt.filter",
+        lambda *a, **k: _RowsQuery([]),
+    )
+    monkeypatch.setattr(
+        "apps.kuaizhizao.models.purchase_order_milestone.PurchaseOrderMilestone.filter",
+        lambda *a, **k: _RowsQuery([]),
+    )
+    monkeypatch.setattr(
+        "apps.kuaicaiwu.models.purchase_invoice.PurchaseInvoice.filter",
+        lambda *a, **k: _RowsQuery([invoice]),
+    )
+
+    def _payable_filter(*_args, **kwargs):
+        source_types = kwargs.get("source_type__in") or ()
+        if (
+            kwargs.get("source_type") == PAYABLE_SOURCE_PURCHASE_INVOICE
+            or PAYABLE_SOURCE_PURCHASE_INVOICE in source_types
+        ) and kwargs.get("source_id__in") == [77]:
+            return _RowsQuery([payable])
+        return _RowsQuery([])
+
+    monkeypatch.setattr(
+        "apps.kuaicaiwu.services.payable_prepayment_apply_service.Payable.filter",
+        _payable_filter,
+    )
+    monkeypatch.setattr(
+        "apps.kuaicaiwu.services.payable_prepayment_apply_service.DocumentRelation.filter",
+        lambda *a, **k: _RowsQuery([]),
+    )
+
+    ids = await PayablePrepaymentApplyService().list_open_payable_ids_for_purchase_order(1, 41)
+    assert ids == [501]

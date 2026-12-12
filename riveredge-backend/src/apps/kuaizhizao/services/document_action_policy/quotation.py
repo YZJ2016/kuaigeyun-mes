@@ -374,7 +374,7 @@ def quotation_capabilities_to_suggestions(
         else:
             suggestions.append("转销售订单（下推）")
     if caps.convert_to_sales_review.allowed:
-        suggestions.append("转订单评审（下推）")
+        suggestions.append("转合同评审（下推）")
     if caps.print_formal.allowed and (audit_required or caps.confirm_customer.allowed):
         suggestions.append("打印")
     if caps.revoke_approval.allowed:

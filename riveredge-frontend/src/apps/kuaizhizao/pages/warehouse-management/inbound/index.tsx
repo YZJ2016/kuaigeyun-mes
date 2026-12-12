@@ -625,6 +625,7 @@ function inboundListPartyKind(receiptType: string): InboundListPartyKind | null 
 }
 
 function inboundStackedPartyColumnTitle(t: (key: string) => string, receiptType: string): string {
+  if (receiptType === 'all') return t('app.kuaizhizao.warehouseCommon.colRelatedParty');
   const kind = inboundListPartyKind(receiptType);
   if (!kind) return t('app.kuaizhizao.warehouseInbound.col.subjectDocNo');
   return t(INBOUND_LIST_PARTY_TITLE_KEY[kind]);
@@ -2843,8 +2844,11 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
                 }}
               />
             ) : null;
+          const showPurchaseHubAudit =
+            fixedReceiptType === 'purchase' ||
+            (!fixedReceiptType && selectedInboundForBatch.some((row) => row.receipt_type === 'purchase'));
           const purchaseAuditButtons =
-            fixedReceiptType === 'purchase'
+            showPurchaseHubAudit
               ? [
                   ...(purchasePushButton ? [purchasePushButton] : []),
                   <UniBatchMenuButton
@@ -2900,10 +2904,12 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
               type="primary"
               variant="solid"
             />,
+            ...purchaseAuditButtons,
           ];
         }}
         toolBarActionsAfterBatch={[
-          ...(fixedReceiptType === 'purchase'
+          ...(fixedReceiptType === 'purchase' ||
+          (!fixedReceiptType && selectedInboundForBatch.some((row) => row.receipt_type === 'purchase'))
             ? [
                 <UniBatchMenuButton
                   key="purchase-receipt-inbound-batch-actions"

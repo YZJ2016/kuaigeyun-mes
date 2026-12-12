@@ -914,6 +914,9 @@ def _posting_patches(stack: ExitStack, svc: PurchaseReturnService, ret: Any, ite
             lambda *a, **kw: None,
         )
     )
+    stack.enter_context(
+        patch(f"{_WS}.purchase_return_has_pre_inbound_quality_source", AsyncMock(return_value=False))
+    )
     stack.enter_context(patch.object(svc, "get_user_name", AsyncMock(return_value="张三")))
     stack.enter_context(
         patch.object(
@@ -985,6 +988,26 @@ async def test_return_confirm_rejects_line_without_warehouse():
     with ExitStack() as stack:
         calls = _posting_patches(stack, svc, ret, [_return_line(1, 101, "10", None)])
         with pytest.raises(BusinessLogicError, match="第 1 行未指定出库仓库"):
+            await svc.confirm_return(1, 77, 7)
+
+    calls.decrease.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_return_confirm_rejects_pre_inbound_quality_source():
+    """先检后入不合格下推的历史单据即使存在，也不得确认扣减库存。"""
+    svc = PurchaseReturnService()
+    ret = SimpleNamespace(
+        id=77, return_code="PRT-77", status="待退货", review_status="审核通过",
+        warehouse_id=9, total_amount=Decimal("0"), supplier_id=5,
+    )
+
+    with ExitStack() as stack:
+        calls = _posting_patches(stack, svc, ret, [_return_line(1, 101, "10", 12)])
+        stack.enter_context(
+            patch(f"{_WS}.purchase_return_has_pre_inbound_quality_source", AsyncMock(return_value=True))
+        )
+        with pytest.raises(BusinessLogicError, match="先检后入来源的不合格数量未入可退库存"):
             await svc.confirm_return(1, 77, 7)
 
     calls.decrease.assert_not_awaited()

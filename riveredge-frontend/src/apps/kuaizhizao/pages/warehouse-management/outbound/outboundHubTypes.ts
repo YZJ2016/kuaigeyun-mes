@@ -81,6 +81,8 @@ export interface OutboundHubOrder {
   borrower_name?: string;
   issued_by_name?: string;
   picking_time?: string;
+  /** 生产领料独立业务日（DateField nullable，YYYY-MM-DD） */
+  picking_date?: string | null;
   delivery_time?: string;
   borrow_time?: string;
   issued_at?: string;

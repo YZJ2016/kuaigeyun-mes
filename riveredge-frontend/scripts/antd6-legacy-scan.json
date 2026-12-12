@@ -1,16 +1,20 @@
 {
   "antd": "^6.4.4",
-  "scanned_files": 2965,
-  "pattern_types": 3,
-  "total_hits": 11,
+  "scanned_files": 3240,
+  "pattern_types": 7,
+  "total_hits": 34,
   "by_severity": {
     "med": {
-      "hits": 8,
-      "patterns": 1
+      "hits": 15,
+      "patterns": 2
     },
     "high": {
-      "hits": 3,
-      "patterns": 2
+      "hits": 18,
+      "patterns": 4
+    },
+    "low": {
+      "hits": 1,
+      "patterns": 1
     }
   },
   "rows": [
@@ -18,8 +22,8 @@
       "api": "addonBefore/After → Space.Compact",
       "component": "InputNumber",
       "severity": "med",
-      "hits": 8,
-      "files": 4,
+      "hits": 12,
+      "files": 8,
       "samples": [
         {
           "file": "src/components/quantity-with-unit/DocumentLineDualQuantity.tsx",
@@ -44,12 +48,46 @@
       ]
     },
     {
+      "api": "size=\"middle\" → \"medium\"",
+      "component": "size enum",
+      "severity": "high",
+      "hits": 10,
+      "files": 10,
+      "samples": [
+        {
+          "file": "src/apps/kuaicaiwu/pages/finance-management/shared/MiscVoucherListPage.tsx",
+          "line": 2699,
+          "snippet": "size=\"middle\""
+        },
+        {
+          "file": "src/apps/kuaicaiwu/pages/finance-management/shared/FinanceInvoiceSettlementModeAlert.tsx",
+          "line": 196,
+          "snippet": "<Button type=\"primary\" size=\"middle\" onClick={() => navigate(targetPath)}>"
+        },
+        {
+          "file": "src/apps/kuaicaiwu/pages/finance-management/partner-statements/index.tsx",
+          "line": 1312,
+          "snippet": "size=\"middle\""
+        },
+        {
+          "file": "src/apps/kuaicaiwu/pages/finance-management/fund-transfers/index.tsx",
+          "line": 1321,
+          "snippet": "size=\"middle\""
+        }
+      ]
+    },
+    {
       "api": "Space direction → orientation",
       "component": "Space",
       "severity": "high",
-      "hits": 2,
-      "files": 2,
+      "hits": 3,
+      "files": 3,
       "samples": [
+        {
+          "file": "src/pages/system/config-center/OrderedMultiselectParamControl.tsx",
+          "line": 73,
+          "snippet": "<Space direction=\"vertical\" size={4} style={{ minWidth: 200, maxWidth: 320 }}>"
+        },
         {
           "file": "src/pages/system/roles-permissions/components/RoleMemberSearchHint.tsx",
           "line": 32,
@@ -63,39 +101,142 @@
       ]
     },
     {
-      "api": "size=\"middle\" → \"medium\"",
-      "component": "size enum",
+      "api": "bordered → variant",
+      "component": "Card/Input/Select/Tag",
+      "severity": "med",
+      "hits": 3,
+      "files": 1,
+      "samples": [
+        {
+          "file": "src/apps/kuaizhizao/pages/warehouse-management/inbound/FinishedGoodsReceiptCreateModal.tsx",
+          "line": 1023,
+          "snippet": "<Input readOnly bordered={false} placeholder=\"—\" />"
+        },
+        {
+          "file": "src/apps/kuaizhizao/pages/warehouse-management/inbound/FinishedGoodsReceiptCreateModal.tsx",
+          "line": 1036,
+          "snippet": "<Input readOnly bordered={false} />"
+        },
+        {
+          "file": "src/apps/kuaizhizao/pages/warehouse-management/inbound/FinishedGoodsReceiptCreateModal.tsx",
+          "line": 1047,
+          "snippet": "<Input readOnly bordered={false} />"
+        }
+      ]
+    },
+    {
+      "api": "dropdownRender → popupRender",
+      "component": "Select/Dropdown",
       "severity": "high",
+      "hits": 3,
+      "files": 2,
+      "samples": [
+        {
+          "file": "src/components/TopBarSearch/index.tsx",
+          "line": 209,
+          "snippet": "const dropdownRender = useCallback("
+        },
+        {
+          "file": "src/components/TopBarSearch/index.tsx",
+          "line": 272,
+          "snippet": "dropdownRender={dropdownRender}"
+        },
+        {
+          "file": "src/pages/login/index.tsx",
+          "line": 2434,
+          "snippet": "dropdownRender={(menu) => <div className=\"login-toolbar-lang-dropdown-panel\">{menu}</div>}"
+        }
+      ]
+    },
+    {
+      "api": "Dropdown.Button deprecated",
+      "component": "Dropdown",
+      "severity": "high",
+      "hits": 2,
+      "files": 1,
+      "samples": [
+        {
+          "file": "src/apps/kuaicaiwu/pages/gl-management/exchange-rates/index.tsx",
+          "line": 429,
+          "snippet": "<Dropdown.Button"
+        },
+        {
+          "file": "src/apps/kuaicaiwu/pages/gl-management/exchange-rates/index.tsx",
+          "line": 437,
+          "snippet": "</Dropdown.Button>,"
+        }
+      ]
+    },
+    {
+      "api": "DetailDrawer width= (prefer size)",
+      "component": "Drawer",
+      "severity": "low",
       "hits": 1,
       "files": 1,
       "samples": [
         {
-          "file": "src/apps/kuaizhizao/pages/warehouse-management/other-inbound/index.tsx",
-          "line": 1209,
-          "snippet": "size=\"middle\""
+          "file": "src/apps/kuaizhizao/pages/production-execution/production-inbound-notices/components/ProductionInboundNoticeDetailDrawer.tsx",
+          "line": 223,
+          "snippet": "<DetailDrawerTemplate"
         }
       ]
     }
   ],
   "top_files": [
     {
-      "file": "src/apps/kuaizhizao/components/PaymentMethodWithMixFormItems.tsx",
+      "file": "src/apps/kuaizhizao/pages/warehouse-management/inbound/FinishedGoodsReceiptCreateModal.tsx",
+      "approx_hits": 3
+    },
+    {
+      "file": "src/apps/kuaicaiwu/pages/gl-management/exchange-rates/index.tsx",
       "approx_hits": 2
+    },
+    {
+      "file": "src/pages/login/index.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/components/TopBarSearch/index.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaizhizao/components/PaymentMethodWithMixFormItems.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaizhizao/components/document-detail-table/documentDetailTable.tsx",
+      "approx_hits": 1
     },
     {
       "file": "src/apps/kuaizhizao/components/InspectionSamplingSpecFields.tsx",
-      "approx_hits": 2
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaizhizao/pages/sales-management/shipment-notices/index.tsx",
+      "approx_hits": 1
     },
     {
       "file": "src/components/quantity-with-unit/DocumentLineDualQuantity.tsx",
-      "approx_hits": 2
+      "approx_hits": 1
     },
     {
       "file": "src/apps/kuaioa/pages/hr/attendance/fill.tsx",
-      "approx_hits": 2
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaizhizao/pages/sales-management/sales-reviews/FormModal.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaizhizao/pages/sales-management/sales-returns/index.tsx",
+      "approx_hits": 1
     },
     {
       "file": "src/apps/kuaizhizao/pages/plan-management/scheduling/index.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/pages/system/config-center/OrderedMultiselectParamControl.tsx",
       "approx_hits": 1
     },
     {
@@ -103,7 +244,43 @@
       "approx_hits": 1
     },
     {
+      "file": "src/apps/kuaizhizao/pages/production-execution/reporting/index.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaizhizao/pages/warehouse-management/inbound/index.tsx",
+      "approx_hits": 1
+    },
+    {
       "file": "src/apps/kuaizhizao/pages/warehouse-management/other-inbound/index.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaizhizao/pages/warehouse-management/outbound/index.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaicaiwu/pages/finance-management/shared/FinanceInvoiceSettlementModeAlert.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaizhizao/pages/warehouse-management/stocktaking/index.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaicaiwu/pages/finance-management/partner-statements/index.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaicaiwu/pages/finance-management/fund-transfers/index.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaicaiwu/pages/finance-management/shared/MiscVoucherListPage.tsx",
+      "approx_hits": 1
+    },
+    {
+      "file": "src/apps/kuaizhizao/pages/sales-management/sales-orders/index.tsx",
       "approx_hits": 1
     }
   ],

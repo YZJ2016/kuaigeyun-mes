@@ -145,6 +145,7 @@ import {
 
 } from '../../../../../components/layout-templates';
 import { UniTable, readPersistedUniTableViewType } from '../../../../../components/uni-table';
+import { useUniTableListReturnState } from '../../../../../components/uni-table/useUniTableListReturnState';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import {
   UniTableStackedPrimaryCell,
@@ -352,6 +353,9 @@ const SalesContractsPage: React.FC = () => {
   const navigate = useNavigate();
 
   const location = useLocation();
+  const listReturnState = useUniTableListReturnState({
+    pageKey: SALES_CONTRACT_LIST_PERSISTENCE_ID,
+  });
 
   const isCreatePage = location.pathname.endsWith('/sales-contracts/new');
   const editRouteMatch = location.pathname.match(/\/sales-contracts\/(\d+)\/edit$/);
@@ -3126,6 +3130,8 @@ const SalesContractsPage: React.FC = () => {
     <ListPageTemplate>
 
       <UniTable<SalesContract>
+
+        listReturnState={listReturnState}
 
         actionRef={actionRef}
 

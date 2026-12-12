@@ -2377,7 +2377,7 @@ const SalesOrdersPage: React.FC = () => {
       invalidateMenuBadge();
       invalidateStatistics();
 
-      if (!editingId && hadFlowHandoff && continuePoHandoffQueueIfAny(navigate)) {
+      if (!editingId && hadFlowHandoff && continuePoHandoffQueueIfAny(navigate, location.search)) {
         return;
       }
 
@@ -3519,7 +3519,7 @@ const SalesOrdersPage: React.FC = () => {
       }
       const reviewIds = new Set(selected.map((row) => Number(row.sales_review_id)).filter((id) => id > 0));
       if (reviewIds.size !== 1) {
-        messageApi.warning(t('app.kuaizhizao.salesOrder.selectSalesReviewFirst', { defaultValue: '请每次仅从一张订单评审选取明细' }));
+        messageApi.warning(t('app.kuaizhizao.salesOrder.selectSalesReviewFirst', { defaultValue: '请每次仅从一张合同评审选取明细' }));
         return;
       }
       const reviewId = [...reviewIds][0];
@@ -6365,7 +6365,6 @@ const SalesOrdersPage: React.FC = () => {
                   ];
               return (
                 <>
-      {salesOrderAuditModal}
                 <DocumentDetailTableStyles />
                 <UniTableDetail
                   name="items"
@@ -6611,12 +6610,14 @@ const SalesOrdersPage: React.FC = () => {
         </DocumentFormPageLayout>
         {salesOrderInitiatorModal}
         {salesOrderFormAuxModals}
+        {salesOrderAuditModal}
       </>
     );
   }
 
   return (
     <>
+      {salesOrderAuditModal}
       <style>{`
         .sales-order-row-overdue td.ant-table-cell {
           background: var(--ant-color-warning-bg) !important;

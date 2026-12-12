@@ -2,10 +2,7 @@ import React, { useState } from 'react';
 import { Form, Input } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { ThemedSegmented } from '../themed-segmented';
-import {
-  FORM_FIELD_TITLE_SEGMENTED_CLASS,
-  FormFieldTitleSegmentedRow,
-} from '../form-field-title-segmented';
+import { FormFieldTitleSegmentedRow } from '../form-field-title-segmented';
 import LoginRichTextEditor, { type LoginRichTextEditorMode } from './LoginRichTextEditor';
 
 export type LoginLocaleSettingsFieldsProps = {
@@ -63,8 +60,6 @@ const LoginLocaleSettingsFields: React.FC<LoginLocaleSettingsFieldsProps> = ({
         label={
           <FormFieldTitleSegmentedRow title={contentLabel}>
             <ThemedSegmented
-              className={FORM_FIELD_TITLE_SEGMENTED_CLASS}
-              size="small"
               value={editorMode}
               onChange={(next) => setEditorMode(next as LoginRichTextEditorMode)}
               options={[

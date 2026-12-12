@@ -105,9 +105,9 @@ class WorkOrderOperation(BaseModel):
     work_requirement = fields.TextField(null=True, description="作业要求")
 
     # 完成信息
-    completed_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="已完成数量")
-    qualified_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="合格数量")
-    unqualified_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="不合格数量")
+    completed_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="已完成数量")
+    qualified_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="合格数量")
+    unqualified_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="不合格数量")
 
     # 状态信息
     status = fields.CharField(

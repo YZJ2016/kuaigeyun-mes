@@ -75,7 +75,9 @@ def test_purchase_unit_price_to_base_piece():
             "scenarios": {"purchase": "箱", "inventory": "个"},
         },
     )
-    assert convert_purchase_unit_price_to_base(mat, Decimal("50")) == Decimal("0.05")
+    assert resolve_material_scenario_unit(mat, "purchase") == "个"
+    assert resolve_material_scenario_unit(mat, "sale") == "个"
+    assert convert_purchase_unit_price_to_base(mat, Decimal("50")) == Decimal("50")
     assert convert_unit_price_to_base(mat, Decimal("50"), from_unit="箱") == Decimal("0.05")
 
 

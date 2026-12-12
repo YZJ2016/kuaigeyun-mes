@@ -266,6 +266,7 @@ function outboundListPartyKind(outboundType: string): OutboundListPartyKind | nu
 }
 
 function outboundStackedPartyColumnTitle(t: (key: string) => string, outboundType: string): string {
+  if (outboundType === 'all') return t('app.kuaizhizao.warehouseCommon.colRelatedParty');
   const kind = outboundListPartyKind(outboundType);
   if (!kind) return t('app.kuaizhizao.warehouseOutbound.col.subjectDocNo');
   return t(OUTBOUND_LIST_PARTY_TITLE_KEY[kind]);
@@ -1141,40 +1142,50 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     actionRef.current?.reload();
   }, [invalidateMenuBadgeCounts]);
 
+  const outboundToolbarAuditType = useMemo(() => {
+    const supportedTypes = new Set(['sales_delivery', 'purchase_return', 'production_picking']);
+    if (fixedOutboundType && supportedTypes.has(fixedOutboundType)) {
+      return fixedOutboundType;
+    }
+    const selectedTypes = new Set(selectedOutboundForBatch.map((row) => String(row.outbound_type || '')));
+    const onlySelectedType = selectedTypes.size === 1 ? Array.from(selectedTypes)[0] : undefined;
+    return onlySelectedType && supportedTypes.has(onlySelectedType) ? onlySelectedType : undefined;
+  }, [fixedOutboundType, selectedOutboundForBatch]);
+
   const outboundToolbarAuditEntity = useMemo(() => {
-    if (fixedOutboundType === 'sales_delivery') {
+    if (outboundToolbarAuditType === 'sales_delivery') {
       return {
         entityType: 'sales_delivery',
         entityName: t('app.kuaizhizao.warehouseOutbound.delivery.entityName'),
       };
     }
-    if (fixedOutboundType === 'purchase_return') {
+    if (outboundToolbarAuditType === 'purchase_return') {
       return {
         entityType: 'purchase_return',
         entityName: t('app.kuaizhizao.purchaseReturn.entityName'),
       };
     }
-    if (fixedOutboundType === 'production_picking') {
+    if (outboundToolbarAuditType === 'production_picking') {
       return {
         entityType: 'production_picking',
         entityName: t('app.kuaizhizao.warehouseOutbound.picking.entityName'),
       };
     }
     return undefined;
-  }, [fixedOutboundType, t]);
+  }, [outboundToolbarAuditType, t]);
 
   const outboundToolbarAuditHandlers = useMemo(() => {
-    if (fixedOutboundType === 'sales_delivery') {
+    if (outboundToolbarAuditType === 'sales_delivery') {
       return { approve: (id: number) => warehouseApi.salesDelivery.approve(id) };
     }
-    if (fixedOutboundType === 'purchase_return') {
+    if (outboundToolbarAuditType === 'purchase_return') {
       return { approve: (id: number) => approvePurchaseReturn(id) };
     }
-    if (fixedOutboundType === 'production_picking') {
+    if (outboundToolbarAuditType === 'production_picking') {
       return { approve: (id: number) => warehouseApi.productionPicking.approve(id) };
     }
     return {};
-  }, [fixedOutboundType]);
+  }, [outboundToolbarAuditType]);
 
   const resolveOutboundToolbarAuditId = useCallback(
     (key: React.Key) => {
@@ -1188,7 +1199,12 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     runAction: runOutboundToolbarAudit,
     auditModal: outboundToolbarAuditModal,
   } = useAuditBatchRunner<OutboundOrder>({
-    permGates: fixedOutboundType === 'purchase_return' ? purchaseReturnPerms : outboundPerms,
+    permGates:
+      outboundToolbarAuditType === 'purchase_return'
+        ? purchaseReturnPerms
+        : outboundToolbarAuditType === 'production_picking'
+          ? inboundPerms
+          : outboundPerms,
     handlers: outboundToolbarAuditHandlers,
     onBatchComplete: reloadOutboundToolbarAudit,
     resolveIdFromKey: resolveOutboundToolbarAuditId,
@@ -1197,7 +1213,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
   });
 
   const salesDeliveryToolbarAuditMenus = useMemo(() => {
-    if (fixedOutboundType !== 'sales_delivery') {
+    if (outboundToolbarAuditType !== 'sales_delivery') {
       return { submitItems: [] as UniBatchMenuItem[], auditItems: [] as UniBatchMenuItem[] };
     }
     const rows = selectedOutboundForBatch.filter((row) => row.outbound_type === 'sales_delivery');
@@ -1320,7 +1336,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     ];
     return { submitItems, auditItems };
   }, [
-    fixedOutboundType,
+    outboundToolbarAuditType,
     invalidateMenuBadgeCounts,
     messageApi,
     outboundPerms,
@@ -1331,7 +1347,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
   ]);
 
   const purchaseReturnToolbarAuditMenus = useMemo(() => {
-    if (fixedOutboundType !== 'purchase_return') {
+    if (outboundToolbarAuditType !== 'purchase_return') {
       return { submitItems: [] as UniBatchMenuItem[], auditItems: [] as UniBatchMenuItem[] };
     }
     const rows = selectedOutboundForBatch.filter((row) => row.outbound_type === 'purchase_return');
@@ -1446,7 +1462,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     ];
     return { submitItems, auditItems };
   }, [
-    fixedOutboundType,
+    outboundToolbarAuditType,
     invalidateMenuBadgeCounts,
     messageApi,
     purchaseReturnPerms,
@@ -1457,7 +1473,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
   ]);
 
   const productionPickingToolbarAuditMenus = useMemo(() => {
-    if (fixedOutboundType !== 'production_picking') {
+    if (outboundToolbarAuditType !== 'production_picking') {
       return { submitItems: [] as UniBatchMenuItem[], auditItems: [] as UniBatchMenuItem[] };
     }
     const rows = selectedOutboundForBatch.filter((row) => row.outbound_type === 'production_picking');
@@ -1491,9 +1507,9 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     const pendingRows = rows.filter((row) => allowed(row, 'withdraw_submit'));
     const approveRows = rows.filter((row) => allowed(row, 'approve'));
     const revokeRows = rows.filter((row) => allowed(row, 'revoke_approval'));
-    const canSubmit = outboundPerms.canAction?.('submit') ?? false;
-    const canApprove = outboundPerms.canAction?.('approve') ?? false;
-    const canRevoke = outboundPerms.canAction?.('revoke') ?? false;
+    const canSubmit = inboundPerms.canAction?.('submit') ?? false;
+    const canApprove = inboundPerms.canAction?.('approve') ?? false;
+    const canRevoke = inboundPerms.canAction?.('revoke') ?? false;
     const hasSelection = rows.length > 0;
     const submitItems: UniBatchMenuItem[] = [
       {
@@ -1547,10 +1563,10 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     ];
     return { submitItems, auditItems };
   }, [
-    fixedOutboundType,
+    outboundToolbarAuditType,
     invalidateMenuBadgeCounts,
     messageApi,
-    outboundPerms,
+    inboundPerms,
     resolveOutboundCapabilityRowId,
     runOutboundToolbarAudit,
     selectedOutboundForBatch,
@@ -1559,11 +1575,11 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
 
   const outboundToolbarBatchMenuItems = useMemo<UniBatchMenuItem[]>(() => {
     const menus =
-      fixedOutboundType === 'sales_delivery'
+      outboundToolbarAuditType === 'sales_delivery'
         ? salesDeliveryToolbarAuditMenus
-        : fixedOutboundType === 'purchase_return'
+        : outboundToolbarAuditType === 'purchase_return'
           ? purchaseReturnToolbarAuditMenus
-          : fixedOutboundType === 'production_picking'
+          : outboundToolbarAuditType === 'production_picking'
             ? productionPickingToolbarAuditMenus
             : { submitItems: [] as UniBatchMenuItem[], auditItems: [] as UniBatchMenuItem[] };
     if (menus.submitItems.length === 0 && menus.auditItems.length === 0) return [];
@@ -1573,7 +1589,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       ...menus.auditItems,
     ];
   }, [
-    fixedOutboundType,
+    outboundToolbarAuditType,
     productionPickingToolbarAuditMenus.auditItems,
     productionPickingToolbarAuditMenus.submitItems,
     purchaseReturnToolbarAuditMenus.auditItems,
@@ -2771,7 +2787,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
               />,
             );
           }
-          if (fixedOutboundType === 'sales_delivery') {
+          if (outboundToolbarAuditType === 'sales_delivery') {
             items.push(
               <UniBatchMenuButton
                 key="sales-delivery-submit"
@@ -2787,7 +2803,23 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
               />,
             );
           }
-          if (fixedOutboundType === 'production_picking') {
+          if (outboundToolbarAuditType === 'purchase_return') {
+            items.push(
+              <UniBatchMenuButton
+                key="purchase-return-submit"
+                selectedRowKeys={selectedRowKeys}
+                menuItems={purchaseReturnToolbarAuditMenus.submitItems}
+                buttonText={t('common.submit')}
+              />,
+              <UniBatchMenuButton
+                key="purchase-return-audit"
+                selectedRowKeys={selectedRowKeys}
+                menuItems={purchaseReturnToolbarAuditMenus.auditItems}
+                buttonText={t('components.uniAction.audit')}
+              />,
+            );
+          }
+          if (outboundToolbarAuditType === 'production_picking') {
             items.push(
               <UniBatchMenuButton
                 key="production-picking-submit"
@@ -2984,7 +3016,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
                     entityType="production_picking"
                     auditNodeKey="production_picking"
                     unifiedAudit
-                    resourcePrefix={OUTBOUND_RESOURCE}
+                    resourcePrefix="kuaizhizao:inbound"
                     statusField="status"
                     reviewStatusField="review_status"
                     draftStatuses={OUTBOUND_WORKFLOW_DRAFT_STATUSES}

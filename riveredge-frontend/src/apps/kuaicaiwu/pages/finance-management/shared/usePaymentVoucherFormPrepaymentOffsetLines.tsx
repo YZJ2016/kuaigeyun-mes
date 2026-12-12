@@ -18,7 +18,10 @@ import {
 import { loadFinancePullCandidatePage } from './loadFinancePullCandidatePage';
 import { financeAmountDigitFieldProps } from '../../../utils/financeFormLayout';
 import { buildPrepaymentPaymentPullQueryColumns } from './prepaymentPaymentPullQueryColumns';
-import { syncPaymentHeaderFromOffsetPrepaymentLines } from './usePaymentVoucherFormLinePull';
+import {
+  readPaymentPullLineFormFields,
+  syncPaymentHeaderFromOffsetPrepaymentLines,
+} from './usePaymentVoucherFormLinePull';
 
 const P = 'app.kuaicaiwu.payment';
 
@@ -53,6 +56,21 @@ export function usePaymentVoucherFormPrepaymentOffsetLines({ formRef }: Props) {
     [t],
   );
 
+  const linkedPayableOrderScope = useCallback((): Set<number> | null => {
+    const rows = normalizeFormListItems<Record<string, unknown>>(
+      formRef.current?.getFieldValue('pull_lines'),
+    );
+    const payableRows = rows
+      .map((row) => readPaymentPullLineFormFields(row))
+      .filter((row) => row.sourceType === 'payable' && row.sourceId > 0);
+    if (!payableRows.length) return null;
+    if (payableRows.some((row) => !(row.purchaseOrderId > 0))) return null;
+    const orderIds = new Set(
+      payableRows.map((row) => row.purchaseOrderId).filter((id) => id > 0),
+    );
+    return orderIds.size > 0 ? orderIds : null;
+  }, [formRef]);
+
   const pullQuery = useUniPullQuery<PrepaymentPaymentPullCandidate>({
     rowKey: 'id',
     selectionType: 'checkbox',
@@ -63,6 +81,7 @@ export function usePaymentVoucherFormPrepaymentOffsetLines({ formRef }: Props) {
       const supplierId = assertSupplierSelected();
       if (supplierId == null) return { data: [], total: 0 };
       try {
+        const orderScope = linkedPayableOrderScope();
         return await loadFinancePullCandidatePage(
           params,
           params.scope,
@@ -72,7 +91,15 @@ export function usePaymentVoucherFormPrepaymentOffsetLines({ formRef }: Props) {
               ...api,
               supplier_id: supplierId,
             }),
-          { supplierId },
+          {
+            supplierId,
+            rowFilter: orderScope
+              ? (row) => {
+                  const poId = Number(row.purchase_order_id ?? 0);
+                  return poId > 0 && orderScope.has(poId);
+                }
+              : undefined,
+          },
         );
       } catch (e) {
         messageApi.error(getApiErrorMessage(e, t(`${P}.loadSourceFailed`)));
@@ -107,6 +134,7 @@ export function usePaymentVoucherFormPrepaymentOffsetLines({ formRef }: Props) {
         newLines.push({
           prepaymentPaymentId: prepId,
           sourceCode: String(row.payment_code ?? row.code ?? prepId),
+          purchaseOrderId: Number(row.purchase_order_id ?? 0) || undefined,
           purchaseOrderCode: row.purchase_order_code ?? '',
           maxUnsettled: unsettled,
           offsetAmount: Number(offsetAmount.toFixed(2)),
@@ -198,9 +226,14 @@ export function usePaymentVoucherFormPrepaymentOffsetLines({ formRef }: Props) {
         dataIndex: 'purchaseOrderCode',
         width: 140,
         render: (_: unknown, field: FormListFieldData) => (
-          <Form.Item name={[field.name, 'purchaseOrderCode']} noStyle>
-            <Input readOnly variant="borderless" />
-          </Form.Item>
+          <>
+            <Form.Item name={[field.name, 'purchaseOrderId']} hidden>
+              <Input />
+            </Form.Item>
+            <Form.Item name={[field.name, 'purchaseOrderCode']} noStyle>
+              <Input readOnly variant="borderless" />
+            </Form.Item>
+          </>
         ),
       },
       {

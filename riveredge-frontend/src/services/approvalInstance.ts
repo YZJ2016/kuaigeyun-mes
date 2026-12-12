@@ -7,6 +7,30 @@
 
 import { apiRequest } from './api';
 
+export interface ApprovalDocumentField {
+  key: string;
+  label: string;
+  value: string;
+}
+
+export interface ApprovalDocumentLine {
+  id: string;
+  title: string;
+  meta?: string | null;
+  qty_text?: string | null;
+  fields?: ApprovalDocumentField[];
+}
+
+export interface ApprovalDocumentView {
+  entity_type: string;
+  entity_name: string;
+  code: string;
+  status?: string | null;
+  header?: ApprovalDocumentField[];
+  lines?: ApprovalDocumentLine[];
+  attachments?: Array<Record<string, any>>;
+}
+
 export interface ApprovalInstance {
   uuid: string;
   tenant_id: number;
@@ -16,15 +40,19 @@ export interface ApprovalInstance {
   data?: Record<string, any>;
   status: 'pending' | 'approved' | 'rejected' | 'cancelled';
   current_node?: string;
+  current_node_label?: string;
   current_approver_id?: number;
   /** 当前用户是否有 pending 任务（会签/或签，列表接口填充） */
   has_my_pending_task?: boolean;
   inngest_run_id?: string;
   submitter_id: number;
+  submitter_name?: string;
   submitted_at: string;
   completed_at?: string;
   created_at: string;
   updated_at: string;
+  document?: ApprovalDocumentView | null;
+  document_error?: string | null;
 }
 
 export interface ApprovalInstanceListParams {
@@ -178,6 +206,33 @@ export interface ApprovalStatusResponse {
     from_node?: string;
     to_node?: string;
   }>;
+}
+
+export interface ApprovalH5DetailResponse {
+  instance: ApprovalInstance;
+  process?: {
+    uuid: string;
+    code: string;
+    name: string;
+    version?: number | null;
+  } | null;
+  nodes_overview: ApprovalNodeOverview[];
+  viewer_actions: ApprovalFlowViewerActions;
+}
+
+export async function getMyH5ApprovalApplications(params?: {
+  skip?: number;
+  limit?: number;
+  status?: string;
+  keyword?: string;
+}): Promise<ApprovalInstance[]> {
+  return apiRequest<ApprovalInstance[]>('/core/approval-instances/my-applications', {
+    params,
+  });
+}
+
+export async function getH5ApprovalDetail(approvalInstanceUuid: string): Promise<ApprovalH5DetailResponse> {
+  return apiRequest<ApprovalH5DetailResponse>(`/core/approval-instances/h5-detail/${approvalInstanceUuid}`);
 }
 
 export async function getApprovalStatus(

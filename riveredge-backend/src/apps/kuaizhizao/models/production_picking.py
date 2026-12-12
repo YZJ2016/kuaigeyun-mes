@@ -28,7 +28,8 @@ class ProductionPicking(BaseModel):
     # 领用人 / 领用部门
     picker_id = fields.IntField(null=True, description="领用人ID")
     picker_name = fields.CharField(max_length=100, null=True, description="领用人姓名")
-    picking_time = fields.DatetimeField(null=True, description="制单日期/领料业务日")
+    picking_time = fields.DatetimeField(null=True, description="制单日期/表头日期")
+    picking_date = fields.DateField(null=True, description="领料业务日（独立字段；空则打印落制单日期）")
     pick_department_id = fields.IntField(null=True, description="领用部门ID")
     pick_department_code = fields.CharField(max_length=64, null=True, description="领用部门编码")
     pick_department_name = fields.CharField(max_length=100, null=True, description="领用部门名称")

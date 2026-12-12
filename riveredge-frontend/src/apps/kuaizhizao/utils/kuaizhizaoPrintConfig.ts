@@ -22,6 +22,11 @@ export type KuaizhizaoPrintDocumentType =
   | 'finance_payment'
   | 'fund_transfer'
   | 'other_expense'
+  | 'receivable'
+  | 'payable'
+  | 'purchase_invoice'
+  | 'sales_invoice'
+  | 'partner_statement'
   | 'purchase_receipt'
   | 'work_order'
   | 'outsource_order'
@@ -56,6 +61,11 @@ const PRINT_API_PATH_BUILDERS: Record<KuaizhizaoPrintDocumentType, (id: number) 
   finance_payment: (id) => `/apps/kuaicaiwu/payments/${id}/print`,
   fund_transfer: (id) => `/apps/kuaicaiwu/fund-transfers/${id}/print`,
   other_expense: (id) => `/apps/kuaicaiwu/other-expenses/${id}/print`,
+  receivable: (id) => `/apps/kuaicaiwu/receivables/${id}/print`,
+  payable: (id) => `/apps/kuaicaiwu/payables/${id}/print`,
+  purchase_invoice: (id) => `/apps/kuaicaiwu/purchase-invoices/${id}/print`,
+  sales_invoice: (id) => `/apps/kuaicaiwu/sales-invoices/${id}/print`,
+  partner_statement: (id) => `/apps/kuaicaiwu/partner-statements/${id}/print`,
   purchase_receipt: (id) => `/apps/kuaizhizao/purchase-receipts/${id}/print`,
   work_order: (id) => `/apps/kuaizhizao/work-orders/${id}/print`,
   outsource_order: (id) => `/apps/kuaizhizao/outsource-orders/${id}/print`,

@@ -1031,12 +1031,16 @@ const PurchaseInquiriesPage: React.FC = () => {
     }
     setPushPoPreviewConfirming(true);
     try {
-      await handoffInquiryToPurchaseOrderCreate(navigate, { item_ids: selectedIds });
-      message.success(
-        t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
-          target: t('app.kuaizhizao.menu.purchase-management.purchase-orders'),
-        }),
-      );
+      const handoffResult = await handoffInquiryToPurchaseOrderCreate(navigate, { item_ids: selectedIds });
+      if (handoffResult === 'resumed_existing') {
+        message.warning(t('app.kuaizhizao.documentFlow.resumedExistingDraft'));
+      } else {
+        message.success(
+          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+            target: t('app.kuaizhizao.menu.purchase-management.purchase-orders'),
+          }),
+        );
+      }
       resetPushPoPreviewModal();
     } catch (error: unknown) {
       message.error(getApiErrorMessage(error, t('app.kuaizhizao.purchaseInquiry.push.failed')));

@@ -136,6 +136,7 @@ def _query(rows: Optional[List[Any]] = None) -> _Q:
 
 
 _SUPPLIER = SimpleNamespace(id=5, name="甲供应商")
+_SUPPLIER_B = SimpleNamespace(id=8, name="乙供应商")
 _SUPPLIER_CONTACTS = [{"contact_person": "王五", "phone": "13800000000"}]
 # 行附件条目：下推时按 uid 规范（uid / name / status / url）
 _REQ_LINE_ATTACHMENT = {
@@ -391,6 +392,19 @@ async def test_requisition_to_order_carries_source_line_no_and_supplier_contact(
         stack.enter_context(
             patch.object(
                 svc,
+                "_load_requisition_push_pricing_batch",
+                AsyncMock(
+                    return_value=SimpleNamespace(
+                        price_places=2,
+                        amount_places=2,
+                        resolved_by_key={},
+                    )
+                ),
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                svc,
                 "_build_requisition_push_line_pricing",
                 AsyncMock(
                     return_value=SimpleNamespace(
@@ -430,6 +444,169 @@ async def test_requisition_to_order_carries_source_line_no_and_supplier_contact(
     assert po.supplier_phone == "13800000000"
     # 申请表头附件带到订单表头
     assert po.attachments == [_REQ_HEADER_ATTACHMENT_CARRIED]
+
+
+@pytest.mark.asyncio
+async def test_requisition_to_order_splits_by_line_supplier_with_pending_last():
+    svc = PurchaseRequisitionService()
+    items = [
+        _req_item(id=21, line_no=3, material_id=101, material_code="M-101", supplier_id=5),
+        _req_item(id=22, line_no=5, material_id=102, material_code="M-102", supplier_id=8),
+        _req_item(id=23, line_no=6, material_id=103, material_code="M-103", supplier_id=None),
+    ]
+    req = _req_header()
+    # 待定行最先勾选时，有效供应商组仍按首次勾选顺序排前，待定组固定最后。
+    data = ConvertToPurchaseOrderRequest(item_ids=[23, 22, 21])
+
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch.object(
+                PurchaseRequisitionItem,
+                "filter",
+                Mock(side_effect=[_query(items), _query(items)]),
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                svc,
+                "_occupied_purchase_order_qty_by_requisition_item_ids",
+                AsyncMock(return_value=({}, {})),
+            )
+        )
+        stack.enter_context(patch.object(PurchaseRequisition, "filter", lambda **kw: _query([req])))
+        stack.enter_context(
+            patch(
+                "apps.kuaizhizao.services.purchase_requisition_service.assert_purchase_requisition_capability",
+                lambda requisition, action: None,
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                PurchaseInquiryService,
+                "_assert_requisition_items_not_in_active_inquiry",
+                AsyncMock(),
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                Supplier,
+                "filter",
+                lambda **kw: _query(
+                    [
+                        supplier
+                        for supplier in (_SUPPLIER, _SUPPLIER_B)
+                        if supplier.id in set(kw.get("id__in") or [])
+                    ]
+                ),
+            )
+        )
+        stack.enter_context(patch.object(Material, "filter", lambda **kw: _query([])))
+        stack.enter_context(
+            patch.object(svc, "_resolve_convert_quantity", lambda item, request: item.quantity)
+        )
+        stack.enter_context(
+            patch.object(
+                svc,
+                "_resolve_requisition_item_required_date",
+                staticmethod(lambda item, header_required, fallback: item.required_date),
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                svc,
+                "_load_requisition_push_pricing_batch",
+                AsyncMock(
+                    return_value=SimpleNamespace(
+                        price_places=2,
+                        amount_places=2,
+                        resolved_by_key={},
+                    )
+                ),
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                svc,
+                "_build_requisition_push_line_pricing",
+                AsyncMock(
+                    return_value=SimpleNamespace(
+                        stored_unit_price=Decimal("10"),
+                        display_unit_price=Decimal("10"),
+                        stored_line_excl_total=Decimal("1000"),
+                        tax_rate_percent=Decimal("13"),
+                    )
+                ),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.kuaizhizao.utils.document_line_material_snapshot.enrich_line_dicts_with_partner_snapshots",
+                _passthrough_lines,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.master_data.services.supply_chain_service._partner_contacts_for_response",
+                lambda supplier: list(_SUPPLIER_CONTACTS),
+            )
+        )
+        plans = await svc.plan_purchase_orders_from_requisition_convert(1, data)
+
+    assert [plan.supplier_id for plan in plans] == [8, 5, 0]
+    assert [[line.source_id for line in plan.po_create.items] for plan in plans] == [[22], [21], [23]]
+    assert plans[-1].po_create.supplier_name == "待定供应商"
+    assert [plan.requisition_ids for plan in plans] == [[7], [7], [7]]
+
+
+@pytest.mark.asyncio
+async def test_requisition_to_order_repeat_conversion_is_blocked_by_po_occupancy():
+    svc = PurchaseRequisitionService()
+    item = _req_item(id=21, supplier_id=5)
+    req = _req_header()
+    data = ConvertToPurchaseOrderRequest(item_ids=[21])
+
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch.object(
+                PurchaseRequisitionItem,
+                "filter",
+                Mock(side_effect=[_query([item]), _query([item])]),
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                svc,
+                "_occupied_purchase_order_qty_by_requisition_item_ids",
+                AsyncMock(return_value=({21: Decimal("100")}, {})),
+            )
+        )
+        stack.enter_context(patch.object(PurchaseRequisition, "filter", lambda **kw: _query([req])))
+        stack.enter_context(
+            patch(
+                "apps.kuaizhizao.services.purchase_requisition_service.assert_purchase_requisition_capability",
+                lambda requisition, action: None,
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                PurchaseInquiryService,
+                "_assert_requisition_items_not_in_active_inquiry",
+                AsyncMock(),
+            )
+        )
+        stack.enter_context(patch.object(Supplier, "filter", lambda **kw: _query([_SUPPLIER])))
+        stack.enter_context(patch.object(Material, "filter", lambda **kw: _query([])))
+        stack.enter_context(
+            patch.object(
+                svc,
+                "_load_requisition_push_pricing_batch",
+                AsyncMock(
+                    return_value=SimpleNamespace(price_places=2, amount_places=2, resolved_by_key={})
+                ),
+            )
+        )
+        with pytest.raises(BusinessLogicError, match="已无可下推数量"):
+            await svc.plan_purchase_orders_from_requisition_convert(1, data)
 
 
 # ---------------------------------------------------------------------------
@@ -701,7 +878,19 @@ def _inquiry_to_order_patches(stack: ExitStack, svc: PurchaseInquiryService, ite
             lambda inquiry, action: None,
         )
     )
-    stack.enter_context(patch.object(Supplier, "filter", lambda **kw: _query([_SUPPLIER])))
+    stack.enter_context(
+        patch.object(
+            Supplier,
+            "filter",
+            lambda **kw: _query(
+                [
+                    supplier
+                    for supplier in (_SUPPLIER, _SUPPLIER_B)
+                    if supplier.id in set(kw.get("id__in") or [])
+                ]
+            ),
+        )
+    )
     stack.enter_context(
         patch(
             "apps.kuaizhizao.utils.purchase_order_line_amounts.load_price_amount_places",
@@ -839,6 +1028,65 @@ async def test_inquiry_to_order_rejects_mixed_currency_or_price_type():
             with pytest.raises(BusinessLogicError) as excinfo:
                 await svc.plan_purchase_orders_from_inquiry_items(1, [31, 32])
         assert keyword in str(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_inquiry_to_order_splits_by_awarded_supplier_in_selection_order():
+    svc = PurchaseInquiryService()
+    items = [
+        _inquiry_item(31, awarded_supplier_id=5),
+        _inquiry_item(32, line_no=4, material_id=102, material_code="M-102", awarded_supplier_id=8),
+    ]
+    inquiries = [_inquiry_header(1)]
+
+    with ExitStack() as stack:
+        _inquiry_to_order_patches(stack, svc, items, inquiries)
+        plans = await svc.plan_purchase_orders_from_inquiry_items(1, [32, 31])
+
+    assert [plan.supplier_id for plan in plans] == [8, 5]
+    assert [plan.inquiry_item_ids for plan in plans] == [[32], [31]]
+    assert [[line.source_id for line in plan.po_create.items] for plan in plans] == [[32], [31]]
+    assert [plan.inquiry_ids for plan in plans] == [[1], [1]]
+
+
+@pytest.mark.asyncio
+async def test_inquiry_to_order_allows_mixed_currency_across_different_suppliers():
+    svc = PurchaseInquiryService()
+    inquiries = [
+        _inquiry_header(1, currency="USD", exchange_rate=Decimal("7.1")),
+        _inquiry_header(2, currency="CNY", exchange_rate=Decimal("1")),
+    ]
+    items = [
+        _inquiry_item(31, inquiry_id=1, awarded_supplier_id=5),
+        _inquiry_item(32, inquiry_id=2, line_no=4, awarded_supplier_id=8),
+    ]
+
+    with ExitStack() as stack:
+        _inquiry_to_order_patches(stack, svc, items, inquiries)
+        plans = await svc.plan_purchase_orders_from_inquiry_items(1, [31, 32])
+
+    assert [plan.supplier_id for plan in plans] == [5, 8]
+    assert [plan.po_create.currency for plan in plans] == ["USD", "CNY"]
+    assert [plan.po_create.exchange_rate for plan in plans] == [Decimal("7.1"), Decimal("1")]
+
+
+@pytest.mark.asyncio
+async def test_inquiry_to_order_repeat_conversion_is_blocked_by_po_occupancy():
+    svc = PurchaseInquiryService()
+    items = [_inquiry_item(31, awarded_supplier_id=5)]
+    inquiries = [_inquiry_header(1)]
+
+    with ExitStack() as stack:
+        _inquiry_to_order_patches(stack, svc, items, inquiries)
+        stack.enter_context(
+            patch.object(
+                svc,
+                "_occupied_purchase_order_qty_by_inquiry_item_ids",
+                AsyncMock(return_value=({31: Decimal("100")}, {})),
+            )
+        )
+        with pytest.raises(BusinessLogicError, match="剩余可转数量均为 0"):
+            await svc.plan_purchase_orders_from_inquiry_items(1, [31])
 
 
 # ---------------------------------------------------------------------------

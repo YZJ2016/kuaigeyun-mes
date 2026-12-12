@@ -8,6 +8,7 @@ import {
   buildDocumentCreateDraftKey,
   setDocumentFormDraft,
 } from '../../../utils/documentFormDraftCache';
+import { resolveUniTableListReturnIdentity } from '../../../components/uni-table/listReturnStateStorage';
 import { coerceFormDate } from '../../../utils/formDate';
 import {
   draftSalesOrderFromQuotation,
@@ -65,13 +66,44 @@ const PURCHASE_REQUISITION_CREATE = `${PURCHASE_REQUISITION_LIST}/new`;
 
 const PO_HANDOFF_QUEUE_KEY = 'kuaizhizao:document-flow-po-handoff-queue';
 
+function poHandoffQueueStorageKey(): string | null {
+  try {
+    const identity = resolveUniTableListReturnIdentity('purchase-order-document-flow');
+    return [
+      PO_HANDOFF_QUEUE_KEY,
+      encodeURIComponent(identity.tenantScope),
+      encodeURIComponent(identity.organizationScope),
+      encodeURIComponent(identity.userScope),
+    ].join(':');
+  } catch (err) {
+    console.warn('[documentFlowHandoff] 无法解析当前用户/租户身份，无法读写转单草稿队列', err);
+    return null;
+  }
+}
+
+type PoHandoffQueueEntryStatus = 'active' | 'pending' | 'failed';
+
 type PoHandoffQueuedDraft = {
   actionKey: KuaizhizaoDocumentActionKey;
   createPath: string;
   search: string;
   createPayload: Record<string, unknown>;
   documentFlow: Record<string, unknown>;
+  batch?: string;
+  seq?: number;
+  total?: number;
+  status?: PoHandoffQueueEntryStatus;
 };
+
+export type PoHandoffQueueSummary = {
+  total: number;
+  remaining: number;
+  activeSeq: number | null;
+  pendingCount: number;
+  failedCount: number;
+};
+
+export type PoHandoffStartResult = 'started' | 'resumed_existing' | 'empty';
 
 type PoHandoffFlowKind =
   | 'purchase_requisition'
@@ -320,32 +352,152 @@ export async function handoffQuotationsToSalesOrderCreate(
   startUniTabHandoffDraftQueue(navigate, config, drafts, sourceType);
 }
 
-function stashPoHandoffDraftQueue(remaining: PoHandoffQueuedDraft[]): void {
+function stashPoHandoffDraftQueue(entries: PoHandoffQueuedDraft[]): void {
   if (typeof sessionStorage === 'undefined') return;
-  if (!remaining.length) {
-    sessionStorage.removeItem(PO_HANDOFF_QUEUE_KEY);
+  const key = poHandoffQueueStorageKey();
+  if (!key) return;
+  if (!entries.length) {
+    sessionStorage.removeItem(key);
     return;
   }
-  sessionStorage.setItem(PO_HANDOFF_QUEUE_KEY, JSON.stringify(remaining));
+  sessionStorage.setItem(key, JSON.stringify(entries));
 }
 
-function popPoHandoffDraftQueue(): PoHandoffQueuedDraft | null {
-  if (typeof sessionStorage === 'undefined') return null;
-  const raw = sessionStorage.getItem(PO_HANDOFF_QUEUE_KEY);
-  if (!raw) return null;
+function readPoHandoffDraftQueue(): PoHandoffQueuedDraft[] {
+  if (typeof sessionStorage === 'undefined') return [];
+  const key = poHandoffQueueStorageKey();
+  if (!key) return [];
+  const raw = sessionStorage.getItem(key);
+  if (!raw) return [];
   try {
     const list = JSON.parse(raw) as PoHandoffQueuedDraft[];
-    if (!Array.isArray(list) || list.length === 0) {
-      sessionStorage.removeItem(PO_HANDOFF_QUEUE_KEY);
-      return null;
+    if (!Array.isArray(list)) {
+      console.warn('采购订单 handoff 队列内容不是数组，已清理损坏草稿队列', { storageKey: key });
+      sessionStorage.removeItem(key);
+      return [];
     }
-    const [next, ...rest] = list;
-    stashPoHandoffDraftQueue(rest);
-    return next;
-  } catch {
-    sessionStorage.removeItem(PO_HANDOFF_QUEUE_KEY);
-    return null;
+    return list
+      .filter((entry) => entry && typeof entry === 'object' && typeof entry.search === 'string')
+      .map((entry) => ({ ...entry, status: entry.status ?? 'pending' }));
+  } catch (error) {
+    console.warn('采购订单 handoff 队列解析失败，已清理损坏草稿队列', { storageKey: key, error });
+    sessionStorage.removeItem(key);
+    return [];
   }
+}
+
+function samePoHandoffSearch(left: string, right: string): boolean {
+  if (left === right) return true;
+  const lp = new URLSearchParams(left.startsWith('?') ? left.slice(1) : left);
+  const rp = new URLSearchParams(right.startsWith('?') ? right.slice(1) : right);
+  const leftBatch = lp.get('batch');
+  const rightBatch = rp.get('batch');
+  if (!leftBatch || !rightBatch) return false;
+  return (
+    leftBatch === rightBatch &&
+    (lp.get('seq') || '') === (rp.get('seq') || '') &&
+    (lp.get('flow') || '') === (rp.get('flow') || '')
+  );
+}
+
+function findPoHandoffEntryIndex(
+  entries: PoHandoffQueuedDraft[],
+  currentSearch?: string,
+): number {
+  if (currentSearch) {
+    return entries.findIndex((entry) => samePoHandoffSearch(entry.search, currentSearch));
+  }
+  const activeIndex = entries.findIndex(
+    (entry) => entry.status === 'active' || entry.status === 'failed',
+  );
+  return activeIndex >= 0 ? activeIndex : -1;
+}
+
+function poHandoffSourceTypeFromFlow(flow: string | null): string {
+  return flow === 'purchase_inquiry'
+    ? 'purchase_inquiry'
+    : flow === 'demand_computation'
+      ? 'demand_computation'
+      : flow === 'replenishment_suggestion'
+        ? 'replenishment_suggestion'
+        : flow === 'sales_order'
+          ? 'sales_order'
+          : flow === 'quotation'
+            ? 'quotation'
+            : flow === 'sales_contract'
+              ? 'sales_contract'
+              : flow === 'sales_review'
+                ? 'sales_review'
+                : 'purchase_requisition';
+}
+
+function positiveIdList(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => Number(item))
+    .filter((item) => Number.isFinite(item) && item > 0)
+    .map((item) => Math.trunc(item));
+}
+
+function selectedIdsFromPayload(payload: Record<string, unknown>): number[] {
+  return positiveIdList(payload.selected_item_ids).length
+    ? positiveIdList(payload.selected_item_ids)
+    : positiveIdList(payload.item_ids);
+}
+
+function queuedEntrySourceIds(
+  entry: PoHandoffQueuedDraft,
+  documentFlowIdsKey: 'documentFlowRequisitionItemIds' | 'documentFlowInquiryItemIds',
+): number[] {
+  const ids = new Set<number>(positiveIdList(entry.documentFlow?.[documentFlowIdsKey]));
+  const rows = Array.isArray(entry.createPayload?.items)
+    ? (entry.createPayload.items as Record<string, unknown>[])
+    : [];
+  for (const row of rows) {
+    for (const id of positiveIdList([row.source_id])) ids.add(id);
+  }
+  return Array.from(ids);
+}
+
+function hasQueuedSameSourceDraft(
+  actionKey: KuaizhizaoDocumentActionKey,
+  documentFlowIdsKey: 'documentFlowRequisitionItemIds' | 'documentFlowInquiryItemIds',
+  selectedIds: number[],
+): boolean {
+  if (!selectedIds.length) return false;
+  const wanted = new Set(selectedIds);
+  return readPoHandoffDraftQueue().some((entry) => {
+    if (entry.actionKey !== actionKey) return false;
+    return queuedEntrySourceIds(entry, documentFlowIdsKey).some((id) => wanted.has(id));
+  });
+}
+
+export function getPoHandoffQueueSummary(): PoHandoffQueueSummary | null {
+  const entries = readPoHandoffDraftQueue();
+  if (!entries.length) return null;
+  const resumableIndex = entries.findIndex(
+    (entry) => entry.status === 'active' || entry.status === 'failed',
+  );
+  const first = entries[resumableIndex >= 0 ? resumableIndex : 0];
+  return {
+    total: first.total ?? Math.max(entries.length, first.seq ?? entries.length),
+    remaining: entries.length,
+    activeSeq: first.seq ?? null,
+    pendingCount: entries.filter((entry) => entry.status === 'pending').length,
+    failedCount: entries.filter((entry) => entry.status === 'failed').length,
+  };
+}
+
+export function clearPoHandoffDraftQueue(): void {
+  stashPoHandoffDraftQueue([]);
+}
+
+export function markPoHandoffDraftFailed(currentSearch?: string): void {
+  const entries = readPoHandoffDraftQueue();
+  const index = findPoHandoffEntryIndex(entries, currentSearch);
+  if (index < 0) return;
+  entries[index] = { ...entries[index]!, status: 'failed' };
+  stashPoHandoffDraftQueue(entries);
 }
 
 function openSinglePoHandoffDraft(
@@ -373,6 +525,24 @@ function openSinglePoHandoffDraft(
   });
 }
 
+function openPoHandoffQueuedDraft(
+  navigate: NavigateFunction,
+  entry: PoHandoffQueuedDraft,
+): boolean {
+  const config = resolveDocumentFlowHandoff(entry.actionKey);
+  if (!config) return false;
+  const flow = new URLSearchParams(entry.search).get('flow');
+  openSinglePoHandoffDraft(
+    navigate,
+    config,
+    entry.search,
+    entry.createPayload,
+    entry.documentFlow,
+    poHandoffSourceTypeFromFlow(flow),
+  );
+  return true;
+}
+
 /** 多草稿 UniTab/FormModal handoff：显式 search（含 sourceId）写入队列，禁止循环 navigate 冲掉前一张。 */
 function startUniTabHandoffDraftQueue(
   navigate: NavigateFunction,
@@ -381,20 +551,27 @@ function startUniTabHandoffDraftQueue(
     search: string;
     createPayload: Record<string, unknown>;
     documentFlow: Record<string, unknown>;
+    batch?: string;
+    seq?: number;
+    total?: number;
   }>,
   sourceType: string,
 ): void {
   if (!drafts.length) return;
-  const [first, ...rest] = drafts;
-  stashPoHandoffDraftQueue(
-    rest.map((entry) => ({
-      actionKey: config.actionKey,
-      createPath: config.createPath,
-      search: entry.search,
-      createPayload: entry.createPayload,
-      documentFlow: entry.documentFlow,
-    })),
-  );
+  const queued = drafts.map((entry, index) => ({
+    actionKey: config.actionKey,
+    createPath: config.createPath,
+    search: entry.search,
+    createPayload: entry.createPayload,
+    documentFlow: entry.documentFlow,
+    batch: entry.batch,
+    seq: entry.seq ?? index + 1,
+    total: entry.total ?? drafts.length,
+    status: (index === 0 ? 'active' : 'pending') as PoHandoffQueueEntryStatus,
+  }));
+  // 不覆盖上一批未完成草稿；新批追加在原队列后，取消/失败仍可回到列表续办。
+  stashPoHandoffDraftQueue([...readPoHandoffDraftQueue(), ...queued]);
+  const first = queued[0]!;
   openSinglePoHandoffDraft(
     navigate,
     config,
@@ -421,6 +598,9 @@ function startPoHandoffDraftQueue(
       search: `?flow=${flow}&batch=${batch}&seq=${index + 1}`,
       createPayload: entry.create_payload,
       documentFlow: entry.document_flow,
+      batch: String(batch),
+      seq: index + 1,
+      total: drafts.length,
     })),
     sourceType,
   );
@@ -794,59 +974,99 @@ export async function handoffRequisitionToPurchaseInquiryCreate(
 export async function handoffRequisitionToPurchaseOrderCreate(
   navigate: NavigateFunction,
   payload: RequisitionConvertToPurchaseOrderPayload | { selected_item_ids: number[] },
-): Promise<void> {
+): Promise<PoHandoffStartResult> {
   const config = resolveDocumentFlowHandoff('purchase_order.pull_from_requisition');
-  if (!config) return;
+  if (!config) return 'empty';
+  const selectedIds = selectedIdsFromPayload(payload as Record<string, unknown>);
+  if (
+    hasQueuedSameSourceDraft(
+      config.actionKey,
+      'documentFlowRequisitionItemIds',
+      selectedIds,
+    )
+  ) {
+    resumePoHandoffQueue(navigate);
+    return 'resumed_existing';
+  }
   const draftRes = await draftPurchaseOrdersFromRequisitionItems(payload);
   const drafts = draftRes.drafts ?? [];
-  if (!drafts.length) return;
+  if (!drafts.length) return 'empty';
   startPoHandoffDraftQueue(navigate, config, 'purchase_requisition', drafts, draftRes.source_type);
+  return 'started';
 }
 
 export async function handoffInquiryToPurchaseOrderCreate(
   navigate: NavigateFunction,
   payload: { selected_item_ids: number[] } | { item_ids: number[] },
-): Promise<void> {
+): Promise<PoHandoffStartResult> {
   const config = resolveDocumentFlowHandoff('purchase_order.pull_from_inquiry');
-  if (!config) return;
+  if (!config) return 'empty';
+  const selectedIds = selectedIdsFromPayload(payload as Record<string, unknown>);
+  if (
+    hasQueuedSameSourceDraft(
+      config.actionKey,
+      'documentFlowInquiryItemIds',
+      selectedIds,
+    )
+  ) {
+    resumePoHandoffQueue(navigate);
+    return 'resumed_existing';
+  }
   const draftRes = await draftPurchaseOrdersFromInquiryItems(payload);
   const drafts = draftRes.drafts ?? [];
-  if (!drafts.length) return;
+  if (!drafts.length) return 'empty';
   startPoHandoffDraftQueue(navigate, config, 'purchase_inquiry', drafts, draftRes.source_type);
+  return 'started';
 }
 
-/** 保存当前采购单后若队列中还有后续 handoff 草稿，打开下一张新建页 */
-export function continuePoHandoffQueueIfAny(navigate: NavigateFunction): boolean {
-  const next = popPoHandoffDraftQueue();
-  if (!next) return false;
-  const config = resolveDocumentFlowHandoff(next.actionKey);
-  if (!config) return false;
-  const flow = new URLSearchParams(next.search).get('flow');
-  const sourceType =
-    flow === 'purchase_inquiry'
-      ? 'purchase_inquiry'
-      : flow === 'demand_computation'
-        ? 'demand_computation'
-        : flow === 'replenishment_suggestion'
-          ? 'replenishment_suggestion'
-          : flow === 'sales_order'
-            ? 'sales_order'
-            : flow === 'quotation'
-              ? 'quotation'
-              : flow === 'sales_contract'
-                ? 'sales_contract'
-                : flow === 'sales_review'
-                  ? 'sales_review'
-                  : 'purchase_requisition';
-  openSinglePoHandoffDraft(
-    navigate,
-    config,
-    next.search,
-    next.createPayload,
-    next.documentFlow,
-    sourceType,
+/** 保存当前采购单后若队列中还有后续 handoff 草稿，打开下一张新建页。 */
+export function continuePoHandoffQueueIfAny(
+  navigate: NavigateFunction,
+  currentSearch?: string,
+): boolean {
+  const entries = readPoHandoffDraftQueue();
+  if (!entries.length) return false;
+  const currentIndex = findPoHandoffEntryIndex(entries, currentSearch);
+  let completedBatch: string | undefined;
+  if (currentIndex >= 0) {
+    completedBatch = entries[currentIndex]?.batch;
+    entries.splice(currentIndex, 1);
+  } else if (currentSearch) {
+    // 重复触发或已经续队：不得把刚打开的下一张误认为已保存而跳过。
+    return false;
+  }
+  if (!entries.length) {
+    stashPoHandoffDraftQueue([]);
+    return false;
+  }
+  // 优先续开同一批次的下一张草稿；该批完成后再回到队列中其他未处理批次。
+  let nextIndex = completedBatch
+    ? entries.findIndex((entry) => entry.batch === completedBatch)
+    : -1;
+  if (nextIndex < 0) {
+    const resumableIndex = entries.findIndex(
+      (entry) => entry.status === 'active' || entry.status === 'failed',
+    );
+    nextIndex = resumableIndex >= 0 ? resumableIndex : 0;
+  }
+  const next = { ...entries[nextIndex]!, status: 'active' as PoHandoffQueueEntryStatus };
+  entries[nextIndex] = next;
+  stashPoHandoffDraftQueue(entries);
+  return openPoHandoffQueuedDraft(navigate, next);
+}
+
+/** 从采购订单列表恢复取消或失败后仍未处理的 handoff 草稿。 */
+export function resumePoHandoffQueue(navigate: NavigateFunction): boolean {
+  const entries = readPoHandoffDraftQueue();
+  if (!entries.length) return false;
+  const resumableIndex = entries.findIndex(
+    (entry) => entry.status === 'active' || entry.status === 'failed',
   );
-  return true;
+  const targetIndex = resumableIndex >= 0 ? resumableIndex : 0;
+  const next = { ...entries[targetIndex]!, status: 'active' as PoHandoffQueueEntryStatus };
+  entries[targetIndex] = next;
+  stashPoHandoffDraftQueue(entries);
+  return openPoHandoffQueuedDraft(navigate, next);
 }
 
 export async function handoffSalesReviewToSalesOrderCreate(

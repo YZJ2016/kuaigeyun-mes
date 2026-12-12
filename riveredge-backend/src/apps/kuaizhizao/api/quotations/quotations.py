@@ -269,7 +269,7 @@ async def list_quotation_sales_review_pull_lines(
         logger.exception("列出订单评审取单报价开口行失败")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="列出订单评审取单报价开口行失败",
+            detail="列出合同评审取单报价开口行失败",
         )
 
 
@@ -900,5 +900,5 @@ async def convert_to_sales_review(
         logger.error("报价单转订单评审失败: %s", e)
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="报价单转订单评审失败",
+            detail="报价单转合同评审失败",
         )

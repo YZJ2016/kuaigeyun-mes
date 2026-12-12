@@ -50,6 +50,7 @@ export default function MoldProgramSheetsPage() {
       <UniTable<MoldProgramSheet>
         actionRef={actionRef}
         rowKey="id"
+        columnPersistenceId="apps.ind-mold.pages.program-sheets"
         createButtonText={t('app.ind-mold.programSheet.createButton')}
         onCreate={perms.canCreate ? () => setOpen(true) : undefined}
         columns={columns}

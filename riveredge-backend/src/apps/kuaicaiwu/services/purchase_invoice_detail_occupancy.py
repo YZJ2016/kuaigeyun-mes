@@ -184,6 +184,7 @@ async def rebuild_detail_purchase_invoice_occupancy(
     *,
     created_by: int | None = None,
     skip_pull_relation: bool = False,
+    enforce_open_candidates: bool = False,
 ) -> None:
     """按发票明细 quantity 重写入库收票占用（先软删该票占用，避免历史金额比例件数残留）。"""
     async with reuse_or_begin_transaction():
@@ -195,6 +196,7 @@ async def rebuild_detail_purchase_invoice_occupancy(
             created_by=created_by,
             skip_occupy_purge=True,
             skip_pull_relation=skip_pull_relation,
+            enforce_open_candidates=enforce_open_candidates,
         )
 
 
@@ -205,6 +207,7 @@ async def record_detail_purchase_invoice_occupancy(
     created_by: int | None = None,
     skip_occupy_purge: bool = False,
     skip_pull_relation: bool = False,
+    enforce_open_candidates: bool = False,
 ) -> None:
     invoice = await PurchaseInvoice.get_or_none(
         tenant_id=tenant_id, id=int(invoice_id), deleted_at__isnull=True
@@ -292,15 +295,17 @@ async def record_detail_purchase_invoice_occupancy(
             }
             for sid, amt, qty in slices
         ]
-        # 已保存发票的占用重建不能使用新开票候选：收票结束的行会从候选中排除。
-        # 仍按原入库行价税合计减其他发票占用校验，不放宽新开票入口的结束行门禁。
-        occ_svc = PurchaseReceiptLineFinanceOccupancyService()
-        gross_caps = await _line_gross_caps_for_receipt(tenant_id, receipt_id)
-        occupied = await occ_svc._sum_occupied_by_item(tenant_id, receipt_id, _KIND_INVOICE)
-        remaining_caps = {
-            sid: max(Decimal("0"), _q_money(gross - occupied.get(sid, Decimal("0"))))
-            for sid, gross in gross_caps.items()
-        }
+        # 新建明细发票走开放候选门禁（enforce_open_candidates=True），继续阻断已收完行；
+        # 仅在重建已保存发票占用时按原入库行价税合计减其他发票占用校验，以允许补写历史缺占用行。
+        remaining_caps = None
+        if not enforce_open_candidates:
+            occ_svc = PurchaseReceiptLineFinanceOccupancyService()
+            gross_caps = await _line_gross_caps_for_receipt(tenant_id, receipt_id)
+            occupied = await occ_svc._sum_occupied_by_item(tenant_id, receipt_id, _KIND_INVOICE)
+            remaining_caps = {
+                sid: max(Decimal("0"), _q_money(gross - occupied.get(sid, Decimal("0"))))
+                for sid, gross in gross_caps.items()
+            }
         await record_purchase_receipt_invoice_occupancy(
             tenant_id,
             receipt_id,

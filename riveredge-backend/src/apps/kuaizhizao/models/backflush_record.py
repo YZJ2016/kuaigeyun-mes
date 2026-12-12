@@ -53,7 +53,7 @@ class BackflushRecord(BaseModel):
     
     # 报工关联
     report_id = fields.IntField(description="报工记录ID")
-    report_quantity = fields.DecimalField(max_digits=18, decimal_places=4, description="报工数量")
+    report_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="报工数量")
     
     # 物料信息
     material_id = fields.IntField(description="物料ID")
@@ -70,8 +70,8 @@ class BackflushRecord(BaseModel):
     warehouse_type = fields.CharField(max_length=20, null=True, description="仓库类型")
     
     # 倒冲数量
-    bom_quantity = fields.DecimalField(max_digits=18, decimal_places=4, description="BOM单位用量")
-    backflush_quantity = fields.DecimalField(max_digits=18, decimal_places=4, description="倒冲数量")
+    bom_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="BOM单位用量")
+    backflush_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="倒冲数量")
     
     # 状态
     status = fields.CharField(

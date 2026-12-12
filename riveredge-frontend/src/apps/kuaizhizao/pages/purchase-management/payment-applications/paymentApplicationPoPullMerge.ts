@@ -11,7 +11,8 @@ export function mapPreviewLineToFormRow(
     preview?.sourceOrderAmount ?? line.sourceOrderAmount ?? line.source_order_amount ?? 0,
   );
   const defaultRequest = Number(line.requestAmount ?? line.request_amount ?? 0);
-  const requestAmount = maxRemaining > 0 ? maxRemaining : defaultRequest;
+  // preview 行金额已按订单行权重分摊且合计等于订单剩余额度；不能给每行都塞订单级额度。
+  const requestAmount = defaultRequest > 0 ? defaultRequest : maxRemaining;
   return {
     lineKind: line.lineKind ?? line.line_kind ?? 'prepayment',
     sourceType: line.sourceType ?? line.source_type,

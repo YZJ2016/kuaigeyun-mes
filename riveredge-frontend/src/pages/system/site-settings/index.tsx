@@ -88,6 +88,8 @@ import {
   LoginBackgroundLinesSettingsBlock,
   LoginBackgroundSettingsBlock,
   LoginFeatureSwitchesBlock,
+  LoginLeftAppearanceSettingsBlock,
+  LoginLogoDisplaySettingsBlock,
 } from '../../../components/login-page-editor';
 import {
   isLoginVisualLayerEnabled,
@@ -96,6 +98,10 @@ import {
   validateLoginVisualLayers,
 } from '../../../utils/loginVisualLayers';
 import { resolveLoginQuickProviders } from '../../../constants/loginQuickProviders';
+import {
+  DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+  DEFAULT_LOGIN_LOGO_HEIGHT,
+} from '../../../utils/loginPageAppearance';
 
 /**
  * 站点设置页面组件
@@ -145,6 +151,13 @@ function getInitialValuesFromConfigStore(
     login_decoration_lottie_enabled: configs.login_decoration_lottie_enabled !== false,
     login_background_lines_enabled: configs.login_background_lines_enabled !== false,
     login_background_enabled: configs.login_background_enabled !== false,
+    login_left_background_color: configs.login_left_background_color ?? undefined,
+    login_left_vignette_enabled: configs.login_left_vignette_enabled !== false,
+    login_left_text_color_mode: configs.login_left_text_color_mode ?? 'light',
+    login_left_content_width: configs.login_left_content_width ?? DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+    login_logo_circle_background_enabled: configs.login_logo_circle_background_enabled !== false,
+    login_logo_aspect_mode: configs.login_logo_aspect_mode ?? 'square',
+    login_logo_height: configs.login_logo_height ?? DEFAULT_LOGIN_LOGO_HEIGHT,
     icp_license: configs.icp_license ?? '',
     icp_license_en: configs.icp_license_en ?? '',
     login_theme_color: configs.login_theme_color ?? undefined,
@@ -222,6 +235,13 @@ const SITE_SETTINGS_LOGIN_PAGE_TAB_FIELDS = [
   'login_decoration_lottie_enabled',
   'login_background_lines_enabled',
   'login_background_enabled',
+  'login_left_background_color',
+  'login_left_vignette_enabled',
+  'login_left_text_color_mode',
+  'login_left_content_width',
+  'login_logo_circle_background_enabled',
+  'login_logo_aspect_mode',
+  'login_logo_height',
   'icp_license',
   'icp_license_en',
   'login_theme_color',
@@ -276,7 +296,7 @@ const SiteSettingsPage: React.FC = () => {
   const [logoUrl, setLogoUrl] = useState<string | undefined>(undefined);
   const [darkLogoFileList, setDarkLogoFileList] = useState<UploadFile[]>([]);
   const [darkLogoUrl, setDarkLogoUrl] = useState<string | undefined>(undefined);
-  const [logoEditTarget, setLogoEditTarget] = useState<'site_logo' | 'site_logo_dark'>('site_logo');
+  const [logoEditTarget, setLogoEditTarget] = useState<'site_logo' | 'site_logo_dark' | 'login_logo'>('site_logo');
   const [loginLogoFileList, setLoginLogoFileList] = useState<UploadFile[]>([]);
   const [loginLogoUrl, setLoginLogoUrl] = useState<string | undefined>(undefined);
   const [useCustomLoginLogo, setUseCustomLoginLogo] = useState(false);
@@ -332,6 +352,13 @@ const SiteSettingsPage: React.FC = () => {
   const loginDecorationLottieEnabledValue = Form.useWatch('login_decoration_lottie_enabled', form);
   const loginBackgroundLinesEnabledValue = Form.useWatch('login_background_lines_enabled', form);
   const loginBackgroundEnabledValue = Form.useWatch('login_background_enabled', form);
+  const loginLeftBackgroundColorValue = Form.useWatch('login_left_background_color', form);
+  const loginLeftVignetteEnabledValue = Form.useWatch('login_left_vignette_enabled', form);
+  const loginLeftTextColorModeValue = Form.useWatch('login_left_text_color_mode', form);
+  const loginLeftContentWidthValue = Form.useWatch('login_left_content_width', form);
+  const loginLogoCircleBackgroundEnabledValue = Form.useWatch('login_logo_circle_background_enabled', form);
+  const loginLogoAspectModeValue = Form.useWatch('login_logo_aspect_mode', form);
+  const loginLogoHeightValue = Form.useWatch('login_logo_height', form);
   const hasSiteLogoConfigured = Boolean(String(siteLogoValue ?? '').trim());
   const hasSiteLogoDarkConfigured = Boolean(String(siteLogoDarkValue ?? '').trim());
   const siteLogoPreviewMissing = hasSiteLogoConfigured && !logoUrl;
@@ -1018,6 +1045,13 @@ const SiteSettingsPage: React.FC = () => {
         login_decoration_lottie_enabled: setting.settings?.login_decoration_lottie_enabled !== false,
         login_background_lines_enabled: setting.settings?.login_background_lines_enabled !== false,
         login_background_enabled: setting.settings?.login_background_enabled !== false,
+        login_left_background_color: setting.settings?.login_left_background_color || undefined,
+        login_left_vignette_enabled: setting.settings?.login_left_vignette_enabled !== false,
+        login_left_text_color_mode: setting.settings?.login_left_text_color_mode ?? 'light',
+        login_left_content_width: setting.settings?.login_left_content_width ?? DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+        login_logo_circle_background_enabled: setting.settings?.login_logo_circle_background_enabled !== false,
+        login_logo_aspect_mode: setting.settings?.login_logo_aspect_mode ?? 'square',
+        login_logo_height: setting.settings?.login_logo_height ?? DEFAULT_LOGIN_LOGO_HEIGHT,
         icp_license: setting.settings?.icp_license || '',
         icp_license_en: setting.settings?.icp_license_en || '',
         login_theme_color: setting.settings?.login_theme_color || undefined,
@@ -1125,11 +1159,29 @@ const SiteSettingsPage: React.FC = () => {
   const handleCropConfirm = async (croppedImageBlob: Blob) => {
     const fieldKey = logoEditTarget;
     const isDark = fieldKey === 'site_logo_dark';
+    const isLoginLogo = fieldKey === 'login_logo';
     try {
       const croppedFile = new File([croppedImageBlob], selectedImageFile?.name || 'logo.png', {
         type: 'image/png',
         lastModified: Date.now(),
       });
+
+      if (isLoginLogo) {
+        setCropModalVisible(false);
+        setSelectedImageFile(null);
+        const response: FileUploadResponse = await uploadFile(croppedFile, {
+          category: 'site-logo',
+          description: t('pages.system.siteSettings.loginLogo'),
+        });
+        if (!response.uuid) {
+          throw new Error(t('pages.system.siteSettings.uploadFailed'));
+        }
+        invalidateSiteLogoPreviewCache(response.uuid);
+        form.setFieldsValue({ login_logo: response.uuid });
+        await loadLoginLogoPreview(response.uuid);
+        messageApi.success(t('pages.system.siteSettings.loginLogoUploadSuccess'));
+        return;
+      }
 
       const localPreviewUrl = URL.createObjectURL(croppedFile);
       if (isDark) {
@@ -1195,7 +1247,12 @@ const SiteSettingsPage: React.FC = () => {
         throw new Error(t('pages.system.siteSettings.uploadFailed'));
       }
     } catch (error: any) {
-      messageApi.error(error.message || t('pages.system.siteSettings.logoUploadFailed'));
+      messageApi.error(
+        error.message ||
+          (isLoginLogo
+            ? t('pages.system.siteSettings.loginLogoUploadFailed')
+            : t('pages.system.siteSettings.logoUploadFailed')),
+      );
     }
   };
 
@@ -1328,28 +1385,15 @@ const SiteSettingsPage: React.FC = () => {
     }
   };
 
-  const handleLoginLogoUpload: UploadProps['beforeUpload'] = async (file) => {
-    try {
-      if (!file.type.startsWith('image/')) {
-        messageApi.error(t('pages.system.siteSettings.selectImage'));
-        return Upload.LIST_IGNORE;
-      }
-      const response = await uploadFile(file as File, {
-        category: 'site-logo',
-        description: t('pages.system.siteSettings.loginLogo'),
-      });
-      if (!response.uuid) {
-        messageApi.error(t('pages.system.siteSettings.uploadFailed'));
-        return Upload.LIST_IGNORE;
-      }
-      form.setFieldsValue({ login_logo: response.uuid });
-      await loadLoginLogoPreview(response.uuid);
-      messageApi.success(t('pages.system.siteSettings.loginLogoUploadSuccess'));
-      return Upload.LIST_IGNORE;
-    } catch (error: any) {
-      messageApi.error(error?.message || t('pages.system.siteSettings.loginLogoUploadFailed'));
+  const handleLoginLogoUpload: UploadProps['beforeUpload'] = (file) => {
+    if (!file.type.startsWith('image/')) {
+      messageApi.error(t('pages.system.siteSettings.selectImage'));
       return Upload.LIST_IGNORE;
     }
+    setLogoEditTarget('login_logo');
+    setSelectedImageFile(file);
+    setCropModalVisible(true);
+    return false;
   };
 
   const handleClearLoginLogo = () => {
@@ -1497,6 +1541,13 @@ const SiteSettingsPage: React.FC = () => {
           login_decoration_lottie_enabled: values.login_decoration_lottie_enabled,
           login_background_lines_enabled: values.login_background_lines_enabled,
           login_background_enabled: values.login_background_enabled,
+          login_left_background_color: values.login_left_background_color ?? null,
+          login_left_vignette_enabled: values.login_left_vignette_enabled,
+          login_left_text_color_mode: values.login_left_text_color_mode,
+          login_left_content_width: values.login_left_content_width,
+          login_logo_circle_background_enabled: values.login_logo_circle_background_enabled,
+          login_logo_aspect_mode: values.login_logo_aspect_mode,
+          login_logo_height: values.login_logo_height,
           icp_license: values.icp_license,
           icp_license_en: values.icp_license_en,
           login_theme_color: values.login_theme_color,
@@ -1626,6 +1677,13 @@ const SiteSettingsPage: React.FC = () => {
           login_decoration_lottie_enabled: null,
           login_background_lines_enabled: null,
           login_background_enabled: null,
+          login_left_background_color: null,
+          login_left_vignette_enabled: null,
+          login_left_text_color_mode: null,
+          login_left_content_width: null,
+          login_logo_circle_background_enabled: null,
+          login_logo_aspect_mode: null,
+          login_logo_height: null,
           icp_license: '',
           icp_license_en: '',
           login_theme_color: '',
@@ -2337,6 +2395,13 @@ const SiteSettingsPage: React.FC = () => {
                         decorationLottieEnabled={loginDecorationPreviewMode === 'lottie'}
                         backgroundEnabled={backgroundLayerEnabled}
                         backgroundLinesEnabled={backgroundLinesLayerEnabled}
+                        leftBackgroundColor={loginLeftBackgroundColorValue}
+                        vignetteEnabled={loginLeftVignetteEnabledValue !== false}
+                        textColorMode={loginLeftTextColorModeValue}
+                        contentWidth={loginLeftContentWidthValue}
+                        logoCircleBackgroundEnabled={loginLogoCircleBackgroundEnabledValue !== false}
+                        logoAspectMode={loginLogoAspectModeValue}
+                        logoHeight={loginLogoHeightValue}
                       />
                     </div>
                   </>
@@ -2356,11 +2421,13 @@ const SiteSettingsPage: React.FC = () => {
                         Boolean(loginLogoUrl || String(loginLogoValue || '').trim())
                       }
                     />
+                    <LoginLogoDisplaySettingsBlock />
                     <LoginLocaleSettingsFields
                       key={loginPreviewLocale}
                       locale={loginPreviewLocale}
                       variant="site"
                     />
+                    <LoginLeftAppearanceSettingsBlock />
                     <LoginDecorationKindSettingsBlock
                       variant="site"
                       onAtLeastOneRequired={warnLoginVisualLayerAtLeastOne}
@@ -2639,7 +2706,7 @@ const SiteSettingsPage: React.FC = () => {
         open={cropModalVisible}
         title={t('pages.system.siteSettings.cropTitle')}
         image={selectedImageFile}
-        defaultShape="rect"
+        defaultShape={loginLogoAspectModeValue === 'original' ? 'free' : 'rect'}
         onCancel={handleCropCancel}
         onConfirm={handleCropConfirm}
       />

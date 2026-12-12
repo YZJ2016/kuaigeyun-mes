@@ -34,7 +34,7 @@ from apps.kuaicaiwu.services.invoice_concurrent_settlement import (
 )
 from apps.kuaizhizao.api.pull_query_params import PullQueryDateFrom, PullQueryDateTo
 from apps.kuaicaiwu.services.sales_invoice_service import SalesInvoiceService
-from infra.exceptions.exceptions import BusinessLogicError
+from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from core.api.deps.access import AuthContext, ensure_permission_codes, require_permission_codes
 from core.api.deps.deps import get_current_tenant
 from core.services.authorization.permission_policy_service import PermissionPolicyService
@@ -750,6 +750,52 @@ async def get_sales_invoice(
     """获取销售发票详情（含明细行）"""
     invoice = await _get_or_404(tenant_id, id)
     return await _serialize_detail(tenant_id, current_user.id, invoice)
+
+
+@router.get("/{id}/print", summary="打印销售发票")
+async def print_sales_invoice(
+    id: int,
+    template_code: Optional[str] = Query(None, description="打印模板代码"),
+    template_uuid: Optional[str] = Query(None, description="打印模板UUID"),
+    output_format: str = Query("html", description="输出格式"),
+    response_format: str = Query("json", description="响应格式"),
+    _auth: object = Depends(require_permission_codes("kuaicaiwu:sales-invoice:print")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """打印销售发票（统一打印模板渲染）"""
+    import base64
+
+    from apps.kuaizhizao.services.print_service import DocumentPrintService
+    from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+    try:
+        result = await DocumentPrintService().print_document(
+            tenant_id=tenant_id,
+            document_type="sales_invoice",
+            document_id=id,
+            template_code=template_code,
+            template_uuid=template_uuid,
+            output_format=output_format,
+        )
+    except NotFoundError as e:
+        raise _http_exception_with_trace(404, str(e), "/sales-invoices/{id}/print", tenant_id) from e
+    except (ValidationError, BusinessLogicError) as e:
+        raise _http_exception_with_trace(400, str(e), "/sales-invoices/{id}/print", tenant_id) from e
+
+    if (
+        (output_format or "html").lower() == "pdf"
+        and (response_format or "json").lower() in {"pdf", "binary", "raw"}
+        and result.get("mime_type") == "application/pdf"
+    ):
+        raw = base64.b64decode(result.get("content") or "")
+        return Response(
+            content=raw,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="sales-invoice-{id}.pdf"'},
+        )
+    if response_format == "html":
+        return HTMLResponse(content=result.get("content", ""), status_code=200)
+    return JSONResponse(content=result, status_code=200)
 
 
 @router.put("/{id}", response_model=SalesInvoiceResponse)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 
 from tortoise.expressions import Q
@@ -23,7 +24,10 @@ from apps.master_data.schemas.master_data_sync import (
     MasterDataSyncFromSourceOut,
     MasterDataSyncFromSourceRequest,
 )
-from apps.master_data.services.material_service import _normalize_material_units_json
+from apps.master_data.services.material_service import (
+    _normalize_material_units_json,
+    _normalize_trade_unit_scenarios_on_write,
+)
 from apps.kuaiconnect.services.inbound_sync.master_data_sync_common import (
     attach_sync_fetch_meta,
     cell_str,
@@ -42,14 +46,16 @@ from apps.kuaiconnect.services.inbound_sync.master_data_sync_common import (
 from apps.kuaiconnect.services.inbound_sync.sync_binding_sources import fetch_mapped_rows_from_sources
 
 
-def _coerce_int_positive(raw: object, default: int = 1) -> int:
+def _coerce_int_positive(raw: object) -> Optional[int]:
+    if raw in (None, "") or isinstance(raw, bool):
+        return None
     try:
-        val = int(raw if raw not in (None, "") else default)
-    except (TypeError, ValueError):
-        val = default
-    if val <= 0:
-        return default
-    return val
+        val = Decimal(str(raw))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not val.is_finite() or val <= 0 or val != val.to_integral_value():
+        return None
+    return int(val)
 
 
 def _conversion_type_from_kingdee(raw: object) -> Tuple[str, bool]:
@@ -75,8 +81,12 @@ def _build_aux_unit_row(mapped: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]
         if unknown_conv:
             return row, f"辅单位 {unit_code} 换算类型 {cell_str(conv_raw)!r} 未识别，已按固定换算处理"
         return row, None
-    row["numerator"] = _coerce_int_positive(mapped.get("numerator"), 1)
-    row["denominator"] = _coerce_int_positive(mapped.get("denominator"), 1)
+    numerator = _coerce_int_positive(mapped.get("numerator"))
+    denominator = _coerce_int_positive(mapped.get("denominator"))
+    if numerator is None or denominator is None:
+        return None, f"辅单位 {unit_code} 固定换算分子/分母必须为正整数"
+    row["numerator"] = numerator
+    row["denominator"] = denominator
     if unknown_conv:
         return row, f"辅单位 {unit_code} 换算类型 {cell_str(conv_raw)!r} 未识别，已按固定换算处理"
     return row, None
@@ -321,7 +331,10 @@ class MaterialMultiUnitSyncService:
                 existing_units = material.units if isinstance(material.units, dict) else {}
                 payload = dict(existing_units)
                 payload["units"] = list(aux_by_unit.values())
-                normalized = _normalize_material_units_json(payload)
+                normalized = _normalize_trade_unit_scenarios_on_write(
+                    _normalize_material_units_json(payload),
+                    material.base_unit,
+                )
                 if normalized == material.units:
                     skipped += 1
                     continue

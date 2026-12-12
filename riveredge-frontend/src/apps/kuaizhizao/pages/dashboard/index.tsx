@@ -20,7 +20,7 @@ import {
 import { mesDashboardService } from '../../services/dashboard';
 import { UniDashboard } from '../../../../components/uni-dashboard';
 import dayjs from 'dayjs';
-import { formatDateTime } from '../../../../utils/format';
+import { formatDateTime, formatWanCompactQuantity } from '../../../../utils/format';
 import { useTranslation } from 'react-i18next';
 
 const { Text, Title, Link } = Typography;
@@ -173,7 +173,7 @@ const MESDashboard: React.FC = () => {
                             <Space separator={<Divider orientation="vertical" />}>
                               <span>合格: <Text type="success">{item.qualified_quantity}</Text></span>
                               <span>异常: <Text type="danger">{item.unqualified_quantity}</Text></span>
-                              <span>任务数: {item.task_count}</span>
+                              <span>任务数: {formatWanCompactQuantity(item.task_count)}</span>
                             </Space>
                           }
                         />

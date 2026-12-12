@@ -160,7 +160,7 @@ const SOURCE_TYPE_NODE_COLORS: Record<string, { bg: string; border: string }> = 
 function formatBomNodeQuantity(qty: unknown): string {
   const n = Number(qty ?? 1);
   if (!Number.isFinite(n) || n <= 0) return '1';
-  return formatQuantity(n);
+  return Number(n.toFixed(6)).toString();
 }
 
 function resolveBomNodeDisplayLabel(data: Record<string, unknown> | undefined | null): string {
@@ -3047,8 +3047,9 @@ const BOMDesignerPage: React.FC = () => {
               {t('app.master-data.bom.baseQuantity')}
             </span>
             <InputNumber
-              min={0.0001}
-              precision={4}
+              min={0.000001}
+              precision={6}
+              step={0.000001}
               value={bomBaseQuantity}
               disabled={isReadOnly}
               style={{ width: 120 }}
@@ -3527,14 +3528,15 @@ const BOMDesignerPage: React.FC = () => {
                     label={t('common.quantity')}
                     rules={[
                       { required: true, message: t('app.master-data.bom.quantityRequired') },
-                      { type: 'number', min: 0.0001, message: t('app.master-data.bom.quantityMin') },
+                      { type: 'number', min: 0.000001, message: t('app.master-data.bom.quantityMin') },
                     ]}
                   >
                     <InputNumber
                       placeholder={t('app.master-data.bom.quantityPlaceholder')}
-                      precision={4}
+                      precision={6}
+                      step={0.000001}
                       style={{ width: '100%' }}
-                      min={0.0001}
+                      min={0.000001}
                     />
                   </Form.Item>
                 </Col>

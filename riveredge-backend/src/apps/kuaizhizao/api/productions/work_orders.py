@@ -446,7 +446,7 @@ async def get_work_order_statistics(
 
 # 工单可排序字段白名单（防止注入）
 WORK_ORDER_SORTABLE_FIELDS = frozenset({
-    "code", "name", "product_code", "product_name", "quantity",
+    "id", "code", "name", "product_code", "product_name", "quantity",
     "status", "priority", "production_mode", "sales_order_code",
     "planned_start_date", "planned_end_date", "actual_start_date", "actual_end_date",
     "completed_quantity", "qualified_quantity", "created_at", "updated_at",
@@ -493,6 +493,10 @@ async def list_work_orders(
         True,
         description="是否计算当前页完工下推进度（方案质检口径，较重；首屏可传 false）",
     ),
+    unfinished_only: bool = Query(
+        False,
+        description="仅查询未完结工单树（草稿/已下达/执行中，并包含拆分主单作为子单容器）",
+    ),
     column_filters: Optional[str] = Query(None, description="列筛选 JSON（高级搜索）"),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
@@ -538,6 +542,7 @@ async def list_work_orders(
             include_readiness=include_readiness,
             include_scores=include_scores,
             include_downstream_push_progress=include_downstream_push_progress,
+            unfinished_only=unfinished_only,
             column_filters=column_filters,
         )
         page = {

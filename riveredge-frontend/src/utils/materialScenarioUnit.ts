@@ -10,7 +10,7 @@ type MaterialUnitLike = Pick<Material, 'baseUnit' | 'units'> & {
   units?: MaterialUnits | string | null;
 };
 
-const SCENARIO_KEYS: MaterialScenario[] = ['purchase', 'sale', 'production', 'inventory'];
+const PERSISTED_SCENARIO_KEYS: Array<'production' | 'inventory'> = ['production', 'inventory'];
 
 function readBaseUnit(material?: MaterialUnitLike | null): string {
   return String(material?.baseUnit ?? material?.base_unit ?? '').trim();
@@ -54,7 +54,7 @@ function collectAllowedUnits(baseUnit: string, unitsCfg?: MaterialUnits): Set<st
 
 /**
  * 裁掉已不在「基础单位+辅助单位」集合中的场景映射。
- * 无辅助单位时场景区会隐藏，须清空残留的 production/purchase/sale，否则工单仍读旧吨。
+ * 无辅助单位时场景区会隐藏，须清空残留的 production；purchase/sale 不再作为可持久化场景单位。
  */
 export function pruneMaterialScenarioUnits(
   baseUnit: string,
@@ -65,7 +65,7 @@ export function pruneMaterialScenarioUnits(
   const allowed = collectAllowedUnits(String(baseUnit ?? '').trim(), unitsCfg ?? undefined);
   const next: NonNullable<MaterialUnits['scenarios']> = {};
   const scenarios = unitsCfg?.scenarios ?? {};
-  for (const key of SCENARIO_KEYS) {
+  for (const key of PERSISTED_SCENARIO_KEYS) {
     const raw = scenarios[key];
     if (raw == null) continue;
     const unit = String(raw).trim();
@@ -89,6 +89,9 @@ export function resolveMaterialScenarioUnit(
       const allowed = collectAllowedUnits(baseUnit, unitsCfg);
       if (allowed.has(unit)) return unit;
     }
+    return baseUnit;
+  }
+  if (scenario === 'purchase' || scenario === 'sale') {
     return baseUnit;
   }
 
@@ -253,7 +256,11 @@ export function resolveWorkOrderFormQuantity(
     return Number.isFinite(value) ? value : undefined;
   }
 
-  const displayRaw = record.display_quantity ?? record.displayQuantity;
+  const displayRaw =
+    (record as { display_quantity?: number | string; displayQuantity?: number | string })
+      .display_quantity ??
+    (record as { display_quantity?: number | string; displayQuantity?: number | string })
+      .displayQuantity;
   if (displayRaw != null && displayRaw !== '') {
     const display = Number(displayRaw);
     if (Number.isFinite(display)) return display;

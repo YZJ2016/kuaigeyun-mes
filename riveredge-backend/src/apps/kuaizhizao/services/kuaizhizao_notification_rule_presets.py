@@ -83,7 +83,7 @@ KUAIZHIZAO_NOTIFICATION_RULE_PRESETS: List[Dict[str, Any]] = [
     },
     {
         "id": "kz_preset_sales_review_issued",
-        "scene_name": "订单评审已下达",
+        "scene_name": "合同评审已下达",
         "trigger_document": DOC_SALES_REVIEW,
         "trigger_action": ACTION_ISSUED,
         "template_code": "KZ_SALES_REVIEW_ISSUED",
@@ -92,7 +92,7 @@ KUAIZHIZAO_NOTIFICATION_RULE_PRESETS: List[Dict[str, Any]] = [
     },
     {
         "id": "kz_preset_sales_review_rejected",
-        "scene_name": "订单评审已驳回",
+        "scene_name": "合同评审已驳回",
         "trigger_document": DOC_SALES_REVIEW,
         "trigger_action": ACTION_REJECTED,
         "template_code": "KZ_SALES_REVIEW_REJECTED",
@@ -101,7 +101,7 @@ KUAIZHIZAO_NOTIFICATION_RULE_PRESETS: List[Dict[str, Any]] = [
     },
     {
         "id": "kz_preset_sales_review_passed",
-        "scene_name": "订单评审已通过",
+        "scene_name": "合同评审已通过",
         "trigger_document": DOC_SALES_REVIEW,
         "trigger_action": ACTION_PASSED,
         "template_code": "KZ_SALES_REVIEW_PASSED",

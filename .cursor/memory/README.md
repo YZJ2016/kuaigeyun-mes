@@ -54,6 +54,8 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 通知仓库 504、服务器暂时不可用、NestedTransaction 死锁 | `features/notify-warehouse-nested-tx-deadlock.md` |
 | BOM 外领料、allow_non_bom_production_issue、工单取单加料 | `features/non-bom-production-picking.md` |
 | 企业微信、消息提醒推企微、push wecom、站内信不进企微 | `features/wecom-push-from-pc-messages.md` |
+| 审批完成重复通知、通知漏发补投、dedupe_key、core_message_logs outbox | `features/approval-completion-notification-outbox.md` |
+| UniTable 返回保留查询页码、reset 不复活旧查询、disableListReturnState | `features/unitable-list-return-state.md` |
 | 单位/物料同步串扰、单位写成物料编码、query_measureunits | `features/unit-material-sync-decouple.md` |
 | 单位显示成编码、库存/工单见吨(T)、MaterialUnitLabel、单位名称 | `features/material-unit-display-name.md` |
 | 来源类型转换没生效、FErpClsID、source_type 仍 Buy | `features/sync-material-source-type-conversion.md` |
@@ -311,10 +313,12 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/audit-revoke-reopen-final-node.md` | 撤销审核重开终审节点待再审 | approval | 已交付 |
 | `features/approval-flow-withdraw-revoke-policy.md` | 审批流撤回/反审设计器与身份门控 | approval | 已交付 |
 | `features/mobile-approval-uni-audit-parity.md` | 手机审批中心与 PC getApprovalStatus/uni-audit | mobile, approval | 已交付 |
+| `features/approval-completion-notification-outbox.md` | 审批完成通知 outbox 与分钟补投 | approval | 已交付 |
+| `features/unitable-list-return-state.md` | UniTable 中央列表返回状态 | pc-unitable | 已交付 |
 | `features/audit-reject-targets.md` | 驳回上一级/制单人 reject_target | approval, UniAudit | 已交付 |
 | `features/purchase-order-buyer-amount-edit.md` | 采购订单采购员默认与金额单价互算 | mes-purchase | 已交付 |
 | `features/purchase-requisition-line-delivery-carry.md` | 采购申请表头到货日带入行且行必填 | mes-purchase | 已交付 |
-| `features/purchase-requisition-open-quantity-draft-handoff.md` | 申请实际余量与采购订单草稿队列 | mes-purchase | 代码已实现，待业务联调 |
+| `features/purchase-requisition-open-quantity-draft-handoff.md` | 申请实际余量与采购订单草稿队列 | mes-purchase | 代码已交付，浏览器联验开放 |
 | `features/purchase-requisition-lifecycle-pin-mode-a.md` | 采购申请 Mode A 钉住草稿/驳回筛空 | mes-purchase | 已交付 |
 | `features/inbound-confirm-preview-warehouse-display.md` | 入库确认预览仓库走回显不拦确认 | mes-warehouse | 已交付 |
 | `features/modal-portal-click-isolation.md` | Modal Portal 点击不穿透底层 | modal / portal | 已交付 |

@@ -53,7 +53,7 @@ class BackflushService(AppBaseService[BackflushRecord]):
         self,
         tenant_id: int,
         product_id: int,
-        report_quantity: float,
+        report_quantity: Any,
         *,
         work_order: Optional[WorkOrder] = None,
     ) -> List[Dict[str, Any]]:
@@ -84,17 +84,17 @@ class BackflushService(AppBaseService[BackflushRecord]):
         from apps.kuaizhizao.utils.issue_method_resolver import is_backflush_material
 
         consumption_list = []
-        qty = float(report_quantity or 0)
+        qty = Decimal(str(report_quantity or 0))
         for req in requirements:
             if not is_backflush_material(getattr(req, "issue_method", None), req.component_type):
                 continue
-            gross = float(req.gross_requirement or 0)
+            gross = Decimal(str(req.gross_requirement or 0))
             consumption_list.append({
                 "component_id": req.component_id,
                 "component_code": req.component_code,
                 "component_name": req.component_name,
                 "component_type": req.component_type,
-                "bom_quantity": (gross / qty) if qty else 0,
+                "bom_quantity": (gross / qty) if qty else Decimal("0"),
                 "required_quantity": gross,
                 "unit": req.unit or "件",
             })
@@ -262,7 +262,7 @@ class BackflushService(AppBaseService[BackflushRecord]):
         tenant_id: int,
         work_order_id: int,
         report_id: int,
-        report_quantity: float,
+        report_quantity: Any,
         operation_id: Optional[int] = None,
         operation_code: Optional[str] = None,
         processed_by: Optional[int] = None

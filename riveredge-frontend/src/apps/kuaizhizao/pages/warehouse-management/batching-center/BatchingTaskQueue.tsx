@@ -1438,7 +1438,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
                 <Alert
                   type="warning"
                   showIcon
-                  message={
+                  title={
                     callSourceUnresolvedMessage
                       ? t('app.kuaizhizao.batchingCenter.sourceWarehouseMissingWithReason', {
                           reason: callSourceUnresolvedMessage,

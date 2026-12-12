@@ -90,6 +90,8 @@ async def test_delete_purchase_order_relation_failure_does_not_soft_delete():
     order = SimpleNamespace(id=3, order_code="PO-1")
     order_update = AsyncMock()
     item_delete = AsyncMock()
+    item_query = _qs()
+    item_query.delete = item_delete
     rel_svc = MagicMock()
     rel_svc.delete_relation = AsyncMock(side_effect=RuntimeError("relation delete failed"))
     svc = PurchaseService()
@@ -113,7 +115,7 @@ async def test_delete_purchase_order_relation_failure_does_not_soft_delete():
         ),
         patch(
             "apps.kuaizhizao.models.document_relation.DocumentRelation.filter",
-            return_value=_qs(rows=[SimpleNamespace(id=11)]),
+            return_value=_qs(rows=[SimpleNamespace(id=11, source_type="purchase_requisition")]),
         ),
         patch(
             "apps.kuaizhizao.services.document_relation_new_service.DocumentRelationNewService",
@@ -121,7 +123,7 @@ async def test_delete_purchase_order_relation_failure_does_not_soft_delete():
         ),
         patch(
             "apps.kuaizhizao.services.purchase_service.PurchaseOrderItem.filter",
-            return_value=MagicMock(delete=item_delete),
+            return_value=item_query,
         ),
         patch(
             "apps.kuaizhizao.services.purchase_service.PurchaseOrder.filter",
@@ -164,7 +166,7 @@ async def test_delete_purchase_order_missing_relation_row_still_soft_deletes():
         ),
         patch(
             "apps.kuaizhizao.models.document_relation.DocumentRelation.filter",
-            return_value=_qs(rows=[SimpleNamespace(id=11)]),
+            return_value=_qs(rows=[SimpleNamespace(id=11, source_type="purchase_requisition")]),
         ),
         patch(
             "apps.kuaizhizao.services.document_relation_new_service.DocumentRelationNewService",

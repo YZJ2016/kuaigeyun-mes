@@ -28,9 +28,9 @@ class SemiFinishedGoodsReceiptItem(
     material_spec = fields.CharField(max_length=200, null=True, description="物料规格")
     material_unit = fields.CharField(max_length=20, description="物料单位")
 
-    receipt_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="入库数量")
-    qualified_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="合格数量")
-    unqualified_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="不合格数量")
+    receipt_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="入库数量")
+    qualified_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="合格数量")
+    unqualified_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="不合格数量")
 
     warehouse_id = fields.IntField(null=True, description="行入库仓库ID")
     warehouse_name = fields.CharField(max_length=100, null=True, description="行入库仓库名称")

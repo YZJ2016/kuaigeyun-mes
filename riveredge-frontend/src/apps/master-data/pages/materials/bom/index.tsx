@@ -181,6 +181,29 @@ function upsertMaterialsById(prev: Material[], incoming: Material[]): Material[]
   return Array.from(map.values());
 }
 
+/** BOM 6位精度展示：保留最多6位有效小数并去尾零，不受通用数量 2-4 位小数配置截断。 */
+function formatBomPrecisionQuantity(value: unknown): string {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '0';
+  return Number(num.toFixed(6)).toString();
+}
+
+/** 导入数量的有效小数位；尾随零不计，兼容科学计数法（含如 10e-7 = 0.000001）。 */
+function importDecimalPlaces(raw: string): number | null {
+  const text = raw.replace(/,/g, '').trim().toLowerCase();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/.test(text)) return null;
+  const [coefficient, exponentText] = text.split('e');
+  const exponent = exponentText ? Number(exponentText) : 0;
+  const unsigned = coefficient.replace(/^[+-]/, '');
+  const [intPart = '', fracPart = ''] = unsigned.split('.');
+  const combinedDigits = `${intPart}${fracPart}`;
+  if (/^0*$/.test(combinedDigits)) return 0;
+  const trimmedCombined = combinedDigits.replace(/0+$/, '');
+  const trailingZerosRemoved = combinedDigits.length - trimmedCombined.length;
+  const effectiveExponent = exponent + trailingZerosRemoved - fracPart.length;
+  return Math.max(0, -effectiveExponent);
+}
+
 interface BOMVersionHistoryRow {
   version: string;
   materialId: number;
@@ -2509,9 +2532,16 @@ const BOMPage: React.FC = () => {
         }
 
         // 解析数量
-        const quantity = parseFloat(quantityStr);
+        const quantity = parseFloat(quantityStr.replace(/,/g, ''));
         if (isNaN(quantity) || quantity <= 0) {
           errors.push(`第 ${rowIndex + 3} 行：子件数量必须是大于0的数字`);
+          return;
+        }
+        const quantityDecimalPlaces = importDecimalPlaces(quantityStr);
+        if (quantityDecimalPlaces == null || quantityDecimalPlaces > 6) {
+          errors.push(
+            t('app.master-data.bom.importChildQuantityMaxSixDecimals', { row: rowIndex + 3 }),
+          );
           return;
         }
 
@@ -2555,6 +2585,13 @@ const BOMPage: React.FC = () => {
           const parsedBaseQty = parseFloat(baseQuantityStr.replace(/,/g, ''));
           if (isNaN(parsedBaseQty) || parsedBaseQty <= 0) {
             errors.push(`第 ${rowIndex + 3} 行：基准数量必须是大于0的数字`);
+            return;
+          }
+          const baseDecimalPlaces = importDecimalPlaces(baseQuantityStr);
+          if (baseDecimalPlaces == null || baseDecimalPlaces > 6) {
+            errors.push(
+              t('app.master-data.bom.importBaseQuantityMaxSixDecimals', { row: rowIndex + 3 }),
+            );
             return;
           }
           baseQuantity = parsedBaseQty;
@@ -4034,12 +4071,13 @@ const BOMPage: React.FC = () => {
               <ProFormDigit
                 name="baseQuantity"
                 label={t('app.master-data.bom.baseQuantity')}
-                min={0.0001}
+                min={0.000001}
                 rules={[
                   { required: true, message: t('app.master-data.bom.baseQuantityRequired') },
                 ]}
                 fieldProps={{
-                  precision: 4,
+                  precision: 6,
+                  step: 0.000001,
                   style: { width: '100%' },
                 }}
                 extra={t('app.master-data.bom.baseQuantityTooltip')}
@@ -4232,16 +4270,17 @@ const BOMPage: React.FC = () => {
                   name={[index, 'quantity']}
                   rules={[
                     { required: true, message: t('app.master-data.bom.quantityRequiredMsg') },
-                    { type: 'number', min: 0.0001, message: t('app.master-data.bom.quantityMinMsg') },
+                    { type: 'number', min: 0.000001, message: t('app.master-data.bom.quantityMinMsg') },
                   ]}
                   style={{ margin: 0 }}
                 >
                   <InputNumber
                     placeholder={t('app.master-data.bom.quantityPlaceholderShort')}
-                    precision={4}
+                    precision={6}
+                    step={0.000001}
                     size={DOCUMENT_DETAIL_CONTROL_SIZE}
                     style={{ width: '100%' }}
-                    min={0.0001}
+                    min={0.000001}
                   />
                 </AntForm.Item>
               ),
@@ -5784,10 +5823,11 @@ const BOMPage: React.FC = () => {
             placeholder={t('app.master-data.bom.parentQuantityPlaceholder')}
             rules={[
               { required: true, message: t('app.master-data.bom.parentQuantityRequired') },
-              { type: 'number', min: 0.0001, message: t('app.master-data.bom.parentQuantityMin') },
+              { type: 'number', min: 0.000001, message: t('app.master-data.bom.parentQuantityMin') },
             ]}
             fieldProps={{
-              precision: 4,
+              precision: 6,
+              step: 0.000001,
               style: { width: '100%' },
             }}
             extra={t('app.master-data.bom.parentQuantityExtra')}
@@ -5874,7 +5914,7 @@ const BOMPage: React.FC = () => {
                                 </div>
                                 <div>
                                   <span style={{ color: '#999' }}>{t('app.master-data.bom.unitQuantityLabel')}</span>
-                                  <span style={{ marginLeft: 8 }}>{formatQuantity(component.unitQuantity)} {component.unit || ''}</span>
+                                  <span style={{ marginLeft: 8 }}>{formatBomPrecisionQuantity(component.unitQuantity)} {component.unit || ''}</span>
                                 </div>
                                 {component.wasteRate > 0 && (
                                   <div>
@@ -5885,7 +5925,7 @@ const BOMPage: React.FC = () => {
                                 <div>
                                   <span style={{ color: '#999' }}>{t('app.master-data.bom.actualQuantityLabel')}</span>
                                   <span style={{ marginLeft: 8, fontWeight: 500, color: '#52c41a', fontSize: '16px' }}>
-                                    {formatQuantity(component.actualQuantity)} {component.unit || ''}
+                                    {formatBomPrecisionQuantity(component.actualQuantity)} {component.unit || ''}
                                   </span>
                                 </div>
                                 {(component.wasteRate > 0 || (quantityResult.baseQuantity ?? 1) !== 1) && (
@@ -5893,10 +5933,10 @@ const BOMPage: React.FC = () => {
                                     {t('app.master-data.bom.quantityCalcFormula', {
                                       line: component.lineQuantity,
                                       base: component.baseQuantity,
-                                      unit: formatQuantity(component.unitQuantity),
+                                      unit: formatBomPrecisionQuantity(component.unitQuantity),
                                       parent: quantityResult.parentQuantity,
                                       rate: component.wasteRate,
-                                      actual: formatQuantity(component.actualQuantity),
+                                      actual: formatBomPrecisionQuantity(component.actualQuantity),
                                     })}
                                   </div>
                                 )}

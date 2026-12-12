@@ -37,6 +37,7 @@ import {
 } from '../../../../../hooks/useDocumentCapabilities';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useToolbarSyncPushFlags } from '../../../../../hooks/useToolbarSyncPushFlags';
+import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
 import { formatBusinessDateOnly, formatDateTimeBySiteSetting, formatQuantity } from '../../../../../utils/format';
 import { getOrderChangeLifecycle } from '../../../utils/orderChangeLifecycle';
 import { renderDocumentAmountDisplay } from '../../../utils/documentFieldDisplay';
@@ -207,11 +208,18 @@ function SalesOrderDetailView({
   const leaveToList = useLeaveFormTab(SALES_ORDER_LIST_PATH);
   const linked = useLinkedDocumentDetail();
   const { order, tracking, handlePrintSalesOrder } = useSalesOrderDetailContext();
+  const { fullChainEnabled, fullChainShowCreatedAt, operationLogEnabled } = useDetailDrawerFeatures();
   const salesOrderPerms = useResourcePermissions('kuaizhizao:sales-order');
   const changePerms = useResourcePermissions('kuaizhizao:sales-order-change');
   const gates = useSalesOrderCapabilities(order, salesOrderPerms, t);
   const syncFlags = useToolbarSyncPushFlags('sales');
   const [activeTab, setActiveTab] = useState('basic');
+
+  useEffect(() => {
+    if (!fullChainEnabled && activeTab === 'chain') {
+      setActiveTab('basic');
+    }
+  }, [activeTab, fullChainEnabled]);
   const [stockView, setStockView] = useState<'lines' | 'warehouses'>('lines');
   const [changes, setChanges] = useState<SalesOrderChange[]>([]);
   const [changesLoading, setChangesLoading] = useState(false);
@@ -1166,28 +1174,34 @@ function SalesOrderDetailView({
           <div style={{ minHeight: 120 }} />
         ),
     },
-    {
-      key: 'chain',
-      label: t('app.kuaizhizao.salesOrder.detailPage.tabChain'),
-      children:
-        activeTab === 'chain' && order.id != null ? (
-          <div style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <div style={{ flexShrink: 0 }}>
-              <SalesOrderDetailCollaborationPane />
-            </div>
-            <DetailDrawerInlineFullChain
-              documentType="sales_order"
-              documentId={order.id}
-              selfDocumentId={order.id}
-              active
-              fill
-              renderBriefActions={(doc) => <SalesOrderTraceOpenButton doc={doc} />}
-            />
-          </div>
-        ) : (
-          <div style={{ minHeight: 120 }} />
-        ),
-    },
+    // 全链路页签随 detail_full_chain_mode 显隐（off 时不渲染也不预加载）
+    ...(fullChainEnabled
+      ? [
+          {
+            key: 'chain',
+            label: t('app.kuaizhizao.salesOrder.detailPage.tabChain'),
+            children:
+              activeTab === 'chain' && order.id != null ? (
+                <div style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <div style={{ flexShrink: 0 }}>
+                    <SalesOrderDetailCollaborationPane />
+                  </div>
+                  <DetailDrawerInlineFullChain
+                    documentType="sales_order"
+                    documentId={order.id}
+                    selfDocumentId={order.id}
+                    active
+                    fill
+                    showCreatedAt={fullChainShowCreatedAt}
+                    renderBriefActions={(doc) => <SalesOrderTraceOpenButton doc={doc} />}
+                  />
+                </div>
+              ) : (
+                <div style={{ minHeight: 120 }} />
+              ),
+          },
+        ]
+      : []),
     {
       key: 'attachments',
       label: t('app.kuaizhizao.salesOrder.detailPage.tabAttachments'),
@@ -1355,15 +1369,20 @@ function SalesOrderDetailView({
           <Tabs
             className="document-detail-page-tabs"
             items={[
-              {
-                key: 'timeline',
-                label: t('app.uniDetail.sectionTimeline'),
-                children: tracking.data ? (
-                  <DocumentTrackingTimelineBody data={tracking.data} />
-                ) : (
-                  <Typography.Text type="secondary">{t('common.loading')}</Typography.Text>
-                ),
-              },
+              // 操作记录随 detail_operation_log_enabled 显隐；隐藏时 Provider 不再预加载跟踪数据
+              ...(operationLogEnabled
+                ? [
+                    {
+                      key: 'timeline',
+                      label: t('app.uniDetail.sectionTimeline'),
+                      children: tracking.data ? (
+                        <DocumentTrackingTimelineBody data={tracking.data} />
+                      ) : (
+                        <Typography.Text type="secondary">{t('common.loading')}</Typography.Text>
+                      ),
+                    },
+                  ]
+                : []),
               {
                 key: 'comments',
                 label: t('app.kuaizhizao.salesOrder.detailPage.comments'),

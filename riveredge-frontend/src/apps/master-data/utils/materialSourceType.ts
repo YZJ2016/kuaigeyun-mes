@@ -70,7 +70,8 @@ export function normalizeMaterialSourceType(raw?: string | null): string {
 }
 
 /**
- * 导入单元格 → 存库来源类型。支持英文存库值、大小写变体、中文别名，以及当前语言文案。
+ * 导入单元格中的单个来源 token → 存库来源类型。支持英文存库值、大小写变体、中文别名，以及当前语言文案。
+ * 未识别值返回 undefined，由导入解析器给出行号与字段错误，禁止把未知文本当作来源类型写入。
  */
 export function parseMaterialSourceTypeImport(
   raw?: string | null,
@@ -95,7 +96,42 @@ export function parseMaterialSourceTypeImport(
     }
   }
 
-  return normalizeMaterialSourceType(v);
+  return undefined;
+}
+
+export interface MaterialSourceTypeImportParseResult {
+  /** 按单元格顺序去重后的规范来源值 */
+  values: string[];
+  /** 与普通表单一致：按固定来源顺序选择主来源，而不是按填写顺序 */
+  primary?: string;
+  /** 去重后的未识别原文 */
+  unknownValues: string[];
+}
+
+/**
+ * 文件导入物料来源单元格：同一单元格可用英文/中文逗号或顿号填写多个来源。
+ * 分隔符旁空白无意义；重复值按普通表单归一化去重。
+ */
+export function parseMaterialSourceTypeImportMulti(
+  raw?: string | null,
+  t?: TFunction,
+): MaterialSourceTypeImportParseResult {
+  const tokens = String(raw ?? '')
+    .split(/[,，、]/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+  const values: string[] = [];
+  const unknownValues: string[] = [];
+  for (const token of tokens) {
+    const parsed = parseMaterialSourceTypeImport(token, t);
+    if (parsed) {
+      if (!values.includes(parsed)) values.push(parsed);
+    } else if (!unknownValues.includes(token)) {
+      unknownValues.push(token);
+    }
+  }
+  const primary = MATERIAL_SOURCE_TYPE_VALUES.find((value) => values.includes(value));
+  return { values, primary, unknownValues };
 }
 
 /** 导入下拉展示文案（与表单 Dictionary/Select 一致，随当前语言） */

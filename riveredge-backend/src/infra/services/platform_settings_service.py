@@ -19,6 +19,12 @@ from infra.schemas.platform_settings import (
     PlatformSettingsResponse
 )
 from infra.exceptions.exceptions import NotFoundError, ValidationError
+from core.utils.login_page_settings import (
+    DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+    DEFAULT_LOGIN_LEFT_TEXT_COLOR_MODE,
+    DEFAULT_LOGIN_LOGO_ASPECT_MODE,
+    DEFAULT_LOGIN_LOGO_HEIGHT,
+)
 from core.utils.login_quick_providers import normalize_login_quick_providers
 
 # 热路径缓存：登录页 / public / auth 频繁读取；写路径显式失效
@@ -213,6 +219,33 @@ class PlatformSettingsService:
                     else True
                 ),
                 login_background_enabled=data.login_background_enabled if data.login_background_enabled is not None else True,
+                login_left_background_color=data.login_left_background_color,
+                login_left_vignette_enabled=(
+                    data.login_left_vignette_enabled
+                    if data.login_left_vignette_enabled is not None
+                    else True
+                ),
+                login_left_text_color_mode=(
+                    data.login_left_text_color_mode or DEFAULT_LOGIN_LEFT_TEXT_COLOR_MODE
+                ),
+                login_left_content_width=(
+                    data.login_left_content_width
+                    if data.login_left_content_width is not None
+                    else DEFAULT_LOGIN_LEFT_CONTENT_WIDTH
+                ),
+                login_logo_circle_background_enabled=(
+                    data.login_logo_circle_background_enabled
+                    if data.login_logo_circle_background_enabled is not None
+                    else True
+                ),
+                login_logo_aspect_mode=(
+                    data.login_logo_aspect_mode or DEFAULT_LOGIN_LOGO_ASPECT_MODE
+                ),
+                login_logo_height=(
+                    data.login_logo_height
+                    if data.login_logo_height is not None
+                    else DEFAULT_LOGIN_LOGO_HEIGHT
+                ),
                 icp_license=data.icp_license,
                 icp_license_en=data.icp_license_en,
                 theme_color=data.theme_color,

@@ -414,6 +414,8 @@ export const VoucherRemediationSettleModal: React.FC<Props> = ({
           rowKey="id"
           viewTypes={['table']}
           columnPersistenceId={`apps.kuaicaiwu.pages.finance-management.voucher-remediation-${side}-v1`}
+          // 弹窗内按当前凭证往来单位过滤的挑选表：快照不含凭证身份，跨凭证恢复会串数据，禁用返回状态
+          disableListReturnState
           showAdvancedSearch={false}
           request={async (params, sort, _filter, searchFormValues) => {
             if (!voucher?.partnerId) {

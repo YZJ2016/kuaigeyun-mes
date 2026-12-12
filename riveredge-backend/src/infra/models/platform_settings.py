@@ -7,6 +7,12 @@ Author: Auto (AI Assistant)
 Date: 2026-01-06
 """
 
+from core.utils.login_page_settings import (
+    DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+    DEFAULT_LOGIN_LEFT_TEXT_COLOR_MODE,
+    DEFAULT_LOGIN_LOGO_ASPECT_MODE,
+    DEFAULT_LOGIN_LOGO_HEIGHT,
+)
 from core.utils.timezone_utils import now_utc
 from tortoise import fields
 from tortoise.models import Model
@@ -143,6 +149,37 @@ class PlatformSettings(Model):
     login_background_enabled = fields.BooleanField(
         default=True,
         description="是否启用登录页背景图"
+    )
+    login_left_background_color = fields.CharField(
+        max_length=20,
+        null=True,
+        description="登录页左栏独立背景色；为空时使用主题色",
+    )
+    login_left_vignette_enabled = fields.BooleanField(
+        default=True,
+        description="是否启用登录页左栏暗角渐变",
+    )
+    login_left_text_color_mode = fields.CharField(
+        max_length=16,
+        default=DEFAULT_LOGIN_LEFT_TEXT_COLOR_MODE,
+        description="登录页左栏文字颜色模式：light/auto/dark",
+    )
+    login_left_content_width = fields.IntField(
+        default=DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+        description="登录页左栏内容宽度（240-720px）",
+    )
+    login_logo_circle_background_enabled = fields.BooleanField(
+        default=True,
+        description="登录页 Logo 是否使用圆形底色",
+    )
+    login_logo_aspect_mode = fields.CharField(
+        max_length=16,
+        default=DEFAULT_LOGIN_LOGO_ASPECT_MODE,
+        description="登录页 Logo 比例模式：original/square",
+    )
+    login_logo_height = fields.IntField(
+        default=DEFAULT_LOGIN_LOGO_HEIGHT,
+        description="登录页 Logo 高度（24-96px）",
     )
     icp_license = fields.CharField(
         max_length=100,

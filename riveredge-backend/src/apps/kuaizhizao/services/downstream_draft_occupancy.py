@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 
 def _receipt_sets():
@@ -39,52 +39,155 @@ def sales_delivery_not_void(status: str) -> bool:
     return str(status or "").strip() not in _delivery_void_statuses()
 
 
-async def occupied_purchase_order_qty_by_requisition_item_ids(
+def purchase_order_occupancy_is_confirmed(status: str) -> bool:
+    """采购订单占用是否属于已确认侧。
+
+    请购详情只有「草稿/已确认」两个展示桶；审核中、已驳回等尚未生效的下游
+    仍占用可下推量，归入未确认（草稿侧）桶。已审核、已确认及后续执行/关闭
+    状态属于已确认侧。删除的订单在进入本函数前已经排除。
+    """
+    from apps.kuaizhizao.constants import DocumentStatus, normalize_status
+
+    normalized = normalize_status(str(status or "").strip())
+    return normalized in {
+        DocumentStatus.AUDITED.value,
+        DocumentStatus.CONFIRMED.value,
+        DocumentStatus.IN_PROGRESS.value,
+        DocumentStatus.COMPLETED.value,
+        DocumentStatus.CLOSED.value,
+    }
+
+
+def _new_requisition_po_occupancy_bucket() -> Dict[str, Decimal]:
+    return {
+        "total": Decimal("0"),
+        "aux": Decimal("0"),
+        "draft": Decimal("0"),
+        "confirmed": Decimal("0"),
+        "aux_draft": Decimal("0"),
+        "aux_confirmed": Decimal("0"),
+    }
+
+
+async def occupied_purchase_order_qty_breakdown_by_requisition_item_ids(
     tenant_id: int,
     item_ids: List[int],
-) -> Tuple[Dict[int, Decimal], Dict[int, Decimal]]:
-    """申请行被未删除采购订单占用的主数量和副数量，含草稿。"""
+    *,
+    exclude_order_id: Optional[int] = None,
+) -> Dict[int, Dict[str, Decimal]]:
+    """申请行被全部未删除采购订单累计占用的数量，并按下订单状态分桶。
+
+    这是请购可下推预览、执行校验和详情进度的唯一口径：同一申请行可以
+    对应多张下游采购订单，必须累计所有有效下游行；不能只认申请行上保存的
+    单个 purchase_order_id / purchase_order_item_id 链接。
+    """
     if not item_ids:
-        return {}, {}
+        return {}
+    from apps.kuaizhizao.models.purchase_inquiry import PurchaseInquiryItem
     from apps.kuaizhizao.models.purchase_order import PurchaseOrder, PurchaseOrderItem
-    from apps.kuaizhizao.utils.document_source_types import is_purchase_requisition_source_type
+    from apps.kuaizhizao.utils.document_source_types import (
+        is_purchase_inquiry_source_type,
+        is_purchase_requisition_source_type,
+    )
+
+    inquiry_rows = await PurchaseInquiryItem.filter(
+        tenant_id=tenant_id,
+        source_requisition_item_id__in=item_ids,
+    ).all()
+    requisition_item_by_inquiry_item_id = {
+        int(row.id): int(row.source_requisition_item_id)
+        for row in inquiry_rows
+        if row.id is not None and row.source_requisition_item_id is not None
+    }
+    candidate_source_ids = {
+        int(item_id) for item_id in item_ids if int(item_id or 0) > 0
+    }
+    candidate_source_ids.update(requisition_item_by_inquiry_item_id.keys())
 
     pois = await PurchaseOrderItem.filter(
         tenant_id=tenant_id,
-        source_id__in=item_ids,
+        source_id__in=list(candidate_source_ids),
         deleted_at__isnull=True,
     ).all()
     if not pois:
-        return {}, {}
+        return {}
     order_ids = {int(pi.order_id) for pi in pois if pi.order_id}
-    live_order_ids = set(
-        await PurchaseOrder.filter(
-            tenant_id=tenant_id,
-            id__in=list(order_ids),
-            deleted_at__isnull=True,
-        ).values_list("id", flat=True)
+    order_rows = await PurchaseOrder.filter(
+        tenant_id=tenant_id,
+        id__in=list(order_ids),
+        deleted_at__isnull=True,
+    ).values("id", "status")
+    order_status_by_id = {
+        int(row["id"]): str(row.get("status") or "")
+        for row in order_rows
+        if row.get("id") is not None
+    }
+    occupied: Dict[int, Dict[str, Decimal]] = {}
+    for pi in pois:
+        order_id = int(pi.order_id or 0)
+        if exclude_order_id is not None and order_id == int(exclude_order_id):
+            continue
+        if order_id not in order_status_by_id:
+            continue
+        source_type = getattr(pi, "source_type", None)
+        source_id = int(pi.source_id or 0)
+        if is_purchase_requisition_source_type(source_type):
+            sid = source_id
+        elif is_purchase_inquiry_source_type(source_type):
+            sid = int(requisition_item_by_inquiry_item_id.get(source_id) or 0)
+        else:
+            continue
+        if sid <= 0:
+            continue
+        bucket = occupied.setdefault(sid, _new_requisition_po_occupancy_bucket())
+        qty = Decimal(str(pi.ordered_quantity or 0))
+        bucket["total"] += qty
+        if purchase_order_occupancy_is_confirmed(order_status_by_id[order_id]):
+            bucket["confirmed"] += qty
+        else:
+            bucket["draft"] += qty
+        if getattr(pi, "aux_quantity", None) is not None:
+            aux = Decimal(str(pi.aux_quantity or 0))
+            bucket["aux"] += aux
+            if purchase_order_occupancy_is_confirmed(order_status_by_id[order_id]):
+                bucket["aux_confirmed"] += aux
+            else:
+                bucket["aux_draft"] += aux
+    return occupied
+
+
+async def occupied_purchase_order_qty_by_requisition_item_ids(
+    tenant_id: int,
+    item_ids: List[int],
+    *,
+    exclude_order_id: Optional[int] = None,
+) -> Tuple[Dict[int, Decimal], Dict[int, Decimal]]:
+    """申请行被未删除采购订单占用的主数量和副数量，含未确认下游。"""
+    breakdown = await occupied_purchase_order_qty_breakdown_by_requisition_item_ids(
+        tenant_id, item_ids, exclude_order_id=exclude_order_id
     )
     occupied: Dict[int, Decimal] = {}
     occupied_aux: Dict[int, Decimal] = {}
-    for pi in pois:
-        if int(pi.order_id or 0) not in live_order_ids:
-            continue
-        if not is_purchase_requisition_source_type(getattr(pi, "source_type", None)):
-            continue
-        sid = int(pi.source_id or 0)
-        if sid <= 0:
-            continue
-        occupied[sid] = occupied.get(sid, Decimal("0")) + Decimal(str(pi.ordered_quantity or 0))
-        if getattr(pi, "aux_quantity", None) is not None:
-            occupied_aux[sid] = occupied_aux.get(sid, Decimal("0")) + Decimal(str(pi.aux_quantity or 0))
+    for item_id, bucket in breakdown.items():
+        if bucket["total"] != 0:
+            occupied[item_id] = bucket["total"]
+        if bucket["aux"] != 0:
+            occupied_aux[item_id] = bucket["aux"]
     return occupied, occupied_aux
+
+
+def purchase_inquiry_occupies_requisition(status: str) -> bool:
+    """询价是否仍占用申请行。已取消释放；草稿/询价中/定标/已转单均占用。"""
+    from apps.kuaizhizao.constants import DocumentStatus, normalize_status
+
+    return normalize_status(str(status or "").strip()) != DocumentStatus.CANCELLED.value
 
 
 async def occupied_inquiry_qty_by_requisition_item_ids(
     tenant_id: int,
     item_ids: List[int],
 ) -> Tuple[Dict[int, Decimal], Dict[int, Decimal]]:
-    """申请行被未删除询价占用的主数量和副数量，含草稿。"""
+    """申请行被未取消且未删除询价占用的主数量和副数量，含草稿。"""
     if not item_ids:
         return {}, {}
     from apps.kuaizhizao.models.purchase_inquiry import PurchaseInquiry, PurchaseInquiryItem
@@ -96,17 +199,21 @@ async def occupied_inquiry_qty_by_requisition_item_ids(
     if not rows:
         return {}, {}
     inquiry_ids = {int(r.inquiry_id) for r in rows if r.inquiry_id}
-    live_inquiry_ids = set(
-        await PurchaseInquiry.filter(
-            tenant_id=tenant_id,
-            id__in=list(inquiry_ids),
-            deleted_at__isnull=True,
-        ).values_list("id", flat=True)
-    )
+    inquiry_rows = await PurchaseInquiry.filter(
+        tenant_id=tenant_id,
+        id__in=list(inquiry_ids),
+        deleted_at__isnull=True,
+    ).values("id", "status")
+    occupying_inquiry_ids = {
+        int(row["id"])
+        for row in inquiry_rows
+        if row.get("id") is not None
+        and purchase_inquiry_occupies_requisition(str(row.get("status") or ""))
+    }
     occupied: Dict[int, Decimal] = {}
     occupied_aux: Dict[int, Decimal] = {}
     for row in rows:
-        if int(row.inquiry_id or 0) not in live_inquiry_ids:
+        if int(row.inquiry_id or 0) not in occupying_inquiry_ids:
             continue
         sid = int(row.source_requisition_item_id or 0)
         if sid <= 0:
@@ -123,6 +230,9 @@ async def _sum_pending_purchase_receipt_qty_for_po_item(
     exclude_receipt_id: Optional[int] = None,
 ) -> Decimal:
     """统计采购订单行被其他未完成入库单占用的数量（草稿/待入库，不含已入库与作废）。"""
+    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+    from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
+
     historical_items = await PurchaseReceiptItem.filter(
         tenant_id=tenant_id,
         purchase_order_item_id=purchase_order_item_id,

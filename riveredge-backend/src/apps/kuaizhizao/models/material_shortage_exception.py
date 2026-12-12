@@ -74,9 +74,9 @@ class MaterialShortageException(BaseModel):
     material_unit = fields.CharField(max_length=20, null=True, description="物料单位")
 
     # 缺料信息
-    shortage_quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="缺料数量")
-    available_quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="可用数量")
-    required_quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="需求数量")
+    shortage_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="缺料数量")
+    available_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="可用数量")
+    required_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="需求数量")
 
     # 预警和处理信息
     alert_level = fields.CharField(max_length=20, default="medium", description="预警级别")

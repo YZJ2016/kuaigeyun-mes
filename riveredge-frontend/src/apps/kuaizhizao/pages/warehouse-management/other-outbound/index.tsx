@@ -62,6 +62,7 @@ import {
 } from '../outbound/outboundBatchAllocation';
 import { getPopupContainerInModal } from '../../../../../utils/modalEventIsolation';
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
+import { useUniTableListReturnState } from '../../../../../components/uni-table/useUniTableListReturnState';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
 import { fetchBatchMaterialInventory } from '../../../../../components/uni-material-batch-picker/utils';
@@ -185,6 +186,7 @@ import { CustomerSelectDropdown } from '../../../../master-data/components/Custo
 import type { Customer } from '../../../../master-data/types/supply-chain';
 
 const OTHER_OUTBOUND_HOST_RESOURCE = 'kuaizhizao:other-outbound';
+const OTHER_OUTBOUND_LIST_PERSISTENCE_ID = 'apps.kuaizhizao.pages.warehouse-management.other-outbound-width-v7';
 
 /** 明细物料+仓库指纹：触发按行仓库存重拉 */
 function otherOutboundStockFingerprint(items: unknown): string {
@@ -570,6 +572,9 @@ const OtherOutboundPage: React.FC = () => {
   const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const navigate = useNavigate();
   const location = useLocation();
+  const listReturnState = useUniTableListReturnState({
+    pageKey: OTHER_OUTBOUND_LIST_PERSISTENCE_ID,
+  });
   const editRouteMatch = location.pathname.match(/\/other-outbound\/(\d+)\/edit$/);
   const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
   const isEditPage =
@@ -2436,10 +2441,11 @@ const OtherOutboundPage: React.FC = () => {
     <>
       <ListPageTemplate>
         <UniTable
+          listReturnState={listReturnState}
           headerTitle={t('app.kuaizhizao.otherOutbound.title')}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.otherOutbound)}
-          columnPersistenceId="apps.kuaizhizao.pages.warehouse-management.other-outbound-width-v7"
+          columnPersistenceId={OTHER_OUTBOUND_LIST_PERSISTENCE_ID}
           actionRef={actionRef}
           rowKey="id"
           columns={columns}

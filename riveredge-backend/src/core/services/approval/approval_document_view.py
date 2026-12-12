@@ -119,6 +119,8 @@ _CODE_KEYS = (
     "form_code",
     "asset_code",
     "plan_code",
+    "bom_code",
+    "document_no",
     "code",
 )
 
@@ -287,6 +289,19 @@ _FIELD_LABELS: Dict[str, str] = {
     "description": "说明",
     "comment": "说明",
     "new_contract_id": "新合同",
+    "document_no": "单号",
+    "equipment_name": "设备名称",
+    "equipment_code": "设备编码",
+    "check_date": "点检日期",
+    "inspector_name": "点检人",
+    "has_abnormality": "存在异常",
+    "abnormality_description": "异常说明",
+    "bom_code": "BOM编码",
+    "bom_name": "BOM名称",
+    "base_quantity": "基准数量",
+    "material_spec": "规格",
+    "effective_date": "生效日期",
+    "expiry_date": "失效日期",
 }
 
 _HEADER_ORDER = (
@@ -331,10 +346,21 @@ _HEADER_ORDER = (
     "product_code",
     "material_name",
     "material_code",
+    "material_spec",
+    "bom_name",
+    "base_quantity",
+    "equipment_name",
+    "equipment_code",
+    "check_date",
+    "inspector_name",
+    "has_abnormality",
+    "abnormality_description",
     "required_date",
     "delivery_date",
     "planned_delivery_date",
     "estimated_arrival_date",
+    "effective_date",
+    "expiry_date",
     "valid_from",
     "valid_to",
     "start_date",
@@ -457,7 +483,7 @@ _COUNTERPARTY_KIND_LABELS: Dict[str, str] = {
     "none": "无",
     "customer": "客户",
     "supplier": "供应商",
-    "employee": "员工",
+    "employee": "职员",
     "other": "其他",
 }
 
@@ -762,6 +788,11 @@ def _line_fields(item: Dict[str, Any]) -> List[ApprovalDocumentField]:
     summary = _jsonable_scalar(item.get("description"))
     notes = _jsonable_scalar(item.get("notes") or item.get("remark"))
     payee = _jsonable_scalar(item.get("payee_name"))
+    requirement = _jsonable_scalar(item.get("requirement"))
+    measured_value = _jsonable_scalar(item.get("measured_value"))
+    judgment_standard = _jsonable_scalar(item.get("judgment_standard"))
+    is_pass_raw = item.get("is_pass")
+    is_pass = _jsonable_scalar(is_pass_raw) if is_pass_raw is not None else None
     aux_qty = _jsonable_scalar(item.get("aux_quantity"))
     aux_unit = _jsonable_scalar(item.get("aux_unit"))
 
@@ -787,8 +818,12 @@ def _line_fields(item: Dict[str, Any]) -> List[ApprovalDocumentField]:
     add("amount", "金额", amount)
     add("required_date", "交期", delivery)
     add("description", "摘要", summary)
+    add("requirement", "要求", requirement)
+    add("measured_value", "实测值", measured_value)
+    add("judgment_standard", "判定标准", judgment_standard)
+    add("is_pass", "判定结果", is_pass)
     add("notes", "备注", notes)
-    add("payee_name", "收款人", payee)
+    add("payee_name", "领款人", payee)
     gl_account = _jsonable_scalar(item.get("gl_account_code"))
     add("gl_account_code", "科目", gl_account)
     category_name = _jsonable_scalar(item.get("category_name"))
@@ -1416,6 +1451,104 @@ async def _document_payload_from_orm(
     return payload
 
 
+async def _load_equipment_spot_check(tenant_id: int, entity_id: int) -> Any:
+    from apps.kuaizhizao.models.equipment_ops import (
+        EquipmentSpotCheck,
+        EquipmentSpotCheckLine,
+    )
+
+    return await _document_payload_from_orm(
+        tenant_id,
+        entity_id,
+        EquipmentSpotCheck,
+        not_found_message="设备点检单不存在: {entity_id}",
+        line_model=EquipmentSpotCheckLine,
+        line_parent_field="spot_check_id",
+    )
+
+
+async def _load_engineering_bom(tenant_id: int, entity_id: int) -> Any:
+    """工程 BOM 审批视图：entity_id 是版本锚点行，展示该父件版本的全部子件行。"""
+    from apps.master_data.models.material import BOM, Material
+
+    anchor = await BOM.get_or_none(
+        tenant_id=tenant_id,
+        id=entity_id,
+        deleted_at__isnull=True,
+    )
+    anchor = _require_row(anchor, f"物料清单不存在: {entity_id}")
+    rows = await BOM.filter(
+        tenant_id=tenant_id,
+        material_id=anchor.material_id,
+        version=anchor.version,
+        deleted_at__isnull=True,
+    ).order_by("priority", "id").all()
+
+    material_ids = {int(anchor.material_id)}
+    material_ids.update(
+        int(row.component_id) for row in rows if getattr(row, "component_id", None)
+    )
+    materials = await Material.filter(
+        tenant_id=tenant_id,
+        id__in=sorted(material_ids),
+    ).all()
+    material_map = {int(row.id): row for row in materials}
+
+    def material_code(row: Any) -> Optional[str]:
+        if row is None:
+            return None
+        return (row.main_code or row.code or "").strip() or None
+
+    parent = material_map.get(int(anchor.material_id))
+    payload = {name: getattr(anchor, name, None) for name in anchor._meta.db_fields}
+    # BOM 表一行同时承载版本头与首个子件；头视图不能把锚点行的子件用量当成整单数量。
+    for line_only_key in (
+        "component_id",
+        "install_position",
+        "warehouse_id",
+        "is_outsource",
+        "quantity",
+        "unit",
+        "waste_rate",
+        "is_required",
+        "issue_method",
+        "level",
+        "path",
+        "is_alternative",
+        "alternative_group_id",
+        "priority",
+        "is_configurable",
+        "configurable_group_id",
+        "is_default_configurable",
+    ):
+        payload.pop(line_only_key, None)
+    approval_status = str(getattr(anchor, "approval_status", None) or "").strip()
+    payload["status"] = {
+        "draft": "草稿",
+        "pending": "待审核",
+        "approved": "已审核",
+        "rejected": "已驳回",
+    }.get(approval_status.lower(), approval_status or None)
+    payload["material_code"] = material_code(parent)
+    payload["material_name"] = getattr(parent, "name", None)
+    payload["material_spec"] = getattr(parent, "specification", None)
+
+    items: List[Dict[str, Any]] = []
+    for row in rows:
+        component = (
+            material_map.get(int(row.component_id))
+            if getattr(row, "component_id", None)
+            else None
+        )
+        item = {name: getattr(row, name, None) for name in row._meta.db_fields}
+        item["material_code"] = material_code(component)
+        item["material_name"] = getattr(component, "name", None)
+        item["material_spec"] = getattr(component, "specification", None)
+        items.append(item)
+    payload["items"] = items
+    return payload
+
+
 async def _load_payment(tenant_id: int, entity_id: int) -> Any:
     from apps.common.app_orm import require_finance_orm
     from apps.kuaicaiwu.models.payment import Payment
@@ -1685,6 +1818,8 @@ DOCUMENT_LOADERS: Dict[str, LoaderFn] = {
     "kuaioa_dept_training_application": _load_kuaioa_dept_training_application,
     "kuaioa_special_work_qualification": _load_kuaioa_special_work_qualification,
     "kuaioa_training_plan": _load_kuaioa_training_plan,
+    "equipment_spot_check": _load_equipment_spot_check,
+    "engineering_bom": _load_engineering_bom,
 }
 
 

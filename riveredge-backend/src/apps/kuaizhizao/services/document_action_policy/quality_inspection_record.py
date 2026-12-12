@@ -180,7 +180,11 @@ def derive_quality_inspection_capabilities(
     if supports_purchase_return:
         pushed_return_qty = max(Decimal("0"), _as_dec(pushed_purchase_return_quantity))
         max_push_return = max(Decimal("0"), unqualified_qty - pushed_return_qty)
-        if defect_allowed and max_push_return > 0:
+        inspection_source_type = _norm(getattr(inspection, "source_type", None))
+        if inspection_source_type == "purchase_order":
+            # 先检后入只把合格数量下推进入库单；不合格数量从未形成可退库存。
+            push_return_cap = _cap(False, "quality_inspection.push_purchase_return.pre_inbound_source")
+        elif defect_allowed and max_push_return > 0:
             push_return_cap = _cap(True)
         elif defect_allowed and max_push_return <= 0:
             push_return_cap = _cap(False, "quality_inspection.push_purchase_return.already_pushed")

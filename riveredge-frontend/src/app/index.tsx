@@ -615,11 +615,14 @@ const AuthGuard = React.memo<{ children: React.ReactNode }>(({ children }) => {
         return '/infra/login';
       }
       // 系统级路由重定向到用户登录页（组织入口已是 isPublicPath，不会改写 URL）
-      return '/login';
+      const postLoginTarget = `${location.pathname}${location.search}`;
+      const tenantIdParam = new URLSearchParams(location.search).get('tenant_id');
+      const tenantQuery = tenantIdParam ? `&tenant_id=${encodeURIComponent(tenantIdParam)}` : '';
+      return `/login?redirect=${encodeURIComponent(postLoginTarget)}${tenantQuery}`;
     }
 
     return null;
-  }, [isPublicPath, currentUser, isInfraLoginPage, location.pathname, hasToken, tenantDomainFromPath]);
+  }, [isPublicPath, currentUser, isInfraLoginPage, location.pathname, location.search, hasToken, tenantDomainFromPath]);
 
   // ⚠️ 关键修复：公开页面且无 token 时，直接渲染，跳过 loading/redirect，避免登录页循环加载
   if (isPublicPath && !hasToken) {

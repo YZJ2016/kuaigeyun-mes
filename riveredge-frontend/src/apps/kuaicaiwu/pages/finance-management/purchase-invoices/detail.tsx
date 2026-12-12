@@ -28,6 +28,13 @@ import {
   type InvoiceFaceEditSubmitPayload,
 } from '../shared/PurchaseInvoiceFaceEditModal';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
+import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
+import {
+  isDetailOperationLogEnabledForDocument,
+  isDetailTimeFieldHidden,
+} from '../../../../kuaizhizao/constants/detailDrawerTimeFields';
+import { useKuaizhizaoPrintModal } from '../../../../kuaizhizao/hooks/useKuaizhizaoPrintModal';
+import { formatBusinessDateOnly, formatDateTimeBySiteSetting } from '../../../../../utils/format';
 import { formatApiErrorDetail } from '../../../../../services/api';
 
 const P = 'app.kuaicaiwu.purchaseInvoice';
@@ -73,6 +80,19 @@ const PurchaseInvoiceDetail: React.FC = () => {
   const [editVisible, setEditVisible] = useState(false);
   const [editSubmitting, setEditSubmitting] = useState(false);
   const purchaseInvoicePerms = useResourcePermissions(PURCHASE_INVOICE_RESOURCE);
+  const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
+  const {
+    operationLogEnabled,
+    basicUpdatedAtEnabled,
+    timeFieldHidden,
+  } = useDetailDrawerFeatures();
+  const showPurchaseInvoiceOperationLog = isDetailOperationLogEnabledForDocument(
+    'purchase_invoice',
+    timeFieldHidden,
+    operationLogEnabled,
+  );
+  const hidePurchaseInvoiceTimeField = (fieldKey: string) =>
+    isDetailTimeFieldHidden(fieldKey, 'purchase_invoice', timeFieldHidden, basicUpdatedAtEnabled);
 
   const pageTitle = useMemo(() => {
     const num = String(data?.invoice_number ?? '').trim();
@@ -189,6 +209,11 @@ const PurchaseInvoiceDetail: React.FC = () => {
           {t('common.delete')}
         </Button>
       ) : null}
+      {purchaseInvoicePerms.canPrint ? (
+        <Button onClick={() => openPrint({ documentType: 'purchase_invoice', documentId: data.id })}>
+          {t('common.print')}
+        </Button>
+      ) : null}
     </>
   ) : null;
 
@@ -268,6 +293,7 @@ const PurchaseInvoiceDetail: React.FC = () => {
         {pageActions ? <Space wrap size={8}>{pageActions}</Space> : null}
       </div>
       {body}
+      {PrintModal}
     </div>
   );
 
@@ -294,10 +320,16 @@ const PurchaseInvoiceDetail: React.FC = () => {
           <ProDescriptions.Item label={t(`${P}.col.purchaseOrder`)}>{data.purchase_order_code || '-'}</ProDescriptions.Item>
           <ProDescriptions.Item label={t('app.kuaicaiwu.common.supplier')}>{data.supplier_name}</ProDescriptions.Item>
           <ProDescriptions.Item label={t(`${P}.col.invoiceNumber`)}>{data.invoice_number || '-'}</ProDescriptions.Item>
-          <ProDescriptions.Item label={t('app.kuaicaiwu.common.invoiceDate')}>{data.invoice_date}</ProDescriptions.Item>
-          <ProDescriptions.Item label={t(`${P}.col.settlementClosingDate`)}>
-            {data.settlement_closing_date || '—'}
-          </ProDescriptions.Item>
+          {hidePurchaseInvoiceTimeField('invoice_date') ? null : (
+            <ProDescriptions.Item label={t('app.kuaicaiwu.common.invoiceDate')}>
+              {formatBusinessDateOnly(data.invoice_date)}
+            </ProDescriptions.Item>
+          )}
+          {hidePurchaseInvoiceTimeField('settlement_closing_date') ? null : (
+            <ProDescriptions.Item label={t(`${P}.col.settlementClosingDate`)}>
+              {data.settlement_closing_date ? formatBusinessDateOnly(data.settlement_closing_date) : '—'}
+            </ProDescriptions.Item>
+          )}
           <ProDescriptions.Item label={t('app.kuaizhizao.purchase.field.department')}>
             {data.department_name || '—'}
           </ProDescriptions.Item>
@@ -348,16 +380,23 @@ const PurchaseInvoiceDetail: React.FC = () => {
         />
       </DetailDrawerSection>
 
-      <DetailDrawerSection title={t('app.uniDetail.sectionTimeline')} marginBottom={0}>
-        <Timeline
-          items={[
-            { color: 'green', children: t(`${P}.activityCreated`, { time: data.created_at }) },
-            ...(data.updated_at && data.updated_at !== data.created_at
-              ? [{ color: 'blue', children: t(`${P}.activityUpdated`, { time: data.updated_at }) }]
-              : []),
-          ]}
-        />
-      </DetailDrawerSection>
+      {(() => {
+        if (!showPurchaseInvoiceOperationLog) return null;
+        const timelineItems = [
+          ...(hidePurchaseInvoiceTimeField('created_at')
+            ? []
+            : [{ color: 'green', children: t(`${P}.activityCreated`, { time: formatDateTimeBySiteSetting(data.created_at) }) }]),
+          ...(data.updated_at && data.updated_at !== data.created_at && !hidePurchaseInvoiceTimeField('updated_at')
+            ? [{ color: 'blue', children: t(`${P}.activityUpdated`, { time: formatDateTimeBySiteSetting(data.updated_at) }) }]
+            : []),
+        ];
+        if (!timelineItems.length) return null;
+        return (
+          <DetailDrawerSection title={t('app.uniDetail.sectionTimeline')} marginBottom={0}>
+            <Timeline items={timelineItems} />
+          </DetailDrawerSection>
+        );
+      })()}
 
       <InvoiceFaceEditModal
         kind="purchase"

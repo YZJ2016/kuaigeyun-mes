@@ -102,6 +102,9 @@ import {
   normalizeMaterialConversionType,
 } from '../utils/materialConversionType';
 import {
+  buildMaterialConversionPreviewValues,
+  findInvalidMaterialUnitConversionRows,
+  getMaterialConversionInvalidParts,
   normalizeMaterialUnitsForSubmit,
   resolveMaterialConversionDisplayPair,
   syncMaterialUnitConversionFromDisplay,
@@ -1045,6 +1048,26 @@ export const MaterialForm: React.FC<MaterialFormProps> = ({
       // 处理物料来源数据（兼容处理：同时设置 camelCase 和 snake_case）
       // 受控 Select 可能使 onFinish 的 values 缺 sourceTypes，需合并 getFieldsValue(true)
       const allFormValuesForSource = formRef.current?.getFieldsValue?.(true) || {};
+      {
+        const unitsForValidate = (allFormValuesForSource.units ?? values.units) as MaterialUnits | undefined;
+        const invalidConversionRows = findInvalidMaterialUnitConversionRows(unitsForValidate?.units ?? []);
+        if (invalidConversionRows.length > 0) {
+          const first = invalidConversionRows[0];
+          const unitLabel = String(first.row.unit ?? '').trim() || t('app.master-data.materialForm.auxUnitShort');
+          const fieldLabels = [
+            first.parts.numerator ? t('app.master-data.materialForm.numerator') : '',
+            first.parts.denominator ? t('app.master-data.materialForm.denominator') : '',
+          ].filter(Boolean).join('、');
+          const msg = t('app.master-data.materialForm.conversionRatioInvalid', {
+            row: first.index + 1,
+            unit: unitLabel,
+            fields: fieldLabels,
+          });
+          messageApi.error(msg);
+          setActiveTab('units');
+          throw new Error(msg);
+        }
+      }
       {
         const stagesForValidate =
           values.inspectionStages ?? allFormValuesForSource.inspectionStages;
@@ -2013,8 +2036,7 @@ export const MaterialForm: React.FC<MaterialFormProps> = ({
           width: 100%;
         }
 
-        .material-form-modal .material-units-conversion-row .material-units-conversion-sep,
-        .material-form-modal .material-units-conversion-row .material-units-conversion-preview {
+        .material-form-modal .material-units-conversion-row .material-units-conversion-sep {
           text-align: center;
           cursor: default;
           color: rgba(0, 0, 0, 0.65);
@@ -2368,9 +2390,8 @@ const MaterialUnitsEditor: React.FC<MaterialUnitsEditorProps> = ({ value, onChan
   ) => {
     const row = units[index];
     const display = resolveMaterialConversionDisplayPair(row);
-    const nextNum = part === 'numerator' ? (typeof value === 'number' && value > 0 ? value : 1) : display.numerator;
-    const nextDen =
-      part === 'denominator' ? (typeof value === 'number' && value > 0 ? value : 1) : display.denominator;
+    const nextNum = part === 'numerator' ? value : display.numerator;
+    const nextDen = part === 'denominator' ? value : display.denominator;
     const nextUnits = [...units];
     nextUnits[index] = syncMaterialUnitConversionFromDisplay(row, nextNum, nextDen);
     commitUnits(nextUnits);
@@ -2440,55 +2461,64 @@ const MaterialUnitsEditor: React.FC<MaterialUnitsEditorProps> = ({ value, onChan
           );
         }
         const display = resolveMaterialConversionDisplayPair(record);
-        const { numerator, denominator } = display;
-        const conversionRate = numerator / denominator;
-        const isInteger = Number.isInteger(conversionRate);
+        const invalidParts = getMaterialConversionInvalidParts(record);
+        const previewValues = buildMaterialConversionPreviewValues(record);
         const auxLabel = String(record.unit ?? '').trim() || t('app.master-data.materialForm.auxUnitShort');
-        const rateText = isInteger ? String(conversionRate) : `${numerator}/${denominator}`;
-        const previewText = baseUnit
-          ? t('app.master-data.materialForm.conversionPreview', {
+        const previewText = baseUnit && previewValues
+          ? t('app.master-data.materialForm.conversionPreviewBidirectional', {
               aux: auxLabel,
-              rate: rateText,
+              forward: previewValues.forward,
+              reverse: previewValues.reverse,
               base: baseUnit,
             })
           : '';
+        const invalidMessages = [
+          invalidParts.numerator ? t('app.master-data.materialForm.conversionNumeratorInvalidInline') : '',
+          invalidParts.denominator ? t('app.master-data.materialForm.conversionDenominatorInvalidInline') : '',
+        ].filter(Boolean);
 
         return (
-          <Space.Compact block className="material-units-conversion-row">
-            <InputNumber
-              style={{ width: '22%' }}
-              value={numerator}
-              placeholder={t('app.master-data.materialForm.numerator')}
-              min={0.000001}
-              precision={6}
-              controls={false}
-              onChange={(v) => handleConversionInputChange(index, 'numerator', v)}
-            />
-            <Input
-              className="material-units-conversion-sep"
-              style={{ width: '8%' }}
-              value="/"
-              readOnly
-              tabIndex={-1}
-            />
-            <InputNumber
-              style={{ width: '22%' }}
-              value={denominator}
-              placeholder={t('app.master-data.materialForm.denominator')}
-              min={0.000001}
-              precision={6}
-              controls={false}
-              onChange={(v) => handleConversionInputChange(index, 'denominator', v)}
-            />
-            <Input
-              className="material-units-conversion-preview"
-              style={{ width: '48%' }}
-              value={previewText}
-              readOnly
-              tabIndex={-1}
-              title={previewText || undefined}
-            />
-          </Space.Compact>
+          <div>
+            <Space.Compact block className="material-units-conversion-row">
+              <InputNumber
+                style={{ width: '46%' }}
+                value={display.numerator}
+                placeholder={t('app.master-data.materialForm.numerator')}
+                precision={6}
+                controls={false}
+                changeOnBlur={false}
+                status={invalidParts.numerator ? 'error' : ''}
+                onChange={(v) => handleConversionInputChange(index, 'numerator', v)}
+              />
+              <Input
+                className="material-units-conversion-sep"
+                style={{ width: '8%' }}
+                value="/"
+                readOnly
+                tabIndex={-1}
+              />
+              <InputNumber
+                style={{ width: '46%' }}
+                value={display.denominator}
+                placeholder={t('app.master-data.materialForm.denominator')}
+                precision={6}
+                controls={false}
+                changeOnBlur={false}
+                status={invalidParts.denominator ? 'error' : ''}
+                onChange={(v) => handleConversionInputChange(index, 'denominator', v)}
+              />
+            </Space.Compact>
+            {previewText && (
+              <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12, marginTop: 4 }}>
+                {previewText}
+              </Typography.Text>
+            )}
+            {invalidMessages.length > 0 && (
+              <Typography.Text type="danger" style={{ display: 'block', fontSize: 12, marginTop: 4 }}>
+                {invalidMessages.join('；')}
+              </Typography.Text>
+            )}
+          </div>
         );
       },
     },
@@ -2506,8 +2536,6 @@ const MaterialUnitsEditor: React.FC<MaterialUnitsEditorProps> = ({ value, onChan
           style={{ width: '100%' }}
           maxTagCount="responsive"
           options={[
-            { label: t('app.master-data.materialForm.purchase'), value: 'purchase' },
-            { label: t('app.master-data.materialForm.sale'), value: 'sale' },
             { label: t('app.master-data.materialForm.production'), value: 'production' },
             { label: t('app.master-data.materialForm.inventory'), value: 'inventory' },
           ]}
@@ -2566,39 +2594,7 @@ const MaterialUnitsEditor: React.FC<MaterialUnitsEditorProps> = ({ value, onChan
             {t('app.master-data.materialForm.scenarioUnitMappingHint')}
           </div>
           <Row gutter={16}>
-            <Col span={6}>
-              <div style={{ marginBottom: 8 }}>{t('app.master-data.materialForm.purchaseUnit')}</div>
-              <Select
-                value={scenarios.purchase}
-                onChange={(unitValue: string) => handleScenarioChange('purchase', unitValue)}
-                placeholder={t('app.master-data.materialForm.selectPurchaseUnit')}
-                allowClear
-                style={{ width: '100%' }}
-                showSearch
-                loading={loadingUnits}
-                options={unitOptions.filter((opt) => allUnits.includes(opt.value))}
-                filterOption={(input, option) =>
-                  (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-                }
-              />
-            </Col>
-            <Col span={6}>
-              <div style={{ marginBottom: 8 }}>{t('app.master-data.materialForm.saleUnit')}</div>
-              <Select
-                value={scenarios.sale}
-                onChange={(unitValue: string) => handleScenarioChange('sale', unitValue)}
-                placeholder={t('app.master-data.materialForm.selectSaleUnit')}
-                allowClear
-                style={{ width: '100%' }}
-                showSearch
-                loading={loadingUnits}
-                options={unitOptions.filter((opt) => allUnits.includes(opt.value))}
-                filterOption={(input, option) =>
-                  (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-                }
-              />
-            </Col>
-            <Col span={6}>
+            <Col span={12}>
               <div style={{ marginBottom: 8 }}>{t('app.master-data.materialForm.productionUnit')}</div>
               <Select
                 value={scenarios.production}
@@ -2614,7 +2610,7 @@ const MaterialUnitsEditor: React.FC<MaterialUnitsEditorProps> = ({ value, onChan
                 }
               />
             </Col>
-            <Col span={6}>
+            <Col span={12}>
               <div style={{ marginBottom: 8 }}>{t('app.master-data.materialForm.inventoryUnit')}</div>
               <Select
                 value={scenarios.inventory ?? baseUnit ?? undefined}
@@ -4185,36 +4181,6 @@ const DefaultsTab: React.FC<DefaultsTabProps> = ({
                 />
               </Col>
             ) : null}
-            <Col span={12}>
-              <ProFormDependency name={['baseUnit', 'units']}>
-                {({ baseUnit, units }) => {
-                  const auxiliaryUnits =
-                    units?.units?.map((u: MaterialUnit) => u.unit).filter(Boolean) ?? [];
-                  const allowedUnits = baseUnit
-                    ? [baseUnit, ...auxiliaryUnits.filter((u: string) => u !== baseUnit)]
-                    : auxiliaryUnits;
-                  const purchaseUnitOptions =
-                    allowedUnits.length > 0
-                      ? unitOptions.filter((opt) => allowedUnits.includes(opt.value))
-                      : unitOptions;
-                  return (
-                    <ProFormSelect
-                      name="defaults.defaultPurchaseUnit"
-                      label={t('app.master-data.defaults.defaultPurchaseUnit')}
-                      placeholder={t('app.master-data.materialForm.selectPurchaseUnit')}
-                      options={purchaseUnitOptions}
-                      fieldProps={{
-                        allowClear: true,
-                        showSearch: true,
-                        loading: unitOptionsLoading,
-                        filterOption: (input: string, option: any) =>
-                          (option?.label ?? '').toLowerCase().includes(input.toLowerCase()),
-                      }}
-                    />
-                  );
-                }}
-              </ProFormDependency>
-            </Col>
             <Col span={12}>
               <ProFormDigit
                 name="defaults.defaultPurchaseLeadTime"

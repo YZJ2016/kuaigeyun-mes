@@ -4,10 +4,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
+import os
 import re
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence
+
+from loguru import logger
 
 from apps.kuaizhizao.models import (
     PurchaseDemandParty,
@@ -23,6 +27,29 @@ from infra.exceptions.exceptions import BusinessLogicError
 VENDOR_SYSTEM_SOURCE = "purchase_inquiry_vendor"
 VENDOR_SYSTEM_KIND = "system"
 ATTACHMENT_CATEGORY = "purchase_inquiry_attachments"
+
+# 多供应商询价 PDF 并行排版并发上限。每次渲染是独立 OS 子进程 + 独立 Chromium，
+# 默认 3 避免无界子进程耗尽内存/CPU；运维可按宿主资源用环境变量调 2～3 或更高。
+# 配置方式沿用打印域既有先例（RIVEREDGE_PRINT_AS_LIMIT_GB，见 print_service.py）。
+_VENDOR_PDF_RENDER_CONCURRENCY_DEFAULT = 3
+
+
+def vendor_pdf_render_concurrency() -> int:
+    """询价供应商 PDF 并行渲染并发上限（正整数，默认 3）。"""
+    raw = os.environ.get("RIVEREDGE_INQUIRY_VENDOR_PDF_CONCURRENCY", "").strip()
+    if not raw:
+        return _VENDOR_PDF_RENDER_CONCURRENCY_DEFAULT
+    try:
+        value = int(raw)
+    except ValueError as e:
+        raise RuntimeError(
+            f"RIVEREDGE_INQUIRY_VENDOR_PDF_CONCURRENCY 无效: {raw!r}（应为正整数）"
+        ) from e
+    if value < 1:
+        raise RuntimeError(
+            f"RIVEREDGE_INQUIRY_VENDOR_PDF_CONCURRENCY 无效: {raw!r}（应为正整数）"
+        )
+    return value
 
 _CURRENCY_LABELS = {
     "CNY": "人民币",
@@ -391,10 +418,13 @@ async def generate_purchase_inquiry_vendor_attachments(
         )
         suppliers_by_id = {int(s.id): s for s in rows}
 
-    # 先全部渲染，避免部分落盘后失败导致发布半成功
-    rendered: List[tuple[PurchaseInquiryVendor, bytes, str]] = []
-    for vendor in vendors:
+    # 先全部渲染，避免部分落盘后失败导致发布半成功。底层每次渲染独立临时目录和 OS 子进程；
+    # 并发上限为询价 PDF 专属配置（默认 3），避免无界 Chromium 子进程耗尽资源。
+    async def render_one(
+        vendor: PurchaseInquiryVendor,
+    ) -> tuple[PurchaseInquiryVendor, bytes, str]:
         supplier = suppliers_by_id.get(int(vendor.supplier_id)) if vendor.supplier_id else None
+        vendor_label = str(vendor.supplier_name or vendor.supplier_id or "供应商")
         try:
             pdf_bytes = await render_vendor_inquiry_pdf(
                 tenant_id=tenant_id,
@@ -404,15 +434,58 @@ async def generate_purchase_inquiry_vendor_attachments(
                 demand_party=demand_party,
                 supplier=supplier,
             )
-        except BusinessLogicError:
-            raise
         except Exception as exc:
+            logger.exception(
+                "生成供应商询价 PDF 失败 tenant={} inquiry={} vendor={}: {}",
+                tenant_id,
+                getattr(inquiry, "inquiry_code", None),
+                vendor_label,
+                exc,
+            )
             raise BusinessLogicError(
-                f"生成供应商「{vendor.supplier_name or vendor.supplier_id}」询价附件失败：{exc}"
+                f"生成供应商「{vendor_label}」询价附件失败，请稍后重试或联系管理员"
             ) from exc
-        safe_name = _safe_filename_part(str(vendor.supplier_name or vendor.supplier_id or "供应商"))
+        safe_name = _safe_filename_part(vendor_label)
         filename = f"{inquiry.inquiry_code}-{safe_name}.pdf"
-        rendered.append((vendor, pdf_bytes, filename))
+        return vendor, pdf_bytes, filename
+
+    semaphore = asyncio.Semaphore(
+        min(len(vendors), vendor_pdf_render_concurrency())
+    )
+    failed_event = asyncio.Event()
+
+    async def render_bounded(
+        vendor: PurchaseInquiryVendor,
+    ) -> Optional[tuple[PurchaseInquiryVendor, bytes, str]]:
+        async with semaphore:
+            if failed_event.is_set():
+                return None
+            try:
+                return await render_one(vendor)
+            except BaseException:
+                failed_event.set()
+                raise
+
+    render_results = await asyncio.gather(
+        *(render_bounded(vendor) for vendor in vendors),
+        return_exceptions=True,
+    )
+    rendered: List[tuple[PurchaseInquiryVendor, bytes, str]] = []
+    render_errors: List[tuple[str, BaseException]] = []
+    for vendor, result in zip(vendors, render_results):
+        if isinstance(result, asyncio.CancelledError):
+            raise result
+        if isinstance(result, BaseException):
+            render_errors.append((str(vendor.supplier_name or vendor.supplier_id or "供应商"), result))
+        elif result is not None:
+            rendered.append(result)
+    if render_errors:
+        if len(render_errors) == 1:
+            raise render_errors[0][1]
+        failed_names = "、".join(name for name, _ in render_errors)
+        raise BusinessLogicError(
+            f"共 {len(render_errors)} 家供应商询价附件生成失败（{failed_names}），本次未保存附件，请稍后重试"
+        ) from render_errors[0][1]
 
     attachments: List[Dict[str, Any]] = []
     for vendor, pdf_bytes, filename in rendered:

@@ -101,7 +101,7 @@ def normalize_inventory_posting_quantities(
     inv_q = _decimal(quantity)
     base_q = _decimal(base_quantity)
     if not inv_unit or inv_unit == base_unit:
-        if abs(inv_q - base_q) > Decimal("0.0001"):
+        if abs(inv_q - base_q) > Decimal("0.000001"):
             raise ValidationError("库存单位与基本单位相同时，两种数量须一致")
         return inv_q, base_q
     return inv_q, base_q

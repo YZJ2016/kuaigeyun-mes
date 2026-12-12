@@ -1336,6 +1336,8 @@ export const GLOBAL_DOC_DETAIL_BASIC_FIELD_RANK = {
   work_order_name: 11.2,
   title: 11.3,
   delivery_date: 12,
+  /** 生产领料独立业务日：紧随单据日期，不与 picking_time/制单日期混用 */
+  picking_date: 12.01,
   planned_delivery_date: 12,
   expected_return_date: 12.08,
   due_date: 12.05,

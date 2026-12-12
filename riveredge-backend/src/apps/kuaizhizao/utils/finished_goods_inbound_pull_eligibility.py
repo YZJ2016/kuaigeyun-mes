@@ -64,7 +64,7 @@ async def _load_material_requirements(tenant_id: int, work_order: Any) -> List[A
         expanded = await calculate_material_requirements_from_bom(
             tenant_id=tenant_id,
             material_id=int(work_order.product_id),
-            required_quantity=float(work_order.quantity or 0),
+            required_quantity=work_order.quantity or Decimal("0"),
             only_approved=True,
             variant_attributes=getattr(work_order, "variant_attributes", None),
             configurable_selections=getattr(work_order, "configurable_selections", None),

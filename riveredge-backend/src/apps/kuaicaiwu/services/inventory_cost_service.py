@@ -137,9 +137,8 @@ class InventoryCostService:
         库存金额专用：单价须与基础单位在库数量相乘。
 
         - moving_average_cost：按基础单位存储（采购入库确认写入时已换算）
-        - standard_cost / purchase_price / source_config：按采购场景单位维护，须换算
+        - standard_cost / purchase_price / source_config：默认采购单位已归主，价格本身就是主单位价格
         """
-        from apps.kuaizhizao.utils.material_unit_utils import convert_purchase_unit_price_to_base
 
         moving_avg = InventoryCostService._read_defaults_cost(
             material.defaults, "moving_average_cost"
@@ -151,13 +150,13 @@ class InventoryCostService:
             material.defaults, "standard_cost", "purchase_price"
         )
         if standard is not None:
-            return convert_purchase_unit_price_to_base(material, standard)
+            return standard
 
         source_price = InventoryCostService._read_source_config_purchase_price(
             getattr(material, "source_config", None)
         )
         if source_price is not None:
-            return convert_purchase_unit_price_to_base(material, source_price)
+            return source_price
         return Decimal("0")
 
     async def get_material_base_unit_cost(self, tenant_id: int, material_id: int) -> Decimal:
@@ -235,7 +234,11 @@ class InventoryCostService:
             return
         defaults = dict(material.defaults or {})
         defaults["moving_average_cost"] = float(new_avg.quantize(Decimal("0.0001")))
-        material.defaults = defaults
+        from apps.master_data.services.material_defaults_pricing import (
+            normalize_material_default_trade_units,
+        )
+
+        material.defaults = normalize_material_default_trade_units(defaults, material.base_unit)
         await material.save(update_fields=["defaults", "updated_at"])
 
     async def update_moving_average_cost(

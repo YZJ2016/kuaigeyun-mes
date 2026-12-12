@@ -92,7 +92,7 @@ OPEN_API_MODULE_CATALOG: dict[str, dict[str, Any]] = {
         ],
     },
     "kuaizhizao:sales-review": {
-        "label": "订单评审",
+        "label": "合同评审",
         "group": "销售",
         "app": "kuaizhizao",
         "base_path": "/api/v1/apps/kuaizhizao/sales-reviews",

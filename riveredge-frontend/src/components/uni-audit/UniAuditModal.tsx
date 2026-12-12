@@ -494,7 +494,7 @@ function AuditHubDetailPanel({
 
           </div>
 
-          <div style={{ height: 'min(360px, calc(100vh - 240px))', minHeight: 160, overflow: 'hidden' }}>
+          <div style={{ flex: 1, minHeight: 160, maxHeight: 'min(360px, calc(100vh - 240px))', overflowY: 'auto', overflowX: 'hidden' }}>
             {flowCanvasReady ? (
               <ApprovalFlowPreview
                 graph={process?.nodes}
@@ -1394,6 +1394,13 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
 
         open={open}
 
+        // 自管理视口高度：内层 flex/minHeight/overflow 链会让全站分档测到的「自然高度」
+        // 随档位塌缩而失真（l/m 外层裁切、s 反复换档），须脱离分档自行限高，
+        // 让 .uni-audit-hub-scroll 真正滚动、底栏动作固定可达。
+        className="modal-no-limit-height"
+
+        style={{ top: 24, maxWidth: 'calc(100vw - 32px)' }}
+
         title={
           [
             hubTitle,
@@ -1426,6 +1433,10 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
             flexDirection: 'column',
             paddingTop: 12,
             paddingBottom: 0,
+            // top 24 + 标题栏约 56 + 底部留白 24，余量全给正文；显式高度保证 Firefox/WebKit 下子项可收缩滚动
+            height: 'calc(100vh - 110px)',
+            maxHeight: 'calc(100vh - 110px)',
+            overflow: 'hidden',
           },
         }}
 
@@ -1433,7 +1444,7 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
 
         <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
 
-          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
 
           <AuditHubDetailPanel
 
@@ -1709,6 +1720,12 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
 
       open={open}
 
+      // 与 hub 模式同源：内层 overflow 链使全站分档自然高度测量失真，改自管理限高，
+      // 正文整体滚动、antd 底栏固定可达。
+      className="modal-no-limit-height"
+
+      style={{ top: 24, maxWidth: 'calc(100vw - 32px)' }}
+
       title={canExecute ? actionTitle : `审核 - ${actionTitle}`}
 
       onCancel={onCancel}
@@ -1738,6 +1755,9 @@ export const UniAuditModal: React.FC<UniAuditModalProps> = ({
       styles={{
         body: {
           paddingTop: 12,
+          // top 24 + 标题栏约 56 + 底栏约 64 + 底部留白 24，余量全给正文
+          maxHeight: 'calc(100vh - 170px)',
+          overflow: 'auto',
         },
       }}
 

@@ -153,6 +153,8 @@ async def test_preview_max_push_without_prepayment_uses_order_gross():
         supplier_name="供应商A",
         department_id=10,
         department_name="采购部",
+        buyer_id=88,
+        buyer_name="采购员甲",
         prepayment_amount=Decimal("0"),
         total_amount=Decimal("1000"),
         net_amount=Decimal("1130"),
@@ -188,3 +190,5 @@ async def test_preview_max_push_without_prepayment_uses_order_gross():
 
     assert preview["has_blocking_issues"] is False
     assert preview["max_push_quantity"] == 820.0
+    assert preview["buyerId"] == 88
+    assert preview["buyerName"] == "采购员甲"

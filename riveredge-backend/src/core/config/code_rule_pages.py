@@ -737,7 +737,7 @@ CODE_RULE_PAGES: List[CodeRulePageConfig] = [
     },
     {
         "page_code": "kuaizhizao-sales-review",
-        "page_name": "订单评审",
+        "page_name": "合同评审",
         "page_path": "/apps/kuaizhizao/sales-management/sales-reviews",
         "code_field": "review_code",
         "code_field_label": "评审单编码",

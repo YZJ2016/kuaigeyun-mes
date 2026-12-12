@@ -21,12 +21,11 @@ def test_exceeds_pick_limit_equal_decimal_qty_not_blocked():
     assert exceeds_work_order_pick_limit(Decimal("1.71"), Decimal("1.71")) is False
 
 
-def test_exceeds_pick_limit_float_bom_drift_not_blocked_when_display_equal():
-    # 仅一个数量步长内的显示误差不拦；更大偏差须走组织/物料超发比例，禁止暗放 1%
-    allowed = Decimal("0.2900")
-    total = Decimal("0.29005")
-    assert exceeds_work_order_pick_limit(total, allowed) is False
-    assert exceeds_work_order_pick_limit(Decimal("0.2902"), allowed) is True
+def test_exceeds_pick_limit_one_six_decimal_step_not_blocked():
+    # MRP 数量步长为 6 位小数：恰好一个步长内的量化/显示误差不拦；超过一个步长仍拦截
+    allowed = Decimal("0.290000")
+    assert exceeds_work_order_pick_limit(Decimal("0.290001"), allowed) is False
+    assert exceeds_work_order_pick_limit(Decimal("0.290002"), allowed) is True
 
 
 def test_exceeds_pick_limit_blocks_material_over_cap():

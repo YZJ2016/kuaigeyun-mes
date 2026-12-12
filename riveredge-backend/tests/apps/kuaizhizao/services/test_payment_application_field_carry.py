@@ -540,6 +540,76 @@ async def test_update_partially_entered_payee_account_still_rejected():
     supplier.assert_not_awaited()
 
 
+# ── 预付申请行服务端订单余额校验 ──
+
+
+def _prepay_validate_line(
+    *,
+    order_id: int = 41,
+    amount: str,
+    source_type: str = "purchase_order",
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        line_kind="prepayment",
+        request_amount=Decimal(amount),
+        source_type=source_type,
+        source_id=order_id,
+        payable_id=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_validate_prepayment_lines_group_same_order_against_remaining_cap():
+    order = _order(id=41, order_code="PO-41", supplier_id=5)
+    items = [
+        _prepay_validate_line(order_id=41, amount="60"),
+        _prepay_validate_line(order_id=41, amount="40"),
+    ]
+    with ExitStack() as stack:
+        stack.enter_context(patch(
+            "apps.kuaizhizao.models.purchase_order.PurchaseOrder.filter",
+            new=lambda *a, **k: _Q([order]),
+        ))
+        max_mock = AsyncMock(return_value={41: Decimal("100")})
+        stack.enter_context(patch.object(
+            PaymentApplicationPullService,
+            "max_prepayment_request_by_order_ids",
+            new=max_mock,
+        ))
+        total = await PaymentApplicationService()._validate_lines(1, 5, items)
+
+    assert total == Decimal("100")
+    max_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_validate_prepayment_lines_rejects_order_cap_overflow_with_order_code():
+    order = _order(id=41, order_code="PO-41", supplier_id=5)
+    items = [
+        _prepay_validate_line(order_id=41, amount="60"),
+        _prepay_validate_line(order_id=41, amount="41"),
+    ]
+    with ExitStack() as stack:
+        stack.enter_context(patch(
+            "apps.kuaizhizao.models.purchase_order.PurchaseOrder.filter",
+            new=lambda *a, **k: _Q([order]),
+        ))
+        stack.enter_context(patch.object(
+            PaymentApplicationPullService,
+            "max_prepayment_request_by_order_ids",
+            new=AsyncMock(return_value={41: Decimal("100")}),
+        ))
+        with pytest.raises(ValidationError, match="PO-41.*101.*100"):
+            await PaymentApplicationService()._validate_lines(1, 5, items)
+
+
+@pytest.mark.asyncio
+async def test_validate_prepayment_line_requires_purchase_order_source():
+    item = _prepay_validate_line(order_id=0, amount="10", source_type="")
+    with pytest.raises(ValidationError, match="预付申请缺少采购订单"):
+        await PaymentApplicationService()._validate_lines(1, 5, [item])
+
+
 # ── 申请 → 付款单 ──
 
 
@@ -580,7 +650,12 @@ def _push_line(**overrides: Any) -> SimpleNamespace:
     return SimpleNamespace(**base)
 
 
-async def _run_push(app: SimpleNamespace, stack: ExitStack, data: Any = None):
+async def _run_push(
+    app: SimpleNamespace,
+    stack: ExitStack,
+    data: Any = None,
+    lines: Optional[List[Any]] = None,
+):
     created: Dict[str, Any] = {}
     validated: Dict[str, Any] = {}
     relations: List[Any] = []
@@ -609,7 +684,10 @@ async def _run_push(app: SimpleNamespace, stack: ExitStack, data: Any = None):
 
     stack.enter_context(patch(f"{_PUSH}.PaymentApplication.get_or_none", new=AsyncMock(return_value=app)))
     stack.enter_context(patch(f"{_PUSH}.assert_payment_application_capability", new=lambda *a, **k: None))
-    stack.enter_context(patch(f"{_PUSH}.PaymentApplicationLine.filter", new=lambda *a, **k: _Q([_push_line()])))
+    stack.enter_context(patch(
+        f"{_PUSH}.PaymentApplicationLine.filter",
+        new=lambda *a, **k: _Q(lines if lines is not None else [_push_line()]),
+    ))
     # 本地财务为 kuaicaiwu 直引（非上游 optional-PRO），按直引目标打桩
     stack.enter_context(patch(f"{_PUSH}.import_pro_attr", new=_import_pro_attr, create=True))
     stack.enter_context(patch(
@@ -636,13 +714,13 @@ async def _run_push(app: SimpleNamespace, stack: ExitStack, data: Any = None):
     result = await PaymentApplicationPushService().push_to_payment(
         1, 9001, data, SimpleNamespace(id=7, full_name="张三", username="zhangsan")
     )
-    return created, validated, result
+    return created, validated, result, relations
 
 
 @pytest.mark.asyncio
 async def test_push_carries_counterparty_account_expected_date_and_bank_account():
     with ExitStack() as stack:
-        created, validated, result = await _run_push(_push_app(), stack)
+        created, validated, result, _relations = await _run_push(_push_app(), stack)
 
     assert created["payment_date"] == date(2026, 12, 20)
     assert created["bank_account_id"] == 77
@@ -663,7 +741,7 @@ async def test_push_request_overrides_application_defaults():
         line_ids=None, payment_method="银行转账", payment_date=date(2026, 12, 25), bank_account_id=99, notes=None
     )
     with ExitStack() as stack:
-        created, validated, _ = await _run_push(_push_app(), stack, data)
+        created, validated, _, _relations = await _run_push(_push_app(), stack, data)
 
     assert created["payment_date"] == date(2026, 12, 25)
     assert created["bank_account_id"] == 99
@@ -674,7 +752,7 @@ async def test_push_request_overrides_application_defaults():
 async def test_push_employee_advance_carries_payee_and_drops_supplier_account():
     app = _push_app(payment_method="员工垫付", advance_payee_id=8, advance_payee_name="李四")
     with ExitStack() as stack:
-        created, _, _ = await _run_push(app, stack)
+        created, _, _, _relations = await _run_push(app, stack)
 
     assert created["advance_payee_id"] == 8
     assert created["advance_payee_name"] == "李四"
@@ -689,6 +767,68 @@ async def test_push_employee_advance_without_payee_is_rejected():
     with ExitStack() as stack:
         with pytest.raises(ValidationError, match="员工垫付须指定领款人"):
             await _run_push(app, stack)
+
+
+@pytest.mark.asyncio
+async def test_push_prepayment_dedupes_order_relation_and_allocates_each_line():
+    lines = [
+        _push_line(
+            id=11,
+            line_no=1,
+            request_amount=Decimal("60"),
+            line_kind="prepayment",
+            payable_id=None,
+            payable_code=None,
+            source_type="purchase_order",
+            source_id=41,
+            source_code="PO-41",
+        ),
+        _push_line(
+            id=12,
+            line_no=2,
+            request_amount=Decimal("40"),
+            line_kind="prepayment",
+            payable_id=None,
+            payable_code=None,
+            source_type="purchase_order",
+            source_id=41,
+            source_code="PO-41",
+        ),
+        _push_line(
+            id=13,
+            line_no=3,
+            request_amount=Decimal("50"),
+            line_kind="prepayment",
+            payable_id=None,
+            payable_code=None,
+            source_type="purchase_order",
+            source_id=42,
+            source_code="PO-42",
+        ),
+    ]
+    with ExitStack() as stack:
+        created, _, result, relations = await _run_push(_push_app(), stack, lines=lines)
+
+    order_relations = []
+    for kwargs in relations:
+        relation_data = kwargs.get("relation_data")
+        if getattr(relation_data, "source_type", None) == "purchase_order":
+            order_relations.append(relation_data)
+    assert [int(rel.source_id) for rel in order_relations] == [41, 42]
+    assert len(order_relations) == 2
+    assert result["total_amount"] == 150.0
+    assert created["settlement_type"] == "prepayment"
+
+    allocated = PaymentApplicationPushService._allocate_payment_amount_to_lines(
+        lines,
+        Decimal(str(created["total_amount"])),
+        settlement_type="prepayment",
+    )
+    assert allocated == [
+        (11, Decimal("60")),
+        (12, Decimal("40")),
+        (13, Decimal("50")),
+    ]
 
 
 # ── 取单：来源解析与表头回填 ──

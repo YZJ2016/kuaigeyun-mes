@@ -590,7 +590,7 @@ def time_phased_net_material(
         key = (
             normalized.get("code"),
             normalized.get("bucket_date"),
-            round(_f(normalized.get("qty")), 4),
+            round(_f(normalized.get("qty")), 6),
             normalized.get("document_id"),
         )
         if key in seen:

@@ -84,7 +84,7 @@ export type UniWhLocationDropdownProps = UniWhDropdownBaseProps & {
   sortByStock?: boolean;
   /**
    * 物料在仓库存在「无库位维度」库存时，是否显示「未分库位（库存 n）」哨兵选项
-   * （location_id=0，后端按仓级 FIFO 扣减）。出库默认开启；入库传 false 防止再造无主库存。
+   * （location_id=0，后端只扣空库位 / 历史 NULL 库位台账）。出库默认开启；入库传 false 防止再造无主库存。
    */
   allowUnlocatedStockOption?: boolean;
   allowClear?: boolean;

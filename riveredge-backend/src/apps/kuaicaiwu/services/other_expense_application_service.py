@@ -372,6 +372,20 @@ class OtherExpenseApplicationService(AppBaseService[OtherExpenseApplication]):
                     )
                 dump["total_amount"] = total
                 dump["remaining_amount"] = total - Decimal(str(head.pushed_amount or 0))
+            elif "payment_method" in dump:
+                existing_lines = await OtherExpenseApplicationLine.filter(
+                    tenant_id=tenant_id, application_id=application_id
+                ).order_by("line_no", "id").all()
+                if str(payment_method).strip() == "员工垫付":
+                    for idx, line in enumerate(existing_lines, start=1):
+                        if not getattr(line, "payee_id", None) or not str(
+                            getattr(line, "payee_name", None) or ""
+                        ).strip():
+                            raise ValidationError(f"第 {idx} 行须选择领款人（员工垫付）")
+                else:
+                    await OtherExpenseApplicationLine.filter(
+                        tenant_id=tenant_id, application_id=application_id
+                    ).update(payee_id=None, payee_name=None)
             dump["updated_by"] = updated_by
             dump["updated_by_name"] = user["name"]
             await head.update_from_dict(dump).save()
@@ -587,6 +601,35 @@ class OtherExpenseApplicationService(AppBaseService[OtherExpenseApplication]):
             await row.save()
             return await self.get_by_id(tenant_id, application_id)
 
+        async def _do_decide_with_notification() -> OtherExpenseApplicationResponse:
+            """直审路径把业务终态与通知 outbox 放入同一事务。"""
+            from core.utils.db_transaction import reuse_or_begin_transaction
+
+            async with reuse_or_begin_transaction():
+                result = await _do_decide()
+                row = await OtherExpenseApplication.get_or_none(
+                    tenant_id=tenant_id, id=application_id, deleted_at__isnull=True
+                )
+                if row:
+                    from core.services.approval.manual_completion_notification import (
+                        schedule_manual_approval_completion_notification,
+                    )
+
+                    await schedule_manual_approval_completion_notification(
+                        tenant_id=tenant_id,
+                        recipient_user_id=int(row.created_by or 0),
+                        title=f"其他费用支出申请审批: {row.application_code}",
+                        approved=approved,
+                        approver_user_id=int(operator_id),
+                        applicant_name=None,
+                        review_time=row.review_time,
+                        review_remarks=row.review_remarks,
+                        entity_type="other_expense_application",
+                        entity_id=int(row.id),
+                        entity_uuid=str(row.uuid),
+                    )
+                return result
+
         sync_after_flow = False
         if audit_required and operator_id and not is_auto_approve:
             from core.services.approval.audit_flow_guard import (
@@ -612,7 +655,7 @@ class OtherExpenseApplicationService(AppBaseService[OtherExpenseApplication]):
                 entity_type="other_expense_application",
                 entity_id=application_id,
                 approver_id=operator_id,
-                flow_approve=_do_decide,
+                flow_approve=_do_decide_with_notification,
             )
         else:
             result = await UniAuditService.reject_with_flow_fallback(
@@ -621,7 +664,7 @@ class OtherExpenseApplicationService(AppBaseService[OtherExpenseApplication]):
                 entity_id=application_id,
                 approver_id=operator_id,
                 reason=review_remarks,
-                flow_reject=lambda _reason: _do_decide(),
+                flow_reject=lambda _reason: _do_decide_with_notification(),
             )
         if result is not None:
             return result

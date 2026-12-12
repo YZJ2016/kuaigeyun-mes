@@ -408,6 +408,8 @@ export type ProductionPickingPullRequest = {
   picker_id?: number;
   picker_name?: string;
   picking_time?: string;
+  /** 领料业务日（YYYY-MM-DD）；只传用户选择值，空则由打印按后端规则回落制单日期 */
+  picking_date?: string;
   notes?: string;
   attachments?: Array<Record<string, unknown>>;
   lines: ProductionPickingPullLine[];

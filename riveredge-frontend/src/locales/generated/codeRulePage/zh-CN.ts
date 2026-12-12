@@ -247,7 +247,7 @@ const codeRulePageZhCN = {
   'codeRulePage.kuaizhizao-sales-return.codeFieldLabel': '销售退货单编码',
   'codeRulePage.kuaizhizao-sales-return.pageName': '销售退货',
   'codeRulePage.kuaizhizao-sales-review.codeFieldLabel': '评审单编码',
-  'codeRulePage.kuaizhizao-sales-review.pageName': '订单评审',
+  'codeRulePage.kuaizhizao-sales-review.pageName': '合同评审',
   'codeRulePage.kuaizhizao-shipment-notice.codeFieldLabel': '发货通知单编码',
   'codeRulePage.kuaizhizao-shipment-notice.pageName': '发货通知单',
   'codeRulePage.kuaizhizao-supplier-eval-plan.codeFieldLabel': '计划编码',

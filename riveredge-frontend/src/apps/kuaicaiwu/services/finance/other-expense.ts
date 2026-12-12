@@ -12,6 +12,8 @@ export type OtherVoucherLine = {
   amount: number;
   description?: string;
   gl_account_code?: string;
+  payee_id?: number;
+  payee_name?: string;
 };
 
 export type RelatedPurchaseReceiptRef = {

@@ -22,7 +22,10 @@ from infra.models.user import User as CurrentUser
 from loguru import logger
 
 from apps.kuaizhizao.models.purchase_order import PurchaseOrder, PurchaseOrderItem, PurchaseOrderChange, effective_po_item_outstanding
-from apps.kuaizhizao.utils.document_source_types import is_purchase_requisition_source_type as _is_purchase_requisition_source_type
+from apps.kuaizhizao.utils.document_source_types import (
+    is_purchase_inquiry_source_type as _is_purchase_inquiry_source_type,
+    is_purchase_requisition_source_type as _is_purchase_requisition_source_type,
+)
 from apps.kuaizhizao.utils.document_line_material_snapshot import (
     apply_snapshot_to_line_dict,
     resolve_line_material_snapshots,
@@ -49,6 +52,68 @@ def _assert_purchase_order_department(
     if did <= 0 or not name:
         raise ValidationError("请选择部门")
     return did, name
+
+
+async def _assert_purchase_order_source_lines_open_for_edit(
+    tenant_id: int,
+    order_id: int,
+    items: Sequence[Any],
+) -> None:
+    """采购订单编辑落库前复核显式来源行占用。
+
+    编辑接口可先删后建行，因此校验必须发生在删除旧行之前，并以
+    `exclude_order_id=order_id` 排除本订单原占用；否则直接接口调用可以把
+    已被其他订单占用的申请/询价行重挂到当前订单。
+    """
+    requisition_source_ids = sorted({
+        int(getattr(item, "source_id", 0) or 0)
+        for item in items
+        if _is_purchase_requisition_source_type(getattr(item, "source_type", None))
+        and int(getattr(item, "source_id", 0) or 0) > 0
+    })
+    if requisition_source_ids:
+        from apps.kuaizhizao.models.purchase_requisition import PurchaseRequisitionItem
+        from apps.kuaizhizao.services.downstream_draft_occupancy import (
+            occupied_purchase_order_qty_by_requisition_item_ids,
+        )
+        from apps.kuaizhizao.services.purchase_requisition_service import (
+            _assert_requisition_lines_open_for_purchase_order_finalize,
+        )
+
+        rows = await PurchaseRequisitionItem.filter(
+            tenant_id=tenant_id,
+            id__in=requisition_source_ids,
+        ).order_by("id").select_for_update().all()
+        occupied, _occupied_aux = await occupied_purchase_order_qty_by_requisition_item_ids(
+            tenant_id,
+            requisition_source_ids,
+            exclude_order_id=order_id,
+        )
+        _assert_requisition_lines_open_for_purchase_order_finalize(rows, list(items), occupied)
+
+    inquiry_source_ids = sorted({
+        int(getattr(item, "source_id", 0) or 0)
+        for item in items
+        if _is_purchase_inquiry_source_type(getattr(item, "source_type", None))
+        and int(getattr(item, "source_id", 0) or 0) > 0
+    })
+    if inquiry_source_ids:
+        from apps.kuaizhizao.models.purchase_inquiry import PurchaseInquiryItem
+        from apps.kuaizhizao.services.purchase_inquiry_service import PurchaseInquiryService
+
+        rows = await PurchaseInquiryItem.filter(
+            tenant_id=tenant_id,
+            id__in=inquiry_source_ids,
+        ).order_by("id").select_for_update().all()
+        inquiry_svc = PurchaseInquiryService()
+        occupied, _occupied_aux = await inquiry_svc._occupied_purchase_order_qty_by_inquiry_item_ids(
+            tenant_id,
+            inquiry_source_ids,
+            exclude_order_id=order_id,
+        )
+        PurchaseInquiryService._assert_inquiry_lines_open_for_po_finalize(
+            rows, list(items), occupied
+        )
 
 
 async def _resolve_purchase_order_warehouse(
@@ -640,6 +705,14 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             await PurchaseOrderTermsService().replace_order_milestones(
                 tenant_id, int(order.id), order_data.payment_milestones
             )
+            # handoff 来源回写必须与订单创建同事务；否则 finalize 失败会留下无来源占用的订单，
+            # 前端重试又被占用口径挡住或误建重复单。
+            await self._finalize_document_flow_after_create(
+                tenant_id=tenant_id,
+                order_data=order_data,
+                purchase_order=order,
+                created_by=created_by,
+            )
             created_order_id = int(order.id)
 
         source_type = (getattr(order_data, "document_flow_source_type", None) or "").strip()
@@ -668,13 +741,6 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                     order_id=created_order_id,
                     operator_id=created_by,
                 )
-        created = await self.get_purchase_order_by_id(tenant_id, created_order_id)
-        await self._finalize_document_flow_after_create(
-            tenant_id=tenant_id,
-            order_data=order_data,
-            purchase_order=created,
-            created_by=created_by,
-        )
         return await self.get_purchase_order_by_id(tenant_id, created_order_id)
 
     async def _finalize_document_flow_after_create(
@@ -1908,7 +1974,28 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                             supplier_for_items
                         )
 
-                # 删除原有明细
+                # 删除原有明细。先记录旧明细明确引用的申请行：编辑时删除/换源后，
+                # 这些申请行也必须按删除后的真实占用释放或重算，不能只处理新明细仍引用的行。
+                previous_po_items = await PurchaseOrderItem.filter(
+                    tenant_id=tenant_id, order_id=order_id
+                ).all()
+                previous_requisition_item_ids = [
+                    int(row.source_id)
+                    for row in previous_po_items
+                    if _is_purchase_requisition_source_type(getattr(row, "source_type", None))
+                    and int(row.source_id or 0) > 0
+                ]
+                previous_inquiry_item_ids = [
+                    int(row.source_id)
+                    for row in previous_po_items
+                    if _is_purchase_inquiry_source_type(getattr(row, "source_type", None))
+                    and int(row.source_id or 0) > 0
+                ]
+                await _assert_purchase_order_source_lines_open_for_edit(
+                    tenant_id,
+                    order_id,
+                    order_data.items,
+                )
                 await PurchaseOrderItem.filter(tenant_id=tenant_id, order_id=order_id).delete()
 
                 forecast_picks = []
@@ -1931,6 +2018,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 total_quantity = Decimal(0)
                 total_amount = Decimal(0)
                 remount_req_item_ids: List[int] = []
+                remount_inquiry_item_ids: List[int] = []
                 from apps.kuaicaiwu.services.finance_tax import (
                     compute_purchase_order_header_amounts_from_lines,
                     quantize_money,
@@ -2054,8 +2142,11 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                         ).update(
                             purchase_order_id=order_id,
                             purchase_order_item_id=int(created_item.id),
+                            supplier_id=int(next_supplier_id or order.supplier_id or 0) or None,
                         )
                         remount_req_item_ids.append(src_id)
+                    elif _is_purchase_inquiry_source_type(src_type) and src_id > 0:
+                        remount_inquiry_item_ids.append(src_id)
 
                     total_quantity += ordered_qty
                     total_amount += total_price
@@ -2074,7 +2165,14 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                     'updated_by': updated_by
                 }).save()
 
-                if remount_req_item_ids:
+                affected_requisition_item_ids = sorted(
+                    {
+                        int(src_id)
+                        for src_id in [*previous_requisition_item_ids, *remount_req_item_ids]
+                        if int(src_id or 0) > 0
+                    }
+                )
+                if affected_requisition_item_ids:
                     from apps.kuaizhizao.models.purchase_requisition import (
                         PurchaseRequisition,
                         PurchaseRequisitionItem,
@@ -2084,13 +2182,13 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                     )
 
                     pr_svc = PurchaseRequisitionService()
-                    # 订购量改小后按占用拆出未转申请行，避免「全部转单」挡住再次取单
-                    for src_id in sorted({int(i) for i in remount_req_item_ids if i}):
+                    # 订购量改小或来源被移除后按真实占用拆出/释放申请行，避免「全部转单」挡住再次取单
+                    for src_id in affected_requisition_item_ids:
                         await pr_svc.sync_requisition_item_to_po_occupation(
                             tenant_id, src_id
                         )
                     req_ids = await PurchaseRequisitionItem.filter(
-                        tenant_id=tenant_id, id__in=remount_req_item_ids
+                        tenant_id=tenant_id, id__in=affected_requisition_item_ids
                     ).values_list("requisition_id", flat=True)
                     unique_req_ids = sorted({int(rid) for rid in req_ids if rid})
                     if unique_req_ids:
@@ -2099,7 +2197,27 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                                 tenant_id=tenant_id, id=rid, deleted_at__isnull=True
                             )
                             if req:
+                                await pr_svc.merge_split_requisition_items(tenant_id, rid)
                                 await pr_svc._recalc_conversion_status(tenant_id, req)
+
+            if order_data.items:
+                affected_inquiry_item_ids = sorted(
+                    {
+                        int(src_id)
+                        for src_id in [*previous_inquiry_item_ids, *remount_inquiry_item_ids]
+                        if int(src_id or 0) > 0
+                    }
+                )
+                if affected_inquiry_item_ids:
+                    from apps.kuaizhizao.services.purchase_inquiry_service import (
+                        PurchaseInquiryService,
+                    )
+
+                    await PurchaseInquiryService().sync_inquiry_item_po_links(
+                        tenant_id,
+                        affected_inquiry_item_ids,
+                        operator_id=updated_by,
+                    )
 
             if order_data.payment_milestones is not None:
                 from apps.kuaizhizao.services.purchase_order_terms_service import PurchaseOrderTermsService
@@ -2957,11 +3075,6 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         po_code = getattr(order, "order_code", str(order_id))
 
         async with in_transaction():
-            # 同步回滚采购申请：清除关联申请明细的转单引用，重算申请状态，并记录操作历史
-            await self._sync_requisition_on_po_delete(
-                tenant_id=tenant_id, order_id=order_id, po_code=po_code, operator_id=operator_id
-            )
-
             # 删除采购申请→采购订单 的 DocumentRelation（无 source_id，先查再按主键删）
             from apps.kuaizhizao.models.document_relation import DocumentRelation
             from apps.kuaizhizao.services.document_relation_new_service import (
@@ -2971,21 +3084,66 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             rel_svc = DocumentRelationNewService()
             relation_rows = await DocumentRelation.filter(
                 tenant_id=tenant_id,
-                source_type="purchase_requisition",
                 target_type="purchase_order",
                 target_id=order_id,
             ).all()
             for row in relation_rows:
+                if str(getattr(row, "source_type", "") or "") not in {
+                    "purchase_requisition",
+                    "purchase_inquiry",
+                }:
+                    continue
                 try:
                     await rel_svc.delete_relation(tenant_id, relation_id=row.id)
                 except NotFoundError:
                     continue
+
+            # 明细硬删前先取明确的申请行来源；多下游时申请行上的单个
+            # purchase_order_id 可能指向另一张订单，不能靠它发现本订单影响的申请。
+            from apps.kuaizhizao.utils.document_source_types import (
+                is_purchase_requisition_source_type,
+            )
+
+            deleted_po_items = await PurchaseOrderItem.filter(
+                tenant_id=tenant_id, order_id=order_id
+            ).all()
+            deleted_requisition_item_ids = [
+                int(row.source_id)
+                for row in deleted_po_items
+                if is_purchase_requisition_source_type(getattr(row, "source_type", None))
+                and int(row.source_id or 0) > 0
+            ]
+            deleted_inquiry_item_ids = [
+                int(row.source_id)
+                for row in deleted_po_items
+                if _is_purchase_inquiry_source_type(getattr(row, "source_type", None))
+                and int(row.source_id or 0) > 0
+            ]
 
             # 明细硬删；订单头软删（与销售订单一致，兼容 tenant+code 部分唯一索引）
             await PurchaseOrderItem.filter(tenant_id=tenant_id, order_id=order_id).delete()
             await PurchaseOrder.filter(tenant_id=tenant_id, id=order_id).update(
                 deleted_at=resolve_business_datetime()
             )
+
+            # 同步回滚采购申请：必须先删除下游占用行，再按真实剩余占用重算申请状态
+            await self._sync_requisition_on_po_delete(
+                tenant_id=tenant_id,
+                order_id=order_id,
+                po_code=po_code,
+                operator_id=operator_id,
+                requisition_item_ids=deleted_requisition_item_ids,
+            )
+            if deleted_inquiry_item_ids:
+                from apps.kuaizhizao.services.purchase_inquiry_service import (
+                    PurchaseInquiryService,
+                )
+
+                await PurchaseInquiryService().sync_inquiry_item_po_links(
+                    tenant_id,
+                    deleted_inquiry_item_ids,
+                    operator_id=operator_id,
+                )
 
         return True
 
@@ -2995,17 +3153,18 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         order_id: int,
         po_code: str = "",
         operator_id: Optional[int] = None,
+        requisition_item_ids: Optional[List[int]] = None,
     ) -> None:
         """采购订单删除时，清除关联采购申请明细的转单引用、重算申请状态，并记录操作历史"""
         from apps.kuaizhizao.models import PurchaseRequisition, PurchaseRequisitionItem
         from apps.kuaizhizao.models.state_transition import StateTransitionLog
-        from apps.kuaizhizao.constants import DocumentStatus
         from apps.common.base_service import AppBaseService
-        from datetime import datetime
 
-        items = await PurchaseRequisitionItem.filter(
-            tenant_id=tenant_id, purchase_order_id=order_id
-        ).all()
+        source_item_ids = [int(v) for v in (requisition_item_ids or []) if v]
+        item_query = Q(tenant_id=tenant_id) & (
+            Q(purchase_order_id=order_id) | Q(id__in=source_item_ids)
+        )
+        items = await PurchaseRequisitionItem.filter(item_query).all()
         if not items:
             return
 
@@ -3018,6 +3177,8 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
 
         requisition_ids = list({i.requisition_id for i in items})
         for item in items:
+            if int(item.purchase_order_id or 0) != int(order_id):
+                continue
             await item.update_from_dict({
                 "purchase_order_id": None,
                 "purchase_order_item_id": None,
@@ -3027,6 +3188,9 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         reason = f"下游采购单已删除（{po_code}）" if po_code else "下游采购单已删除"
         comment = json.dumps({"deleted_po_id": order_id, "deleted_po_code": po_code}, ensure_ascii=False)
 
+        from apps.kuaizhizao.services.purchase_requisition_service import PurchaseRequisitionService
+
+        requisition_service = PurchaseRequisitionService()
         for rid in requisition_ids:
             req = await PurchaseRequisition.get_or_none(
                 tenant_id=tenant_id, id=rid, deleted_at__isnull=True
@@ -3034,24 +3198,11 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             if not req:
                 continue
 
-            from apps.kuaizhizao.services.purchase_requisition_service import PurchaseRequisitionService
-            await PurchaseRequisitionService().merge_split_requisition_items(tenant_id, rid)
-
+            await requisition_service.merge_split_requisition_items(tenant_id, rid)
             old_status = req.status
-            all_items = await PurchaseRequisitionItem.filter(
-                tenant_id=tenant_id, requisition_id=rid
-            ).all()
-            if not all_items:
-                continue
-            has_any = any(i.purchase_order_id for i in all_items)
-            all_converted = all(i.purchase_order_id for i in all_items)
-            if all_converted:
-                req.status = DocumentStatus.FULL_CONVERTED.value
-            elif has_any:
-                req.status = DocumentStatus.PARTIAL_CONVERTED.value
-            else:
-                req.status = "已通过"
-            await req.save()
+            # 头表进度与明细占用同真源：剩余其它下游采购订单仍计入，不能只按
+            # 申请行保存的单个 purchase_order_id 链接判断 any/all。
+            await requisition_service._recalc_conversion_status(tenant_id, req)
 
             if operator_id:
                 await StateTransitionLog.create(

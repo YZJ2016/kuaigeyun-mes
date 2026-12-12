@@ -278,13 +278,32 @@ class MaterialUnitService:
             tenant_id=tenant_id, base_unit=old, deleted_at=None
         ).update(base_unit=new)
 
+        from apps.master_data.services.material_defaults_pricing import (
+            normalize_material_default_trade_units,
+        )
+        from apps.master_data.services.material_service import (
+            _normalize_trade_unit_scenarios_on_write,
+        )
+
         materials = await Material.filter(
             tenant_id=tenant_id, deleted_at=None
-        ).exclude(units=None).all()
+        ).all()
         for material in materials:
-            rewritten = _rewrite_units_json_token(material.units, old, new)
-            if rewritten is not None:
-                await material.update_from_dict({"units": rewritten}).save()
+            patch_fields: dict[str, Any] = {}
+            if material.units is not None:
+                rewritten = _rewrite_units_json_token(material.units, old, new)
+                if rewritten is not None:
+                    patch_fields["units"] = _normalize_trade_unit_scenarios_on_write(
+                        rewritten, material.base_unit
+                    )
+            if material.defaults is not None:
+                normalized_defaults = normalize_material_default_trade_units(
+                    material.defaults, material.base_unit
+                )
+                if normalized_defaults != material.defaults:
+                    patch_fields["defaults"] = normalized_defaults
+            if patch_fields:
+                await material.update_from_dict(patch_fields).save()
 
     @staticmethod
     async def update_unit(

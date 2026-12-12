@@ -638,6 +638,25 @@ WORK_ORDER_IN_PROGRESS_STATUS = (
     "RELEASED",
 )
 
+# 未完结工单树：在制产品/在制订单视图的服务端口径。
+# split 本身不可报工，但必须作为拆分子单的容器返回；叶子行是否未完结由前端树投影再过滤。
+WORK_ORDER_UNFINISHED_TREE_STATUSES = (
+    "draft",
+    "草稿",
+    "DRAFT",
+    "released",
+    "已下达",
+    "RELEASED",
+    "in_progress",
+    "进行中",
+    "执行中",
+    "生产中",
+    "IN_PROGRESS",
+    "split",
+    "已拆分",
+    "SPLIT",
+)
+
 
 _SCHEDULABLE_WO_STATUSES = frozenset({"draft", "released", "in_progress"})
 
@@ -3036,6 +3055,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
         include_readiness: bool = False,
         include_scores: bool = False,
         include_downstream_push_progress: bool = True,
+        unfinished_only: bool = False,
         column_filters: Optional[str] = None,
     ) -> Tuple[List[WorkOrderListResponse], int]:
         """
@@ -3059,6 +3079,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             planned_end_from/to: 计划结束日期范围
             order_by: 排序，如 code、-created_at
             include_readiness: 为 True 时强制重算当前页并写库；默认 False 时列表读 work_orders.readiness_rate 持久化字段
+            unfinished_only: 为 True 时只取未完结工单树（含拆分主单作为子单容器）
             column_filters: 高级搜索列筛选 JSON
 
         Returns:
@@ -3133,6 +3154,8 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             query = query.filter(production_mode=production_mode)
         if status:
             query = query.filter(status=status)
+        if unfinished_only:
+            query = query.filter(status__in=list(WORK_ORDER_UNFINISHED_TREE_STATUSES))
         if workshop_id:
             query = query.filter(workshop_id=workshop_id)
         if work_center_id:
@@ -4854,7 +4877,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
         return await calculate_material_requirements_from_bom(
             tenant_id=tenant_id,
             material_id=work_order.product_id,
-            required_quantity=float(work_order.quantity),
+            required_quantity=work_order.quantity,
             only_approved=True,
             variant_attributes=variant_attrs,
             configurable_selections=cfg_selections,

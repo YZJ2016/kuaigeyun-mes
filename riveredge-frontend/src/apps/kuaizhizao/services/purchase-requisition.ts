@@ -278,15 +278,31 @@ export async function draftPurchaseOrdersFromRequisitionItems(
   });
 }
 
-export async function pullPurchaseOrdersFromRequisitionItems(
-  selectedItemIds: number[],
-): Promise<{
+export type RequisitionToPurchaseOrderConversionResultEntry = {
   success: boolean;
+  supplier_id: number;
+  requisition_ids: number[];
+  requisition_item_ids: number[];
+  purchase_order_id?: number;
+  purchase_order_code?: string;
+  error?: string;
+};
+
+export type RequisitionToPurchaseOrderConversionResponse = {
+  success: boolean;
+  partial_success?: boolean;
   message: string;
   purchase_order_id?: number;
   purchase_order_code?: string;
-  purchase_orders?: Array<{ purchase_order_id: number; purchase_order_code: string; supplier_id: number }>;
-}> {
+  purchase_orders?: RequisitionToPurchaseOrderConversionResultEntry[];
+  purchase_order_results?: RequisitionToPurchaseOrderConversionResultEntry[];
+  failed_purchase_orders?: RequisitionToPurchaseOrderConversionResultEntry[];
+  persisted_material_ids?: number[];
+};
+
+export async function pullPurchaseOrdersFromRequisitionItems(
+  selectedItemIds: number[],
+): Promise<RequisitionToPurchaseOrderConversionResponse> {
   return apiRequest('/apps/kuaizhizao/purchase-orders/pull-from-requisition-items', {
     method: 'POST',
     data: { selected_item_ids: selectedItemIds },
@@ -371,14 +387,7 @@ export async function convertToPurchaseOrder(
     /** 转单成功后写回采购件物料默认供应商 */
     persist_default_supplier_to_material?: boolean;
   }
-): Promise<{
-  success: boolean;
-  message: string;
-  purchase_order_id: number;
-  purchase_order_code: string;
-  purchase_orders?: Array<{ purchase_order_id: number; purchase_order_code: string; supplier_id: number }>;
-  persisted_material_ids?: number[];
-}> {
+): Promise<RequisitionToPurchaseOrderConversionResponse> {
   return apiRequest(`/apps/kuaizhizao/purchase-requisitions/${requisitionId}/convert-to-purchase-order`, {
     method: 'POST',
     data,

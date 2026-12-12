@@ -212,6 +212,9 @@ async def test_sales_delivery_withdraw_uses_line_warehouse_location_and_aux():
         "apps.kuaizhizao.utils.ledger_dual_quantity_utils.material_ledger_uses_manual_aux_quantity",
         return_value=True,
     ), patch(
+        "apps.master_data.services.warehouse_service.WarehouseService.resolve_kingdee_default_storage_location",
+        new=AsyncMock(return_value=(None, None)),
+    ), patch(
         "apps.kuaizhizao.services.inventory_service.InventoryService.increase_stock",
         increase,
     ), patch(

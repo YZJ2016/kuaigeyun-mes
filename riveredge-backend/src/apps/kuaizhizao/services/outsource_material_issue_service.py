@@ -274,13 +274,14 @@ class OutsourceMaterialIssueService(AppBaseService[OutsourceMaterialIssue]):
         """产品 BOM 展开后需要发料的子件 {物料ID: 应发数量}；没有已审核 BOM 返回空。"""
         from apps.kuaizhizao.utils.bom_helper import calculate_material_requirements_from_bom
 
-        if not product_id or float(required_quantity or 0) <= 0:
+        required_qty = Decimal(str(required_quantity or 0))
+        if not product_id or required_qty <= 0:
             return {}
         try:
             reqs = await calculate_material_requirements_from_bom(
                 tenant_id=tenant_id,
                 material_id=int(product_id),
-                required_quantity=float(required_quantity),
+                required_quantity=required_qty,
                 only_approved=True,
                 for_kitting_analysis=True,
             )
@@ -809,7 +810,7 @@ class OutsourceMaterialIssueService(AppBaseService[OutsourceMaterialIssue]):
             reqs = await calculate_material_requirements_from_bom(
                 tenant_id=int(owo.tenant_id),
                 material_id=owo.product_id,
-                required_quantity=float(owo.quantity or 0),
+                required_quantity=owo.quantity or Decimal("0"),
                 only_approved=True,
                 for_kitting_analysis=True,
             )

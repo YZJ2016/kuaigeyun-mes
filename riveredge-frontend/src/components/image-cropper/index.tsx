@@ -71,6 +71,11 @@ const ImageCropper: React.FC<ImageCropperProps> = ({
   defaultShape = 'rect',
 }) => {
   const [cropShape, setCropShape] = useState<CropShape>(defaultShape);
+  React.useEffect(() => {
+    if (open) {
+      setCropShape(defaultShape);
+    }
+  }, [open, defaultShape]);
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);

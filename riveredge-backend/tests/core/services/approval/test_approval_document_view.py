@@ -356,3 +356,130 @@ def test_compose_payment_application_header_shows_supplier_bank() -> None:
     assert header_map.get("application_kind") == "货款"
     assert header_map.get("supplier_account_name") == "淘宝（中国）软件有限公司"
     assert header_map.get("supplier_bank_account") == "2088"
+
+
+@pytest.mark.parametrize(
+    ("entity_type", "entity_name", "code_key"),
+    [
+        ("other_expense", "其他费用支出", "expense_code"),
+        ("other_expense_application", "其他费用支出申请", "application_code"),
+    ],
+)
+def test_compose_misc_expense_counterparty_summary_and_payee(
+    entity_type: str,
+    entity_name: str,
+    code_key: str,
+) -> None:
+    view = compose_document_view(
+        entity_type=entity_type,
+        entity_name=entity_name,
+        payload={
+            code_key: "QT202612010001",
+            "counterparty_kind": "employee",
+            "counterparty_name": "王五",
+            "payment_method": "员工垫付",
+            "notes": "十二月费用",
+            "lines": [
+                {
+                    "category_name": "差旅费",
+                    "description": "客户现场差旅",
+                    "amount": Decimal("200"),
+                    "payee_name": "张三",
+                }
+            ],
+        },
+    )
+
+    header_map = {f.key: f.value for f in view.header}
+    assert header_map.get("counterparty_kind") == "职员"
+    assert header_map.get("notes") == "十二月费用"
+    line_fields = {f.key: f for f in view.lines[0].fields}
+    assert line_fields["description"].label == "摘要"
+    assert line_fields["description"].value == "客户现场差旅"
+    assert line_fields["payee_name"].label == "领款人"
+    assert line_fields["payee_name"].value == "张三"
+
+
+def test_compose_equipment_spot_check_view() -> None:
+    view = compose_document_view(
+        entity_type="equipment_spot_check",
+        entity_name="设备点检",
+        payload={
+            "document_no": "SC202612010001",
+            "status": "待审核",
+            "equipment_name": "CNC-01 加工中心",
+            "equipment_code": "EQ-01",
+            "check_date": date(2026, 12, 1),
+            "inspector_name": "李四",
+            "has_abnormality": True,
+            "abnormality_description": "导轨润滑不足",
+            "items": [
+                {
+                    "id": 1,
+                    "item_code": "CHECK-01",
+                    "item_name": "导轨润滑",
+                    "requirement": "油膜连续无干涩",
+                    "measured_value": "干涩",
+                    "judgment_standard": "目视无异常",
+                    "is_pass": False,
+                    "unit": "项",
+                }
+            ],
+        },
+    )
+
+    assert view.code == "SC202612010001"
+    header_map = {f.key: f.value for f in view.header}
+    assert header_map.get("equipment_name") == "CNC-01 加工中心"
+    assert header_map.get("check_date") == "2026-12-01"
+    assert header_map.get("inspector_name") == "李四"
+    assert header_map.get("has_abnormality") == "是"
+    line_fields = {f.key: f.value for f in view.lines[0].fields}
+    assert view.lines[0].title == "导轨润滑"
+    assert line_fields.get("requirement") == "油膜连续无干涩"
+    assert line_fields.get("measured_value") == "干涩"
+    assert line_fields.get("judgment_standard") == "目视无异常"
+    assert line_fields.get("is_pass") == "否"
+
+
+def test_compose_engineering_bom_view() -> None:
+    view = compose_document_view(
+        entity_type="engineering_bom",
+        entity_name="物料清单",
+        payload={
+            "bom_code": "BOM-P001-1.0",
+            "bom_name": "泵体总成 BOM",
+            "status": "待审核",
+            "material_code": "MAT-PROD-0001",
+            "material_name": "泵体总成",
+            "material_spec": "P-100",
+            "version": "1.0",
+            "base_quantity": Decimal("1"),
+            "items": [
+                {
+                    "id": 11,
+                    "material_code": "MAT-SEMI-0001",
+                    "material_name": "泵壳",
+                    "material_spec": "铸铁",
+                    "quantity": Decimal("2"),
+                    "unit": "件",
+                    "remark": "关键件",
+                }
+            ],
+        },
+    )
+
+    assert view.code == "BOM-P001-1.0"
+    assert view.status == "待审核"
+    header_map = {f.key: f.value for f in view.header}
+    assert header_map.get("material_name") == "泵体总成"
+    assert header_map.get("material_code") == "MAT-PROD-0001"
+    assert header_map.get("material_spec") == "P-100"
+    assert header_map.get("bom_name") == "泵体总成 BOM"
+    assert header_map.get("base_quantity") == "1"
+    assert view.lines[0].title == "泵壳"
+    line_fields = {f.key: f.value for f in view.lines[0].fields}
+    assert line_fields.get("code") == "MAT-SEMI-0001"
+    assert line_fields.get("spec") == "铸铁"
+    assert line_fields.get("quantity") == "2 件"
+    assert line_fields.get("notes") == "关键件"

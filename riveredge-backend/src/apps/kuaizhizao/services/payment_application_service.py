@@ -190,13 +190,23 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
         exclude_application_id: Optional[int] = None,
     ) -> Decimal:
         total = Decimal("0")
+        prepay_by_order: Dict[int, Decimal] = {}
+        prepay_first_line: Dict[int, int] = {}
         for idx, item in enumerate(items, start=1):
             req = Decimal(str(self._line_value(item, "request_amount") or 0))
             if req <= 0:
                 raise ValidationError(f"第 {idx} 行申请金额须大于 0")
             line_kind = str(self._line_value(item, "line_kind") or "goods")
+            source_type = str(self._line_value(item, "source_type") or "").strip()
+            source_id = self._line_value(item, "source_id")
             payable_id = self._line_value(item, "payable_id")
-            if line_kind != "prepayment":
+            if line_kind == "prepayment":
+                order_id = int(source_id or 0)
+                if source_type != "purchase_order" or order_id <= 0:
+                    raise ValidationError(f"第 {idx} 行预付申请缺少采购订单")
+                prepay_by_order[order_id] = prepay_by_order.get(order_id, Decimal("0")) + req
+                prepay_first_line.setdefault(order_id, idx)
+            else:
                 if not payable_id:
                     raise ValidationError(f"第 {idx} 行须关联应付单")
                 payable = await Payable.get_or_none(
@@ -217,6 +227,39 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
                         f"第 {idx} 行申请金额 {req} 超过可请款 {max_req}（应付 {payable.payable_code}）"
                     )
             total += req
+
+        if prepay_by_order:
+            from apps.kuaizhizao.models.purchase_order import PurchaseOrder
+            from apps.kuaizhizao.services.payment_application_pull_service import (
+                PaymentApplicationPullService,
+            )
+
+            order_ids = sorted(prepay_by_order)
+            orders = await PurchaseOrder.filter(
+                tenant_id=tenant_id,
+                id__in=order_ids,
+                deleted_at__isnull=True,
+            ).all()
+            order_by_id = {int(order.id): order for order in orders}
+            max_by_order = await PaymentApplicationPullService().max_prepayment_request_by_order_ids(
+                tenant_id,
+                order_ids,
+                exclude_application_id=exclude_application_id,
+            )
+            for order_id in order_ids:
+                order = order_by_id.get(order_id)
+                if not order:
+                    raise NotFoundError(f"采购订单不存在: {order_id}")
+                if int(order.supplier_id or 0) != int(supplier_id):
+                    raise ValidationError(f"采购订单 {order.order_code} 供应商与申请头不一致")
+                request_total = prepay_by_order[order_id]
+                max_req = Decimal(str(max_by_order.get(order_id, Decimal("0"))))
+                if request_total > max_req:
+                    first_idx = prepay_first_line.get(order_id, 1)
+                    raise ValidationError(
+                        f"采购订单 {order.order_code} 第 {first_idx} 行起预付申请合计 "
+                        f"{request_total} 超过可预付请款余额 {max_req}，请调减申请金额"
+                    )
         return total
 
     async def _to_response(self, app: PaymentApplication) -> PaymentApplicationResponse:
@@ -859,6 +902,35 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
             await row.save()
             return await self.get_by_id(tenant_id, application_id)
 
+        async def _do_decide_with_notification() -> PaymentApplicationResponse:
+            """直审路径把业务终态与通知 outbox 放入同一事务。"""
+            from core.utils.db_transaction import reuse_or_begin_transaction
+
+            async with reuse_or_begin_transaction():
+                result = await _do_decide()
+                row = await PaymentApplication.get_or_none(
+                    tenant_id=tenant_id, id=application_id, deleted_at__isnull=True
+                )
+                if row:
+                    from core.services.approval.manual_completion_notification import (
+                        schedule_manual_approval_completion_notification,
+                    )
+
+                    await schedule_manual_approval_completion_notification(
+                        tenant_id=tenant_id,
+                        recipient_user_id=int(row.applicant_id or row.created_by or 0),
+                        title=f"付款申请审批: {row.application_code}",
+                        approved=approved,
+                        approver_user_id=int(approved_by),
+                        applicant_name=row.applicant_name,
+                        review_time=row.review_time,
+                        review_remarks=row.review_remarks,
+                        entity_type="payment_application",
+                        entity_id=int(row.id),
+                        entity_uuid=str(row.uuid),
+                    )
+                return result
+
         sync_after_flow = False
         if audit_required and approved_by and not is_auto_approve:
             from core.services.approval.audit_flow_guard import (
@@ -882,7 +954,7 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
                 entity_type="payment_application",
                 entity_id=application_id,
                 approver_id=approved_by,
-                flow_approve=_do_decide,
+                flow_approve=_do_decide_with_notification,
             )
         else:
             result = await UniAuditService.reject_with_flow_fallback(
@@ -891,9 +963,11 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
                 entity_id=application_id,
                 approver_id=approved_by,
                 reason=review_remarks,
-                flow_reject=lambda _reason: _do_decide(),
+                flow_reject=lambda _reason: _do_decide_with_notification(),
             )
-        return result if result is not None else await self.get_by_id(tenant_id, application_id)
+        if result is not None:
+            return result
+        return await self.get_by_id(tenant_id, application_id)
 
     async def revoke_application_approval(
         self,

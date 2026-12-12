@@ -151,7 +151,7 @@ def exceeds_work_order_pick_limit(total_attempt: Decimal, allowed: Decimal) -> b
 
 
 def format_pick_limit_qty(value: Decimal) -> str:
-    """防超发提示数量：去尾零，最多四位小数。"""
+    """防超发提示数量：去尾零，最多六位小数。"""
     q = mrp_qty(value)
     text = format(q, "f")
     if "." in text:

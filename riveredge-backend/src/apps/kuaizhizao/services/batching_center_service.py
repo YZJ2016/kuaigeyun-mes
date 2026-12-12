@@ -131,7 +131,7 @@ class BatchingCenterService:
             reqs = await calculate_material_requirements_from_bom(
                 tenant_id=tenant_id,
                 material_id=wo.product_id,
-                required_quantity=float(wo.quantity or 1),
+                required_quantity=wo.quantity or Decimal("1"),
                 only_approved=True,
                 variant_attributes=wo.variant_attributes,
                 configurable_selections=wo.configurable_selections,

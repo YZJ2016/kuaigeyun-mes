@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { apiRequest, formatApiErrorDetail } from '../../../../../services/api';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { UniTable } from '../../../../../components/uni-table';
+import { useUniTableListReturnState } from '../../../../../components/uni-table/useUniTableListReturnState';
 import {
   UniBatchMenuButton,
   pickCapability,
@@ -67,6 +68,7 @@ import { makeFinanceCustomerSelectRequest } from '../shared/financePartnerRefere
 const P = 'app.kuaicaiwu.salesInvoice';
 const PAGE = 'app.kuaicaiwu.salesDetailInvoice';
 const DETAIL_LIST_BASE = '/apps/kuaicaiwu/finance-management/sales-detail-invoices';
+const SALES_DETAIL_INVOICE_LIST_PERSISTENCE_ID = 'apps.kuaicaiwu.pages.finance-management.sales-detail-invoices.list-v1';
 const SALES_INVOICE_RESOURCE = 'kuaicaiwu:sales-invoice';
 
 function resolveApiErrorMessage(error: unknown, fallback: string): string {
@@ -117,6 +119,9 @@ const SalesDetailInvoicesPage: React.FC = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
+  const listReturnState = useUniTableListReturnState({
+    pageKey: SALES_DETAIL_INVOICE_LIST_PERSISTENCE_ID,
+  });
   const reviewStatusEnum = useMemo(
     () => ({
       草稿: { text: t('app.kuaicaiwu.financeLifecycle.voucherDraft') },
@@ -623,6 +628,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
     <FinanceInvoiceSettlementModeAlert pageMode="detail" kind="sales">
     <ListPageTemplate>
       <UniTable<SalesInvoice>
+        listReturnState={listReturnState}
         headerTitle={t(`${PAGE}.pageTitle`)}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.salesInvoice)}
@@ -632,7 +638,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
         onRowSelectionChange={setSelectedRowKeys}
         onTableDataChange={setTableRows}
         rowKey="id"
-        columnPersistenceId="apps.kuaicaiwu.pages.finance-management.sales-detail-invoices.list-v1"
+        columnPersistenceId={SALES_DETAIL_INVOICE_LIST_PERSISTENCE_ID}
         showAdvancedSearch
         showCreateButton={false}
         createButtonText={t(`${P}.createTitle`)}

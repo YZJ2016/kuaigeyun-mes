@@ -325,7 +325,9 @@ async def ensure_material_fixed_aux_from_inventory_row(
             }
         )
 
-    material.units = units_cfg
+    from apps.master_data.services.material_service import _normalize_trade_unit_scenarios_on_write
+
+    material.units = _normalize_trade_unit_scenarios_on_write(units_cfg, material.base_unit)
     update_fields = ["units", "updated_at"]
     if current_user is not None:
         from apps.common.audit_actor import operator_name_from_user

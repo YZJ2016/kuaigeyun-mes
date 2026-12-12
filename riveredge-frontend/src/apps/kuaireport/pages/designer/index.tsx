@@ -337,6 +337,7 @@ export default function ReportDesignerPage() {
             mode="config"
             title={saved.name}
             columnPersistenceId={`kuaireport-designer-${reportId}`}
+            disableListReturnState
             reportConfig={saved.report_config}
             reportId={reportId}
           />

@@ -41,7 +41,7 @@ from apps.kuaizhizao.utils.bom_helper import (
 )
 
 
-def _bom_component_qty(bom_item: BOM, required_quantity: float) -> float:
+def _bom_component_qty(bom_item: BOM, required_quantity: Any) -> Decimal:
     return bom_line_required_quantity(
         bom_item.quantity,
         bom_item_base_quantity(bom_item),
@@ -53,7 +53,7 @@ def _bom_component_qty(bom_item: BOM, required_quantity: float) -> float:
 def _bom_leaf_requirement(
     bom_item: BOM,
     component: Material,
-    component_qty: float,
+    component_qty: Decimal,
     level: int,
     **extra: Any,
 ) -> Dict[str, Any]:
@@ -451,7 +451,7 @@ async def _child_has_any_approved_bom_row(
 async def expand_bom_with_source_control(
     tenant_id: int,
     material_id: int,
-    required_quantity: float,
+    required_quantity: Any,
     only_approved: bool = True,
     level: int = 0,
     max_level: int = 10,
@@ -750,7 +750,7 @@ async def expand_bom_with_source_control(
 async def explode_bom_one_level_for_mrp(
     tenant_id: int,
     material_id: int,
-    planned_quantity: float,
+    planned_quantity: Any,
     *,
     only_approved: bool = True,
     bom_version: Optional[str] = None,
@@ -816,7 +816,7 @@ async def explode_bom_one_level_for_mrp(
     async def _emit_or_penetrate(
         bom_item: BOM,
         component: Material,
-        component_qty: float,
+        component_qty: Decimal,
         *,
         parent_id: int,
         phantom_depth: int,

@@ -119,6 +119,13 @@ import { normalizeFilePreviewUrl, getSiteLogoPreview } from '../../services/file
 import LoginDescriptionContent from '../../components/login-page-editor/LoginDescriptionContent';
 import { isLoginVisualLayerEnabled } from '../../utils/loginVisualLayers';
 import {
+  DEFAULT_LOGIN_THEME_COLOR,
+  resolveLoginLeftBackgroundColor,
+  resolveLoginLeftContentWidth,
+  resolveLoginLeftTextPalette,
+  resolveLoginLogoDimensions,
+} from '../../utils/loginPageAppearance';
+import {
   DEFAULT_SITE_LOGO_URL,
   EMBEDDED_FRAMEWORK_LOGO_DATA_URI,
   SITE_LOGO_FALLBACK_SVG_URL,
@@ -1211,8 +1218,23 @@ export default function LoginPage() {
   };
 
   // 平台主题颜色（与 infra 登录页一致，从平台设置读取）
-  /** 未拉到平台主题时与 Ant Design 5 默认主色一致（独立登录 MPA 无静态骨架，首帧由本页渲染） */
-  const themeColor = platformSettings?.theme_color || '#1677ff';
+  const themeColor = platformSettings?.theme_color || DEFAULT_LOGIN_THEME_COLOR;
+  const loginLeftBackgroundColor = resolveLoginLeftBackgroundColor(
+    platformSettings?.login_left_background_color,
+    themeColor,
+  );
+  const loginLeftTextPalette = resolveLoginLeftTextPalette(
+    platformSettings?.login_left_text_color_mode,
+    loginLeftBackgroundColor,
+  );
+  const loginLeftContentWidth = resolveLoginLeftContentWidth(platformSettings?.login_left_content_width);
+  const loginLogoDimensions = resolveLoginLogoDimensions(
+    platformSettings?.login_logo_aspect_mode,
+    platformSettings?.login_logo_height,
+  );
+  const loginLogoCssWidth = loginLogoDimensions.width === 'auto' ? 'auto' : `${loginLogoDimensions.width}px`;
+  const loginLogoCircleBackgroundEnabled = platformSettings?.login_logo_circle_background_enabled !== false;
+  const loginLeftVignetteEnabled = platformSettings?.login_left_vignette_enabled !== false;
 
   const backgroundAnimationData = useMemo(
     () =>
@@ -2383,9 +2405,11 @@ export default function LoginPage() {
       }}
     >
       <div 
-        className={`login-container lang-${i18n.language}`}
+        className={`login-container lang-${i18n.language}${loginLogoCircleBackgroundEnabled ? '' : ' login-container--logo-no-circle'}`}
         style={{
           background: themeColor, // 固定背景色，不受全局主题影响
+          ['--login-logo-height' as string]: `${loginLogoDimensions.height}px`,
+          ['--login-logo-width' as string]: loginLogoCssWidth,
         }}
       >
       {/* 右上角工具栏（语言切换） */}
@@ -2407,7 +2431,7 @@ export default function LoginPage() {
             items: loginLanguageMenuItems,
             selectedKeys: [loginUiLanguage],
           }}
-          dropdownRender={(menu) => <div className="login-toolbar-lang-dropdown-panel">{menu}</div>}
+          popupRender={(menu) => <div className="login-toolbar-lang-dropdown-panel">{menu}</div>}
           trigger={['click']}
           placement="bottomRight"
           getPopupContainer={(triggerNode) => triggerNode.parentElement || document.body}
@@ -2460,8 +2484,6 @@ export default function LoginPage() {
             src={logoUrl}
             alt={localizedPlatformName}
             className="logo-img"
-            width={48}
-            height={48}
             loading="eager"
             fetchPriority="high"
             decoding="async"
@@ -2485,8 +2507,13 @@ export default function LoginPage() {
       <div 
         className="login-left"
         style={{
-          background: themeColor,
+          background: loginLeftBackgroundColor,
           ['--login-theme-color' as string]: themeColor,
+          ['--login-left-content-width' as string]: `${loginLeftContentWidth}px`,
+          ['--login-left-text-color' as string]: loginLeftTextPalette.body,
+          ['--login-left-text-secondary-color' as string]: loginLeftTextPalette.secondary,
+          ['--login-left-text-heading-color' as string]: loginLeftTextPalette.heading,
+          ['--login-left-text-link-color' as string]: loginLeftTextPalette.link,
         }}
       >
         {loginBackgroundEnabled && backgroundImageUrl ? (
@@ -2506,7 +2533,7 @@ export default function LoginPage() {
             </Suspense>
           </div>
         ) : null}
-        {loginBackgroundEnabled || loginBackgroundLinesEnabled ? (
+        {loginLeftVignetteEnabled ? (
           <div className="login-left-bg-overlay" aria-hidden />
         ) : null}
 
@@ -2525,8 +2552,6 @@ export default function LoginPage() {
               src={logoUrl}
               alt={localizedPlatformName}
               className="logo-img"
-              width={48}
-              height={48}
               loading="eager"
               fetchPriority="high"
               decoding="async"

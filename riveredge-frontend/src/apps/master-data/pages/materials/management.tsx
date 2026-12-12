@@ -146,6 +146,7 @@ function MaterialOtherSyncDropdown(props: {
 // 导入现有组件
 import SafeProFormSelect from '../../../../components/safe-pro-form-select'
 import { UniTable, type UniTableRequestMeta} from '../../../../components/uni-table'
+import { useUniTableListReturnState } from '../../../../components/uni-table/useUniTableListReturnState'
 import { UniImportMenuButton } from '../../../../components/uni-import/UniImportMenuButton'
 import type { ImportPrecheckResult } from '../../../../components/uni-import/uni-import-preview-modal'
 import { usePagePermissionResource } from '../../../../hooks/usePagePermissionResource'
@@ -424,11 +425,9 @@ import {
   resolveMaterialListParams,
 } from '../../utils/materialListCore'
 import {
+  MATERIAL_LIST_RETURN_PAGE_KEY,
   type MaterialListBrowseSnapshot,
   type MaterialListGroupFilterId,
-  MaterialListBrowseStorageError,
-  listReturnKeyword,
-  nextListKeywordLocation,
   normalizeListPage,
   normalizeMaterialListGroupFilterId,
   persistMaterialListBrowseSnapshot,
@@ -735,18 +734,17 @@ const MaterialsManagementPage: React.FC = () => {
       listBrowseReadErrorRef.current = error
     }
   }
-  const reportMaterialBrowseStorageErrorRef = useRef<(error: unknown) => boolean>(() => false)
-  reportMaterialBrowseStorageErrorRef.current = (error: unknown) => {
-    if (!(error instanceof MaterialListBrowseStorageError)) return false
-    messageApi.error(
-      t(
-        error.operation === 'write'
-          ? 'app.master-data.materials.listReturnStorageWriteFailed'
-          : 'app.master-data.materials.listReturnStorageReadFailed',
-      ),
-    )
-    return true
-  }
+  const listReturnState = useUniTableListReturnState({
+    pageKey: MATERIAL_LIST_RETURN_PAGE_KEY,
+    initialState: !isFormPage
+      ? {
+          snapshot: listBrowseRef.current
+            ? { page: listBrowseRef.current.page, query: listBrowseRef.current.query }
+            : undefined,
+          error: listBrowseReadErrorRef.current ?? undefined,
+        }
+      : undefined,
+  })
   const [formPageError, setFormPageError] = useState<string | null>(null)
   const pagePermissionResource = usePagePermissionResource(location.pathname)
   const { canImport, canCreate } = useResourcePermissions(pagePermissionResource)
@@ -768,28 +766,10 @@ const MaterialsManagementPage: React.FC = () => {
   // 右侧物料列表状态
   const actionRef = useRef<ActionType>(null)
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({})
-  const searchParamsRef = useRef<Record<string, any> | undefined>(listBrowseRef.current?.query)
   const listViewRef = useRef<{ page: number; query?: Record<string, unknown> } | null>(
     listBrowseRef.current
       ? { page: listBrowseRef.current.page, query: listBrowseRef.current.query }
       : null,
-  )
-  const listBrowseReadFailed = !isFormPage && listBrowseReadErrorRef.current != null
-  const listKeyword = isFormPage || listBrowseReadFailed ? '' : listReturnKeyword(listBrowseRef.current?.query)
-  const listKeywordNext = isFormPage || listBrowseReadFailed
-    ? null
-    : nextListKeywordLocation(location.pathname, location.search, listKeyword)
-  useLayoutEffect(() => {
-    if (!listKeywordNext) return
-    navigate(listKeywordNext, { replace: true, state: location.state })
-  }, [listKeywordNext, location.state, navigate])
-  const restoredListPagination = useMemo(
-    () => (
-      !isFormPage && listBrowseRef.current && listBrowseRef.current.page > 1
-        ? { defaultCurrent: listBrowseRef.current.page }
-        : undefined
-    ),
-    [isFormPage],
   )
   const pageMaterialsRef = useRef<Material[]>([])
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
@@ -1159,7 +1139,7 @@ const MaterialsManagementPage: React.FC = () => {
     try {
       persistMaterialListGroupFilter(groupId)
     } catch (error) {
-      if (reportMaterialBrowseStorageErrorRef.current(error)) return false
+      if (listReturnState.reportError(error)) return false
       throw error
     }
     if (groupId == null) {
@@ -1189,7 +1169,7 @@ const MaterialsManagementPage: React.FC = () => {
     try {
       view = formEntryListViewRef.current ?? readMaterialListBrowseSnapshot()
     } catch (error) {
-      if (reportMaterialBrowseStorageErrorRef.current(error)) return
+      if (listReturnState.reportError(error)) return
       throw error
     }
     const restorePage = view?.page
@@ -1199,9 +1179,9 @@ const MaterialsManagementPage: React.FC = () => {
         groupId: restoreGroupId,
         page: restorePage ?? 1,
         query: restoreQuery,
-      })
+      }, listReturnState.writeQuerySnapshot)
     } catch (error) {
-      if (reportMaterialBrowseStorageErrorRef.current(error)) return
+      if (listReturnState.reportError(error)) return
       throw error
     }
     navigateClosingTab(
@@ -1210,7 +1190,7 @@ const MaterialsManagementPage: React.FC = () => {
       uniTabKey(location.pathname, location.search),
       { restoreGroupId, restorePage, restoreQuery },
     )
-  }, [navigate, location.pathname, location.search])
+  }, [navigate, location.pathname, location.search, listReturnState.writeQuerySnapshot])
 
   const handleEditMaterial = useCallback(
     (record: Material) => {
@@ -1430,7 +1410,7 @@ const MaterialsManagementPage: React.FC = () => {
       try {
         restoreGroupId = readPersistedMaterialListGroupFilter()
       } catch (error) {
-        if (reportMaterialBrowseStorageErrorRef.current(error)) return
+        if (listReturnState.reportError(error)) return
         throw error
       }
     }
@@ -1493,7 +1473,7 @@ const MaterialsManagementPage: React.FC = () => {
     try {
       persisted = readPersistedMaterialListGroupFilter()
     } catch (error) {
-      if (reportMaterialBrowseStorageErrorRef.current(error)) return
+      if (listReturnState.reportError(error)) return
       throw error
     }
     if (!shouldApplyRestoredGroupSelection(persisted)) return
@@ -1525,7 +1505,7 @@ const MaterialsManagementPage: React.FC = () => {
           groupId: stored?.groupId ?? null,
           page: formEntryListViewRef.current.page,
           query: formEntryListViewRef.current.query,
-        })
+        }, listReturnState.writeQuerySnapshot)
       }
       const fromState = normalizeMaterialListGroupFilterId(state?.restoreGroupId)
       if (fromState !== undefined) {
@@ -1549,10 +1529,10 @@ const MaterialsManagementPage: React.FC = () => {
       }
       formEntryGroupIdRef.current = readMaterialListGroupFilterFromRef(selectedGroupIdRef)
     } catch (error) {
-      if (reportMaterialBrowseStorageErrorRef.current(error)) return
+      if (listReturnState.reportError(error)) return
       throw error
     }
-  }, [isFormPage, isCreatePage, location.state, searchParams])
+  }, [isFormPage, isCreatePage, location.state, searchParams, listReturnState.writeQuerySnapshot])
 
   /**
    * 加载基础单位选项（单位主数据）与属性定义
@@ -1859,7 +1839,7 @@ const MaterialsManagementPage: React.FC = () => {
       try {
         persistMaterialListGroupFilter(groupId)
       } catch (error) {
-        if (reportMaterialBrowseStorageErrorRef.current(error)) return
+        if (listReturnState.reportError(error)) return
         throw error
       }
       setSelectedGroupKeys(selectedKeys)
@@ -2513,8 +2493,9 @@ const MaterialsManagementPage: React.FC = () => {
           { field: 'specification', labelKey: 'app.master-data.materials.specification', aliases: ['规格'] },
           {
             field: 'sourceType',
-            labelKey: 'app.master-data.materials.sourceType',
-            aliases: ['物料类型'],
+            required: true,
+            labelKey: 'app.master-data.materials.importSourceTypeMulti',
+            aliases: ['物料来源类型', '物料类型'],
             options: materialSourceTypeImportOptions,
           },
           {
@@ -2556,10 +2537,9 @@ const MaterialsManagementPage: React.FC = () => {
             t('app.master-data.materials.importExample.baseUnit'),
           ),
           '',
-          pickImportExampleValue(
-            materialSourceTypeImportOptions,
-            t('app.master-data.materialForm.sourceMake'),
-          ),
+          materialSourceTypeImportOptions.length >= 2
+            ? `${materialSourceTypeImportOptions[0]},${materialSourceTypeImportOptions[1]}`
+            : t('app.master-data.materialForm.sourceMake'),
           materialGroupImportOptions[0] ?? t('app.master-data.materials.importExample.groupCode'),
           t('common.yes'),
           '是',
@@ -2633,16 +2613,6 @@ const MaterialsManagementPage: React.FC = () => {
             aliases: ['换算分母'],
           },
           {
-            field: 'purchaseUnit',
-            labelKey: 'app.master-data.materials.importUnits.purchaseUnit',
-            aliases: ['采购单位'],
-          },
-          {
-            field: 'saleUnit',
-            labelKey: 'app.master-data.materials.importUnits.saleUnit',
-            aliases: ['销售单位'],
-          },
-          {
             field: 'productionUnit',
             labelKey: 'app.master-data.materials.importUnits.productionUnit',
             aliases: ['生产单位'],
@@ -2653,7 +2623,7 @@ const MaterialsManagementPage: React.FC = () => {
             aliases: ['库存单位'],
           },
         ],
-        ['M001', '箱', '12', '1', '', '', '', ''],
+        ['M001', '箱', '12', '1', '', ''],
       ),
     [t, i18n.language],
   )
@@ -3004,7 +2974,7 @@ const MaterialsManagementPage: React.FC = () => {
     }
 
     const idx = buildMaterialImportColumnIndex(headers, materialImportTemplate.importHeaderMap)
-    if (idx.name < 0 || idx.unit < 0) {
+    if (idx.name < 0 || idx.unit < 0 || idx.type < 0) {
       messageApi.error(
         t('app.master-data.importMissingField', {
           field: t('app.master-data.materials.importMasterRequiredFields'),
@@ -3702,7 +3672,7 @@ const MaterialsManagementPage: React.FC = () => {
           }
         }
         const idx = buildMaterialImportColumnIndex(headers, materialImportTemplate.importHeaderMap)
-        if (idx.name < 0 || idx.unit < 0) {
+        if (idx.name < 0 || idx.unit < 0 || idx.type < 0) {
           return {
             canImport: false,
             errors: [
@@ -4086,10 +4056,10 @@ const MaterialsManagementPage: React.FC = () => {
         groupId: leave.restoreGroupId,
         page: leave.restorePage ?? stored?.page ?? 1,
         query: leave.restoreQuery !== undefined ? leave.restoreQuery : stored?.query,
-      })
+      }, listReturnState.writeQuerySnapshot)
     } catch (error) {
       pendingMaterialLeaveRef.current = leave
-      if (reportMaterialBrowseStorageErrorRef.current(error)) return
+      if (listReturnState.reportError(error)) return
       throw error
     }
     navigateClosingTab(
@@ -4098,7 +4068,7 @@ const MaterialsManagementPage: React.FC = () => {
       uniTabKey(location.pathname, location.search),
       leave,
     )
-  }, [location.pathname, location.search, navigate])
+  }, [location.pathname, location.search, navigate, listReturnState.writeQuerySnapshot])
 
   /**
    * 获取物料分组名称
@@ -4765,11 +4735,9 @@ const MaterialsManagementPage: React.FC = () => {
                 ['--uni-table-scroll-offset' as string]: `${LIST_PAGE_TABLE_SCROLL.BASE_OFFSET_PX + (2 * LIST_PAGE_TABLE_SCROLL.GAP_PX)}px`,
               }}
             >
-              {listKeywordNext ? null : (
               <UniTable<Material>
-                searchParamsRef={searchParamsRef}
-                pagination={restoredListPagination}
-                columnPersistenceId="apps.master-data.pages.materials.management.list-v5"
+                columnPersistenceId={MATERIAL_LIST_RETURN_PAGE_KEY}
+                listReturnState={listReturnState}
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('masterData.materials')}
                 tanstackQuery={{ queryKeyPrefix: ['apps.master-data.pages.materials.management', String(selectedGroupKeys[0] ?? 'all')] }}
@@ -4856,15 +4824,6 @@ const MaterialsManagementPage: React.FC = () => {
                   </Space>
                 }
                 request={async (params, sort, _filter, searchFormValues, meta?: UniTableRequestMeta) => {
-                if (listBrowseReadErrorRef.current != null) {
-                  if (meta?.purpose !== 'prefetch') {
-                    const readError = listBrowseReadErrorRef.current
-                    if (!reportMaterialBrowseStorageErrorRef.current(readError)) {
-                      messageApi.error(t('app.master-data.materials.listReturnStorageReadFailed'))
-                    }
-                  }
-                  return { data: [], success: false, total: 0 }
-                }
                 const treeGroupId = selectedGroupIdRef.current
                 const listParams = resolveMaterialListParams(searchFormValues, sort, {
                   noGroup: treeGroupId === -1,
@@ -4883,11 +4842,6 @@ const MaterialsManagementPage: React.FC = () => {
                     const page = normalizeListPage(params.current) ?? 1
                     const query = sanitizeListQuery(searchFormValues)
                     listViewRef.current = { page, query }
-                    persistMaterialListBrowseSnapshot({
-                      groupId: treeGroupId == null ? null : treeGroupId,
-                      page,
-                      query,
-                    })
                   }
                   const { items, total } = await materialApi.list(apiParams as any)
                   const listItems = items || []
@@ -4900,10 +4854,8 @@ const MaterialsManagementPage: React.FC = () => {
                     total: total,
                   }
                 } catch (error: any) {
-                  if (!reportMaterialBrowseStorageErrorRef.current(error)) {
-                    console.error(t('app.master-data.materials.getListFailed'), error)
-                    messageApi.error(error?.message || t('app.master-data.materials.getListFailed'))
-                  }
+                  console.error(t('app.master-data.materials.getListFailed'), error)
+                  messageApi.error(error?.message || t('app.master-data.materials.getListFailed'))
                   return {
                     data: [],
                     success: false,
@@ -4983,7 +4935,6 @@ const MaterialsManagementPage: React.FC = () => {
                 showExportButton={true}
                 onExport={handleMaterialExport}
               />
-              )}
             </div>
           ),
         }}

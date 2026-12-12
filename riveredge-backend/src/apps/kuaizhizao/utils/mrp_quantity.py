@@ -1,15 +1,15 @@
-"""MRP 数量精度：净需求与建议工单/采购/委外量统一量化到 4 位小数（展示随业务配置 formatQuantity）。"""
+"""MRP 数量精度：净需求与建议工单/采购/委外量统一量化到 6 位小数（展示随业务配置 formatQuantity）。"""
 
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any, Optional
 
-MRP_QTY_STEP = Decimal("0.0001")
+MRP_QTY_STEP = Decimal("0.000001")
 
 
 def mrp_qty(value: Any, *, default: Decimal = Decimal("0")) -> Decimal:
-    """解析业务数量并量化到 4 位小数（与需求计算明细字段一致）。"""
+    """解析业务数量并量化到 6 位小数（与需求计算明细字段一致）。"""
     if value is None:
         return default
     if isinstance(value, Decimal):
@@ -44,7 +44,7 @@ def mrp_apply_suggested_lot_rules(
     mult: Optional[Decimal],
     fixed_q: Optional[Decimal] = None,
 ) -> Decimal:
-    """批量规则：固定批量 FOQ → 最小 → 倍数 → 上限；结果与净需求同精度（4 位小数）。"""
+    """批量规则：固定批量 FOQ → 最小 → 倍数 → 上限；结果与净需求同精度（6 位小数）。"""
     if raw <= 0:
         return Decimal(0)
     q = raw

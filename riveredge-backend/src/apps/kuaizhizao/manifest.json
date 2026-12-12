@@ -145,16 +145,6 @@
             "permission": "kuaizhizao:sales-return:read"
           },
           {
-            "title": "app.kuaizhizao.menu.sales-management.inbound",
-            "path": "/apps/kuaizhizao/sales-management/inbound",
-            "sort_order": 12,
-            "meta": {
-              "module": "sales",
-              "node": "sales_return"
-            },
-            "permission": "kuaizhizao:sales-return:read"
-          },
-          {
             "title": "app.kuaizhizao.menu.sales-management.reports",
             "icon": "fileText",
             "sort_order": 13,
@@ -428,16 +418,6 @@
             "title": "app.kuaizhizao.menu.purchase-management.purchase-returns",
             "path": "/apps/kuaizhizao/purchase-management/purchase-returns",
             "sort_order": 8,
-            "meta": {
-              "module": "purchase",
-              "node": "purchase_return"
-            },
-            "permission": "kuaizhizao:purchase-return:read"
-          },
-          {
-            "title": "app.kuaizhizao.menu.purchase-management.outbound",
-            "path": "/apps/kuaizhizao/purchase-management/outbound",
-            "sort_order": 9,
             "meta": {
               "module": "purchase",
               "node": "purchase_return"
@@ -4869,7 +4849,7 @@
     },
     {
       "page_code": "kuaizhizao-sales-review",
-      "page_name": "订单评审",
+      "page_name": "合同评审",
       "page_path": "/apps/kuaizhizao/sales-management/sales-reviews",
       "code_field": "review_code",
       "code_field_label": "评审单编码",

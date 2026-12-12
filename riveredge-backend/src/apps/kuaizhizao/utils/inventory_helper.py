@@ -597,6 +597,7 @@ async def get_material_inventory_info(
     ownership_type: Optional[str] = None,
     customer_id: Optional[int] = None,
     location_code: Optional[str] = None,
+    location_filter: Optional[Q] = None,
 ) -> Dict[str, Any]:
     """
     获取物料的库存信息（用于需求计算可供应量）
@@ -611,6 +612,8 @@ async def get_material_inventory_info(
         warehouse_id: 单仓（可选）
         warehouse_ids: 多仓范围（可选；与 warehouse_id 互斥时 warehouse_id 优先）
             None=全部仓；[]=不计入任何仓；非空=仅所选仓
+        location_filter: 已解析的库位谓词（可选；优先于 location_code，
+            供出库扣减使用空库位 / 金蝶无货架等价范围）
 
     Returns:
         库存信息字典，包含：
@@ -667,7 +670,9 @@ async def get_material_inventory_info(
                         )
                     )
 
-            if location_code is not None:
+            if location_filter is not None:
+                batch_query = batch_query.filter(location_filter)
+            elif location_code is not None:
                 loc_key = str(location_code).strip()
                 if loc_key:
                     batch_query = batch_query.filter(location_code=loc_key)

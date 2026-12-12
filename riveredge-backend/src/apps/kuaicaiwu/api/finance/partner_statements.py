@@ -224,6 +224,52 @@ async def get_partner_statement(
         raise _http_exception_with_trace(404, str(e), "/partner-statements/{id}", tenant_id)
 
 
+@router.get("/{id}/print", summary="打印往来对账单")
+async def print_partner_statement(
+    id: int,
+    template_code: Optional[str] = Query(None, description="打印模板代码"),
+    template_uuid: Optional[str] = Query(None, description="打印模板UUID"),
+    output_format: str = Query("html", description="输出格式"),
+    response_format: str = Query("json", description="响应格式"),
+    _auth: object = Depends(require_permission_codes("kuaicaiwu:partner-statement:print")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """打印往来对账单（统一打印模板渲染）"""
+    import base64
+
+    from apps.kuaizhizao.services.print_service import DocumentPrintService
+    from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+    try:
+        result = await DocumentPrintService().print_document(
+            tenant_id=tenant_id,
+            document_type="partner_statement",
+            document_id=id,
+            template_code=template_code,
+            template_uuid=template_uuid,
+            output_format=output_format,
+        )
+    except NotFoundError as e:
+        raise _http_exception_with_trace(404, str(e), "/partner-statements/{id}/print", tenant_id) from e
+    except (ValidationError, BusinessLogicError) as e:
+        raise _http_exception_with_trace(400, str(e), "/partner-statements/{id}/print", tenant_id) from e
+
+    if (
+        (output_format or "html").lower() == "pdf"
+        and (response_format or "json").lower() in {"pdf", "binary", "raw"}
+        and result.get("mime_type") == "application/pdf"
+    ):
+        raw = base64.b64decode(result.get("content") or "")
+        return Response(
+            content=raw,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="partner-statement-{id}.pdf"'},
+        )
+    if response_format == "html":
+        return HTMLResponse(content=result.get("content", ""), status_code=200)
+    return JSONResponse(content=result, status_code=200)
+
+
 @router.get("/{id}/material-lines")
 async def list_partner_statement_material_lines(
     id: int,

@@ -229,12 +229,17 @@ import {
   getDocumentFormDraft,
 } from '../../../../../utils/documentFormDraftCache';
 import {
+  clearPoHandoffDraftQueue,
   continuePoHandoffQueueIfAny,
+  getPoHandoffQueueSummary,
   handoffInquiryToPurchaseOrderCreate,
   handoffRequisitionToPurchaseOrderCreate,
   handoffSalesOrdersToPurchaseOrderCreate,
   handoffSalesForecastToPurchaseOrderCreate,
   hydrateDocumentFlowCreateFormValues,
+  markPoHandoffDraftFailed,
+  resumePoHandoffQueue,
+  type PoHandoffQueueSummary,
 } from '../../../utils/documentFlowHandoff';
 import { inboundPoEntryPath } from '../../warehouse-management/inbound/inboundPaths';
 import {
@@ -840,7 +845,33 @@ const PurchaseOrdersPage: React.FC = () => {
     [purchaseOrderToolbarAuditMenus.audit, purchaseOrderToolbarAuditMenus.submit],
   );
 
-  const leavePurchaseOrderFormPage = useLeaveFormTab(PURCHASE_ORDER_LIST_PATH);
+  const leavePurchaseOrderFormPageDirect = useLeaveFormTab(PURCHASE_ORDER_LIST_PATH);
+  const [poHandoffQueueSummary, setPoHandoffQueueSummary] = useState<PoHandoffQueueSummary | null>(
+    () => getPoHandoffQueueSummary(),
+  );
+  useEffect(() => {
+    setPoHandoffQueueSummary(getPoHandoffQueueSummary());
+  }, [location.pathname, location.search]);
+  const leavePurchaseOrderFormPage = useCallback(() => {
+    const flow = new URLSearchParams(location.search || '').get('flow');
+    if (isCreatePage && flow) {
+      const queueSummary = getPoHandoffQueueSummary();
+      if (queueSummary && queueSummary.remaining > 0) {
+        messageApi.warning(
+          t('app.kuaizhizao.purchaseOrder.handoffQueueCancelKept', {
+            count: queueSummary.remaining,
+          }),
+        );
+      }
+    }
+    leavePurchaseOrderFormPageDirect();
+  }, [
+    isCreatePage,
+    leavePurchaseOrderFormPageDirect,
+    location.search,
+    messageApi,
+    t,
+  ]);
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false);
   const [materialPickSourceType, setMaterialPickSourceType] = useState<string | undefined>();
   const [importModalVisible, setImportModalVisible] = useState(false);
@@ -3639,12 +3670,16 @@ const PurchaseOrdersPage: React.FC = () => {
         return;
       }
       try {
-        await handoffRequisitionToPurchaseOrderCreate(navigate, { selected_item_ids: selectedIds });
-        messageApi.success(
-          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
-            target: pullFromRequisitionAction.targetLabel,
-          }),
-        );
+        const handoffResult = await handoffRequisitionToPurchaseOrderCreate(navigate, { selected_item_ids: selectedIds });
+        if (handoffResult === 'resumed_existing') {
+          messageApi.warning(t('app.kuaizhizao.documentFlow.resumedExistingDraft'));
+        } else {
+          messageApi.success(
+            t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+              target: pullFromRequisitionAction.targetLabel,
+            }),
+          );
+        }
         pullFromRequisitionQuery.closeModal();
       } catch (error: unknown) {
         messageApi.error(
@@ -3707,12 +3742,16 @@ const PurchaseOrdersPage: React.FC = () => {
         return;
       }
       try {
-        await handoffInquiryToPurchaseOrderCreate(navigate, { selected_item_ids: selectedIds });
-        messageApi.success(
-          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
-            target: pullFromInquiryAction.targetLabel,
-          }),
-        );
+        const handoffResult = await handoffInquiryToPurchaseOrderCreate(navigate, { selected_item_ids: selectedIds });
+        if (handoffResult === 'resumed_existing') {
+          messageApi.warning(t('app.kuaizhizao.documentFlow.resumedExistingDraft'));
+        } else {
+          messageApi.success(
+            t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+              target: pullFromInquiryAction.targetLabel,
+            }),
+          );
+        }
         pullFromInquiryQuery.closeModal();
       } catch (error: unknown) {
         messageApi.error(
@@ -4267,44 +4306,41 @@ const PurchaseOrdersPage: React.FC = () => {
       } else {
         const flowExtrasRaw = documentFlowSubmitExtrasRef.current;
         const hadFlowHandoff = Boolean(flowExtrasRaw);
-        // handoff 回写以本单实际明细为准：按 source_id 重建申请行 id / 数量，避免表单删行改量后误占未转出的申请行
+        // handoff 回写以本单实际明细为准：只回传仍带对应来源身份的明细，删行/改量后不得误占未转出的来源行
         let flowExtras = flowExtrasRaw;
+        const collectLineage = (sourceTypeKey: 'requisition' | 'inquiry') => {
+          const wanted = sourceTypeKey === 'requisition' ? 'purchaserequisition' : 'purchaseinquiry';
+          const qtyMap: Record<number, number> = {};
+          const sourceIds: number[] = [];
+          for (const it of itemsPayload) {
+            const actual = String(it.source_type || '').toLowerCase().replace(/[^a-z]/g, '');
+            const sid = Number(it.source_id);
+            const qty = Number(it.ordered_quantity) || 0;
+            if (actual !== wanted || !(sid > 0) || qty <= 0) continue;
+            sourceIds.push(sid);
+            qtyMap[sid] = qty;
+          }
+          return { qtyMap, sourceIds };
+        };
         if (
           flowExtrasRaw &&
           String(flowExtrasRaw.documentFlowSourceType || '') === 'purchase_requisition_items'
         ) {
-          const rawIds = (
-            Array.isArray(flowExtrasRaw.documentFlowRequisitionItemIds)
-              ? flowExtrasRaw.documentFlowRequisitionItemIds
-              : []
-          )
-            .map((v: unknown) => Number(v))
-            .filter((n: number) => Number.isFinite(n) && n > 0);
-          let unusedRaw = [...rawIds];
-          const qtyMap: Record<number, number> = {};
-          const sourceIds: number[] = [];
-          for (const it of itemsPayload) {
-            let sid = Number(it.source_id);
-            if (!(sid > 0) && unusedRaw.length > 0) {
-              sid = unusedRaw.shift() as number;
-              it.source_id = sid;
-              it.source_type = it.source_type || 'purchase_requisition';
-            } else if (sid > 0) {
-              unusedRaw = unusedRaw.filter((id) => id !== sid);
-            }
-            const qty = Number(it.ordered_quantity) || 0;
-            if (!(sid > 0) || qty <= 0) continue;
-            sourceIds.push(sid);
-            qtyMap[sid] = qty;
-          }
+          const { qtyMap, sourceIds } = collectLineage('requisition');
           flowExtras = {
             ...flowExtrasRaw,
-            // 明细丢 source 时不得清空 handoff 的申请行 id，否则 finalize 直接跳过
-            documentFlowRequisitionItemIds: sourceIds.length > 0 ? sourceIds : rawIds,
-            documentFlowItemQuantities:
-              Object.keys(qtyMap).length > 0
-                ? qtyMap
-                : flowExtrasRaw.documentFlowItemQuantities,
+            documentFlowRequisitionItemIds: sourceIds,
+            documentFlowItemQuantities: qtyMap,
+          };
+        } else if (
+          flowExtrasRaw &&
+          String(flowExtrasRaw.documentFlowSourceType || '') === 'purchase_inquiry_items'
+        ) {
+          const { qtyMap, sourceIds } = collectLineage('inquiry');
+          flowExtras = {
+            ...flowExtrasRaw,
+            documentFlowInquiryItemIds: sourceIds,
+            documentFlowItemQuantities: qtyMap,
           };
         }
         const createPayload =
@@ -4348,11 +4384,6 @@ const PurchaseOrdersPage: React.FC = () => {
             createdOrderIdRef.current = null;
             return;
           }
-          if (hadFlowHandoff && continuePoHandoffQueueIfAny(navigate)) {
-            submitAfterSaveRef.current = false;
-            createdOrderIdRef.current = null;
-            return;
-          }
         }
       }
 
@@ -4378,17 +4409,24 @@ const PurchaseOrdersPage: React.FC = () => {
       }
 
       createdOrderIdRef.current = null;
+      invalidateStatistics();
+      invalidateMenuBadgeCounts();
+      if (isFormPage && continuePoHandoffQueueIfAny(navigate, location.search)) {
+        return;
+      }
       if (isFormPage) {
         leavePurchaseOrderFormPage();
       } else {
         setModalVisible(false);
       }
-      invalidateStatistics();
-      invalidateMenuBadgeCounts();
 
       actionRef.current?.reload();
     } catch (error: any) {
       submitAfterSaveRef.current = false;
+      if (isCreatePage && documentFlowSubmitExtrasRef.current && !createdOrderIdRef.current) {
+        markPoHandoffDraftFailed(location.search);
+        setPoHandoffQueueSummary(getPoHandoffQueueSummary());
+      }
       if (error?.message && !error.message.includes(t('app.kuaizhizao.purchaseOrder.atLeastOneItem')) && !error.message.includes(t('app.kuaizhizao.purchaseOrder.form.requiredDateRequired'))) {
         messageApi.error(error.message || t('common.operationFailed'));
       }
@@ -4988,22 +5026,22 @@ const PurchaseOrdersPage: React.FC = () => {
                               skipFuzzyPinyinClientFilter
                               />
                               {/* 取单/下推行来源须注册，否则 onFinish 丢 source_id，申请行不会占用 */}
-                              <AntForm.Item name={[index, 'source_type']} hidden preserve>
+                              <AntForm.Item name={['items', index, 'source_type']} hidden preserve>
                                 <Input type="hidden" />
                               </AntForm.Item>
-                              <AntForm.Item name={[index, 'source_id']} hidden preserve>
+                              <AntForm.Item name={['items', index, 'source_id']} hidden preserve>
                                 <Input type="hidden" />
                               </AntForm.Item>
-                              <AntForm.Item name={[index, 'sales_forecast_item_id']} hidden preserve>
+                              <AntForm.Item name={['items', index, 'sales_forecast_item_id']} hidden preserve>
                                 <Input type="hidden" />
                               </AntForm.Item>
-                              <AntForm.Item name={[index, 'demand_computation_item_id']} hidden preserve>
+                              <AntForm.Item name={['items', index, 'demand_computation_item_id']} hidden preserve>
                                 <Input type="hidden" />
                               </AntForm.Item>
-                              <AntForm.Item name={[index, 'work_order_id']} hidden preserve>
+                              <AntForm.Item name={['items', index, 'work_order_id']} hidden preserve>
                                 <Input type="hidden" />
                               </AntForm.Item>
-                              <AntForm.Item name={[index, 'work_order_code']} hidden preserve>
+                              <AntForm.Item name={['items', index, 'work_order_code']} hidden preserve>
                                 <Input type="hidden" />
                               </AntForm.Item>
                             </>
@@ -5545,6 +5583,48 @@ const PurchaseOrdersPage: React.FC = () => {
         }
       `}</style>
       <ListPageTemplate statCards={statCards}>
+        {poHandoffQueueSummary ? (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            title={t('app.kuaizhizao.purchaseOrder.handoffQueuePending', {
+              count: poHandoffQueueSummary.remaining,
+              seq: poHandoffQueueSummary.activeSeq ?? 1,
+              total: poHandoffQueueSummary.total,
+            })}
+            description={
+              poHandoffQueueSummary.failedCount > 0
+                ? t('app.kuaizhizao.purchaseOrder.handoffQueueFailedCount', {
+                    count: poHandoffQueueSummary.failedCount,
+                  })
+                : undefined
+            }
+            action={
+              <Space size={8}>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    clearPoHandoffDraftQueue();
+                    setPoHandoffQueueSummary(null);
+                  }}
+                >
+                  {t('app.kuaizhizao.purchaseOrder.handoffQueueClear')}
+                </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  onClick={() => {
+                    resumePoHandoffQueue(navigate);
+                    setPoHandoffQueueSummary(getPoHandoffQueueSummary());
+                  }}
+                >
+                  {t('app.kuaizhizao.purchaseOrder.handoffQueueResume')}
+                </Button>
+              </Space>
+            }
+          />
+        ) : null}
         <UniTable<PurchaseOrder>
           columnPersistenceId={purchaseOrderListPersistenceId}
           headerTitle={t('app.kuaizhizao.menu.purchase-management.purchase-orders')}

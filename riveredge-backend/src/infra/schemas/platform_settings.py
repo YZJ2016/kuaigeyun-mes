@@ -7,9 +7,19 @@ Author: Auto (AI Assistant)
 Date: 2026-01-06
 """
 
-from typing import Dict, Optional
+from typing import Dict, Literal, Optional
 from datetime import datetime
 from pydantic import Field, field_validator
+from core.utils.login_page_settings import (
+    DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+    DEFAULT_LOGIN_LEFT_TEXT_COLOR_MODE,
+    DEFAULT_LOGIN_LOGO_ASPECT_MODE,
+    DEFAULT_LOGIN_LOGO_HEIGHT,
+    MAX_LOGIN_LEFT_CONTENT_WIDTH,
+    MAX_LOGIN_LOGO_HEIGHT,
+    MIN_LOGIN_LEFT_CONTENT_WIDTH,
+    MIN_LOGIN_LOGO_HEIGHT,
+)
 from core.utils.login_quick_providers import default_login_quick_providers, normalize_login_quick_providers
 from core.schemas.base import BaseSchema
 from core.utils.timezone_utils import site_timezone_name
@@ -38,6 +48,29 @@ class PlatformSettingsBase(BaseSchema):
     )
     login_background_lines_enabled: Optional[bool] = Field(True, description="是否启用登录页背景装饰线条")
     login_background_enabled: Optional[bool] = Field(True, description="是否启用登录页背景图")
+    login_left_background_color: Optional[str] = Field(
+        None, max_length=20, description="登录页左栏独立背景色；为空时使用主题色"
+    )
+    login_left_vignette_enabled: bool = Field(True, description="是否启用登录页左栏暗角渐变")
+    login_left_text_color_mode: Literal["light", "auto", "dark"] = Field(
+        DEFAULT_LOGIN_LEFT_TEXT_COLOR_MODE, description="登录页左栏文字颜色模式"
+    )
+    login_left_content_width: int = Field(
+        DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+        ge=MIN_LOGIN_LEFT_CONTENT_WIDTH,
+        le=MAX_LOGIN_LEFT_CONTENT_WIDTH,
+        description="登录页左栏内容宽度（240-720px）",
+    )
+    login_logo_circle_background_enabled: bool = Field(True, description="登录页 Logo 是否使用圆形底色")
+    login_logo_aspect_mode: Literal["original", "square"] = Field(
+        DEFAULT_LOGIN_LOGO_ASPECT_MODE, description="登录页 Logo 比例模式"
+    )
+    login_logo_height: int = Field(
+        DEFAULT_LOGIN_LOGO_HEIGHT,
+        ge=MIN_LOGIN_LOGO_HEIGHT,
+        le=MAX_LOGIN_LOGO_HEIGHT,
+        description="登录页 Logo 高度（24-96px）",
+    )
     icp_license: Optional[str] = Field(None, max_length=100, description="ICP备案信息")
     icp_license_en: Optional[str] = Field(None, max_length=100, description="ICP备案信息（英文）")
     theme_color: Optional[str] = Field("#1890ff", max_length=20, description="主题颜色")
@@ -106,6 +139,29 @@ class PlatformSettingsUpdate(BaseSchema):
     )
     login_background_lines_enabled: Optional[bool] = Field(True, description="是否启用登录页背景装饰线条")
     login_background_enabled: Optional[bool] = Field(True, description="是否启用登录页背景图")
+    login_left_background_color: Optional[str] = Field(
+        None, max_length=20, description="登录页左栏独立背景色；传 null 恢复主题色"
+    )
+    login_left_vignette_enabled: Optional[bool] = Field(None, description="是否启用登录页左栏暗角渐变")
+    login_left_text_color_mode: Optional[Literal["light", "auto", "dark"]] = Field(
+        None, description="登录页左栏文字颜色模式"
+    )
+    login_left_content_width: Optional[int] = Field(
+        None,
+        ge=MIN_LOGIN_LEFT_CONTENT_WIDTH,
+        le=MAX_LOGIN_LEFT_CONTENT_WIDTH,
+        description="登录页左栏内容宽度（240-720px）",
+    )
+    login_logo_circle_background_enabled: Optional[bool] = Field(None, description="登录页 Logo 是否使用圆形底色")
+    login_logo_aspect_mode: Optional[Literal["original", "square"]] = Field(
+        None, description="登录页 Logo 比例模式"
+    )
+    login_logo_height: Optional[int] = Field(
+        None,
+        ge=MIN_LOGIN_LOGO_HEIGHT,
+        le=MAX_LOGIN_LOGO_HEIGHT,
+        description="登录页 Logo 高度（24-96px）",
+    )
     icp_license: Optional[str] = Field(None, max_length=100, description="ICP备案信息")
     icp_license_en: Optional[str] = Field(None, max_length=100, description="ICP备案信息（英文）")
     theme_color: Optional[str] = Field(None, max_length=20, description="主题颜色")
@@ -139,6 +195,21 @@ class PlatformSettingsUpdate(BaseSchema):
         description="Gitee OAuth Client Secret；省略或空字符串表示不修改已有密钥",
     )
     enable_register: Optional[bool] = Field(None, description="是否启用公开注册（登录页注册链接）")
+
+    @field_validator(
+        "login_left_vignette_enabled",
+        "login_left_text_color_mode",
+        "login_left_content_width",
+        "login_logo_circle_background_enabled",
+        "login_logo_aspect_mode",
+        "login_logo_height",
+        mode="before",
+    )
+    @classmethod
+    def _reject_null_for_non_nullable_login_appearance(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("登录页外观配置不能传 null；省略字段表示不修改")
+        return value
 
     @field_validator("login_quick_providers", mode="before")
     @classmethod

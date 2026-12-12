@@ -17,8 +17,8 @@ from tortoise.functions import Count
 from tortoise.exceptions import IntegrityError
 from tortoise.transactions import in_transaction
 from apps.kuaizhizao.constants import (
-    DocumentStatus, ReviewStatus, normalize_status, 
-    is_draft_status, is_pending_review_status, is_submitted_status, LEGACY_AUDITED_VALUES
+    DocumentStatus, ReviewStatus, normalize_status,
+    is_draft_status, is_pending_review_status, is_submitted_status,
 )
 
 from apps.common.base_service import AppBaseService
@@ -96,7 +96,6 @@ from apps.kuaizhizao.utils.pull_open_line_quantity import (
 from apps.kuaizhizao.utils.document_attachment_count import normalize_document_attachments_for_carry
 from apps.kuaizhizao.utils.inventory_helper import aggregate_on_hand_qty_by_material
 from apps.kuaizhizao.utils.material_dual_quantity_utils import (
-    document_line_dual_quantity_for_push,
     document_line_dual_quantity_write_kwargs,
 )
 from apps.kuaizhizao.utils.document_line_material_snapshot import (
@@ -119,12 +118,145 @@ from apps.kuaizhizao.services.document_action_policy.enricher import (
     enrich_purchase_requisition_list_capabilities,
     purchase_requisition_has_linked_purchase_order,
 )
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str, to_site_date
+from core.utils.timezone_utils import resolve_business_datetime, to_site_date
+from core.utils.quantity_precision import quantize_business_quantity
 from apps.kuaizhizao.services.document_action_policy.purchase_requisition import (
     REQUISITION_DOWNSTREAM_PUSH_STATUS_VALUES,
     assert_purchase_requisition_capability,
     requisition_open_line_can_push,
 )
+
+
+def _split_requisition_aux_quantity(
+    total_aux_quantity: Any,
+    full_quantity: Any,
+    pushed_quantity: Any,
+) -> Tuple[Optional[Decimal], Optional[Decimal]]:
+    """部分下推拆行时按主数量比例拆分副数量，保持两侧合计等于原行。"""
+    if total_aux_quantity is None:
+        return None, None
+    total_aux = Decimal(str(total_aux_quantity))
+    full_qty = Decimal(str(full_quantity or 0))
+    pushed_qty = Decimal(str(pushed_quantity or 0))
+    if total_aux == 0:
+        zero = Decimal("0")
+        return zero, zero
+    if full_qty <= 0 or pushed_qty <= 0:
+        return Decimal("0"), total_aux
+    if pushed_qty >= full_qty:
+        return total_aux, Decimal("0")
+    pushed_aux = quantize_business_quantity(total_aux * pushed_qty / full_qty, 4)
+    if pushed_aux < 0:
+        pushed_aux = Decimal("0")
+    elif pushed_aux > total_aux:
+        pushed_aux = total_aux
+    return pushed_aux, total_aux - pushed_aux
+
+
+def _requisition_split_item_create_kwargs(
+    item: PurchaseRequisitionItem,
+    *,
+    tenant_id: int,
+    requisition_id: int,
+    remaining_quantity: Decimal,
+    remaining_aux_quantity: Optional[Decimal],
+    operator_id: Optional[int] = None,
+    operator_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    audit_user_id = operator_id if operator_id is not None else getattr(item, "updated_by", None) or getattr(item, "created_by", None)
+    audit_user_name = (
+        operator_name
+        if operator_name is not None
+        else getattr(item, "updated_by_name", None) or getattr(item, "created_by_name", None)
+    )
+    return {
+        "tenant_id": tenant_id,
+        "requisition_id": requisition_id,
+        # 拆出来的未转行沿用原行的行号
+        "line_no": getattr(item, "line_no", None) or 1,
+        "material_id": item.material_id,
+        "material_code": item.material_code,
+        "material_name": item.material_name,
+        "material_spec": item.material_spec,
+        "unit": item.unit or "件",
+        "quantity": remaining_quantity,
+        "aux_quantity": remaining_aux_quantity,
+        "aux_unit": getattr(item, "aux_unit", None),
+        "unit_conversion_rate": getattr(item, "unit_conversion_rate", None),
+        "suggested_unit_price": item.suggested_unit_price,
+        "required_date": item.required_date,
+        "demand_computation_item_id": item.demand_computation_item_id,
+        "sales_forecast_item_id": getattr(item, "sales_forecast_item_id", None),
+        "work_order_id": item.work_order_id,
+        "work_order_code": item.work_order_code,
+        "supplier_id": item.supplier_id,
+        "notes": item.notes,
+        "attachments": normalize_document_attachments_for_carry(getattr(item, "attachments", None)),
+        "created_by": getattr(item, "created_by", None) or audit_user_id,
+        "created_by_name": getattr(item, "created_by_name", None) or audit_user_name,
+        "updated_by": audit_user_id,
+        "updated_by_name": audit_user_name,
+        **partner_snapshot_fields_from_source_line(item),
+    }
+
+
+def _requisition_split_merge_key(item: PurchaseRequisitionItem) -> Tuple[Any, ...]:
+    def norm(value: Any) -> str:
+        return "" if value is None else str(value)
+
+    return (
+        int(item.material_id or 0),
+        int(getattr(item, "line_no", None) or 0),
+        norm(getattr(item, "required_date", None)),
+        norm(getattr(item, "notes", None)),
+        int(getattr(item, "supplier_id", None) or 0),
+        int(getattr(item, "demand_computation_item_id", None) or 0),
+        int(getattr(item, "sales_forecast_item_id", None) or 0),
+        int(getattr(item, "work_order_id", None) or 0),
+        norm(getattr(item, "work_order_code", None)),
+        norm(getattr(item, "unit", None)),
+    )
+
+
+def _assert_requisition_lines_open_for_purchase_order_finalize(
+    items: List[PurchaseRequisitionItem],
+    po_items: List[PurchaseOrderItem],
+    occupied_qty_by_item_id: Dict[int, Decimal],
+) -> None:
+    """采购订单落库前最后一道申请行占用门禁。
+
+    行锁与事务由调用方保证；这里只按已提交/已占用其他订单的数量和当前行剩余量
+    拒绝过期 handoff，防止同一申请行重复落成多张采购订单。
+    """
+    item_by_id = {int(item.id): item for item in items if item.id is not None}
+    seen_source_ids: set[int] = set()
+    epsilon = Decimal("0.0000001")
+    for po_item in po_items:
+        if not is_purchase_requisition_source_type(getattr(po_item, "source_type", None)):
+            continue
+        source_id = int(getattr(po_item, "source_id", None) or 0)
+        if source_id <= 0:
+            continue
+        if source_id in seen_source_ids:
+            raise BusinessLogicError(f"采购订单重复引用同一采购申请行 {source_id}，请刷新后重试")
+        seen_source_ids.add(source_id)
+        item = item_by_id.get(source_id)
+        if item is None:
+            continue
+        qty = Decimal(str(getattr(po_item, "ordered_quantity", None) or 0))
+        if qty <= 0:
+            continue
+        occupied = Decimal(str(occupied_qty_by_item_id.get(source_id, Decimal("0")) or 0))
+        if occupied > epsilon:
+            raise BusinessLogicError(
+                f"采购申请行 {source_id} 已被其他采购订单占用，剩余可转数量不足，请刷新后重试"
+            )
+        available = Decimal(str(getattr(item, "quantity", None) or 0))
+        if qty - available > epsilon:
+            raise BusinessLogicError(
+                f"采购申请行 {source_id} 剩余可转数量不足，请刷新后重试"
+            )
+
 
 def _default_requisition_name(requisition_code: str) -> str:
     code = (requisition_code or "").strip()
@@ -226,6 +358,14 @@ class _RequisitionPushLinePricing(NamedTuple):
     price_type: str
 
 
+class _RequisitionPushPricingBatch(NamedTuple):
+    """一次申请转单批次的取价结果与金额精度配置。"""
+
+    price_places: int
+    amount_places: int
+    resolved_by_key: Dict[Tuple[int, int, Decimal], Any]
+
+
 PURCHASE_REQUISITION_SORTABLE_FIELDS = frozenset({
     "requisition_code",
     "requisition_name",
@@ -320,9 +460,9 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         all_items: List[PurchaseRequisitionItem],
     ) -> Dict[int, PurchaseOrderItem]:
         """
-        自愈申请行 ↔ 采购订单行：
-        1) POI.source_id = 申请行 id
-        2) 头 source / 仍缺链时，按同单物料对齐未挂链行（修复编辑 PO 丢 source 的历史数据）
+        按采购订单明细行的 source_type/source_id 反查并修正申请行链接。
+
+        只认下游明细上明确保存的来源关系；不得按相同物料猜测归属。
         """
         req_item_ids = [int(i.id) for i in all_items]
         po_item_by_source = await self._po_items_by_requisition_item_ids(
@@ -341,85 +481,6 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 }).save()
                 it.purchase_order_id = target.order_id
                 it.purchase_order_item_id = target.id
-
-        # 未挂链，或头链仍在但 purchase_order_item_id 已随 PO 删建失效
-        needs_material_heal: List[PurchaseRequisitionItem] = []
-        for it in all_items:
-            if not it.purchase_order_id:
-                needs_material_heal.append(it)
-                continue
-            poi_id = int(it.purchase_order_item_id or 0)
-            if poi_id <= 0:
-                needs_material_heal.append(it)
-                continue
-            if not await PurchaseOrderItem.exists(tenant_id=tenant_id, id=poi_id):
-                needs_material_heal.append(it)
-
-        if not needs_material_heal:
-            return po_item_by_source
-
-        pos = await PurchaseOrder.filter(
-            tenant_id=tenant_id,
-            source_id=requisition_id,
-            deleted_at__isnull=True,
-        ).all()
-        linked_pos = [
-            po for po in pos
-            if is_purchase_requisition_source_type(getattr(po, "source_type", None))
-        ]
-        if not linked_pos:
-            return po_item_by_source
-
-        from collections import defaultdict
-
-        used_poi_ids = {int(pi.id) for pi in po_item_by_source.values()}
-        poi_pool: Dict[int, List[PurchaseOrderItem]] = defaultdict(list)
-        for po in linked_pos:
-            for poi in await PurchaseOrderItem.filter(
-                tenant_id=tenant_id, order_id=po.id
-            ).all():
-                if int(poi.id) in used_poi_ids:
-                    continue
-                # 已挂其它申请行来源的明细不可被物料对齐抢走
-                if is_purchase_requisition_source_type(
-                    getattr(poi, "source_type", None)
-                ) and int(poi.source_id or 0) > 0:
-                    continue
-                poi_pool[int(poi.material_id or 0)].append(poi)
-
-        for it in needs_material_heal:
-            bucket = poi_pool.get(int(it.material_id or 0)) or []
-            # 优先在已挂的采购单上找同行物料
-            if it.purchase_order_id:
-                preferred = [
-                    p for p in bucket if int(p.order_id) == int(it.purchase_order_id)
-                ]
-                if preferred:
-                    target = preferred[0]
-                    bucket.remove(target)
-                elif bucket:
-                    target = bucket.pop(0)
-                else:
-                    continue
-            else:
-                if not bucket:
-                    continue
-                target = bucket.pop(0)
-            await it.update_from_dict({
-                "purchase_order_id": target.order_id,
-                "purchase_order_item_id": target.id,
-            }).save()
-            it.purchase_order_id = target.order_id
-            it.purchase_order_item_id = target.id
-            # 回写行源，避免下次编辑/自愈再丢
-            if not target.source_id or not is_purchase_requisition_source_type(
-                getattr(target, "source_type", None)
-            ):
-                await target.update_from_dict({
-                    "source_type": "purchase_requisition",
-                    "source_id": int(it.id),
-                }).save()
-            po_item_by_source[int(it.id)] = target
 
         return po_item_by_source
 
@@ -724,6 +785,14 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             resps = []
             pending_dicts: List[Dict[str, Any]] = []
             cleared = False
+            item_ids = [int(i.id) for i in items_list if i.id is not None]
+            from apps.kuaizhizao.services.downstream_draft_occupancy import (
+                occupied_purchase_order_qty_breakdown_by_requisition_item_ids,
+            )
+
+            occupancy_breakdown = await occupied_purchase_order_qty_breakdown_by_requisition_item_ids(
+                tenant_id, item_ids
+            )
             for i in items_list:
                 d = {k: getattr(i, k) for k in i._meta.fields_map if hasattr(i, k)}
                 material = material_by_id.get(int(i.material_id)) if getattr(i, "material_id", None) is not None else None
@@ -746,33 +815,24 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 if repaired_fields:
                     d.update(repaired_fields)
                     await i.update_from_dict(repaired_fields).save()
-                d["converted_quantity_draft"] = Decimal(0)
-                d["converted_quantity_confirmed"] = Decimal(0)
-                if i.purchase_order_id and i.purchase_order_item_id:
-                    po = await PurchaseOrder.get_or_none(tenant_id=tenant_id, id=i.purchase_order_id)
-                    po_item = (
-                        await PurchaseOrderItem.get_or_none(
-                            tenant_id=tenant_id, id=i.purchase_order_item_id
-                        )
-                        if po
-                        else None
-                    )
-                    if po and po_item:
-                        qty = po_item.ordered_quantity or Decimal(0)
-                        if is_draft_status(po.status):
-                            d["converted_quantity_draft"] = qty
-                        elif po.status in LEGACY_AUDITED_VALUES:
-                            d["converted_quantity_confirmed"] = qty
-                    elif clear_orphan:
-                        await i.update_from_dict({
-                            "purchase_order_id": None,
-                            "purchase_order_item_id": None,
-                            "supplier_id": None,
-                        }).save()
-                        d["purchase_order_id"] = None
-                        d["purchase_order_item_id"] = None
-                        d["supplier_id"] = None
-                        cleared = True
+                item_id = int(i.id) if i.id is not None else 0
+                occupancy = occupancy_breakdown.get(item_id, {})
+                d["converted_quantity_draft"] = occupancy.get("draft", Decimal("0"))
+                d["converted_quantity_confirmed"] = occupancy.get("confirmed", Decimal("0"))
+                if (
+                    clear_orphan
+                    and (i.purchase_order_id or i.purchase_order_item_id)
+                    and occupancy.get("total", Decimal("0")) <= 0
+                ):
+                    await i.update_from_dict({
+                        "purchase_order_id": None,
+                        "purchase_order_item_id": None,
+                        "supplier_id": None,
+                    }).save()
+                    d["purchase_order_id"] = None
+                    d["purchase_order_item_id"] = None
+                    d["supplier_id"] = None
+                    cleared = True
                 pending_dicts.append(d)
             name_by_id = await self._batch_supplier_names(
                 tenant_id, [pd.get("supplier_id") for pd in pending_dicts]
@@ -797,7 +857,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         before_links = {
             int(it.id): (it.purchase_order_id, it.purchase_order_item_id) for it in all_items
         }
-        po_item_by_source = await self._heal_requisition_links_from_downstream(
+        await self._heal_requisition_links_from_downstream(
             tenant_id, requisition_id, all_items
         )
         healed = any(
@@ -1070,6 +1130,18 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 {k: getattr(it, k) for k in it._meta.fields_map if hasattr(it, k)}
                 for it in all_items
             ]
+            from apps.kuaizhizao.services.downstream_draft_occupancy import (
+                occupied_purchase_order_qty_breakdown_by_requisition_item_ids,
+            )
+
+            occupancy_breakdown = await occupied_purchase_order_qty_breakdown_by_requisition_item_ids(
+                tenant_id,
+                [int(it.id) for it in all_items if it.id is not None],
+            )
+            for it, d in zip(all_items, item_dicts):
+                occupancy = occupancy_breakdown.get(int(it.id or 0), {})
+                d["converted_quantity_draft"] = occupancy.get("draft", Decimal("0"))
+                d["converted_quantity_confirmed"] = occupancy.get("confirmed", Decimal("0"))
             name_by_id = await self._batch_supplier_names(
                 tenant_id, [d.get("supplier_id") for d in item_dicts]
             )
@@ -1153,7 +1225,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         all_items = await PurchaseRequisitionItem.filter(
             tenant_id=tenant_id, requisition_id=req.id
         ).all()
-        po_item_by_source = await self._heal_requisition_links_from_downstream(
+        await self._heal_requisition_links_from_downstream(
             tenant_id, int(req.id), all_items
         )
 
@@ -1190,32 +1262,40 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
     ) -> None:
         """
         合并因部分下推而拆分的申请明细行。
-        当同一物料存在多行且均未转单时，合并为一行（数量相加）。
+        只有行号、物料、交期、备注、供应商和来源身份一致时才合并，避免吞掉同物料的独立申请行。
         """
         items = await PurchaseRequisitionItem.filter(
             tenant_id=tenant_id,
             requisition_id=requisition_id,
             purchase_order_id__isnull=True,
-        ).all()
+            purchase_order_item_id__isnull=True,
+        ).order_by("id").all()
         if len(items) < 2:
             return
 
-        by_material: Dict[int, List] = {}
-        for i in items:
-            mid = i.material_id
-            if mid not in by_material:
-                by_material[mid] = []
-            by_material[mid].append(i)
+        by_lineage: Dict[Tuple[Any, ...], List[PurchaseRequisitionItem]] = {}
+        for item in items:
+            key = _requisition_split_merge_key(item)
+            by_lineage.setdefault(key, []).append(item)
 
-        for mid, group in by_material.items():
+        for group in by_lineage.values():
             if len(group) < 2:
                 continue
             total_qty = sum(Decimal(str(x.quantity or 0)) for x in group)
+            total_aux = Decimal("0")
+            has_aux = False
+            for row in group:
+                aux = getattr(row, "aux_quantity", None)
+                if aux is not None:
+                    has_aux = True
+                    total_aux += Decimal(str(aux))
             keeper = group[0]
-            to_delete = group[1:]
-            await keeper.update_from_dict({"quantity": total_qty}).save()
-            for d in to_delete:
-                await d.delete()
+            updates: Dict[str, Any] = {"quantity": total_qty}
+            if has_aux:
+                updates["aux_quantity"] = total_aux
+            await keeper.update_from_dict(updates).save()
+            for row in group[1:]:
+                await row.delete()
 
     async def fix_requisition_status(
         self, tenant_id: int, requisition_id: int
@@ -1823,6 +1903,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         material_by_id: Dict[int, Material],
         supplier_id: Optional[int],
         price_override: Optional[Decimal] = None,
+        resolved_price: Optional[Any] = None,
     ) -> Decimal:
         if price_override is not None:
             return price_override
@@ -1831,16 +1912,26 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             return unit_price
         mid = int(item.material_id) if item.material_id is not None else None
         material = material_by_id.get(mid) if mid is not None else None
+        if material is not None and supplier_id and int(supplier_id) > 0 and mid is not None:
+            if resolved_price is not None:
+                if resolved_price.found and resolved_price.unit_price > 0:
+                    return resolved_price.unit_price
+            else:
+                from apps.kuaizhizao.utils.material_source_helper import (
+                    resolve_material_purchase_line_unit_price_async,
+                )
+
+                return await resolve_material_purchase_line_unit_price_async(
+                    tenant_id=tenant_id,
+                    material=material,
+                    supplier_id=int(supplier_id),
+                    quantity=item.quantity,
+                )
         from apps.kuaizhizao.utils.material_source_helper import (
-            resolve_material_purchase_line_unit_price_async,
+            resolve_material_purchase_line_unit_price,
         )
 
-        return await resolve_material_purchase_line_unit_price_async(
-            tenant_id=tenant_id,
-            material=material,
-            supplier_id=int(supplier_id) if supplier_id and int(supplier_id) > 0 else None,
-            quantity=item.quantity,
-        )
+        return resolve_material_purchase_line_unit_price(material=material)
 
     @staticmethod
     def _resolve_requisition_item_required_date(
@@ -1863,6 +1954,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         material_by_id: Dict[int, Material],
         supplier_id: int,
         quantity: Decimal,
+        resolved_price: Optional[Any] = None,
     ) -> Decimal:
         """行税率：供应商价本 → 物料默认 → 13%（百分比）。"""
         from apps.kuaicaiwu.services.purchase_settlement import (
@@ -1879,13 +1971,15 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         mid = int(material_id) if material_id is not None else 0
         sid = int(supplier_id) if supplier_id else 0
         if sid > 0 and mid > 0:
-            resolved = await PartnerMaterialPriceResolver.resolve(
-                tenant_id,
-                "purchase",
-                sid,
-                mid,
-                quantity=quantity,
-            )
+            resolved = resolved_price
+            if resolved is None:
+                resolved = await PartnerMaterialPriceResolver.resolve(
+                    tenant_id,
+                    "purchase",
+                    sid,
+                    mid,
+                    quantity=quantity,
+                )
             if resolved.tax_rate is not None and Decimal(str(resolved.tax_rate)) > 0:
                 pct = normalize_po_tax_rate_to_percent(resolved.tax_rate)
         if pct <= 0 and mid > 0:
@@ -1898,6 +1992,61 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             pct = _DEFAULT_PURCHASE_TAX_RATE_PERCENT
         return pct
 
+    async def _load_requisition_push_pricing_batch(
+        self,
+        tenant_id: int,
+        priced_lines: List[Tuple[PurchaseRequisitionItem, Decimal, int, Optional[Decimal]]],
+    ) -> _RequisitionPushPricingBatch:
+        """一次转单批量预取税率/单价 resolution 与金额精度配置。"""
+        from apps.kuaizhizao.utils.purchase_order_line_amounts import load_price_amount_places
+        from apps.master_data.services.partner_material_price_resolver import (
+            PartnerMaterialPriceResolveLine,
+            PartnerMaterialPriceResolver,
+        )
+
+        price_places, amount_places = await load_price_amount_places(tenant_id)
+        keys: List[Tuple[int, int, Decimal]] = []
+        seen = set()
+
+        def add_key(supplier_id: int, material_id: int, quantity: Decimal) -> None:
+            if supplier_id <= 0 or material_id <= 0:
+                return
+            key = (supplier_id, material_id, quantity)
+            if key not in seen:
+                seen.add(key)
+                keys.append(key)
+
+        for item, quantity, supplier_id, price_override in priced_lines:
+            material_id = int(item.material_id) if item.material_id is not None else 0
+            sid = int(supplier_id) if supplier_id else 0
+            push_qty = quantity if quantity > 0 else Decimal("0")
+            add_key(sid, material_id, push_qty)
+            needs_price_resolution = (
+                price_override is None
+                and (item.suggested_unit_price or Decimal(0)) <= 0
+            )
+            if needs_price_resolution:
+                add_key(sid, material_id, Decimal(str(item.quantity or 0)))
+
+        resolve_lines = [
+            PartnerMaterialPriceResolveLine(
+                partner_id=supplier_id,
+                material_id=material_id,
+                quantity=quantity,
+            )
+            for supplier_id, material_id, quantity in keys
+        ]
+        resolved_results = await PartnerMaterialPriceResolver.resolve_many(
+            tenant_id,
+            "purchase",
+            resolve_lines,
+        )
+        return _RequisitionPushPricingBatch(
+            price_places=price_places,
+            amount_places=amount_places,
+            resolved_by_key=dict(zip(keys, resolved_results)),
+        )
+
     async def _build_requisition_push_line_pricing(
         self,
         tenant_id: int,
@@ -1907,6 +2056,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         supplier_id: int,
         quantity: Decimal,
         price_override: Optional[Decimal] = None,
+        pricing_batch: Optional[_RequisitionPushPricingBatch] = None,
     ) -> _RequisitionPushLinePricing:
         """建议价与转单改价按含税录入；价本回落价按未税录入。单价不反算。"""
         from apps.kuaizhizao.constants.price_type import DEFAULT_PURCHASE_PRICE_TYPE
@@ -1916,14 +2066,28 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         )
 
         qty = quantity if quantity > 0 else Decimal("0")
+        material_id = int(item.material_id) if item.material_id is not None else 0
+        supplier_key = int(supplier_id) if supplier_id else 0
+        tax_resolved = None
+        unit_price_resolved = None
+        if pricing_batch is not None:
+            tax_resolved = pricing_batch.resolved_by_key.get((supplier_key, material_id, qty))
+            price_quantity = Decimal(str(item.quantity or 0))
+            unit_price_resolved = pricing_batch.resolved_by_key.get(
+                (supplier_key, material_id, price_quantity)
+            )
+            price_places = pricing_batch.price_places
+            amount_places = pricing_batch.amount_places
+        else:
+            price_places, amount_places = await load_price_amount_places(tenant_id)
         tax_pct = await self._resolve_requisition_line_tax_rate_percent(
             tenant_id,
-            material_id=int(item.material_id) if item.material_id is not None else None,
+            material_id=material_id or None,
             material_by_id=material_by_id,
             supplier_id=supplier_id,
             quantity=qty,
+            resolved_price=tax_resolved,
         )
-        price_places, amount_places = await load_price_amount_places(tenant_id)
 
         if price_override is not None:
             entered = price_override
@@ -1938,6 +2102,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 material_by_id,
                 supplier_id,
                 price_override=None,
+                resolved_price=unit_price_resolved,
             )
             price_type = DEFAULT_PURCHASE_PRICE_TYPE
             if (
@@ -2157,7 +2322,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         data: ConvertToPurchaseOrderRequest,
         created_by: int,
     ) -> Dict[str, Any]:
-        """将采购申请行转为采购订单；所选明细合并一张（与 draft/plan 同口径），可选回写物料默认供应商。"""
+        """将采购申请行转为采购订单；按行实际供应商拆多张（与 draft/plan 同口径），可选回写物料默认供应商。"""
         req = await PurchaseRequisition.get_or_none(
             tenant_id=tenant_id, id=requisition_id, deleted_at__isnull=True
         )
@@ -2222,13 +2387,17 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         self,
         tenant_id: int,
         item_ids: List[int],
+        *,
+        exclude_order_id: Optional[int] = None,
     ) -> Tuple[Dict[int, Decimal], Dict[int, Decimal]]:
         """按申请行汇总下游采购订单占用数量（含草稿；删除的 PO 不计）。返回 (主, 副)。"""
         from apps.kuaizhizao.services.downstream_draft_occupancy import (
             occupied_purchase_order_qty_by_requisition_item_ids,
         )
 
-        return await occupied_purchase_order_qty_by_requisition_item_ids(tenant_id, item_ids)
+        return await occupied_purchase_order_qty_by_requisition_item_ids(
+            tenant_id, item_ids, exclude_order_id=exclude_order_id
+        )
 
     async def _occupied_inquiry_qty_by_requisition_item_ids(
         self,
@@ -2577,14 +2746,13 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
     ) -> List["_RequisitionPoPlan"]:
         """按转单请求规划采购订单 create 载荷（不写库、不拆申请行）。
 
-        所选明细合并为一张采购订单（与销售订单/需求计算/补货建议直推一致）。
-        行供应商不一致或缺失时表头为待定供应商；禁止按供应商或价类拆成多张导致新建页只见一行。
-        明细顺序与 item_ids 勾选序一致。
+        按行实际供应商拆成独立采购订单草稿；有效供应商组按首次勾选顺序排列，
+        待定供应商组固定最后。组内明细顺序与 item_ids 勾选序一致。
         """
         from apps.kuaizhizao.constants.price_type import DEFAULT_PURCHASE_PRICE_TYPE
         from apps.kuaizhizao.constants.purchase_order_type import normalize_purchase_order_type
 
-        selected_ids = [int(v) for v in data.item_ids if v is not None]
+        selected_ids = list(dict.fromkeys(int(v) for v in data.item_ids if v is not None))
         if not selected_ids:
             raise BusinessLogicError("请至少选择一条可下推采购申请明细")
 
@@ -2664,14 +2832,11 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             if sid not in supplier_by_id:
                 raise NotFoundError(f"供应商不存在: {sid}")
 
-        if len(unique_positive) == 1:
-            supplier_id = next(iter(unique_positive))
-            sup = supplier_by_id.get(supplier_id)
-            supplier_name = (sup.name if sup else None) or data.supplier_name or "待定供应商"
-        else:
-            supplier_id = 0
-            sup = None
-            supplier_name = data.supplier_name or "待定供应商"
+        line_supplier_by_item_id = {
+            int(item.id): int(line_supplier_ids[index])
+            for index, item in enumerate(ordered_items)
+            if item.id is not None
+        }
 
         material_ids = sorted(
             {int(i.material_id) for i in ordered_items if i.material_id is not None}
@@ -2683,12 +2848,30 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         )
         material_by_id = {int(m.id): m for m in material_rows}
         today = to_site_date(resolve_business_datetime())
-        source_req_ids = sorted({int(i.requisition_id) for i in ordered_items})
-        primary = req_by_id[source_req_ids[0]]
-        source_codes = " ".join(req_by_id[rid].requisition_code for rid in source_req_ids)
         po_items: List[PurchaseOrderItemCreate] = []
         conversions: List[Tuple[PurchaseRequisitionItem, Decimal]] = []
         po_line_required_dates: List[date] = []
+
+        pricing_inputs: List[Tuple[PurchaseRequisitionItem, Decimal, int, Optional[Decimal]]] = []
+        for item in ordered_items:
+            qty = self._resolve_convert_quantity(item, data)
+            if qty <= 0:
+                continue
+            price_override = None
+            if data.item_unit_prices:
+                price_override = data.item_unit_prices.get(item.id) or data.item_unit_prices.get(
+                    str(item.id)
+                )
+                if price_override is not None:
+                    price_override = Decimal(str(price_override))
+            line_supplier_id = self._resolve_line_supplier_id(item, data)
+            pricing_supplier_id = line_supplier_id
+            pricing_inputs.append(
+                (item, qty, int(pricing_supplier_id) if pricing_supplier_id else 0, price_override)
+            )
+        pricing_batch = await self._load_requisition_push_pricing_batch(
+            tenant_id, pricing_inputs
+        )
 
         for item in ordered_items:
             item_id = int(item.id) if item.id is not None else 0
@@ -2716,8 +2899,6 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                     price_override = Decimal(str(price_override))
             line_supplier_id = self._resolve_line_supplier_id(item, data)
             pricing_supplier_id = line_supplier_id
-            if not pricing_supplier_id and supplier_id > 0:
-                pricing_supplier_id = int(supplier_id)
             line_pricing = await self._build_requisition_push_line_pricing(
                 tenant_id,
                 item=item,
@@ -2725,6 +2906,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 supplier_id=pricing_supplier_id,
                 quantity=qty,
                 price_override=price_override,
+                pricing_batch=pricing_batch,
             )
             conversions.append((item, qty))
             group_key = requisition_pull_display_group_key(
@@ -2795,54 +2977,96 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         if not po_items:
             raise BusinessLogicError("所选明细的本次下推数量均为 0，无法生成采购订单")
 
-        if supplier_id > 0:
-            from apps.kuaizhizao.utils.document_line_material_snapshot import (
-                enrich_line_dicts_with_partner_snapshots,
+        rows_by_supplier: Dict[
+            int,
+            List[Tuple[Tuple[PurchaseRequisitionItem, Decimal], PurchaseOrderItemCreate, date]],
+        ] = {}
+        positive_supplier_group_order: List[int] = []
+        for conversion, po_line, line_required in zip(
+            conversions, po_items, po_line_required_dates
+        ):
+            item, _qty = conversion
+            item_key = int(item.id) if item.id is not None else 0
+            line_supplier_id = line_supplier_by_item_id.get(item_key, 0)
+            rows_by_supplier.setdefault(line_supplier_id, []).append(
+                (conversion, po_line, line_required)
             )
+            if line_supplier_id > 0 and line_supplier_id not in positive_supplier_group_order:
+                positive_supplier_group_order.append(line_supplier_id)
 
-            enriched_rows = await enrich_line_dicts_with_partner_snapshots(
-                tenant_id,
-                partner_type="supplier",
-                partner_id=int(supplier_id),
-                lines=[row.model_dump() for row in po_items],
-            )
-            po_items = [PurchaseOrderItemCreate(**row) for row in enriched_rows]
+        supplier_group_order = list(positive_supplier_group_order)
+        if 0 in rows_by_supplier:
+            supplier_group_order.append(0)
 
-        delivery_date = max(po_line_required_dates, default=today)
-        # 申请表头附件随单带到订单表头（按 uid 去重合并）
+        # 申请表头附件随单带到订单表头（按 uid 去重合并）；拆单后只带本组实际来源申请。
         from apps.kuaizhizao.utils.sales_order_attachment_carry import merge_attachment_lists
 
-        header_attachments = (
-            merge_attachment_lists(
-                *(getattr(r, "attachments", None) or [] for r in requisitions)
+        plans: List["_RequisitionPoPlan"] = []
+        for supplier_id in supplier_group_order:
+            rows = rows_by_supplier[supplier_id]
+            group_conversions = [row[0] for row in rows]
+            group_po_items = [row[1] for row in rows]
+            group_required_dates = [row[2] for row in rows]
+            sup = supplier_by_id.get(supplier_id) if supplier_id > 0 else None
+            if supplier_id > 0:
+                supplier_name = (sup.name if sup else None) or data.supplier_name or "待定供应商"
+                from apps.kuaizhizao.utils.document_line_material_snapshot import (
+                    enrich_line_dicts_with_partner_snapshots,
+                )
+
+                enriched_rows = await enrich_line_dicts_with_partner_snapshots(
+                    tenant_id,
+                    partner_type="supplier",
+                    partner_id=int(supplier_id),
+                    lines=[row.model_dump() for row in group_po_items],
+                )
+                group_po_items = [PurchaseOrderItemCreate(**row) for row in enriched_rows]
+            else:
+                # 待定供应商独立组固定使用「待定供应商」，不得被顶层入参的具体供应商名覆盖。
+                supplier_name = "待定供应商"
+
+            source_req_ids = sorted(
+                {int(item.requisition_id) for item, _qty in group_conversions}
             )
-            or None
-        )
-        po_create = PurchaseOrderCreate(
-            supplier_id=supplier_id,
-            supplier_name=supplier_name,
-            order_date=today,
-            delivery_date=delivery_date,
-            order_type=normalize_purchase_order_type(getattr(primary, "order_type", None)),
-            price_type=DEFAULT_PURCHASE_PRICE_TYPE,
-            status=DocumentStatus.DRAFT.value,
-            source_type="purchase_requisition",
-            source_id=primary.id,
-            department_id=getattr(primary, "department_id", None),
-            department_name=getattr(primary, "department_name", None),
-            notes=f"由采购申请{source_codes}转单生成",
-            attachments=header_attachments,
-            items=po_items,
-            **supplier_header_contact_fields(sup),
-        )
-        return [
-            self._RequisitionPoPlan(
-                po_create=po_create,
+            primary = req_by_id[source_req_ids[0]]
+            group_requisitions = [req_by_id[rid] for rid in source_req_ids]
+            source_codes = " ".join(req_by_id[rid].requisition_code for rid in source_req_ids)
+            delivery_date = max(group_required_dates, default=today)
+            header_attachments = (
+                merge_attachment_lists(
+                    *(getattr(r, "attachments", None) or [] for r in group_requisitions)
+                )
+                or None
+            )
+            po_create = PurchaseOrderCreate(
                 supplier_id=supplier_id,
-                conversions=conversions,
-                requisition_ids=source_req_ids,
+                supplier_name=supplier_name,
+                order_date=today,
+                delivery_date=delivery_date,
+                order_type=normalize_purchase_order_type(getattr(primary, "order_type", None)),
+                price_type=DEFAULT_PURCHASE_PRICE_TYPE,
+                status=DocumentStatus.DRAFT.value,
+                source_type="purchase_requisition",
+                source_id=primary.id,
+                department_id=getattr(primary, "department_id", None),
+                department_name=getattr(primary, "department_name", None),
+                notes=f"由采购申请{source_codes}转单生成",
+                attachments=header_attachments,
+                items=group_po_items,
+                **supplier_header_contact_fields(sup),
             )
-        ]
+            plans.append(
+                self._RequisitionPoPlan(
+                    po_create=po_create,
+                    supplier_id=supplier_id,
+                    conversions=group_conversions,
+                    requisition_ids=source_req_ids,
+                )
+            )
+
+        if not plans:
+            raise BusinessLogicError("所选明细的本次下推数量均为 0，无法生成采购订单")
+        return plans
 
     async def draft_purchase_orders_from_requisition_convert(
         self,
@@ -2904,27 +3128,24 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         if qty >= full_qty:
             return item
         remaining = full_qty - qty
-        await PurchaseRequisitionItem.create(
-            tenant_id=tenant_id,
-            requisition_id=requisition_id,
-            # 拆出来的未转行沿用原行的行号
-            line_no=getattr(item, "line_no", None) or 1,
-            material_id=item.material_id,
-            material_code=item.material_code,
-            material_name=item.material_name,
-            material_spec=item.material_spec,
-            unit=item.unit or "件",
-            quantity=remaining,
-            suggested_unit_price=item.suggested_unit_price,
-            required_date=item.required_date,
-            demand_computation_item_id=item.demand_computation_item_id,
-            sales_forecast_item_id=getattr(item, "sales_forecast_item_id", None),
-            work_order_id=item.work_order_id,
-            work_order_code=item.work_order_code,
-            supplier_id=item.supplier_id,
-            notes=item.notes,
+        pushed_aux, remaining_aux = _split_requisition_aux_quantity(
+            getattr(item, "aux_quantity", None),
+            full_qty,
+            qty,
         )
-        await item.update_from_dict({"quantity": qty}).save()
+        await PurchaseRequisitionItem.create(
+            **_requisition_split_item_create_kwargs(
+                item,
+                tenant_id=tenant_id,
+                requisition_id=requisition_id,
+                remaining_quantity=remaining,
+                remaining_aux_quantity=remaining_aux,
+            )
+        )
+        updates: Dict[str, Any] = {"quantity": qty}
+        if getattr(item, "aux_quantity", None) is not None:
+            updates["aux_quantity"] = pushed_aux
+        await item.update_from_dict(updates).save()
         return item
 
     async def sync_requisition_item_to_po_occupation(
@@ -2963,28 +3184,24 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
 
         if occupied < full_qty:
             remaining = full_qty - occupied
-            await PurchaseRequisitionItem.create(
-                tenant_id=tenant_id,
-                requisition_id=int(item.requisition_id),
-                # 拆出来的未转行沿用原行的行号
-                line_no=getattr(item, "line_no", None) or 1,
-                material_id=item.material_id,
-                material_code=item.material_code,
-                material_name=item.material_name,
-                material_spec=item.material_spec,
-                unit=item.unit or "件",
-                quantity=remaining,
-                suggested_unit_price=item.suggested_unit_price,
-                required_date=item.required_date,
-                demand_computation_item_id=item.demand_computation_item_id,
-                sales_forecast_item_id=getattr(item, "sales_forecast_item_id", None),
-                work_order_id=item.work_order_id,
-                work_order_code=item.work_order_code,
-                supplier_id=item.supplier_id,
-                notes=item.notes,
-                **partner_snapshot_fields_from_source_line(item),
+            pushed_aux, remaining_aux = _split_requisition_aux_quantity(
+                getattr(item, "aux_quantity", None),
+                full_qty,
+                occupied,
             )
-            await item.update_from_dict({"quantity": occupied}).save()
+            await PurchaseRequisitionItem.create(
+                **_requisition_split_item_create_kwargs(
+                    item,
+                    tenant_id=tenant_id,
+                    requisition_id=int(item.requisition_id),
+                    remaining_quantity=remaining,
+                    remaining_aux_quantity=remaining_aux,
+                )
+            )
+            updates: Dict[str, Any] = {"quantity": occupied}
+            if getattr(item, "aux_quantity", None) is not None:
+                updates["aux_quantity"] = pushed_aux
+            await item.update_from_dict(updates).save()
             return
 
         # occupied > full_qty：从同物料未转行吸收
@@ -3027,8 +3244,27 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         items = await PurchaseRequisitionItem.filter(
             tenant_id=tenant_id,
             id__in=requisition_item_ids,
-        ).all()
+        ).order_by("id").select_for_update().all()
         item_by_id = {int(i.id): i for i in items}
+        normalized_item_ids = sorted({int(v) for v in requisition_item_ids if int(v or 0) > 0})
+        if normalized_item_ids:
+            from apps.kuaizhizao.services.purchase_inquiry_service import PurchaseInquiryService
+
+            await PurchaseInquiryService._assert_requisition_items_not_in_active_inquiry(
+                tenant_id, normalized_item_ids
+            )
+        occupied_before_current, _occupied_aux_before_current = (
+            await self._occupied_purchase_order_qty_by_requisition_item_ids(
+                tenant_id,
+                normalized_item_ids,
+                exclude_order_id=purchase_order_id,
+            )
+        )
+        _assert_requisition_lines_open_for_purchase_order_finalize(
+            items,
+            po_items,
+            occupied_before_current,
+        )
         rel_svc = DocumentRelationNewService()
         persisted_material_ids: List[int] = []
         supplier_id = int((await PurchaseOrder.get(id=purchase_order_id)).supplier_id or 0)
@@ -3042,39 +3278,16 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             for pi in po_items
             if pi.source_id is not None and is_purchase_requisition_source_type(pi.source_type)
         }
-        # 前端若未注册 source_id，落库行可能没有来源。按 handoff 申请行与同物料未挂链 PO 行补齐。
-        linked_poi_ids = {int(pi.id) for pi in po_item_by_source.values() if pi.id is not None}
-        unlinked_by_material: Dict[int, List[PurchaseOrderItem]] = {}
-        for pi in po_items:
-            if pi.id is None or int(pi.id) in linked_poi_ids:
-                continue
-            if pi.source_id is not None and is_purchase_requisition_source_type(pi.source_type):
-                continue
-            mid = int(pi.material_id or 0)
-            if mid <= 0:
-                continue
-            unlinked_by_material.setdefault(mid, []).append(pi)
-
         requisition_ids: set[int] = set()
-        # 只回写「本单实际落库的 PO 行」对应的申请行：数量以 PO 行为真源；
-        # 表单删行/改量后不得按 handoff 全量 item_ids 误占未转出的申请行。
+        # 只回写「本单实际落库且明确带来源」的 PO 行对应的申请行：数量以 PO 行为真源；
+        # 表单删行/改量后不得按 handoff 全量 item_ids 误占未转出的申请行，也不得按同物料猜归属。
         for rid in requisition_item_ids:
             raw = item_by_id.get(int(rid))
             if not raw:
                 continue
             po_item = po_item_by_source.get(int(rid))
             if not po_item or not po_item.id:
-                bucket = unlinked_by_material.get(int(raw.material_id or 0)) or []
-                if not bucket:
-                    continue
-                po_item = bucket.pop(0)
-                await po_item.update_from_dict(
-                    {
-                        "source_type": "purchase_requisition",
-                        "source_id": int(rid),
-                    }
-                ).save()
-                po_item_by_source[int(rid)] = po_item
+                continue
             qty = Decimal(str(po_item.ordered_quantity or 0))
             if qty <= 0:
                 qty = self._resolve_convert_quantity(raw, convert_data)
@@ -3185,8 +3398,8 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         created_by: int,
         convert_data: Optional[ConvertToPurchaseOrderRequest] = None,
     ) -> Dict[str, Any]:
-        """按申请行 id 转采购订单，可跨多张申请；所选明细合并一张订单。"""
-        ordered_ids = [int(v) for v in item_ids if v is not None]
+        """按申请行 id 转采购订单；按行供应商拆多张时逐张独立落库并返回逐张结果。"""
+        ordered_ids = list(dict.fromkeys(int(v) for v in item_ids if v is not None))
         if convert_data is not None:
             data = ConvertToPurchaseOrderRequest(
                 item_ids=ordered_ids,
@@ -3201,59 +3414,97 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             data = ConvertToPurchaseOrderRequest(item_ids=ordered_ids)
         plans = await self.plan_purchase_orders_from_requisition_convert(tenant_id, data)
         purchase_orders_out: List[Dict[str, Any]] = []
+        purchase_order_results: List[Dict[str, Any]] = []
+        failed_purchase_orders: List[Dict[str, Any]] = []
         persisted_material_ids: List[int] = []
         for plan in plans:
-            po = await self.purchase_service.create_purchase_order(
-                tenant_id=tenant_id,
-                order_data=plan.po_create,
-                created_by=created_by,
-            )
             item_ids_plan = [int(it.id) for it, _q in plan.conversions if it.id is not None]
-            convert_slice = ConvertToPurchaseOrderRequest(
-                item_ids=item_ids_plan,
-                supplier_id=data.supplier_id,
-                supplier_name=data.supplier_name,
-                item_quantities={
-                    int(it.id): float(qty) for it, qty in plan.conversions if it.id is not None
-                },
-                item_unit_prices=data.item_unit_prices,
-                item_suppliers=data.item_suppliers,
-                persist_default_supplier_to_material=data.persist_default_supplier_to_material,
-            )
-            po_items = await PurchaseOrderItem.filter(
-                tenant_id=tenant_id, order_id=po.id
-            ).all()
-            persisted = await self.finalize_requisition_items_after_purchase_order_created(
-                tenant_id=tenant_id,
-                purchase_order_id=int(po.id),
-                purchase_order_code=po.order_code,
-                po_items=po_items,
-                created_by=created_by,
-                requisition_item_ids=item_ids_plan,
-                convert_data=convert_slice,
-            )
-            for mid in persisted:
-                if mid not in persisted_material_ids:
-                    persisted_material_ids.append(mid)
-            purchase_orders_out.append(
-                {
+            result_base: Dict[str, Any] = {
+                "supplier_id": plan.supplier_id,
+                "requisition_ids": list(plan.requisition_ids),
+                "requisition_item_ids": item_ids_plan,
+            }
+            try:
+                async with in_transaction():
+                    po = await self.purchase_service.create_purchase_order(
+                        tenant_id=tenant_id,
+                        order_data=plan.po_create,
+                        created_by=created_by,
+                    )
+                    convert_slice = ConvertToPurchaseOrderRequest(
+                        item_ids=item_ids_plan,
+                        supplier_id=data.supplier_id,
+                        supplier_name=data.supplier_name,
+                        item_quantities={
+                            int(it.id): float(qty)
+                            for it, qty in plan.conversions
+                            if it.id is not None
+                        },
+                        item_unit_prices=data.item_unit_prices,
+                        item_suppliers=data.item_suppliers,
+                        persist_default_supplier_to_material=data.persist_default_supplier_to_material,
+                    )
+                    po_items = await PurchaseOrderItem.filter(
+                        tenant_id=tenant_id, order_id=po.id
+                    ).all()
+                    persisted = await self.finalize_requisition_items_after_purchase_order_created(
+                        tenant_id=tenant_id,
+                        purchase_order_id=int(po.id),
+                        purchase_order_code=po.order_code,
+                        po_items=po_items,
+                        created_by=created_by,
+                        requisition_item_ids=item_ids_plan,
+                        convert_data=convert_slice,
+                    )
+                for mid in persisted:
+                    if mid not in persisted_material_ids:
+                        persisted_material_ids.append(mid)
+                success_entry = {
+                    **result_base,
+                    "success": True,
                     "purchase_order_id": po.id,
                     "purchase_order_code": po.order_code,
-                    "supplier_id": plan.supplier_id,
                 }
-            )
+                purchase_orders_out.append(success_entry)
+                purchase_order_results.append(success_entry)
+            except Exception as exc:
+                logger.exception(
+                    "采购申请转采购订单单张失败: supplier_id={} requisition_ids={}",
+                    plan.supplier_id,
+                    plan.requisition_ids,
+                )
+                detail = (
+                    str(exc)
+                    if isinstance(exc, (BusinessLogicError, NotFoundError, ValidationError))
+                    else "采购订单创建失败"
+                )
+                failure_entry = {
+                    **result_base,
+                    "success": False,
+                    "error": detail,
+                }
+                failed_purchase_orders.append(failure_entry)
+                purchase_order_results.append(failure_entry)
 
-        first = purchase_orders_out[0]
-        msg = (
-            f"转单成功，共生成 {len(purchase_orders_out)} 张采购订单"
-            if len(purchase_orders_out) > 1
-            else "转单成功"
-        )
+        first = purchase_orders_out[0] if purchase_orders_out else {}
+        if failed_purchase_orders and purchase_orders_out:
+            msg = f"转单部分完成，成功 {len(purchase_orders_out)} 张，失败 {len(failed_purchase_orders)} 张"
+        elif failed_purchase_orders:
+            msg = f"转单失败，{len(failed_purchase_orders)} 张采购订单未生成"
+        else:
+            msg = (
+                f"转单成功，共生成 {len(purchase_orders_out)} 张采购订单"
+                if len(purchase_orders_out) > 1
+                else "转单成功"
+            )
         return {
-            "success": True,
+            "success": not failed_purchase_orders,
+            "partial_success": bool(purchase_orders_out and failed_purchase_orders),
             "message": msg,
-            "purchase_order_id": first["purchase_order_id"],
-            "purchase_order_code": first["purchase_order_code"],
+            "purchase_order_id": first.get("purchase_order_id"),
+            "purchase_order_code": first.get("purchase_order_code"),
             "purchase_orders": purchase_orders_out,
+            "purchase_order_results": purchase_order_results,
+            "failed_purchase_orders": failed_purchase_orders,
             "persisted_material_ids": persisted_material_ids,
         }

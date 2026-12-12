@@ -23,12 +23,15 @@
     }
 
     .logo-img {
-      width: 50px;
-      height: 50px;
+      width: var(--login-logo-width, 48px);
+      height: var(--login-logo-height, 48px);
+      box-sizing: border-box;
       margin-right: 12px;
       background: rgba(255, 255, 255, 0.5);
       border-radius: 50%;
       padding: 8px;
+      object-fit: contain;
+      flex-shrink: 0;
     }
 
     .logo-img.logo-img-fallback {
@@ -125,13 +128,15 @@
       align-items: center;
 
       .logo-img {
-        width: 48px;
-        height: 48px;
+        width: var(--login-logo-width, 48px);
+        height: var(--login-logo-height, 48px);
+        box-sizing: border-box;
         flex-shrink: 0; // ⚠️ 防止挤压变形
         margin-right: 16px;
         background: rgba(255, 255, 255, 0.9);
-        border-radius: 50%;
+        border-radius: 9999px;
         padding: 5px;
+        object-fit: contain;
       }
 
       .logo-img.logo-img-fallback {
@@ -144,7 +149,7 @@
 
       .logo-title {
         margin: 0 !important;
-        color: white !important;
+        color: var(--login-left-text-heading-color, #fff) !important;
         font-size: 24px !important;
         font-weight: 600 !important;
       }
@@ -153,7 +158,8 @@
     .login-left-content {
       position: relative;
       z-index: 2;
-      max-width: 400px;
+      width: 100%;
+      max-width: var(--login-left-content-width, 400px);
       text-align: center;
 
       /* Lottie 装饰画 */
@@ -198,13 +204,13 @@
       .login-description {
         .description-title {
           margin-bottom: 16px !important;
-          color: white !important;
+          color: var(--login-left-text-heading-color, #fff) !important;
           font-size: 28px !important;
           font-weight: 600 !important;
         }
 
         .description-text {
-          color: rgba(255, 255, 255, 0.8) !important;
+          color: var(--login-left-text-color, rgba(255, 255, 255, 0.8)) !important;
           font-size: 16px !important;
           line-height: 1.6 !important;
           display: block; /* 确保是块级元素 */
@@ -222,7 +228,7 @@
           h1,
           h2,
           h3 {
-            color: #fff !important;
+            color: var(--login-left-text-heading-color, #fff) !important;
             margin: 0 0 0.5em;
           }
 
@@ -234,10 +240,36 @@
           }
 
           a {
-            color: rgba(255, 255, 255, 0.95);
+            color: var(--login-left-text-link-color, rgba(255, 255, 255, 0.95));
             text-decoration: underline;
           }
         }
+      }
+    }
+  }
+
+  &.login-container--logo-no-circle {
+    .logo-header {
+      .logo-img {
+        padding: 0;
+        border-radius: 0;
+        background: transparent;
+      }
+
+      .logo-img.logo-img-fallback {
+        color: rgba(255, 255, 255, 0.92);
+      }
+    }
+
+    .login-left {
+      .logo-img {
+        padding: 0;
+        border-radius: 0;
+        background: transparent;
+      }
+
+      .logo-img.logo-img-fallback {
+        color: var(--login-left-text-heading-color, rgba(255, 255, 255, 0.92));
       }
     }
   }

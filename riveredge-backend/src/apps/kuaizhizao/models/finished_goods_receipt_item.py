@@ -39,10 +39,10 @@ class FinishedGoodsReceiptItem(
     material_unit = fields.CharField(max_length=20, description="物料单位")
 
     # 入库数量
-    receipt_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="入库数量")
+    receipt_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="入库数量")
     unit_cost = fields.DecimalField(max_digits=14, decimal_places=4, null=True, description="入库单位成本")
-    qualified_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="合格数量")
-    unqualified_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="不合格数量")
+    qualified_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="合格数量")
+    unqualified_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="不合格数量")
 
     # 库位信息
     warehouse_id = fields.IntField(null=True, description="行入库仓库ID")

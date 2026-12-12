@@ -3284,6 +3284,8 @@ const SchedulingPage: React.FC = () => {
                 <UniTable
                   columnPersistenceId="apps.kuaizhizao.pages.plan-management.scheduling.pool"
                   embedded
+                  // 排产看板内的待排池子表：随排产操作实时变化，不存在「离开列表返回继续查询」语义，禁用返回状态
+                  disableListReturnState
                   bordered
                   actionRef={actionRef}
                   rowKey="id"

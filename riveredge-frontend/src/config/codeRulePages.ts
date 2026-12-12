@@ -559,7 +559,7 @@ export const CODE_RULE_PAGES: CodeRulePageConfig[] = [
   },
   {
     pageCode: 'kuaizhizao-sales-review',
-    pageName: '订单评审',
+    pageName: '合同评审',
     pagePath: '/apps/kuaizhizao/sales-management/sales-reviews',
     codeField: 'review_code',
     codeFieldLabel: '评审单编码',

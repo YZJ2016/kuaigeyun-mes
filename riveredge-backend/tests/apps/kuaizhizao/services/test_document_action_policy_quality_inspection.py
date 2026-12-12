@@ -134,6 +134,25 @@ def test_push_purchase_return_blocked_when_fully_pushed():
     assert caps.push_purchase_return.reason == "quality_inspection.push_purchase_return.already_pushed"
 
 
+def test_push_purchase_return_blocked_for_pre_inbound_source():
+    """先检后入只入合格数量；不合格数量不能作为可退库存下推。"""
+    caps = derive_quality_inspection_capabilities(
+        _inspection(
+            status="已审核",
+            review_status="通过",
+            quality_status="不合格",
+            unqualified_quantity=10,
+            inspection_result="已检验",
+            source_type="purchase_order",
+            purchase_order_id=501,
+        ),
+        supports_purchase_return=True,
+        pushed_purchase_return_quantity=0,
+    )
+    assert not caps.push_purchase_return.allowed
+    assert caps.push_purchase_return.reason == "quality_inspection.push_purchase_return.pre_inbound_source"
+
+
 def test_approve_when_pending_review():
     caps = derive_quality_inspection_capabilities(
         _inspection(status="已检验", review_status="待审核"),

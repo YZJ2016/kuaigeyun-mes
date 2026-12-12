@@ -646,6 +646,12 @@ def test_borrow_withdraw_restocks_line_warehouse_and_location():
         service, rec = _borrow_confirm_env(
             stack, items, header=_borrow_header(status="已借出")
         )
+        stack.enter_context(
+            patch(
+                "apps.master_data.services.warehouse_service.WarehouseService.resolve_kingdee_default_storage_location",
+                new=AsyncMock(return_value=(None, None)),
+            )
+        )
         asyncio.run(service.withdraw_confirmation(1, 7001, updated_by=3))
 
     kwargs = rec["increase"].await_args.kwargs

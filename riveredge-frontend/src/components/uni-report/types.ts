@@ -117,6 +117,8 @@ export type UniReportProps<T = Record<string, unknown>> = {
   templateId?: string;
   permissionResource?: string;
   columnPersistenceId: string;
+  /** 嵌入预览等无列表返回语义时显式关闭自动返回状态。 */
+  disableListReturnState?: boolean;
   /** page 模式 */
   columns?: ProColumns<T>[];
   request?: UniReportRequestFn<T>;

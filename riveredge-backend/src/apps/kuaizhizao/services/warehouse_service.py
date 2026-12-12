@@ -268,7 +268,10 @@ async def _reverse_other_inbound_stock_by_lines(
                 from_warehouse_id=line_wh,
                 idempotency_key=f"other_inbound:{inbound_id}:revoke:{item.id}",
             )
-        await InventoryService._decrease_stock_no_atomic(**decrease_kwargs)
+        await InventoryService._decrease_stock_no_atomic(
+            **decrease_kwargs,
+            serial_nos=_parse_serial_numbers(getattr(item, "serial_numbers", None)) or None,
+        )
 
 
 def _parse_serial_numbers(serial_numbers: Any) -> List[str]:
@@ -2377,7 +2380,7 @@ async def _resolve_line_location_into_mapping(
         lid = None
     if location_id is not None and int(location_id) == 0 and direction_label != "入库":
         # 显式「未分库位」（前端哨兵 location_id=0）：出库保持行无库位，
-        # 扣减走仓级 FIFO（含无库位维度台账行）；入库维持自动补库位，避免再造无主库存。
+        # 扣减只按空库位 / 历史 NULL 库位台账过滤，不跨进已分库位库存；入库维持自动补库位。
         # 场景：仓已划分库位但存量库存无库位维度（初始建账/期初未分），出库下拉以
         # 「未分库位（库存 n）」呈现，不自动补库位导致按错误库位扣减报库存不足。
         target["location_id"] = 0
@@ -3122,6 +3125,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                 picker_id=resolved_picker_id,
                 picker_name=resolved_picker_name,
                 picking_time=resolved_picking_time,
+                picking_date=picking_data.picking_date,
                 pick_department_id=pick_department_id,
                 pick_department_code=pick_department_code,
                 pick_department_name=pick_department_name,
@@ -4532,7 +4536,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                                     reqs = await calculate_material_requirements_from_bom(
                                         tenant_id=tenant_id,
                                         material_id=wo.product_id,
-                                        required_quantity=float(wo.quantity),
+                                        required_quantity=wo.quantity,
                                         only_approved=True,
                                         variant_attributes=getattr(
                                             wo, "variant_attributes", None
@@ -4751,14 +4755,20 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                         picking_time=picking_time,
                     )
 
-                # 领料人写业务真源；确认操作人只写入 updated_by
+                # 领料人写业务真源；确认操作人只写入 updated_by / updated_by_name
+                confirmer_info = await self.get_user_info(confirmed_by)
                 header_update: Dict[str, Any] = {
                     "status": "已领料",
                     "picking_time": picking_time,
                     "picker_id": picker_id,
                     "picker_name": picker_name,
                     "updated_by": confirmed_by,
+                    "updated_by_name": confirmer_info.get("name", ""),
                 }
+                # 领料业务日仅在确认人显式给出时写入；不擅用当前日期代填
+                confirm_picking_date = getattr(confirmation_data, "picking_date", None) if confirmation_data else None
+                if confirm_picking_date is not None:
+                    header_update["picking_date"] = confirm_picking_date
                 await ProductionPicking.filter(tenant_id=tenant_id, id=picking_id).update(**header_update)
 
                 from apps.kuaizhizao.services.material_call_service import MaterialCallService
@@ -4871,7 +4881,9 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                         material=mat,
                         item=item,
                     )
-                    if InventoryService.line_item_location_scoped(item):
+                    if await InventoryService.line_item_strict_real_location_scoped(
+                        tenant_id, wh_id, item
+                    ):
                         await InventoryService.increase_stock(
                             tenant_id=tenant_id,
                             material_id=item.material_id,
@@ -5047,7 +5059,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     material_requirements = await calculate_material_requirements_from_bom(
                         tenant_id=tenant_id,
                         material_id=work_order.product_id,
-                        required_quantity=float(work_order.quantity),
+                        required_quantity=work_order.quantity,
                         only_approved=True,
                         variant_attributes=getattr(work_order, "variant_attributes", None),
                         configurable_selections=getattr(
@@ -5332,6 +5344,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         pick_department_code: Optional[str] = None,
         pick_department_name: Optional[str] = None,
         picking_time: Optional[Any] = None,
+        picking_date: Optional[Any] = None,
         notes: Optional[str] = None,
         attachments: Optional[List[dict]] = None,
         lines: List[Any],
@@ -5471,7 +5484,11 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     header_patch["pick_department_name"] = resolved_pick_department_name
                 if resolved_picking_time:
                     header_patch["picking_time"] = resolved_picking_time
+                if picking_date is not None:
+                    header_patch["picking_date"] = picking_date
                 if header_patch:
+                    header_patch["updated_by"] = created_by
+                    header_patch["updated_by_name"] = user_info["name"]
                     await ProductionPicking.filter(
                         tenant_id=tenant_id, id=int(picking.id)
                     ).update(**header_patch)
@@ -5498,6 +5515,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     pick_department_code=resolved_pick_department_code,
                     pick_department_name=resolved_pick_department_name,
                     picking_time=resolved_picking_time,
+                    picking_date=picking_date,
                     notes=notes,
                     attachments=attachments,
                     created_by=created_by,
@@ -5867,6 +5885,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
         pick_department_code: Optional[str] = None,
         pick_department_name: Optional[str] = None,
         picking_time: Optional[Any] = None,
+        picking_date: Optional[Any] = None,
         notes: Optional[str] = None,
         attachments: Optional[List[dict]] = None,
         lines: list[Any],
@@ -5942,7 +5961,11 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     header_patch["pick_department_name"] = resolved_pick_department_name
                 if resolved_picking_time:
                     header_patch["picking_time"] = resolved_picking_time
+                if picking_date is not None:
+                    header_patch["picking_date"] = picking_date
                 if header_patch:
+                    header_patch["updated_by"] = created_by
+                    header_patch["updated_by_name"] = user_info["name"]
                     await ProductionPicking.filter(
                         tenant_id=tenant_id, id=int(picking.id)
                     ).update(**header_patch)
@@ -5966,6 +5989,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     pick_department_code=resolved_pick_department_code,
                     pick_department_name=resolved_pick_department_name,
                     picking_time=resolved_picking_time,
+                    picking_date=picking_date,
                     notes=notes,
                     attachments=attachments,
                     created_by=created_by,
@@ -6219,7 +6243,7 @@ class ProductionPickingService(AppBaseService[ProductionPicking]):
                     material_requirements = await calculate_material_requirements_from_bom(
                         tenant_id=tenant_id,
                         material_id=work_order.product_id,
-                        required_quantity=float(work_order.quantity),
+                        required_quantity=work_order.quantity,
                         only_approved=True,
                         variant_attributes=getattr(work_order, "variant_attributes", None),
                         configurable_selections=getattr(
@@ -8677,9 +8701,9 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
         from apps.kuaizhizao.utils.issue_method_resolver import is_kitting_rate_material
         from apps.kuaizhizao.utils.mrp_bom_snapshot import bom_expand_kwargs_from_work_order
         from apps.kuaizhizao.utils.picking_posting import sum_confirmed_picked_by_material
-        from math import floor
+        from decimal import ROUND_FLOOR
 
-        planned = float(work_order.quantity or 0)
+        planned = Decimal(str(work_order.quantity or 0))
         if planned <= 0:
             return 0.0
 
@@ -8701,7 +8725,7 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
         picked_by_material = await sum_confirmed_picked_by_material(
             tenant_id, int(work_order.id)
         )
-        kit_set_caps: List[float] = []
+        kit_set_caps: List[Decimal] = []
         for req in requirements:
             if not is_kitting_rate_material(
                 getattr(req, "issue_method", None),
@@ -8711,12 +8735,12 @@ class FinishedGoodsReceiptService(AppBaseService[FinishedGoodsReceipt]):
             material_id = int(getattr(req, "component_id", 0) or 0)
             if material_id <= 0:
                 continue
-            gross = float(getattr(req, "gross_requirement", 0) or 0)
-            per_unit = gross / planned if planned > 0 else 0.0
+            gross = Decimal(str(getattr(req, "gross_requirement", 0) or 0))
+            per_unit = gross / planned if planned > 0 else Decimal("0")
             if per_unit <= 0:
                 continue
-            picked = float(picked_by_material.get(material_id, 0) or 0)
-            kit_set_caps.append(float(floor(picked / per_unit)))
+            picked = Decimal(str(picked_by_material.get(material_id, 0) or 0))
+            kit_set_caps.append((picked / per_unit).to_integral_value(rounding=ROUND_FLOOR))
 
         if not kit_set_caps:
             return 0.0
@@ -11267,7 +11291,9 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                 line_wh = getattr(item, "warehouse_id", None)
                 header_wh_id = delivery.warehouse_id if delivery.warehouse_id else None
                 wh_id = int(line_wh) if line_wh and int(line_wh) > 0 else header_wh_id
-                if InventoryService.line_item_location_scoped(item):
+                if await InventoryService.line_item_strict_real_location_scoped(
+                    tenant_id, wh_id, item
+                ):
                     await InventoryService.increase_stock(
                         tenant_id=tenant_id,
                         material_id=item.material_id,
@@ -16829,15 +16855,7 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
 
         # 先检查收票，再执行外部撤回或清理占用，避免账务拒绝时金蝶已撤回。
         await assert_purchase_receipt_not_invoiced(tenant_id, receipt_id)
-        from apps.kuaizhizao.services.kingdee_warehouse_write_hooks import (
-            sync_purchase_receipt_kingdee_after_withdraw_if_configured,
-        )
-
-        kingdee_withdraw_warning = await sync_purchase_receipt_kingdee_after_withdraw_if_configured(
-            tenant_id,
-            receipt_id,
-            acting_user_id=updated_by,
-        )
+        kingdee_withdraw_warning = None
         async with in_transaction():
             receipt = await PurchaseReceipt.get_or_none(
                 tenant_id=tenant_id, id=receipt_id, deleted_at__isnull=True
@@ -16937,6 +16955,19 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                 logger.error("撤回采购入库-库存冲减失败: %s", e)
                 raise BusinessLogicError(f"撤回失败: {str(e)}")
 
+            # 金蝶是外部系统，不能和本地写入组成真正原子事务。把外部撤回放在
+            # 本地校验与库存/应付写入之后、事务提交之前：本地不可撤回时不会动外部；
+            # 外部失败并配置为阻断时，本地事务整体回滚。提交本身失败的理论残留无法消除。
+            from apps.kuaizhizao.services.kingdee_warehouse_write_hooks import (
+                sync_purchase_receipt_kingdee_after_withdraw_if_configured,
+            )
+
+            kingdee_withdraw_warning = await sync_purchase_receipt_kingdee_after_withdraw_if_configured(
+                tenant_id,
+                receipt_id,
+                acting_user_id=updated_by,
+            )
+
         from apps.kuaizhizao.services.receipt_notice_service import (
             sync_receipt_notice_status_from_purchase_receipt,
         )
@@ -16965,15 +16996,6 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
         撤回确认后残留的入库来源应付单一并清理（有付款/发票则拒绝删除）。
         """
         deletable_statuses = ("草稿", "draft", "DRAFT", "待入库")
-        from apps.kuaizhizao.services.kingdee_warehouse_write_hooks import (
-            sync_purchase_receipt_kingdee_after_delete_if_configured,
-        )
-
-        await sync_purchase_receipt_kingdee_after_delete_if_configured(
-            tenant_id,
-            receipt_id,
-            acting_user_id=0,
-        )
         async with reuse_or_begin_transaction():
             receipt = await PurchaseReceipt.filter(
                 tenant_id=tenant_id, id=receipt_id, deleted_at__isnull=True
@@ -17013,6 +17035,18 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                 tenant_id=tenant_id,
                 receipt_id=receipt_id,
                 receipt_code=getattr(receipt, "receipt_code", None),
+                acting_user_id=int(acting_user_id or 0),
+            )
+
+            # 本地删除校验与应付清理通过后再调金蝶删除（此时入库单与单据关联仍未删），
+            # 避免本地被拦截时提前删掉外部金蝶单据；若金蝶失败则整体回滚本地事务。
+            from apps.kuaizhizao.services.kingdee_warehouse_write_hooks import (
+                sync_purchase_receipt_kingdee_after_delete_if_configured,
+            )
+
+            await sync_purchase_receipt_kingdee_after_delete_if_configured(
+                tenant_id,
+                receipt_id,
                 acting_user_id=int(acting_user_id or 0),
             )
 
@@ -20346,6 +20380,35 @@ PURCHASE_RETURN_SORTABLE_FIELDS = frozenset({
 })
 
 
+async def purchase_return_has_pre_inbound_quality_source(tenant_id: int, return_id: int) -> bool:
+    """采购退货是否由先检后入来料检验不合格下推生成。
+
+    先检后入（source_type=purchase_order）合格下推采购入库时只入合格数量；
+    不合格数量从未形成可退库存。该链路只能以下推关系识别，不能用入库单/订单推断替代。
+    """
+    from apps.kuaizhizao.models.document_relation import DocumentRelation
+    from apps.kuaizhizao.models.incoming_inspection import IncomingInspection
+
+    inspection_ids = [
+        int(source_id)
+        for source_id in await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="incoming_inspection",
+            target_type="purchase_return",
+            target_id=int(return_id),
+        ).values_list("source_id", flat=True)
+        if source_id is not None
+    ]
+    if not inspection_ids:
+        return False
+    return await IncomingInspection.filter(
+        tenant_id=tenant_id,
+        id__in=inspection_ids,
+        source_type="purchase_order",
+        deleted_at__isnull=True,
+    ).exists()
+
+
 class PurchaseReturnService(AppBaseService[PurchaseReturn]):
     """采购退货单服务"""
 
@@ -22953,6 +23016,10 @@ class PurchaseReturnService(AppBaseService[PurchaseReturn]):
                 has_items=item_count > 0,
                 audit_required=audit_required,
             )
+            if await purchase_return_has_pre_inbound_quality_source(tenant_id, return_id):
+                raise BusinessLogicError(
+                    "先检后入来源的不合格数量未入可退库存，不能确认采购退货"
+                )
 
             returner_name = await self.get_user_name(confirmed_by)
 
@@ -24619,7 +24686,7 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
 
                     if "location_id" in line_fields:
                         if line.location_id is not None and int(line.location_id) == 0:
-                            # 显式「未分库位」：保留哨兵，确认时按仓级扣无库位台账
+                            # 显式「未分库位」：保留哨兵，确认时只扣空库位 / 历史 NULL 库位台账
                             item_updates["location_id"] = 0
                             item_updates["location_code"] = ""
                         elif line.location_id is None or int(line.location_id) < 0:
@@ -25058,7 +25125,6 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                     .get("warehouse", {})
                     .get("fifo", False)
                 )
-                wh_id = outbound_obj.warehouse_id if outbound_obj.warehouse_id else None
                 material_ids = list({int(it.material_id) for it in fresh_items if getattr(it, "material_id", None)})
                 material_by_id = await _load_materials_by_ids(tenant_id, material_ids)
                 for item in fresh_items:
@@ -25092,7 +25158,7 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                         tenant_id=tenant_id,
                         material_id=item.material_id,
                         **_inventory_posting_call_kwargs(posting),
-                        warehouse_id=wh_id,
+                        warehouse_id=line_wh,
                         batch_no=item.batch_number or None,
                         serial_nos=serial_nos or None,
                         source_type="other_outbound",
@@ -25200,7 +25266,6 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                 from apps.kuaizhizao.services.inventory_service import InventoryService
 
                 outbound_obj = await OtherOutbound.get(tenant_id=tenant_id, id=outbound_id)
-                wh_id = outbound_obj.warehouse_id if outbound_obj.warehouse_id else None
                 items = await OtherOutboundItem.filter(tenant_id=tenant_id, outbound_id=outbound_id).all()
                 material_ids = list({int(it.material_id) for it in items if getattr(it, "material_id", None)})
                 material_by_id = await _load_materials_by_ids(tenant_id, material_ids)
@@ -25222,12 +25287,14 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                         item=item,
                     )
                     serial_nos = _parse_serial_numbers(getattr(item, "serial_numbers", None))
-                    if InventoryService.line_item_location_scoped(item):
+                    if await InventoryService.line_item_strict_real_location_scoped(
+                        tenant_id, line_wh, item
+                    ):
                         await InventoryService.increase_stock(
                             tenant_id=tenant_id,
                             material_id=item.material_id,
                             **_inventory_posting_call_kwargs(posting),
-                            warehouse_id=wh_id,
+                            warehouse_id=line_wh,
                             batch_no=item.batch_number or None,
                             serial_nos=serial_nos or None,
                             **InventoryService.location_kwargs_from_line_item(item),
@@ -25246,7 +25313,7 @@ class OtherOutboundService(AppBaseService[OtherOutbound]):
                             tenant_id=tenant_id,
                             material_id=item.material_id,
                             **_inventory_posting_call_kwargs(posting),
-                            warehouse_id=wh_id,
+                            warehouse_id=line_wh,
                             batch_no=item.batch_number or None,
                             serial_nos=serial_nos or None,
                             ledger_production_date=to_site_date(
@@ -26158,7 +26225,9 @@ class MaterialBorrowService(AppBaseService[MaterialBorrow]):
                             f"物料 {getattr(item, 'material_code', None) or item.material_id} 未选择借出仓库"
                         )
                     serial_nos = _parse_serial_numbers(getattr(item, "serial_numbers", None))
-                    if InventoryService.line_item_location_scoped(item):
+                    if await InventoryService.line_item_strict_real_location_scoped(
+                        tenant_id, wh_id, item
+                    ):
                         await InventoryService.increase_stock(
                             tenant_id=tenant_id,
                             material_id=item.material_id,
@@ -26424,7 +26493,7 @@ class MaterialReturnService(AppBaseService[MaterialReturn]):
                 if borrow_qty > 0:
                     item_dump["aux_quantity"] = (
                         Decimal(str(borrow_item.aux_quantity)) * qty / borrow_qty
-                    ).quantize(Decimal("0.0001"))
+                    ).quantize(Decimal("0.000001"))
 
             _apply_line_serial_numbers_storage(item_data, item_dump)
             material = material_by_id.get(material_id)

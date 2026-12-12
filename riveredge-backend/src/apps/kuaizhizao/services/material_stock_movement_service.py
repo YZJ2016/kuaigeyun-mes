@@ -358,7 +358,7 @@ class MaterialStockMovementService:
             requirements = await calculate_material_requirements_from_bom(
                 tenant_id=tenant_id,
                 material_id=wo.product_id,
-                required_quantity=float(wo.quantity or 0),
+                required_quantity=wo.quantity or Decimal("0"),
                 only_approved=True,
                 variant_attributes=getattr(wo, "variant_attributes", None),
                 configurable_selections=getattr(wo, "configurable_selections", None),

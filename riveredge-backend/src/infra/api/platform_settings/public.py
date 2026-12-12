@@ -142,6 +142,24 @@ async def get_platform_settings_public(
                         "login_background_enabled": site_settings.get("login_background_enabled")
                         if site_settings.get("login_background_enabled") is not None
                         else merged.get("login_background_enabled"),
+                        "login_left_background_color": site_settings.get("login_left_background_color")
+                        or merged.get("login_left_background_color"),
+                        "login_left_vignette_enabled": site_settings.get("login_left_vignette_enabled")
+                        if site_settings.get("login_left_vignette_enabled") is not None
+                        else merged.get("login_left_vignette_enabled"),
+                        "login_left_text_color_mode": site_settings.get("login_left_text_color_mode")
+                        or merged.get("login_left_text_color_mode"),
+                        "login_left_content_width": site_settings.get("login_left_content_width")
+                        or merged.get("login_left_content_width"),
+                        "login_logo_circle_background_enabled": site_settings.get(
+                            "login_logo_circle_background_enabled"
+                        )
+                        if site_settings.get("login_logo_circle_background_enabled") is not None
+                        else merged.get("login_logo_circle_background_enabled"),
+                        "login_logo_aspect_mode": site_settings.get("login_logo_aspect_mode")
+                        or merged.get("login_logo_aspect_mode"),
+                        "login_logo_height": site_settings.get("login_logo_height")
+                        or merged.get("login_logo_height"),
                         "icp_license": site_settings.get("icp_license") or merged.get("icp_license"),
                         "icp_license_en": site_settings.get("icp_license_en") or merged.get("icp_license_en"),
                         "theme_color": site_settings.get("login_theme_color")

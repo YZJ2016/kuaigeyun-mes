@@ -5172,21 +5172,33 @@ class ApprovalInstanceService:
         subject: str,
         content: str,
         trigger_action: str,
-        instance: ApprovalInstance,
+        instance: Optional[ApprovalInstance],
         template_code: Optional[str] = None,
         extra_variables: Optional[Dict[str, Any]] = None,
+        business_document: Optional[str] = None,
+        business_action: Optional[str] = None,
+        entity_type: Optional[str] = None,
+        entity_id: Optional[int] = None,
+        entity_uuid: Optional[str] = None,
     ) -> None:
         """审批站内信：recipient 必须为用户 ID（不走邮件）。"""
+        if instance is not None:
+            detail_path = ApprovalInstanceService._approval_detail_path(instance)
+            mobile_path = f"/h5/approval/detail?uuid={instance.uuid}"
+        else:
+            detail_path = "/personal/tasks"
+            mobile_path = "/h5/approval/my"
         variables: Dict[str, Any] = {
             "message_category": "approval",
             "trigger_document": "approval",
             "trigger_action": trigger_action,
-            "detail_path": ApprovalInstanceService._approval_detail_path(instance),
-            "approval_instance_id": str(instance.id),
-            "approval_instance_uuid": str(instance.uuid),
-            "mobile_path": f"/(tabs)/approval/detail?uuid={instance.uuid}",
-            "title": instance.title or "",
+            "detail_path": detail_path,
+            "mobile_path": mobile_path,
+            "title": (instance.title if instance is not None else "") or "",
         }
+        if instance is not None:
+            variables["approval_instance_id"] = str(instance.id)
+            variables["approval_instance_uuid"] = str(instance.uuid)
         if extra_variables:
             variables.update({k: str(v) for k, v in extra_variables.items()})
         req_kwargs: Dict[str, Any] = dict(
@@ -5195,6 +5207,11 @@ class ApprovalInstanceService:
             subject=subject,
             content=content,
             variables=variables,
+            business_document=business_document or "approval",
+            business_action=business_action or trigger_action,
+            entity_type=entity_type or ("approval_instance" if instance is not None else None),
+            entity_id=entity_id if entity_id is not None else (int(instance.id) if instance is not None else None),
+            entity_uuid=entity_uuid or (str(instance.uuid) if instance is not None else None),
         )
         if template_code:
             req_kwargs["template_code"] = template_code
@@ -5211,25 +5228,239 @@ class ApprovalInstanceService:
                 request=SendMessageRequest(**req_kwargs),
             )
 
-        if str(variables.get("message_category") or "") == "approval":
-            from core.services.messaging.approval_wecom_push_service import send_approval_wecom_push
-
-            try:
-                await send_approval_wecom_push(
-                    tenant_id=tenant_id,
-                    user_id=user_id,
-                    subject=subject,
-                    content=content,
-                    variables=variables,
-                    trigger_action=trigger_action,
-                )
-            except Exception as wecom_exc:
+    @staticmethod
+    async def _send_document_approval_completion_notification(
+        *,
+        tenant_id: int,
+        recipient_user_id: int,
+        title: str,
+        status: str,
+        submitter_name: Optional[str] = None,
+        approver_user_id: Optional[int] = None,
+        process_name: Optional[str] = None,
+        comment: Optional[str] = None,
+        completion_key: Optional[str] = None,
+        entity_type: Optional[str] = None,
+        entity_id: Optional[int] = None,
+        entity_uuid: Optional[str] = None,
+        approval_instance: Optional[ApprovalInstance] = None,
+    ) -> bool:
+        """发送真正终态的审批完成通知；已成功发送的同一完成键不重复发。"""
+        normalized_status = str(status or "").strip().lower()
+        if normalized_status not in {"approved", "rejected"}:
+            return False
+        try:
+            recipient = await User.filter(
+                id=int(recipient_user_id),
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+                is_active=True,
+            ).first()
+            if not recipient:
                 logger.warning(
-                    "审批企微推送异常 tenant={} user={}: {}",
+                    "审批完成通知跳过：收件人无效 tenant={} user={}",
                     tenant_id,
-                    user_id,
-                    wecom_exc,
+                    recipient_user_id,
                 )
+                return False
+
+            action = normalized_status
+            business_document = str(entity_type or "approval")
+            dedupe_entity_id = int(entity_id) if entity_id is not None else None
+            dedupe_key = str(completion_key or "").strip() or (
+                f"{business_document}:{dedupe_entity_id or entity_uuid or recipient_user_id}:{action}"
+            )
+
+            from core.models.message_log import MessageLog
+
+            existing_outbox = await MessageLog.filter(
+                tenant_id=tenant_id,
+                dedupe_key=dedupe_key,
+                deleted_at__isnull=True,
+            ).first()
+            if existing_outbox:
+                logger.info(
+                    "审批完成通知幂等跳过 tenant={} doc={} entity_id={} user={} key={} message_log={}",
+                    tenant_id,
+                    business_document,
+                    dedupe_entity_id,
+                    recipient.id,
+                    dedupe_key,
+                    existing_outbox.uuid,
+                )
+                if existing_outbox.status in {"pending", "sending"}:
+                    from core.services.messaging.message_service import MessageService
+
+                    await MessageService.complete_internal_message_log(
+                        tenant_id, str(existing_outbox.uuid)
+                    )
+                return False
+
+            approver_name = "系统"
+            if approver_user_id:
+                approver = await User.filter(
+                    id=int(approver_user_id),
+                    tenant_id=tenant_id,
+                    deleted_at__isnull=True,
+                ).first()
+                if approver:
+                    approver_name = (approver.full_name or approver.username or "").strip() or approver_name
+
+            finished_at = ApprovalInstanceService._format_dt_for_api(resolve_business_datetime()) or ""
+            applicant_name = str(submitter_name or "").strip() or (
+                (recipient.full_name or recipient.username or "").strip() or "—"
+            )
+            status_text = "通过" if normalized_status == "approved" else "驳回"
+            process_text = str(process_name or "").strip() or "审批流程"
+            comment_text = str(comment or "").strip() or "—"
+            subject = f"审批{status_text}：{title}"
+            content = (
+                f"您的审批申请「{title}」已{status_text}。"
+                f"审批人：{approver_name}，流程：{process_text}。"
+            )
+            if normalized_status == "rejected":
+                content += f"驳回意见：{comment_text}。"
+            extra_variables: Dict[str, Any] = {
+                "title": title,
+                "submitter_name": applicant_name,
+                "approver_name": approver_name,
+                "process_name": process_text,
+                "comment": comment_text,
+                "_completion_dedupe_key": dedupe_key,
+            }
+            if normalized_status == "approved":
+                extra_variables["approved_at"] = finished_at
+            else:
+                extra_variables["rejected_at"] = finished_at
+
+            await ApprovalInstanceService._send_internal_to_user(
+                tenant_id=tenant_id,
+                user_id=int(recipient.id),
+                subject=subject,
+                content=content,
+                trigger_action=action,
+                instance=approval_instance,
+                template_code=f"approval_{normalized_status}",
+                extra_variables=extra_variables,
+                business_document=business_document,
+                business_action=action,
+                entity_type=str(entity_type) if entity_type else None,
+                entity_id=dedupe_entity_id,
+                entity_uuid=str(entity_uuid) if entity_uuid else None,
+            )
+            return True
+        except Exception as exc:
+            logger.exception(
+                "审批完成通知发送失败 tenant={} entity={}:{} user={}: {}",
+                tenant_id,
+                entity_type,
+                entity_id,
+                recipient_user_id,
+                exc,
+            )
+            return False
+
+    @staticmethod
+    async def _active_user_exists(tenant_id: int, user_id: Optional[int]) -> bool:
+        if not user_id:
+            return False
+        return await User.filter(
+            id=int(user_id),
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+            is_active=True,
+        ).exists()
+
+    @staticmethod
+    async def _resolve_completion_recipient_user_id(
+        tenant_id: int,
+        approval_instance: ApprovalInstance,
+    ) -> int:
+        """审批完成通知收件人：优先单据申请人，缺失或停用时回落流程提交人。"""
+        fallback = int(approval_instance.submitter_id or 0)
+        data = approval_instance.data if isinstance(approval_instance.data, dict) else {}
+        entity_type = str(data.get("entity_type") or "").strip()
+        entity_id = data.get("entity_id")
+        if entity_type == "payment_application" and entity_id:
+            try:
+                from apps.kuaizhizao.models.payment_application import PaymentApplication
+
+                app = await PaymentApplication.get_or_none(
+                    tenant_id=tenant_id,
+                    id=int(entity_id),
+                    deleted_at__isnull=True,
+                )
+                applicant_id = int(getattr(app, "applicant_id", None) or 0) if app else 0
+                if applicant_id and await ApprovalInstanceService._active_user_exists(
+                    tenant_id, applicant_id
+                ):
+                    return applicant_id
+            except Exception as exc:
+                logger.warning(
+                    "解析付款申请审批完成通知申请人失败 tenant={} entity_id={}: {}",
+                    tenant_id,
+                    entity_id,
+                    exc,
+                )
+        return fallback
+
+    @staticmethod
+    async def _send_instance_completion_notification(
+        *,
+        tenant_id: int,
+        approval_instance_id: int,
+    ) -> bool:
+        """流程实例终态通知申请人；按实例 ID 幂等。"""
+        instance = await ApprovalInstance.filter(
+            tenant_id=tenant_id,
+            id=int(approval_instance_id),
+            deleted_at__isnull=True,
+        ).first()
+        if not instance or instance.status not in {"approved", "rejected"}:
+            return False
+        await instance.fetch_related("process")
+        process = instance.process
+        data = instance.data if isinstance(instance.data, dict) else {}
+        entity_type = str(data.get("entity_type") or "").strip() or None
+        try:
+            entity_id = int(data.get("entity_id")) if data.get("entity_id") is not None else None
+        except (TypeError, ValueError):
+            entity_id = None
+        recipient_user_id = await ApprovalInstanceService._resolve_completion_recipient_user_id(
+            tenant_id, instance
+        )
+        if recipient_user_id < 1:
+            return False
+
+        submitter = await User.filter(
+            id=int(instance.submitter_id),
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        ).first()
+        submitter_name = (
+            (submitter.full_name or submitter.username or "").strip() if submitter else "—"
+        )
+        last_history = await ApprovalHistory.filter(
+            tenant_id=tenant_id,
+            approval_instance_id=instance.id,
+        ).order_by("-action_at").first()
+        approver_user_id = int(last_history.action_by) if last_history and last_history.action_by else None
+        comment = str(last_history.comment or "") if last_history else ""
+        return await ApprovalInstanceService._send_document_approval_completion_notification(
+            tenant_id=tenant_id,
+            recipient_user_id=recipient_user_id,
+            title=instance.title or "审批申请",
+            status=str(instance.status),
+            submitter_name=submitter_name,
+            approver_user_id=approver_user_id,
+            process_name=process.name if process else None,
+            comment=comment,
+            completion_key=f"approval_instance:{int(instance.id)}:{instance.status}",
+            entity_type=entity_type,
+            entity_id=entity_id,
+            entity_uuid=str(data.get("entity_uuid") or "") or None,
+            approval_instance=instance,
+        )
 
     @staticmethod
     async def _send_cc_notification(
@@ -5468,7 +5699,7 @@ class ApprovalInstanceService:
     ) -> None:
         """
         审批操作通知（站内信，少打扰）：
-        - 驳回 → 通知提交人
+        - 终态完成 → 由审批完成通知统一告知申请人，避免节点动作与终态通知重复
         - 进入下一审批人 / 转交 → 通知新节点全部待办人（或签多人）
         - 通过/取消 → 不额外刷成功信
         """
@@ -5482,37 +5713,9 @@ class ApprovalInstanceService:
                 deleted_at__isnull=True
             ).first()
             
-            operator = await User.filter(
-                id=user_id,
-                tenant_id=tenant_id,
-                deleted_at__isnull=True
-            ).first()
-            operator_name = (
-                (operator.full_name or operator.username) if operator else "系统"
-            )
-            comment_text = action.comment or ""
 
-            if action.action == "reject" and submitter:
-                await ApprovalInstanceService._send_internal_to_user(
-                    tenant_id=tenant_id,
-                    user_id=submitter.id,
-                    subject=f"审批已拒绝：{approval_instance.title}",
-                    content=(
-                        f"您的审批「{approval_instance.title}」已被{operator_name}拒绝"
-                        f"{('，备注：' + comment_text) if comment_text else ''}。"
-                        f"流程：{process.name}。"
-                    ),
-                    trigger_action="rejected",
-                    instance=approval_instance,
-                    template_code="approval_rejected",
-                    extra_variables={
-                        "submitter_name": submitter.full_name or submitter.username or "",
-                        "approver_name": operator_name,
-                        "rejected_at": str(action.created_at or ""),
-                        "comment": comment_text or "—",
-                        "process_name": process.name,
-                    },
-                )
+            # 终态通过/驳回统一由 _send_instance_completion_notification 通知申请人。
+            # 驳回到上一节点时实例仍为 pending，不能向申请人发送“整单已驳回”的误导通知。
 
             try:
                 await ApprovalInstanceService._sync_approval_wecom_cards_after_action(
@@ -5796,6 +5999,23 @@ class ApprovalInstanceService:
         处理审批完成后的业务回调（实体注册表驱动）
         """
         try:
+            async def _notify_terminal_completion() -> None:
+                if approval_instance.status not in {"approved", "rejected"}:
+                    return
+                # 完成通知必须先持久化 outbox，再让审批请求返回；实时/企微副作用仍在提交后异步执行。
+                # 通知自身异常不能吞掉后续业务写回；已写入的 pending outbox 由分钟级任务补投。
+                try:
+                    await ApprovalInstanceService._send_instance_completion_notification(
+                        tenant_id=tenant_id,
+                        approval_instance_id=int(approval_instance.id),
+                    )
+                except Exception as notify_exc:
+                    logger.exception(
+                        "审批完成通知 outbox 写入失败 instance={}: {}",
+                        approval_instance.id,
+                        notify_exc,
+                    )
+
             from apps.kuaizhizao.services.menu_badge_counts_cache import (
                 touch_kuaizhizao_menu_badges_for_tenant,
             )
@@ -5807,6 +6027,7 @@ class ApprovalInstanceService:
             entity_uuid = data.get("entity_uuid")
 
             if not entity_type:
+                await _notify_terminal_completion()
                 return
 
             # 获取最后审批人（从 ApprovalHistory）
@@ -6946,6 +7167,10 @@ class ApprovalInstanceService:
                 }
                 approval_instance.data = data
                 await approval_instance.save(update_fields=["data", "updated_at"])
+                return
+
+            # 只有业务写回路径走完才通知申请人，避免写回失败时提前发送“已通过/已驳回”。
+            await _notify_terminal_completion()
 
         except Exception as e:
             logger.error(f"处理审批完成回调失败: {str(e)}")

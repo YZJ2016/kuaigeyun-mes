@@ -177,6 +177,50 @@ async def get_approval_status(
     return result
 
 
+@router.get("/my-applications", response_model=List[ApprovalInstanceResponse])
+async def list_my_h5_applications(
+    skip: int = Query(0, ge=0, description="跳过数量"),
+    limit: int = Query(50, ge=1, le=200, description="限制数量"),
+    status: Optional[str] = Query(None, description="审批状态（可选）"),
+    keyword: Optional[str] = Query(None, description="模糊搜索（标题、内容、当前节点）"),
+    current_user: User = Depends(soil_get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """响应式 H5「我的申请」：服务端固定为当前登录用户，防止越权列举他人申请。"""
+    from core.services.approval.approval_h5_service import list_my_h5_applications as service_list
+
+    return await service_list(
+        tenant_id=tenant_id,
+        user=current_user,
+        skip=skip,
+        limit=limit,
+        status=status,
+        keyword=keyword,
+    )
+
+
+@router.get("/h5-detail/{uuid}")
+async def get_h5_approval_detail(
+    uuid: str,
+    current_user: User = Depends(soil_get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """响应式 H5 审批详情（单据字段 + 本实例精确流程节点 + 查看者动作）。"""
+    from core.services.approval.approval_h5_service import get_h5_approval_detail as service_detail
+
+    try:
+        return await service_detail(
+            tenant_id=tenant_id,
+            user=current_user,
+            uuid=uuid,
+        )
+    except NotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
 @router.get("/{uuid}", response_model=ApprovalInstanceResponse)
 async def get_approval_instance(
     uuid: str,

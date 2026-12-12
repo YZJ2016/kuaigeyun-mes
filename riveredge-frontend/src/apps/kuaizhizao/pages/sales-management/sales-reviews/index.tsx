@@ -1192,7 +1192,7 @@ const SalesReviewsPage: React.FC = () => {
               const wasCreate = isCreatePage;
               documentFlowSubmitExtrasRef.current = null;
               if (wasCreate && hadFlowHandoff) {
-                continuePoHandoffQueueIfAny(navigate);
+                continuePoHandoffQueueIfAny(navigate, location.search);
               }
               leaveSalesReviewFormPage();
               reloadTable();

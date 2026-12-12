@@ -226,7 +226,7 @@ export default {
   "help.document.sales-order.overview.p2": "列表支持表头视图与明细视图切换；工具栏可开启交期逾期高亮，便于跟单。",
   "help.document.sales-order.overview.title": "1. 概述",
   "help.document.sales-order.toolbar.label": "3.1 工具栏与批量",
-  "help.document.sales-order.toolbar.p1": "新建支持空白创建或从报价单、销售合同、订单评审取单；另有导入导出、批量删除、批量审核、批量关单/重开、批量打印与跟进。",
+  "help.document.sales-order.toolbar.p1": "新建支持空白创建或从报价单、销售合同、合同评审取单；另有导入导出、批量删除、批量审核、批量关单/重开、批量打印与跟进。",
   "help.document.sales-order.toolbar.p2": "选中单条订单后可使用下推菜单（需求计算、工单、发货通知、销售出库、发票、退货等，以权限与状态为准）；行操作含查看、编辑、审核、打印、下推与关单等。",
   "help.document.sales-order.toolbar.title": "3.1 工具栏与批量",
   "help.document.sales-order.views.label": "2. 视图说明",

@@ -581,6 +581,7 @@ const PriceSettlementPanel: React.FC<SettlementPanelProps> = ({
         }}
         rowKey="source_line_id"
         columnPersistenceId={`apps.kuaicaiwu.pages.finance-management.price-settlement.${side}.list-v5`}
+        disableListReturnState
         columns={columns}
         loading={loading}
         showFuzzySearch={false}

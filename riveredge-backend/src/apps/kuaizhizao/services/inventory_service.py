@@ -190,13 +190,52 @@ class InventoryService:
         return code.endswith(suffix)
 
     @staticmethod
-    def line_item_location_scoped(item: Any) -> bool:
-        """明细已选库位时扣减须 location_scoped，未选则允许同批号跨库位分摊。
+    def is_kingdee_no_shelf_location_code(location_code: Optional[str]) -> bool:
+        """金蝶默认「无货架」库位编码的本地落账形态。"""
+        from apps.master_data.services.warehouse_service import KINGDEE_DEFAULT_STORAGE_LOCATION_LABEL
 
-        整仓库位为占位符，库存可能在无库位维度台账；不按单库位硬拦，按仓级/FIFO 扣减。
-        location_id<=0 为前端「未分库位」哨兵：显式无库位出库，走仓级 FIFO（含
-        无库位维度台账行），不按单库位硬拦。
+        code = str(location_code or "").strip()
+        if not code:
+            return False
+        label = KINGDEE_DEFAULT_STORAGE_LOCATION_LABEL
+        return code == label or code.lower().endswith(f"_{label}".lower())
+
+    @staticmethod
+    def _is_kingdee_no_shelf_location_scope(
+        *,
+        location_id: Optional[int],
+        location_code: Optional[str],
+        kingdee_default_location_id: Optional[int],
+        kingdee_default_location_code: Optional[str],
+    ) -> bool:
+        """出库行是否解析到金蝶默认「无货架」库位。
+
+        编码优先识别 `{仓库}_无货架` / `无货架`；金蝶源编码或名称映射到任意本地编码时，
+        以主数据解析出的默认库位 id / code 为准。二者只用于判定等价空库位范围，不改写行库位。
         """
+        code = str(location_code or "").strip()
+        if InventoryService.is_kingdee_no_shelf_location_code(code):
+            return True
+        try:
+            loc_id = int(location_id) if location_id is not None else 0
+        except (TypeError, ValueError):
+            loc_id = 0
+        try:
+            default_id = (
+                int(kingdee_default_location_id)
+                if kingdee_default_location_id is not None
+                else 0
+            )
+        except (TypeError, ValueError):
+            default_id = 0
+        if loc_id > 0 and default_id > 0 and loc_id == default_id:
+            return True
+        default_code = str(kingdee_default_location_code or "").strip()
+        return bool(code and default_code and code == default_code)
+
+    @staticmethod
+    def line_item_real_location_scoped(item: Any) -> bool:
+        """明细选择了主数据库位（不含「整仓」占位与显式未分库位哨兵）。"""
         loc_code = str(getattr(item, "location_code", None) or "").strip()
         if loc_code and InventoryService.is_whole_warehouse_location_code(loc_code):
             return False
@@ -204,6 +243,62 @@ class InventoryService:
             return True
         loc_id = getattr(item, "location_id", None)
         return loc_id is not None and int(loc_id) > 0
+
+    @staticmethod
+    async def line_item_strict_real_location_scoped(
+        tenant_id: int,
+        warehouse_id: Optional[int],
+        item: Any,
+    ) -> bool:
+        """出库撤回是否直接按行库位回补：真实货架返回 True；整仓、空哨兵与金蝶默认「无货架」返回 False。
+
+        金蝶默认「无货架」在过账扣减时与同仓空库位 / 历史 NULL 等价扣减，因此撤回必须走
+        ``restore_unscoped_outbound_by_posted_locations`` 按原扣减流水精确回补原库位，
+        不能直接加回「无货架」导致空库位台账永不恢复。
+        """
+        if not InventoryService.line_item_real_location_scoped(item):
+            return False
+        loc_code = str(getattr(item, "location_code", None) or "").strip()
+        loc_id = getattr(item, "location_id", None)
+        if InventoryService.is_kingdee_no_shelf_location_code(loc_code):
+            return False
+        default_location_id: Optional[int] = None
+        default_location_code: Optional[str] = None
+        try:
+            wh_id = int(warehouse_id) if warehouse_id is not None else 0
+        except (TypeError, ValueError):
+            wh_id = 0
+        if wh_id > 0:
+            from apps.master_data.services.warehouse_service import WarehouseService
+
+            default_location_id, default_location_code = (
+                await WarehouseService.resolve_kingdee_default_storage_location(
+                    tenant_id,
+                    wh_id,
+                )
+            )
+        if InventoryService._is_kingdee_no_shelf_location_scope(
+            location_id=loc_id,
+            location_code=loc_code,
+            kingdee_default_location_id=default_location_id,
+            kingdee_default_location_code=default_location_code,
+        ):
+            return False
+        return True
+
+    @staticmethod
+    def line_item_location_scoped(item: Any) -> bool:
+        """出库扣减是否限定库位维度。
+
+        真实货架库位只扣本位；前端显式「未分库位」哨兵 ``location_id=0`` 与金蝶默认
+        「无货架」共用同仓空库位 / 历史 NULL / 无货架台账范围，禁止跨进 A-01 等真实
+        货架库存。未选库位（不是显式哨兵）仍按仓级 FIFO；「整仓」虚拟库位也保持仓级口径。
+        """
+        if InventoryService.line_item_real_location_scoped(item):
+            return True
+        loc_code = str(getattr(item, "location_code", None) or "").strip()
+        loc_id = getattr(item, "location_id", None)
+        return not loc_code and loc_id is not None and int(loc_id) == 0
 
     @staticmethod
     def _movement_location_kwargs(
@@ -483,7 +578,7 @@ class InventoryService:
             Decimal("0"),
         )
         need = Decimal(str(quantity or 0))
-        qty_scale = Decimal("0.0001")
+        qty_scale = Decimal("0.000001")
         if posted_qty.quantize(qty_scale) != need.quantize(qty_scale):
             raise BusinessLogicError(
                 f"确认出库流水数量 {posted_qty} 与明细 {need} 不一致，无法按原库位撤回"
@@ -534,7 +629,7 @@ class InventoryService:
                     aux_share = aux_left
                 else:
                     aux_share = (aux_total * bucket["qty"] / posted_qty).quantize(
-                        Decimal("0.0001")
+                        Decimal("0.000001")
                     )
                     aux_left -= aux_share
                 call["aux_quantity_delta"] = aux_share
@@ -896,11 +991,83 @@ class InventoryService:
         return await query.first()
 
     @staticmethod
-    def _scoped_location_filter(location_code: Optional[str]):
+    def _scoped_location_filter(
+        location_code: Optional[str],
+        *,
+        kingdee_no_shelf_location_code: Optional[str] = None,
+        location_is_kingdee_no_shelf: bool = False,
+    ):
+        """库位限定扣减谓词。
+
+        真实库位精确匹配；空库位哨兵与金蝶默认「无货架」在同一仓库内构成同一
+        可扣范围（空串 / NULL / `无货架` / `*_无货架` / 主数据解析出的默认库位编码）。
+        该谓词不含仓库条件，调用方必须先按同仓库存余额范围过滤。
+        """
+        from apps.master_data.services.warehouse_service import KINGDEE_DEFAULT_STORAGE_LOCATION_LABEL
+
         code = str(location_code or "").strip()
-        if code:
+        default_code = str(kingdee_no_shelf_location_code or "").strip()
+        is_no_shelf_scope = bool(code) and (
+            location_is_kingdee_no_shelf
+            or InventoryService.is_kingdee_no_shelf_location_code(code)
+            or bool(default_code and code == default_code)
+        )
+        if code and not is_no_shelf_scope:
             return Q(location_code=code)
-        return Q(location_code="") | Q(location_code__isnull=True)
+
+        scoped = (
+            Q(location_code="")
+            | Q(location_code__isnull=True)
+            | Q(location_code=KINGDEE_DEFAULT_STORAGE_LOCATION_LABEL)
+            | Q(location_code__iendswith=f"_{KINGDEE_DEFAULT_STORAGE_LOCATION_LABEL}")
+        )
+        equivalent_codes: list[str] = []
+        for candidate in (code, default_code):
+            if candidate and candidate not in equivalent_codes:
+                equivalent_codes.append(candidate)
+        for equivalent_code in equivalent_codes:
+            scoped |= Q(location_code=equivalent_code)
+        return scoped
+
+    @staticmethod
+    async def _resolve_decrease_scoped_location_filter(
+        *,
+        tenant_id: int,
+        warehouse_id: Optional[int],
+        location_id: Optional[int],
+        location_code: Optional[str],
+    ):
+        """出库扣减的库位谓词；仅在已限定库位时调用。
+
+        金蝶源编码/名称为「无货架」时可能映射到任意本地编码，单靠编码文本无法识别；
+        这里按同仓主数据解析一次默认库位，再交给同步 Q 构造函数，避免各单据调用方复制规则。
+        """
+        default_location_id: Optional[int] = None
+        default_location_code: Optional[str] = None
+        try:
+            wh_id = int(warehouse_id) if warehouse_id is not None else 0
+        except (TypeError, ValueError):
+            wh_id = 0
+        if wh_id > 0:
+            from apps.master_data.services.warehouse_service import WarehouseService
+
+            default_location_id, default_location_code = (
+                await WarehouseService.resolve_kingdee_default_storage_location(
+                    tenant_id,
+                    wh_id,
+                )
+            )
+        is_no_shelf_scope = InventoryService._is_kingdee_no_shelf_location_scope(
+            location_id=location_id,
+            location_code=location_code,
+            kingdee_default_location_id=default_location_id,
+            kingdee_default_location_code=default_location_code,
+        )
+        return InventoryService._scoped_location_filter(
+            location_code,
+            kingdee_no_shelf_location_code=default_location_code,
+            location_is_kingdee_no_shelf=is_no_shelf_scope,
+        )
 
     @staticmethod
     async def _lock_location_key_tail(
@@ -912,11 +1079,17 @@ class InventoryService:
         ownership_type: Optional[str],
         customer_id: Optional[int],
         quality_status: str,
+        location_filter: Optional[Q] = None,
     ):
-        """本库位键的最后一行（含数量为 0 / 已出库）。不跨到其它库位。"""
+        """本库位扣减范围的最后一行（含数量为 0 / 已出库）；真实货架不跨位。"""
         from apps.master_data.models.material_batch import MaterialBatch
 
         own = InventoryService._ownership_filter(ownership_type, customer_id)
+        scoped_filter = (
+            location_filter
+            if location_filter is not None
+            else InventoryService._scoped_location_filter(location_code)
+        )
         return await (
             MaterialBatch.filter(
                 tenant_id=tenant_id,
@@ -926,7 +1099,7 @@ class InventoryService:
                 **own,
             )
             .filter(InventoryService._main_warehouse_balance_q(warehouse_id))
-            .filter(InventoryService._scoped_location_filter(location_code))
+            .filter(scoped_filter)
             .order_by("-id")
             .select_for_update()
             .first()
@@ -946,12 +1119,14 @@ class InventoryService:
         require_positive_qty: bool = True,
         location_code: Optional[str] = None,
         location_scoped: bool = False,
+        location_filter: Optional[Q] = None,
     ) -> list:
         """同仓（含未归属）下同一批号的全部在库台账行。
 
         批号管理物料确认出库未指定库位时，同批号跨库位加总后一次扣减；必须按多行分摊，
         禁止只取 `.first()` 导致「合计够、单行不够」误报库存不足。
-        明细已选库位时传 location_scoped=True，仅扣该 location_code 台账，禁止跨库位误扣。
+        明细已选库位时传 location_scoped=True；真实货架仅扣本位，空库位 / 金蝶无货架
+        按同一等价范围扣减，禁止跨进其它真实货架。
         """
         from apps.master_data.models.material_batch import MaterialBatch
 
@@ -969,7 +1144,12 @@ class InventoryService:
             filters["quantity__gt"] = 0
         query = MaterialBatch.filter(**filters).filter(q)
         if location_scoped:
-            query = query.filter(InventoryService._scoped_location_filter(location_code))
+            scoped_filter = (
+                location_filter
+                if location_filter is not None
+                else InventoryService._scoped_location_filter(location_code)
+            )
+            query = query.filter(scoped_filter)
         if warehouse_id is not None:
             wh_id = InventoryService._normalize_main_warehouse_id(warehouse_id)
             if include_unassigned and wh_id > 0:
@@ -2148,6 +2328,15 @@ class InventoryService:
                 if wh and wh.warehouse_type == "line_side":
                     use_line_side = True
 
+            decrease_location_filter = None
+            if location_scoped and not use_line_side:
+                decrease_location_filter = await InventoryService._resolve_decrease_scoped_location_filter(
+                    tenant_id=tenant_id,
+                    warehouse_id=warehouse_id,
+                    location_id=location_id,
+                    location_code=scoped_location_code,
+                )
+
             allow_negative = await InventoryService._get_allow_negative_inventory(tenant_id)
 
             if warehouse_id is not None and not allow_negative:
@@ -2158,6 +2347,7 @@ class InventoryService:
                         warehouse_id=int(warehouse_id),
                         batch_no=batch_no,
                         location_code=scoped_location_code,
+                        location_filter=decrease_location_filter,
                     )
                     if available < quantity:
                         loc_hint = scoped_location_code or "（未分库位）"
@@ -2246,6 +2436,7 @@ class InventoryService:
                         require_positive_qty=True,
                         location_code=scoped_location_code if location_scoped else None,
                         location_scoped=location_scoped,
+                        location_filter=decrease_location_filter,
                     )
                     if lifo_enabled and not enforce_fifo:
                         matched = sorted(
@@ -2515,9 +2706,12 @@ class InventoryService:
                         .filter(InventoryService._main_warehouse_balance_q(main_wh_id))
                     )
                     if location_scoped:
-                        batch_query = batch_query.filter(
-                            InventoryService._scoped_location_filter(scoped_location_code)
+                        scoped_filter = (
+                            decrease_location_filter
+                            if decrease_location_filter is not None
+                            else InventoryService._scoped_location_filter(scoped_location_code)
                         )
+                        batch_query = batch_query.filter(scoped_filter)
                     batches = await batch_query.select_for_update().all()
                     if lifo_enabled and not enforce_fifo:
                         batches = sorted(
@@ -2640,6 +2834,7 @@ class InventoryService:
                                 ownership_type=own["ownership_type"],
                                 customer_id=own["customer_id"],
                                 quality_status=stock_quality_status,
+                                location_filter=decrease_location_filter,
                             )
                         elif not tail:
                             tail = await InventoryService._find_in_stock_material_batch(
@@ -3033,6 +3228,7 @@ class InventoryService:
         batch_no: Optional[str] = None,
         *,
         location_code: Optional[str] = None,
+        location_filter: Optional[Q] = None,
     ) -> Decimal:
         """
         获取库存数量
@@ -3045,6 +3241,7 @@ class InventoryService:
             material_id=material_id,
             warehouse_id=warehouse_id,
             location_code=location_code,
+            location_filter=location_filter,
         )
         return Decimal(str(info["available_quantity"]))
 

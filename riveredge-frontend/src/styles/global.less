@@ -3068,6 +3068,26 @@ code {
   flex: none;
   text-align: right;
 }
+/* 已拆分主工单：计划数量在上、拆分余量独立下行，折叠/展开与翻页不改字段真源 */
+.kuaizhizao-work-orders-table .wo-quantity-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.kuaizhizao-work-orders-table .wo-quantity-stack__planned {
+  font-variant-numeric: tabular-nums;
+}
+.kuaizhizao-work-orders-table .wo-quantity-stack__remaining {
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.65));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+[data-theme='dark'] .kuaizhizao-work-orders-table .wo-quantity-stack__remaining {
+  color: rgba(255, 255, 255, 0.65);
+}
 /* 齐套率圆环：行增高时在单元格内垂直居中 */
 .kuaizhizao-work-orders-table .ant-table-tbody > tr > td.wo-readiness-cell {
   vertical-align: middle !important;
@@ -4852,7 +4872,7 @@ html[data-header-minimal] {
 }
 .dashboard-wip-operation-card__body {
   display: grid;
-  grid-template-columns: minmax(0, 92px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 112px) minmax(0, 1fr);
   width: 100%;
   max-width: 100%;
   min-width: 0;

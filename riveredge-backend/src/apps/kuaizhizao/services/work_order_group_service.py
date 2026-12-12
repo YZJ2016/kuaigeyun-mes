@@ -410,8 +410,8 @@ class WorkOrderGroupService(AppBaseService):
             ):
                 continue
 
-            total_gross = float(comp_item.gross_requirement or comp_item.required_quantity or 0)
-            total_suggested = float(comp_item.suggested_work_order_quantity or 0)
+            total_gross = Decimal(str(comp_item.gross_requirement or comp_item.required_quantity or 0))
+            total_suggested = Decimal(str(comp_item.suggested_work_order_quantity or 0))
             qty = allocate_suggested_quantity(
                 float(node.get("required_quantity") or 0),
                 total_gross,

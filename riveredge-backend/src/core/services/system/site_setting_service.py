@@ -39,6 +39,13 @@ _PLATFORM_FALLBACK_KEYS = {
     "login_decoration_image": "login_decoration_image",
     "login_decoration_lottie_json": "login_decoration_lottie_json",
     "login_background_image": "login_background_image",
+    "login_left_background_color": "login_left_background_color",
+    "login_left_vignette_enabled": "login_left_vignette_enabled",
+    "login_left_text_color_mode": "login_left_text_color_mode",
+    "login_left_content_width": "login_left_content_width",
+    "login_logo_circle_background_enabled": "login_logo_circle_background_enabled",
+    "login_logo_aspect_mode": "login_logo_aspect_mode",
+    "login_logo_height": "login_logo_height",
     "icp_license": "icp_license",
     "icp_license_en": "icp_license_en",
     "login_theme_color": "theme_color",
@@ -64,6 +71,8 @@ _PLATFORM_FALLBACK_BOOL_KEYS = {
     "login_decoration_lottie_enabled",
     "login_background_lines_enabled",
     "login_background_enabled",
+    "login_left_vignette_enabled",
+    "login_logo_circle_background_enabled",
 }
 
 _PLATFORM_FALLBACK_DICT_KEYS = {

@@ -5300,7 +5300,7 @@ class SalesOrderService:
             material_id: int,
             material_code: str,
             material_name: str,
-            qty: float,
+            qty: Decimal,
             delivery_date,
             work_center_id: Optional[int] = None,
             work_center_name: Optional[str] = None,
@@ -5379,7 +5379,7 @@ class SalesOrderService:
                 )
             if material_id > 0:
                 selected_by_material[material_id] = selected_by_material.get(material_id, Decimal("0")) + use_qty
-            qty = float(use_qty)
+            qty = use_qty
             delivery_date = it.delivery_date or order.delivery_date
             if selected_item_remarks is not None and item_id in selected_item_remarks:
                 line_remarks = str(selected_item_remarks[item_id] or "").strip() or None
@@ -5454,7 +5454,7 @@ class SalesOrderService:
                                 req["material_id"],
                                 req["material_code"],
                                 req["material_name"],
-                                float(req["required_quantity"]),
+                                req["required_quantity"],
                                 delivery_date,
                                 selected_work_center_id,
                                 selected_work_center_name,
@@ -6699,7 +6699,7 @@ class SalesOrderService:
     ) -> Dict[str, Any]:
         """销售订单域加载建单：从订单评审创建销售订单。"""
         if sales_review_id <= 0:
-            raise ValidationError("订单评审ID无效")
+            raise ValidationError("合同评审ID无效")
 
         from apps.kuaizhizao.services.sales_review_service import SalesReviewService
         from infra.models.user import User
@@ -6712,7 +6712,7 @@ class SalesOrderService:
         )
         return {
             "success": True,
-            "message": result.message or "已从订单评审创建销售订单",
+            "message": result.message or "已从合同评审创建销售订单",
             "source_type": "sales_review",
             "source_id": sales_review_id,
             "sales_order_id": result.sales_order_id,

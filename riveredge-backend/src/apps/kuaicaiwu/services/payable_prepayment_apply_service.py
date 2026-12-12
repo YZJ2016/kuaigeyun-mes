@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from decimal import Decimal
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from apps.kuaicaiwu.constants.finance_source_types import (
     PAYABLE_SOURCE_ORDER_MILESTONE,
@@ -278,13 +278,10 @@ class PayablePrepaymentApplyService:
             "purchase_invoice",
             "PurchaseInvoice",
         ) and source_id:
-            from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
-
-            invoice = await PurchaseInvoice.get_or_none(
-                tenant_id=tenant_id, id=int(source_id), deleted_at__isnull=True
+            po_map = await self._resolve_purchase_order_ids_for_invoices(
+                tenant_id, [int(source_id)]
             )
-            po_id = getattr(invoice, "purchase_order_id", None) if invoice else None
-            return int(po_id) if po_id else None
+            return po_map.get(int(source_id))
         rel = await DocumentRelation.filter(
             tenant_id=tenant_id,
             source_type="purchase_order",
@@ -303,6 +300,223 @@ class PayablePrepaymentApplyService:
             if po_from_receipt_rel and po_from_receipt_rel.source_id:
                 return int(po_from_receipt_rel.source_id)
         return None
+
+    async def _resolve_purchase_order_ids_for_invoices(
+        self,
+        tenant_id: int,
+        invoice_ids: Sequence[int],
+    ) -> Dict[int, Optional[int]]:
+        """解析采购发票所属采购订单（含头表 purchase_order_id 为空的明细发票：经明细入库行归集唯一采购订单）。"""
+        ids = sorted({int(iid) for iid in invoice_ids if int(iid or 0) > 0})
+        if not ids:
+            return {}
+        from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
+        from apps.kuaicaiwu.models.purchase_invoice_item import PurchaseInvoiceItem
+        from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+        from apps.kuaizhizao.models.purchase_receipt_item import PurchaseReceiptItem
+
+        invoices = await PurchaseInvoice.filter(
+            tenant_id=tenant_id,
+            id__in=ids,
+            deleted_at__isnull=True,
+        ).all()
+        po_by_invoice: Dict[int, Optional[int]] = {}
+        missing_head_po_ids: List[int] = []
+        for row in invoices:
+            iid = int(row.id)
+            head_po = getattr(row, "purchase_order_id", None)
+            if head_po:
+                po_by_invoice[iid] = int(head_po)
+            else:
+                po_by_invoice[iid] = None
+                missing_head_po_ids.append(iid)
+
+        if missing_head_po_ids:
+            items = await PurchaseInvoiceItem.filter(
+                tenant_id=tenant_id,
+                purchase_invoice_id__in=missing_head_po_ids,
+                source_doc_type="purchase_receipt",
+                deleted_at__isnull=True,
+            ).all()
+            receipt_ids: set[int] = set()
+            line_ids: set[int] = set()
+            for it in items:
+                if getattr(it, "source_doc_id", None):
+                    receipt_ids.add(int(it.source_doc_id))
+                elif getattr(it, "source_line_id", None):
+                    line_ids.add(int(it.source_line_id))
+            receipt_by_line: Dict[int, int] = {}
+            if line_ids:
+                pri_rows = await PurchaseReceiptItem.filter(
+                    tenant_id=tenant_id,
+                    id__in=sorted(line_ids),
+                    deleted_at__isnull=True,
+                ).all()
+                for pri in pri_rows:
+                    if getattr(pri, "receipt_id", None):
+                        receipt_by_line[int(pri.id)] = int(pri.receipt_id)
+                        receipt_ids.add(int(pri.receipt_id))
+            po_by_receipt: Dict[int, int] = {}
+            if receipt_ids:
+                receipts = await PurchaseReceipt.filter(
+                    tenant_id=tenant_id,
+                    id__in=sorted(receipt_ids),
+                    deleted_at__isnull=True,
+                ).all()
+                for rec in receipts:
+                    if getattr(rec, "purchase_order_id", None):
+                        po_by_receipt[int(rec.id)] = int(rec.purchase_order_id)
+            po_sets_by_invoice: Dict[int, set[int]] = {}
+            for it in items:
+                iid = int(it.purchase_invoice_id)
+                rid = int(it.source_doc_id or 0) or receipt_by_line.get(int(it.source_line_id or 0), 0)
+                po_id = po_by_receipt.get(rid)
+                if po_id:
+                    po_sets_by_invoice.setdefault(iid, set()).add(po_id)
+            for iid, po_set in po_sets_by_invoice.items():
+                if len(po_set) == 1:
+                    po_by_invoice[iid] = next(iter(po_set))
+
+        return po_by_invoice
+
+    async def resolve_purchase_order_ids_for_payables(
+        self,
+        tenant_id: int,
+        payable_ids: Sequence[int],
+    ) -> Dict[int, Optional[int]]:
+        """批量解析应付所属采购订单，供取单列表/预览避免逐行 N+1。"""
+        ids = sorted({int(pid) for pid in payable_ids if int(pid or 0) > 0})
+        result: Dict[int, Optional[int]] = {pid: None for pid in ids}
+        if not ids:
+            return result
+
+        payables = await Payable.filter(
+            tenant_id=tenant_id,
+            id__in=ids,
+            deleted_at__isnull=True,
+        ).all()
+        receipt_refs: Dict[int, int] = {}
+        milestone_refs: Dict[int, int] = {}
+        invoice_refs: Dict[int, int] = {}
+        invoice_resolution_final: set[int] = set()
+        relation_fallback: set[int] = set()
+
+        for payable in payables:
+            pid = int(payable.id)
+            source_type = str(getattr(payable, "source_type", "") or "").strip()
+            source_id = int(getattr(payable, "source_id", 0) or 0)
+            if source_type == PAYABLE_SOURCE_PARTNER_STATEMENT:
+                continue
+            if source_type in _PURCHASE_ORDER_PAYABLE_SOURCE_TYPES and source_id:
+                result[pid] = source_id
+                continue
+            if source_type in _PURCHASE_RECEIPT_PAYABLE_SOURCE_TYPES and source_id:
+                receipt_refs[pid] = source_id
+                relation_fallback.add(pid)
+                continue
+            if source_type == PAYABLE_SOURCE_ORDER_MILESTONE and source_id:
+                milestone_refs[pid] = source_id
+                relation_fallback.add(pid)
+                continue
+            if source_type in (
+                PAYABLE_SOURCE_PURCHASE_INVOICE,
+                "purchase_invoice",
+                "PurchaseInvoice",
+            ) and source_id:
+                invoice_refs[pid] = source_id
+                # 单张应付解析在发票分支直接收口，不回退单据关联；批量保持同一语义。
+                invoice_resolution_final.add(pid)
+                continue
+            relation_fallback.add(pid)
+
+        if receipt_refs:
+            from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+
+            receipt_ids = sorted(set(receipt_refs.values()))
+            receipts = await PurchaseReceipt.filter(
+                tenant_id=tenant_id,
+                id__in=receipt_ids,
+                deleted_at__isnull=True,
+            ).all()
+            po_by_receipt = {
+                int(row.id): int(row.purchase_order_id)
+                for row in receipts
+                if getattr(row, "purchase_order_id", None)
+            }
+            for pid, receipt_id in receipt_refs.items():
+                po_id = po_by_receipt.get(int(receipt_id))
+                if po_id:
+                    result[pid] = int(po_id)
+                    relation_fallback.discard(pid)
+
+        if milestone_refs:
+            from apps.kuaizhizao.models.purchase_order_milestone import (
+                PurchaseOrderMilestone,
+            )
+
+            milestone_ids = sorted(set(milestone_refs.values()))
+            milestones = await PurchaseOrderMilestone.filter(
+                tenant_id=tenant_id,
+                id__in=milestone_ids,
+                deleted_at__isnull=True,
+            ).all()
+            po_by_milestone = {
+                int(row.id): int(row.purchase_order_id)
+                for row in milestones
+                if getattr(row, "purchase_order_id", None)
+            }
+            for pid, milestone_id in milestone_refs.items():
+                po_id = po_by_milestone.get(int(milestone_id))
+                if po_id:
+                    result[pid] = int(po_id)
+                    relation_fallback.discard(pid)
+
+        if invoice_refs:
+            invoice_ids = sorted(set(invoice_refs.values()))
+            po_by_invoice = await self._resolve_purchase_order_ids_for_invoices(
+                tenant_id, invoice_ids
+            )
+            for pid, invoice_id in invoice_refs.items():
+                po_id = po_by_invoice.get(int(invoice_id))
+                if po_id:
+                    result[pid] = int(po_id)
+
+        relation_fallback.difference_update(invoice_resolution_final)
+        fallback_ids = sorted(pid for pid in relation_fallback if result.get(pid) is None)
+        if fallback_ids:
+            relations = await DocumentRelation.filter(
+                tenant_id=tenant_id,
+                source_type="purchase_order",
+                target_type="payable",
+                target_id__in=fallback_ids,
+            ).order_by("id").all()
+            for rel in relations:
+                pid = int(rel.target_id or 0)
+                if pid in result and result.get(pid) is None and rel.source_id:
+                    result[pid] = int(rel.source_id)
+
+        receipt_fallback = sorted(
+            pid for pid in receipt_refs if result.get(pid) is None and pid not in invoice_resolution_final
+        )
+        if receipt_fallback:
+            receipt_ids = sorted({receipt_refs[pid] for pid in receipt_fallback})
+            relations = await DocumentRelation.filter(
+                tenant_id=tenant_id,
+                source_type="purchase_order",
+                target_type="purchase_receipt",
+                target_id__in=receipt_ids,
+            ).order_by("id").all()
+            po_by_receipt_rel: Dict[int, int] = {}
+            for rel in relations:
+                receipt_id = int(rel.target_id or 0)
+                if receipt_id and rel.source_id and receipt_id not in po_by_receipt_rel:
+                    po_by_receipt_rel[receipt_id] = int(rel.source_id)
+            for pid in receipt_fallback:
+                po_id = po_by_receipt_rel.get(int(receipt_refs[pid]))
+                if po_id:
+                    result[pid] = int(po_id)
+
+        return result
 
     async def list_open_payable_ids_for_purchase_order(
         self,
@@ -353,6 +567,82 @@ class PayablePrepaymentApplyService:
                     payable_ids.add(int(row.id))
         except Exception:
             logger.debug("list open payables: milestone model unavailable", exc_info=True)
+
+        # 发票立账应付：应付链是 应付 → 采购发票 → 采购订单（含明细发票经入库单关联该订单）；
+        # 优惠/价差红字应付不参与预付抵扣。
+        from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
+        from apps.kuaicaiwu.models.purchase_invoice_item import PurchaseInvoiceItem
+
+        invoices = await PurchaseInvoice.filter(
+            tenant_id=tenant_id,
+            purchase_order_id=int(purchase_order_id),
+            deleted_at__isnull=True,
+        ).all()
+        invoice_id_set = {int(inv.id) for inv in invoices if getattr(inv, "id", None)}
+        linked_payable_id_set = {
+            int(inv.payable_id) for inv in invoices if getattr(inv, "payable_id", None)
+        }
+        if receipt_ids:
+            detail_inv_ids = sorted(
+                {
+                    int(row.purchase_invoice_id)
+                    for row in await PurchaseInvoiceItem.filter(
+                        tenant_id=tenant_id,
+                        source_doc_type="purchase_receipt",
+                        source_doc_id__in=receipt_ids,
+                        deleted_at__isnull=True,
+                    ).all()
+                    if getattr(row, "purchase_invoice_id", None)
+                }
+            )
+            if detail_inv_ids:
+                po_by_detail_inv = await self._resolve_purchase_order_ids_for_invoices(
+                    tenant_id, detail_inv_ids
+                )
+                matched_detail_ids = [
+                    iid
+                    for iid, resolved_po in po_by_detail_inv.items()
+                    if resolved_po == int(purchase_order_id)
+                ]
+                if matched_detail_ids:
+                    invoice_id_set.update(matched_detail_ids)
+                    for inv in await PurchaseInvoice.filter(
+                        tenant_id=tenant_id,
+                        id__in=matched_detail_ids,
+                        deleted_at__isnull=True,
+                    ).all():
+                        if getattr(inv, "payable_id", None):
+                            linked_payable_id_set.add(int(inv.payable_id))
+        invoice_ids = sorted(invoice_id_set)
+        linked_payable_ids = sorted(linked_payable_id_set)
+        invoice_rows: List[Payable] = []
+        if invoice_ids:
+            invoice_rows.extend(
+                await Payable.filter(
+                    tenant_id=tenant_id,
+                    source_type__in=(
+                        PAYABLE_SOURCE_PURCHASE_INVOICE,
+                        "purchase_invoice",
+                        "PurchaseInvoice",
+                    ),
+                    source_id__in=invoice_ids,
+                    remaining_amount__gt=0,
+                    deleted_at__isnull=True,
+                ).all()
+            )
+        if linked_payable_ids:
+            invoice_rows.extend(
+                await Payable.filter(
+                    tenant_id=tenant_id,
+                    id__in=linked_payable_ids,
+                    remaining_amount__gt=0,
+                    deleted_at__isnull=True,
+                ).all()
+            )
+        for row in invoice_rows:
+            if is_payable_red_total_source(getattr(row, "source_type", None)):
+                continue
+            payable_ids.add(int(row.id))
 
         rel_payables = await DocumentRelation.filter(
             tenant_id=tenant_id,

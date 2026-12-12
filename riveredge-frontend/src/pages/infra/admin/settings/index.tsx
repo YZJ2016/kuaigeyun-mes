@@ -35,6 +35,8 @@ import {
   LoginBackgroundLinesSettingsBlock,
   LoginBackgroundSettingsBlock,
   LoginFeatureSwitchesBlock,
+  LoginLeftAppearanceSettingsBlock,
+  LoginLogoDisplaySettingsBlock,
 } from '../../../../components/login-page-editor';
 import {
   isLoginVisualLayerEnabled,
@@ -43,6 +45,11 @@ import {
   validateLoginVisualLayers,
 } from '../../../../utils/loginVisualLayers';
 import { resolveLoginQuickProviders } from '../../../../constants/loginQuickProviders';
+import {
+  DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+  DEFAULT_LOGIN_LOGO_HEIGHT,
+  DEFAULT_LOGIN_THEME_COLOR,
+} from '../../../../utils/loginPageAppearance';
 
 /**
  * 平台设置页面组件
@@ -92,6 +99,13 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
   const loginDecorationLottieEnabledValue = Form.useWatch('login_decoration_lottie_enabled', form);
   const loginBackgroundLinesEnabledValue = Form.useWatch('login_background_lines_enabled', form);
   const loginBackgroundEnabledValue = Form.useWatch('login_background_enabled', form);
+  const loginLeftBackgroundColorValue = Form.useWatch('login_left_background_color', form);
+  const loginLeftVignetteEnabledValue = Form.useWatch('login_left_vignette_enabled', form);
+  const loginLeftTextColorModeValue = Form.useWatch('login_left_text_color_mode', form);
+  const loginLeftContentWidthValue = Form.useWatch('login_left_content_width', form);
+  const loginLogoCircleBackgroundEnabledValue = Form.useWatch('login_logo_circle_background_enabled', form);
+  const loginLogoAspectModeValue = Form.useWatch('login_logo_aspect_mode', form);
+  const loginLogoHeightValue = Form.useWatch('login_logo_height', form);
 
   const { data: settings, isLoading } = useQuery({
     queryKey: ['platformSettings'],
@@ -173,9 +187,16 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
         login_decoration_lottie_enabled: data.login_decoration_lottie_enabled ?? true,
         login_background_lines_enabled: data.login_background_lines_enabled ?? true,
         login_background_enabled: data.login_background_enabled ?? true,
+        login_left_background_color: data.login_left_background_color,
+        login_left_vignette_enabled: data.login_left_vignette_enabled ?? true,
+        login_left_text_color_mode: data.login_left_text_color_mode ?? 'light',
+        login_left_content_width: data.login_left_content_width ?? DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+        login_logo_circle_background_enabled: data.login_logo_circle_background_enabled ?? true,
+        login_logo_aspect_mode: data.login_logo_aspect_mode ?? 'square',
+        login_logo_height: data.login_logo_height ?? DEFAULT_LOGIN_LOGO_HEIGHT,
         icp_license: data.icp_license,
         icp_license_en: data.icp_license_en,
-        theme_color: data.theme_color || '#1890ff',
+        theme_color: data.theme_color || DEFAULT_LOGIN_THEME_COLOR,
         tenant_auto_approve: data.tenant_auto_approve ?? false,
         float_button_enabled: data.float_button_enabled === true,
         copyright_menu_enabled: data.copyright_menu_enabled ?? true,
@@ -383,9 +404,16 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
         login_decoration_lottie_enabled: settings.login_decoration_lottie_enabled !== false,
         login_background_lines_enabled: settings.login_background_lines_enabled !== false,
         login_background_enabled: settings.login_background_enabled !== false,
+        login_left_background_color: settings.login_left_background_color,
+        login_left_vignette_enabled: settings.login_left_vignette_enabled !== false,
+        login_left_text_color_mode: settings.login_left_text_color_mode ?? 'light',
+        login_left_content_width: settings.login_left_content_width ?? DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+        login_logo_circle_background_enabled: settings.login_logo_circle_background_enabled !== false,
+        login_logo_aspect_mode: settings.login_logo_aspect_mode ?? 'square',
+        login_logo_height: settings.login_logo_height ?? DEFAULT_LOGIN_LOGO_HEIGHT,
         icp_license: settings.icp_license,
         icp_license_en: settings.icp_license_en,
-        theme_color: settings.theme_color || '#1890ff',
+        theme_color: settings.theme_color || DEFAULT_LOGIN_THEME_COLOR,
         tenant_auto_approve: settings.tenant_auto_approve ?? false,
         float_button_enabled: settings.float_button_enabled === true,
         copyright_menu_enabled: settings.copyright_menu_enabled ?? true,
@@ -455,6 +483,8 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
    * 处理剪裁确认
    */
   const handleCropConfirm = async (croppedImageBlob: Blob) => {
+    const previousLogoUrl = logoUrl;
+    let localPreviewUrl: string | undefined;
     try {
       // 将Blob转换为File对象
       const croppedFile = new File([croppedImageBlob], selectedImageFile?.name || 'logo.png', {
@@ -462,26 +492,22 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
         lastModified: Date.now(),
       });
 
-      // 先使用本地文件创建预览URL（立即显示）
-      const localPreviewUrl = URL.createObjectURL(croppedFile);
-      setLogoUrl(localPreviewUrl);
-      
-      // 关闭剪裁弹窗
+      // 关闭剪裁弹窗（上传成功前不覆盖旧 Logo 预览）
       setCropModalVisible(false);
       setSelectedImageFile(null);
-      
+
       // 上传剪裁后的文件（使用category标记为平台logo）
       const response: FileUploadResponse = await uploadFile(croppedFile, {
         category: 'platform-logo',
         description: t('pages.infra.platform.platformLogo'),
       });
-      
+
       if (response.uuid) {
         invalidateSiteLogoPreviewCache(response.uuid);
         form.setFieldsValue({
           platform_logo: response.uuid,
         });
-        
+
         // 获取服务器预览URL
         let previewUrl: string | undefined = undefined;
         try {
@@ -489,17 +515,16 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
             brandingCategory: 'platform-logo',
           });
           previewUrl = previewInfo?.preview_url;
-          // 释放本地预览URL
-          URL.revokeObjectURL(localPreviewUrl);
-          // 使用服务器预览URL
-          if (previewUrl) {
-            setLogoUrl(previewUrl);
-          }
         } catch (error) {
-          // 如果获取预览URL失败，继续使用本地预览URL
           console.error('获取LOGO预览URL失败:', error);
         }
-        
+        if (previewUrl) {
+          setLogoUrl(previewUrl);
+        } else {
+          localPreviewUrl = URL.createObjectURL(croppedFile);
+          setLogoUrl(localPreviewUrl);
+        }
+
         // 更新LOGO文件列表
         setLogoFileList([{
           uid: response.uuid,
@@ -507,16 +532,18 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
           status: 'done',
           url: previewUrl || localPreviewUrl,
         }]);
-        
+
         messageApi.success(t('pages.infra.platform.logoUploadSuccess'));
       } else {
-        URL.revokeObjectURL(localPreviewUrl);
-        setLogoUrl(undefined);
+        setLogoUrl(previousLogoUrl);
         messageApi.error(t('pages.infra.platform.logoUploadFailed'));
       }
     } catch (error: any) {
+      if (localPreviewUrl) {
+        URL.revokeObjectURL(localPreviewUrl);
+      }
+      setLogoUrl(previousLogoUrl);
       messageApi.error(error?.message || t('pages.infra.platform.logoUploadFailed'));
-      setLogoUrl(undefined);
     }
   };
 
@@ -765,9 +792,16 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
         login_decoration_lottie_enabled: true,
         login_background_lines_enabled: true,
         login_background_enabled: true,
+        login_left_background_color: null,
+        login_left_vignette_enabled: true,
+        login_left_text_color_mode: 'light',
+        login_left_content_width: DEFAULT_LOGIN_LEFT_CONTENT_WIDTH,
+        login_logo_circle_background_enabled: true,
+        login_logo_aspect_mode: 'square',
+        login_logo_height: DEFAULT_LOGIN_LOGO_HEIGHT,
         icp_license: '',
         icp_license_en: '',
-        theme_color: '#1890ff',
+        theme_color: DEFAULT_LOGIN_THEME_COLOR,
         login_guest_enabled: true,
         login_client_win_enabled: true,
         login_client_android_enabled: true,
@@ -804,6 +838,59 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
       platform_name: payload.platform_name?.trim(),
     });
   };
+
+  const renderPlatformLogoControls = () => (
+    <Space orientation="vertical" style={{ width: '100%' }}>
+      {logoUrl && (
+        <div style={{ marginBottom: 8 }}>
+          <img
+            src={logoUrl}
+            alt={t('pages.infra.platform.platformLogo')}
+            style={{
+              maxWidth: '200px',
+              maxHeight: '100px',
+              objectFit: 'contain',
+              border: '1px solid var(--river-border-color)',
+              borderRadius: '4px',
+              padding: '8px',
+            }}
+          />
+        </div>
+      )}
+      <Space wrap>
+        <Upload
+          beforeUpload={handleLogoFileSelect}
+          fileList={logoFileList}
+          maxCount={1}
+          accept="image/*"
+          showUploadList={false}
+        >
+          <Button icon={<UploadOutlined />}>{t('pages.infra.platform.uploadLogo')}</Button>
+        </Upload>
+        {hasPlatformLogoConfigured && (
+          <Button
+            icon={<DeleteOutlined />}
+            danger
+            onClick={handleClearLogo}
+            loading={updateMutation.isPending}
+          >
+            {t('pages.infra.platform.clearLogo')}
+          </Button>
+        )}
+      </Space>
+      {platformLogoPreviewMissing && (
+        <Typography.Text type="warning">
+          {t('pages.infra.platform.brandingPreviewMissing')}
+        </Typography.Text>
+      )}
+      <ProFormText
+        name="platform_logo"
+        placeholder={t('pages.infra.platform.logoUrlPlaceholder')}
+        fieldProps={{ maxLength: 500 }}
+        style={{ marginTop: 8 }}
+      />
+    </Space>
+  );
 
   const settingsForm = (
         <ProForm<PlatformSettingsUpdateRequest>
@@ -876,56 +963,7 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
                 label={t('pages.infra.platform.platformLogo')}
                 tooltip={t('pages.infra.platform.platformLogoTooltip')}
               >
-                <Space orientation="vertical" style={{ width: '100%' }}>
-                  {logoUrl && (
-                    <div style={{ marginBottom: 8 }}>
-                      <img
-                        src={logoUrl}
-                        alt={t('pages.infra.platform.platformLogo')}
-                        style={{
-                          maxWidth: '200px',
-                          maxHeight: '100px',
-                          objectFit: 'contain',
-                          border: '1px solid var(--river-border-color)',
-                          borderRadius: '4px',
-                          padding: '8px',
-                        }}
-                      />
-                    </div>
-                  )}
-                  <Space wrap>
-                    <Upload
-                      beforeUpload={handleLogoFileSelect}
-                      fileList={logoFileList}
-                      maxCount={1}
-                      accept="image/*"
-                      showUploadList={false}
-                    >
-                      <Button icon={<UploadOutlined />}>{t('pages.infra.platform.uploadLogo')}</Button>
-                    </Upload>
-                    {hasPlatformLogoConfigured && (
-                      <Button
-                        icon={<DeleteOutlined />}
-                        danger
-                        onClick={handleClearLogo}
-                        loading={updateMutation.isPending}
-                      >
-                        {t('pages.infra.platform.clearLogo')}
-                      </Button>
-                    )}
-                  </Space>
-                  {platformLogoPreviewMissing && (
-                    <Typography.Text type="warning">
-                      {t('pages.infra.platform.brandingPreviewMissing')}
-                    </Typography.Text>
-                  )}
-                  <ProFormText
-                    name="platform_logo"
-                    placeholder={t('pages.infra.platform.logoUrlPlaceholder')}
-                    fieldProps={{ maxLength: 500 }}
-                    style={{ marginTop: 8 }}
-                  />
-                </Space>
+                {renderPlatformLogoControls()}
               </Form.Item>
               <Form.Item
                 label={t('pages.infra.platform.favicon')}
@@ -1059,7 +1097,7 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
                             <div className="login-page-editor-split-preview-body">
                               <LoginLeftColumnPreview
                                 variant="editor-fill"
-                                themeColor={themeColorValue || '#1890ff'}
+                                themeColor={themeColorValue || DEFAULT_LOGIN_THEME_COLOR}
                                 locale={loginPreviewLocale}
                                 platformName={loginLeftPreviewPlatformName}
                                 loginTitle={
@@ -1076,17 +1114,32 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
                                 decorationLottieEnabled={loginDecorationPreviewMode === 'lottie'}
                                 backgroundEnabled={backgroundLayerEnabled}
                                 backgroundLinesEnabled={backgroundLinesLayerEnabled}
+                                leftBackgroundColor={loginLeftBackgroundColorValue}
+                                vignetteEnabled={loginLeftVignetteEnabledValue !== false}
+                                textColorMode={loginLeftTextColorModeValue}
+                                contentWidth={loginLeftContentWidthValue}
+                                logoCircleBackgroundEnabled={loginLogoCircleBackgroundEnabledValue !== false}
+                                logoAspectMode={loginLogoAspectModeValue}
+                                logoHeight={loginLogoHeightValue}
                               />
                             </div>
                           </>
                         }
                         settings={
                           <div className="login-page-editor-split-settings-stack">
+                            <Form.Item
+                              label={t('pages.infra.platform.platformLogo')}
+                              tooltip={t('pages.infra.platform.platformLogoTooltip')}
+                            >
+                              {renderPlatformLogoControls()}
+                            </Form.Item>
+                            <LoginLogoDisplaySettingsBlock />
                             <LoginLocaleSettingsFields
                               key={loginPreviewLocale}
                               locale={loginPreviewLocale}
                               variant="platform"
                             />
+                            <LoginLeftAppearanceSettingsBlock />
                             <LoginDecorationKindSettingsBlock
                               variant="platform"
                               onAtLeastOneRequired={warnLoginVisualLayerAtLeastOne}
@@ -1155,7 +1208,7 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
         open={cropModalVisible}
         title={t('pages.infra.platform.cropLogoTitle')}
         image={selectedImageFile}
-        defaultShape="rect"
+        defaultShape={loginLogoAspectModeValue === 'original' ? 'free' : 'rect'}
         onCancel={handleCropCancel}
         onConfirm={handleCropConfirm}
       />

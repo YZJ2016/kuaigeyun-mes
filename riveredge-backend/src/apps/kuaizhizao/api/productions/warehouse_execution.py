@@ -772,6 +772,7 @@ async def create_production_picking_from_work_order_pull(
             pick_department_code=body.pick_department_code,
             pick_department_name=body.pick_department_name,
             picking_time=body.picking_time,
+            picking_date=body.picking_date,
             notes=body.notes,
             attachments=body.attachments,
             lines=body.lines,

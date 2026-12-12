@@ -28,8 +28,6 @@ export interface MaterialUnitsImportColumnIndex {
   conversionType: number;
   numerator: number;
   denominator: number;
-  purchaseUnit: number;
-  saleUnit: number;
   productionUnit: number;
   inventoryUnit: number;
 }
@@ -53,8 +51,6 @@ export function buildMaterialUnitsImportColumnIndex(
     conversionType: idx('conversionType'),
     numerator: idx('numerator'),
     denominator: idx('denominator'),
-    purchaseUnit: idx('purchaseUnit'),
-    saleUnit: idx('saleUnit'),
     productionUnit: idx('productionUnit'),
     inventoryUnit: idx('inventoryUnit'),
   };
@@ -127,12 +123,8 @@ export function parseMaterialUnitsImportRows(
         );
       }
       const scenarios: Partial<MaterialUnits['scenarios']> = {};
-      const purchaseUnit = cell(row, idx.purchaseUnit);
-      const saleUnit = cell(row, idx.saleUnit);
       const productionUnit = cell(row, idx.productionUnit);
       const inventoryUnit = cell(row, idx.inventoryUnit);
-      if (purchaseUnit) scenarios.purchase = purchaseUnit;
-      if (saleUnit) scenarios.sale = saleUnit;
       if (productionUnit) scenarios.production = productionUnit;
       if (inventoryUnit) scenarios.inventory = inventoryUnit;
 

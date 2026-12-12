@@ -48,7 +48,7 @@ from infra.exceptions.exceptions import (
     NotFoundError,
     ValidationError,
 )
-from infra.models.tenant_config import TenantConfig
+from infra.services.tenant_service import TenantService, invalidate_tenant_config_cache
 
 TENANT = 7
 USER_ID = 5
@@ -68,12 +68,14 @@ _MODULES = {
 @pytest_asyncio.fixture
 async def db():
     clear_tenant_context()
+    invalidate_tenant_config_cache()
     await Tortoise.init(db_url="sqlite://:memory:", modules=_MODULES)
     await Tortoise.generate_schemas()
     try:
         yield
     finally:
         clear_tenant_context()
+        invalidate_tenant_config_cache()
         await Tortoise.close_connections()
 
 
@@ -612,27 +614,34 @@ class TestTtlConfig:
         async with with_tenant(TENANT):
             # 行缺失 → 30
             assert await hs.pending_ttl_minutes(TENANT) == 30
-            # 合法值
-            await TenantConfig.create(
-                tenant_id=TENANT,
-                config_key=hs.HITL_TTL_CONFIG_KEY,
-                config_value={"minutes": 60},
+            # 合法值（走配置写入口，确保进程内配置缓存同步更新）
+            tenant_service = TenantService()
+            await tenant_service.set_tenant_config(
+                TENANT,
+                hs.HITL_TTL_CONFIG_KEY,
+                {"minutes": 60},
             )
             assert await hs.pending_ttl_minutes(TENANT) == 60
             # 越界 → 30
-            cfg = await TenantConfig.get(
-                tenant_id=TENANT, config_key=hs.HITL_TTL_CONFIG_KEY
+            await tenant_service.set_tenant_config(
+                TENANT,
+                hs.HITL_TTL_CONFIG_KEY,
+                {"minutes": 9999},
             )
-            cfg.config_value = {"minutes": 9999}
-            await cfg.save()
             assert await hs.pending_ttl_minutes(TENANT) == 30
             # 值类型非法 → 30
-            cfg.config_value = {"minutes": "abc"}
-            await cfg.save()
+            await tenant_service.set_tenant_config(
+                TENANT,
+                hs.HITL_TTL_CONFIG_KEY,
+                {"minutes": "abc"},
+            )
             assert await hs.pending_ttl_minutes(TENANT) == 30
             # 缺 minutes 键 → 30
-            cfg.config_value = {"other": 1}
-            await cfg.save()
+            await tenant_service.set_tenant_config(
+                TENANT,
+                hs.HITL_TTL_CONFIG_KEY,
+                {"other": 1},
+            )
             assert await hs.pending_ttl_minutes(TENANT) == 30
 
     async def test_read_exception_raises(self, db):

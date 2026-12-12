@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from contextlib import ExitStack
 from datetime import date, datetime
 from decimal import Decimal
@@ -1322,3 +1323,11 @@ def test_schemas_expose_receipt_and_notice_line_fields():
         assert name in notice_item_fields
     assert "workshop_id" in notice_svc.ProductionInboundNoticeResponse.model_fields
     assert "department_id" in notice_svc.ProductionInboundNoticeUpdate.model_fields
+
+
+def test_semi_finished_update_regresses_material_unit_normalization_call():
+    """10-56 静态回归：编辑重建明细仍调用单位规范化，不接受原始单位直写。"""
+    source = inspect.getsource(
+        semi_svc.SemiFinishedGoodsReceiptService.update_semi_finished_goods_receipt
+    )
+    assert "material_unit=await _canonical_material_unit(" in source

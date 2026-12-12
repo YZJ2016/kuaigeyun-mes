@@ -219,7 +219,7 @@ async def pull_sales_order_from_sales_review(
         logger.error(f"从订单评审加载生成销售订单失败: {e}")
         raise _http_exception_with_trace(
             http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            "从订单评审加载生成销售订单失败",
+            "从合同评审加载生成销售订单失败",
             "/sales-orders/pull-from-sales-review",
             tenant_id,
         )

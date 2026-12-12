@@ -406,6 +406,9 @@ async def test_finished_goods_revoke_negative_does_not_deduct_other_location():
         "apps.master_data.models.warehouse.Warehouse.get_or_none",
         new=AsyncMock(return_value=wh),
     ), patch(
+        "apps.master_data.services.warehouse_service.WarehouseService.resolve_kingdee_default_storage_location",
+        new=AsyncMock(return_value=(None, None)),
+    ), patch(
         "apps.kuaizhizao.services.inventory_service.InventoryService._get_warehouse_management_flags",
         new=AsyncMock(return_value=(False, False)),
     ), patch(
@@ -471,6 +474,114 @@ async def _noop_guard(*_args, **_kwargs):
     yield
 
 
+class _AwaitableItemRows:
+    def __init__(self, rows):
+        self.rows = list(rows)
+
+    def __await__(self):
+        async def _rows():
+            return list(self.rows)
+
+        return _rows().__await__()
+
+    async def all(self):
+        return list(self.rows)
+
+    async def update(self, **_kwargs):
+        return len(self.rows)
+
+
+@pytest.mark.asyncio
+async def test_other_outbound_confirm_posts_by_line_warehouse_not_header():
+    header = SimpleNamespace(
+        id=5,
+        status="待出库",
+        warehouse_id=2,
+        outbound_code="OB1",
+        picker_id=0,
+        delivery_time=None,
+    )
+    item = SimpleNamespace(
+        id=9,
+        material_id=10,
+        material_code="M10",
+        material_name="物料10",
+        outbound_quantity=Decimal("10"),
+        total_amount=Decimal("0"),
+        warehouse_id=6,
+        material_unit="个",
+        batch_number="B1",
+        serial_numbers=None,
+        location_code="A-01",
+        location_id=3,
+        aux_quantity=None,
+        unit_conversion_rate=None,
+    )
+    header.items = [item]
+    item_qs = _AwaitableItemRows([item])
+    header_qs = MagicMock()
+    header_qs.update = AsyncMock()
+    decrease = AsyncMock(return_value=True)
+    svc = OtherOutboundService()
+    svc.get_other_outbound_by_id = AsyncMock(return_value=header)
+    svc.get_user_name = AsyncMock(return_value="张三")
+    svc._sync_other_outbound_header_totals = AsyncMock(return_value=(Decimal("10"), Decimal("0")))
+    with patch(
+        "apps.kuaizhizao.services.kingdee_warehouse_write_hooks.assert_kingdee_outbound_avb_if_configured",
+        new=AsyncMock(return_value=None),
+    ), patch(
+        "apps.kuaizhizao.services.warehouse_service.in_transaction", _noop_tx
+    ), patch(
+        "apps.kuaizhizao.services.warehouse_service.stock_document_guard", _noop_guard
+    ), patch(
+        "apps.kuaizhizao.services.document_action_policy.warehouse_outbound_hub.assert_outbound_hub_capability"
+    ), patch(
+        "apps.kuaizhizao.services.warehouse_service.OtherOutbound.get",
+        new=AsyncMock(return_value=header),
+    ), patch(
+        "apps.kuaizhizao.services.warehouse_service.OtherOutboundItem.filter",
+        side_effect=lambda *a, **k: item_qs,
+    ), patch(
+        "apps.kuaizhizao.services.warehouse_service.OtherOutbound.filter",
+        return_value=header_qs,
+    ), patch(
+        "apps.kuaizhizao.services.warehouse_service.BusinessConfigService.get_business_config",
+        new=AsyncMock(return_value={"parameters": {"warehouse": {"fifo": False}}}),
+    ), patch(
+        "apps.kuaizhizao.services.warehouse_service._load_materials_by_ids",
+        new=AsyncMock(return_value={}),
+    ), patch(
+        "apps.kuaizhizao.services.warehouse_service._convert_line_to_posting_quantities",
+        side_effect=lambda **kwargs: SimpleNamespace(quantity=kwargs["quantity"], base_quantity=None),
+    ), patch(
+        "apps.kuaizhizao.services.warehouse_service._inventory_posting_call_kwargs",
+        side_effect=lambda posting: {"quantity": posting.quantity},
+    ), patch.object(
+        InventoryService, "_decrease_stock_no_atomic", decrease
+    ), patch(
+        "apps.kuaicaiwu.services.inventory_cost_service.InventoryCostService.apply_other_outbound_costs",
+        new=AsyncMock(return_value=None),
+    ), patch(
+        "apps.kuaicaiwu.services.finance_integration_hooks.record_finance_accounting_event",
+        new=AsyncMock(return_value=None),
+    ), patch(
+        "apps.kuaizhizao.utils.kingdee_warehouse_operator_utils.sync_other_outbound_picker_operator_fields",
+        new=AsyncMock(return_value=None),
+    ), patch(
+        "core.services.integration.document_push_silent.maybe_silent_push_after_audit",
+        new=AsyncMock(return_value=None),
+    ), patch(
+        "apps.kuaizhizao.services.warehouse_service.OtherOutboundResponse.model_validate",
+        return_value=header,
+    ):
+        await svc.confirm_outbound(1, 5, 7)
+
+    decrease.assert_awaited_once()
+    assert decrease.await_args.kwargs["warehouse_id"] == 6
+    assert decrease.await_args.kwargs["location_code"] == "A-01"
+    assert decrease.await_args.kwargs["location_scoped"] is True
+
+
 @pytest.mark.asyncio
 async def test_other_outbound_withdraw_without_location_uses_posted_locations():
     outbound = SimpleNamespace(id=5, status="已出库", warehouse_id=2, outbound_code="OB1")
@@ -478,12 +589,12 @@ async def test_other_outbound_withdraw_without_location_uses_posted_locations():
         id=9,
         material_id=10,
         outbound_quantity=Decimal("10"),
-        warehouse_id=2,
+        warehouse_id=6,
         material_unit="个",
         batch_number=None,
         serial_numbers=None,
         location_code="",
-        location_id=None,
+        location_id=0,
         aux_quantity=None,
         unit_conversion_rate=None,
     )
@@ -514,6 +625,9 @@ async def test_other_outbound_withdraw_without_location_uses_posted_locations():
     ), patch(
         "apps.kuaizhizao.services.warehouse_service._load_materials_by_ids",
         new=AsyncMock(return_value={}),
+    ), patch(
+        "apps.master_data.services.warehouse_service.WarehouseService.resolve_kingdee_default_storage_location",
+        new=AsyncMock(return_value=(None, None)),
     ), patch.object(
         InventoryService, "restore_unscoped_outbound_by_posted_locations", restore
     ), patch.object(
@@ -527,6 +641,7 @@ async def test_other_outbound_withdraw_without_location_uses_posted_locations():
     restore.assert_awaited()
     assert restore.await_args.kwargs["line_idempotency_key"] == "other_outbound:5:dec:9"
     assert restore.await_args.kwargs["confirm_source_type"] == "other_outbound"
+    assert restore.await_args.kwargs["warehouse_id"] == 6
     assert "location_code" not in restore.await_args.kwargs
 
 
@@ -537,7 +652,7 @@ async def test_other_outbound_withdraw_with_location_still_uses_that_location():
         id=9,
         material_id=10,
         outbound_quantity=Decimal("10"),
-        warehouse_id=2,
+        warehouse_id=6,
         material_unit="个",
         batch_number="B1",
         serial_numbers=None,
@@ -573,6 +688,9 @@ async def test_other_outbound_withdraw_with_location_still_uses_that_location():
     ), patch(
         "apps.kuaizhizao.services.warehouse_service._load_materials_by_ids",
         new=AsyncMock(return_value={}),
+    ), patch(
+        "apps.master_data.services.warehouse_service.WarehouseService.resolve_kingdee_default_storage_location",
+        new=AsyncMock(return_value=(None, None)),
     ), patch.object(
         InventoryService, "restore_unscoped_outbound_by_posted_locations", restore
     ), patch.object(
@@ -583,6 +701,7 @@ async def test_other_outbound_withdraw_with_location_still_uses_that_location():
     ):
         await svc.withdraw_confirmation(1, 5, 7)
     restore.assert_not_awaited()
+    assert increase.await_args.kwargs["warehouse_id"] == 6
     assert increase.await_args.kwargs["location_code"] == "A-01"
     assert increase.await_args.kwargs["location_id"] == 3
 
@@ -669,6 +788,10 @@ async def _withdraw_blank_location_receipt(service, method_name, item_model_path
         patch("apps.master_data.models.material_batch.MaterialBatch.filter", return_value=batch_query),
         patch("apps.master_data.models.warehouse.Warehouse.get_or_none",
               new=AsyncMock(return_value=SimpleNamespace(warehouse_type="normal"))),
+        patch(
+            "apps.master_data.services.warehouse_service.WarehouseService.resolve_kingdee_default_storage_location",
+            new=AsyncMock(return_value=(None, None)),
+        ),
         patch("apps.master_data.models.material.Material.get_or_none", new=AsyncMock(return_value=None)),
         patch.object(InventoryService, "_get_allow_negative_inventory", new=AsyncMock(return_value=True)),
         patch.object(InventoryService, "_get_warehouse_management_flags", new=AsyncMock(return_value=(False, False))),
@@ -839,6 +962,9 @@ async def test_purchase_receipt_withdraw_clears_occupancy_before_stock_reversal(
     async def _decrease(*_args, **_kwargs):
         order.append("stock")
 
+    async def _external_withdraw(*_args, **_kwargs):
+        order.append("external")
+
     svc = PurchaseReceiptService()
     svc.get_user_info = AsyncMock(return_value={"name": "tester"})
     svc.get_purchase_receipt_by_id = AsyncMock(return_value=receipt)
@@ -879,6 +1005,9 @@ async def test_purchase_receipt_withdraw_clears_occupancy_before_stock_reversal(
         "apps.kuaizhizao.services.inventory_service.InventoryService._decrease_stock_no_atomic",
         new=_decrease,
     ), patch(
+        "apps.kuaizhizao.services.kingdee_warehouse_write_hooks.sync_purchase_receipt_kingdee_after_withdraw_if_configured",
+        new=_external_withdraw,
+    ), patch(
         "apps.kuaizhizao.services.receipt_notice_service.sync_receipt_notice_status_from_purchase_receipt",
         new=AsyncMock(),
     ), patch(
@@ -886,4 +1015,4 @@ async def test_purchase_receipt_withdraw_clears_occupancy_before_stock_reversal(
         new=AsyncMock(),
     ):
         await svc.withdraw_receipt_confirmation(1, 2, 7)
-    assert order == ["occupancy", "payable", "stock"]
+    assert order == ["occupancy", "payable", "stock", "external"]

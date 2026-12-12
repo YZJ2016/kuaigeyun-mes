@@ -120,7 +120,10 @@ def test_audit_prints_breakdown_and_warns_on_open_skip_rows(tmp_path, monkeypatc
     assert "== REEVAL (2) [applied:1, ported:1] ==" in captured.out
     assert "== SKIP (1) [deferred:1] ==" in captured.out
     assert "需评估 3；可跳 1" in captured.out
-    assert "SKIP 中仍含 1 条未闭环行（deferred=1）" in captured.err
+    assert (
+        "SKIP 中仍含 1 条未闭环 deferred 行，请核对本轮是否收口或继续延留，切勿视同已完成忽略"
+        in captured.err
+    )
 
 
 def test_record_rejects_tab_newline_path_and_sanitizes_note(tmp_path, monkeypatch, capsys):

@@ -61,6 +61,8 @@ const useShouldRenderLayout = (): boolean => {
   // 不需要 BasicLayout 的路径列表
   const publicRoutes = ['/', '/login', '/infra', '/infra/login', '/lock-screen', '/docs'];
   const publicRoutePrefixes = ['/init/'];
+  // 受登录保护的响应式 H5 页面：不使用 PC BasicLayout，但仍走 AuthGuard
+  const protectedNoShellPrefixes = ['/h5/'];
   // 报表/大屏分享页（全屏展示，无需布局）
   const sharedViewPaths = ['/apps/kuaireport/dashboards/shared', '/apps/kuaireport/reports/shared'];
 
@@ -80,6 +82,10 @@ const useShouldRenderLayout = (): boolean => {
 
   // 检查是否是公开路由前缀
   if (publicRoutePrefixes.some(prefix => pathname.startsWith(prefix))) {
+    return false;
+  }
+
+  if (protectedNoShellPrefixes.some(prefix => pathname.startsWith(prefix))) {
     return false;
   }
 

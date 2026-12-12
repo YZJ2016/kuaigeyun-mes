@@ -364,10 +364,10 @@ class BOM(BaseModel):
     attachments = fields.JSONField(null=True, description="BOM版本附件列表")
     warehouse_id = fields.IntField(null=True, description="子件发料仓库")
     is_outsource = fields.BooleanField(default=False, description="子件是否委外")
-    quantity = fields.DecimalField(max_digits=18, decimal_places=4, description="用量（必填，数字）")
+    quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="用量（必填，数字）")
     base_quantity = fields.DecimalField(
-        max_digits=18,
-        decimal_places=4,
+        max_digits=20,
+        decimal_places=6,
         default=1,
         description="基准数量（本版本用量对应的成品基数）",
     )

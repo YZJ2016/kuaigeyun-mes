@@ -11,7 +11,6 @@ import subprocess
 import tempfile
 from io import BytesIO
 from pathlib import Path
-from typing import Optional, Tuple
 
 from loguru import logger
 
@@ -291,7 +290,7 @@ def _is_playwright_target_crashed(error: BaseException) -> bool:
     return False
 
 
-def parse_css_page_size(html_string: str) -> Optional[Tuple[str, str]]:
+def parse_css_page_size(html_string: str) -> tuple[str, str] | None:
     if not html_string:
         return None
     m = _CSS_PAGE_SIZE_RE.search(html_string)
@@ -319,10 +318,16 @@ def _repo_root() -> Path:
 _CHROMIUM_EXE_GLOBS = (
     "chromium-*/chrome-win64/chrome.exe",
     "chromium-*/chrome-linux*/chrome",
-    "chromium-*/chrome-mac*/Chromium",
+    "chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium",
+    "chromium-*/chrome-mac*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
     "chromium_headless_shell-*/chrome-win64/headless_shell.exe",
     "chromium_headless_shell-*/chrome-linux*/chrome-headless-shell",
     "chromium_headless_shell-*/chrome-linux*/headless_shell",
+    "chromium_headless_shell-*/chrome-headless-shell-win*/chrome-headless-shell.exe",
+    "chromium_headless_shell-*/chrome-headless-shell-win*/headless_shell.exe",
+    "chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell",
+    "chromium_headless_shell-*/chrome-headless-shell-linux*/headless_shell",
+    "chromium_headless_shell-*/chrome-headless-shell-mac*/chrome-headless-shell",
 )
 
 
@@ -344,7 +349,7 @@ def _chromium_installed_in(browsers_dir: Path) -> bool:
     return False
 
 
-def find_playwright_chromium_executable() -> Optional[str]:
+def find_playwright_chromium_executable() -> str | None:
     """只扫 PLAYWRIGHT_BROWSERS_PATH / 默认缓存目录，禁止启动 Playwright 驱动。
 
     在 Ubuntu 26.04 上，一旦本进程跑过 ``async_playwright()``，随后同二进制的
@@ -375,6 +380,8 @@ def _default_ms_playwright_dirs() -> list[Path]:
         local = os.environ.get("LOCALAPPDATA")
         if local:
             dirs.append(Path(local) / "ms-playwright")
+    if platform.system() == "Darwin":
+        dirs.append(home / "Library" / "Caches" / "ms-playwright")
     dirs.append(home / ".cache" / "ms-playwright")
     return dirs
 
@@ -396,7 +403,7 @@ def apply_writable_playwright_tmpdir() -> None:
     os.environ["TMPDIR"] = str(tmp)
 
 
-def apply_usable_playwright_browsers_path() -> Optional[str]:
+def apply_usable_playwright_browsers_path() -> str | None:
     """纠正不可用的 PLAYWRIGHT_BROWSERS_PATH（Cursor sandbox / 跨机 Linux 路径等）。
 
     优先保留已含 Chromium 的当前值；否则回退仓根 ``.playwright-browsers``、

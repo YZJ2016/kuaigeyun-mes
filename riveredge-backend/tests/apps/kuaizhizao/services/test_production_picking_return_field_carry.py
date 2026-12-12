@@ -1195,15 +1195,24 @@ def test_picking_update_explicit_batch_dates_win_over_archive():
 
 
 def test_picking_confirm_item_updates_follow_new_batch_and_resolve_location():
-    item = _picking_line(1, 11, batch_number="B1", production_date=date(2026, 1, 1))
+    item = _picking_line(
+        1, 11, warehouse_id=5, batch_number="B1", production_date=date(2026, 1, 1)
+    )
     with ExitStack() as stack:
         stack.enter_context(
             patch.object(ws.ProductionPickingItem, "get_or_none", new=AsyncMock(return_value=item))
         )
         item_rows = _Rows([item])
         stack.enter_context(patch.object(ws.ProductionPickingItem, "filter", new=lambda *a, **k: item_rows))
-        location_pair = AsyncMock(return_value=(78, "B-02"))
-        stack.enter_context(patch.object(ws, "_resolve_line_location_pair", new=location_pair))
+        # 确认库位写入统一走 confirm_line_plan.plan_confirm_location；这里只打桩库位主数据 adapter，
+        # 仍执行真实 plan_confirm_location，验证确认行拿到主数据编码。
+        location_resolve = AsyncMock(return_value=(78, "B-02"))
+        stack.enter_context(
+            patch(
+                "apps.kuaizhizao.services.confirm_line_plan.StorageLocationLookup.resolve_location",
+                new=location_resolve,
+            )
+        )
         stack.enter_context(
             patch.object(ws, "batch_date_pair", new=AsyncMock(return_value=(date(2026, 12, 2), date(2027, 12, 2))))
         )
@@ -1225,8 +1234,9 @@ def test_picking_confirm_item_updates_follow_new_batch_and_resolve_location():
     assert line_update["expiry_date"] == date(2027, 12, 2)
     assert line_update["location_id"] == 78
     assert line_update["location_code"] == "B-02"
-    assert location_pair.await_args.kwargs["location_id"] == 78
-    assert location_pair.await_args.kwargs["direction_label"] == "出库"
+    assert location_resolve.await_args.kwargs["warehouse_id"] == 5
+    assert location_resolve.await_args.kwargs["location_id"] == 78
+    assert location_resolve.await_args.kwargs["direction_label"] == "出库"
 
 
 def test_picking_confirm_item_updates_keep_line_dates_when_batch_unchanged():

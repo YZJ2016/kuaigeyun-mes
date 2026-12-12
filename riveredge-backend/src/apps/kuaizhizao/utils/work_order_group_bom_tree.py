@@ -21,6 +21,7 @@ from apps.kuaizhizao.utils.material_source_helper import (
     get_material_source_type,
 )
 from apps.master_data.models.material import Material
+from apps.kuaizhizao.utils.mrp_quantity import mrp_qty
 
 
 SUPPLY_MODE_STOCKED = "stocked"
@@ -55,7 +56,7 @@ async def build_production_tree_for_demand_item(
     tenant_id: int,
     demand_item_id: int,
     material_id: int,
-    required_quantity: float,
+    required_quantity: Any,
     *,
     material_code: str,
     material_name: str,
@@ -71,13 +72,15 @@ async def build_production_tree_for_demand_item(
     """为单条需求行构建生产树（仅含需下推工单的节点）。"""
     st = source_type or await get_material_source_type(tenant_id, material_id)
     material = await Material.get_or_none(tenant_id=tenant_id, id=material_id)
+    root_qty = Decimal(str(required_quantity or 0))
     root: Dict[str, Any] = {
         "demand_item_id": demand_item_id,
         "material_id": material_id,
         "material_code": material_code,
         "material_name": material_name,
         "source_type": st,
-        "required_quantity": float(required_quantity or 0),
+        # demand_item_bom_trees 是 JSON 快照，存 float；展开计算在入快照前保持 Decimal。
+        "required_quantity": float(root_qty),
         "unit": unit,
         "bom_level": 0,
         "parent_material_id": None,
@@ -97,7 +100,7 @@ async def build_production_tree_for_demand_item(
         root["children"] = await _walk_bom_children(
             tenant_id=tenant_id,
             parent_material_id=material_id,
-            required_quantity=float(required_quantity or 0),
+            required_quantity=root_qty,
             bom_level=0,
             bom_version=top_version,
             use_default_bom=top_use_default,
@@ -110,7 +113,7 @@ async def build_production_tree_for_demand_item(
 async def _walk_bom_children(
     tenant_id: int,
     parent_material_id: int,
-    required_quantity: float,
+    required_quantity: Any,
     bom_level: int,
     *,
     bom_version: Optional[str],
@@ -118,7 +121,8 @@ async def _walk_bom_children(
     material_bom_versions: Optional[Dict[int, str]],
     bom_max_level: int,
 ) -> List[Dict[str, Any]]:
-    if bom_level >= bom_max_level or required_quantity <= 0:
+    parent_qty = Decimal(str(required_quantity or 0))
+    if bom_level >= bom_max_level or parent_qty <= 0:
         return []
 
     bom_items = await get_bom_items_by_material_id(
@@ -140,7 +144,7 @@ async def _walk_bom_children(
         qty = bom_line_required_quantity(
             bom_item.quantity or Decimal("0"),
             bom_item_base_quantity(bom_item),
-            required_quantity,
+            parent_qty,
             bom_item.waste_rate or Decimal("0"),
         )
         if qty <= 0:
@@ -184,7 +188,8 @@ async def _walk_bom_children(
             "material_code": component.main_code or component.code,
             "material_name": component.name,
             "source_type": st,
-            "required_quantity": qty,
+            # JSON 快照存 float；递归展开仍使用上方 Decimal 结果 qty。
+            "required_quantity": float(qty),
             "unit": bom_item.unit or component.base_unit,
             "bom_level": bom_level + 1,
             "parent_material_id": parent_material_id,
@@ -227,17 +232,21 @@ def tree_has_direct_supply(tree: Dict[str, Any]) -> bool:
 
 
 def allocate_suggested_quantity(
-    node_gross: float,
-    total_gross: float,
-    total_suggested: float,
-) -> float:
-    """按需求行内毛需求占比分配建议工单量。"""
-    if total_suggested <= 0 or node_gross <= 0:
-        return 0.0
-    if total_gross <= 0:
-        return float(total_suggested)
-    return float(total_suggested) * (node_gross / total_gross)
+    node_gross: Any,
+    total_gross: Any,
+    total_suggested: Any,
+) -> Decimal:
+    """按需求行内毛需求占比分配建议工单量，全程 Decimal。"""
+    node = Decimal(str(node_gross or 0))
+    gross = Decimal(str(total_gross or 0))
+    suggested = Decimal(str(total_suggested or 0))
+    if suggested <= 0 or node <= 0:
+        return Decimal("0")
+    if gross <= 0:
+        return mrp_qty(suggested)
+    return mrp_qty(suggested * node / gross)
 
 
-def quantize_qty(value: float) -> Decimal:
-    return Decimal(str(round(value, 2)))
+def quantize_qty(value: Any) -> Decimal:
+    """工单下推数量统一按 MRP 六位数量步长量化。"""
+    return mrp_qty(value)

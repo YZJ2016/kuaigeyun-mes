@@ -6,7 +6,7 @@ import type { TFunction } from 'i18next';
 
 import type { MaterialCreate } from '../types/material';
 import { parseImportBool } from './parseVariantAttributesImport';
-import { parseMaterialSourceTypeImport } from './materialSourceType';
+import { parseMaterialSourceTypeImportMulti } from './materialSourceType';
 import { resolveFactoryImportHeaderIndexMap } from '../../../utils/spreadsheetImportTemplate';
 
 export interface MaterialMasterImportItem {
@@ -125,6 +125,40 @@ export function parseMaterialImportRows(
     const serialManaged =
       idx.serialManaged >= 0 ? parseImportBool(row[idx.serialManaged]) : false;
 
+    const sourceTypeField = t?.('app.master-data.materials.sourceType') ?? '物料来源类型';
+    const sourceTypeCell = cell(row, idx.type);
+    if (!sourceTypeCell) {
+      errors.push({
+        row: rowNum,
+        message:
+          t?.('app.master-data.materials.importSourceTypeRequired', { field: sourceTypeField }) ??
+          `${sourceTypeField}不能为空`,
+      });
+      return;
+    }
+    const parsedSourceTypes = parseMaterialSourceTypeImportMulti(sourceTypeCell, t);
+    if (parsedSourceTypes.unknownValues.length > 0) {
+      errors.push({
+        row: rowNum,
+        message:
+          t?.('app.master-data.materials.importSourceTypeUnknown', {
+            field: sourceTypeField,
+            value: parsedSourceTypes.unknownValues.join('、'),
+          }) ??
+          `${sourceTypeField}包含未识别值：${parsedSourceTypes.unknownValues.join('、')}`,
+      });
+      return;
+    }
+    if (!parsedSourceTypes.primary) {
+      errors.push({
+        row: rowNum,
+        message:
+          t?.('app.master-data.materials.importSourceTypeRequired', { field: sourceTypeField }) ??
+          `${sourceTypeField}不能为空`,
+      });
+      return;
+    }
+
     items.push({
       kind: 'master',
       rowNum,
@@ -133,7 +167,8 @@ export function parseMaterialImportRows(
         name,
         baseUnit: unit,
         specification: cell(row, idx.spec) || undefined,
-        sourceType: parseMaterialSourceTypeImport(cell(row, idx.type), t),
+        sourceType: parsedSourceTypes.primary,
+        sourceConfig: { source_types: parsedSourceTypes.values },
         groupId,
         variantManaged,
         ...(variantManaged ? { variantAttributes: undefined } : {}),

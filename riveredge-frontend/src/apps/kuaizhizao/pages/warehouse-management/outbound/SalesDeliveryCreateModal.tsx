@@ -1185,7 +1185,7 @@ export const SalesDeliveryCreateModal: React.FC = () => {
                 const mat = material as Material;
                 formRef.current?.setFieldValue(
                   ['items', index, 'material_unit'],
-                  resolveMaterialScenarioUnit(mat, 'sales'),
+                  resolveMaterialScenarioUnit(mat, 'sale'),
                 );
                 void syncLineMaterialTracking(index, mat);
                 const primaryWh = resolvePrimaryDefaultWarehouse(mat);

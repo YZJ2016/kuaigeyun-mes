@@ -28,8 +28,12 @@ export interface UniAdvancedSearchProps {
    * 由 UniTable 在 searchParamsRef 每次提交后递增，用于刷新钉住条件激活态。
    */
   pinnedSearchUiEpoch?: number;
+  /** 由 UniTable 在工具栏重置时递增，用于同步清空高级搜索弹窗表单 */
+  searchResetEpoch?: number;
   onSearchParamsApplied?: () => void;
   pinnedTabsField?: string;
+  /** 列表返回状态中央恢复的快照查询（spec 273 视觉回填）；透传给 QuerySearchButton */
+  listReturnRestoreQuery?: Record<string, unknown>;
 }
 
 export const UniAdvancedSearch: React.FC<UniAdvancedSearchProps> = ({
@@ -39,8 +43,10 @@ export const UniAdvancedSearch: React.FC<UniAdvancedSearchProps> = ({
   searchParamsRef,
   onReset,
   pinnedSearchUiEpoch = 0,
+  searchResetEpoch = 0,
   onSearchParamsApplied,
   pinnedTabsField,
+  listReturnRestoreQuery,
 }) => {
   const { t } = useTranslation();
 
@@ -61,8 +67,10 @@ export const UniAdvancedSearch: React.FC<UniAdvancedSearchProps> = ({
           showReset={Boolean(onReset)}
           onReset={onReset}
           pinnedSearchUiEpoch={pinnedSearchUiEpoch}
+          searchResetEpoch={searchResetEpoch}
           onSearchParamsApplied={onSearchParamsApplied}
           pinnedTabsField={pinnedTabsField}
+          listReturnRestoreQuery={listReturnRestoreQuery}
         />
       </Suspense>
     </ErrorBoundary>

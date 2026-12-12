@@ -18,7 +18,7 @@ import { UniLifecycleStepper } from '../../../../../../components/uni-lifecycle'
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../../components/document-tracking-panel';
 import { alignDescriptionColumns } from '../../../sales-management/shared/documentFieldAlignment';
 import { DictionaryLabel } from '../../../../../../components/dictionary-label';
-import { formatDateTimeBySiteSetting } from '../../../../../../utils/format';
+import { formatBusinessDateOnly, formatDateTimeBySiteSetting } from '../../../../../../utils/format';
 import { useWarehouseTrackingFlags } from '../../shared/warehouseTrackingFlags';
 import { buildOutboundHubDetailLineColumns } from '../../shared/warehouseLineDetailColumns';
 import { getOutboundLifecycle } from '../../../../utils/outboundLifecycle';
@@ -216,6 +216,16 @@ export const OutboundDetailDrawer: React.FC<OutboundDetailDrawerProps> = ({
             return raw ? formatDateTimeBySiteSetting(String(raw)) : '-';
           },
         },
+        ...(effective.outbound_type === 'production_picking'
+          ? [
+              {
+                title: t('app.kuaizhizao.warehouseOutbound.field.pickingBusinessDate'),
+                dataIndex: 'picking_date' as const,
+                render: (_: unknown, record: OutboundDetailRecord) =>
+                  formatBusinessDateOnly(record.picking_date),
+              },
+            ]
+          : []),
         {
           title:
             effective.outbound_type === 'production_picking'

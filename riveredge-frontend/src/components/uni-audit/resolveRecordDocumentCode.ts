@@ -32,6 +32,7 @@ const DOCUMENT_CODE_KEYS = [
   'seal_code',
   'form_code',
   'bill_code',
+  'bom_code',
   'code',
 ] as const;
 

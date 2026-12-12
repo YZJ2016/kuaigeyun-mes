@@ -160,6 +160,8 @@ export type PaymentPullCandidate = {
   application_kind?: 'prepayment' | 'goods' | 'mixed' | 'invoice' | string;
   supplier_id?: number;
   supplier_name?: string;
+  purchase_order_id?: number;
+  purchase_order_code?: string;
   source_status?: string;
   review_status?: string;
   source_date?: string;

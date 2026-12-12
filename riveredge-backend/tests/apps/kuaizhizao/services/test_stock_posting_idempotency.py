@@ -642,7 +642,22 @@ _SERIAL_PERSISTED_FLOWS = {
     ],
 }
 
-_STOCK_POSTING_NAMES = _ATOMIC_NAMES | _WRAPPER_NAMES
+# 成品/半成品撤回入库不再在行循环里直接调原子扣减，而是走专用回冲 wrapper；
+# wrapper 内部必须仍按原入库流水的库位快照调 `_decrease_stock_no_atomic`。
+_REVERSE_POSTING_WRAPPER_NAMES = {"reverse_production_receipt_posting"}
+_STOCK_POSTING_NAMES = _ATOMIC_NAMES | _WRAPPER_NAMES | _REVERSE_POSTING_WRAPPER_NAMES
+# 同文件内的逐行回冲 helper：目标方法调它时，要把 helper 内的真实过账调用并入结构断言。
+_LOCAL_SERIAL_POSTING_HELPERS = {"_reverse_other_inbound_stock_by_lines"}
+
+
+def _expr_path(node):
+    """AST 表达式的点路径（``row.location_code`` / ``serial_nos``），用于结构断言。"""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _expr_path(node.value)
+        return f"{base}.{node.attr}" if base else node.attr
+    return ""
 
 
 def test_serial_persisted_flows_pass_serial_nos_to_posting():
@@ -656,6 +671,11 @@ def test_serial_persisted_flows_pass_serial_nos_to_posting():
         tree = ast.parse(source)
         class_map = {
             n.name: n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)
+        }
+        module_functions = {
+            n.name: n
+            for n in tree.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         }
         for class_name, fn_name in targets:
             cls = class_map.get(class_name)
@@ -677,6 +697,26 @@ def test_serial_persisted_flows_pass_serial_nos_to_posting():
                 and isinstance(c.func, ast.Attribute)
                 and c.func.attr in _STOCK_POSTING_NAMES
             ]
+            helper_calls = [
+                c
+                for c in ast.walk(fn)
+                if isinstance(c, ast.Call)
+                and isinstance(c.func, ast.Name)
+                and c.func.id in _LOCAL_SERIAL_POSTING_HELPERS
+            ]
+            for helper_call in helper_calls:
+                helper_fn = module_functions.get(helper_call.func.id)
+                assert helper_fn is not None, (
+                    f"{class_name}.{fn_name} 调用的回冲 helper "
+                    f"{helper_call.func.id} 不存在"
+                )
+                posting_calls.extend(
+                    c
+                    for c in ast.walk(helper_fn)
+                    if isinstance(c, ast.Call)
+                    and isinstance(c.func, ast.Attribute)
+                    and c.func.attr in _STOCK_POSTING_NAMES
+                )
             assert posting_calls, (
                 f"{class_name}.{fn_name} 内未找到过账调用，接线目标漂移"
             )
@@ -696,3 +736,42 @@ def test_serial_persisted_flows_pass_serial_nos_to_posting():
                         f"{class_name}.{fn_name} 第 {call.lineno} 行入库调用"
                         "缺 ledger_production_date（序列号入库必填，缺失会被拒死）"
                     )
+
+    # 专用回冲 wrapper 自身也必须把序列号与原入库库位快照接到原子扣减上；
+    # 否则上层虽然传了 serial_nos，实际 MaterialSerial 台账仍会漂移。
+    inventory_source = (_SRC / "apps/kuaizhizao/services/inventory_service.py").read_text(
+        encoding="utf-8"
+    )
+    inventory_tree = ast.parse(inventory_source)
+    inventory_cls = next(
+        n for n in ast.walk(inventory_tree)
+        if isinstance(n, ast.ClassDef) and n.name == "InventoryService"
+    )
+    reverse_fn = next(
+        (
+            n
+            for n in inventory_cls.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and n.name == "reverse_production_receipt_posting"
+        ),
+        None,
+    )
+    assert reverse_fn is not None, "InventoryService 缺 reverse_production_receipt_posting"
+    reverse_segment = ast.get_source_segment(inventory_source, reverse_fn) or ""
+    assert "原入库流水缺少仓库或库位快照" in reverse_segment
+    decrease_calls = [
+        c
+        for c in ast.walk(reverse_fn)
+        if isinstance(c, ast.Call)
+        and isinstance(c.func, ast.Attribute)
+        and c.func.attr == "_decrease_stock_no_atomic"
+    ]
+    assert len(decrease_calls) == 1, "专用回冲 wrapper 必须且只能有一处原子扣减"
+    kwargs = {kw.arg: kw.value for kw in decrease_calls[0].keywords if kw.arg}
+    assert _expr_path(kwargs.get("serial_nos")) == "serial_nos"
+    assert _expr_path(kwargs.get("warehouse_id")) == "row.balance_warehouse_id"
+    assert _expr_path(kwargs.get("from_warehouse_id")) == "row.balance_warehouse_id"
+    assert _expr_path(kwargs.get("location_id")) == "row.location_id"
+    assert _expr_path(kwargs.get("location_code")) == "row.location_code"
+    location_scoped = kwargs.get("location_scoped")
+    assert isinstance(location_scoped, ast.Constant) and location_scoped.value is True

@@ -9,13 +9,44 @@ from apps.master_data.services.partner_price_tier_utils import normalize_tier_pr
 from infra.exceptions.exceptions import ValidationError
 
 
-def normalize_and_validate_material_defaults(defaults: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def normalize_material_default_trade_units(
+    defaults: Dict[str, Any],
+    base_unit: Optional[str],
+) -> Dict[str, Any]:
+    """把非空非主默认采购/销售单位归为主单位；空值与缺省保持原样。"""
+    out = deepcopy(defaults)
+    base = str(base_unit or "").strip()
+    if not base:
+        return out
+    for keys in (
+        ("defaultPurchaseUnit", "default_purchase_unit"),
+        ("defaultSaleUnit", "default_sale_unit"),
+    ):
+        for key in keys:
+            if key not in out:
+                continue
+            raw = out.get(key)
+            if raw is None:
+                continue
+            text = str(raw).strip()
+            if not text:
+                continue
+            if text != base:
+                out[key] = base
+    return out
+
+
+def normalize_and_validate_material_defaults(
+    defaults: Optional[Dict[str, Any]],
+    *,
+    base_unit: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
     if defaults is None:
         return None
     if not isinstance(defaults, dict):
         raise ValidationError("物料 defaults 须为对象")
 
-    out = deepcopy(defaults)
+    out = normalize_material_default_trade_units(defaults, base_unit)
     sale_method = str(out.get("salePriceMethod") or out.get("sale_price_method") or "fixed").strip()
     if sale_method not in ("fixed", "market", "tier"):
         sale_method = "fixed"

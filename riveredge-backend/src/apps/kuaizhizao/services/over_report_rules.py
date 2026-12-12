@@ -196,7 +196,7 @@ def max_completed_quantity_for_plan(plan_qty: Any, mode: str, value: Decimal) ->
     if md == OVER_REPORT_PERCENT:
         pct = clamp_over_report_value_for_mode(md, value)
         extra = plan * pct / Decimal("100")
-        return plan + extra.quantize(Decimal("0.01"))
+        return plan + extra.quantize(Decimal("0.000001"))
     return plan
 
 

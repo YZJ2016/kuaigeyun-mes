@@ -45,6 +45,11 @@ standard: 服务直接落 `apps.master_data.services.*_sync_service`，不走 ku
 | FE 配置 | `apps/master-data/{materialMultiUnit,materialBatchManage,warehouseLocationRef}SyncConfig.ts` + `pages/**/{materialMultiUnit,materialBatchManage,warehouseLocationRef}SyncFields.ts` |
 | FE 服务 | `apps/master-data/services/{material,warehouse}.ts`（`syncWarehousesFromSource` 为 NDJSON `apiRequestSyncNdjson` 版） |
 
+## 校验边界
+
+- 多单位入站同步的固定换算 `numerator` / `denominator` 必须是正整数；缺失、零、负数或小数在行级失败中明示，禁止再按 `1/1` 兜底写入。浮动换算不要求比例字段。
+- 物料表单/导入保存链路共用 `material_service._normalize_material_units_json` 的服务端校验；改同步映射时先把非法源值挡在行内，不要靠下游静默纠偏。
+
 ## 扩展点
 
 1. 新域：绑定模型类（表已按迁移模式建）+ service（继承 `master_data_sync_common` 工具函数）+ api 端点三元组（sync-binding GET/PUT、sync-from-source POST、sync-run-history GET）+ FE Modal/Config/Fields 三件套 + i18n `*Sync*` 键。

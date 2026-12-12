@@ -34,8 +34,7 @@ function headerFromDetail(
   picker_id?: number;
   picker_name?: string;
 } {
-  const raw =
-    detail.delivery_time ?? detail.picking_time ?? detail.delivery_date ?? detail.picking_date;
+  const raw = detail.delivery_time ?? detail.picking_time ?? detail.delivery_date;
   let delivery_time: string | undefined;
   if (raw != null && String(raw).trim()) {
     const parsed = dayjs(String(raw));

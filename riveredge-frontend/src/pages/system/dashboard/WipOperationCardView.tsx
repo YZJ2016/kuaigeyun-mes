@@ -8,7 +8,7 @@ import type { TFunction } from 'i18next';
 import type { ProcessProgressItem } from '../../../services/dashboard';
 import { getQuickEntryHeaderColors } from '../../../components/quick-entry/quickEntryGradients';
 import { useThemeStore } from '../../../stores/themeStore';
-import { formatQuantity } from '../../../utils/format';
+import { formatQuantity, formatWanCompactQuantity } from '../../../utils/format';
 
 type WipDeltaField = 'progress' | 'planned' | 'completed' | 'qualified' | 'unqualified';
 
@@ -216,7 +216,7 @@ export function WipOperationCardView({
             className="dashboard-wip-operation-card__main-value"
             onDone={clearDelta}
           >
-            {formatQuantity(item.planned_quantity)}
+            {formatWanCompactQuantity(item.planned_quantity)}
           </WipDeltaText>
           <div className="dashboard-wip-operation-card__main-label">
             {t('pages.dashboard.wipOperationTaskQty')}

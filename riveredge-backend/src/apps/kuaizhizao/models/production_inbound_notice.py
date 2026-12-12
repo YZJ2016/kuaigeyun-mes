@@ -45,7 +45,7 @@ class ProductionInboundNotice(BaseModel):
     semi_finished_goods_receipt_code = fields.CharField(max_length=50, null=True, description="半成品入库单编码")
     related_receipt_ids = fields.JSONField(null=True, description="关联入库单列表")
 
-    total_quantity = fields.DecimalField(max_digits=12, decimal_places=4, default=0, description="总数量")
+    total_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="总数量")
 
     notes = fields.TextField(null=True, description="备注")
     attachments = fields.JSONField(null=True, description="附件列表")

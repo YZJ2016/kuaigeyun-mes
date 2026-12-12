@@ -177,7 +177,7 @@ class SalesReviewService(AppBaseService):
 
         rule_code = get_canonical_rule_code("kuaizhizao-sales-review")
         if not rule_code:
-            raise ValidationError("订单评审页面未配置编码规则")
+            raise ValidationError("合同评审页面未配置编码规则")
         context = {}
         if review_date:
             context["review_date"] = (
@@ -415,7 +415,7 @@ class SalesReviewService(AppBaseService):
             tenant_id=tenant_id, id=review_id, deleted_at__isnull=True
         )
         if not row:
-            raise NotFoundError(f"订单评审单不存在: {review_id}")
+            raise NotFoundError(f"合同评审单不存在: {review_id}")
         if current_user:
             await assert_kuaizhizao_row_visible(
                 row,
@@ -648,7 +648,7 @@ class SalesReviewService(AppBaseService):
             tenant_id=tenant_id, id=review_id, deleted_at__isnull=True
         )
         if not row:
-            raise NotFoundError(f"订单评审单不存在: {review_id}")
+            raise NotFoundError(f"合同评审单不存在: {review_id}")
         await assert_kuaizhizao_row_visible(
             row,
             tenant_id=tenant_id,
@@ -730,7 +730,7 @@ class SalesReviewService(AppBaseService):
             tenant_id=tenant_id, id=review_id, deleted_at__isnull=True
         )
         if not row:
-            raise NotFoundError(f"订单评审单不存在: {review_id}")
+            raise NotFoundError(f"合同评审单不存在: {review_id}")
         await assert_kuaizhizao_row_visible(
             row,
             tenant_id=tenant_id,
@@ -775,7 +775,7 @@ class SalesReviewService(AppBaseService):
         )
         return {
             "success": True,
-            "message": f"已从报价单创建订单评审 {review.review_code}",
+            "message": f"已从报价单创建合同评审 {review.review_code}",
             "source_type": "quotation",
             "source_id": quotation_id,
             "sales_review": review.model_dump() if hasattr(review, "model_dump") else review,
@@ -842,7 +842,7 @@ class SalesReviewService(AppBaseService):
             tenant_id=tenant_id, id=review_id, deleted_at__isnull=True
         )
         if not row:
-            raise NotFoundError(f"订单评审单不存在: {review_id}")
+            raise NotFoundError(f"合同评审单不存在: {review_id}")
         if (row.status or "") not in EDITABLE_STATUSES:
             raise BusinessLogicError("仅草稿或已驳回状态可下达评审")
         items = await SalesReviewItem.filter(tenant_id=tenant_id, sales_review_id=review_id).count()
@@ -873,7 +873,7 @@ class SalesReviewService(AppBaseService):
             tenant_id=tenant_id, id=review_id, deleted_at__isnull=True
         )
         if not row:
-            raise NotFoundError(f"订单评审单不存在: {review_id}")
+            raise NotFoundError(f"合同评审单不存在: {review_id}")
         if (row.status or "") != "reviewing":
             raise BusinessLogicError("仅评审中状态可撤回下达")
         round_no = int(row.review_round or 0)
@@ -952,7 +952,7 @@ class SalesReviewService(AppBaseService):
             tenant_id=tenant_id, id=review_id, deleted_at__isnull=True
         )
         if not row:
-            raise NotFoundError(f"订单评审单不存在: {review_id}")
+            raise NotFoundError(f"合同评审单不存在: {review_id}")
         if (row.status or "") != "reviewing":
             raise BusinessLogicError("仅评审中状态可提交部门意见")
         await self._assert_dept_binding(tenant_id, code, current_user)
@@ -1022,7 +1022,7 @@ class SalesReviewService(AppBaseService):
             tenant_id=tenant_id, id=review_id, deleted_at__isnull=True
         )
         if not row:
-            raise NotFoundError(f"订单评审单不存在: {review_id}")
+            raise NotFoundError(f"合同评审单不存在: {review_id}")
         if (row.status or "") != "reviewing":
             raise BusinessLogicError("仅评审中状态可驳回")
         note = (reason or "").strip()
@@ -1147,7 +1147,7 @@ class SalesReviewService(AppBaseService):
             tenant_id=tenant_id, id=review_id, deleted_at__isnull=True
         )
         if not row:
-            raise NotFoundError(f"订单评审单不存在: {review_id}")
+            raise NotFoundError(f"合同评审单不存在: {review_id}")
         items = await self._load_items(tenant_id, review_id)
         can_push = (row.status or "") == "passed" and not row.sales_order_id and bool(items)
         reason = None
@@ -1269,7 +1269,7 @@ class SalesReviewService(AppBaseService):
             payment_terms=row.payment_cycle or row.settlement_method,
             currency_code=row.currency_code,
             exchange_rate=row.exchange_rate,
-            notes=row.remarks or f"由订单评审 {row.review_code} 下推",
+            notes=row.remarks or f"由合同评审 {row.review_code} 下推",
             attachments=row.attachments,
             items=so_items,
         )
@@ -1327,7 +1327,7 @@ class SalesReviewService(AppBaseService):
                         "已转订单",
                         actor.id,
                         op_name,
-                        "订单评审下推销售订单",
+                        "合同评审下推销售订单",
                     )
                 except Exception as exc:
                     logger.warning(
@@ -1349,7 +1349,7 @@ class SalesReviewService(AppBaseService):
                     target_name=sales_order_code,
                     relation_type="source",
                     relation_mode="push",
-                    relation_desc="订单评审下推销售订单",
+                    relation_desc="合同评审下推销售订单",
                 ),
                 created_by=actor.id,
             )

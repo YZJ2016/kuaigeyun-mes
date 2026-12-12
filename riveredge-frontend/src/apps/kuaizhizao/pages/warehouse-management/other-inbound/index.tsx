@@ -38,6 +38,7 @@ import {
   runDocumentBatchDelete,
 } from '../../../../../components/uni-batch';
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
+import { useUniTableListReturnState } from '../../../../../components/uni-table/useUniTableListReturnState';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
 import { MaterialUnitSelect } from '../../../../../components/material-unit-select';
@@ -201,6 +202,7 @@ function translateReasonTypeLabel(t: (key: string) => string, value: string | un
 }
 
 const OTHER_INBOUND_HOST_RESOURCE = 'kuaizhizao:other-inbound';
+const OTHER_INBOUND_LIST_PERSISTENCE_ID = 'apps.kuaizhizao.pages.warehouse-management.other-inbound-width-v5';
 
 function resolvePrimaryDefaultWarehouse(material: Material): { id: number; name: string } | null {
   const wh =
@@ -419,6 +421,9 @@ const OtherInboundPage: React.FC = () => {
   const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const navigate = useNavigate();
   const location = useLocation();
+  const listReturnState = useUniTableListReturnState({
+    pageKey: OTHER_INBOUND_LIST_PERSISTENCE_ID,
+  });
   const editRouteMatch = location.pathname.match(/\/other-inbound\/(\d+)\/edit$/);
   const editRouteId = editRouteMatch ? Number(editRouteMatch[1]) : null;
   const isEditPage =
@@ -1696,10 +1701,11 @@ const OtherInboundPage: React.FC = () => {
     <>
       <ListPageTemplate>
         <UniTable
+          listReturnState={listReturnState}
           headerTitle={t('app.kuaizhizao.warehouseOtherInbound.title')}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.otherInbound)}
-          columnPersistenceId="apps.kuaizhizao.pages.warehouse-management.other-inbound-width-v5"
+          columnPersistenceId={OTHER_INBOUND_LIST_PERSISTENCE_ID}
           actionRef={actionRef}
           rowKey="id"
           columns={columns}

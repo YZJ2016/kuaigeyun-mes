@@ -912,7 +912,7 @@ class FlowDataGenerateService:
                     child_qty = bom_line_required_quantity(
                         bom_item.quantity or Decimal("0"),
                         bom_item_base_quantity(bom_item),
-                        float(nqty),
+                        nqty,
                         bom_item.waste_rate or Decimal("0"),
                     )
                 except Exception:

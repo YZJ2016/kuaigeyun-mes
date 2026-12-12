@@ -26,6 +26,7 @@ def pull_line_field(line: Any, key: str, default: Any = None) -> Any:
 
 
 _OFFSET_MONEY = Decimal("0.01")
+_PURCHASE_ORDER_INFO_UNSET = object()
 
 
 def _offset_money(value: Any) -> Decimal:
@@ -39,6 +40,7 @@ def prepayment_offset_po_coverage_error(
     payable_by_po: Dict[int, Decimal],
     unlinked_payable: Decimal,
     offset_total: Decimal,
+    po_labels: Optional[Dict[int, str]] = None,
 ) -> Optional[str]:
     """预付抵扣与应付的采购订单配对。
 
@@ -46,6 +48,11 @@ def prepayment_offset_po_coverage_error(
     应付单没有采购订单时，可用任意剩余预付（含已挂其他订单的余额）。
     预付款单没有采购订单时，不能用来补已挂订单的应付。
     """
+    labels = po_labels or {}
+
+    def _po_label(po_id: int) -> str:
+        return str(labels.get(int(po_id)) or f"ID {int(po_id)}")
+
     for po_id, pay_amt in payable_by_po.items():
         prep_amt = prep_by_po.get(int(po_id), Decimal("0"))
         if _offset_money(prep_amt) < _offset_money(pay_amt):
@@ -55,7 +62,24 @@ def prepayment_offset_po_coverage_error(
                 and _offset_money(offset_total) == _offset_money(unlinked_prep)
             ):
                 return "预付款单未关联采购订单，不能抵扣已关联采购订单的应付单"
-            return "各采购订单下预付款抵扣合计须不少于同订单应付抵扣合计"
+            po_text = _po_label(int(po_id))
+            other_order_prep = sum(
+                (
+                    Decimal(amount)
+                    for prep_po_id, amount in prep_by_po.items()
+                    if int(prep_po_id) != int(po_id)
+                ),
+                Decimal("0"),
+            )
+            if _offset_money(prep_amt) == 0 and _offset_money(other_order_prep) > 0:
+                return (
+                    f"所选预付款属于其他采购订单，不能抵扣采购订单 {po_text} 的应付；"
+                    "请选择同订单预付款或拆单抵扣"
+                )
+            return (
+                f"采购订单 {po_text} 下同订单预付款抵扣合计 {_offset_money(prep_amt)} "
+                f"不足应付抵扣合计 {_offset_money(pay_amt)}，请调减该行抵扣金额"
+            )
     linked_payable_total = sum(
         (Decimal(amount) for amount in payable_by_po.values()),
         Decimal("0"),
@@ -64,6 +88,23 @@ def prepayment_offset_po_coverage_error(
     if _offset_money(unlinked_payable) > leftover:
         return "未关联采购订单的应付抵扣金额超过可用预付余额"
     return None
+
+
+async def purchase_order_labels_for_ids(
+    tenant_id: int, purchase_order_ids: Sequence[int]
+) -> Dict[int, str]:
+    """抵扣校验错误里使用的采购订单编码；只取当前租户订单。"""
+    ids = sorted({int(pid) for pid in purchase_order_ids if int(pid or 0) > 0})
+    if not ids:
+        return {}
+    from apps.kuaizhizao.models.purchase_order import PurchaseOrder
+
+    rows = await PurchaseOrder.filter(
+        tenant_id=tenant_id,
+        id__in=ids,
+        deleted_at__isnull=True,
+    ).all()
+    return {int(row.id): str(row.order_code or row.id) for row in rows}
 
 
 def coerce_pull_lines_for_validate(pull_lines: Sequence[Any]) -> List[Any]:
@@ -155,6 +196,8 @@ class PaymentPullService(AppBaseService[Payment]):
         *,
         payable: Any,
         reserved_unsettled: Decimal,
+        purchase_order_id: Optional[int] = None,
+        purchase_order_code: Optional[str] = None,
     ) -> Dict[str, Any]:
         pid = int(payable.id)
         code = str(payable.payable_code or pid)
@@ -169,6 +212,8 @@ class PaymentPullService(AppBaseService[Payment]):
             "quantity": float(total),
             "pushed_quantity": float(paid),
             "max_push_quantity": float(max_push),
+            "purchase_order_id": purchase_order_id,
+            "purchase_order_code": purchase_order_code,
         }
 
     async def _build_preview_items_for_payable(
@@ -177,6 +222,7 @@ class PaymentPullService(AppBaseService[Payment]):
         payable: Any,
         *,
         reserved_unsettled: Optional[Decimal] = None,
+        purchase_order_info: Any = _PURCHASE_ORDER_INFO_UNSET,
     ) -> List[Dict[str, Any]]:
         total = Decimal(str(payable.total_amount or 0))
         if total <= 0:
@@ -188,10 +234,30 @@ class PaymentPullService(AppBaseService[Payment]):
                 tenant_id, [pid], {pid: code}
             )
             reserved_unsettled = reserved_map.get(pid, Decimal("0"))
+        if purchase_order_info is _PURCHASE_ORDER_INFO_UNSET:
+            from apps.kuaicaiwu.services.payable_prepayment_apply_service import (
+                PayablePrepaymentApplyService,
+            )
+
+            purchase_order_id = await PayablePrepaymentApplyService().resolve_purchase_order_id_for_payable(
+                tenant_id, pid
+            )
+            purchase_order_labels = await purchase_order_labels_for_ids(
+                tenant_id, [int(purchase_order_id or 0)]
+            )
+            purchase_order_code = (
+                purchase_order_labels.get(int(purchase_order_id))
+                if purchase_order_id
+                else None
+            )
+        else:
+            purchase_order_id, purchase_order_code = purchase_order_info
         return [
             self._build_preview_item(
                 payable=payable,
                 reserved_unsettled=reserved_unsettled,
+                purchase_order_id=purchase_order_id,
+                purchase_order_code=purchase_order_code,
             )
         ]
 
@@ -379,14 +445,30 @@ class PaymentPullService(AppBaseService[Payment]):
         reserved_map = await self._sum_reserved_unsettled_by_payable(
             tenant_id, payable_ids, code_by_id
         )
+        from apps.kuaicaiwu.services.payable_prepayment_apply_service import (
+            PayablePrepaymentApplyService,
+        )
+
+        po_by_payable = await PayablePrepaymentApplyService().resolve_purchase_order_ids_for_payables(
+            tenant_id, payable_ids
+        )
+        po_labels = await purchase_order_labels_for_ids(
+            tenant_id,
+            [int(po_id) for po_id in po_by_payable.values() if po_id],
+        )
 
         rows: List[Dict[str, Any]] = []
         for payable in payables:
             pid = int(payable.id)
+            po_id = po_by_payable.get(pid)
             preview_items = await self._build_preview_items_for_payable(
                 tenant_id,
                 payable,
                 reserved_unsettled=reserved_map.get(pid, Decimal("0")),
+                purchase_order_info=(
+                    int(po_id) if po_id else None,
+                    po_labels.get(int(po_id)) if po_id else None,
+                ),
             )
             allowed, reason = self._derive_pull_capability(
                 source_allowed=self._payable_source_allowed(payable),
@@ -405,6 +487,8 @@ class PaymentPullService(AppBaseService[Payment]):
                     "payable_code": code,
                     "supplier_id": int(payable.supplier_id or 0) or None,
                     "supplier_name": payable.supplier_name,
+                    "purchase_order_id": int(po_id) if po_id else None,
+                    "purchase_order_code": po_labels.get(int(po_id)) if po_id else None,
                     "source_status": payable.status,
                     "review_status": payable.review_status,
                     "source_date": str(getattr(payable, "due_date", "") or ""),
@@ -1377,12 +1461,17 @@ class PaymentPullService(AppBaseService[Payment]):
             else:
                 unlinked_payable += amount
 
+        po_labels = await purchase_order_labels_for_ids(
+            tenant_id,
+            list(prep_by_po.keys()) + list(payable_by_po.keys()),
+        )
         coverage_error = prepayment_offset_po_coverage_error(
             prep_by_po=prep_by_po,
             unlinked_prep=unlinked_prep,
             payable_by_po=payable_by_po,
             unlinked_payable=unlinked_payable,
             offset_total=offset_total,
+            po_labels=po_labels,
         )
         if coverage_error:
             raise BusinessLogicError(coverage_error)
@@ -1732,12 +1821,17 @@ class PaymentPullService(AppBaseService[Payment]):
             else:
                 unlinked_payable += need
                 unlinked_payables.append(line)
+        po_labels = await purchase_order_labels_for_ids(
+            tenant_id,
+            list(prep_by_po.keys()) + list(payable_by_po.keys()),
+        )
         coverage_error = prepayment_offset_po_coverage_error(
             prep_by_po=prep_by_po,
             unlinked_prep=unlinked_prep,
             payable_by_po=payable_by_po,
             unlinked_payable=unlinked_payable,
             offset_total=offset_total,
+            po_labels=po_labels,
         )
         if coverage_error:
             raise ValidationError(coverage_error)

@@ -38,6 +38,8 @@ const InitWizardPage = React.lazy(() => import('../pages/init/wizard'));
 const TemplateSelectPage = React.lazy(() => import('../pages/init/template-select'));
 const QRCodeScanPage = React.lazy(() => import('../pages/qrcode/scan'));
 const DocsPage = React.lazy(() => import('../pages/docs'));
+const H5ApprovalMyPage = React.lazy(() => import('../pages/h5/approval/my'));
+const H5ApprovalDetailPage = React.lazy(() => import('../pages/h5/approval/detail'));
 
 /**
  * 延迟显示的 Fallback 组件
@@ -201,6 +203,10 @@ const SystemRoutes: React.FC = () => (
     <Route path="/init/template-select" element={<Suspense fallback={<PageSkeleton />}><TemplateSelectPage /></Suspense>} />
     <Route path="/qrcode/scan" element={<Suspense fallback={<PageSkeleton />}><QRCodeScanPage /></Suspense>} />
     <Route path="/docs" element={<Suspense fallback={<PageSkeleton />}><DocsPage /></Suspense>} />
+    {/* 响应式 H5 审批中心：受 AuthGuard 保护，但不渲染 PC BasicLayout */}
+    <Route path="/h5/approval" element={<Navigate to="/h5/approval/my" replace />} />
+    <Route path="/h5/approval/my" element={withSuspense(H5ApprovalMyPage)} />
+    <Route path="/h5/approval/detail" element={withSuspense(H5ApprovalDetailPage)} />
     {/* 组织入口唯一真源：/{tenantDomain}（须排在单段静态公开路由之后） */}
     <Route path="/:tenantDomain" element={<TenantDomainLoginRoute />} />
 

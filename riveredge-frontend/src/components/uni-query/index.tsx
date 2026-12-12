@@ -24,6 +24,7 @@ import { QuickFilters } from './QuickFilters';
 import { AdvancedFilters } from './AdvancedFilters';
 import type { FilterGroup, FilterConfigData } from './types';
 import { convertFiltersToApiParams } from './filterUtils';
+import { resolveRestoredSearchFormValues } from './listReturnFormRestore';
 import {
   mergeColumnFilters,
   parseColumnFiltersParam,
@@ -498,6 +499,16 @@ interface QuerySearchModalProps {
   onSearchParamsApplied?: () => void;
   /** 内置钉住 Tab 只从该列 valueEnum 生成（与 UniTable pinnedTabsField 一致；支持多列） */
   pinnedTabsField?: string | string[];
+  /**
+   * 列表返回状态中央恢复的快照查询（spec 273 视觉回填）。
+   * 仅来源于身份守卫后的恢复链路；弹窗表单首次挂载时一次性回填，
+   * 用户随后手工修改不覆盖，重置后也不复活。
+   */
+  listReturnRestoreQuery?: Record<string, unknown>;
+  /** 与工具栏一致的全量重置回调（清除返回状态快照并回到第 1 页） */
+  onReset?: () => void;
+  /** 外部工具栏重置时递增，同步清空弹窗表单 */
+  searchResetEpoch?: number;
 }
 
 const BUILTIN_LIFECYCLE_STAGE_SEARCH_PREFIX = '__builtin__:lifecycle-stage:';
@@ -671,10 +682,40 @@ export const QuerySearchModal: React.FC<QuerySearchModalProps> = ({
   searchParamsRef,
   onSearchParamsApplied,
   pinnedTabsField,
+  listReturnRestoreQuery,
+  onReset,
+  searchResetEpoch = 0,
 }) => {
   const { t } = useTranslation();
   const searchFormRef = useRef<ProFormInstance>();
   const searchButtonRef = useRef<HTMLButtonElement>(null);
+  /**
+   * 视觉回填一次性守卫：onInit 在表单每次挂载都会触发，
+   * 但恢复快照只允许在弹窗表单首次挂载时回填一次——
+   * 用户随后手工修改不得被覆盖，清空/重置后不得复活。
+   * 回填源走 ref 每帧同步（而非首帧闭包）：重置清空快照后首次打开不得复活旧值，
+   * 会话内新提交的条件也应如实呈现。
+   */
+  const restoreAppliedRef = useRef(false);
+  const restoreSourceRef = useRef({ query: listReturnRestoreQuery, columns });
+  restoreSourceRef.current = { query: listReturnRestoreQuery, columns };
+  const handleSearchFormInit = useCallback(() => {
+    if (restoreAppliedRef.current) return;
+    restoreAppliedRef.current = true;
+    const { query, columns: currentColumns } = restoreSourceRef.current;
+    const restored = resolveRestoredSearchFormValues(query, currentColumns);
+    if (restored && searchFormRef.current) {
+      searchFormRef.current.setFieldsValue(restored);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!searchResetEpoch) return;
+    restoreAppliedRef.current = true;
+    searchFormRef.current?.resetFields?.();
+    setQuickFilters({});
+    setFilterGroups([]);
+  }, [searchResetEpoch]);
   const location = useLocation();
   const { message: messageApi } = App.useApp();
   const queryClient = useQueryClient();
@@ -1146,40 +1187,35 @@ export const QuerySearchModal: React.FC<QuerySearchModalProps> = ({
    */
   const handleReset = useCallback(async () => {
     try {
-      // ⭐ 最佳实践：清空搜索表单
+      restoreAppliedRef.current = true;
+      // 清空高级搜索弹窗表单与筛选分组
       searchFormRef.current?.resetFields();
-      
-      // ⭐ 最佳实践：清空 ProTable 表单
+      setQuickFilters({});
+      setFilterGroups([]);
+
+      if (onReset) {
+        // 统一委托给 UniTable.handleSearchReset：清除列表返回快照、写入 {} 防止旧快照复活、并回到第 1 页。
+        onReset();
+        return;
+      }
+
       if (formRef.current) {
         formRef.current.resetFields();
       }
-      
-      // ⭐ 最佳实践：清空 searchParamsRef
       if (searchParamsRef) {
-        commitListPageSearchParams(searchParamsRef, undefined, onSearchParamsApplied);
+        // 必须提交 {} 而非 undefined：undefined 会触发首帧返回快照重新灌入。
+        commitListPageSearchParams(searchParamsRef, {}, onSearchParamsApplied);
       }
-      
-      // ⭐ 筛选功能：清空筛选条件
-      setQuickFilters({});
-      setFilterGroups([]);
-      
-      // ⭐ 最佳实践：等待表单重置完成后再触发 reload
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => {
-          setTimeout(() => {
-            resolve();
-          }, 50);
-        });
-      });
-      
-      // ⭐ 最佳实践：触发 ProTable 重新查询
-      if (actionRef.current) {
+
+      if (actionRef.current?.reloadAndRest) {
+        actionRef.current.reloadAndRest();
+      } else if (actionRef.current) {
         actionRef.current.reload();
       }
     } catch (error) {
       console.error('重置失败:', error);
     }
-  }, [formRef, searchParamsRef, actionRef, onSearchParamsApplied]);
+  }, [formRef, searchParamsRef, actionRef, onReset, onSearchParamsApplied]);
 
   /**
    * 处理保存搜索条件（最佳实践：统一空值过滤）
@@ -1638,6 +1674,7 @@ export const QuerySearchModal: React.FC<QuerySearchModalProps> = ({
                     formRef={searchFormRef}
                     submitter={false}
                     style={{ padding: '0 8px' }}
+                    onInit={handleSearchFormInit}
                   >
                     <Row gutter={16}>
                       {searchableColumns.map((column, index) => {
@@ -2712,10 +2749,14 @@ interface QuerySearchButtonProps {
    * 由 UniTable 在每次全量重置时递增，用于刷新钉住条件激活态（searchParamsRef 为 ref，变更不触发子组件渲染）。
    */
   pinnedSearchUiEpoch?: number;
+  /** 外部工具栏重置时递增，透传给 QuerySearchModal 同步清空弹窗表单 */
+  searchResetEpoch?: number;
   /** searchParamsRef 提交后回调（UniTable 用于刷新钉住 Tab 激活态） */
   onSearchParamsApplied?: () => void;
   /** 内置钉住 Tab 只从该列 valueEnum 生成（与 UniTable pinnedTabsField 一致；支持多列） */
   pinnedTabsField?: string | string[];
+  /** 列表返回状态中央恢复的快照查询（spec 273 视觉回填）；透传给 QuerySearchModal */
+  listReturnRestoreQuery?: Record<string, unknown>;
 }
 
 /**
@@ -2729,8 +2770,10 @@ export const QuerySearchButton: React.FC<QuerySearchButtonProps> = ({
   showReset = true,
   onReset: onResetProp,
   pinnedSearchUiEpoch = 0,
+  searchResetEpoch = 0,
   onSearchParamsApplied,
   pinnedTabsField,
+  listReturnRestoreQuery,
 }) => {
   const { t, i18n } = useTranslation();
   const location = useLocation();
@@ -3373,6 +3416,9 @@ export const QuerySearchButton: React.FC<QuerySearchButtonProps> = ({
         searchParamsRef={searchParamsRef}
         onSearchParamsApplied={onSearchParamsApplied}
         pinnedTabsField={pinnedTabsField}
+        listReturnRestoreQuery={listReturnRestoreQuery}
+        onReset={onResetProp}
+        searchResetEpoch={searchResetEpoch}
       />
     </>
   );

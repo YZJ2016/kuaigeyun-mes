@@ -58,13 +58,13 @@ def bom_line_unit_quantity(quantity: Decimal, base_quantity: Optional[Decimal] =
 def bom_line_required_quantity(
     quantity: Decimal,
     base_quantity: Optional[Decimal],
-    parent_qty: float,
+    parent_qty: Any,
     waste_rate: Decimal = Decimal("0"),
-) -> float:
-    """子件实际需求 = (行用量/基准数量) × 父件数量 × (1 + 损耗率%)。"""
+) -> Decimal:
+    """子件实际需求 = (行用量/基准数量) × 父件数量 × (1 + 损耗率%)，全程 Decimal。"""
     unit = bom_line_unit_quantity(quantity, base_quantity)
     waste = Decimal(str(waste_rate or 0))
-    return float(unit * Decimal(str(parent_qty)) * (Decimal("1") + waste / Decimal("100")))
+    return unit * Decimal(str(parent_qty)) * (Decimal("1") + waste / Decimal("100"))
 
 
 def bom_line_required_quantity_decimal(
@@ -303,7 +303,7 @@ async def get_bom_items_by_material_id(
 async def calculate_material_requirements_from_bom(
     tenant_id: int,
     material_id: int,
-    required_quantity: float,
+    required_quantity: Any,
     only_approved: bool = True,
     as_of_date: Optional[datetime] = None,
     variant_attributes: Optional[Dict[str, Any]] = None,
@@ -366,10 +366,10 @@ async def calculate_material_requirements_from_bom(
                     "material_name": item.get("material_name", ""),
                     "source_type": item.get("source_type"),
                     "issue_method": item.get("issue_method"),
-                    "required_quantity": 0.0,
+                    "required_quantity": Decimal("0"),
                     "unit": item.get("unit", ""),
                 }
-            by_component[mid]["required_quantity"] += float(item.get("required_quantity", 0))
+            by_component[mid]["required_quantity"] += Decimal(str(item.get("required_quantity", 0) or 0))
 
         requirements = []
         for req in by_component.values():
@@ -389,8 +389,8 @@ async def calculate_material_requirements_from_bom(
                 ),
                 gross_requirement=req["required_quantity"],
                 net_requirement=req["required_quantity"],
-                available_inventory=0.0,
-                planned_receipt=0.0,
+                available_inventory=Decimal("0"),
+                planned_receipt=Decimal("0"),
                 unit=req["unit"] or "",
                 lead_time=0,
                 issue_method=im,
@@ -454,8 +454,8 @@ async def calculate_material_requirements_from_bom(
             ),
             gross_requirement=gross_requirement,
             net_requirement=gross_requirement,  # 暂时不考虑库存和计划入库
-            available_inventory=0.0,  # TODO: 从库存系统获取
-            planned_receipt=0.0,  # TODO: 从计划系统获取
+            available_inventory=Decimal("0"),  # TODO: 从库存系统获取
+            planned_receipt=Decimal("0"),  # TODO: 从计划系统获取
             unit=item.unit,
             lead_time=0,  # TODO: 从物料主数据获取
             issue_method=resolve_issue_method(

@@ -8,7 +8,7 @@ from typing import Optional, Protocol, Sequence
 
 from infra.exceptions.exceptions import BusinessLogicError, ValidationError
 
-_QTY_EPS = Decimal("0.0001")
+_QTY_EPS = Decimal("0.000001")
 
 
 class LocationLookup(Protocol):

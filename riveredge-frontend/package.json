@@ -8,7 +8,7 @@
         "dev": "cross-env VITE_HOST=0.0.0.0 vite",
         "dev:monolithic": "vite",
         "dev:saas": "vite",
-        "build": "cross-env NODE_OPTIONS=--max-old-space-size=8192 vite build && node scripts/move-dist.js",
+        "build": "cross-env NODE_OPTIONS=--max-old-space-size=12288 vite build && node scripts/move-dist.js",
         "build:no-move": "cross-env NODE_OPTIONS=--max-old-space-size=8192 vite build",
         "build:analyze": "cross-env ANALYZE=1 NODE_OPTIONS=--max-old-space-size=8192 vite build",
         "build:16g": "cross-env NODE_OPTIONS=--max-old-space-size=16384 vite build && node scripts/move-dist.js",

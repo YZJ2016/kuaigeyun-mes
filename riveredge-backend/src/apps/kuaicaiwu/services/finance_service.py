@@ -729,6 +729,22 @@ class PayableService(AppBaseService[Payable]):
             tenant_id=tenant_id, payable_id=payable_id, deleted_at__isnull=True,
         ).exists():
             raise BusinessLogicError("已有收票或关联采购发票的应付单不能删除，请先处理发票")
+        from apps.kuaizhizao.models.document_relation import DocumentRelation
+
+        inv_rel_ids = list(
+            await DocumentRelation.filter(
+                tenant_id=tenant_id,
+                source_type="payable",
+                source_id=payable_id,
+                target_type="purchase_invoice",
+            ).values_list("target_id", flat=True)
+        )
+        if inv_rel_ids and await PurchaseInvoice.filter(
+            tenant_id=tenant_id,
+            id__in=[int(iid) for iid in inv_rel_ids if iid],
+            deleted_at__isnull=True,
+        ).exists():
+            raise BusinessLogicError("已有收票或关联采购发票的应付单不能删除，请先处理发票")
         from apps.kuaicaiwu.services.purchase_receipt_finance_pull_lines import (
             resolve_purchase_receipt_id_from_payable,
         )

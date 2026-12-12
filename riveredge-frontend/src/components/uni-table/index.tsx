@@ -240,6 +240,15 @@ import {
   readPersistedTableZebraStripe,
   writePersistedTableZebraStripe,
 } from './uniTableZebraPreference'
+import {
+  useUniTableListReturnState,
+  type UniTableListReturnStateController,
+} from './useUniTableListReturnState'
+import {
+  resolveUniTableAutoListReturnPageKey,
+  resolveUniTableEffectiveListReturnState,
+  shouldAutoEnableUniTableListReturnState,
+} from './uniTableListReturnAuto'
 
 export { readPersistedUniTableViewType, uniTableViewTypePreferencePath } from './uniTableViewPreference'
 
@@ -753,6 +762,15 @@ export type UniTableRequestMeta = {
   purpose: 'display' | 'prefetch'
 }
 
+/**
+ * 页面侧 actionRef 的 UniTable 扩展能力。
+ * `reload` 仍是 mutation 后的强刷新；`reloadFromCommittedTanstackCache` 只用于
+ * 调用方已把权威结果精确写回当前 query cache 后的无网络重绘。
+ */
+export type UniTableActionType = ActionType & {
+  reloadFromCommittedTanstackCache: (...args: any[]) => Promise<void>
+}
+
 export interface UniTableProps<T extends Record<string, any> = Record<string, any>>
   extends Omit<ProTableProps<T, any>, 'request'> {
   /**
@@ -836,6 +854,22 @@ export interface UniTableProps<T extends Record<string, any> = Record<string, an
   searchResetSeed?: Record<string, unknown> | (() => Record<string, unknown>)
   /** 搜索重置完成后回调（同步外部期间控件等） */
   onSearchReset?: () => void
+  /**
+   * 列表返回状态控制器（useUniTableListReturnState）。
+   * 只持久化页码 + 查询快照；分组、视图类型、列显隐/列宽各有独立偏好通道。
+   *
+   * **通常不需要显式传入**：只要给出稳定 `columnPersistenceId`，组件会自动创建共享
+   * controller（pageKey = trim 后的 columnPersistenceId）。显式传入时优先使用
+   * （非标 initialState / 分组偏好等场景），内部自动 controller 同时关闭，不会双重写快照。
+   */
+  listReturnState?: UniTableListReturnStateController
+  /**
+   * 显式关闭自动列表返回状态（opt-out）。
+   * 仅用于有明确证据的例外：嵌入弹窗/抽屉内的管理表、按父记录过滤的子表、
+   * 不存在「离开列表后返回继续查询」语义的非列表表。无 columnPersistenceId 的表
+   * 本就不会启用，不需要传本 prop。
+   */
+  disableListReturnState?: boolean
   /**
    * 是否启用行选择（默认：false）
    */
@@ -1408,7 +1442,7 @@ export interface UniTableProps<T extends Record<string, any> = Record<string, an
 }
 
 /** @see 文件顶部 JSDoc 分层（uni-search / uni-view / uni-batch / uni-import 等） */
-export function UniTable<T extends Record<string, any> = Record<string, any>>({
+function UniTableCore<T extends Record<string, any> = Record<string, any>>({
   request,
   columns,
   headerTitle,
@@ -1424,6 +1458,8 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
   afterSearchButtons,
   searchResetSeed,
   onSearchReset,
+  listReturnState,
+  disableListReturnState = false,
   enableRowSelection = false,
   onRowSelectionChange,
   onTableDataChange,
@@ -1655,12 +1691,47 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     useProTableSearch()
   const searchParamsRef = (externalSearchParamsRef ||
     hookSearchParamsRef) as React.MutableRefObject<Record<string, any> | undefined>
-  // 模糊搜索关键词状态（深链 ?keyword= 首帧即显示，避免闪空）
-  const [fuzzySearchKeyword, setFuzzySearchKeyword] = useState<string>(() =>
-    (new URLSearchParams(location.search || '').get('keyword') || '').trim(),
-  )
+
+  /**
+   * 列表返回状态中央下沉（spec 273 D9）：
+   * - hook 无条件调用；enabled 为 false 时内部读写全 no-op，不产生存储读写。
+   * - 显式 controller 优先；仅当页面未显式接线、未 opt-out、且有稳定 columnPersistenceId 时，
+   *   内部自动 controller 生效（pageKey = trim 后的 columnPersistenceId）。
+   * - 组件内所有恢复/写快照/重置只认 effectiveListReturnState，禁止再直接读 listReturnState prop。
+   */
+  const autoListReturnPageKey = resolveUniTableAutoListReturnPageKey(columnPersistenceId)
+  const autoListReturnEnabled = shouldAutoEnableUniTableListReturnState({
+    pageKey: autoListReturnPageKey,
+    hasExplicitController: listReturnState != null,
+    disableListReturnState,
+  })
+  const autoListReturnState = useUniTableListReturnState({
+    pageKey: autoListReturnPageKey,
+    enabled: autoListReturnEnabled,
+  })
+  const effectiveListReturnState = resolveUniTableEffectiveListReturnState({
+    explicitController: listReturnState,
+    autoController: autoListReturnState,
+    autoEnabled: autoListReturnEnabled,
+  })
+
+  const listReturnSnapshot = effectiveListReturnState?.enabled
+    ? effectiveListReturnState.getSnapshot()
+    : undefined
+  const listReturnInitialQuery = listReturnSnapshot?.query
+  // 首帧恢复已提交查询；{} 代表用户曾主动清空，不能用快照覆盖。
+  if (listReturnInitialQuery && searchParamsRef.current === undefined) {
+    searchParamsRef.current = { ...listReturnInitialQuery }
+  }
+  // 模糊搜索关键词状态（深链 ?keyword= 优先；否则读返回快照，首帧即显示，避免闪空）
+  const [fuzzySearchKeyword, setFuzzySearchKeyword] = useState<string>(() => {
+    const urlKeyword = (new URLSearchParams(location.search || '').get('keyword') || '').trim()
+    return urlKeyword || (effectiveListReturnState?.enabled ? effectiveListReturnState.getKeyword() : '')
+  })
   /** 递增以使 QuerySearchButton 重算钉住条件激活态（searchParamsRef 变更不触发渲染） */
   const [pinnedSearchUiEpoch, setPinnedSearchUiEpoch] = useState(0)
+  /** 递增以同步重置高级搜索弹窗表单，避免工具栏重置后再次打开回显旧条件 */
+  const [searchResetEpoch, setSearchResetEpoch] = useState(0)
   // 防抖定时器引用
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null)
   /** UniPush「转到」等深链：已应用的 pathname+keyword，避免重置搜索后被 URL 反复灌入 */
@@ -1761,6 +1832,8 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
 
   /** mutation / 工具栏 refresh 后的下一次 request 必须绕过 TanStack fresh 短路 */
   const forceFreshNextRequestRef = useRef(false)
+  /** 调用方已精确 patch 当前 query cache 后，下一次 request 只重绘该缓存，不触发网络强刷新 */
+  const committedCacheNextRequestRef = useRef(false)
   /** 丢弃过期 in-flight 响应时，避免 ProTable 被旧 request 返回值覆盖 */
   const lastCommittedRequestResultRef = useRef<{
     data?: T[]
@@ -1773,6 +1846,18 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     dropUniTableTanstackCache()
     return (nativeTableActionRef.current?.reload as any)?.(...args)
   }, [dropUniTableTanstackCache])
+
+  const reloadFromCommittedTanstackCache = useCallback((...args: any[]) => {
+    const nativeReload = nativeTableActionRef.current?.reload as any
+    if (!nativeReload) return Promise.resolve()
+    committedCacheNextRequestRef.current = true
+    try {
+      return nativeReload(...args)
+    } catch (error) {
+      committedCacheNextRequestRef.current = false
+      throw error
+    }
+  }, [])
 
   const reloadAndRestWithTanstackCacheBust = useCallback((...args: any[]) => {
     forceFreshNextRequestRef.current = true
@@ -1909,6 +1994,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     columnsForPinyinSearch,
     resolvedTanstackQuery,
     skipFuzzyPinyinClientFilter,
+    listReturnState: effectiveListReturnState,
   })
   requestRuntimeRef.current = {
     showLoading,
@@ -1917,6 +2003,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     columnsForPinyinSearch,
     resolvedTanstackQuery,
     skipFuzzyPinyinClientFilter,
+    listReturnState: effectiveListReturnState,
   }
 
   // 站点日期格式（用于表格日期列展示，变更时触发列重新计算）
@@ -2800,6 +2887,16 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
 
   /** 重置模糊关键词与表单筛选条件并刷新列表（与搜索条「重置」一致） */
   const handleSearchReset = useCallback(() => {
+    if (effectiveListReturnState?.enabled) {
+      try {
+        // 先清查询快照；清除失败时不得继续用空条件刷新，避免旧快照在返回时复活。
+        // 只清 querySnapshot：分组、视图类型、列显隐/列宽不随搜索重置。
+        effectiveListReturnState.clearQuerySnapshot()
+      } catch (error) {
+        effectiveListReturnState.reportError(error)
+        return
+      }
+    }
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current)
       debounceTimerRef.current = null
@@ -2812,6 +2909,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     searchParamsRef.current =
       seed && Object.keys(seed).length > 0 ? { ...seed } : {}
     setPinnedSearchUiEpoch((e) => e + 1)
+    setSearchResetEpoch((e) => e + 1)
     try {
       formRef.current?.resetFields?.()
     } catch {
@@ -2819,7 +2917,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     }
     onSearchReset?.()
     reloadAndRestWithTanstackCacheBust()
-  }, [onSearchReset, reloadAndRestWithTanstackCacheBust, searchResetSeed])
+  }, [effectiveListReturnState, onSearchReset, reloadAndRestWithTanstackCacheBust, searchResetSeed])
 
   /**
    * 组件卸载：清搜索/loading 防抖；列/视图偏好防抖改为立即 flush，禁止丢弃未上传的账号偏好
@@ -2895,10 +2993,11 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       ...inner,
       reload: (...args: any[]) => reloadWithTanstackCacheBust(...args),
       reloadAndRest: (...args: any[]) => reloadAndRestWithTanstackCacheBust(...args),
+      reloadFromCommittedTanstackCache: (...args: any[]) => reloadFromCommittedTanstackCache(...args),
       resetSearch: () => handleSearchReset(),
       clearSelected: () => clearAllRowSelection(),
     } as ActionType
-  }, [outwardActionRef, reloadWithTanstackCacheBust, reloadAndRestWithTanstackCacheBust, handleSearchReset, clearAllRowSelection])
+  }, [outwardActionRef, reloadWithTanstackCacheBust, reloadAndRestWithTanstackCacheBust, reloadFromCommittedTanstackCache, handleSearchReset, clearAllRowSelection])
 
   /**
    * 表格数据请求（核心性能路径）
@@ -2930,6 +3029,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       columnsForPinyinSearch: livePinyinCols,
       resolvedTanstackQuery: tq,
       skipFuzzyPinyinClientFilter: liveSkipFuzzyPinyinClientFilter,
+      listReturnState: liveListReturnState,
     } = requestRuntimeRef.current
 
     if (liveShowLoading && liveLoadingDelay > 0) {
@@ -2981,10 +3081,29 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
           total: rows.length,
         })
       }
+
+      if (liveListReturnState?.enabled) {
+        if (liveListReturnState.hasReadError()) {
+          return { data: [], success: false, total: 0 }
+        }
+        try {
+          // 展示请求先写页码 + 查询快照；写失败不发起/返回本次列表成功结果，
+          // 否则用户会误以为返回状态已经保存。prefetch 不经过 handleRequest，不会写入。
+          liveListReturnState.writeQuerySnapshot(params.current ?? 1, searchFormValues)
+        } catch (error) {
+          liveListReturnState.reportError(error)
+          return { data: [], success: false, total: 0 }
+        }
+      }
+
       let result: Awaited<ReturnType<typeof runRequest>>
       const forceFresh = forceFreshNextRequestRef.current
       if (forceFresh) {
         forceFreshNextRequestRef.current = false
+      }
+      const useCommittedCache = committedCacheNextRequestRef.current
+      if (useCommittedCache) {
+        committedCacheNextRequestRef.current = false
       }
 
       if (tq?.queryKeyPrefix && tq.queryKeyPrefix.length > 0) {
@@ -3007,12 +3126,20 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
 
         const fetchOpts = {
           queryKey: [...fullQueryKey],
-          queryFn: runRequest,
+          // TanStack 会把 QueryFunctionContext 传给裸 queryFn；这里显式固定 display 意图，
+          // 避免上下文对象被误当 UniTableRequestMeta 传给页面 request。
+          queryFn: () => runRequest({ purpose: 'display' }),
           staleTime: staleTimeMs,
           gcTime: gcTimeMs,
         } as const
 
-        if (forceFresh) {
+        if (useCommittedCache) {
+          const committed = queryClient.getQueryData(fullQueryKey) as
+            | Awaited<ReturnType<typeof runRequest>>
+            | undefined
+          // 该路径只用于调用方已写回权威缓存后的重绘；缓存不存在时才按普通 fetch 取数。
+          result = committed ?? await queryClient.fetchQuery(fetchOpts)
+        } else if (forceFresh) {
           result = await queryClient.fetchQuery({
             ...fetchOpts,
             staleTime: 0,
@@ -3051,6 +3178,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
 
         if (
           tq.prefetchNextPage &&
+          !useCommittedCache &&
           !skipPrefetchForPinyin &&
           result &&
           typeof result.total === 'number' &&
@@ -3696,6 +3824,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     })
   }, [currentPageSize, tableId, syncTablePreference])
 
+  const listReturnInitialPage = listReturnSnapshot?.page
   const memoizedPagination = React.useMemo(() => {
     if (restProps.pagination === false) return false
 
@@ -3706,6 +3835,14 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
     // 页面 pagination.defaultPageSize: 20 是历史分叉，会盖掉站点「表格默认每页条数」；忽略之。
     // 意图覆盖请用 UniTable 的 defaultPageSize prop。
     delete restPagination.defaultPageSize
+
+    const restoredDefaultCurrent =
+      listReturnInitialPage != null &&
+      listReturnInitialPage > 1 &&
+      restPagination.defaultCurrent == null &&
+      restPagination.current == null
+        ? listReturnInitialPage
+        : undefined
 
     const restSizeChanger = restPagination.showSizeChanger
     const hasCustomPageSizeOptions =
@@ -3727,6 +3864,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       showTotal: (total: number, range: [number, number]) =>
         t('components.uniTable.paginationTotal', { total, start: range[0], end: range[1] }),
       ...restPagination,
+      ...(restoredDefaultCurrent != null ? { defaultCurrent: restoredDefaultCurrent } : {}),
       // 受控 pageSize：本表云端条数优先于站点默认；改条数写入 ui.tables[tableId].pageSize
       pageSize: currentPageSize,
       onChange: (page: number, size: number) => {
@@ -3738,7 +3876,7 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
         restOnShowSizeChange?.(page, size)
       },
     }
-  }, [commitTablePageSize, currentPageSize, t, restProps.pagination])
+  }, [commitTablePageSize, currentPageSize, t, restProps.pagination, listReturnInitialPage])
   const effectiveTableAlertRender = (restProps as any).tableAlertRender ?? false
   const restTableVirtual = (restProps as any).virtual === true
   const restTableScrollY = (restProps as any).scroll?.y
@@ -4251,8 +4389,12 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
           actionRef: outwardActionRef as React.MutableRefObject<ActionType>,
           searchParamsRef,
           pinnedSearchUiEpoch,
+          searchResetEpoch,
           onSearchParamsApplied: () => setPinnedSearchUiEpoch((e) => e + 1),
           pinnedTabsField,
+          // 中央视觉回填（spec 273）：身份守卫后的恢复查询随请求生效，
+          // 弹窗表单首次挂载时一次性回填；身份不匹配时 getSnapshot 已返回 undefined。
+          listReturnRestoreQuery: listReturnInitialQuery,
         }}
         afterSearch={afterSearchButtons}
         showReset={!isMobile && (showFuzzySearch || showAdvancedSearch)}
@@ -4274,8 +4416,10 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       handleFuzzySearch,
       handleSearchReset,
       isMobile,
+      listReturnInitialQuery,
       onCreate,
       pinnedSearchUiEpoch,
+      searchResetEpoch,
       pinnedTabsField,
       processedColumns,
       searchParamsRef,
@@ -5205,6 +5349,13 @@ export function UniTable<T extends Record<string, any> = Record<string, any>>({
       )}
     </>
   )
+}
+
+export function UniTable<T extends Record<string, any> = Record<string, any>>(
+  props: UniTableProps<T>,
+) {
+  const listIdentityKey = resolveUniTableAutoListReturnPageKey(props.columnPersistenceId)
+  return <UniTableCore key={listIdentityKey || undefined} {...props} />
 }
 
 export default UniTable

@@ -32,7 +32,7 @@ export async function loadFinancePullCandidatePage<T extends object>(
   scope: string | undefined,
   isSelectable: (row: T) => boolean,
   fetch: (api: FinancePullCandidateHttpParams) => Promise<{ data?: T[]; total?: number }>,
-  options?: { supplierId?: number; serverPaginate?: boolean },
+  options?: { supplierId?: number; serverPaginate?: boolean; rowFilter?: (row: T) => boolean },
 ): Promise<UniPullQueryLoadResult<T>> {
   const http = toUniPullQueryHttpParams(
     options?.serverPaginate
@@ -55,6 +55,9 @@ export async function loadFinancePullCandidatePage<T extends object>(
   let rows = res.data ?? [];
   if (supplierId != null && supplierId > 0) {
     rows = filterFinancePullRowsBySupplier(rows as FinancePullCandidateRow[], supplierId) as T[];
+  }
+  if (options?.rowFilter) {
+    rows = rows.filter(options.rowFilter);
   }
   if (options?.serverPaginate) {
     const filtered = filterByPullScope(rows, scope, isSelectable);

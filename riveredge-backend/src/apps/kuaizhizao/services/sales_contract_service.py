@@ -2708,7 +2708,7 @@ class SalesContractService(AppBaseService[SalesContract]):
             material_id: int,
             material_code: str,
             material_name: str,
-            qty: float,
+            qty: Decimal,
             delivery_date,
             *,
             populate_bom_lines: bool = False,
@@ -2735,7 +2735,7 @@ class SalesContractService(AppBaseService[SalesContract]):
                 wo_pool[key]["earliest_delivery"] = delivery_date
 
         for it, qty_dec in plan:
-            qty = float(qty_dec)
+            qty = qty_dec
             delivery_date = it.delivery_date or contract.contract_date
             bom = await get_bom_by_material_id(
                 tenant_id=tenant_id,
@@ -2770,7 +2770,7 @@ class SalesContractService(AppBaseService[SalesContract]):
                             req["material_id"],
                             req["material_code"],
                             req["material_name"],
-                            float(req["required_quantity"]),
+                            req["required_quantity"],
                             delivery_date,
                             populate_bom_lines=True,
                         )

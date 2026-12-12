@@ -32,7 +32,7 @@ class WorkOrderBomLine(BaseModel):
     unit = fields.CharField(max_length=50, null=True, description="单位")
 
     required_quantity = fields.DecimalField(
-        max_digits=14, decimal_places=4, default=0, description="应发量"
+        max_digits=20, decimal_places=6, default=0, description="应发量"
     )
     batch_no = fields.CharField(max_length=100, null=True, description="批号")
     bom_version = fields.CharField(max_length=20, null=True, description="BOM版本")

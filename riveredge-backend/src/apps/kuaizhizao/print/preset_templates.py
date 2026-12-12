@@ -281,6 +281,241 @@ _FUND_TRANSFER_PRINT_STUB = {
     "is_default": True,
 }
 
+_RECEIVABLE_PRINT_STUB = {
+    "name": "应收单",
+    "code": "RECEIVABLE_PRINT",
+    "type": "html",
+    "description": "快财务预置打印模板：应收单（朴素黑白）",
+    "content": build_a4_document(
+        title="应收单",
+        info_items=[
+            ("应收单号", "receivable_code"),
+            ("客户", "customer_name"),
+            ("业务日期", "business_date"),
+            ("到期日期", "due_date"),
+            ("来源类型", "source_type"),
+            ("来源单号", "source_code"),
+            ("应收总金额", "total_amount"),
+            ("已收金额", "received_amount"),
+            ("剩余金额", "remaining_amount"),
+            ("收款条件", "payment_terms"),
+            ("业务状态", "status"),
+            ("审核状态", "review_status"),
+        ],
+        table_head="",
+        table_row="",
+        sign_labels=("制单人", "审核人"),
+        notes_expr="notes",
+        style_css=PRINT_STYLE_A4_PLAIN,
+    ),
+    "config": {
+        "document_type": "receivable",
+        "engine": "jinja2",
+        "strict_variables": False,
+        "theme": "plain_bw",
+    },
+    "is_active": True,
+    "is_default": True,
+}
+
+_PAYABLE_PRINT_STUB = {
+    "name": "应付单",
+    "code": "PAYABLE_PRINT",
+    "type": "html",
+    "description": "快财务预置打印模板：应付单（朴素黑白）",
+    "content": build_a4_document(
+        title="应付单",
+        info_items=[
+            ("应付单号", "payable_code"),
+            ("供应商", "supplier_name"),
+            ("业务日期", "business_date"),
+            ("到期日期", "due_date"),
+            ("来源类型", "source_type"),
+            ("来源单号", "source_code"),
+            ("应付总金额", "total_amount"),
+            ("已付金额", "paid_amount"),
+            ("剩余金额", "remaining_amount"),
+            ("付款条件", "payment_terms"),
+            ("业务状态", "status"),
+            ("审核状态", "review_status"),
+        ],
+        table_head="",
+        table_row="",
+        sign_labels=("制单人", "审核人"),
+        notes_expr="notes",
+        style_css=PRINT_STYLE_A4_PLAIN,
+    ),
+    "config": {
+        "document_type": "payable",
+        "engine": "jinja2",
+        "strict_variables": False,
+        "theme": "plain_bw",
+    },
+    "is_active": True,
+    "is_default": True,
+}
+
+_INVOICE_PRINT_TABLE_HEAD = (
+    "<th>货物或应税劳务名称</th>"
+    "<th style=\"width:90px\">规格型号</th>"
+    "<th style=\"width:50px\">单位</th>"
+    "<th style=\"width:70px\">数量</th>"
+    "<th style=\"width:90px\">单价(不含税)</th>"
+    "<th style=\"width:90px\">金额(不含税)</th>"
+    "<th style=\"width:60px\">税率</th>"
+    "<th style=\"width:80px\">税额</th>"
+)
+_INVOICE_PRINT_TABLE_ROW = (
+    "<td>{{ item.item_name or \"—\" }}</td>"
+    "<td>{{ item.spec_model or \"—\" }}</td>"
+    "<td>{{ item.unit or \"—\" }}</td>"
+    "<td>{{ item.quantity or \"—\" }}</td>"
+    "<td>{{ item.unit_price or \"—\" }}</td>"
+    "<td>{{ item.amount or \"—\" }}</td>"
+    "<td>{{ item.tax_rate or \"—\" }}</td>"
+    "<td>{{ item.tax_amount or \"—\" }}</td>"
+)
+
+_PURCHASE_INVOICE_PRINT_STUB = {
+    "name": "采购发票",
+    "code": "PURCHASE_INVOICE_PRINT",
+    "type": "html",
+    "description": "快财务预置打印模板：采购发票（进项，朴素黑白）",
+    "content": build_a4_document(
+        title="采购发票",
+        info_items=[
+            ("发票编码", "invoice_code"),
+            ("发票号码", "invoice_number"),
+            ("供应商", "supplier_name"),
+            ("发票日期", "invoice_date"),
+            ("发票类型", "invoice_type"),
+            ("采购订单", "purchase_order_code"),
+            ("关联应付", "payable_code"),
+            ("发票金额", "invoice_amount"),
+            ("税额", "tax_amount"),
+            ("价税合计", "total_amount"),
+            ("业务状态", "status"),
+            ("审核状态", "review_status"),
+        ],
+        table_head=_INVOICE_PRINT_TABLE_HEAD,
+        table_row=_INVOICE_PRINT_TABLE_ROW,
+        totals_html=(
+            '<div class="totals">价税合计：'
+            "<strong>{{ total_amount or \"—\" }}</strong></div>"
+        ),
+        sign_labels=("制单人", "审核人"),
+        notes_expr="notes",
+        style_css=PRINT_STYLE_A4_PLAIN,
+    ),
+    "config": {
+        "document_type": "purchase_invoice",
+        "engine": "jinja2",
+        "strict_variables": False,
+        "theme": "plain_bw",
+    },
+    "is_active": True,
+    "is_default": True,
+}
+
+_SALES_INVOICE_PRINT_STUB = {
+    "name": "销售发票",
+    "code": "SALES_INVOICE_PRINT",
+    "type": "html",
+    "description": "快财务预置打印模板：销售发票（销项，朴素黑白）",
+    "content": build_a4_document(
+        title="销售发票",
+        info_items=[
+            ("发票编码", "invoice_code"),
+            ("发票号码", "invoice_number"),
+            ("客户", "customer_name"),
+            ("发票日期", "invoice_date"),
+            ("发票类型", "invoice_type"),
+            ("蓝字红字", "invoice_color"),
+            ("关联应收", "receivable_code"),
+            ("来源单据", "source_document_code"),
+            ("发票金额", "invoice_amount"),
+            ("税额", "tax_amount"),
+            ("价税合计", "total_amount"),
+            ("业务状态", "status"),
+            ("审核状态", "review_status"),
+        ],
+        table_head=_INVOICE_PRINT_TABLE_HEAD,
+        table_row=_INVOICE_PRINT_TABLE_ROW,
+        totals_html=(
+            '<div class="totals">价税合计：'
+            "<strong>{{ total_amount or \"—\" }}</strong></div>"
+        ),
+        sign_labels=("制单人", "审核人"),
+        notes_expr="notes",
+        style_css=PRINT_STYLE_A4_PLAIN,
+    ),
+    "config": {
+        "document_type": "sales_invoice",
+        "engine": "jinja2",
+        "strict_variables": False,
+        "theme": "plain_bw",
+    },
+    "is_active": True,
+    "is_default": True,
+}
+
+_PARTNER_STATEMENT_PRINT_STUB = {
+    "name": "往来对账单",
+    "code": "PARTNER_STATEMENT_PRINT",
+    "type": "html",
+    "description": "快财务预置打印模板：往来对账单（含对账明细行）",
+    "content": build_a4_document(
+        title="往来对账单",
+        info_items=[
+            ("对账单号", "statement_code"),
+            ("往来单位", "partner_name"),
+            ("单位类型", "partner_type"),
+            ("对账周期", "statement_period"),
+            ("开始日期", "start_date"),
+            ("结束日期", "end_date"),
+            ("期初余额", "opening_balance"),
+            ("本期借方", "debit_total"),
+            ("本期贷方", "credit_total"),
+            ("期末余额", "closing_balance"),
+            ("业务状态", "status"),
+            ("审核状态", "review_status"),
+        ],
+        table_head=(
+            "<th style=\"width:80px\">日期</th>"
+            "<th style=\"width:90px\">单据类型</th>"
+            "<th>单号</th>"
+            "<th>摘要</th>"
+            "<th style=\"width:90px\">借方</th>"
+            "<th style=\"width:90px\">贷方</th>"
+            "<th style=\"width:90px\">余额</th>"
+        ),
+        table_row=(
+            "<td>{{ item.date or \"—\" }}</td>"
+            "<td>{{ item.doc_type or \"—\" }}</td>"
+            "<td>{{ item.doc_code or \"—\" }}</td>"
+            "<td>{{ item.summary or \"—\" }}</td>"
+            "<td>{{ item.debit or \"—\" }}</td>"
+            "<td>{{ item.credit or \"—\" }}</td>"
+            "<td>{{ item.balance or \"—\" }}</td>"
+        ),
+        totals_html=(
+            '<div class="totals">期末余额：'
+            "<strong>{{ closing_balance or \"—\" }}</strong></div>"
+        ),
+        sign_labels=("制单人", "审核人", "往来单位确认人"),
+        notes_expr="notes",
+        style_css=PRINT_STYLE_A4_PLAIN,
+    ),
+    "config": {
+        "document_type": "partner_statement",
+        "engine": "jinja2",
+        "strict_variables": False,
+        "theme": "plain_bw",
+    },
+    "is_active": True,
+    "is_default": True,
+}
+
 KUAIZHIZAO_PRESET_PRINT_TEMPLATES = [
     make_preset(name="报价单", code="QUOTATION_PRINT", document_type="quotation"),
     make_preset(name="销售合同", code="SALES_CONTRACT_PRINT", document_type="sales_contract"),
@@ -324,4 +559,9 @@ KUAIZHIZAO_PRESET_PRINT_TEMPLATES = [
     _PAYMENT_APPLICATION_PRINT_STUB,
     _FINANCE_PAYMENT_PRINT_STUB,
     _FUND_TRANSFER_PRINT_STUB,
+    _RECEIVABLE_PRINT_STUB,
+    _PAYABLE_PRINT_STUB,
+    _PURCHASE_INVOICE_PRINT_STUB,
+    _SALES_INVOICE_PRINT_STUB,
+    _PARTNER_STATEMENT_PRINT_STUB,
 ]

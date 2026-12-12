@@ -70,6 +70,7 @@ export default function MoldMaterialArrivalsPage() {
       <UniTable<MoldMaterialArrival>
         actionRef={actionRef}
         rowKey="id"
+        columnPersistenceId="apps.ind-mold.pages.material-arrivals"
         createButtonText={t('app.ind-mold.materialArrival.createButton')}
         onCreate={perms.canCreate ? () => setOpen(true) : undefined}
         columns={columns}

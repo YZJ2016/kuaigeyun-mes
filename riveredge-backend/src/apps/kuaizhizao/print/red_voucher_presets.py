@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from apps.kuaizhizao.print.purchase_receipt_red_voucher_template import (
@@ -115,6 +116,199 @@ def patch_kuaizhizao_red_voucher_kingdee_bill_no_html(html: str) -> tuple[str, b
         if marker in text:
             return text.replace(marker, _RED_VOUCHER_KINGDEE_BILL_SNIPPET + marker, 1), True
     return text, False
+
+
+_RED_VOUCHER_DATE_VALUE_RE = re.compile(
+    r'(<span\s+class=["\']label["\']>\s*日期\s*[：:]\s*</span>\s*'
+    r'<span\s+class=["\']value["\']>\s*)\{\{\s*(?P<expr>.*?)\s*\}\}(\s*</span>)',
+    re.DOTALL,
+)
+
+
+def _patch_red_voucher_date_binding_html(
+    html: str,
+    *,
+    title: str,
+    source_keys: tuple[str, ...],
+    target_key: str,
+) -> tuple[str, bool]:
+    """红框凭证「日期」只绑定本单据业务日期；不匹配纸质表头结构时不改。"""
+    text = str(html or "")
+    if not text or title not in text or target_key in text:
+        return text, False
+    match = _RED_VOUCHER_DATE_VALUE_RE.search(text)
+    if not match:
+        return text, False
+    expr = str(match.group("expr") or "")
+    if target_key in expr or not any(key in expr for key in source_keys):
+        return text, False
+    replacement = '{{ (' + target_key + ' or "")[:10] or "—" }}'
+    out = text[: match.start()] + match.group(1) + replacement + match.group(3) + text[match.end() :]
+    return out, True
+
+
+def patch_other_outbound_red_voucher_pick_date_html(html: str) -> tuple[str, bool]:
+    """其他出库红框日期：绑定保存的领用日期，不使用出库时刻或创建时间。"""
+    return _patch_red_voucher_date_binding_html(
+        html,
+        title="其他出库单",
+        source_keys=("delivery_time", "created_at"),
+        target_key="pick_date",
+    )
+
+
+def patch_production_picking_red_voucher_business_date_html(html: str) -> tuple[str, bool]:
+    """生产领料红框日期：绑定解析后的领料业务日（独立业务日优先、空落制单日期）。"""
+    return _patch_red_voucher_date_binding_html(
+        html,
+        title="生产领料单",
+        source_keys=("picking_time", "created_at"),
+        target_key="picking_business_date",
+    )
+
+
+# 红框表头字段的公告顺序（上游更新日志：编号、单据类型、日期、领料部门，金蝶单号后补入头区）。
+# 领用部门/领料部门两种写法都按同一顺位对待，兼容 tenant 库内既有实例措辞差异。
+RED_VOUCHER_META_LABEL_ORDER = ("编号", "单据类型", "日期", "领料部门", "领用部门", "金蝶单号")
+
+_RED_VOUCHER_META_OPEN_RE = re.compile(r"^\s*<div\s+class=[\"']meta[\"']\s*>\s*$")
+_RED_VOUCHER_META_CHILD_RE = re.compile(
+    r"^(?P<indent>\s*)<div(?P<attrs>(?:\s+[^>]*)?)>\s*"
+    r"<span\s+class=[\"']label[\"']>\s*(?P<label>[^<：:]+)\s*[：:]\s*</span>\s*"
+    r"<span\s+class=[\"']value[\"']>(?P<expr>.*)</span>\s*</div>\s*$"
+)
+_RED_VOUCHER_META_CLOSE_RE = re.compile(r"^\s*</div>\s*$")
+_RED_VOUCHER_META_GRID_RE = re.compile(
+    r"(\.meta\s*\{[^}]*?grid-template-columns:\s*)1fr\s+1fr(\s*;)",
+    re.DOTALL,
+)
+_RED_VOUCHER_META_VALUE_CSS_RE = re.compile(r"(\.meta\s+\.value\s*\{)([^}]*)\}", re.DOTALL)
+
+
+def _reorder_red_voucher_meta_children(html: str) -> tuple[str, bool, bool]:
+    """红框 .meta 表头按公告字段顺序重排为每行三字段的行主序，并加宽金蝶单号格。
+
+    只在结构完全匹配红框家族版式时改写（每行一个 label/value 子 div）；
+    任一非空行不匹配即整体不改，避免破坏未知定制结构。幂等。
+    """
+    lines = str(html or "").splitlines(keepends=True)
+    meta_start = None
+    for index, line in enumerate(lines):
+        if _RED_VOUCHER_META_OPEN_RE.match(line):
+            meta_start = index
+            break
+    if meta_start is None:
+        return html, False, False
+
+    children: list[tuple[int, str, str, str, str]] = []
+    # (line_index, indent, attrs, label, raw_line)
+    cursor = meta_start + 1
+    meta_end = None
+    while cursor < len(lines):
+        line = lines[cursor]
+        if _RED_VOUCHER_META_CLOSE_RE.match(line):
+            meta_end = cursor
+            break
+        if not line.strip():
+            cursor += 1
+            continue
+        child = _RED_VOUCHER_META_CHILD_RE.match(line)
+        if not child:
+            # 结构不完整可证，整体不改
+            return html, False, False
+        children.append(
+            (
+                cursor,
+                child.group("indent"),
+                child.group("attrs") or "",
+                str(child.group("label")).strip(),
+                line,
+            )
+        )
+        cursor += 1
+    if meta_end is None or len(children) < 2:
+        return html, False, False
+
+    kingdee_idx = (
+        RED_VOUCHER_META_LABEL_ORDER.index("金蝶单号")
+        if "金蝶单号" in RED_VOUCHER_META_LABEL_ORDER
+        else len(RED_VOUCHER_META_LABEL_ORDER)
+    )
+
+    def sort_key(row: tuple[int, str, str, str, str]) -> tuple[int, int]:
+        label = row[3]
+        if label == "金蝶单号":
+            # 保持金蝶单号位于末格，即使表头含扩展字段仍可按右侧空位加宽。
+            return (len(RED_VOUCHER_META_LABEL_ORDER) + 1, row[0])
+        try:
+            idx = RED_VOUCHER_META_LABEL_ORDER.index(label)
+            return (idx if idx < kingdee_idx else idx + 1, row[0])
+        except ValueError:
+            return (len(RED_VOUCHER_META_LABEL_ORDER), row[0])
+
+    ordered = sorted(children, key=sort_key)
+    changed = [row[0] for row in ordered] != [row[0] for row in children]
+
+    # 金蝶单号加宽：仅当其是重排后的最后一个子格且本行右侧留有空位时，
+    # 用 grid-column span 吃掉空位；已有 grid-column 或位置不明则不碰。
+    total = len(ordered)
+    new_lines: list[str] = []
+    for position, row in enumerate(ordered):
+        _, indent, attrs, label, raw_line = row
+        line_out = raw_line
+        if label == "金蝶单号" and position == total - 1 and "grid-column" not in attrs:
+            empty_cells_after = 2 - (position % 3)
+            if empty_cells_after >= 1 and not attrs.strip():
+                span = empty_cells_after + 1
+                line_out = raw_line.replace(
+                    "<div>", f'<div style="grid-column: span {span};">', 1
+                )
+                if line_out != raw_line:
+                    changed = True
+        new_lines.append(line_out)
+
+    if not changed:
+        return html, False, True
+    out_lines = lines[: meta_start + 1] + new_lines + lines[meta_end:]
+    return "".join(out_lines), True, True
+
+
+def patch_red_voucher_meta_three_columns_html(html: str, *, title: str) -> tuple[str, bool]:
+    """红框表头 .meta 改每行三字段、按公告顺序对齐，并保护金蝶单号可读性。
+
+    - 先校验并重排 .meta 子格；若 .meta 结构不匹配家族规范，则整段不改（避免半改 CSS）；
+    - CSS grid 由两列改三列（仅精确匹配 `1fr 1fr` 的红框家族写法）；
+    - 金蝶单号作为末格且右侧有空位时 span 吃掉空位加宽；
+    - `.meta .value` 补 word-break 防长号溢出。
+    不匹配红框家族结构时不改。幂等。
+    """
+    text = str(html or "")
+    if not text or title not in text:
+        return text, False
+
+    reordered_text, reorder_changed, structure_valid = _reorder_red_voucher_meta_children(text)
+    if not structure_valid:
+        return text, False
+    text = reordered_text
+    changed = reorder_changed
+
+    def _grid_sub(match: re.Match) -> str:
+        nonlocal changed
+        changed = True
+        return match.group(1) + "1fr 1fr 1fr" + match.group(2)
+
+    text = _RED_VOUCHER_META_GRID_RE.sub(_grid_sub, text, count=1)
+
+    def _value_css_sub(match: re.Match) -> str:
+        nonlocal changed
+        body = match.group(2)
+        if "word-break" in body:
+            return match.group(0)
+        changed = True
+        return match.group(1) + body + " word-break: break-all; overflow-wrap: anywhere; }"
+
+    text = _RED_VOUCHER_META_VALUE_CSS_RE.sub(_value_css_sub, text, count=1)
+    return text, changed
 
 
 def _apply_literal_replacements(text: str, pairs: list[tuple[str, str]]) -> tuple[str, bool]:

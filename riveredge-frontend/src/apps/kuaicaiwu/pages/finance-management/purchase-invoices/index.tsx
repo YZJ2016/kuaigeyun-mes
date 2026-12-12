@@ -16,6 +16,7 @@ import { purchaseInvoiceService } from '../../../services/finance/purchase-invoi
 import { PurchaseInvoice } from '../../../types/finance/purchase-invoice';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { UniTable } from '../../../../../components/uni-table';
+import { useUniTableListReturnState } from '../../../../../components/uni-table/useUniTableListReturnState';
 import {
   UniBatchMenuButton,
   type UniBatchMenuItem,
@@ -64,6 +65,7 @@ import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../
 
 const P = 'app.kuaicaiwu.purchaseInvoice';
 const LIST_BASE = '/apps/kuaicaiwu/finance-management/purchase-invoices';
+const PURCHASE_INVOICE_LIST_PERSISTENCE_ID = 'apps.kuaicaiwu.pages.finance-management.purchase-invoices.list-v9-summary-only';
 const PURCHASE_INVOICE_RESOURCE = 'kuaicaiwu:purchase-invoice';
 
 function resolveApiErrorMessage(error: unknown, fallback: string): string {
@@ -109,6 +111,9 @@ const PurchaseInvoiceList: React.FC = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
+  const listReturnState = useUniTableListReturnState({
+    pageKey: PURCHASE_INVOICE_LIST_PERSISTENCE_ID,
+  });
   const reviewStatusEnum = useMemo(() => buildReviewStatusEnum(t), [t]);
 
   const locationState = (location.state ?? null) as PurchaseInvoiceInboundNavState | null;
@@ -618,6 +623,7 @@ const PurchaseInvoiceList: React.FC = () => {
     <FinanceInvoiceSettlementModeAlert pageMode="summary" kind="purchase">
     <ListPageTemplate>
       <UniTable<PurchaseInvoice>
+        listReturnState={listReturnState}
         headerTitle={t(`${P}.pageTitle`)}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.purchaseInvoice)}
@@ -627,7 +633,7 @@ const PurchaseInvoiceList: React.FC = () => {
         onRowSelectionChange={setSelectedRowKeys}
         onTableDataChange={setTableRows}
         columns={listColumns}
-        columnPersistenceId="apps.kuaicaiwu.pages.finance-management.purchase-invoices.list-v9-summary-only"
+        columnPersistenceId={PURCHASE_INVOICE_LIST_PERSISTENCE_ID}
         showAdvancedSearch
         request={listRequest}
         skipFuzzyPinyinClientFilter

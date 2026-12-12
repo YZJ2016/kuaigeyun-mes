@@ -175,7 +175,7 @@ export const UniWhLocationDropdown: React.FC<UniWhLocationDropdownProps> = ({
     });
     // 无库位维度的在库量：多库位仓下任何库位都命中不到，必须以「未分库位」哨兵选项
     // （location_id=0）显式呈现，否则仓列有库存而出库永远选不到库位（selecting 0 →
-    // 后端按仓级 FIFO 扣减，含无库位台账行）。
+    // 后端只扣空库位 / 历史 NULL 库位台账行，不跨进已分库位库存）。
     const unlocatedQty =
       allowUnlocatedStockOption && showQty ? Number(stockMaps.byCode[''] ?? 0) : 0;
     const withUnlocated =

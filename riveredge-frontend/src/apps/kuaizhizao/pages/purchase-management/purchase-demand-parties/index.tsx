@@ -157,6 +157,9 @@ export function PurchaseDemandPartiesPanel({
         actionRef={actionRef}
         rowKey="id"
         embedded={embedded}
+        // 嵌入询价单弹窗复用时无「离开列表返回继续查询」语义，且与独立路由页共用同一身份，
+        // 嵌入实例必须退出返回状态，避免与独立页互串页码/查询；独立路由页（embedded=false）仍自动启用。
+        disableListReturnState={embedded}
         permissionResource={RESOURCE}
         columnPersistenceId="apps.kuaizhizao.pages.purchase-management.purchase-demand-parties.list-v1"
         columns={columns}

@@ -37,7 +37,7 @@ class WorkOrderBase(BaseSchema):
     # 规格型号建单时取物料主数据落快照（请求体带了也以主数据为准）
     product_spec: Optional[str] = Field(None, description="产品规格（物料主数据快照）")
     product_model: Optional[str] = Field(None, description="产品型号（物料主数据快照）")
-    quantity: Decimal = Field(..., description="计划生产数量")
+    quantity: Decimal = Field(..., max_digits=20, decimal_places=6, description="计划生产数量")
     production_mode: str = Field("MTS", description="生产模式（MTS/MTO）")
     project_name: Optional[str] = Field(None, description="项目名称（随销售订单 / 合同带入）")
 
@@ -148,7 +148,7 @@ class WorkOrderBomLineBase(BaseModel):
     warehouse_id: Optional[int] = Field(None, description="仓库ID")
     warehouse_name: Optional[str] = Field(None, max_length=200, description="仓库名称")
     unit: Optional[str] = Field(None, max_length=50, description="单位")
-    required_quantity: Decimal = Field(..., description="应发量")
+    required_quantity: Decimal = Field(..., max_digits=20, decimal_places=6, description="应发量")
     batch_no: Optional[str] = Field(None, max_length=100, description="批号")
     bom_version: Optional[str] = Field(None, max_length=20, description="BOM版本")
     line_remarks: Optional[str] = Field(None, description="行备注")
@@ -167,7 +167,7 @@ class WorkOrderBomLineResponse(WorkOrderBomLineBase):
 
 class WorkOrderBomLinePreviewRequest(BaseModel):
     product_id: int = Field(..., description="产品ID")
-    quantity: Decimal = Field(..., description="计划数量")
+    quantity: Decimal = Field(..., max_digits=20, decimal_places=6, description="计划数量")
     product_bom_version: Optional[str] = Field(None, description="成品BOM版本")
     variant_attributes: Optional[dict] = Field(None, description="配置件属性")
     configurable_selections: Optional[dict] = Field(None, description="配置位选择")
@@ -495,7 +495,7 @@ class WorkOrderListResponse(BaseSchema):
     project_name: Optional[str] = Field(None, description="项目名称（随销售订单 / 合同带入）")
     manufacturing_department_id: Optional[int] = Field(None, description="生产部门ID")
     manufacturing_department_name: Optional[str] = Field(None, description="生产部门名称")
-    quantity: Decimal = Field(..., description="计划生产数量")
+    quantity: Decimal = Field(..., max_digits=20, decimal_places=6, description="计划生产数量")
     split_remaining_quantity: Optional[Decimal] = Field(
         None,
         description="拆分剩余可分配数量（已拆分主工单：原数量减去子工单数量之和）",

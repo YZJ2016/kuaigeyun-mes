@@ -77,6 +77,11 @@ import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActi
 import type { PushPreviewResponse } from '../../../services/sales-order';
 import { toApiBusinessDocumentDateTime } from '../../../../../utils/formDate';
 import {
+  coerceProductionPickingBusinessDate,
+  productionPickingBusinessDatePayload,
+  productionPickingBusinessDateString,
+} from './productionPickingBusinessDate';
+import {
   loadConfirmPreviewMaterialMeta,
   type ConfirmPreviewMaterialMeta,
 } from './outboundItemTracking';
@@ -213,6 +218,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
   // 表头附件：随领料单落库，退料 / 下游取单时看得到
   const [pickingAttachments, setPickingAttachments] = useState<UploadFile[]>([]);
   const [pickingTime, setPickingTime] = useState<Dayjs | null>(null);
+  const [pickingDate, setPickingDate] = useState<Dayjs | null>(null);
   const [pickLines, setPickLines] = useState<PickLine[]>([]);
   const [maxQuantities, setMaxQuantities] = useState<Record<number, number>>({});
   const [pendingPickingMeta, setPendingPickingMeta] = useState<{
@@ -824,6 +830,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
       notes,
       pickingTime:
         pickingTime?.isValid() ? toApiBusinessDocumentDateTime(pickingTime) : undefined,
+      pickingDate: productionPickingBusinessDateString(pickingDate),
       receiverUuid: operatorHook.receiverUuid,
       receiverName: operatorHook.receiverName,
       issueQuantities: Object.fromEntries(pickLines.map((line) => [line.key, line.issueQuantity])),
@@ -838,6 +845,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
     serials,
     notes,
     pickingTime,
+    pickingDate,
     pickLines,
     operatorHook.receiverUuid,
     operatorHook.receiverName,
@@ -947,6 +955,9 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
           if (draft.pickingTime) {
             const parsed = draftDayjs(draft.pickingTime);
             setPickingTime(parsed?.isValid() ? parsed.startOf('day') : null);
+          }
+          if (draft.pickingDate) {
+            setPickingDate(coerceProductionPickingBusinessDate(draft.pickingDate));
           }
           // 不恢复 draft.maxQuantities：可领上限始终以本次预览 pendingQuantity 为准
           if (draft.lineWh) {
@@ -1161,6 +1172,7 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
       });
       const pickingHeader = {
         ...(pickingTime?.isValid() ? { picking_time: toApiBusinessDocumentDateTime(pickingTime) } : {}),
+        ...productionPickingBusinessDatePayload(pickingDate),
         picker_id: operatorHook.receiverId,
         picker_name: operatorHook.receiverName.trim() || undefined,
         ...pickDept,
@@ -1321,6 +1333,15 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
                       style={{ width: '100%' }}
                       value={pickingTime}
                       onChange={(v) => setPickingTime(v ? v.startOf('day') : null)}
+                    />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12} lg={6}>
+                  <Form.Item label={t('app.kuaizhizao.warehouseOutbound.field.pickingBusinessDate')}>
+                    <DatePicker
+                      style={{ width: '100%' }}
+                      value={pickingDate}
+                      onChange={(v) => setPickingDate(v ? v.startOf('day') : null)}
                     />
                   </Form.Item>
                 </Col>

@@ -5,7 +5,6 @@
 """
 
 from tortoise import fields
-from typing import Optional, Dict, Any
 from .base import BaseModel
 
 
@@ -42,6 +41,7 @@ class MessageLog(BaseModel):
     entity_type = fields.CharField(max_length=100, null=True, description="业务实体类型")
     entity_id = fields.IntField(null=True, description="业务实体ID")
     entity_uuid = fields.CharField(max_length=36, null=True, description="业务实体UUID")
+    dedupe_key = fields.CharField(max_length=200, null=True, description="幂等键（同事务 outbox 去重）")
     attachment_name = fields.CharField(max_length=255, null=True, description="可选附件文件名")
     attachment_content = fields.BinaryField(null=True, description="可选附件内容")
     

@@ -6,7 +6,7 @@
 
 from typing import List, Optional, Dict, Any, TYPE_CHECKING, Tuple, Set
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import asyncio
 import hashlib
 import itertools
@@ -210,8 +210,35 @@ def _apply_inventory_unit_on_write(
         )
 
 
+def _positive_decimal_value(value: Any) -> Optional[Decimal]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not parsed.is_finite() or parsed <= 0:
+        return None
+    return parsed
+
+
+def _positive_integral_value(value: Any) -> Optional[int]:
+    parsed = _positive_decimal_value(value)
+    if parsed is None or parsed != parsed.to_integral_value():
+        return None
+    return int(parsed)
+
+
+def _conversion_input_value(row: Dict[str, Any], camel_key: str, snake_key: str) -> Tuple[bool, Any]:
+    if camel_key in row:
+        return True, row.get(camel_key)
+    if snake_key in row:
+        return True, row.get(snake_key)
+    return False, None
+
+
 def _normalize_material_units_json(units: Any) -> Any:
-    """规范化副单位换算类型与固定换算分子分母。"""
+    """规范化副单位换算类型并显式校验固定换算分子分母。"""
     from apps.master_data.constants.material_conversion_type import (
         CONVERSION_TYPE_FIXED,
         CONVERSION_TYPE_FLOATING,
@@ -253,15 +280,27 @@ def _normalize_material_units_json(units: Any) -> Any:
             ):
                 cleaned.pop(key, None)
         else:
-            try:
-                num = int(cleaned.get("numerator", 1) or 1)
-                den = int(cleaned.get("denominator", 1) or 1)
-            except (TypeError, ValueError):
-                num, den = 1, 1
-            if num <= 0:
-                num = 1
-            if den <= 0:
-                den = 1
+            invalid_fields: List[str] = []
+            num = _positive_integral_value(cleaned.get("numerator"))
+            den = _positive_integral_value(cleaned.get("denominator"))
+            if num is None:
+                invalid_fields.append("分子")
+            if den is None:
+                invalid_fields.append("分母")
+            for label, camel_key, snake_key in (
+                ("分子录入值", "numeratorInput", "numerator_input"),
+                ("分母录入值", "denominatorInput", "denominator_input"),
+            ):
+                present, raw_input = _conversion_input_value(cleaned, camel_key, snake_key)
+                if present and _positive_decimal_value(raw_input) is None and label not in invalid_fields:
+                    invalid_fields.append(label)
+            if invalid_fields:
+                row_no = len(normalized_rows) + 1
+                unit_label = str(cleaned.get("unit") or "").strip() or "未命名"
+                raise ValidationError(
+                    f"第 {row_no} 行辅助单位「{unit_label}」固定换算{ '、'.join(invalid_fields) }无效："
+                    "分子、分母必须为大于 0 的数字，保存比例必须为正整数"
+                )
             cleaned["numerator"] = num
             cleaned["denominator"] = den
         normalized_rows.append(cleaned)
@@ -291,6 +330,50 @@ def _drop_hidden_unit_scenarios(units: Any) -> Any:
     return cleaned
 
 
+def _normalize_trade_unit_scenarios_on_write(units: Any, base_unit: Optional[str]) -> Any:
+    """units.scenarios 中非空非主 purchase/sale 默认单位归主；空值与缺省不补。"""
+    if isinstance(units, str):
+        text = units.strip()
+        if not text:
+            return units
+        try:
+            parsed = json.loads(text)
+        except (json.JSONDecodeError, TypeError):
+            return units
+        return _normalize_trade_unit_scenarios_on_write(parsed, base_unit)
+    if not isinstance(units, dict):
+        return units
+    base = str(base_unit or "").strip()
+    scenarios = units.get("scenarios")
+    if not base or not isinstance(scenarios, dict):
+        return units
+    changed = False
+    next_scenarios = dict(scenarios)
+    for key in ("purchase", "sale"):
+        if key not in next_scenarios:
+            continue
+        raw = next_scenarios.get(key)
+        if raw is None:
+            continue
+        text = str(raw).strip()
+        if text and text != base:
+            next_scenarios[key] = base
+            changed = True
+    if not changed:
+        return units
+    out = dict(units)
+    out["scenarios"] = next_scenarios
+    return out
+
+
+def _significant_decimal_places(value: Decimal) -> int:
+    """有效小数位；尾随零不计，与 Pydantic decimal_places 对尾随零的处理一致。"""
+    if not value.is_finite():
+        return 0
+    exponent = value.normalize().as_tuple().exponent
+    return max(0, -exponent)
+
+
 def _apply_canonical_material_source_type(data: Dict[str, Any]) -> None:
     if "source_type" not in data or data.get("source_type") is None:
         return
@@ -301,6 +384,71 @@ def _apply_canonical_material_source_type(data: Dict[str, Any]) -> None:
     if normalized and not is_canonical_material_source_type(normalized):
         raise ValidationError(f"无效的物料来源类型: {raw}")
     data["source_type"] = normalized
+
+
+def _normalize_material_source_config_types(
+    data: Dict[str, Any],
+    *,
+    existing_source_type: Any = None,
+    existing_source_config: Any = None,
+) -> None:
+    """校验并归一化 source_config.source_types，保持与普通多选表单同一存储格式。
+
+    局部更新时同时合并已有 source_type / source_config 校验一致性，避免主来源与多选数组失步。
+    """
+    source_config_provided = "source_config" in data and data.get("source_config") is not None
+    source_config = data.get("source_config") if source_config_provided else existing_source_config
+    if source_config is None:
+        return
+    if not isinstance(source_config, dict):
+        if source_config_provided:
+            raise ValidationError("物料来源配置必须是 JSON 对象")
+        return
+    if "source_types" not in source_config or source_config.get("source_types") is None:
+        return
+
+    raw_types = source_config.get("source_types")
+    if not isinstance(raw_types, list):
+        raise ValidationError("物料来源类型 source_types 必须是数组")
+
+    normalized_types: List[str] = []
+    invalid_values: List[str] = []
+    for item in raw_types:
+        if not isinstance(item, str):
+            text = str(item)
+            if text not in invalid_values:
+                invalid_values.append(text)
+            continue
+        text = item.strip()
+        if not text:
+            continue
+        normalized = normalize_material_source_type(text)
+        if normalized and is_canonical_material_source_type(normalized):
+            if normalized not in normalized_types:
+                normalized_types.append(normalized)
+        elif text not in invalid_values:
+            invalid_values.append(text)
+
+    if invalid_values:
+        raise ValidationError(
+            f"物料来源类型 source_types 包含无效值: {'、'.join(invalid_values)}"
+        )
+
+    if source_config_provided:
+        cleaned_config = dict(source_config)
+        if normalized_types:
+            cleaned_config["source_types"] = normalized_types
+        else:
+            cleaned_config.pop("source_types", None)
+        data["source_config"] = cleaned_config
+
+    raw_primary = data.get("source_type") if "source_type" in data else existing_source_type
+    primary = normalize_material_source_type(raw_primary)
+    if primary and is_canonical_material_source_type(primary) and normalized_types:
+        if primary not in normalized_types:
+            raise ValidationError("物料主来源类型必须包含在 source_types 多选值中")
+        if "source_type" in data:
+            data["source_type"] = primary
 
 
 def _material_defaults_as_dict(raw: Any) -> Optional[Dict[str, Any]]:
@@ -1451,11 +1599,17 @@ class MaterialService:
 
         _normalize_material_logistics_fields(material_data, for_create=True)
         _apply_canonical_material_source_type(material_data)
+        _normalize_material_source_config_types(material_data)
         if "units" in material_data:
             material_data["units"] = _drop_hidden_unit_scenarios(
                 _normalize_material_units_json(material_data.get("units"))
             )
         _apply_inventory_unit_on_write(material_data)
+        if "units" in material_data:
+            material_data["units"] = _normalize_trade_unit_scenarios_on_write(
+                material_data.get("units"),
+                material_data.get("base_unit"),
+            )
         material_data["source_type"] = require_canonical_material_source_type(
             material_data.get("source_type"),
             material_code=material_data.get("main_code") or material_data.get("code"),
@@ -1479,7 +1633,10 @@ class MaterialService:
                 normalize_and_validate_material_defaults,
             )
 
-            material_data["defaults"] = normalize_and_validate_material_defaults(data.defaults)
+            material_data["defaults"] = normalize_and_validate_material_defaults(
+                data.defaults,
+                base_unit=material_data.get("base_unit"),
+            )
 
         # 自制件：默认工艺路线可能仅写在 defaults（前端未带 process_route_id），创建时同步 FK
         if (
@@ -3042,6 +3199,11 @@ class MaterialService:
 
         _normalize_material_logistics_fields(update_data, for_create=False)
         _apply_canonical_material_source_type(update_data)
+        _normalize_material_source_config_types(
+            update_data,
+            existing_source_type=getattr(material, "source_type", None),
+            existing_source_config=getattr(material, "source_config", None),
+        )
         if "units" in update_data:
             update_data["units"] = _drop_hidden_unit_scenarios(
                 _normalize_material_units_json(update_data.get("units"))
@@ -3050,6 +3212,16 @@ class MaterialService:
             _apply_inventory_unit_on_write(
                 update_data,
                 fallback_base_unit=str(material.base_unit or ""),
+            )
+        if "units" in update_data:
+            update_data["units"] = _normalize_trade_unit_scenarios_on_write(
+                update_data.get("units"),
+                update_data.get("base_unit") or material.base_unit,
+            )
+        elif "base_unit" in update_data and getattr(material, "units", None) is not None:
+            update_data["units"] = _normalize_trade_unit_scenarios_on_write(
+                material.units,
+                update_data.get("base_unit") or material.base_unit,
             )
 
         if "over_report_mode" in update_data or "over_report_value" in update_data:
@@ -3073,13 +3245,25 @@ class MaterialService:
         if "process_route_id" in update_data:
             material.process_route_id = data.process_route_id
         
-        # 处理默认值
+        # 处理默认值；仅更新 base_unit 时同步归主旧默认购销单位（空值仍不造默认）
         if data.defaults is not None:
             from apps.master_data.services.material_defaults_pricing import (
                 normalize_and_validate_material_defaults,
             )
 
-            material.defaults = normalize_and_validate_material_defaults(data.defaults)
+            material.defaults = normalize_and_validate_material_defaults(
+                data.defaults,
+                base_unit=material.base_unit,
+            )
+        elif "base_unit" in update_data and getattr(material, "defaults", None) is not None:
+            from apps.master_data.services.material_defaults_pricing import (
+                normalize_material_default_trade_units,
+            )
+
+            material.defaults = normalize_material_default_trade_units(
+                material.defaults,
+                material.base_unit,
+            )
 
         # 自制件：未显式传 process_route_id 时，从 defaults 中的默认工艺路线同步 FK（修复列表/SOP 只认 process_route_id）
         if (
@@ -3572,6 +3756,12 @@ class MaterialService:
                     merged.pop("defaultWarehouseIds", None)
                 else:
                     merged[key] = value
+            if merged:
+                from apps.master_data.services.material_defaults_pricing import (
+                    normalize_material_default_trade_units,
+                )
+
+                merged = normalize_material_default_trade_units(merged, material.base_unit)
             material.defaults = merged if merged else None
             material.updated_at = now
             await material.save(update_fields=["defaults", "updated_at"])
@@ -6671,8 +6861,11 @@ class MaterialService:
                 errors.append(f"第 {row_no} 行数量格式非法：{qty_str}")
                 continue
 
-            if qty <= 0:
+            if not qty.is_finite() or qty <= 0:
                 errors.append(f"第 {row_no} 行数量必须大于 0")
+                continue
+            if _significant_decimal_places(qty) > 6:
+                errors.append(f"第 {row_no} 行数量最多支持 6 位小数")
                 continue
 
             # 物料存在性校验/补齐
@@ -7006,8 +7199,11 @@ class MaterialService:
                 qty = _parse_decimal(qty_raw, "子件数量", row_no, errors)
                 if qty is None:
                     continue
-                if qty <= 0:
+                if not qty.is_finite() or qty <= 0:
                     errors.append(f"第 {row_no} 行数量必须大于 0")
+                    continue
+                if _significant_decimal_places(qty) > 6:
+                    errors.append(f"第 {row_no} 行数量最多支持 6 位小数")
                     continue
 
                 parent_material = await _ensure_material(parent_code, row, row_no)
@@ -7142,8 +7338,11 @@ class MaterialService:
                 )
                 if base_qty_raw and base_qty_val is None:
                     continue
-                if base_qty_val is not None and base_qty_val <= 0:
+                if base_qty_val is not None and (not base_qty_val.is_finite() or base_qty_val <= 0):
                     errors.append(f"第 {row_no} 行基准数量必须大于 0")
+                    continue
+                if base_qty_val is not None and _significant_decimal_places(base_qty_val) > 6:
+                    errors.append(f"第 {row_no} 行基准数量最多支持 6 位小数")
                     continue
 
                 bom_payload.append(

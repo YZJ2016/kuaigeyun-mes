@@ -278,15 +278,31 @@ export async function draftPurchaseOrdersFromInquiryItems(
   });
 }
 
-export async function pullPurchaseOrdersFromInquiryItems(
-  selectedItemIds: number[],
-): Promise<{
+export type InquiryToPurchaseOrderConversionResultEntry = {
   success: boolean;
+  supplier_id: number;
+  inquiry_ids: number[];
+  inquiry_item_ids: number[];
+  purchase_order_id?: number;
+  purchase_order_code?: string;
+  error?: string;
+};
+
+export type InquiryToPurchaseOrderConversionResponse = {
+  success: boolean;
+  partial_success?: boolean;
   message: string;
   purchase_order_id?: number;
   purchase_order_code?: string;
-  purchase_orders?: Array<{ purchase_order_id: number; purchase_order_code: string; supplier_id: number }>;
-}> {
+  purchase_orders?: InquiryToPurchaseOrderConversionResultEntry[];
+  purchase_order_results?: InquiryToPurchaseOrderConversionResultEntry[];
+  failed_purchase_orders?: InquiryToPurchaseOrderConversionResultEntry[];
+  inquiry_id?: number;
+};
+
+export async function pullPurchaseOrdersFromInquiryItems(
+  selectedItemIds: number[],
+): Promise<InquiryToPurchaseOrderConversionResponse> {
   return apiRequest('/apps/kuaizhizao/purchase-orders/pull-from-inquiry-items', {
     method: 'POST',
     data: { selected_item_ids: selectedItemIds },
@@ -336,7 +352,7 @@ export async function awardInquiryQuotes(
 export async function convertInquiryToPurchaseOrder(
   inquiryId: number,
   data?: { item_ids?: number[]; persist_default_supplier_to_material?: boolean },
-): Promise<{ purchase_orders: Array<{ purchase_order_id: number; purchase_order_code: string; supplier_id: number }> }> {
+): Promise<InquiryToPurchaseOrderConversionResponse> {
   return apiRequest(`/apps/kuaizhizao/purchase-inquiries/${inquiryId}/convert-to-purchase-order`, { method: 'POST', data: data ?? {} });
 }
 

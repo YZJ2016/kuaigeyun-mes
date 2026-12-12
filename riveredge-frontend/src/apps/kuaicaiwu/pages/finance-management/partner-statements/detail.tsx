@@ -41,8 +41,15 @@ import {
 } from '../../../utils/financeSharedOptions';
 import { renderDocumentStatusTag } from '../../../../../utils/documentLifecycleStatusTag';
 import { MarkerTag } from '../../../../../constants/statusBadges';
-import { formatDateTime, formatCurrencyAmount } from '../../../../../utils/format';
+import {
+  formatBusinessDateOnly,
+  formatDateTimeBySiteSetting,
+  formatCurrencyAmount,
+} from '../../../../../utils/format';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
+import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
+import { isDetailTimeFieldHidden } from '../../../../kuaizhizao/constants/detailDrawerTimeFields';
+import { useKuaizhizaoPrintModal } from '../../../../kuaizhizao/hooks/useKuaizhizaoPrintModal';
 import {
   buildLineAmountPayload,
   patchLineReconciliationComplete,
@@ -129,11 +136,14 @@ const PartnerStatementDetailPage: React.FC = () => {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const statementPerms = useResourcePermissions(PARTNER_STATEMENT_RESOURCE);
+  const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
+  const { basicUpdatedAtEnabled, timeFieldHidden } = useDetailDrawerFeatures();
+  const hideStatementTimeField = (fieldKey: string) =>
+    isDetailTimeFieldHidden(fieldKey, 'partner_statement', timeFieldHidden, basicUpdatedAtEnabled);
   const partnerStatementAuditEnabled = useAuditRequired(PARTNER_STATEMENT_ENTITY, false);
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const printRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<PartnerStatement | null>(null);
   const [localLines, setLocalLines] = useState<PartnerStatementLine[]>([]);
@@ -523,10 +533,6 @@ const PartnerStatementDetailPage: React.FC = () => {
     }
   };
 
-  const handlePrint = () => {
-    window.print();
-  };
-
   if (!id) return null;
 
   const statusMeta = data ? statusEnum[data.status as keyof typeof statusEnum] : null;
@@ -604,7 +610,7 @@ const PartnerStatementDetailPage: React.FC = () => {
         <Typography.Text type="secondary">
           {t(`${PS}.detail.sentAt`, {
             channel: formatSentChannel(data.sent_channel, t),
-            time: data.sent_at ? ` - ${formatDateTime(data.sent_at, 'YYYY-MM-DD HH:mm')}` : '',
+            time: data.sent_at ? ` - ${formatDateTimeBySiteSetting(data.sent_at)}` : '',
           })}
         </Typography.Text>
       ) : null}
@@ -614,14 +620,17 @@ const PartnerStatementDetailPage: React.FC = () => {
           <Button loading={exporting === 'pdf'} onClick={() => void handleExport('pdf')}>{t(`${PS}.detail.exportPdf`)}</Button>
         </>
       ) : null}
-      <Button onClick={handlePrint}>{t('common.print')}</Button>
+      {statementPerms.canPrint ? (
+        <Button onClick={() => openPrint({ documentType: 'partner_statement', documentId: data.id })}>
+          {t('common.print')}
+        </Button>
+      ) : null}
     </>
   ) : null;
 
   const pageHeader = (
     <div
       style={{ ...DOCUMENT_DETAIL_PAGE_HEADER_STYLE, marginBottom: 0 }}
-      className="no-print"
     >
       <Space size={12} align="center" wrap>
         <Typography.Title level={4} style={{ ...DOCUMENT_DETAIL_PAGE_TITLE_STYLE, margin: 0 }}>
@@ -651,17 +660,10 @@ const PartnerStatementDetailPage: React.FC = () => {
 
   const renderPage = (body: React.ReactNode) => (
     <div className="partner-statement-detail">
-      <style>{`
-        @media print {
-          body * { visibility: hidden; }
-          .partner-statement-detail, .partner-statement-detail * { visibility: visible; }
-          .partner-statement-detail { position: absolute; left: 0; top: 0; width: 100%; }
-          .no-print { display: none !important; }
-        }
-      `}</style>
       <DocumentFormPageLayout header={pageHeader} bodyClassName="scrollbar-like-modal">
         {body}
       </DocumentFormPageLayout>
+      {PrintModal}
     </div>
   );
 
@@ -680,10 +682,7 @@ const PartnerStatementDetailPage: React.FC = () => {
   }
 
   return renderPage(
-    <div ref={printRef}>
-      <Typography.Title level={4} style={{ textAlign: 'center', display: 'none' }} className="print-only">
-        {t(`${PS}.detail.printTitle`, { company: data.company_name || t(`${PS}.detail.ourCompany`) })}
-      </Typography.Title>
+    <div>
       {linesEditable ? (
         <div style={{ marginBottom: PAGE_SPACING.BLOCK_GAP }}>
           <PartnerStatementHeaderControls
@@ -701,9 +700,16 @@ const PartnerStatementDetailPage: React.FC = () => {
         <Descriptions bordered size="small" column={2}>
           <Descriptions.Item label={t(`${PS}.col.code`)}>{data.statement_code}</Descriptions.Item>
           <Descriptions.Item label={t(`${PS}.col.partner`)}>{data.partner_name}</Descriptions.Item>
-          <Descriptions.Item label={t(`${PS}.col.period`)}>
-            {data.start_date} ~ {data.end_date}（{data.statement_period}）
-          </Descriptions.Item>
+          {hideStatementTimeField('start_date') && hideStatementTimeField('end_date') ? null : (
+            <Descriptions.Item label={t(`${PS}.col.period`)}>
+              {(() => {
+                const parts: string[] = [];
+                if (!hideStatementTimeField('start_date')) parts.push(formatBusinessDateOnly(data.start_date));
+                if (!hideStatementTimeField('end_date')) parts.push(formatBusinessDateOnly(data.end_date));
+                return `${parts.join(' ~ ')}（${data.statement_period}）`;
+              })()}
+            </Descriptions.Item>
+          )}
           <Descriptions.Item label={t(`${PS}.detail.partnerType`)}>
             {data.partner_type === 'Customer'
               ? t(`${PS}.partnerType.customer`)
@@ -732,7 +738,7 @@ const PartnerStatementDetailPage: React.FC = () => {
           ) : null}
           {data.ledger_posted_at ? (
             <Descriptions.Item label={t(`${PS}.detail.ledgerPostedAt`)}>
-              {formatDateTime(data.ledger_posted_at, 'YYYY-MM-DD HH:mm')}
+              {formatDateTimeBySiteSetting(data.ledger_posted_at)}
             </Descriptions.Item>
           ) : null}
           {(snap as any).finance_contact_name ? (

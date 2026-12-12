@@ -20,9 +20,9 @@ def _box_material():
     )
 
 
-def test_resolve_material_base_unit_cost_converts_purchase_price():
+def test_resolve_material_base_unit_cost_treats_purchase_price_as_main_unit_price():
     material = _box_material()
-    assert InventoryCostService.resolve_material_base_unit_cost(material) == Decimal("0.05")
+    assert InventoryCostService.resolve_material_base_unit_cost(material) == Decimal("50")
 
 
 def test_resolve_material_base_unit_cost_keeps_moving_average_as_base():

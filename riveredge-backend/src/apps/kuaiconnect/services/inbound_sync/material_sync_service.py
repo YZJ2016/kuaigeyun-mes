@@ -279,7 +279,12 @@ def _apply_material_default_tax_rate(
     stored = material_default_tax_rate_percent_stored(material.defaults)
     if stored == int(tax_pct):
         return
-    material.defaults = merge_material_defaults_default_tax_rate(material.defaults, tax_pct)
+    from apps.master_data.services.material_defaults_pricing import (
+        normalize_material_default_trade_units,
+    )
+
+    merged = merge_material_defaults_default_tax_rate(material.defaults, tax_pct)
+    material.defaults = normalize_material_default_trade_units(merged, material.base_unit)
     if "defaults" not in update_fields:
         update_fields.append("defaults")
 

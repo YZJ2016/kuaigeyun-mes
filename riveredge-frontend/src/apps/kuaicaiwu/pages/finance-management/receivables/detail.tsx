@@ -29,15 +29,39 @@ import { renderRefundExecutionMarker } from '../../../utils/financeUiLabels';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
+import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
+import {
+  isDetailOperationLogEnabledForDocument,
+  isDetailTimeFieldHidden,
+} from '../../../../kuaizhizao/constants/detailDrawerTimeFields';
+import { useKuaizhizaoPrintModal } from '../../../../kuaizhizao/hooks/useKuaizhizaoPrintModal';
+import { formatBusinessDateOnly } from '../../../../../utils/format';
 
 const P = 'app.kuaicaiwu.receivable';
 const RECEIPT_RESOURCE = 'kuaicaiwu:receipt';
+const RECEIVABLE_RESOURCE = 'kuaicaiwu:receivable';
 
 const ReceivableDetail: React.FC = () => {
   const { t } = useTranslation();
   const amountDecimals = useNumericPrecisionPlaces('amount');
   const linked = useLinkedDocumentDetail();
+  const {
+    fullChainEnabled,
+    operationLogEnabled,
+    basicUpdatedAtEnabled,
+    timeFieldHidden,
+  } = useDetailDrawerFeatures();
+  const showReceivableOperationLog = isDetailOperationLogEnabledForDocument(
+    'receivable',
+    timeFieldHidden,
+    operationLogEnabled,
+  );
+  const showReceivableRelations = fullChainEnabled;
+  const hideReceivableTimeField = (fieldKey: string) =>
+    isDetailTimeFieldHidden(fieldKey, 'receivable', timeFieldHidden, basicUpdatedAtEnabled);
   const receiptPerms = useResourcePermissions(RECEIPT_RESOURCE);
+  const receivablePerms = useResourcePermissions(RECEIVABLE_RESOURCE);
+  const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const salesInvoicePerms = useResourcePermissions('kuaicaiwu:sales-invoice');
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -81,8 +105,9 @@ const ReceivableDetail: React.FC = () => {
     loadData();
   }, [id]);
 
+  // 跟踪数据仅服务上下游关系区与操作记录栏；两者都随配置隐藏时不预加载
   const documentTracking = useDocumentTracking(
-    data?.id != null ? 'receivable' : undefined,
+    data?.id != null && (showReceivableOperationLog || showReceivableRelations) ? 'receivable' : undefined,
     data?.id
   );
 
@@ -125,6 +150,11 @@ const ReceivableDetail: React.FC = () => {
         theme="default"
         onSuccess={loadData}
       />
+      {receivablePerms.canPrint ? (
+        <Button onClick={() => openPrint({ documentType: 'receivable', documentId: data.id })}>
+          {t('common.print')}
+        </Button>
+      ) : null}
       {!isOffsetReceivable && salesInvoicePerms.canCreate ? (
         <Button onClick={openInvoiceFromReceivable}>{t(`${P}.createInvoice`)}</Button>
       ) : null}
@@ -145,6 +175,7 @@ const ReceivableDetail: React.FC = () => {
         {pageActions ? <Space wrap size={8}>{pageActions}</Space> : null}
       </div>
       {body}
+      {PrintModal}
     </div>
   );
 
@@ -164,7 +195,7 @@ const ReceivableDetail: React.FC = () => {
 
   return renderShell(
         <Row gutter={PAGE_SPACING.BLOCK_GAP} wrap={false} align="stretch">
-          <Col flex="70%" style={{ minWidth: 0 }}>
+          <Col flex={showReceivableOperationLog ? '70%' : '100%'} style={{ minWidth: 0 }}>
             {isOffsetReceivable ? (
               <Alert
                 type="info"
@@ -185,8 +216,16 @@ const ReceivableDetail: React.FC = () => {
                     t(`${P}.nature.normal`)
                   )}
                 </ProDescriptions.Item>
-                <ProDescriptions.Item label={t('app.kuaicaiwu.common.businessDate')}>{data.business_date}</ProDescriptions.Item>
-                <ProDescriptions.Item label={t('app.kuaicaiwu.common.dueDate')}>{data.due_date}</ProDescriptions.Item>
+                {hideReceivableTimeField('business_date') ? null : (
+                  <ProDescriptions.Item label={t('app.kuaicaiwu.common.businessDate')}>
+                    {formatBusinessDateOnly(data.business_date)}
+                  </ProDescriptions.Item>
+                )}
+                {hideReceivableTimeField('due_date') ? null : (
+                  <ProDescriptions.Item label={t('app.kuaicaiwu.common.dueDate')}>
+                    {formatBusinessDateOnly(data.due_date)}
+                  </ProDescriptions.Item>
+                )}
                 <ProDescriptions.Item label={t('app.kuaicaiwu.common.sourceDoc')}>
                   {data.source_code} ({data.source_type})
                 </ProDescriptions.Item>
@@ -278,6 +317,7 @@ const ReceivableDetail: React.FC = () => {
                     />
                   );
                 })()}
+                {showReceivableRelations ? (
                 <div
                   style={{
                     paddingTop: 12,
@@ -302,6 +342,7 @@ const ReceivableDetail: React.FC = () => {
                     />
                   )}
                 </div>
+                ) : null}
               </div>
             </DetailDrawerSection>
 
@@ -310,6 +351,7 @@ const ReceivableDetail: React.FC = () => {
             </DetailDrawerSection>
           </Col>
 
+          {showReceivableOperationLog ? (
           <Col flex="30%" style={{ minWidth: 0 }}>
             <DetailDrawerSection title={t('app.uniDetail.sectionTimeline')} marginBottom={0} style={{ height: '100%' }}>
               {documentTracking.loading && (
@@ -328,6 +370,7 @@ const ReceivableDetail: React.FC = () => {
               )}
             </DetailDrawerSection>
           </Col>
+          ) : null}
         </Row>,
       );
 };

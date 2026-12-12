@@ -559,6 +559,7 @@ class MaterialMarketPriceService:
             "id",
             "uuid",
             "defaults",
+            "base_unit",
             "updated_at",
             "updated_by",
             "updated_by_name",
@@ -579,6 +580,11 @@ class MaterialMarketPriceService:
             except ValidationError:
                 continue
             next_defaults = {**defaults, "defaultSalePrice": float(computed["display_price"])}
+            from apps.master_data.services.material_defaults_pricing import (
+                normalize_material_default_trade_units,
+            )
+
+            next_defaults = normalize_material_default_trade_units(next_defaults, material.base_unit)
             patch = {"defaults": next_defaults, **_actor_fields(user, creating=False)}
             update_fields = list(patch.keys())
             if "updated_at" not in update_fields:

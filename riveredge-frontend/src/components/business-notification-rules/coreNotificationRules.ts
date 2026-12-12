@@ -5,7 +5,7 @@ export const CORE_NOTIFICATION_DOCUMENT_OPTIONS = [
   {
     value: 'sales_review',
     labelKey: 'pages.system.configCenter.notification.document.sales_review',
-    fallback: '订单评审',
+    fallback: '合同评审',
   },
   { value: 'quotation', labelKey: 'pages.system.configCenter.notification.document.quotation', fallback: '报价单' },
   { value: 'purchase_order', labelKey: 'pages.system.configCenter.notification.document.purchase_order', fallback: '采购订单' },

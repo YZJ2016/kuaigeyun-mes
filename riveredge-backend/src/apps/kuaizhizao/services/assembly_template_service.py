@@ -70,7 +70,7 @@ class AssemblyTemplateService(AppBaseService[AssemblyTemplate]):
         requirements = await calculate_material_requirements_from_bom(
             tenant_id=tenant_id,
             material_id=product_material_id,
-            required_quantity=float(base_qty),
+            required_quantity=base_qty,
             only_approved=True,
         )
         if not requirements:

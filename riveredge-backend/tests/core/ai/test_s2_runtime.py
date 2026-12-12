@@ -693,18 +693,23 @@ def test_ensure_defaults_flag_not_set_on_non_import_error():
 
 
 def test_audit_middleware_ignores_client_tenant_header():
-    """审计归属不读 X-Tenant-ID：优先 request.state（m1）。"""
-    from core.ai.middleware import AiAuditMiddleware
+    """审计归属不读 X-Tenant-ID：优先认证链路写入的 scope.state（m1）。"""
+    from core.ai.middleware import _extract_identity
 
-    req = SimpleNamespace(
-        headers={"X-Tenant-ID": "999"},
-        state=SimpleNamespace(tenant_id=TENANT, user_id=5),
-    )
-    assert AiAuditMiddleware._extract_identity(req) == (TENANT, 5)
+    scope = {
+        "type": "http",
+        "headers": [(b"x-tenant-id", b"999")],
+        "state": {"tenant_id": TENANT, "user_id": 5},
+    }
+    assert _extract_identity(scope) == (TENANT, 5)
 
     # 无认证身份时客户端头不能伪造归属 → None（审计行不落）
-    req2 = SimpleNamespace(headers={"X-Tenant-ID": "999"}, state=SimpleNamespace())
-    assert AiAuditMiddleware._extract_identity(req2) == (None, None)
+    scope_without_identity = {
+        "type": "http",
+        "headers": [(b"x-tenant-id", b"999")],
+        "state": {},
+    }
+    assert _extract_identity(scope_without_identity) == (None, None)
 
 
 @pytest.mark.asyncio

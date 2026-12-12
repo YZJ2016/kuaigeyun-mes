@@ -89,6 +89,7 @@ from apps.kuaizhizao.utils.inventory_helper import (
     batch_list_open_supply_receipts_by_date,
 )
 from apps.kuaizhizao.utils.mrp_quantity import (
+    MRP_QTY_STEP,
     mrp_apply_suggested_lot_rules,
     mrp_net_requirement,
     mrp_qty,
@@ -463,7 +464,7 @@ def _apply_production_waste_to_qty(raw: Decimal, waste_rate: Any) -> Decimal:
         logger.warning(f"production_waste_rate={waste} 无效（须 < 100），忽略良率放大")
         return raw
     return (raw * (Decimal("1") + waste / Decimal("100"))).quantize(
-        Decimal("0.0001"), rounding=ROUND_CEILING
+        MRP_QTY_STEP, rounding=ROUND_CEILING
     )
 
 
@@ -2073,7 +2074,11 @@ class DemandComputationService(AppBaseService):
                 if sc_changed:
                     material.source_config = source_config
                 if def_changed:
-                    material.defaults = defaults
+                    from apps.master_data.services.material_defaults_pricing import (
+                        normalize_material_default_trade_units,
+                    )
+
+                    material.defaults = normalize_material_default_trade_units(defaults, material.base_unit)
                 if sc_changed or def_changed or source_type_changed or route_changed:
                     apply_update_audit(material, actor)
                     await material.save()
@@ -3197,10 +3202,10 @@ class DemandComputationService(AppBaseService):
             fc_forward = 30
 
         # material_id -> date -> gross qty
-        gross_by_material: Dict[int, Dict[date, float]] = defaultdict(lambda: defaultdict(float))
+        gross_by_material: Dict[int, Dict[date, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
         # 种子层按需求类型分开，便于预测冲销
-        seed_so_gross: Dict[int, Dict[date, float]] = defaultdict(lambda: defaultdict(float))
-        seed_fc_gross: Dict[int, Dict[date, float]] = defaultdict(lambda: defaultdict(float))
+        seed_so_gross: Dict[int, Dict[date, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+        seed_fc_gross: Dict[int, Dict[date, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
         meta_by_material: Dict[int, Dict[str, Any]] = {}
         seed_ids: List[int] = []
         forecast_consumed_total = 0.0
@@ -3217,10 +3222,11 @@ class DemandComputationService(AppBaseService):
                 }
             return meta_by_material[mid]
 
-        def _add_gross(mid: int, due: date, qty: float, **meta_kw: Any) -> None:
-            if qty <= 0:
+        def _add_gross(mid: int, due: date, qty: Any, **meta_kw: Any) -> None:
+            qty_dec = mrp_qty(qty)
+            if qty_dec <= 0:
                 return
-            gross_by_material[mid][due] += mrp_qty_float(qty)
+            gross_by_material[mid][due] = mrp_qty(gross_by_material[mid][due] + qty_dec)
             merge_demand_meta(_meta(mid), **meta_kw)
 
         # 1) 顶层需求 → 分日毛需求（SO / 预测分开累计）
@@ -3230,9 +3236,9 @@ class DemandComputationService(AppBaseService):
             demand_type = (demand_hdr.demand_type if demand_hdr else None) or ""
             override_q = seed_qty_override.get(int(demand_item.id))
             required_quantity = (
-                float(override_q)
-                if override_q is not None and override_q > 0
-                else float(demand_item.required_quantity or 0)
+                mrp_qty(override_q)
+                if override_q is not None and mrp_qty(override_q) > 0
+                else mrp_qty(demand_item.required_quantity or 0)
             )
             delivery_date = resolve_demand_item_delivery_date(demand_item, demand_by_id)
             if required_quantity <= 0:
@@ -3326,7 +3332,7 @@ class DemandComputationService(AppBaseService):
                     _add_gross(
                         cid,
                         due,
-                        float(child.get("required_quantity") or 0),
+                        child.get("required_quantity") or 0,
                         demand_item_id=None,
                         parent_material_id=mid,
                         unit=child.get("unit"),
@@ -3659,7 +3665,7 @@ class DemandComputationService(AppBaseService):
                             continue
                         for child in children:
                             cid = int(child["material_id"])
-                            cqty = float(child.get("required_quantity") or 0)
+                            cqty = child.get("required_quantity") or 0
                             _add_gross(
                                 cid,
                                 child_due,
@@ -3833,7 +3839,7 @@ class DemandComputationService(AppBaseService):
         demand_item_bom_trees: List[Dict[str, Any]] = []
         for demand_item in demand_items:
             material_id = demand_item.material_id
-            required_quantity = float(demand_item.required_quantity or 0)
+            required_quantity = mrp_qty(demand_item.required_quantity or 0)
             if required_quantity <= 0:
                 continue
             delivery_date = getattr(demand_item, "delivery_date", None)
@@ -6354,14 +6360,14 @@ class DemandComputationService(AppBaseService):
             material_id: int,
             material_code: str,
             material_name: str,
-            quantity: float,
-            pushed_quantity: float,
+            quantity: Decimal,
+            pushed_quantity: Decimal,
             source_type: Optional[str],
             target_document: str,
         ) -> None:
             if quantity <= 0:
                 return
-            remaining = max(0.0, quantity - pushed_quantity)
+            remaining = max(Decimal("0"), quantity - pushed_quantity)
             preview_items.append(
                 {
                     # 与 generate_orders / _resolve_production_selected_material_ids 一致：计算明细 id
@@ -6410,20 +6416,18 @@ class DemandComputationService(AppBaseService):
                     comp_item = item_by_material.get(mid)
                     if not comp_item:
                         continue
-                    total_gross = float(comp_item.gross_requirement or comp_item.required_quantity or 0)
-                    total_suggested = float(comp_item.suggested_work_order_quantity or 0)
-                    qty = float(
-                        quantize_qty(
-                            allocate_suggested_quantity(
-                                float(node.get("required_quantity") or 0),
-                                total_gross,
-                                total_suggested,
-                            )
+                    total_gross = Decimal(str(comp_item.gross_requirement or comp_item.required_quantity or 0))
+                    total_suggested = Decimal(str(comp_item.suggested_work_order_quantity or 0))
+                    qty = quantize_qty(
+                        allocate_suggested_quantity(
+                            node.get("required_quantity") or 0,
+                            total_gross,
+                            total_suggested,
                         )
                     )
                     if qty <= 0:
                         continue
-                    pushed_qty = 0.0
+                    pushed_qty = Decimal("0")
                     if (int(demand_item_id), mid) in already_pushed_keys or (
                         None,
                         mid,

@@ -16,10 +16,14 @@ from loguru import logger
 
 from apps.kuaizhizao.print.preset_templates import KUAIZHIZAO_PRESET_PRINT_TEMPLATES
 from apps.kuaizhizao.print.red_voucher_presets import (
+    KUAIZHIZAO_RED_VOUCHER_PRINT_CODES,
     is_kuaizhizao_red_voucher_print_template,
     is_purchase_receipt_red_voucher_template,
+    patch_other_outbound_red_voucher_pick_date_html,
+    patch_production_picking_red_voucher_business_date_html,
     patch_purchase_receipt_red_voucher_html,
     patch_purchase_receipt_red_voucher_schema,
+    patch_red_voucher_meta_three_columns_html,
     recompile_designer_schema,
 )
 from core.models.print_template import PrintTemplate
@@ -125,12 +129,20 @@ async def upgrade_purchase_receipt_red_voucher_templates(tenant_id: int) -> int:
 
 
 async def upgrade_kuaizhizao_red_voucher_print_templates(tenant_id: int) -> int:
-    """三份红框凭证（入库/其他出库/生产领料）：库位列与 v4 版式（标题简称在库内 HTML 直接维护）。"""
+    """三份红框凭证（入库/其他出库/生产领料）：库位列与 v4 版式（标题简称在库内 HTML 直接维护）。
+
+    升级边界：只命中 exact-code 系统预设实例（KUAIZHIZAO_RED_VOUCHER_PRINT_CODES）。
+    用户复制/自建模板（`_001` 等后缀码或含红框内容的自定义码）一律不改，
+    即使其名称含「红框」且 document_type 匹配。
+    """
     upgraded = 0
     templates = await PrintTemplate.filter(tenant_id=tenant_id, deleted_at__isnull=True).all()
     for tpl in templates:
         config_raw = tpl.config
         if not isinstance(config_raw, dict):
+            continue
+        code_u = str(tpl.code or "").strip().upper()
+        if code_u not in KUAIZHIZAO_RED_VOUCHER_PRINT_CODES:
             continue
         if not is_kuaizhizao_red_voucher_print_template(
             name=tpl.name,
@@ -152,21 +164,57 @@ async def upgrade_kuaizhizao_red_voucher_print_templates(tenant_id: int) -> int:
             patch_kuaizhizao_red_voucher_kingdee_bill_no_html,
         )
 
-        kingdee_html, kingdee_html_changed = patch_kuaizhizao_red_voucher_kingdee_bill_no_html(
-            str(tpl.content or "")
-        )
-        if kingdee_html_changed:
-            tpl.content = kingdee_html
-            content_html_changed = True
+        def _sync_first_text_block(next_html: str) -> bool:
             for blk in schema_copy.get("blocks") or []:
                 if (
                     isinstance(blk, dict)
                     and blk.get("type") == "text"
                     and isinstance(blk.get("content"), str)
                 ):
-                    blk["content"] = kingdee_html
+                    blk["content"] = next_html
+                    return True
+            return False
+
+        # 日期语义升级随整链只落 exact-code 系统红框预设（循环入口已按 exact-code 过滤）。
+        date_patch = None
+        if code_u == "OTHER_OUTBOUND_PRINT_002":
+            date_patch = patch_other_outbound_red_voucher_pick_date_html
+        elif code_u == "PRODUCTION_PICKING_PRINT_002":
+            date_patch = patch_production_picking_red_voucher_business_date_html
+        if date_patch is not None:
+            date_html, date_html_changed = date_patch(str(tpl.content or ""))
+            if date_html_changed:
+                tpl.content = date_html
+                content_html_changed = True
+                if _sync_first_text_block(date_html):
                     schema_changed = True
-                    break
+
+        kingdee_html, kingdee_html_changed = patch_kuaizhizao_red_voucher_kingdee_bill_no_html(
+            str(tpl.content or "")
+        )
+        if kingdee_html_changed:
+            tpl.content = kingdee_html
+            content_html_changed = True
+            if _sync_first_text_block(kingdee_html):
+                schema_changed = True
+
+        # 表头三字段排版：仅生产领料/其他出库 exact-code 实例；
+        # 在金蝶单号补齐后执行，保证重排与加宽覆盖到金蝶格。不匹配家族结构时静默跳过。
+        meta_title = None
+        if code_u == "PRODUCTION_PICKING_PRINT_002":
+            meta_title = "生产领料单"
+        elif code_u == "OTHER_OUTBOUND_PRINT_002":
+            meta_title = "其他出库单"
+        if meta_title is not None:
+            meta_html, meta_html_changed = patch_red_voucher_meta_three_columns_html(
+                str(tpl.content or ""),
+                title=meta_title,
+            )
+            if meta_html_changed:
+                tpl.content = meta_html
+                content_html_changed = True
+                if _sync_first_text_block(meta_html):
+                    schema_changed = True
 
         is_purchase_red = is_purchase_receipt_red_voucher_template(
             name=tpl.name,
@@ -1730,6 +1778,15 @@ async def upgrade_kingdee_bill_no_print_fields(tenant_id: int) -> int:
         doc_type = str(config_raw.get("document_type") or "").strip()
         if doc_type not in KINGDEE_PRINT_SOURCE_TYPES:
             continue
+        # 红框凭证升级边界：只认 exact-code 系统实例（KUAIZHIZAO_RED_VOUCHER_PRINT_CODES），
+        # 红框用户复制/自建模板在此链路与红框专用链路一样不得被静默改写。
+        code_u = str(tpl.code or "").strip().upper()
+        if code_u not in KUAIZHIZAO_RED_VOUCHER_PRINT_CODES and is_kuaizhizao_red_voucher_print_template(
+            name=tpl.name,
+            code=tpl.code,
+            config=config_raw,
+        ):
+            continue
         content = str(tpl.content or "")
         schema = config_raw.get("designer_schema")
         schema_copy = copy.deepcopy(schema) if isinstance(schema, dict) else None
@@ -1794,6 +1851,73 @@ async def upgrade_kingdee_bill_no_print_fields(tenant_id: int) -> int:
     return upgraded
 
 
+async def upgrade_picking_and_other_outbound_visual_date_presets(tenant_id: int) -> int:
+    """为已加载的标准可视化系统预设补齐生产领料业务日与其他出库领用日期绑定（幂等）。"""
+    from apps.kuaizhizao.print.designer_presets import compile_designer_schema_to_html
+
+    targets = {
+        "PRODUCTION_PICKING_PRINT": ("picking_time", "领料业务日", "picking_business_date"),
+        "OTHER_OUTBOUND_PRINT": ("delivery_time", "领用日期", "pick_date"),
+    }
+    templates = await PrintTemplate.filter(
+        tenant_id=tenant_id,
+        deleted_at__isnull=True,
+        code__in=list(targets.keys()),
+    ).all()
+    upgraded = 0
+    for tpl in templates:
+        code_u = str(tpl.code or "").strip().upper()
+        spec = targets.get(code_u)
+        if not spec:
+            continue
+        anchor_field, new_label, new_field = spec
+        config_raw = tpl.config if isinstance(tpl.config, dict) else {}
+        schema = config_raw.get("designer_schema")
+        if not isinstance(schema, dict):
+            continue
+        blocks = schema.get("blocks")
+        if not isinstance(blocks, list):
+            continue
+        schema_copy = dict(schema)
+        next_blocks = []
+        changed = False
+        for blk in blocks:
+            if isinstance(blk, dict) and blk.get("type") == "kv_grid" and isinstance(blk.get("items"), list):
+                items = [dict(it) if isinstance(it, dict) else it for it in blk["items"]]
+                has_new = any(
+                    isinstance(it, dict) and str(it.get("field") or "").strip() == new_field
+                    for it in items
+                )
+                if not has_new:
+                    insert_at = next(
+                        (
+                            idx
+                            for idx, it in enumerate(items)
+                            if isinstance(it, dict) and str(it.get("field") or "").strip() == anchor_field
+                        ),
+                        None,
+                    )
+                    if insert_at is not None:
+                        items.insert(insert_at, {"label": new_label, "field": new_field})
+                        blk_copy = dict(blk)
+                        blk_copy["items"] = items
+                        next_blocks.append(blk_copy)
+                        changed = True
+                        continue
+            next_blocks.append(blk)
+        if not changed:
+            continue
+        schema_copy["blocks"] = next_blocks
+        next_config = dict(config_raw)
+        next_config["designer_schema"] = schema_copy
+        tpl.config = next_config
+        tpl.content = compile_designer_schema_to_html(schema_copy)
+        await tpl.save()
+        upgraded += 1
+        logger.info("可视化打印预设已补业务日期绑定 tenant={} code={} field={}", tenant_id, tpl.code, new_field)
+    return upgraded
+
+
 async def load_kuaizhizao_print_template_presets(tenant_id: int) -> int:
     """按 code 去重：创建缺失模板；非可视化预置可升级一次。"""
     created = 0
@@ -1829,6 +1953,10 @@ async def load_kuaizhizao_print_template_presets(tenant_id: int) -> int:
         created += await upgrade_purchase_receipt_red_voucher_templates(tenant_id)
     except Exception as e:
         logger.warning("升级采购入库红框打印模板失败 tenant={}: {}", tenant_id, e)
+    try:
+        created += await upgrade_picking_and_other_outbound_visual_date_presets(tenant_id)
+    except Exception as e:
+        logger.warning("升级领料与其他出库可视化预设日期字段失败 tenant={}: {}", tenant_id, e)
     try:
         created += await upgrade_builtin_detail_table_backgrounds(tenant_id)
     except Exception as e:

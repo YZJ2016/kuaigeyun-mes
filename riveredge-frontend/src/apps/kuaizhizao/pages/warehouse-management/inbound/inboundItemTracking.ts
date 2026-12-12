@@ -136,6 +136,9 @@ export type ConfirmPreviewMaterialMeta = {
   materialUuid: string;
   defaultBatchRuleId: number | null;
   defaultSerialRuleId: number | null;
+  /** 物料保质期真源快照；仅在确认/取单页用于生产日期驱动有效期，不替代后端保存口径 */
+  shelfLifeManaged?: boolean;
+  shelfLifeDays?: number | null;
 };
 
 function confirmPreviewMetaFromMaterial(m: Material): ConfirmPreviewMaterialMeta | null {
@@ -155,6 +158,11 @@ function confirmPreviewMetaFromMaterial(m: Material): ConfirmPreviewMaterialMeta
       defaultBatchRuleId != null && Number(defaultBatchRuleId) > 0 ? Number(defaultBatchRuleId) : null,
     defaultSerialRuleId:
       defaultSerialRuleId != null && Number(defaultSerialRuleId) > 0 ? Number(defaultSerialRuleId) : null,
+    shelfLifeManaged: !!(m.shelfLifeManaged ?? (m as { shelf_life_managed?: boolean }).shelf_life_managed),
+    shelfLifeDays:
+      (m.shelfLifeDays ?? (m as { shelf_life_days?: number | null }).shelf_life_days ?? null) as
+        | number
+        | null,
   };
 }
 

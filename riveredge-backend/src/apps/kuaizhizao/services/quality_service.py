@@ -5932,6 +5932,59 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
 
         return {"rework_order_id": rework_order.id, "rework_order_code": rework_order.code}
 
+    async def _resolve_fqc_push_inbound_location(
+        self,
+        tenant_id: int,
+        *,
+        warehouse_id: int,
+        location_id: Optional[int],
+        location_code: Optional[str],
+    ) -> tuple[Optional[int], Optional[str]]:
+        """解析成品检验下推入库的显式库位选择。
+
+        已划分库位的仓库必须由调用方明确选择库位；不允许服务端用首个库位
+        或金蝶「无货架」默认位冒充用户选择。仓库完全没有可用库位时返回空，
+        由入库单创建链路按既有规则建立整仓结构位。
+        """
+        from apps.master_data.models.warehouse import StorageArea, StorageLocation
+
+        wid = int(warehouse_id or 0)
+        if wid <= 0:
+            raise BusinessLogicError("请先选择入库仓库")
+
+        area_ids = await StorageArea.filter(
+            tenant_id=tenant_id,
+            warehouse_id=wid,
+            deleted_at__isnull=True,
+        ).values_list("id", flat=True)
+        base_query = StorageLocation.filter(
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+            is_active=True,
+        ).filter(Q(warehouse_id=wid) | Q(storage_area_id__in=list(area_ids)))
+        available_count = await base_query.count()
+
+        loc = None
+        lid = int(location_id) if location_id is not None and int(location_id) > 0 else None
+        code = str(location_code or "").strip()
+        if lid is not None:
+            loc = await base_query.filter(id=lid).first()
+            if not loc:
+                raise BusinessLogicError("所选库位不属于所选入库仓库，或已停用")
+        elif code:
+            loc = await base_query.filter(code=code).first()
+            if not loc:
+                raise BusinessLogicError("所选库位不属于所选入库仓库，或已停用")
+        elif available_count > 0:
+            raise BusinessLogicError("所选入库仓库已划分库位，请显式选择入库库位")
+
+        if loc is None:
+            return None, None
+        resolved_code = str(loc.code or "").strip()
+        if not resolved_code:
+            raise BusinessLogicError("所选入库库位缺少编码")
+        return int(loc.id), resolved_code
+
     async def preview_push_to_inbound(
         self,
         tenant_id: int,
@@ -5978,10 +6031,15 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
                 deleted_at__isnull=True,
             )
             if wo:
-                resolved = await FinishedGoodsReceiptService().resolve_default_inbound_warehouse_for_work_order(
-                    tenant_id=tenant_id,
-                    work_order=wo,
-                )
+                try:
+                    resolved = await FinishedGoodsReceiptService().resolve_default_inbound_warehouse_for_work_order(
+                        tenant_id=tenant_id,
+                        work_order=wo,
+                    )
+                except ValidationError as exc:
+                    if exc.details.get("reason") != "inbound_warehouse_ambiguous":
+                        raise
+                    resolved = None
                 if resolved:
                     warehouse_id, warehouse_name = resolved[0], resolved[1]
 
@@ -6002,15 +6060,9 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
                 }
             )
 
-        has_blocking = not push_cap.allowed or not preview_items or not warehouse_id
+        has_blocking = not push_cap.allowed or not preview_items
         blocking_reason = push_cap.reason if not push_cap.allowed else (
-            "finished_goods_inspection.push_inbound.no_remaining"
-            if not preview_items
-            else (
-                "warehouse.inbound.no_default_warehouse"
-                if not warehouse_id
-                else None
-            )
+            "finished_goods_inspection.push_inbound.no_remaining" if not preview_items else None
         )
         return {
             "target_type": "finished_goods_receipt",
@@ -6024,7 +6076,7 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
             "items": preview_items,
             "has_blocking_issues": has_blocking,
             "blocking_reason": blocking_reason,
-            "tip": "确认后将按所选数量生成待入库单；删除未确认的入库单后，可下推数量自动回退。",
+            "tip": "确认前请选择入库仓库；仓库已划分库位时需选择库位。确认后将按所选数量生成待入库单，删除未确认的入库单后可下推数量自动回退。",
             "warehouse_id": warehouse_id,
             "warehouse_name": warehouse_name or None,
         }
@@ -6038,6 +6090,8 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
         quantity: Optional[float] = None,
         warehouse_id: Optional[int] = None,
         warehouse_name: Optional[str] = None,
+        location_id: Optional[int] = None,
+        location_code: Optional[str] = None,
     ) -> dict:
         """成品检验合格 -> 按可下推数量生成成品/半成品入库单"""
         from apps.kuaizhizao.services.document_action_policy.quality_inspection_record import (
@@ -6119,10 +6173,18 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
                     "请指定入库仓库，或在主数据中维护与工单工作中心/车间关联的启用仓库"
                 )
             wh_id, wh_name = resolved[0], resolved[1]
-        elif not wh_name:
+        else:
             from apps.kuaizhizao.services.warehouse_service import _resolve_warehouse_name_by_id
 
-            wh_name = await _resolve_warehouse_name_by_id(tenant_id, int(wh_id)) or ""
+            resolved_wh_name = await _resolve_warehouse_name_by_id(tenant_id, int(wh_id))
+            wh_name = wh_name or resolved_wh_name or ""
+
+        loc_id, loc_code = await self._resolve_fqc_push_inbound_location(
+            tenant_id,
+            warehouse_id=int(wh_id),
+            location_id=location_id,
+            location_code=location_code,
+        )
 
         mat = await _Mat.get_or_none(
             tenant_id=tenant_id, id=inspection.material_id, deleted_at__isnull=True
@@ -6152,6 +6214,10 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
                 receipt_quantity=push_qty,
                 qualified_quantity=push_qty,
                 unqualified_quantity=0,
+                warehouse_id=int(wh_id),
+                warehouse_name=wh_name,
+                location_id=loc_id,
+                location_code=loc_code,
                 batch_number=inspection.batch_number,
                 quality_inspection_id=inspection.id,
                 quality_status="合格",
@@ -6186,6 +6252,10 @@ class FinishedGoodsInspectionService(AppBaseService[FinishedGoodsInspection]):
                 receipt_quantity=push_qty,
                 qualified_quantity=push_qty,
                 unqualified_quantity=0,
+                warehouse_id=int(wh_id),
+                warehouse_name=wh_name,
+                location_id=loc_id,
+                location_code=loc_code,
                 batch_number=inspection.batch_number,
                 quality_inspection_id=inspection.id,
                 quality_status="合格",

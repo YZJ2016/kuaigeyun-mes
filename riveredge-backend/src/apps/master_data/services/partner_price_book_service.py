@@ -29,6 +29,7 @@ from apps.master_data.schemas.partner_price_book_schemas import (
     PartnerPriceResolveResponse,
 )
 from apps.master_data.services.material_code_service import MaterialCodeService
+from core.utils.timezone_utils import resolve_business_datetime, to_site_date
 from apps.master_data.services.partner_price_tier_utils import (
     match_tier_unit_price,
     normalize_tier_prices_for_storage,
@@ -41,7 +42,6 @@ from apps.master_data.services.master_data_list_core import (
 from apps.common.audit_actor import apply_create_audit, apply_update_audit
 from infra.exceptions.exceptions import ConflictError, NotFoundError, ValidationError
 from infra.models.user import User
-from core.utils.timezone_utils import resolve_business_datetime
 
 
 class PartnerPriceBookService:
@@ -399,6 +399,32 @@ class PartnerPriceBookService:
             external_entity_id=partner_id,
             deleted_at__isnull=True,
         ).first()
+
+    @classmethod
+    async def _get_partner_aliases_batch(
+        cls,
+        tenant_id: int,
+        partner_type: str,
+        pairs: List[Tuple[int, int]],
+    ) -> Dict[Tuple[int, int], MaterialCodeAlias]:
+        """按（伙伴, 物料）批量读取编号映射。"""
+        normalized_pairs = sorted({(int(pid), int(mid)) for pid, mid in pairs if pid and mid})
+        if not normalized_pairs:
+            return {}
+        rows = await MaterialCodeAlias.filter(
+            tenant_id=tenant_id,
+            material_id__in=sorted({mid for _pid, mid in normalized_pairs}),
+            code_type=cls._code_type(partner_type),
+            external_entity_type=partner_type,
+            external_entity_id__in=sorted({pid for pid, _mid in normalized_pairs}),
+            deleted_at__isnull=True,
+        ).all()
+        wanted = set(normalized_pairs)
+        return {
+            (int(row.external_entity_id), int(row.material_id)): row
+            for row in rows
+            if (int(row.external_entity_id), int(row.material_id)) in wanted
+        }
 
     @classmethod
     async def _resolve_material_id_by_partner_code(
@@ -1101,6 +1127,176 @@ class PartnerPriceBookService:
         )
 
     @classmethod
+    async def resolve_many(
+        cls,
+        tenant_id: int,
+        partner_type: str,
+        requests: List[PartnerPriceResolveRequest],
+    ) -> List[PartnerPriceResolveResponse]:
+        """批量价本解析，返回顺序与 requests 一致。
+
+        与逐条调用 resolve 使用同一套主物料映射、编号映射、有效期和阶梯/
+        属性价规则；差异仅在物料、别名与价本行按批预取，避免逐行重复查询。
+        本入口要求每行已给出 material_id（单据行取价场景均如此）。
+        """
+        if not requests:
+            return []
+        business_today = to_site_date(resolve_business_datetime())
+        as_of_values = [req.as_of or business_today for req in requests]
+        material_ids = sorted({int(req.material_id) for req in requests if req.material_id})
+        materials = (
+            await Material.filter(
+                tenant_id=tenant_id,
+                id__in=material_ids,
+                deleted_at__isnull=True,
+            ).all()
+            if material_ids
+            else []
+        )
+        material_by_id = {int(m.id): m for m in materials}
+
+        variant_main_codes = sorted(
+            {
+                str(m.main_code)
+                for m in materials
+                if getattr(m, "variant_attributes", None) and getattr(m, "main_code", None)
+            }
+        )
+        master_rows = (
+            await Material.filter(
+                tenant_id=tenant_id,
+                main_code__in=variant_main_codes,
+                variant_managed=True,
+                variant_attributes__isnull=True,
+                deleted_at__isnull=True,
+            ).all()
+            if variant_main_codes
+            else []
+        )
+        master_by_main_code = {str(m.main_code): m for m in master_rows}
+
+        price_material_by_key: Dict[int, Tuple[int, Optional[Dict[str, Any]]]] = {}
+        for index, req in enumerate(requests):
+            material_id = int(req.material_id or 0)
+            effective_attrs = req.variant_attributes
+            price_material_id = material_id
+            material = material_by_id.get(material_id)
+            if material is not None and getattr(material, "variant_attributes", None):
+                effective_attrs = effective_attrs or material.variant_attributes
+                master = master_by_main_code.get(str(material.main_code))
+                if master is not None:
+                    price_material_id = int(master.id)
+            price_material_by_key[index] = (price_material_id, effective_attrs)
+
+        pair_keys = sorted(
+            {
+                (int(req.partner_id), int(req.material_id or 0))
+                for req in requests
+                if req.material_id
+            }
+        )
+        aliases = (
+            await MaterialCodeAlias.filter(
+                tenant_id=tenant_id,
+                material_id__in=sorted({material_id for _pid, material_id in pair_keys}),
+                code_type=cls._code_type(partner_type),
+                external_entity_type=partner_type,
+                external_entity_id__in=sorted({pid for pid, _mid in pair_keys}),
+                deleted_at__isnull=True,
+            ).all()
+            if pair_keys
+            else []
+        )
+        alias_by_pair = {
+            (int(a.external_entity_id), int(a.material_id)): a
+            for a in aliases
+        }
+
+        price_pair_keys = sorted(
+            {
+                (int(req.partner_id), price_material_by_key[index][0])
+                for index, req in enumerate(requests)
+                if req.material_id
+            }
+        )
+        rows = (
+            await PartnerPriceBook.filter(
+                tenant_id=tenant_id,
+                partner_type=partner_type,
+                partner_id__in=sorted({pid for pid, _mid in price_pair_keys}),
+                material_id__in=sorted({mid for _pid, mid in price_pair_keys}),
+                is_active=True,
+                deleted_at__isnull=True,
+            ).order_by("-effective_from", "-id")
+            if price_pair_keys
+            else []
+        )
+        rows_by_pair: Dict[Tuple[int, int], List[PartnerPriceBook]] = {}
+        for row in rows:
+            rows_by_pair.setdefault((int(row.partner_id), int(row.material_id)), []).append(row)
+
+        results: List[PartnerPriceResolveResponse] = []
+        for index, req in enumerate(requests):
+            material_id = int(req.material_id or 0)
+            as_of = as_of_values[index]
+            alias = alias_by_pair.get((int(req.partner_id), material_id))
+            price_material_id, effective_attrs = price_material_by_key[index]
+            row = None
+            for candidate in rows_by_pair.get((int(req.partner_id), price_material_id), []):
+                if cls._is_effective(candidate, as_of):
+                    row = candidate
+                    break
+            if not row:
+                results.append(
+                    PartnerPriceResolveResponse(
+                        found=False,
+                        material_id=material_id,
+                        partner_material_code=alias.code if alias else None,
+                        partner_material_name=alias.name if alias else None,
+                    )
+                )
+                continue
+            unit_price, is_variant, is_tier = cls._resolve_price_from_row(
+                row,
+                effective_attrs,
+                quantity=req.quantity,
+                resolve_mode=req.resolve_mode or "auto",
+            )
+            if unit_price is None:
+                results.append(
+                    PartnerPriceResolveResponse(
+                        found=False,
+                        material_id=material_id,
+                        partner_material_code=alias.code if alias else None,
+                        partner_material_name=alias.name if alias else None,
+                    )
+                )
+                continue
+            if is_variant:
+                price_source = "book_variant"
+            elif is_tier:
+                price_source = "book_tier"
+            else:
+                price_source = "book_standard"
+            results.append(
+                PartnerPriceResolveResponse(
+                    found=True,
+                    unit_price=unit_price,
+                    is_variant_price=is_variant,
+                    is_tier_price=is_tier,
+                    price_source=price_source,
+                    currency_code=row.currency_code,
+                    tax_rate=row.tax_rate,
+                    unit=row.unit,
+                    material_id=material_id,
+                    partner_material_code=alias.code if alias else None,
+                    partner_material_name=alias.name if alias else None,
+                    price_book_uuid=str(row.uuid),
+                )
+            )
+        return results
+
+    @classmethod
     async def resolve_batch(
         cls,
         tenant_id: int,
@@ -1108,7 +1304,6 @@ class PartnerPriceBookService:
         data: PartnerPriceResolveBatchRequest,
     ) -> List[PartnerPriceResolveResponse]:
         as_of = data.as_of or date.today()
-        results: List[PartnerPriceResolveResponse] = []
         lines: List[Tuple[int, Optional[Dict[str, Any]]]] = []
         if data.items:
             for item in data.items:
@@ -1118,30 +1313,30 @@ class PartnerPriceBookService:
                 lines.append((material_id, None))
         batch_items = data.items or []
         if batch_items:
-            for batch_line in batch_items:
-                item = await cls.resolve(
-                    tenant_id,
-                    partner_type,
+            return await cls.resolve_many(
+                tenant_id,
+                partner_type,
+                [
                     PartnerPriceResolveRequest(
                         partner_id=data.partner_id,
                         material_id=batch_line.material_id,
                         variant_attributes=batch_line.variant_attributes,
                         quantity=batch_line.quantity,
                         as_of=as_of,
-                    ),
-                )
-                results.append(item)
-            return results
-        for material_id, variant_attributes in lines:
-            item = await cls.resolve(
-                tenant_id,
-                partner_type,
+                    )
+                    for batch_line in batch_items
+                ],
+            )
+        return await cls.resolve_many(
+            tenant_id,
+            partner_type,
+            [
                 PartnerPriceResolveRequest(
                     partner_id=data.partner_id,
                     material_id=material_id,
                     variant_attributes=variant_attributes,
                     as_of=as_of,
-                ),
-            )
-            results.append(item)
-        return results
+                )
+                for material_id, variant_attributes in lines
+            ],
+        )

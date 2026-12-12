@@ -200,6 +200,7 @@ async def create_purchase_invoice(
                     tenant_id,
                     invoice_id,
                     created_by=current_user.id,
+                    enforce_open_candidates=True,
                 )
             elif pull_preview and data.source_type and pull_source_ids:
                 code_by_source: dict[int, str] = {}
@@ -282,16 +283,6 @@ async def create_purchase_invoice(
                         created_by=current_user.id,
                         skip_receipt_occupancy=(settlement_mode == SETTLEMENT_MODE_DETAIL),
                     )
-            if settlement_mode == SETTLEMENT_MODE_DETAIL:
-                from apps.kuaicaiwu.services.purchase_invoice_detail_occupancy import (
-                    record_detail_purchase_invoice_occupancy,
-                )
-
-                await record_detail_purchase_invoice_occupancy(
-                    tenant_id,
-                    invoice_id,
-                    created_by=current_user.id,
-                )
             if pull_preview and str(data.source_type or "").strip() == "payable" and pull_source_ids:
                 await purchase_invoice_pull_service.record_multi_payable_invoice_side_effects(
                     tenant_id,
@@ -831,6 +822,52 @@ async def get_purchase_invoice(
         return invoice
     except NotFoundError as e:
         raise _http_exception_with_trace(404, str(e), "/purchase-invoices/{id}", tenant_id)
+
+
+@router.get("/{id}/print", summary="打印采购发票")
+async def print_purchase_invoice(
+    id: int,
+    template_code: Optional[str] = Query(None, description="打印模板代码"),
+    template_uuid: Optional[str] = Query(None, description="打印模板UUID"),
+    output_format: str = Query("html", description="输出格式"),
+    response_format: str = Query("json", description="响应格式"),
+    _auth: object = Depends(require_permission_codes("kuaicaiwu:purchase-invoice:print")),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """打印采购发票（统一打印模板渲染）"""
+    import base64
+
+    from apps.kuaizhizao.services.print_service import DocumentPrintService
+    from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+    try:
+        result = await DocumentPrintService().print_document(
+            tenant_id=tenant_id,
+            document_type="purchase_invoice",
+            document_id=id,
+            template_code=template_code,
+            template_uuid=template_uuid,
+            output_format=output_format,
+        )
+    except NotFoundError as e:
+        raise _http_exception_with_trace(404, str(e), "/purchase-invoices/{id}/print", tenant_id) from e
+    except (ValidationError, BusinessLogicError) as e:
+        raise _http_exception_with_trace(400, str(e), "/purchase-invoices/{id}/print", tenant_id) from e
+
+    if (
+        (output_format or "html").lower() == "pdf"
+        and (response_format or "json").lower() in {"pdf", "binary", "raw"}
+        and result.get("mime_type") == "application/pdf"
+    ):
+        raw = base64.b64decode(result.get("content") or "")
+        return Response(
+            content=raw,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="purchase-invoice-{id}.pdf"'},
+        )
+    if response_format == "html":
+        return HTMLResponse(content=result.get("content", ""), status_code=200)
+    return JSONResponse(content=result, status_code=200)
 
 
 @router.put("/{id}", response_model=PurchaseInvoiceResponse)

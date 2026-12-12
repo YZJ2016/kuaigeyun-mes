@@ -1,5 +1,6 @@
 import type { ActionType } from '@ant-design/pro-components'
 import type { RefObject } from 'react'
+import type { UniTableActionType } from '../../../../../components/uni-table'
 
 /** 与工单列表 UniTable className 一致，用于定位表体滚动容器 */
 export const WORK_ORDER_LIST_TABLE_ROOT_CLASS = 'kuaizhizao-work-orders-table'
@@ -54,6 +55,23 @@ export async function reloadWorkOrderListPreservingScroll(
 ): Promise<void> {
   const snapshot = preCaptured ?? captureWorkOrderListScrollSnapshot()
   await actionRef.current?.reload?.()
+  restoreWorkOrderListScrollSnapshot(snapshot)
+  requestAnimationFrame(() => {
+    restoreWorkOrderListScrollSnapshot(snapshot)
+  })
+}
+
+/**
+ * 当前 query cache 已被精确 patch 后的无网络重绘；仍保留表体与页面滚动位置。
+ * 不得用于普通 mutation 刷新（那些路径必须走 action.reload 的缓存清除语义）。
+ */
+export async function reloadWorkOrderListFromCommittedCachePreservingScroll(
+  actionRef: RefObject<ActionType | undefined>,
+  preCaptured?: WorkOrderListScrollSnapshot,
+): Promise<void> {
+  const snapshot = preCaptured ?? captureWorkOrderListScrollSnapshot()
+  const action = actionRef.current as UniTableActionType | undefined
+  await action?.reloadFromCommittedTanstackCache()
   restoreWorkOrderListScrollSnapshot(snapshot)
   requestAnimationFrame(() => {
     restoreWorkOrderListScrollSnapshot(snapshot)

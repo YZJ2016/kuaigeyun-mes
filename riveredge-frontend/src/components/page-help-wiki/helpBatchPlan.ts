@@ -180,7 +180,7 @@ export const HELP_BATCH3_SYSTEM_LISTS: HelpBatchPlanItem[] = [
 export const HELP_BATCH3_KZ_DOCUMENTS: HelpBatchPlanItem[] = [
   { id: 'doc.sales-delivery', title: '销售出库', profile: 'richDocument', contentKey: 'sales-delivery', pagePath: 'apps/kuaizhizao/pages/warehouse-management/outbound/index.tsx', needsHelpView: true, notes: '出入库 Hub，可能需 hub 专用 profile' },
   { id: 'doc.sales-order-change', title: '销售订单变更', profile: 'richDocument', contentKey: 'sales-order-change', pagePath: 'apps/kuaizhizao/pages/sales-management/sales-order-changes/index.tsx', needsHelpView: true },
-  { id: 'doc.sales-review', title: '订单评审', profile: 'richDocument', contentKey: 'sales-review', pagePath: 'apps/kuaizhizao/pages/sales-management/sales-reviews/index.tsx', needsHelpView: true },
+  { id: 'doc.sales-review', title: '合同评审', profile: 'richDocument', contentKey: 'sales-review', pagePath: 'apps/kuaizhizao/pages/sales-management/sales-reviews/index.tsx', needsHelpView: true },
   { id: 'doc.purchase-order-change', title: '采购订单变更', profile: 'richDocument', contentKey: 'purchase-order-change', pagePath: 'apps/kuaizhizao/pages/purchase-management/purchase-order-changes/index.tsx', needsHelpView: true },
   { id: 'doc.purchase-receipt', title: '采购收货', profile: 'richDocument', contentKey: 'purchase-receipt', pagePath: 'apps/kuaizhizao/pages/warehouse-management/inbound/index.tsx', needsHelpView: true, notes: '入库 Hub' },
   { id: 'doc.demand-computation', title: '需求计算', profile: 'richDocument', contentKey: 'demand-computation', pagePath: 'apps/kuaizhizao/pages/plan-management/demand-computation/index.tsx', needsHelpView: true },

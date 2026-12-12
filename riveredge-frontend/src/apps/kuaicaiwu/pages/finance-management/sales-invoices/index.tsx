@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { apiRequest, formatApiErrorDetail } from '../../../../../services/api';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { UniTable } from '../../../../../components/uni-table';
+import { useUniTableListReturnState } from '../../../../../components/uni-table/useUniTableListReturnState';
 import {
   UniBatchMenuButton,
   pickCapability,
@@ -71,6 +72,7 @@ import { makeFinanceCustomerSelectRequest } from '../shared/financePartnerRefere
 
 const P = 'app.kuaicaiwu.salesInvoice';
 const LIST_BASE = '/apps/kuaicaiwu/finance-management/sales-invoices';
+const SALES_INVOICE_LIST_PERSISTENCE_ID = 'apps.kuaicaiwu.pages.finance-management.sales-invoices.list-v10-summary-only';
 const SALES_INVOICE_RESOURCE = 'kuaicaiwu:sales-invoice';
 
 function resolveApiErrorMessage(error: unknown, fallback: string): string {
@@ -125,6 +127,9 @@ const SalesInvoicesPage: React.FC = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
+  const listReturnState = useUniTableListReturnState({
+    pageKey: SALES_INVOICE_LIST_PERSISTENCE_ID,
+  });
   const reviewStatusEnum = useMemo(
     () => ({
       草稿: { text: t('app.kuaicaiwu.financeLifecycle.voucherDraft') },
@@ -641,6 +646,7 @@ const SalesInvoicesPage: React.FC = () => {
     <FinanceInvoiceSettlementModeAlert pageMode="summary" kind="sales">
     <ListPageTemplate>
       <UniTable<SalesInvoice>
+        listReturnState={listReturnState}
         headerTitle={t(`${P}.pageTitle`)}
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.salesInvoice)}
@@ -650,7 +656,7 @@ const SalesInvoicesPage: React.FC = () => {
         onRowSelectionChange={setSelectedRowKeys}
         onTableDataChange={setTableRows}
         rowKey="id"
-        columnPersistenceId="apps.kuaicaiwu.pages.finance-management.sales-invoices.list-v10-summary-only"
+        columnPersistenceId={SALES_INVOICE_LIST_PERSISTENCE_ID}
         showAdvancedSearch
         showCreateButton={false}
         createButtonText={t(`${P}.createTitle`)}

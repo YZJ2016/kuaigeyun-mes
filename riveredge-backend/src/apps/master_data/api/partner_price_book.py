@@ -332,16 +332,24 @@ async def resolve_partner_material_line_price_batch(
         require_all=False,
         check_abac=False,
     )
-    items: list[PartnerMaterialLinePriceResolveResponse] = []
-    for line in data.items:
-        result = await PartnerMaterialPriceResolver.resolve(
-            tenant_id,
-            data.side,
-            data.partner_id,
-            line.material_id,
-            quantity=line.quantity,
-            as_of=data.as_of,
-            variant_attributes=line.variant_attributes,
-        )
-        items.append(_partner_material_line_price_response(result))
-    return PartnerMaterialLinePriceBatchResponse(items=items)
+    from apps.master_data.services.partner_material_price_resolver import (
+        PartnerMaterialPriceResolveLine,
+    )
+
+    results = await PartnerMaterialPriceResolver.resolve_many(
+        tenant_id,
+        data.side,
+        [
+            PartnerMaterialPriceResolveLine(
+                partner_id=data.partner_id,
+                material_id=line.material_id,
+                quantity=line.quantity,
+                as_of=data.as_of,
+                variant_attributes=line.variant_attributes,
+            )
+            for line in data.items
+        ],
+    )
+    return PartnerMaterialLinePriceBatchResponse(
+        items=[_partner_material_line_price_response(result) for result in results]
+    )

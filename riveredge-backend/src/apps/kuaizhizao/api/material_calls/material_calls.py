@@ -153,6 +153,7 @@ async def push_material_call_to_production_picking(
         pick_department_code=body.pick_department_code,
         pick_department_name=body.pick_department_name,
         picking_time=body.picking_time,
+        picking_date=body.picking_date,
         notes=body.notes,
         attachments=body.attachments,
         lines=body.lines,

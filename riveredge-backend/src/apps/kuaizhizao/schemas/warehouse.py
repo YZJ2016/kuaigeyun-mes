@@ -43,7 +43,8 @@ class ProductionPickingBase(BaseSchema):
     status: str = Field("待领料", max_length=20, description="领料状态")
     picker_id: Optional[int] = Field(None, description="领用人ID")
     picker_name: Optional[str] = Field(None, max_length=100, description="领用人姓名")
-    picking_time: Optional[datetime] = Field(None, description="制单日期/领料业务日")
+    picking_time: Optional[datetime] = Field(None, description="制单日期/表头日期")
+    picking_date: Optional[date] = Field(None, description="领料业务日（空则打印落制单日期）")
     pick_department_id: Optional[int] = Field(None, description="领用部门ID")
     pick_department_code: Optional[str] = Field(None, max_length=64, description="领用部门编码")
     pick_department_name: Optional[str] = Field(None, max_length=100, description="领用部门名称")
@@ -66,7 +67,7 @@ class ProductionPickingBlankItemCreate(DocumentLineDualQuantitySchemaMixin, Base
     material_name: str = Field(..., max_length=200, description="物料名称")
     material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
     material_unit: str = Field(..., max_length=20, description="物料单位")
-    required_quantity: float = Field(..., gt=0, description="应领数量")
+    required_quantity: Decimal = Field(..., gt=0, description="应领数量")
     warehouse_id: int = Field(..., description="出库仓库ID")
     warehouse_name: str = Field(..., max_length=100, description="出库仓库名称")
     location_id: Optional[int] = Field(None, description="库位ID")
@@ -88,13 +89,13 @@ class ProductionPickingCreate(ProductionPickingBase):
 class OutboundConfirmationBatchAllocation(BaseSchema):
     """出库/领料一行物料按批号分摊数量（多批合计须对齐本行出库量）"""
     batch_number: str = Field(..., min_length=1, max_length=50, description="批次号")
-    quantity: float = Field(..., gt=0, description="本批出库数量")
+    quantity: Decimal = Field(..., gt=0, description="本批出库数量")
 
 
 class ProductionPickingItemEditLine(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     """生产领料单明细编辑行（确认领料前）"""
     id: int = Field(..., description="明细ID")
-    required_quantity: Optional[float] = Field(None, gt=0, description="应领数量")
+    required_quantity: Optional[Decimal] = Field(None, gt=0, description="应领数量")
     warehouse_id: Optional[int] = Field(None, description="出库仓库ID")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="出库仓库名称")
     batch_number: Optional[str] = Field(None, max_length=50, description="批次号（单批时使用；多批请用 batch_allocations）")
@@ -113,7 +114,8 @@ class ProductionPickingUpdate(BaseSchema):
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
     picker_id: Optional[int] = Field(None, description="领料人ID")
     picker_name: Optional[str] = Field(None, max_length=100, description="领料人姓名")
-    picking_time: Optional[datetime] = Field(None, description="制单日期/领料业务日")
+    picking_time: Optional[datetime] = Field(None, description="制单日期/表头日期")
+    picking_date: Optional[date] = Field(None, description="领料业务日（空则打印落制单日期）")
     pick_department_id: Optional[int] = Field(None, description="领用部门ID")
     pick_department_code: Optional[str] = Field(None, max_length=64, description="领用部门编码")
     pick_department_name: Optional[str] = Field(None, max_length=100, description="领用部门名称")
@@ -153,7 +155,7 @@ class ProductionPickingListResponse(ProductionPickingResponse):
     picking_score: Optional[float] = Field(None, description="备料场景综合分")
     picking_rank_band: Optional[str] = Field(None, description="备料等级带 A/B/C")
     picking_score_breakdown: Optional[dict] = Field(None, description="备料打分明细")
-    total_quantity: Optional[float] = Field(None, ge=0, description="总数量（明细应领合计）")
+    total_quantity: Optional[Decimal] = Field(None, ge=0, description="总数量（明细应领合计）")
     total_items: Optional[int] = Field(None, description="出库品种数（明细行数）")
     quantity_unit: Optional[str] = Field(
         None,
@@ -162,23 +164,23 @@ class ProductionPickingListResponse(ProductionPickingResponse):
     items: Optional[List[DocumentLineMaterialPreview]] = Field(
         None, description="明细物料名预览（列表「明细」列）",
     )
-    required_quantity_total: Optional[float] = Field(None, ge=0, description="应领数量合计（明细 required_quantity 之和）")
-    picked_quantity_total: Optional[float] = Field(None, ge=0, description="已领数量合计（明细 picked_quantity 之和）")
+    required_quantity_total: Optional[Decimal] = Field(None, ge=0, description="应领数量合计（明细 required_quantity 之和）")
+    picked_quantity_total: Optional[Decimal] = Field(None, ge=0, description="已领数量合计（明细 picked_quantity 之和）")
 
 
 class ProductionPickingWithItemsResponse(ProductionPickingResponse):
     """生产领料单详情响应（含明细）"""
     items: List["ProductionPickingItemResponse"] = Field(default_factory=list, description="领料明细列表")
-    total_quantity: Optional[float] = Field(None, ge=0, description="总数量（明细应领合计）")
+    total_quantity: Optional[Decimal] = Field(None, ge=0, description="总数量（明细应领合计）")
     total_items: Optional[int] = Field(None, description="出库品种数（明细行数）")
     quantity_unit: Optional[str] = Field(
         None,
         description="明细单位一致时的单位；不一致或无明细为 null",
     )
-    required_quantity_total: Optional[float] = Field(
+    required_quantity_total: Optional[Decimal] = Field(
         None, ge=0, description="应领数量合计（明细 required_quantity 之和）"
     )
-    picked_quantity_total: Optional[float] = Field(
+    picked_quantity_total: Optional[Decimal] = Field(
         None, ge=0, description="已领数量合计（明细 picked_quantity 之和）"
     )
 
@@ -190,7 +192,7 @@ class ProductionPickingPullLineCreate(DocumentLineDualQuantitySchemaMixin, BaseS
     material_code: str = Field(..., max_length=50, description="物料编码")
     material_name: str = Field(..., max_length=200, description="物料名称")
     material_unit: str = Field("个", max_length=20, description="物料单位")
-    issue_quantity: float = Field(..., gt=0, description="本次领料数量")
+    issue_quantity: Decimal = Field(..., gt=0, description="本次领料数量")
     warehouse_id: Optional[int] = Field(None, description="出库仓库ID（明细行）")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="出库仓库名称（明细行）")
     location_id: Optional[int] = Field(None, description="库位ID（明细行）")
@@ -212,7 +214,8 @@ class ProductionPickingPullFromWorkOrderRequest(BaseSchema):
     pick_department_id: Optional[int] = Field(None, description="领用部门ID")
     pick_department_code: Optional[str] = Field(None, max_length=64, description="领用部门编码")
     pick_department_name: Optional[str] = Field(None, max_length=100, description="领用部门名称")
-    picking_time: Optional[datetime] = Field(None, description="制单日期/领料业务日")
+    picking_time: Optional[datetime] = Field(None, description="制单日期/表头日期")
+    picking_date: Optional[date] = Field(None, description="领料业务日（空则打印落制单日期）")
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
     lines: List[ProductionPickingPullLineCreate] = Field(..., min_length=1, description="领料明细")
@@ -229,7 +232,8 @@ class ProductionPickingPullFromMaterialCallRequest(BaseSchema):
     pick_department_id: Optional[int] = Field(None, description="领用部门ID")
     pick_department_code: Optional[str] = Field(None, max_length=64, description="领用部门编码")
     pick_department_name: Optional[str] = Field(None, max_length=100, description="领用部门名称")
-    picking_time: Optional[datetime] = Field(None, description="制单日期/领料业务日")
+    picking_time: Optional[datetime] = Field(None, description="制单日期/表头日期")
+    picking_date: Optional[date] = Field(None, description="领料业务日（空则打印落制单日期）")
     notes: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
     lines: List[ProductionPickingPullLineCreate] = Field(..., min_length=1, description="领料明细")
@@ -246,9 +250,9 @@ class ProductionPickingItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema)
     material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
     material_model: Optional[str] = Field(None, max_length=200, description="物料型号")
     material_unit: str = Field(..., max_length=20, description="物料单位")
-    required_quantity: float = Field(..., gt=0, description="需求数量")
-    picked_quantity: float = Field(0, ge=0, description="已领料数量")
-    remaining_quantity: float = Field(..., ge=0, description="剩余数量")
+    required_quantity: Decimal = Field(..., gt=0, description="需求数量")
+    picked_quantity: Decimal = Field(0, ge=0, description="已领料数量")
+    remaining_quantity: Decimal = Field(..., ge=0, description="剩余数量")
     warehouse_id: Optional[int] = Field(None, description="仓库ID（确认出库前须指定）")
     warehouse_name: Optional[str] = Field(None, max_length=100, description="仓库名称")
     location_id: Optional[int] = Field(None, description="库位ID")
@@ -369,7 +373,7 @@ class ProductionReturnItemBase(DocumentLineDualQuantitySchemaMixin, BaseSchema):
     material_name: str = Field(..., max_length=200, description="物料名称")
     material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
     material_unit: str = Field(..., max_length=20, description="物料单位")
-    return_quantity: float = Field(..., gt=0, description="退料数量")
+    return_quantity: Decimal = Field(..., gt=0, description="退料数量")
     warehouse_id: int = Field(..., description="仓库ID")
     warehouse_name: str = Field(..., max_length=100, description="仓库名称")
     location_id: Optional[int] = Field(None, description="库位ID")
@@ -425,11 +429,11 @@ class InboundCreatePreviewLine(BaseSchema):
     material_spec: Optional[str] = Field(None, max_length=200, description="物料规格")
     material_model: Optional[str] = Field(None, max_length=200, description="物料型号")
     material_unit: str = Field(default="个", max_length=20, description="物料单位")
-    source_doc_quantity: Optional[float] = Field(None, description="源单数量")
-    source_received_quantity: Optional[float] = Field(None, description="已处理数量")
-    source_pending_quantity: Optional[float] = Field(None, description="待处理数量")
-    receipt_quantity: Optional[float] = Field(None, description="本次入库数量")
-    return_quantity: Optional[float] = Field(None, description="本次退货/退料数量")
+    source_doc_quantity: Optional[Decimal] = Field(None, description="源单数量")
+    source_received_quantity: Optional[Decimal] = Field(None, description="已处理数量")
+    source_pending_quantity: Optional[Decimal] = Field(None, description="待处理数量")
+    receipt_quantity: Optional[Decimal] = Field(None, description="本次入库数量")
+    return_quantity: Optional[Decimal] = Field(None, description="本次退货/退料数量")
     unit_price: Optional[float] = Field(None, description="单价")
     display_unit_price: Optional[float] = Field(None, description="含税录入单价（来源入库行）")
     tax_rate: Optional[float] = Field(None, ge=0, le=100, description="税率（%），来源出库行 / 订单行")
@@ -2476,6 +2480,7 @@ class OutboundConfirmationRequest(BaseSchema):
     pick_department_id: Optional[int] = Field(None, description="领用部门ID（生产领料确认时可二次选择）")
     pick_department_code: Optional[str] = Field(None, max_length=64, description="领用部门编码")
     pick_department_name: Optional[str] = Field(None, max_length=100, description="领用部门名称")
+    picking_date: Optional[date] = Field(None, description="领料业务日（生产领料确认时可二次选择；空则打印落制单日期）")
     deliverer_id: Optional[int] = Field(None, description="出库人用户ID（其他出库等确认时可二次选择）")
     deliverer_name: Optional[str] = Field(None, max_length=100, description="出库人姓名")
     items: Optional[List[OutboundConfirmationItem]] = Field(

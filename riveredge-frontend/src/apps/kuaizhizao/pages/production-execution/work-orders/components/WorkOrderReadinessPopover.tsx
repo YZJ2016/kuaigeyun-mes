@@ -34,6 +34,7 @@ import {
   setDocumentFormDraft,
 } from '../../../../../../utils/documentFormDraftCache';
 import { workOrderCapabilityReasonMessage } from '../../../../../../hooks/useDocumentCapabilities';
+import { patchWorkOrderReadinessInListCaches } from '../workOrderListTable';
 import {
   MaterialCallWarehouseFields,
   MaterialCallWarehousePreviewHint,
@@ -291,6 +292,8 @@ export type WorkOrderReadinessModalProps = {
    * 勿在「仅打开查看」时触发列表 reload，否则表格单元格卸载会导致弹窗被关掉。
    */
   onReadinessSynced?: () => void
+  /** 当前单齐套率已精确写入列表缓存；页面可在弹窗关闭后做一次无网络的缓存重绘 */
+  onReadinessRatePatched?: () => void
 }
 
 /** 列表单元格触发器：仅负责打开，Modal 须挂在表格外（页面级） */
@@ -633,7 +636,8 @@ const WorkOrderReadinessPopoverContent: React.FC<{
   setCallModalOpen: (v: boolean) => void
   onCloseMain?: () => void
   onReadinessSynced?: () => void
-}> = ({ workOrderId, setCallModalOpen, onCloseMain, onReadinessSynced }) => {
+  onReadinessRatePatched?: () => void
+}> = ({ workOrderId, setCallModalOpen, onCloseMain, onReadinessSynced, onReadinessRatePatched }) => {
   const { t } = useTranslation()
   const fallbackCallTypeOptions = useFallbackCallTypeOptions()
   const materialCallTypeLabels = useMemo(
@@ -671,15 +675,15 @@ const WorkOrderReadinessPopoverContent: React.FC<{
     staleTime: 0,
   })
 
-  // 打开查看时后端可能已写回齐套率：只标记列表缓存过期，不在此触发 reload。
-  // 立刻 reload 会重挂载表格单元格，把挂在单元格内的 Modal 卸掉（用户感知为「自动关闭/点不开」）。
+  // 齐套分析接口只针对当前工单重算；把返回的当前单齐套率精确写回列表缓存。
+  // 不得在打开弹窗时 invalidate/reload 整表，否则会重挂载单元格并触发整页齐套重算。
   useEffect(() => {
     if (!kittingData) return
-    void queryClient.invalidateQueries({
-      queryKey: ['uniTable', 'kuaizhizao', 'work-orders', 'list'],
-      exact: false,
-    })
-  }, [kittingData, queryClient])
+    const rate = Number((kittingData as { kitting_rate?: unknown }).kitting_rate)
+    if (patchWorkOrderReadinessInListCaches(queryClient, workOrderId, rate)) {
+      onReadinessRatePatched?.()
+    }
+  }, [kittingData, queryClient, workOrderId, onReadinessRatePatched])
 
   const { data: calls, isLoading: callsLoading } = useQuery({
     queryKey: ['materialCallsByWorkOrder', workOrderId],
@@ -1854,6 +1858,7 @@ export const WorkOrderReadinessModal: React.FC<WorkOrderReadinessModalProps> = (
   workOrderId,
   workOrderCode,
   onReadinessSynced,
+  onReadinessRatePatched,
 }) => {
   const { t } = useTranslation()
   const [callModalOpen, setCallModalOpen] = useState(false)
@@ -1889,6 +1894,7 @@ export const WorkOrderReadinessModal: React.FC<WorkOrderReadinessModalProps> = (
             setCallModalOpen={setCallModalOpen}
             onCloseMain={handleCloseMain}
             onReadinessSynced={onReadinessSynced}
+            onReadinessRatePatched={onReadinessRatePatched}
           />
         ) : null}
       </Modal>

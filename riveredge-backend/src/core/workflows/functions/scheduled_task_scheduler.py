@@ -5,7 +5,7 @@
 """
 
 from datetime import datetime, timedelta
-from typing import Any, Dict
+from typing import Any
 
 from loguru import logger
 
@@ -35,7 +35,7 @@ def _same_site_minute(a: datetime, b: datetime) -> bool:
     )
 
 
-async def run_scheduled_task_scheduler_tick() -> Dict[str, Any]:
+async def run_scheduled_task_scheduler_tick() -> dict[str, Any]:
     """
     每分钟执行一次，检查所有启用的定时任务，判断是否需要执行。
     需要执行时投递 scheduled-task/execute 事件。
@@ -73,10 +73,20 @@ async def run_scheduled_task_scheduler_tick() -> Dict[str, Any]:
                 logger.error(f"检查定时任务失败: {task.uuid}, 错误: {e}")
                 continue
 
+        internal_message_retry = {"scanned": 0, "completed": 0, "skipped": 0}
+        try:
+            from core.services.messaging.message_service import MessageService
+
+            async with unscoped(reason="定时任务补投站内信 outbox", resource="MessageLog"):
+                internal_message_retry = await MessageService.retry_pending_internal_messages()
+        except Exception as retry_exc:
+            logger.warning("站内信 outbox 分钟级补投失败: {}", retry_exc)
+
         return {
             "success": True,
             "checked_count": len(active_tasks),
             "executed_count": executed_count,
+            "internal_message_retry": internal_message_retry,
             "timestamp": to_api_isoformat(now),
         }
     except Exception as e:

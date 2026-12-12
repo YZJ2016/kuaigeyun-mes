@@ -795,6 +795,8 @@ const BankAccountsPage: React.FC = () => {
             enableRowSelection
             rowKey="id"
             columnPersistenceId="apps.kuaicaiwu.pages.finance-management.bank-accounts.transactions.list-v3"
+            // 抽屉内按账户过滤的流水子表：快照键不含账户身份，跨账户恢复页码/查询会串数据，禁用返回状态
+            disableListReturnState
             params={{ bankAccountId: txAccount?.id }}
             tanstackQuery={{
               queryKeyPrefix: [

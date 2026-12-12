@@ -309,6 +309,27 @@ export function renderQuantity(value: unknown): string {
 }
 
 /**
+ * 工作台任务数紧凑数量：达到 10000 后以「万」为单位，四舍五入保留两位并去掉尾零；
+ * 未达到 10000 或非法值时完全沿用 formatQuantity 口径。
+ */
+export function formatWanCompactQuantity(num: unknown): string {
+  if (num === null || num === undefined || num === '') {
+    return EMPTY_VALUE_PLACEHOLDER;
+  }
+  const n = Number(num);
+  if (!Number.isFinite(n)) {
+    return EMPTY_VALUE_PLACEHOLDER;
+  }
+  if (n < 10000) {
+    return formatQuantity(n);
+  }
+  const wan = n / 10000;
+  const rounded = Math.round((wan + Number.EPSILON) * 100) / 100;
+  const coefficient = rounded.toFixed(2).replace(/\.?0+$/, '');
+  return `${coefficient}万`;
+}
+
+/**
  * 格式化文件大小
  * 
  * @param bytes - 字节数

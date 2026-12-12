@@ -25,6 +25,13 @@ export interface PlatformSettings {
   login_decoration_lottie_enabled?: boolean;
   login_background_lines_enabled?: boolean;
   login_background_enabled?: boolean;
+  login_left_background_color?: string | null;
+  login_left_vignette_enabled?: boolean;
+  login_left_text_color_mode?: 'light' | 'auto' | 'dark';
+  login_left_content_width?: number;
+  login_logo_circle_background_enabled?: boolean;
+  login_logo_aspect_mode?: 'original' | 'square';
+  login_logo_height?: number;
   icp_license?: string;
   icp_license_en?: string;
   theme_color?: string;

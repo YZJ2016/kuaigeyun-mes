@@ -167,18 +167,18 @@ export function buildWorkOrderListUniTableQueryKey(
   return [
     'uniTable',
     ...WORK_ORDER_LIST_TANSTACK_PREFIX,
-    current,
-    pageSize,
+    stableJsonForQueryKey({ current, pageSize }),
     stableJsonForQueryKey(sort),
     stableJsonForQueryKey(filter),
     stableJsonForQueryKey(searchFormValues ?? {}),
   ] as const
 }
 
-/** 列表默认排序：创建时间倒序（新建在上；与整站 extractProTableSort 缺省一致） */
-export const WORK_ORDER_LIST_DEFAULT_SORT: Record<string, 'ascend' | 'descend' | null> = {
-  created_at: 'descend',
-}
+/**
+ * 首屏 ProTable 尚未点击列排序时传入空 sort；API 侧由 extractProTableSort 落到创建时间倒序。
+ * 这里必须保留空对象，否则手动预取/快照键与 UniTable 实际请求键错位，首屏会重复拉数。
+ */
+export const WORK_ORDER_LIST_DEFAULT_SORT: Record<string, 'ascend' | 'descend' | null> = {}
 const emptyFilter: Record<string, ReactText[] | null> = {}
 
 function tenantIdForSnapshot(): string {
@@ -195,9 +195,60 @@ export function normalizeWorkOrderListTreeData(rows: WorkOrderListRow[]): WorkOr
   return rows?.length ? rows : []
 }
 
+/**
+ * 齐套分析接口已经只按当前工单重算并返回 kitting_rate；这里把该单精确写回所有
+ * 工单列表 TanStack 缓存（含拆分树嵌套行），避免关闭弹窗后整页带 include_readiness 重算。
+ */
+export function patchWorkOrderReadinessInListCaches(
+  queryClient: QueryClient,
+  workOrderId: number,
+  readinessRate: number,
+): boolean {
+  if (!Number.isFinite(workOrderId) || workOrderId <= 0 || !Number.isFinite(readinessRate)) return false
+  let patched = false
+  queryClient.setQueriesData(
+    { queryKey: [...WORK_ORDER_LIST_UNITABLE_QUERY_KEY], exact: false },
+    (old: unknown) => {
+      if (!old || typeof old !== 'object' || !Array.isArray((old as { data?: unknown }).data)) {
+        return old
+      }
+      const patchRows = (rows: WorkOrderListRow[]): WorkOrderListRow[] => {
+        let rowsChanged = false
+        const nextRows = rows.map((row) => {
+          let nextRow = row
+          const kind = row.row_kind ?? 'work_order'
+          if (
+            Number(row.id) === workOrderId &&
+            (kind === 'work_order' || kind === 'split') &&
+            Number(row.readiness_rate) !== readinessRate
+          ) {
+            nextRow = { ...nextRow, readiness_rate: readinessRate }
+            rowsChanged = true
+          }
+          if (Array.isArray(row.children) && row.children.length > 0) {
+            const nextChildren = patchRows(row.children)
+            if (nextChildren !== row.children) {
+              nextRow = { ...nextRow, children: nextChildren }
+              rowsChanged = true
+            }
+          }
+          return nextRow
+        })
+        return rowsChanged ? nextRows : rows
+      }
+      const oldRows = (old as { data: WorkOrderListRow[] }).data
+      const nextRows = patchRows(oldRows)
+      if (nextRows === oldRows) return old
+      patched = true
+      return { ...(old as Record<string, unknown>), data: nextRows }
+    },
+  )
+  return patched
+}
+
 function listSnapshotStoragePrefix(): string {
-  /* v17：列表树由后端组好，不再复用前端组树快照 */
-  return `riveredge.woList.v17:${tenantIdForSnapshot()}:`
+  /* v18：预取/快照 queryKey 与 UniTable tanstack 序列化对齐，废弃旧错位键快照 */
+  return `riveredge.woList.v18:${tenantIdForSnapshot()}:`
 }
 
 function listSnapshotStorageKey(queryKey: readonly unknown[]): string {
@@ -378,12 +429,110 @@ function buildWorkOrderListApiParams(
   return apiParams
 }
 
+/** 在制产品/在制订单自定义视图共享的独立未完结树查询键 */
+export const WORK_ORDER_IN_PROGRESS_TREE_QUERY_KEY = [
+  'kuaizhizao',
+  'work-orders',
+  'in-progress-tree',
+] as const
+
+export function getWorkOrderInProgressTreeQueryKey(): readonly [string, string, string, string] {
+  let tenantScope = 'anonymous'
+  try {
+    const tenantId = typeof localStorage !== 'undefined' ? localStorage.getItem('tenant_id') : null
+    if (tenantId && tenantId.trim()) {
+      tenantScope = tenantId.trim()
+    } else if (typeof localStorage !== 'undefined') {
+      const rawUser = localStorage.getItem('user_info')
+      if (rawUser) {
+        const parsed = JSON.parse(rawUser) as { tenant_id?: number | string }
+        if (parsed?.tenant_id != null && String(parsed.tenant_id).trim()) {
+          tenantScope = String(parsed.tenant_id).trim()
+        }
+      }
+    }
+  } catch {
+    tenantScope = 'anonymous'
+  }
+  return [...WORK_ORDER_IN_PROGRESS_TREE_QUERY_KEY, tenantScope] as const
+}
+
+function collectNodeIds(nodes: WorkOrderListRow[], target: Set<string>): void {
+  for (const node of nodes) {
+    if (node.id != null) {
+      target.add(String(node.id))
+    }
+    if (Array.isArray(node.children) && node.children.length > 0) {
+      collectNodeIds(node.children as WorkOrderListRow[], target)
+    }
+  }
+}
+
+function dedupeTreeNodes(
+  nodes: WorkOrderListRow[],
+  seenIds: Set<string>,
+): WorkOrderListRow[] {
+  const out: WorkOrderListRow[] = []
+  for (const node of nodes) {
+    const key = node.id != null ? String(node.id) : null
+    if (key && seenIds.has(key)) {
+      continue
+    }
+    if (key) {
+      seenIds.add(key)
+    }
+    const nextChildren = Array.isArray(node.children)
+      ? dedupeTreeNodes(node.children as WorkOrderListRow[], seenIds)
+      : undefined
+    out.push(nextChildren ? { ...node, children: nextChildren } : node)
+  }
+  return out
+}
+
+/**
+ * 独立拉取全部未完结工单树，供在制产品/在制订单视图使用。
+ * 与普通列表分页解耦；id 倒序保证翻页扫描稳定，limit 遵循后端 1000 上限。
+ * 后端按扁平工单行计数 total，响应经树折叠后顶层行数可能小于 pageSize，
+ * 因此以 skip < total 且本页非空为续翻条件，并按节点 id 跨页去重。
+ */
+export async function fetchAllUnfinishedWorkOrderTree(): Promise<WorkOrderListRow[]> {
+  const pageSize = 1000
+  const rows: WorkOrderListRow[] = []
+  const seenIds = new Set<string>()
+  let skip = 0
+  let total = Number.POSITIVE_INFINITY
+  while (skip < total) {
+    const response = await workOrderApi.list({
+      skip,
+      limit: pageSize,
+      order_by: '-id',
+      unfinished_only: true,
+      include_readiness: false,
+      include_scores: false,
+      include_operation_steps: false,
+      include_downstream_push_progress: false,
+    })
+    const result = normalizeListResponse(response)
+    if (!result.success) break
+    const pageRows = normalizeWorkOrderListTreeData(result.data as WorkOrderListRow[])
+    if (pageRows.length === 0) break
+    const pageFlatIds = new Set<string>()
+    collectNodeIds(pageRows, pageFlatIds)
+    const uniquePageRows = dedupeTreeNodes(pageRows, seenIds)
+    rows.push(...uniquePageRows)
+    total = Number.isFinite(result.total) ? result.total : rows.length
+    skip += pageSize
+    if (!Number.isFinite(result.total) && pageFlatIds.size < pageSize) break
+  }
+  return rows
+}
+
 export type WorkOrderListFetchOptions = {
   /** 强制重算齐套率（较重；定时刷新时开启） */
   include_readiness?: boolean
-  /** 计算完工下推进度（较重；定时刷新时开启） */
+  /** 计算完工下推进度；prefetch 缓存可成为展示页，须与展示请求同口径 */
   include_downstream_push_progress?: boolean
-  /** 工序列步骤摘要；prefetch 下一页时应关闭 */
+  /** 工序列步骤摘要；prefetch 缓存可成为展示页，须与展示请求同口径 */
   include_operation_steps?: boolean
   /** 仅默认首屏展示请求可写 session 快照；prefetch / 翻页 / 筛选禁止 */
   persistSnapshot?: boolean
@@ -438,7 +587,7 @@ export function prefetchDefaultWorkOrderList(queryClient: QueryClient, pageSize:
     queryFn: () =>
       fetchWorkOrderListForTable({ current: 1, pageSize }, WORK_ORDER_LIST_DEFAULT_SORT, emptyFilter, {}, {
         include_readiness: false,
-        include_downstream_push_progress: false,
+        include_downstream_push_progress: true,
         persistSnapshot: false,
       }),
     staleTime: WORK_ORDER_LIST_STALE_MS,

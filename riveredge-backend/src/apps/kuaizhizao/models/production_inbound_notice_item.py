@@ -29,7 +29,7 @@ class ProductionInboundNoticeItem(
     material_spec = fields.CharField(max_length=200, null=True, description="物料规格")
     material_unit = fields.CharField(max_length=20, description="物料单位")
 
-    notice_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="通知数量")
+    notice_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="通知数量")
     receipt_kind = fields.CharField(
         max_length=32,
         default="finished_goods",

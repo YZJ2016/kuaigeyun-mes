@@ -239,7 +239,7 @@ class BatchingOrderService(AppBaseService[BatchingOrder]):
         reqs = await calculate_material_requirements_from_bom(
             tenant_id=tenant_id,
             material_id=work_order.product_id,
-            required_quantity=float(work_order.quantity or 1),
+            required_quantity=work_order.quantity or Decimal("1"),
             only_approved=True,
             variant_attributes=work_order.variant_attributes,
             configurable_selections=work_order.configurable_selections,

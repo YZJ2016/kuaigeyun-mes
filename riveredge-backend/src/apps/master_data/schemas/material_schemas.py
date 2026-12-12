@@ -1021,9 +1021,16 @@ class BOMBase(BaseModel):
     
     material_id: int = Field(..., description="主物料ID（父件）")
     component_id: int = Field(..., description="子物料ID（子件）")
-    quantity: Decimal = Field(..., description="用量（必填，数字）")
+    quantity: Decimal = Field(
+        ...,
+        max_digits=20,
+        decimal_places=6,
+        description="用量（必填，数字）",
+    )
     base_quantity: Decimal = Field(
         default=Decimal("1"),
+        max_digits=20,
+        decimal_places=6,
         description="基准数量（本版本用量对应的成品基数）",
     )
     unit: Optional[str] = Field(None, max_length=20, description="单位（可选，如：个、kg、m等）")
@@ -1150,7 +1157,12 @@ class BOMUpdate(BaseModel):
     
     material_id: Optional[int] = Field(None, description="主物料ID（父件）")
     component_id: Optional[int] = Field(None, description="子物料ID（子件）")
-    quantity: Optional[Decimal] = Field(None, description="用量（必填，数字）")
+    quantity: Optional[Decimal] = Field(
+        None,
+        max_digits=20,
+        decimal_places=6,
+        description="用量（必填，数字）",
+    )
     unit: Optional[str] = Field(None, max_length=20, description="单位（可选，如：个、kg、m等）")
     
     # 损耗率和必选标识（根据优化设计规范新增）
@@ -1296,7 +1308,12 @@ class BOMItemCreate(BaseModel):
     )
     warehouse_id: Optional[int] = Field(None, description="子件发料仓库")
     is_outsource: bool = Field(False, description="子件是否委外")
-    quantity: Decimal = Field(..., description="用量（必填，数字）")
+    quantity: Decimal = Field(
+        ...,
+        max_digits=20,
+        decimal_places=6,
+        description="用量（必填，数字）",
+    )
     unit: Optional[str] = Field(None, max_length=20, description="单位（可选，如：个、kg、m等）")
     
     # 损耗率和必选标识（根据优化设计规范新增）
@@ -1382,6 +1399,8 @@ class BOMBatchCreate(BaseModel):
     base_quantity: Decimal = Field(
         default=Decimal("1"),
         gt=0,
+        max_digits=20,
+        decimal_places=6,
         description="基准数量（本版本用量对应的成品基数）",
     )
     
@@ -1431,9 +1450,16 @@ class BOMBatchImportItem(BaseModel):
     bom_code: Optional[str] = Field(None, max_length=100, description="BOM编号（可选，同父件须一致）")
     bom_name: Optional[str] = Field(None, max_length=200, description="BOM名称（可选，同父件须一致，可空）")
     component_code: str = Field(..., description="子件编码（支持任意部门编码：PROD-A001、主编码MAT-SEMI-0001）")
-    quantity: Decimal = Field(..., description="子件数量（必填，数字）")
+    quantity: Decimal = Field(
+        ...,
+        max_digits=20,
+        decimal_places=6,
+        description="子件数量（必填，数字）",
+    )
     base_quantity: Optional[Decimal] = Field(
         None,
+        max_digits=20,
+        decimal_places=6,
         description="基准数量（可选，同父件须一致；未填则用导入批次默认值）",
     )
     unit: Optional[str] = Field(None, description="子件单位（可选，如：个、kg、m等）")
@@ -1493,6 +1519,8 @@ class BOMBatchImport(BaseModel):
     base_quantity: Decimal = Field(
         default=Decimal("1"),
         gt=0,
+        max_digits=20,
+        decimal_places=6,
         description="基准数量（本版本用量对应的成品基数，行级未指定时使用）",
     )
     version: Optional[str] = Field("1.0", max_length=50, description="BOM版本号（可选，默认：1.0）")

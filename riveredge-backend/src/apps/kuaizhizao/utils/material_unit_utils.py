@@ -81,9 +81,9 @@ def resolve_material_inventory_unit(material: Any) -> str:
 
 
 def resolve_material_scenario_unit(material: Any, scenario: MaterialScenario) -> str:
-    """解析物料在指定场景下的单位；未配置或映射已失效时回退基础单位。"""
+    """解析场景单位；购销/库存默认单位归主，只有生产场景仍读取有效 scenarios 映射。"""
     base_unit = str(getattr(material, "base_unit", None) or "").strip()
-    if scenario == "inventory":
+    if scenario in ("inventory", "purchase", "sale"):
         return base_unit
 
     units_cfg = _parse_material_units_cfg(getattr(material, "units", None))

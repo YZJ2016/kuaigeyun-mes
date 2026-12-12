@@ -93,7 +93,7 @@ class OutsourceWorkOrder(BaseModel):
     product_name = fields.CharField(max_length=200, description="产品名称")
 
     # 委外信息
-    quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="计划委外数量")
+    quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="计划委外数量")
     
     # 委外供应商信息
     supplier_id = fields.IntField(description="委外供应商ID（关联master-data的Supplier）")
@@ -125,12 +125,12 @@ class OutsourceWorkOrder(BaseModel):
     actual_end_date = fields.DatetimeField(null=True, description="实际结束时间")
 
     # 完成信息
-    received_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="已收货数量")
-    qualified_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="合格数量")
-    unqualified_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="不合格数量")
+    received_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="已收货数量")
+    qualified_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="合格数量")
+    unqualified_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="不合格数量")
     
     # 发料信息
-    issued_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="已发料数量（原材料）")
+    issued_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="已发料数量（原材料）")
 
     # 工单组
     work_order_group_id = fields.IntField(null=True, description="所属工单组 ID")
@@ -268,7 +268,7 @@ class OutsourceMaterialIssue(BaseModel):
     material_name = fields.CharField(max_length=200, description="物料名称")
 
     # 发料信息
-    quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="发料数量")
+    quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="发料数量")
     issue_unit_cost = fields.DecimalField(
         max_digits=14, decimal_places=4, null=True, description="发料成本快照（首行兼容值，真源在明细行）"
     )
@@ -373,7 +373,7 @@ class OutsourceMaterialIssueItem(DocumentLineDualQuantityMixin, BaseModel):
     material_unit = fields.CharField(max_length=20, description="物料单位")
 
     # 发料信息
-    quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="发料数量")
+    quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="发料数量")
     unit_cost = fields.DecimalField(
         max_digits=14, decimal_places=4, null=True, description="发料成本快照（建单时物料的单位成本）"
     )
@@ -469,11 +469,11 @@ class OutsourceMaterialReceipt(BaseModel):
     )
 
     # 收货信息
-    quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="收货数量")
-    qualified_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="合格数量")
-    unqualified_quantity = fields.DecimalField(max_digits=14, decimal_places=4, default=0, description="不合格数量")
-    process_waste_qty = fields.DecimalField(max_digits=14, decimal_places=4, null=True, description="工废数量")
-    material_waste_qty = fields.DecimalField(max_digits=14, decimal_places=4, null=True, description="料废数量")
+    quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="收货数量")
+    qualified_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="合格数量")
+    unqualified_quantity = fields.DecimalField(max_digits=20, decimal_places=6, default=0, description="不合格数量")
+    process_waste_qty = fields.DecimalField(max_digits=20, decimal_places=6, null=True, description="工废数量")
+    material_waste_qty = fields.DecimalField(max_digits=20, decimal_places=6, null=True, description="料废数量")
     nonconformance_reason = fields.TextField(null=True, description="不合格原因")
     unit = fields.CharField(max_length=20, description="单位")
     unit_price = fields.DecimalField(
@@ -483,7 +483,7 @@ class OutsourceMaterialReceipt(BaseModel):
         max_digits=14, decimal_places=4, default=0, description="收货金额（合格数量×单价）"
     )
     settled_quantity = fields.DecimalField(
-        max_digits=14, decimal_places=4, default=0, description="已审核委外结算数量"
+        max_digits=20, decimal_places=6, default=0, description="已审核委外结算数量"
     )
     inventory_unit_cost = fields.DecimalField(
         max_digits=14, decimal_places=4, null=True, description="收货确认时成品单位成本快照"
@@ -557,7 +557,7 @@ class OutsourceMaterialReturn(BaseModel):
     material_id = fields.IntField(description="物料ID")
     material_code = fields.CharField(max_length=50, description="物料编码")
     material_name = fields.CharField(max_length=200, description="物料名称")
-    quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="退料数量")
+    quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="退料数量")
     unit = fields.CharField(max_length=20, description="单位")
     warehouse_id = fields.IntField(null=True, description="入库仓库ID")
     warehouse_name = fields.CharField(max_length=200, null=True, description="仓库名称")
@@ -606,7 +606,7 @@ class OutsourceProductReturn(BaseModel):
     outsource_work_order_id = fields.IntField(description="委外工单ID")
     outsource_work_order_code = fields.CharField(max_length=50, description="委外工单编码")
     outsource_material_receipt_id = fields.IntField(null=True, description="委外收货单ID（可选）")
-    quantity = fields.DecimalField(max_digits=14, decimal_places=4, description="退货数量")
+    quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="退货数量")
     unit = fields.CharField(max_length=20, description="单位")
     return_reason = fields.CharField(max_length=500, null=True, description="退货原因")
     status = fields.CharField(max_length=20, default="draft", description="状态")

@@ -23,9 +23,9 @@ class MaterialCallRequestItem(BaseModel):
     material_name = fields.CharField(max_length=200, description="物料名称")
     material_unit = fields.CharField(max_length=20, null=True, description="单位")
 
-    requested_quantity = fields.DecimalField(max_digits=12, decimal_places=4, description="需求数量")
+    requested_quantity = fields.DecimalField(max_digits=20, decimal_places=6, description="需求数量")
     delivered_quantity = fields.DecimalField(
-        max_digits=12, decimal_places=4, default=0, description="已送达数量"
+        max_digits=20, decimal_places=6, default=0, description="已送达数量"
     )
     remarks = fields.TextField(null=True, description="行备注")
 

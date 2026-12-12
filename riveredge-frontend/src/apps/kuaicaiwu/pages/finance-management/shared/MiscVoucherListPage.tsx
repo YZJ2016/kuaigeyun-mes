@@ -74,6 +74,10 @@ import {
   openDocumentAttachment,
 } from '../../../../kuaizhizao/utils/documentAttachments';
 import { resolveAdvancePayeeName } from './PaymentAdvancePayeeField';
+import {
+  buildMiscVoucherLinePayloads,
+  miscVoucherLinesMissingPayee,
+} from './miscVoucherLinePayload';
 import { formatPayeeAccountFields } from '../../../utils/partnerPayeeAccounts';
 import {
   UniPullQueryModal,
@@ -957,6 +961,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
           source_type: 'other_expense_application',
           source_id: preview.source_id,
           source_code: preview.source_code,
+          advance_payee_id: items.find((item) => Number(item.payee_id ?? 0) > 0)?.payee_id,
           lines: items.length
             ? items.map((item) => ({
                 category_code: item.category_code,
@@ -1145,7 +1150,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
               source_id: fullExt.source_id,
               source_code: fullExt.source_code,
             }),
-        ...(isOtherExpenseDoc
+        ...(isOtherExpenseDoc || isExpenseApplication
           ? {
               employee_advance_enabled: isEmployeeAdvancePaymentMethod(full.payment_method),
               advance_payee_id: (
@@ -1157,7 +1162,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
           : {}),
       };
     },
-    [isExpenseKind, isOtherExpenseDoc],
+    [isExpenseApplication, isExpenseKind, isOtherExpenseDoc],
   );
 
   const openEdit = useCallback(
@@ -1247,7 +1252,9 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
   const handleSave = async (values: Record<string, unknown>) => {
     let paymentMethodForSave: string;
     if (isExpenseApplication) {
-      paymentMethodForSave = BANK_TRANSFER_PAYMENT_METHOD;
+      paymentMethodForSave = String(
+        values.payment_method ?? editingForForm?.payment_method ?? BANK_TRANSFER_PAYMENT_METHOD,
+      );
     } else {
       paymentMethodForSave = String(values.payment_method ?? '');
     }
@@ -1259,29 +1266,21 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
       );
     }
     const employeeAdvance =
-      isOtherExpenseDoc && isEmployeeAdvancePaymentMethod(paymentMethodForSave);
+      (isOtherExpenseDoc || isExpenseApplication) && isEmployeeAdvancePaymentMethod(paymentMethodForSave);
     const headerAdvancePayeeId = values.advance_payee_id as number | undefined;
-    const headerAdvancePayeeName = employeeAdvance
-      ? resolveAdvancePayeeName(headerAdvancePayeeId, employeeOptions)
-      : undefined;
-    if (employeeAdvance && (!headerAdvancePayeeId || !headerAdvancePayeeName)) {
-      throw new Error(t('app.kuaicaiwu.payment.advancePayeeRequired'));
-    }
-    const lines = normalizeFormListItems<LineFormRow>(values.lines)
-      .filter((l) => l.category_code && l.amount != null && Number(l.amount) > 0)
-      .map((l) => ({
-        category_code: l.category_code,
-        amount: l.amount,
-        description: l.description,
-        ...(employeeAdvance
-          ? {
-              payee_id: headerAdvancePayeeId,
-              payee_name: headerAdvancePayeeName,
-            }
-          : {}),
-      }));
+    const lines = buildMiscVoucherLinePayloads(
+      normalizeFormListItems<LineFormRow>(values.lines),
+      {
+        employeeAdvance,
+        headerPayeeId: headerAdvancePayeeId,
+        resolvePayeeName: (payeeId) => resolveAdvancePayeeName(payeeId, employeeOptions),
+      },
+    );
     if (!lines.length) {
       throw new Error(t(`${i18nPrefix}.linesRequired`));
+    }
+    if (employeeAdvance && miscVoucherLinesMissingPayee(lines)) {
+      throw new Error(t('app.kuaicaiwu.payment.advancePayeeRequired'));
     }
     const kindValue = String(values.counterparty_kind || 'none');
     const counterpartyIdRaw = values.counterparty_id as number | undefined;
@@ -2130,7 +2129,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
             }}
           </ProFormDependency>
         ) : null}
-        {isOtherExpenseDoc ? (
+        {isOtherExpenseDoc || isExpenseApplication ? (
           <>
             <Row gutter={16} align="middle">
               <Col span={12}>
@@ -2171,6 +2170,19 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
                           showSearch: true,
                           optionFilterProp: 'label',
                           allowClear: true,
+                          onChange: () => {
+                            const rows = normalizeFormListItems<LineFormRow>(
+                              formRef.current?.getFieldValue('lines'),
+                            );
+                            if (!rows.some((row) => row.payee_id || row.payee_name)) return;
+                            formRef.current?.setFieldsValue({
+                              lines: rows.map((row) => ({
+                                ...row,
+                                payee_id: undefined,
+                                payee_name: undefined,
+                              })),
+                            });
+                          },
                         }}
                       />
                     </Col>
@@ -2239,9 +2251,17 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
               title: t(`${i18nPrefix}.line.description`),
               dataIndex: 'description',
               render: (_: unknown, field: FormListFieldData) => (
-                <Form.Item name={[field.name, 'description']} style={{ margin: 0 }}>
-                  <Input size="small" />
-                </Form.Item>
+                <>
+                  <Form.Item name={[field.name, 'description']} style={{ margin: 0 }}>
+                    <Input size="small" />
+                  </Form.Item>
+                  <Form.Item name={[field.name, 'payee_id']} hidden>
+                    <Input />
+                  </Form.Item>
+                  <Form.Item name={[field.name, 'payee_name']} hidden>
+                    <Input />
+                  </Form.Item>
+                </>
               ),
             },
             {

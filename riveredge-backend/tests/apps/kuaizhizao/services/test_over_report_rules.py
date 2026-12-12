@@ -60,3 +60,8 @@ def test_first_operation_material_incoming_none_stays_plan():
 
 def test_clamp_percent_caps_misentered_10000():
     assert clamp_over_report_value_for_mode("percent", Decimal("10000")) == Decimal("100")
+
+
+def test_percent_cap_preserves_six_decimal_plan_quantity():
+    cap = max_completed_quantity_for_plan(Decimal("0.001041"), "percent", Decimal("10"))
+    assert cap == Decimal("0.001145")

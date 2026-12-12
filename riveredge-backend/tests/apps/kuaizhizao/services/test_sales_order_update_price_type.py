@@ -32,6 +32,7 @@ async def test_item_update_resolves_price_type_and_persists(monkeypatch, submitt
             return _r().__await__()
 
     query.order_by = MagicMock(side_effect=lambda *a, **kw: _AwaitableList())
+    query.values_list = AsyncMock(return_value=[stored])
     monkeypatch.setattr(module.SalesOrder, "filter", lambda **kw: query)
     monkeypatch.setattr(
         module.SalesOrder,
