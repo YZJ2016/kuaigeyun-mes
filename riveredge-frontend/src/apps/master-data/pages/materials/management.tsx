@@ -372,7 +372,7 @@ import {
   type MaterialBulkInspectionPatchItem,
   type StandardPartsPresetCatalog,
 } from '../../types/material'
-import { batchRuleApi, serialRuleApi } from '../../services/batchSerialRules'
+import { AUTO_RULE, SYSTEM_RULE, trackingRuleId, batchRuleApi, serialRuleApi } from '../../services/batchSerialRules'
 import { materialUnitApi } from '../../services/material-unit'
 import { SecureImage } from '../../../../components/secure-image'
 import FilePreviewModal from '../../../../components/file-preview'
@@ -445,8 +445,6 @@ import { useCustomFields } from '../../../../hooks/useCustomFields'
 import { useTrialRunMode } from '../../../../hooks/useTrialRunMode'
 import { getAntdModal } from '../../../../utils/antdAppApis';
 import { buildListPageHelpViewConfig } from '../../../../components/page-help-wiki';
-/** 与 MaterialForm 一致：表示使用系统默认批号/序列号规则 */
-const SYSTEM_DEFAULT_BATCH_SERIAL_RULE = '__SYSTEM_DEFAULT__'
 
 const CONTEXT_MENU_VIEWPORT_PADDING = 8
 
@@ -857,8 +855,8 @@ const MaterialsManagementPage: React.FC = () => {
   const [bulkTrackingMode, setBulkTrackingMode] = useState<'enable' | 'disable'>('enable')
   const [bulkApplyBatch, setBulkApplyBatch] = useState(true)
   const [bulkApplySerial, setBulkApplySerial] = useState(true)
-  const [bulkBatchRuleId, setBulkBatchRuleId] = useState<number | string>(SYSTEM_DEFAULT_BATCH_SERIAL_RULE)
-  const [bulkSerialRuleId, setBulkSerialRuleId] = useState<number | string>(SYSTEM_DEFAULT_BATCH_SERIAL_RULE)
+  const [bulkBatchRuleId, setBulkBatchRuleId] = useState<number | string>(AUTO_RULE)
+  const [bulkSerialRuleId, setBulkSerialRuleId] = useState<number | string>(AUTO_RULE)
   const [batchRulesForBulk, setBatchRulesForBulk] = useState<{ id: number; name: string; code: string }[]>([])
   const [serialRulesForBulk, setSerialRulesForBulk] = useState<{ id: number; name: string; code: string }[]>([])
   const [bulkRuleOptionsLoading, setBulkRuleOptionsLoading] = useState(false)
@@ -1887,8 +1885,8 @@ const MaterialsManagementPage: React.FC = () => {
     setBulkTrackingMode('enable')
     setBulkApplyBatch(true)
     setBulkApplySerial(true)
-    setBulkBatchRuleId(SYSTEM_DEFAULT_BATCH_SERIAL_RULE)
-    setBulkSerialRuleId(SYSTEM_DEFAULT_BATCH_SERIAL_RULE)
+    setBulkBatchRuleId(AUTO_RULE)
+    setBulkSerialRuleId(AUTO_RULE)
     setBatchSerialModalOpen(true)
     setBulkRuleOptionsLoading(true)
     Promise.all([
@@ -1921,12 +1919,12 @@ const MaterialsManagementPage: React.FC = () => {
         if (bulkApplyBatch) {
           payload.batch_managed = true
           payload.default_batch_rule_id =
-            bulkBatchRuleId === SYSTEM_DEFAULT_BATCH_SERIAL_RULE ? null : Number(bulkBatchRuleId)
+            trackingRuleId(bulkBatchRuleId)
         }
         if (bulkApplySerial) {
           payload.serial_managed = true
           payload.default_serial_rule_id =
-            bulkSerialRuleId === SYSTEM_DEFAULT_BATCH_SERIAL_RULE ? null : Number(bulkSerialRuleId)
+            trackingRuleId(bulkSerialRuleId)
         }
       } else {
         if (bulkApplyBatch) payload.batch_managed = false
@@ -5437,8 +5435,12 @@ const MaterialsManagementPage: React.FC = () => {
                       onChange={(v) => setBulkBatchRuleId(v)}
                       options={[
                         {
+                          label: t("app.master-data.materialForm.autoRule"),
+                          value: AUTO_RULE,
+                        },
+                        {
                           label: t('app.master-data.materialForm.systemDefaultRule'),
-                          value: SYSTEM_DEFAULT_BATCH_SERIAL_RULE,
+                          value: SYSTEM_RULE,
                         },
                         ...batchRulesForBulk.map((r) => ({
                           label: `${r.code} ${r.name}`.trim(),
@@ -5499,8 +5501,12 @@ const MaterialsManagementPage: React.FC = () => {
                       onChange={(v) => setBulkSerialRuleId(v)}
                       options={[
                         {
+                          label: t("app.master-data.materialForm.autoRule"),
+                          value: AUTO_RULE,
+                        },
+                        {
                           label: t('app.master-data.materialForm.systemDefaultRule'),
-                          value: SYSTEM_DEFAULT_BATCH_SERIAL_RULE,
+                          value: SYSTEM_RULE,
                         },
                         ...serialRulesForBulk.map((r) => ({
                           label: `${r.code} ${r.name}`.trim(),

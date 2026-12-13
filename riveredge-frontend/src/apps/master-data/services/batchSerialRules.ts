@@ -249,3 +249,12 @@ export const serialRuleApi = {
     return mapRuleFromApi(res) as SerialRule;
   },
 };
+
+export const AUTO_RULE = '__AUTO_RULE__';
+export const SYSTEM_RULE = '__SYSTEM_DEFAULT__';
+
+// 省略字段由服务端在保存时解析租户默认，显式 null 指定系统规则。
+export function trackingRuleId(value?: string | number | null, isEdit = false): number | null | undefined {
+  if (value == null || value === '' || value === AUTO_RULE) return isEdit ? null : undefined;
+  return value === SYSTEM_RULE ? null : Number(value);
+}

@@ -16,6 +16,11 @@ import helpPagesRichZhReportCommon from './help-pages/rich/zh-CN/report-common';
 import helpPagesRichZhModuleCenters from './help-pages/rich/zh-CN/module-centers';
 
 export default {
+  "pages.dashboard.updateLog.entries.inventory-number-permissions.title": "批号和序列号分别按台账权限生成",
+  "pages.dashboard.updateLog.entries.inventory-number-permissions.description": "单据生成批号或序列号时，仅需对应台账的新建权限，无需物料新建权限。",
+  "pages.dashboard.updateLog.entries.material-tracking-defaults.title": "新建物料和批量启用时保存编号规则",
+  "pages.dashboard.updateLog.entries.material-tracking-defaults.description": "自动选择会保存当前租户默认规则，未设置时保存系统规则。也可以手动指定规则。",
+  "app.master-data.materialForm.autoRule": "自动选择（优先租户默认，否则系统默认）",
   'pages.dashboard.updateLog.entries.sales-change-application-impact.title': '销售变更支持确认生效和查看下游影响',
   'pages.dashboard.updateLog.entries.sales-change-application-impact.description': '免审或审核通过后，系统按订单明细重新汇总数量和金额。已审核但未生效的变更可在详情中再次确认生效。变更影响页签按查看权限展示需求、需求计算和工单。',
   'pages.dashboard.updateLog.entries.login-appearance-and-logo-config-r01.title': '登录页支持自定义左栏外观与 Logo',
@@ -34219,7 +34224,7 @@ export default {
   'app.master-data.materialForm.defaultBatchRulePlaceholder': '不选择时使用系统默认规则',
   'app.master-data.materialForm.defaultSerialRule': '默认序列号规则',
   'app.master-data.materialForm.defaultSerialRulePlaceholder': '不选择时使用系统默认规则',
-  'app.master-data.materialForm.systemDefaultRule': '系统默认（不绑定专属规则）',
+  'app.master-data.materialForm.systemDefaultRule': '系统默认',
   'app.master-data.materialForm.variantManaged': '属性管理',
   'app.master-data.materialForm.isActive': '是否启用',
   'app.master-data.materialForm.materialImages': '物料附件',

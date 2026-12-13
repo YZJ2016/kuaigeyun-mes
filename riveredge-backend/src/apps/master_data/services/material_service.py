@@ -1680,6 +1680,8 @@ class MaterialService:
                     material_stages=expanded,
                 )
         
+        material_data.update(await MaterialService._tracking_fields(tenant_id, data))
+
         # 创建物料（属性 SKU 并发导入时 code 可能冲突，自动重试下一序号或返回已存在组合）
         material = None
         create_attempts = 10 if is_variant_sku else 1
@@ -2911,6 +2913,40 @@ class MaterialService:
         return MaterialListResponse(items=items, total=total)
 
     @staticmethod
+    async def _tracking_fields(
+        tenant_id: int, data: MaterialCreate | MaterialBulkTrackingRequest,
+    ) -> Dict[str, Any]:
+        """启用时固定规则。省略规则取租户默认，显式 null 选择系统规则。"""
+        from core.services.business.batch_rule_service import BatchRuleService
+        from core.services.business.serial_rule_service import SerialRuleService
+
+        fields = {}
+        for kind, label, service in (
+            ("batch", "批号", BatchRuleService),
+            ("serial", "序列号", SerialRuleService),
+        ):
+            flag = f"{kind}_managed"
+            key = f"default_{kind}_rule_id"
+            enabled = getattr(data, flag)
+            if enabled is None:
+                continue
+            fields[flag] = enabled
+            if not enabled:
+                fields[key] = None
+                continue
+            rule_id = getattr(data, key)
+            if rule_id is not None:
+                rule = await service.get_rule_by_id(tenant_id, rule_id)
+                if not rule:
+                    raise ValidationError(f"{label}规则 id={rule_id} 不存在或未启用")
+            elif key in data.model_fields_set:
+                rule = await service.get_or_create_system_default(tenant_id)
+            else:
+                rule = await service.resolve_fallback_rule(tenant_id)
+            fields[key] = rule.id
+        return fields
+
+    @staticmethod
     async def bulk_update_material_tracking(
         tenant_id: int,
         data: MaterialBulkTrackingRequest,
@@ -2918,9 +2954,6 @@ class MaterialService:
         """
         批量更新物料的批号/序列号管理开关及默认规则（单条 SQL 更新，避免 N 次 HTTP）。
         """
-        from core.services.business.batch_rule_service import BatchRuleService
-        from core.services.business.serial_rule_service import SerialRuleService
-
         uuids = list(dict.fromkeys(data.material_uuids))
         materials = await Material.filter(
             tenant_id=tenant_id,
@@ -2937,30 +2970,7 @@ class MaterialService:
                 not_found_uuids=not_found,
             )
 
-        if data.batch_managed is True and data.default_batch_rule_id is not None:
-            rule = await BatchRuleService.get_rule_by_id(tenant_id, data.default_batch_rule_id)
-            if not rule:
-                raise ValidationError(f"批号规则 id={data.default_batch_rule_id} 不存在或未启用")
-
-        if data.serial_managed is True and data.default_serial_rule_id is not None:
-            rule = await SerialRuleService.get_rule_by_id(tenant_id, data.default_serial_rule_id)
-            if not rule:
-                raise ValidationError(f"序列号规则 id={data.default_serial_rule_id} 不存在或未启用")
-
-        update_fields: Dict[str, Any] = {}
-        if data.batch_managed is not None:
-            update_fields["batch_managed"] = data.batch_managed
-            if data.batch_managed:
-                update_fields["default_batch_rule_id"] = data.default_batch_rule_id
-            else:
-                update_fields["default_batch_rule_id"] = None
-        if data.serial_managed is not None:
-            update_fields["serial_managed"] = data.serial_managed
-            if data.serial_managed:
-                update_fields["default_serial_rule_id"] = data.default_serial_rule_id
-            else:
-                update_fields["default_serial_rule_id"] = None
-
+        update_fields = await MaterialService._tracking_fields(tenant_id, data)
         if not update_fields:
             return MaterialBulkTrackingResponse(
                 updated_count=0,

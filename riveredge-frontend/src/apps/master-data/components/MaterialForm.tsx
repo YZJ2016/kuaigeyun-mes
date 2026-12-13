@@ -83,7 +83,7 @@ import {
   evaluateMarketFloatFormula,
 } from '../utils/market-float-formula';
 import { buildImageUploadFileUrls, getFileByUuid, uploadMultipleFiles } from '../../../services/file';
-import { batchRuleApi, serialRuleApi } from '../services/batchSerialRules';
+import { AUTO_RULE, SYSTEM_RULE, trackingRuleId, batchRuleApi, serialRuleApi } from '../services/batchSerialRules';
 import { BatchSerialRuleFormModal } from './BatchSerialRuleFormModal';
 import {
   resolveWarehouseTrackingFlags,
@@ -141,9 +141,6 @@ function materialAttachmentExtLower(name: string): string {
 function isImageAttachmentExt(ext: string): boolean {
   return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(ext);
 }
-
-/** 系统默认规则占位值（提交时转为 null） */
-const SYSTEM_DEFAULT_RULE_VALUE = '__SYSTEM_DEFAULT__';
 
 /** 每种物料来源类型的合法字段白名单（用于过滤混合字段） */
 const SOURCE_CONFIG_FIELDS: Record<string, string[]> = {
@@ -1427,15 +1424,11 @@ export const MaterialForm: React.FC<MaterialFormProps> = ({
         })(),
         batch_managed: restValues.batchManaged === true,
         default_batch_rule_id: restValues.batchManaged === true
-          ? (restValues.defaultBatchRuleId === SYSTEM_DEFAULT_RULE_VALUE || restValues.defaultBatchRuleId == null
-            ? null
-            : restValues.defaultBatchRuleId)
+          ? trackingRuleId(restValues.defaultBatchRuleId, isEdit)
           : null,
         serial_managed: restValues.serialManaged === true,
         default_serial_rule_id: restValues.serialManaged === true
-          ? (restValues.defaultSerialRuleId === SYSTEM_DEFAULT_RULE_VALUE || restValues.defaultSerialRuleId == null
-            ? null
-            : restValues.defaultSerialRuleId)
+          ? trackingRuleId(restValues.defaultSerialRuleId, isEdit)
           : null,
         variant_managed: restValues.variantManaged,
         variant_attributes: (() => {
@@ -1678,10 +1671,10 @@ export const MaterialForm: React.FC<MaterialFormProps> = ({
         batchManaged,
         serialManaged,
         ...(batchManaged && (v?.defaultBatchRuleId == null || v?.defaultBatchRuleId === '')
-          ? { defaultBatchRuleId: SYSTEM_DEFAULT_RULE_VALUE }
+          ? { defaultBatchRuleId: AUTO_RULE }
           : {}),
         ...(serialManaged && (v?.defaultSerialRuleId == null || v?.defaultSerialRuleId === '')
-          ? { defaultSerialRuleId: SYSTEM_DEFAULT_RULE_VALUE }
+          ? { defaultSerialRuleId: AUTO_RULE }
           : {}),
       } as typeof vals;
     }
@@ -1774,17 +1767,17 @@ export const MaterialForm: React.FC<MaterialFormProps> = ({
       }
     }
 
-    // 开启批号/序列号管理时，若未选手动规则则回填「系统默认」，避免必填感缺失却提交失败
+    // 开启批号/序列号管理时，新建时由服务端在保存时确定默认规则
     if (changedValues.batchManaged === true) {
       const cur = allValues.defaultBatchRuleId;
       if (cur == null || cur === '') {
-        formRef.current?.setFieldsValue({ defaultBatchRuleId: SYSTEM_DEFAULT_RULE_VALUE });
+        formRef.current?.setFieldsValue({ defaultBatchRuleId: isEdit ? SYSTEM_RULE : AUTO_RULE });
       }
     }
     if (changedValues.serialManaged === true) {
       const cur = allValues.defaultSerialRuleId;
       if (cur == null || cur === '') {
-        formRef.current?.setFieldsValue({ defaultSerialRuleId: SYSTEM_DEFAULT_RULE_VALUE });
+        formRef.current?.setFieldsValue({ defaultSerialRuleId: isEdit ? SYSTEM_RULE : AUTO_RULE });
       }
     }
   };
@@ -2960,9 +2953,10 @@ const BasicInfoTab: React.FC<BasicInfoTabProps> = ({
                     style={{ width: '100%' }}
                     placeholder={t('app.master-data.materialForm.defaultBatchRulePlaceholder')}
                     options={[
+                      ...(!isEdit ? [{ label: t('app.master-data.materialForm.autoRule'), value: AUTO_RULE }] : []),
                       {
                         label: t('app.master-data.materialForm.systemDefaultRule'),
-                        value: SYSTEM_DEFAULT_RULE_VALUE,
+                        value: SYSTEM_RULE,
                       },
                       ...batchRules.map((r) => ({ label: `${r.name} (${r.code})`, value: r.id })),
                     ]}
@@ -2992,9 +2986,10 @@ const BasicInfoTab: React.FC<BasicInfoTabProps> = ({
                     style={{ width: '100%' }}
                     placeholder={t('app.master-data.materialForm.defaultSerialRulePlaceholder')}
                     options={[
+                      ...(!isEdit ? [{ label: t('app.master-data.materialForm.autoRule'), value: AUTO_RULE }] : []),
                       {
                         label: t('app.master-data.materialForm.systemDefaultRule'),
-                        value: SYSTEM_DEFAULT_RULE_VALUE,
+                        value: SYSTEM_RULE,
                       },
                       ...serialRules.map((r) => ({ label: `${r.name} (${r.code})`, value: r.id })),
                     ]}
