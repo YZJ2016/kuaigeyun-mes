@@ -59,6 +59,7 @@ import {
   remapUnsafeBomGroupIdsInItems,
 } from './utils';
 import { bomApi, materialApi, materialGroupApi } from '../../../services/material';
+import { confirmBomDefaults, type NewBomVersion } from './confirmBomDefaults';
 import { processRouteApi, unwrapProcessPagedList } from '../../../services/process';
 import type { Material, MaterialCreate, MaterialUpdate, BOMHierarchyItem, MaterialUnits, BOMVersionCompareResult } from '../../../types/material';
 import type { ProcessRoute } from '../../../types/process';
@@ -1875,6 +1876,7 @@ const BOMDesignerPage: React.FC = () => {
       }
 
       let rootNewVersion = '';
+      const newVersions: NewBomVersion[] = [];
       const versionBeforeBump = resolvedVersion ?? '';
       for (const job of jobs) {
         const allBoms = await bomApi.getByMaterial(job.materialId, undefined, false, true);
@@ -1889,7 +1891,7 @@ const BOMDesignerPage: React.FC = () => {
           return;
         }
         const newBom = await bomApi.revise(maxBom.uuid, undefined, versionRemark || undefined);
-        await bomApi.batchImport({
+        const [imported] = await bomApi.batchImport({
           items: job.partItems,
           version: newBom.version,
           versionRemark: versionRemark || undefined,
@@ -1897,7 +1899,11 @@ const BOMDesignerPage: React.FC = () => {
           bomName,
           clearParentCode: job.partItems.length === 0 ? job.parentCode : undefined,
         });
-        if (job.isRoot) rootNewVersion = newBom.version;
+        // 清空子件时没有可设为默认的 BOM 行。
+        if (imported) {
+          newVersions.push({ uuid: imported.uuid, material: job.parentCode, version: imported.version });
+          if (job.isRoot) rootNewVersion = imported.version;
+        }
       }
 
       if (rootNewVersion && versionBeforeBump) {
@@ -1923,6 +1929,7 @@ const BOMDesignerPage: React.FC = () => {
           version: (rootNewVersion || resolvedVersion) ?? '',
         }),
       );
+      if (bomPerms.canUpdate) await confirmBomDefaults(newVersions, t);
       if (rootNewVersion) {
         await loadBOMData(rootNewVersion);
       } else {

@@ -71,6 +71,7 @@ import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { MODAL_ISOLATE_POINTER_PROPS } from '../../../../../utils/modalEventIsolation';
 import { bomApi, materialApi } from '../../../services/material';
+import { confirmBomDefaults } from './confirmBomDefaults';
 import BomInquiryDrawer from './BomInquiryDrawer';
 import type { BOM, BOMCreate, BOMUpdate, Material, BOMBatchCreate, BOMItemCreate, BOMBatchImportItem, BOMVersionCreate, BOMVersionCompare, BOMVersionCompareResult, BOMHierarchy, BOMHierarchyItem, BOMQuantityResult, BOMQuantityComponent, BOMRelationImportEntity, BOMRelationImportWriteStrategy, BOMWhereUsedResult } from '../../../types/material';
 import { testGenerateCode, getCodeRulePageConfig } from '../../../../../services/codeRule';
@@ -2841,9 +2842,17 @@ const BOMPage: React.FC = () => {
     }
   };
 
-  /**
-   * 快速创建新版本：基于当前版本一键复制（原升版/复制逻辑）
-   */
+  const finishVersionCreation = async (materialId: number, created?: BOM) => {
+    setVersionModalVisible(false);
+    createVersionRecordRef.current = null;
+    versionFormRef.current?.resetFields();
+    if (created && bomPerms.canUpdate) {
+      const { code, name } = getMaterialParts(materialId);
+      await confirmBomDefaults([{ uuid: created.uuid, version: created.version, material: `${code} ${name}`.trim() }], t);
+    }
+    actionRef.current?.reload();
+  };
+
   const handleQuickCreateVersion = async () => {
     const record = createVersionRecordRef.current;
     if (!record) {
@@ -2852,12 +2861,9 @@ const BOMPage: React.FC = () => {
     }
     try {
       setVersionLoading(true);
-      await bomApi.copy(record.uuid);
+      const created = await bomApi.copy(record.uuid);
       messageApi.success(t('app.master-data.bom.copySuccess'));
-      setVersionModalVisible(false);
-      createVersionRecordRef.current = null;
-      versionFormRef.current?.resetFields();
-      actionRef.current?.reload();
+      await finishVersionCreation(record.materialId, created);
     } catch (error: any) {
       messageApi.error(error.message || t('app.master-data.bom.copyFailed'));
     } finally {
@@ -2926,12 +2932,9 @@ const BOMPage: React.FC = () => {
 
     try {
       setVersionLoading(true);
-      await bomApi.createVersion(currentMaterialId, values);
+      const [created] = await bomApi.createVersion(currentMaterialId, values);
       messageApi.success(t('app.master-data.bom.versionCreateSuccess'));
-      setVersionModalVisible(false);
-      createVersionRecordRef.current = null;
-      versionFormRef.current?.resetFields();
-      actionRef.current?.reload();
+      await finishVersionCreation(currentMaterialId, created);
     } catch (error: any) {
       messageApi.error(error.message || t('app.master-data.bom.versionCreateFailed'));
     } finally {

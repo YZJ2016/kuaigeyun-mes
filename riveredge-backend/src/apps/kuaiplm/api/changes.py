@@ -8,7 +8,7 @@ Date: 2026-05-28
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from loguru import logger
 
 from apps.kuaiplm.schemas.change_desk import (
@@ -23,7 +23,7 @@ from apps.kuaiplm.schemas.change_desk import (
     ChangeSubmitRequest,
 )
 from apps.kuaiplm.services.change_desk_service import ChangeDeskService
-from core.api.deps.access import require_permission_codes
+from core.api.deps.access import AuthContext, ensure_permission_codes, get_auth_context, require_permission_codes
 from core.api.deps.deps import get_current_tenant
 from infra.api.deps.deps import get_current_user
 from infra.exceptions.exceptions import NotFoundError, ValidationError
@@ -151,14 +151,15 @@ async def execute_change(
 
 @router.delete("/{change_uuid}", summary="Delete change")
 async def delete_change(
+    request: Request,
     change_uuid: str = Path(...),
     change_type: str = Query(..., description="bom | process_route | drawing | ecn"),
-    current_user: User = Depends(get_current_user),
-    _auth=Depends(require_permission_codes("kuaiplm:change:update")),
+    auth: AuthContext = Depends(get_auth_context),
     tenant_id: int = Depends(get_current_tenant),
 ):
+    await ensure_permission_codes(auth, tenant_id, request, [service.delete_permission(change_type)])
     try:
-        await service.delete_change(tenant_id, change_uuid, change_type, user_id=current_user.id)
+        await service.delete_change(tenant_id, change_uuid, change_type, user_id=auth.user_id)
         return {"success": True}
     except ValueError as e:
         raise _err(400, str(e), f"/changes/{change_uuid}")
@@ -200,13 +201,28 @@ async def batch_execute_changes(
 
 @router.post("/batch/delete", response_model=ChangeBatchActionResponse, summary="Batch delete changes")
 async def batch_delete_changes(
+    request: Request,
     data: ChangeBatchDeleteRequest,
-    current_user: User = Depends(get_current_user),
-    _auth=Depends(require_permission_codes("kuaiplm:change:update")),
+    auth: AuthContext = Depends(get_auth_context),
     tenant_id: int = Depends(get_current_tenant),
 ):
+    allowed = set()
+    required = {service.delete_permission(item.change_type) for item in data.items}
+    denied = None
+    for code in required:
+        try:
+            await ensure_permission_codes(auth, tenant_id, request, [code])
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+            denied = exc
+        else:
+            allowed.add(code)
+    if not allowed and denied is not None:
+        raise denied
     return await service.batch_delete_changes(
         tenant_id=tenant_id,
         items=data.items,
-        user_id=current_user.id,
+        user_id=auth.user_id,
+        allowed_permissions=allowed,
     )

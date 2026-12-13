@@ -27,7 +27,6 @@ import {
   type RdFmeaRecord,
 } from '../../../services/phase2';
 import Phase2ProjectSelect from '../../../components/Phase2ProjectSelect';
-import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { NEW_SHORTCUT_HINT } from '../../../../../utils/globalNewShortcut';
 import { testGenerateCode } from '../../../../../services/codeRule';
@@ -72,7 +71,7 @@ function formatRiskItemsForForm(record?: RdFmeaRecord | null): string {
 const FmeaPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
-  const perms = useResourcePermissions('kuaiplm.fmea');
+  const perms = useResourcePermissions('kuaiplm:fmea');
   const [searchParams] = useSearchParams();
   const filterProjectId = searchParams.get('project_id')
     ? Number(searchParams.get('project_id'))
@@ -87,7 +86,6 @@ const FmeaPage: React.FC = () => {
   const [detailRecord, setDetailRecord] = useState<RdFmeaRecord | null>(null);
 
   const handleCreate = useCallback(() => setCreateOpen(true), []);
-  useNewShortcut(handleCreate);
 
   useEffect(() => {
     if (!createOpen) return;
@@ -240,8 +238,8 @@ const FmeaPage: React.FC = () => {
       },
       plmListActionColumn<RdFmeaRecord>(t, (_, row) => [
         <Button key="detail" {...rowActionKind('read')} onClick={() => setDetailRecord(row)} />,
-        <Button key="edit" {...rowActionKind('update')} onClick={() => setEditingRecord(row)} />,
-        <ActionConfirmPopconfirm
+        perms.canUpdate && <Button key="edit" {...rowActionKind('update')} onClick={() => setEditingRecord(row)} />,
+        perms.canDelete && <ActionConfirmPopconfirm
           key="del"
           title={t('app.kuaiplm.phase2.fmea.deleteOneTitle')}
           onConfirm={async () => {
@@ -254,7 +252,7 @@ const FmeaPage: React.FC = () => {
         </ActionConfirmPopconfirm>,
       ]),
     ],
-    [fmeaStatusValueEnum, messageApi, t],
+    [fmeaStatusValueEnum, messageApi, perms.canUpdate, perms.canDelete, t],
   );
 
   return (
@@ -268,6 +266,7 @@ const FmeaPage: React.FC = () => {
         />
       ) : null}
       <UniTable<RdFmeaRecord>
+        permissionResource="kuaiplm:fmea"
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('kuaiplm.fmea')}
         headerTitle={t('app.kuaiplm.menu.phase2.fmea')}
@@ -301,11 +300,11 @@ const FmeaPage: React.FC = () => {
         }}
         showCreateButton={perms.canCreate}
         createButtonText={t('app.kuaiplm.phase2.fmea.createButton') + NEW_SHORTCUT_HINT}
-        onCreate={handleCreate}
-        showDeleteButton
+        onCreate={perms.canCreate ? handleCreate : undefined}
+        showDeleteButton={perms.canDelete}
         onDelete={handleBatchDelete}
         deleteConfirmTitle={(count) => t('app.kuaiplm.phase2.fmea.deleteConfirmTitle', { count })}
-        toolBarActionsAfterDelete={[
+        toolBarActionsAfterDelete={perms.canUpdate ? [
           <UniBatchMenuButton
             key="fmea-batch-actions"
             selectedRowKeys={selectedRowKeys}
@@ -327,7 +326,7 @@ const FmeaPage: React.FC = () => {
               },
             ]}
           />,
-        ]}
+        ] : []}
       />
 
       <FormModalTemplate

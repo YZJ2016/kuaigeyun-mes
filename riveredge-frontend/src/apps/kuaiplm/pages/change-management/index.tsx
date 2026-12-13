@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { UniTable } from '../../../../components/uni-table';
 import { rowActionKind } from '../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../components/action-confirm';
-import { UniBatchMenuButton } from '../../../../components/uni-batch';
+import { UniBatchDeleteButton, UniBatchMenuButton } from '../../../../components/uni-batch';
 import { UniWorkflowActions } from '../../../../components/uni-workflow-actions';
 import { ListPageTemplate } from '../../../../components/layout-templates';
 import { useAuditRequired } from '../../../../hooks/useAuditRequired';
@@ -33,7 +33,6 @@ import {
 import { buildBomChangeCreateUrl, buildRouteChangeCreateUrl } from '../../services/master-data-links';
 import DrawingChangeFormModal from '../../components/DrawingChangeFormModal';
 import EcnChangeFormModal from '../../components/EcnChangeFormModal';
-import { useNewShortcut } from '../../../../hooks/useNewShortcut';
 import { NEW_SHORTCUT_HINT } from '../../../../utils/globalNewShortcut';
 import { getApiErrorMessage } from '../../../../utils/errorHandler';
 import { getKuaiplmChangeStatusText } from '../../components/kuaiplmMeta';
@@ -63,7 +62,7 @@ const ChangeManagementPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { message: messageApi, modal: modalApi } = App.useApp();
-  const changePerms = useResourcePermissions('kuaiplm.change');
+  const changePerms = useResourcePermissions('kuaiplm:change');
   const ecnPerms = useResourcePermissions('kuaiplm:ecn');
   const actionRef = useRef<ActionType>(null);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
@@ -95,15 +94,15 @@ const ChangeManagementPage: React.FC = () => {
     setDrawingCreateOpen(true);
   }, []);
   useEffect(() => {
-    if (searchParams.get('create') !== 'drawing') return;
+    if (!changePerms.canCreate || searchParams.get('create') !== 'drawing') return;
     handleCreateDrawingChange(searchParams.get('drawingUuid') || undefined);
     const next = new URLSearchParams(searchParams);
     next.delete('create');
     next.delete('drawingUuid');
     setSearchParams(next, { replace: true });
-  }, [handleCreateDrawingChange, searchParams, setSearchParams]);
+  }, [changePerms.canCreate, handleCreateDrawingChange, searchParams, setSearchParams]);
   useEffect(() => {
-    if (searchParams.get('create') !== 'ecn') return;
+    if (!ecnPerms.canCreate || searchParams.get('create') !== 'ecn') return;
     const entry = searchParams.get('entry_source')?.trim();
     setEcnDefaultEntrySource(entry || undefined);
     setEcnCreateOpen(true);
@@ -111,14 +110,13 @@ const ChangeManagementPage: React.FC = () => {
     next.delete('create');
     next.delete('entry_source');
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [ecnPerms.canCreate, searchParams, setSearchParams]);
   useEffect(() => {
     const tab = searchParams.get('tab') as TabKey | null;
     if (tab && ['all', 'bom', 'route', 'drawing', 'ecn'].includes(tab) && tab !== activeTab) {
       setActiveTab(tab);
     }
   }, [searchParams, activeTab]);
-  useNewShortcut(handleCreateBomChange);
 
   const projectIdParam = searchParams.get('project_id');
   const filterProjectId = projectIdParam ? Number(projectIdParam) : undefined;
@@ -160,6 +158,9 @@ const ChangeManagementPage: React.FC = () => {
     }));
 
   const selectedExecuteItems = selectedBatchItems.filter((item) => item.change_type !== 'ecn');
+  const canDelete = selectedRowKeys.length
+    ? selectedBatchItems.some((item) => item.change_type === 'ecn' ? ecnPerms.canDelete : changePerms.canUpdate)
+    : activeTab === 'ecn' ? ecnPerms.canDelete : changePerms.canUpdate || (activeTab === 'all' && ecnPerms.canDelete);
 
   const handleBatchApprove = useCallback(async () => {
     if (!selectedBatchItems.length) {
@@ -209,9 +210,13 @@ const ChangeManagementPage: React.FC = () => {
       const result = await batchDeleteChanges(items);
       const successCount = Number(result?.success_count || 0);
       if (successCount > 0) {
-        messageApi.success(t('app.kuaiplm.common.messages.batchDeleteSuccess', { count: successCount }));
+        if (result.failed_count) {
+          messageApi.warning(t('app.kuaiplm.change.messages.partialDelete', { success: successCount, failed: result.failed_count }));
+        } else {
+          messageApi.success(t('app.kuaiplm.common.messages.batchDeleteSuccess', { count: successCount }));
+        }
         setSelectedRowKeys([]);
-    actionRef.current?.reload();
+        actionRef.current?.reload();
         return;
       }
       messageApi.error(t('app.kuaiplm.common.messages.batchDeleteFailed'));
@@ -415,11 +420,14 @@ const ChangeManagementPage: React.FC = () => {
         pinnedTabsField={PLM_CHANGE_PINNED_STATUS_FIELD}
         showCreateButton={changePerms.canCreate}
         createButtonText={t('app.kuaiplm.change.createBomButton') + NEW_SHORTCUT_HINT}
-        onCreate={handleCreateBomChange}
-        showDeleteButton
-        onDelete={handleBatchDelete}
-        deleteConfirmTitle={(count) => t('app.kuaiplm.change.deleteConfirm', { count })}
+        onCreate={changePerms.canCreate ? handleCreateBomChange : undefined}
         toolBarActionsAfterDelete={[
+          canDelete && <UniBatchDeleteButton
+            key="change-delete"
+            selectedRowKeys={selectedRowKeys}
+            onConfirm={handleBatchDelete}
+            confirmTitle={(count) => t('app.kuaiplm.change.deleteConfirm', { count })}
+          />,
           <UniBatchMenuButton
             key="change-desk-batch-actions"
             buttonText={t('app.kuaiplm.common.actions.batchActions')}
@@ -487,9 +495,9 @@ const ChangeManagementPage: React.FC = () => {
         }}
         toolBarRender={() => [
           <Space key="create">
-            <Button onClick={handleCreateRouteChange}>
+            {changePerms.canCreate && <Button onClick={handleCreateRouteChange}>
               {t('app.kuaiplm.change.createRouteButton')}
-            </Button>
+            </Button>}
             {changePerms.canCreate ? (
               <Button onClick={() => handleCreateDrawingChange()}>
                 {t('app.kuaiplm.change.createDrawingButton')}

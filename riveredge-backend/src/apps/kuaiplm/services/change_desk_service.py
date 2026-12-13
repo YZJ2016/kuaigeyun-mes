@@ -31,7 +31,7 @@ from apps.master_data.services.bom_change_service import BOMChangeService
 from apps.master_data.services.drawing_change_service import DrawingChangeService
 from apps.master_data.services.process_route_change_service import ProcessRouteChangeService
 from core.services.approval.audit_record_enricher import enrich_items
-from infra.exceptions.exceptions import ValidationError, NotFoundError
+from infra.exceptions.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from infra.models.user import User
 from infra.services.user_service import UserService
 
@@ -473,6 +473,10 @@ class ChangeDeskService:
             raise ValidationError("工程变更无「执行」动作，请在详情中完成 ERP 稽核回填")
         raise ValidationError(f"未知变更类型: {data.change_type}")
 
+    @staticmethod
+    def delete_permission(change_type: str) -> str:
+        return "kuaiplm:ecn:delete" if change_type == "ecn" else "kuaiplm:change:update"
+
     async def delete_change(
         self, tenant_id: int, change_uuid: str, change_type: str, user_id: Optional[int] = None
     ) -> None:
@@ -561,6 +565,7 @@ class ChangeDeskService:
         self,
         tenant_id: int,
         items: list[ChangeBatchItem],
+        allowed_permissions: set[str],
         user_id: Optional[int] = None,
     ) -> ChangeBatchActionResponse:
         success_count = 0
@@ -572,6 +577,10 @@ class ChangeDeskService:
             if dedupe_key in seen:
                 continue
             seen.add(dedupe_key)
+            if self.delete_permission(item.change_type) not in allowed_permissions:
+                failed_items.append(item)
+                errors.append("权限不足")
+                continue
             try:
                 await self.delete_change(
                     tenant_id=tenant_id,
@@ -582,7 +591,7 @@ class ChangeDeskService:
                 success_count += 1
             except NotFoundError:
                 success_count += 1
-            except (ValueError, ValidationError) as e:
+            except (BusinessLogicError, ValueError, ValidationError) as e:
                 failed_items.append(item)
                 errors.append(str(e))
         return ChangeBatchActionResponse(

@@ -50,7 +50,7 @@ import {
 } from '../../services/gate-template';
 import { resolvePlmPreferredAudit } from '../../utils/plmListCore';
 
-const GATE_TEMPLATE_RESOURCE = 'kuaiplm.gate-template';
+const GATE_TEMPLATE_RESOURCE = 'kuaiplm:gate-template';
 
 type EditableStage = GateTemplateStage & { _key: string };
 

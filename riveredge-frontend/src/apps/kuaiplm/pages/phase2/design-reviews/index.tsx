@@ -30,7 +30,6 @@ import {
 } from '../../../services/phase2';
 import { materialApi } from '../../../../master-data/services/material';
 import Phase2ProjectSelect from '../../../components/Phase2ProjectSelect';
-import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { NEW_SHORTCUT_HINT } from '../../../../../utils/globalNewShortcut';
 import { formatDateTimeBySiteSetting } from '../../../../../utils/format';
@@ -64,7 +63,7 @@ const reviewTypeOptions = (t: (key: string) => string) => [
 const DesignReviewsPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
-  const perms = useResourcePermissions('kuaiplm.design-review');
+  const perms = useResourcePermissions('kuaiplm:design-review');
   const [searchParams] = useSearchParams();
   const filterProjectId = searchParams.get('project_id')
     ? Number(searchParams.get('project_id'))
@@ -79,7 +78,6 @@ const DesignReviewsPage: React.FC = () => {
   const [detailRecord, setDetailRecord] = useState<RdDesignReview | null>(null);
 
   const handleCreate = useCallback(() => setCreateOpen(true), []);
-  useNewShortcut(handleCreate);
 
   useEffect(() => {
     if (!createOpen) return;
@@ -248,12 +246,12 @@ const DesignReviewsPage: React.FC = () => {
           {...rowActionKind('read')}
           onClick={() => setDetailRecord(row)}
         />,
-        <Button
+        perms.canUpdate && <Button
           key="edit"
           {...rowActionKind('update')}
           onClick={() => setEditingRecord(row)}
         />,
-        <ActionConfirmPopconfirm
+        perms.canDelete && <ActionConfirmPopconfirm
           key="del"
           title={t('app.kuaiplm.phase2.designReviews.deleteOneTitle')}
           onConfirm={async () => {
@@ -266,7 +264,7 @@ const DesignReviewsPage: React.FC = () => {
         </ActionConfirmPopconfirm>,
       ]),
     ],
-    [designReviewStatusValueEnum, messageApi, t],
+    [designReviewStatusValueEnum, messageApi, perms.canUpdate, perms.canDelete, t],
   );
 
   return (
@@ -280,6 +278,7 @@ const DesignReviewsPage: React.FC = () => {
         />
       ) : null}
       <UniTable<RdDesignReview>
+        permissionResource="kuaiplm:design-review"
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('kuaiplm.designReviews')}
         headerTitle={t('app.kuaiplm.menu.phase2.design-reviews')}
@@ -313,13 +312,13 @@ const DesignReviewsPage: React.FC = () => {
         }}
         showCreateButton={perms.canCreate}
         createButtonText={t('app.kuaiplm.phase2.designReviews.createButton') + NEW_SHORTCUT_HINT}
-        onCreate={handleCreate}
-        showDeleteButton
+        onCreate={perms.canCreate ? handleCreate : undefined}
+        showDeleteButton={perms.canDelete}
         onDelete={handleBatchDelete}
         deleteConfirmTitle={(count) =>
           t('app.kuaiplm.phase2.designReviews.deleteConfirmTitle', { count })
         }
-        toolBarActionsAfterDelete={[
+        toolBarActionsAfterDelete={perms.canUpdate ? [
           <UniBatchMenuButton
             key="design-review-batch-actions"
             selectedRowKeys={selectedRowKeys}
@@ -341,7 +340,7 @@ const DesignReviewsPage: React.FC = () => {
               },
             ]}
           />,
-        ]}
+        ] : []}
       />
 
       <FormModalTemplate

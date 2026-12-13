@@ -639,6 +639,20 @@ def _material_readiness_snapshot(material: Any, source_type: Optional[str]) -> D
     }
 
 
+async def _mrp_execution_params(
+    tenant_id: int,
+    computation: DemandComputation,
+    overrides: Optional[Dict[str, Any]] = None,
+) -> tuple[Dict[str, Any], bool]:
+    """单版本时，预检、展开和明细快照都不能使用表单预填或上次执行的版本。"""
+    params = {**(computation.computation_params or {}), **(overrides or {})}
+    multi_version = await BusinessConfigService().get_bom_multi_version_allowed(tenant_id)
+    if not multi_version:
+        params.pop("bom_version", None)
+        params.pop("material_bom_versions", None)
+    return params, multi_version
+
+
 def _material_bom_overridden(
     material_id: int,
     params: Dict[str, Any],
@@ -1793,7 +1807,7 @@ class DemandComputationService(AppBaseService):
         self,
         tenant_id: int,
         computation: DemandComputation,
-        computation_params_override: Optional[Dict[str, Any]] = None,
+        params: Dict[str, Any],
     ) -> tuple[List[int], set[int]]:
         """收集计算将覆盖的物料（需求明细 + BOM 展开子件），并返回种子物料 ID 集合。"""
         from apps.kuaizhizao.models.demand_item import DemandItem
@@ -1811,9 +1825,6 @@ class DemandComputationService(AppBaseService):
             seed_ids.extend(int(x) for x in rows if x)
         seed_id_set = set(seed_ids)
 
-        params = dict(computation.computation_params or {})
-        if computation_params_override:
-            params.update(computation_params_override)
         max_level = _bom_max_level_from_params(params)
         material_bom_versions = params.get("material_bom_versions") or {}
         global_bom_version = params.get("bom_version")
@@ -1860,29 +1871,26 @@ class DemandComputationService(AppBaseService):
         self,
         tenant_id: int,
         computation: DemandComputation,
-        computation_params_override: Optional[Dict[str, Any]] = None,
+        params: Dict[str, Any],
     ) -> Dict[str, Any]:
         """收集 BOM 展开范围并校验物料来源/BOM 配置（执行/重算/预览前 fail-closed）。"""
         from apps.kuaizhizao.utils.mrp_execution_validation import validate_mrp_scope_materials
 
         material_ids, seed_id_set = await self._collect_computation_material_ids(
-            tenant_id, computation, computation_params_override
+            tenant_id, computation, params
         )
-        params = dict(computation.computation_params or {})
-        if computation_params_override:
-            params.update(computation_params_override)
         return await validate_mrp_scope_materials(tenant_id, material_ids, params, seed_id_set)
 
     async def _assert_mrp_execution_scope_or_raise(
         self,
         tenant_id: int,
         computation: DemandComputation,
-        computation_params_override: Optional[Dict[str, Any]] = None,
+        params: Dict[str, Any],
     ) -> None:
         from apps.kuaizhizao.utils.mrp_execution_validation import raise_if_mrp_scope_blocking
 
         scope = await self.validate_mrp_execution_scope(
-            tenant_id, computation, computation_params_override
+            tenant_id, computation, params
         )
         raise_if_mrp_scope_blocking(scope)
 
@@ -1900,12 +1908,9 @@ class DemandComputationService(AppBaseService):
         if not computation:
             raise NotFoundError(f"需求计算不存在: {computation_id}")
 
-        params = dict(computation.computation_params or {})
-        if computation_params_override:
-            params.update(computation_params_override)
-
+        params, _ = await _mrp_execution_params(tenant_id, computation, computation_params_override)
         material_ids, seed_id_set = await self._collect_computation_material_ids(
-            tenant_id, computation, computation_params_override
+            tenant_id, computation, params
         )
         bom_map = await MaterialService.batch_check_has_bom(tenant_id, material_ids)
         gaps: List[Dict[str, Any]] = []
@@ -2131,9 +2136,9 @@ class DemandComputationService(AppBaseService):
         await self._sync_demands_for_computation(tenant_id, computation, operator_id)
 
         # 合并执行参数并落库：参与计算的仓库等须以本次执行为准，重算/详情可复现同一范围
-        if computation_params_override:
-            base_params = computation.computation_params or {}
-            computation.computation_params = {**base_params, **computation_params_override}
+        params, multi_version = await _mrp_execution_params(tenant_id, computation, computation_params_override)
+        params_changed = params != (computation.computation_params or {})
+        computation.computation_params = params
 
         operator = await User.get_or_none(id=operator_id) if operator_id else None
         retry_from_failed = computation.computation_status == DEMAND_COMPUTATION_STATUS_FAILED
@@ -2146,16 +2151,14 @@ class DemandComputationService(AppBaseService):
             "computation_status": DEMAND_COMPUTATION_STATUS_COMPUTING,
             "computation_start_time": resolve_business_datetime(),
         }
-        if computation_params_override:
+        if params_changed:
             start_audit["computation_params"] = computation.computation_params
         apply_update_audit(start_audit, operator)
         await DemandComputation.filter(tenant_id=tenant_id, id=computation_id).update(**start_audit)
 
         try:
             # 须在「计算中」落库之后：BOM/来源不完整等预校验失败也要进失败态
-            await self._assert_mrp_execution_scope_or_raise(
-                tenant_id, computation, computation_params_override
-            )
+            await self._assert_mrp_execution_scope_or_raise(tenant_id, computation, params)
             async with in_transaction():
                 # 失败重试时清理旧明细：理论上事务回滚已清理，此处为防御性保证重试从干净状态开始
                 if retry_from_failed:
@@ -2168,6 +2171,7 @@ class DemandComputationService(AppBaseService):
                 await self._execute_mrp_computation(
                     tenant_id,
                     computation,
+                    multi_version=multi_version,
                     firmed_planned_orders=firmed_planned_orders,
                 )
 
@@ -2619,13 +2623,9 @@ class DemandComputationService(AppBaseService):
                 f"只能预览待执行或失败状态的计算，当前状态: {computation.computation_status}"
             )
 
-        if computation_params_override:
-            base_params = computation.computation_params or {}
-            computation.computation_params = {**base_params, **computation_params_override}
-
-        await self._assert_mrp_execution_scope_or_raise(
-            tenant_id, computation, computation_params_override
-        )
+        params, multi_version = await _mrp_execution_params(tenant_id, computation, computation_params_override)
+        computation.computation_params = params
+        await self._assert_mrp_execution_scope_or_raise(tenant_id, computation, params)
 
         try:
             async with in_transaction():
@@ -2640,7 +2640,7 @@ class DemandComputationService(AppBaseService):
                     computation_start_time=resolve_business_datetime()
                 )
 
-                await self._execute_mrp_computation(tenant_id, computation)
+                await self._execute_mrp_computation(tenant_id, computation, multi_version=multi_version)
 
                 items = await DemandComputationItem.filter(
                     tenant_id=tenant_id,
@@ -2759,7 +2759,8 @@ class DemandComputationService(AppBaseService):
 
         await self._sync_demands_for_computation(tenant_id, computation, operator_id)
 
-        await self._assert_mrp_execution_scope_or_raise(tenant_id, computation)
+        params, _ = await _mrp_execution_params(tenant_id, computation)
+        await self._assert_mrp_execution_scope_or_raise(tenant_id, computation, params)
 
         snapshot_id_saved: Optional[int] = None
         firmed_planned_orders: Dict[int, Dict[str, Any]] = {}
@@ -3073,6 +3074,8 @@ class DemandComputationService(AppBaseService):
         self,
         tenant_id: int,
         computation: DemandComputation,
+        *,
+        multi_version: bool,
         firmed_planned_orders: Optional[Dict[int, Dict[str, Any]]] = None,
     ) -> None:
         """
@@ -3152,16 +3155,9 @@ class DemandComputationService(AppBaseService):
             computation_params.get("consider_mold_tool_availability", False),
         )
 
-        biz_config = BusinessConfigService()
-        bom_multi_allowed = await biz_config.get_bom_multi_version_allowed(tenant_id)
-        if bom_multi_allowed:
-            bom_version = computation_params.get("bom_version")
-            material_bom_versions = computation_params.get("material_bom_versions")
-            use_default_bom = False
-        else:
-            bom_version = None
-            material_bom_versions = None
-            use_default_bom = True
+        bom_version = computation_params.get("bom_version")
+        material_bom_versions = computation_params.get("material_bom_versions")
+        use_default_bom = not multi_version
 
         wh_ids = await _resolve_mrp_warehouse_ids(tenant_id, computation_params)
         bom_max_level = _bom_max_level_from_params(computation_params)

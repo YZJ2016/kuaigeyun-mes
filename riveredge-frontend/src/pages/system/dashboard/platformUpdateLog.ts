@@ -44,6 +44,20 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'bom-version-default-selection',
+    date: '2026-12-13',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.bom-version-default-selection.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.bom-version-default-selection.description',
+  },
+  {
+    id: 'rnd-action-permissions',
+    date: '2026-12-13',
+    type: 'security',
+    titleKey: 'pages.dashboard.updateLog.entries.rnd-action-permissions.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.rnd-action-permissions.description',
+  },
+  {
     id: 'inventory-number-permissions',
     date: '2026-12-13',
     type: 'security',

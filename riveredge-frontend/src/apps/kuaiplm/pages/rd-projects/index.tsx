@@ -56,7 +56,6 @@ import {
   RD_GATE_PROGRESS_REMAINDER_COLUMN_DEFAULTS,
   renderRdGateProgressCell,
 } from '../../components/rdGateProgressCell';
-import { useNewShortcut } from '../../../../hooks/useNewShortcut';
 import { NEW_SHORTCUT_HINT } from '../../../../utils/globalNewShortcut';
 import { formatBusinessDateOnly, formatDateTime } from '../../../../utils/format';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment';
@@ -72,7 +71,7 @@ const RESOURCE = 'kuaiplm:project';
 const RdProjectsListPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
-  const projectPerms = useResourcePermissions('kuaiplm.project');
+  const projectPerms = useResourcePermissions(RESOURCE);
   const navigate = useNavigate();
   const location = useLocation();
   const actionRef = useRef<ActionType>(null);
@@ -134,13 +133,12 @@ const RdProjectsListPage: React.FC = () => {
     formRef.current?.resetFields();
     setCreateOpen(true);
   }, []);
-  useNewShortcut(projectPerms.canCreate ? handleCreate : undefined);
 
   useEffect(() => {
-    if (!isDeliveryCreateQuery(location.search)) return;
+    if (!projectPerms.canCreate || !isDeliveryCreateQuery(location.search)) return;
     handleCreate();
     navigate(`${location.pathname}${stripDeliveryCreateQuery(location.search)}`, { replace: true });
-  }, [location.search, handleCreate, location.pathname, navigate]);
+  }, [projectPerms.canCreate, location.search, handleCreate, location.pathname, navigate]);
 
   const openDetail = useCallback(
     (id?: number) => {
@@ -589,11 +587,11 @@ const RdProjectsListPage: React.FC = () => {
         pinnedTabsField={LIST_LIFECYCLE_STAGE_FIELD}
         showCreateButton={projectPerms.canCreate}
         createButtonText={t('app.kuaiplm.rdProjects.createButton') + NEW_SHORTCUT_HINT}
-        onCreate={handleCreate}
+        onCreate={projectPerms.canCreate ? handleCreate : undefined}
         onTableDataChange={(rows) => {
           tableRowsRef.current = rows;
         }}
-        toolBarActionsAfterCreate={[
+        toolBarActionsAfterCreate={projectPerms.canCreate ? [
           <UniBatchMenuButton
             key="rd-project-push-actions"
             buttonText={t('app.kuaiplm.common.actions.pushDown')}
@@ -610,11 +608,11 @@ const RdProjectsListPage: React.FC = () => {
               },
             ]}
           />,
-        ]}
+        ] : []}
         showDeleteButton={projectPerms.canDelete}
         onDelete={handleBatchDelete}
         deleteConfirmTitle={(count) => t('app.kuaiplm.rdProjects.batchDeleteConfirm', { count })}
-        toolBarActionsAfterDelete={[
+        toolBarActionsAfterDelete={projectPerms.canUpdate ? [
           <UniBatchMenuButton
             key="rd-project-batch-actions"
             selectedRowKeys={selectedRowKeys}
@@ -643,7 +641,7 @@ const RdProjectsListPage: React.FC = () => {
               },
             ]}
           />,
-        ]}
+        ] : []}
         request={async (params, sort, _filter, searchFormValues) => {
           const { current, pageSize } = params;
           const listParams = resolveRdProjectListParams(searchFormValues, sort, params);

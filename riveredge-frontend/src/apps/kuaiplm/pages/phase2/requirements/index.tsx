@@ -43,7 +43,6 @@ import {
   resolvePhase2RequirementListParams,
 } from '../../../utils/plmListCore';
 import Phase2ProjectSelect from '../../../components/Phase2ProjectSelect';
-import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 import {
   buildPhase2PriorityValueEnum,
@@ -73,7 +72,7 @@ const PAGE_CODE = 'kuaiplm-rd-requirement';
 const RequirementsPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
-  const perms = useResourcePermissions('kuaiplm.requirement');
+  const perms = useResourcePermissions('kuaiplm:requirement');
   const [searchParams] = useSearchParams();
   const projectIdFilter = searchParams.get('project_id');
   const filterProjectId = projectIdFilter ? Number(projectIdFilter) : undefined;
@@ -87,7 +86,6 @@ const RequirementsPage: React.FC = () => {
   const [detailRecord, setDetailRecord] = useState<RdRequirement | null>(null);
 
   const handleCreate = useCallback(() => setCreateOpen(true), []);
-  useNewShortcut(handleCreate);
 
   useEffect(() => {
     if (!createOpen) return;
@@ -268,14 +266,14 @@ const RequirementsPage: React.FC = () => {
             setDetailRecord(row);
           }}
         />,
-        <Button
+        perms.canUpdate && <Button
           key="edit"
           {...rowActionKind('update')}
           onClick={() => {
             setEditingRecord(row);
           }}
         />,
-        <ActionConfirmPopconfirm
+        perms.canDelete && <ActionConfirmPopconfirm
           key="del"
           title={t('app.kuaiplm.phase2.requirements.deleteOneTitle')}
           onConfirm={async () => {
@@ -288,7 +286,7 @@ const RequirementsPage: React.FC = () => {
         </ActionConfirmPopconfirm>,
       ]),
     ],
-    [messageApi, priorityValueEnum, requirementStatusValueEnum, sourceTypeLabelMap, t],
+    [messageApi, perms.canUpdate, perms.canDelete, priorityValueEnum, requirementStatusValueEnum, sourceTypeLabelMap, t],
   );
 
   return (
@@ -302,6 +300,7 @@ const RequirementsPage: React.FC = () => {
         />
       ) : null}
       <UniTable<RdRequirement>
+        permissionResource="kuaiplm:requirement"
         viewTypes={['table', 'help']}
           helpViewConfig={buildListPageHelpViewConfig('kuaiplm.requirements')}
         headerTitle={t('app.kuaiplm.menu.phase2.requirements')}
@@ -335,13 +334,13 @@ const RequirementsPage: React.FC = () => {
         }}
         showCreateButton={perms.canCreate}
         createButtonText={t('app.kuaiplm.phase2.requirements.createButton') + NEW_SHORTCUT_HINT}
-        onCreate={handleCreate}
-        showDeleteButton
+        onCreate={perms.canCreate ? handleCreate : undefined}
+        showDeleteButton={perms.canDelete}
         onDelete={handleBatchDelete}
         deleteConfirmTitle={(count) =>
           t('app.kuaiplm.phase2.requirements.deleteConfirmTitle', { count })
         }
-        toolBarActionsAfterDelete={[
+        toolBarActionsAfterDelete={perms.canUpdate ? [
           <UniBatchMenuButton
             key="requirements-batch-actions"
             selectedRowKeys={selectedRowKeys}
@@ -363,7 +362,7 @@ const RequirementsPage: React.FC = () => {
               },
             ]}
           />,
-        ]}
+        ] : []}
       />
 
       <FormModalTemplate

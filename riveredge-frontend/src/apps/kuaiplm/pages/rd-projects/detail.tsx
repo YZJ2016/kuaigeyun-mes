@@ -605,7 +605,7 @@ const RdProjectDetailPage: React.FC = () => {
             size="small"
             className="rd-project-gate-section-card"
             title={t('app.kuaiplm.rdProjects.detail.section.gateInfo')}
-            extra={
+            extra={projectPerms.canUpdate && (
               <Space>
                 <Button size="small" icon={<EditOutlined />} onClick={() => openGateEdit(gate)}>
                   {t('common.edit')}
@@ -629,7 +629,7 @@ const RdProjectDetailPage: React.FC = () => {
                   </Button>
                 </ActionConfirmPopconfirm>
               </Space>
-            }
+            )}
           >
             <Descriptions column={2} size="small">
               <Descriptions.Item label={t('common.status')}>
@@ -959,7 +959,7 @@ const RdProjectDetailPage: React.FC = () => {
         </Space>
       );
     },
-    [t, tasks, deliverables, id, messageApi, load, project?.material_id, gates, deliverableAuditEnabled, structureDrawingAuditEnabled, canWriteDeliverable, deliverableTypeOptions],
+    [t, tasks, deliverables, id, messageApi, load, project?.material_id, projectPerms.canUpdate, gates, deliverableAuditEnabled, structureDrawingAuditEnabled, canWriteDeliverable, deliverableTypeOptions],
   );
 
   if (loading) {
