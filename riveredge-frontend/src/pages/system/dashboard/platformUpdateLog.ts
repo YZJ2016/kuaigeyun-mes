@@ -44,6 +44,13 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'sales-change-application-impact',
+    date: '2026-12-13',
+    type: 'fix',
+    titleKey: 'pages.dashboard.updateLog.entries.sales-change-application-impact.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.sales-change-application-impact.description',
+  },
+  {
     id: 'login-appearance-and-logo-config-r01',
     date: '2026-12-12',
     type: 'feature',

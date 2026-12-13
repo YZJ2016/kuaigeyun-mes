@@ -7,7 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormDatePicker, ProFormTextArea } from '@ant-design/pro-components';
-import { App, Button, Col, Descriptions, Form, Row, Space, Spin, Typography } from 'antd';
+import { Alert, App, Button, Col, Descriptions, Form, Row, Space, Spin, Typography } from 'antd';
+import { useRequest } from 'ahooks';
 import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined, PrinterOutlined, RollbackOutlined, SendOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
@@ -63,6 +64,7 @@ import {
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import {
   approveSalesOrderChange,
+  applySalesOrderChange,
   createSalesOrderChangeFromOrder,
   deleteSalesOrderChange,
   getSalesOrderChange,
@@ -100,7 +102,7 @@ import {
   buildSalesOrderChangeHeaderChanges,
   resolveHeaderCustomerOrderNoAfter,
 } from '../../../utils/salesOrderChangeHeader';
-import { OrderChangeImpactModal } from '../../../components/order-change/OrderChangeImpactModal';
+import { OrderChangeImpactContent, OrderChangeImpactModal } from '../../../components/order-change/OrderChangeImpactModal';
 import { isSourceOrderEligibleForChange } from '../../../utils/orderChangeSourceOrder';
 import { ListUniLifecycleCell } from '../shared/ListUniLifecycleCell';
 import { alignProColumns, alignDescriptionColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../shared/documentFieldAlignment';
@@ -141,6 +143,15 @@ import {
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 
 const SALES_ORDER_CHANGE_RESOURCE = 'kuaizhizao:sales-order-change';
+
+function SalesChangeImpact({ id, status }: { id: number; status?: string }) {
+  const { t } = useTranslation();
+  const { data, loading, error } = useRequest(() => previewSalesOrderChangeImpact(id), {
+    refreshDeps: [id, status],
+  });
+  if (error) return <Alert type="warning" title={t('app.kuaizhizao.salesOrderChange.impactPreviewFailed')} />;
+  return <OrderChangeImpactContent loading={loading} impact={loading ? null : data ?? null} />;
+}
 const SALES_ORDER_CHANGE_CUSTOM_FIELD_TABLE = 'apps_kuaizhizao_sales_order_change_orders';
 const SALES_ORDER_CHANGE_LIST_PATH = '/apps/kuaizhizao/sales-management/sales-order-changes';
 const SALES_ORDER_CHANGE_CREATE_PATH = `${SALES_ORDER_CHANGE_LIST_PATH}/new`;
@@ -203,11 +214,29 @@ const SalesOrderChangesPage: React.FC = () => {
   }, [invalidateMenuBadge]);
   const auditEnabled = useAuditRequired('kuaizhizao', 'sales-order-change');
   const changePerms = useResourcePermissions(SALES_ORDER_CHANGE_RESOURCE);
+  const demandPerms = useResourcePermissions('kuaizhizao:demand');
+  const computationPerms = useResourcePermissions('kuaizhizao:plan-management-demand-computation');
+  const workOrderPerms = useResourcePermissions('kuaizhizao:work-order');
+  const canViewImpact = changePerms.canRead && (demandPerms.canRead || computationPerms.canRead || workOrderPerms.canRead);
   const permDeniedTitle = t('common.noPermission');
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [detail, setDetail] = useState<SalesOrderChange | null>(null);
   const detailCapabilityGates = useSalesOrderChangeCapabilities(detail, changePerms, t, permDeniedTitle);
+  const [applying, setApplying] = useState(false);
+  const confirmApply = async (id: number) => {
+    setApplying(true);
+    try {
+      const applied = await applySalesOrderChange(id);
+      setDetail(current => current?.id === id ? applied : current);
+      message.success(t('common.operationSuccess'));
+      reloadTable();
+    } catch (error) {
+      message.error(getApiErrorMessage(error, t('common.operationFailed')));
+    } finally {
+      setApplying(false);
+    }
+  };
   const [editForm] = Form.useForm();
   const [formSaving, setFormSaving] = useState(false);
   const [editItems, setEditItems] = useState<SalesOrderChange['items']>([]);
@@ -1594,6 +1623,11 @@ const SalesOrderChangesPage: React.FC = () => {
         extra={
           detail ? (
             <Space size="small">
+              {!detailCapabilityGates.apply.disabled && detail.id != null && (
+                <Button type="primary" loading={applying} onClick={() => confirmApply(detail.id!)}>
+                  {t('app.kuaizhizao.salesOrderChange.confirmApply')}
+                </Button>
+              )}
               {!detailCapabilityGates.submit.disabled && (
                 <Button icon={<ThunderboltOutlined />} onClick={() => runSubmitWithPreview(detail.id!)}>{t('common.submit')}</Button>
               )}
@@ -1647,6 +1681,11 @@ const SalesOrderChangesPage: React.FC = () => {
             </>
           ) : undefined
         }
+        historyTab={canViewImpact && detail?.id != null ? {
+          documentId: detail.id,
+          label: t('app.kuaizhizao.salesOrderChange.impactTab'),
+          children: <SalesChangeImpact id={detail.id} status={detail.status} />,
+        } : undefined}
         collaboration={detailCollaboration}
         collaborationAuditRecord={detail}
         supplementary={

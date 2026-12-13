@@ -507,7 +507,7 @@ export function useSalesOrderChangeCapabilities(
       delete: capView(caps?.delete, perms.canDelete, permDeniedTitle, t, SALES_ORDER_CHANGE_CAPABILITY_REASON_MESSAGES, 'app.kuaizhizao.salesOrderChange.capability'),
       submit: capView(caps?.submit, perms.canAction?.('submit') ?? false, permDeniedTitle, t, SALES_ORDER_CHANGE_CAPABILITY_REASON_MESSAGES, 'app.kuaizhizao.salesOrderChange.capability'),
       withdrawSubmit: capView(caps?.withdraw_submit, perms.canAction?.('revoke') ?? false, permDeniedTitle, t, SALES_ORDER_CHANGE_CAPABILITY_REASON_MESSAGES, 'app.kuaizhizao.salesOrderChange.capability'),
-      apply: capView(caps?.apply, perms.canCreate, permDeniedTitle, t, SALES_ORDER_CHANGE_CAPABILITY_REASON_MESSAGES, 'app.kuaizhizao.salesOrderChange.capability'),
+      apply: capView(caps?.apply, perms.canAction?.('audit') ?? false, permDeniedTitle, t, SALES_ORDER_CHANGE_CAPABILITY_REASON_MESSAGES, 'app.kuaizhizao.salesOrderChange.capability'),
       print: capView(caps?.print, perms.canPrint, permDeniedTitle, t, SALES_ORDER_CHANGE_CAPABILITY_REASON_MESSAGES, 'app.kuaizhizao.salesOrderChange.capability'),
       reopen: capView(caps?.reopen, perms.canUpdate, permDeniedTitle, t, SALES_ORDER_CHANGE_CAPABILITY_REASON_MESSAGES, 'app.kuaizhizao.salesOrderChange.capability'),
     }),

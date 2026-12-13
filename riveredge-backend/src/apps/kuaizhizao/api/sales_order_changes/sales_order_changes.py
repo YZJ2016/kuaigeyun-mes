@@ -130,6 +130,10 @@ async def get_change_order(
     _: None = Depends(require_kuaizhizao_module_access("sales-order-change")),
 ):
     change = await service.get_by_id(tenant_id, change_id, current_user=current_user)
+    return await _mask_change(tenant_id, current_user, change)
+
+
+async def _mask_change(tenant_id: int, current_user: User, change: SalesOrderChangeWithItemsResponse):
     return await mask_kuaizhizao_model(
         tenant_id=tenant_id,
         user_id=current_user.id,
@@ -202,9 +206,13 @@ async def apply_change_order(
     change_id: int,
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
-    _: None = Depends(require_kuaizhizao_module_access("sales-order-change")),
+    _: None = Depends(require_permission_codes("kuaizhizao:sales-order-change:audit")),
 ):
-    return await service.apply(tenant_id, change_id, current_user.id)
+    from core.services.approval.audit_record_enricher import enrich_record
+
+    change = await service.apply(tenant_id, change_id, current_user.id, current_user=current_user)
+    change = await enrich_record(tenant_id, "sales_order_change", change, viewer_id=current_user.id)
+    return await _mask_change(tenant_id, current_user, change)
 
 
 @router.post("/{change_id}/preview-impact", response_model=ChangeImpactPreviewResponse)
@@ -212,9 +220,9 @@ async def preview_impact(
     change_id: int,
     tenant_id: int = Depends(get_current_tenant),
     current_user: User = Depends(get_current_user),
-    _: None = Depends(require_kuaizhizao_module_access("sales-order-change")),
+    _: None = Depends(require_permission_codes("kuaizhizao:sales-order-change:read")),
 ):
-    return await service.preview_impact(tenant_id, change_id)
+    return await service.preview_impact(tenant_id, change_id, current_user=current_user)
 
 
 @router.get(

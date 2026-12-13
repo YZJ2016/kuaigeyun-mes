@@ -13,6 +13,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
 from loguru import logger
 
+from infra.models.user import User
 from apps.kuaizhizao.models.document_relation import DocumentRelation
 from apps.kuaizhizao.models.demand import Demand
 from apps.kuaizhizao.schemas.document_relation import (
@@ -1224,6 +1225,8 @@ class DocumentRelationNewService:
         self,
         tenant_id: int,
         order_id: int,
+        *,
+        current_user: Optional[User] = None,
     ) -> Dict[str, Any]:
         """
         获取销售订单变更对下游的影响范围（与 trace 使用相同数据源 get_relations）
@@ -1250,6 +1253,30 @@ class DocumentRelationNewService:
             max_depth=10,
         )
         collected = self._flatten_downstream_nodes(trace.downstream_chain)
+        if current_user is not None:
+            from apps.kuaizhizao.models.demand_computation import DemandComputation
+            from apps.kuaizhizao.models.work_order import WorkOrder
+            from apps.kuaizhizao.services.kuaizhizao_data_scope import apply_kuaizhizao_list_scope
+            from core.services.authorization.user_permission_service import UserPermissionService
+
+            visible = {}
+            for kind, model, resource in (
+                ("demand", Demand, "kuaizhizao:demand"),
+                ("demand_computation", DemandComputation, "kuaizhizao:plan-management-demand-computation"),
+                ("work_order", WorkOrder, "kuaizhizao:work-order"),
+            ):
+                ids = [pk for doc_type, pk in collected if doc_type == kind]
+                if not ids or not await UserPermissionService.has_permission(
+                    current_user.id, tenant_id, f"{resource}:read"
+                ):
+                    continue
+                query = await apply_kuaizhizao_list_scope(
+                    model.filter(tenant_id=tenant_id, id__in=ids, deleted_at__isnull=True),
+                    tenant_id=tenant_id, current_user=current_user, resource=resource,
+                )
+                for pk, status in await query.values_list("id", _CHANGE_IMPACT_STATUS_FIELDS[kind]):
+                    visible[kind, pk] = {**collected[kind, pk], "status": status}
+            collected = visible
 
         affected_demands = []
         affected_computations = []
@@ -1257,7 +1284,9 @@ class DocumentRelationNewService:
         affected_work_orders = []
 
         for (doc_type, doc_id), info in collected.items():
-            status = await self._get_document_status(tenant_id, doc_type, doc_id)
+            status = info["status"] if current_user is not None else await self._get_document_status(
+                tenant_id, doc_type, doc_id
+            )
             item = {
                 "id": doc_id,
                 "code": info.get("document_code"),

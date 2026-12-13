@@ -189,6 +189,10 @@ export async function withdrawSalesOrderChange(id: number): Promise<SalesOrderCh
   return apiRequest(`/apps/kuaizhizao/sales-order-change-orders/${id}/withdraw`, { method: 'POST' });
 }
 
+export async function applySalesOrderChange(id: number): Promise<SalesOrderChange> {
+  return apiRequest(`/apps/kuaizhizao/sales-order-change-orders/${id}/apply`, { method: 'POST' });
+}
+
 export async function previewSalesOrderChangeImpact(id: number): Promise<ChangeImpactPreview> {
   return apiRequest(`/apps/kuaizhizao/sales-order-change-orders/${id}/preview-impact`, { method: 'POST' });
 }

@@ -128,7 +128,7 @@ def derive_sales_order_change_capabilities(
         revoke_reason = "sales_order_change.revoke_approval.not_allowed"
     revoke_cap = _cap(revoke_allowed, revoke_reason)
 
-    preview_cap = _cap(is_draft or is_pending or submitted or _is_audited_pending_apply(doc))
+    preview_cap = _cap(True)
 
     print_cap = _cap(True)
 

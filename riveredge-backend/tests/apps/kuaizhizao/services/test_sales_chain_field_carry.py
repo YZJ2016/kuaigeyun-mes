@@ -91,6 +91,12 @@ class _Q:
     def limit(self, *a, **k):
         return self
 
+    def select_for_update(self):
+        return self
+
+    def first(self):
+        return _Await(self._rows[0] if self._rows else None)
+
     def delete(self):
         return _Await(None)
 
@@ -1543,7 +1549,7 @@ def test_contract_to_order_carries_exchange_rate_attachments_and_line_snapshots(
 
 def _change_doc_and_items() -> tuple[SimpleNamespace, List[SimpleNamespace]]:
     doc = SimpleNamespace(
-        id=9, source_order_id=3, status="audited", header_changes=None,
+        id=9, source_order_id=3, status="AUDITED", header_changes=None,
         applied_at=None, save=AsyncMock(),
     )
     items = [
@@ -1594,16 +1600,9 @@ def test_change_apply_writes_tax_rate_and_continues_line_no():
         return SimpleNamespace(id=len(created))
 
     with patch.object(
-        SalesOrderChangeOrder, "get_or_none", new=AsyncMock(return_value=doc)
-    ), patch(
-        "apps.kuaizhizao.services.sales_order_change_service.assert_sales_order_change_capability",
-        new=lambda *a, **k: None,
+        SalesOrderChangeOrder, "filter", return_value=_query([doc])
     ), patch.object(
-        SalesOrder, "get_or_none", new=AsyncMock(return_value=order)
-    ), patch.object(
-        SalesOrder, "get", new=AsyncMock(return_value=SimpleNamespace(
-            total_quantity=Decimal("7"), total_amount=Decimal("790"),
-        )),
+        SalesOrder, "filter", return_value=_query([order])
     ), patch(
         "apps.kuaizhizao.services.sales_order_change_service.SalesOrderChangeItem",
         new=SimpleNamespace(filter=lambda **kwargs: _query(change_items)),
@@ -1614,8 +1613,8 @@ def test_change_apply_writes_tax_rate_and_continues_line_no():
     ), patch.object(
         SalesOrderItem, "filter", return_value=_query([{"line_no": 4}])
     ), patch.object(
-        SalesOrderService, "_sync_sales_order_header_from_items", new=AsyncMock()
-    ), patch.object(
+        SalesOrderService, "_sync_sales_order_header_from_items", autospec=True
+    ) as sync_totals, patch.object(
         SalesOrderService, "_sync_demand_if_exists", new=AsyncMock()
     ), patch.object(
         SalesOrderChangeService, "get_user_info", new=AsyncMock(return_value={"name": "操作员"})
@@ -1644,7 +1643,8 @@ def test_change_apply_writes_tax_rate_and_continues_line_no():
     assert order_line.total_amount == Decimal("500.00")
     assert order_line.aux_quantity == Decimal("50")
     assert order_line.save.await_count == 1
-    assert order.total_amount == Decimal("790"), "表头合计取销售订单明细汇总入口的结果"
+    sync_totals.assert_awaited_once_with(sync_totals.await_args.args[0], 1, order.id)
+    assert isinstance(sync_totals.await_args.args[0], SalesOrderService)
     assert doc.status == OrderChangeApplyStatus.APPLIED.value
 
 

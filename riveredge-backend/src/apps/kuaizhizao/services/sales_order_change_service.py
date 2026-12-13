@@ -852,6 +852,15 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             raise BusinessLogicError("请先提交销售变更单，再提交审核")
         return await self._enter_change_review(tenant_id, doc, operator_id)
 
+    @staticmethod
+    async def _lock_change(tenant_id: int, change_id: int) -> SalesOrderChangeOrder:
+        doc = await SalesOrderChangeOrder.filter(
+            tenant_id=tenant_id, id=change_id, deleted_at__isnull=True
+        ).select_for_update().first()
+        if not doc:
+            raise NotFoundError(f"销售变更单不存在: {change_id}")
+        return doc
+
     async def _enter_change_review(
         self,
         tenant_id: int,
@@ -891,48 +900,53 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                     operator_id,
                 )
             return await self._to_detail(doc)
-        doc.status = DocumentStatus.AUDITED.value
-        doc.review_status = ReviewStatus.APPROVED.value
-        user_info = await self.get_user_info(operator_id)
-        doc.updated_by = operator_id
-        doc.updated_by_name = user_info["name"]
-        await doc.save()
+        # 审核独立提交，后续生效失败时保留已审核状态。锁内核对读取后是否已流转。
+        async with in_transaction():
+            previous_status = doc.status
+            doc = await self._lock_change(tenant_id, change_id)
+            if doc.status != previous_status:
+                raise BusinessLogicError("销售变更单状态已变更，请刷新后重试")
+            doc.status = DocumentStatus.AUDITED.value
+            doc.review_status = ReviewStatus.APPROVED.value
+            user_info = await self.get_user_info(operator_id)
+            doc.updated_by = operator_id
+            doc.updated_by_name = user_info["name"]
+            await doc.save()
         return await self.apply(tenant_id, change_id, operator_id)
 
     async def approve(
         self, tenant_id: int, change_id: int, body: ApproveChangeRequest, operator_id: int
     ) -> SalesOrderChangeWithItemsResponse:
-        doc = await SalesOrderChangeOrder.get_or_none(tenant_id=tenant_id, id=change_id, deleted_at__isnull=True)
-        if not doc:
-            raise NotFoundError(f"销售变更单不存在: {change_id}")
-        assert_sales_order_change_capability(doc, "approve")
-        audit_required = await self.business_config_service.check_audit_required(
-            tenant_id, "sales_order_change"
-        )
-        from core.services.approval.audit_flow_guard import assert_pending_approval_instance
+        async with in_transaction():
+            doc = await self._lock_change(tenant_id, change_id)
+            assert_sales_order_change_capability(doc, "approve")
+            audit_required = await self.business_config_service.check_audit_required(
+                tenant_id, "sales_order_change"
+            )
+            from core.services.approval.audit_flow_guard import assert_pending_approval_instance
 
-        await assert_pending_approval_instance(
-            tenant_id=tenant_id,
-            entity_type="sales_order_change",
-            entity_id=change_id,
-            audit_required=audit_required,
-            doc_label="销售变更单",
-            verb="审核" if body.approved else "驳回",
-        )
-        doc.reviewer_id = operator_id
-        doc.reviewer_name = await self.get_user_name(operator_id)
-        doc.review_time = resolve_business_datetime()
-        doc.review_remarks = body.review_remarks
-        if body.approved:
-            doc.status = DocumentStatus.AUDITED.value
-            doc.review_status = ReviewStatus.APPROVED.value
-        else:
-            doc.status = DocumentStatus.REJECTED.value
-            doc.review_status = ReviewStatus.REJECTED.value
-        user_info = await self.get_user_info(operator_id)
-        doc.updated_by = operator_id
-        doc.updated_by_name = user_info["name"]
-        await doc.save()
+            await assert_pending_approval_instance(
+                tenant_id=tenant_id,
+                entity_type="sales_order_change",
+                entity_id=change_id,
+                audit_required=audit_required,
+                doc_label="销售变更单",
+                verb="审核" if body.approved else "驳回",
+            )
+            doc.reviewer_id = operator_id
+            doc.reviewer_name = await self.get_user_name(operator_id)
+            doc.review_time = resolve_business_datetime()
+            doc.review_remarks = body.review_remarks
+            if body.approved:
+                doc.status = DocumentStatus.AUDITED.value
+                doc.review_status = ReviewStatus.APPROVED.value
+            else:
+                doc.status = DocumentStatus.REJECTED.value
+                doc.review_status = ReviewStatus.REJECTED.value
+            user_info = await self.get_user_info(operator_id)
+            doc.updated_by = operator_id
+            doc.updated_by_name = user_info["name"]
+            await doc.save()
         if body.approved:
             return await self.apply(tenant_id, change_id, operator_id)
         return await self._to_detail(doc)
@@ -997,16 +1011,19 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
         _ = resolve_revoke_to_draft_landing_phase(manual_audit_enabled=audit_required)
 
         async def _do_revoke() -> SalesOrderChangeWithItemsResponse:
-            user_info = await self.get_user_info(operator_id)
-            doc.status = DocumentStatus.DRAFT.value
-            doc.review_status = ReviewStatus.DRAFT.value
-            doc.reviewer_id = None
-            doc.reviewer_name = None
-            doc.review_time = None
-            doc.review_remarks = None
-            doc.updated_by = operator_id
-            doc.updated_by_name = user_info["name"]
-            await doc.save()
+            async with in_transaction():
+                doc = await self._lock_change(tenant_id, change_id)
+                assert_sales_order_change_capability(doc, "revoke_approval")
+                user_info = await self.get_user_info(operator_id)
+                doc.status = DocumentStatus.DRAFT.value
+                doc.review_status = ReviewStatus.DRAFT.value
+                doc.reviewer_id = None
+                doc.reviewer_name = None
+                doc.review_time = None
+                doc.review_remarks = None
+                doc.updated_by = operator_id
+                doc.updated_by_name = user_info["name"]
+                await doc.save()
             return await self._to_detail(doc)
 
         return await UniAuditService.revoke_with_flow_fallback(
@@ -1017,17 +1034,17 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             flow_revoke=_do_revoke,
         )
 
-    async def preview_impact(self, tenant_id: int, change_id: int) -> ChangeImpactPreviewResponse:
-        doc = await self.get_by_id(tenant_id, change_id)
-        blocking: list[str] = []
-        for item in doc.items:
-            if item.after_quantity is not None and item.before_quantity is not None:
-                if item.after_quantity < item.before_quantity and item.change_type != OrderChangeLineType.LINE_CANCEL.value:
-                    pass  # validated at build time
+    async def preview_impact(
+        self, tenant_id: int, change_id: int, current_user: User
+    ) -> ChangeImpactPreviewResponse:
         from apps.kuaizhizao.services.document_relation_new_service import DocumentRelationNewService
-        impact = await DocumentRelationNewService().get_change_impact_sales_order(tenant_id, doc.source_order_id)
+
+        doc = await self.get_by_id(tenant_id, change_id, current_user=current_user)
+        impact = await DocumentRelationNewService().get_change_impact_sales_order(
+            tenant_id, doc.source_order_id, current_user=current_user
+        )
         return ChangeImpactPreviewResponse(
-            blocking_errors=blocking,
+            blocking_errors=[],
             warnings=[],
             affected_demands=impact.get("affected_demands", []),
             affected_computations=impact.get("affected_computations", []),
@@ -1036,21 +1053,9 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             recommended_actions=impact.get("recommended_actions", []),
         )
 
-    async def apply(self, tenant_id: int, change_id: int, operator_id: int) -> SalesOrderChangeWithItemsResponse:
-        doc = await SalesOrderChangeOrder.get_or_none(tenant_id=tenant_id, id=change_id, deleted_at__isnull=True)
-        if not doc:
-            raise NotFoundError(f"销售变更单不存在: {change_id}")
-        if doc.status == OrderChangeApplyStatus.APPLIED.value:
-            return await self._to_detail(doc)
-        assert_sales_order_change_capability(doc, "apply")
-
-        order = await SalesOrder.get_or_none(tenant_id=tenant_id, id=doc.source_order_id, deleted_at__isnull=True)
-        if not order:
-            raise NotFoundError("原销售订单不存在")
-        old_total = Decimal(str(order.total_amount or 0))
-        old_qty = Decimal(str(order.total_quantity or 0))
-        items = await SalesOrderChangeItem.filter(tenant_id=tenant_id, change_order_id=doc.id).all()
-
+    async def apply(
+        self, tenant_id: int, change_id: int, operator_id: int, current_user: Optional[User] = None
+    ) -> SalesOrderChangeWithItemsResponse:
         from apps.kuaizhizao.services.sales_order_service import (
             SalesOrderService,
             _normalize_customer_order_no,
@@ -1058,15 +1063,30 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
         from apps.kuaizhizao.constants.price_type import DEFAULT_SALES_PRICE_TYPE
         from apps.kuaizhizao.utils.sales_price_amount import stored_sales_line_amount
 
-        # 生效时行金额与销售订单建单同口径：按订单价格类型与行税率落库，赠品为 0
-        order_price_type = getattr(order, "price_type", None) or DEFAULT_SALES_PRICE_TYPE
-
-        def _order_line_amount(qty: Decimal, price: Decimal, tax_rate: Decimal, *, is_gift: bool) -> Decimal:
-            return SalesOrderService._money(
-                stored_sales_line_amount(qty, price, tax_rate, order_price_type, is_gift=is_gift)
-            )
-
+        svc = SalesOrderService()
         async with in_transaction():
+            doc = await self._lock_change(tenant_id, change_id)
+            await self._assert_change_visible_if_user(doc, tenant_id=tenant_id, current_user=current_user)
+            if doc.applied_at or doc.status == OrderChangeApplyStatus.APPLIED.value:
+                return await self._to_detail(doc)
+            assert_sales_order_change_capability(doc, "apply")
+            order = await SalesOrder.filter(
+                tenant_id=tenant_id, id=doc.source_order_id, deleted_at__isnull=True
+            ).select_for_update().first()
+            if not order:
+                raise NotFoundError("原销售订单不存在")
+            old_total = Decimal(str(order.total_amount or 0))
+            old_qty = Decimal(str(order.total_quantity or 0))
+            items = await SalesOrderChangeItem.filter(tenant_id=tenant_id, change_order_id=doc.id).all()
+
+            # 生效时行金额与销售订单建单同口径：按订单价格类型与行税率落库，赠品为 0
+            order_price_type = getattr(order, "price_type", None) or DEFAULT_SALES_PRICE_TYPE
+
+            def _order_line_amount(qty: Decimal, price: Decimal, tax_rate: Decimal, *, is_gift: bool) -> Decimal:
+                return SalesOrderService._money(
+                    stored_sales_line_amount(qty, price, tax_rate, order_price_type, is_gift=is_gift)
+                )
+
             header_customer_order_sync = False
             if doc.header_changes:
                 for field, val in doc.header_changes.items():
@@ -1139,8 +1159,10 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                 if ch.change_type == OrderChangeLineType.LINE_CANCEL.value:
                     await so_item.delete()
                     continue
-                so_item.order_quantity = ch.after_quantity or so_item.order_quantity
-                so_item.unit_price = ch.after_unit_price or so_item.unit_price
+                if ch.after_quantity is not None:
+                    so_item.order_quantity = ch.after_quantity
+                if ch.after_unit_price is not None:
+                    so_item.unit_price = ch.after_unit_price
                 so_item.delivery_date = ch.after_delivery_date or so_item.delivery_date
                 if ch.tax_rate is not None:
                     so_item.tax_rate = Decimal(str(ch.tax_rate))
@@ -1157,15 +1179,11 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
                 )
                 await so_item.save()
 
-            # 表头合计沿用销售订单自己的「明细汇总」入口，不在这里另写一套求和
-            await SalesOrderService._sync_sales_order_header_from_items(tenant_id, order.id)
-            synced = await SalesOrder.get(id=order.id)
-            order.total_quantity = synced.total_quantity
-            order.total_amount = synced.total_amount
             user_info = await self.get_user_info(operator_id)
             order.updated_by = operator_id
             order.updated_by_name = user_info["name"]
             await order.save()
+            await svc._sync_sales_order_header_from_items(tenant_id, order.id)
             if header_customer_order_sync:
                 await SalesOrderItem.filter(
                     tenant_id=tenant_id, sales_order_id=order.id
@@ -1175,9 +1193,10 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             if contract_id:
                 from apps.kuaizhizao.models.sales_contract import SalesContract
 
-                contract = await SalesContract.get_or_none(
+                await order.refresh_from_db(fields=["total_amount", "total_quantity"])
+                contract = await SalesContract.filter(
                     tenant_id=tenant_id, id=contract_id, deleted_at__isnull=True
-                )
+                ).select_for_update().first()
                 if contract:
                     delta_amt = Decimal(str(order.total_amount or 0)) - old_total
                     delta_qty = Decimal(str(order.total_quantity or 0)) - old_qty
@@ -1213,8 +1232,6 @@ class SalesOrderChangeService(AppBaseService[SalesOrderChangeOrder]):
             doc.updated_by_name = user_info["name"]
             await doc.save()
 
-        from apps.kuaizhizao.services.sales_order_service import SalesOrderService
-        svc = SalesOrderService()
         await svc._sync_demand_if_exists(tenant_id, order.id, operator_id)
         try:
             from apps.kuaizhizao.services.document_relation_service import DocumentRelationService

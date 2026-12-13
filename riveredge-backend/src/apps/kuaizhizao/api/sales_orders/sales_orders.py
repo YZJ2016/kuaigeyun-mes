@@ -961,6 +961,7 @@ async def get_sales_order_change_impact(
         return await document_relation_service.get_change_impact_sales_order(
             tenant_id=tenant_id,
             order_id=sales_order_id,
+            current_user=current_user,
         )
     except NotFoundError as e:
         raise _http_exception_with_trace(http_status.HTTP_404_NOT_FOUND, str(e), "/sales-orders/{sales_order_id}/change-impact", tenant_id)

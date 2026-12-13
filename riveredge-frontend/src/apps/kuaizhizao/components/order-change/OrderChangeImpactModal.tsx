@@ -25,6 +25,25 @@ export const OrderChangeImpactModal: React.FC<OrderChangeImpactModalProps> = ({
   const blocking = impact?.blocking_errors ?? [];
   const canProceed = blocking.length === 0;
   const okText = confirmText ?? t('app.kuaizhizao.orderChange.confirmSubmit');
+  return (
+    <Modal
+      title={t('app.kuaizhizao.orderChange.impactTitle')}
+      open={open}
+      onCancel={onClose}
+      onOk={canProceed ? onConfirm : undefined}
+      okText={okText}
+      okButtonProps={{ disabled: !canProceed, loading }}
+      width={720}
+      destroyOnHidden
+    >
+      <OrderChangeImpactContent loading={loading} impact={impact} />
+    </Modal>
+  );
+};
+
+export function OrderChangeImpactContent({ loading, impact }: Pick<OrderChangeImpactModalProps, 'loading' | 'impact'>) {
+  const { t } = useTranslation();
+  const blocking = impact?.blocking_errors ?? [];
   const hasVisibleContent = changeImpactHasVisibleContent(impact);
 
   const renderList = (title: string, items?: Array<Record<string, unknown>>) => {
@@ -46,16 +65,7 @@ export const OrderChangeImpactModal: React.FC<OrderChangeImpactModalProps> = ({
   };
 
   return (
-    <Modal
-      title={t('app.kuaizhizao.orderChange.impactTitle')}
-      open={open}
-      onCancel={onClose}
-      onOk={canProceed ? onConfirm : undefined}
-      okText={okText}
-      okButtonProps={{ disabled: !canProceed, loading }}
-      width={720}
-      destroyOnHidden
-    >
+    <>
       {loading ? <Spin style={{ display: 'block', margin: '24px auto' }} /> : null}
       {blocking.length > 0 && (
         <Alert
@@ -83,6 +93,6 @@ export const OrderChangeImpactModal: React.FC<OrderChangeImpactModalProps> = ({
         <Alert type="info" title={t('app.kuaizhizao.orderChange.noDownstreamImpact')} />
       )}
       {!impact && !loading && <Alert type="info" title={t('app.kuaizhizao.orderChange.noImpactData')} />}
-    </Modal>
+    </>
   );
-};
+}

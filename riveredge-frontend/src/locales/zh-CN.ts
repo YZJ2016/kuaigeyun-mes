@@ -16,6 +16,8 @@ import helpPagesRichZhReportCommon from './help-pages/rich/zh-CN/report-common';
 import helpPagesRichZhModuleCenters from './help-pages/rich/zh-CN/module-centers';
 
 export default {
+  'pages.dashboard.updateLog.entries.sales-change-application-impact.title': '销售变更支持确认生效和查看下游影响',
+  'pages.dashboard.updateLog.entries.sales-change-application-impact.description': '免审或审核通过后，系统按订单明细重新汇总数量和金额。已审核但未生效的变更可在详情中再次确认生效。变更影响页签按查看权限展示需求、需求计算和工单。',
   'pages.dashboard.updateLog.entries.login-appearance-and-logo-config-r01.title': '登录页支持自定义左栏外观与 Logo',
   'pages.dashboard.updateLog.entries.login-appearance-and-logo-config-r01.description': '平台和租户可分别配置登录左栏背景色、暗角、文字颜色模式和内容宽度；Logo 上传可裁剪，支持圆底、原比例或 1:1 与高度设置，预览与真实登录页一致。需重启后端并更新 Web 端。',
   'pages.dashboard.updateLog.entries.picking-business-date-red-voucher-print-r01.title': '生产领料业务日期与红框打印排版',
@@ -16719,6 +16721,8 @@ export default {
   'app.kuaizhizao.salesOrderChange.detailTitle': '销售变更单 - {{code}}',
   'app.kuaizhizao.salesOrderChange.entityName': '销售变更单',
   'app.kuaizhizao.salesOrderChange.created': '已创建变更单 {{code}}',
+  'app.kuaizhizao.salesOrderChange.confirmApply': '确认生效',
+  'app.kuaizhizao.salesOrderChange.impactTab': '变更影响',
   'app.kuaizhizao.salesOrderChange.impactPreviewFailed': '影响预览失败',
   'app.kuaizhizao.salesOrderChange.create': '新建销售变更单',
   'app.kuaizhizao.salesOrderChange.committed': '已提交',
