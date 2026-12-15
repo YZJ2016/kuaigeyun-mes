@@ -30,6 +30,11 @@ export async function getDocumentRelations(
       relation_desc?: string;
       created_at?: string;
       is_deleted?: boolean;
+      document_status?: string | null;
+      document_date?: string | null;
+      document_quantity?: number | string | null;
+      document_amount?: number | string | null;
+      can_open?: boolean;
     }>;
     downstream?: Array<{
       target_type: string;
@@ -39,6 +44,11 @@ export async function getDocumentRelations(
       relation_desc?: string;
       created_at?: string;
       is_deleted?: boolean;
+      document_status?: string | null;
+      document_date?: string | null;
+      document_quantity?: number | string | null;
+      document_amount?: number | string | null;
+      can_open?: boolean;
     }>;
   }>(`/apps/kuaizhizao/document-relations/${documentType}/${documentId}`, {
     method: 'GET',
@@ -55,6 +65,11 @@ function transformNewApiResponse(response: {
     relation_desc?: string;
     created_at?: string;
     is_deleted?: boolean;
+    document_status?: string | null;
+    document_date?: string | null;
+    document_quantity?: number | string | null;
+    document_amount?: number | string | null;
+    can_open?: boolean;
   }>;
   downstream?: Array<{
     target_type: string;
@@ -64,6 +79,11 @@ function transformNewApiResponse(response: {
     relation_desc?: string;
     created_at?: string;
     is_deleted?: boolean;
+    document_status?: string | null;
+    document_date?: string | null;
+    document_quantity?: number | string | null;
+    document_amount?: number | string | null;
+    can_open?: boolean;
   }>;
 }): DocumentRelationData {
   // 转换上游单据（当前单据作为target，上游单据是source）
@@ -75,7 +95,12 @@ function transformNewApiResponse(response: {
     document_name: rel.source_name,
     relation_desc: rel.relation_desc,
     created_at: rel.created_at,
+    status: rel.document_status ?? undefined,
+    document_date: rel.document_date ?? undefined,
+    quantity: rel.document_quantity ?? undefined,
+    amount: rel.document_amount ?? undefined,
     is_deleted: Boolean(rel.is_deleted),
+    can_open: rel.can_open === true,
   }));
 
   // 转换下游单据（当前单据作为source，下游单据是target）
@@ -87,7 +112,12 @@ function transformNewApiResponse(response: {
     document_name: rel.target_name,
     relation_desc: rel.relation_desc,
     created_at: rel.created_at,
+    status: rel.document_status ?? undefined,
+    document_date: rel.document_date ?? undefined,
+    quantity: rel.document_quantity ?? undefined,
+    amount: rel.document_amount ?? undefined,
     is_deleted: Boolean(rel.is_deleted),
+    can_open: rel.can_open === true,
   }));
 
   return {

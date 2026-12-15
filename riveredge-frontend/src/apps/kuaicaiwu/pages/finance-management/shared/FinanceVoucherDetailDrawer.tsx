@@ -278,6 +278,7 @@ export const FinanceVoucherDetailDrawer: React.FC<FinanceVoucherDetailDrawerProp
     contentReady
     && Boolean(linkHandlers)
     && ((isRefundVoucher && (Boolean(effective.source_voucher_id) || (effective.source_vouchers?.length ?? 0) > 0))
+      || (isRefundVoucher && isReceipt && (effective.linked_source_documents?.length ?? 0) > 0)
       || (!isRefundVoucher && (effective.linked_refund_vouchers?.length ?? 0) > 0)
       || (!isRefundVoucher
         && !isReceipt

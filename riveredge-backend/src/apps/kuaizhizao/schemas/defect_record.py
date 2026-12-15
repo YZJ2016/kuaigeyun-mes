@@ -7,7 +7,7 @@ Author: Luigi Lu
 Date: 2025-01-04
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, List
 from pydantic import BaseModel, Field, ConfigDict
 from decimal import Decimal
@@ -116,6 +116,8 @@ class DefectRecordCreateFromInspection(BaseModel):
 class DefectRecordCreateFromInspectionBatch(BaseModel):
     """从检验单批量创建不合格品记录（按类型/原因/处置拆分行）。"""
 
+    document_by: Optional[int] = Field(None, description="制单人ID，省略时用当前登录人")
+    document_date: Optional[date] = Field(None, description="制单日期，省略时用站点当天")
     lines: List[DefectRecordCreateFromInspection] = Field(
         ...,
         min_length=1,
@@ -172,6 +174,9 @@ class DefectRecordResponse(DefectRecordBase):
     processed_at: Optional[datetime] = Field(None, description="处理时间")
     processed_by: Optional[int] = Field(None, description="处理人ID")
     processed_by_name: Optional[str] = Field(None, description="处理人姓名")
+    document_by: Optional[int] = Field(None, description="制单人ID")
+    document_by_name: Optional[str] = Field(None, description="制单人姓名")
+    document_date: Optional[date] = Field(None, description="制单日期")
     created_by: Optional[int] = Field(None, description="创建人ID")
     created_by_name: Optional[str] = Field(None, description="创建人姓名")
     updated_by: Optional[int] = Field(None, description="更新人ID")
@@ -223,6 +228,9 @@ class DefectRecordListResponse(BaseModel):
     rework_order_id: Optional[int] = Field(None, description="返工单ID")
     scrap_record_id: Optional[int] = Field(None, description="报废记录ID")
     status: str = Field(..., description="状态")
+    document_by: Optional[int] = Field(None, description="制单人ID")
+    document_by_name: Optional[str] = Field(None, description="制单人姓名")
+    document_date: Optional[date] = Field(None, description="制单日期")
     created_at: datetime = Field(..., description="创建时间")
     updated_at: Optional[datetime] = Field(None, description="更新时间")
     created_by: Optional[int] = Field(None, description="创建人ID")

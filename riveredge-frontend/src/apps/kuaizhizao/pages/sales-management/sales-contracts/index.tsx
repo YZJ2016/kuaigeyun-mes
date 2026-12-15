@@ -1536,8 +1536,6 @@ const SalesContractsPage: React.FC = () => {
               </Col>
               <Col flex="1 1 0" style={{ minWidth: 0 }}>
                 <SalesDocumentSalesmanField
-                  userList={users}
-                  loading={usersLoading}
                   label={salesCommonLabels.salesman}
                 />
               </Col>

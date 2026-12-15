@@ -348,7 +348,7 @@ export default function UniImPanel({
     queryFn: () =>
       searchUserDisplay({
         page: 1,
-        page_size: 200,
+        page_size: 20,
         is_active: true,
         keyword: contactKeyword.trim() || undefined,
         host_resource: 'system:user-message',

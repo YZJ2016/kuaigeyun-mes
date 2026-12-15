@@ -1389,6 +1389,8 @@ const MaterialReturnsPage: React.FC = () => {
               label={t('app.kuaizhizao.warehouseCommon.fieldOperator')}
               placeholder={t('app.kuaizhizao.warehouseCommon.selectOperator')}
               formRef={formRef}
+              pageSize={20}
+              loadAllWhenNoKeyword={false}
             />
           </Col>
         </Row>

@@ -2695,6 +2695,15 @@ const PurchaseRequisitionsPage: React.FC = () => {
         SalesOrder: {
           text: formatPurchaseRequisitionSourceType('SalesOrder', t),
         },
+        sales_order: {
+          text: formatPurchaseRequisitionSourceType('sales_order', t),
+        },
+        SalesForecast: {
+          text: formatPurchaseRequisitionSourceType('SalesForecast', t),
+        },
+        sales_forecast: {
+          text: formatPurchaseRequisitionSourceType('sales_forecast', t),
+        },
         ReplenishmentSuggestion: {
           text: formatPurchaseRequisitionSourceType('ReplenishmentSuggestion', t),
         },

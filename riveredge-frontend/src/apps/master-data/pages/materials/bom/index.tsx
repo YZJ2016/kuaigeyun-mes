@@ -15,7 +15,6 @@ import type { ColumnsType } from 'antd/es/table';
 import { DeleteOutlined, PlusOutlined, MinusCircleOutlined, CheckCircleOutlined, CloseCircleOutlined, UploadOutlined, DiffOutlined, HistoryOutlined, CalculatorOutlined, UndoOutlined, StarOutlined, ProductOutlined, UnorderedListOutlined, ClusterOutlined, CopyOutlined, PrinterOutlined, SearchOutlined, NodeIndexOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { UniTable, type UniTableRequestMeta, readPersistedUniTableViewType, uniTableViewTypePreferencePath } from '../../../../../components/uni-table';
-import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
 import { UniBatchMenuButton } from '../../../../../components/uni-batch';
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
@@ -81,10 +80,8 @@ const BOM_ISSUE_METHOD_VALUES = ['pick', 'backflush', 'none'] as const;
 import { isAutoGenerateEnabled, getPageRuleCode } from '../../../../../utils/codeRulePage';
 import { downloadFile } from '../../../../../utils';
 import { buildFutureDateShortcutFieldProps } from '../../../../../utils/futureDatePickerShortcuts';
-import type { User } from '../../../../../services/user';
-import { searchUserDisplay } from '../../../../../services/user';
+import { resolveUserDisplay } from '../../../../../services/user';
 import { useGlobalStore, useUserPreferenceStore } from '../../../../../stores';
-import { displayItemsToUsers } from '../../../../../utils/userDisplay';
 import {
   extractProTableSort,
   pickListSearchKeywordOrFields,
@@ -134,6 +131,43 @@ const BOM_LIST_COLUMN_PERSISTENCE_ID = 'apps.master-data.pages.materials.bom.lay
 const BOM_FORM_COL_FLEX = { flex: '1 1 0', style: { minWidth: 0 } } as const;
 const BOM_LIST_VIEW_TYPES = ['productBom', 'semiProductBom', 'allBom'] as const;
 type BomListViewType = (typeof BOM_LIST_VIEW_TYPES)[number];
+
+const bomApproverNameCache = new Map<number, string>();
+
+/** 审核人只解析该单据记录的用户，不用当前登录人，也不展示原始 id。 */
+function BomApproverName({ userId }: { userId?: number }) {
+  const [name, setName] = useState<string | undefined>(() =>
+    userId != null ? bomApproverNameCache.get(userId) : undefined,
+  );
+
+  useEffect(() => {
+    if (userId == null || userId <= 0) return;
+    const cached = bomApproverNameCache.get(userId);
+    if (cached != null) {
+      setName(cached);
+      return;
+    }
+    let cancelled = false;
+    void resolveUserDisplay({ user_ids: [userId] })
+      .then((items) => {
+        if (cancelled) return;
+        const item = items.find((row) => row.id === userId) ?? items[0];
+        const label = String(item?.full_name || item?.label || item?.username || '').trim();
+        bomApproverNameCache.set(userId, label);
+        setName(label);
+      })
+      .catch(() => {
+        if (!cancelled) setName('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  if (userId == null || userId <= 0) return <>-</>;
+  if (name == null) return null;
+  return <>{name || '-'}</>;
+}
 
 /** 与 UniTable 视图偏好恢复逻辑一致，避免 UI 为「全部 BOM」但首屏 request 仍用 productBom */
 function resolveInitialBomListViewType(): BomListViewType {
@@ -758,10 +792,6 @@ const BOMPage: React.FC = () => {
 
   // 单位字典映射（value -> label）
 
-  // 用户列表（用于渲染审核人姓名）
-  const [users, setUsers] = useState<User[]>([]);
-  const currentUser = useCurrentUser();
-
   /** BOM 视图类型（与 UniTable 视图联动）：productBom=成品 | semiProductBom=半成品 | allBom=全部 */
   const bomViewTypeRef = useRef<BomListViewType>(resolveInitialBomListViewType());
   const lastBomListSearchRef = useRef<{
@@ -865,21 +895,6 @@ const BOMPage: React.FC = () => {
     versionSwitchUseCacheRef.current = true;
     actionRef.current?.reload();
   };
-
-  /**
-   * 加载用户列表
-   */
-  useEffect(() => {
-    const loadUsers = async () => {
-      try {
-        const result = await searchUserDisplay({ page_size: 200, is_active: true });
-        setUsers(displayItemsToUsers(result.items || []));
-      } catch (error: unknown) {
-        console.error('加载用户列表失败:', error);
-      }
-    };
-    void loadUsers();
-  }, [currentUser]);
 
   const ensureMaterialsByIds = async (ids: Iterable<number>): Promise<Material[]> => {
     const uniqueIds = Array.from(
@@ -3703,11 +3718,7 @@ const BOMPage: React.FC = () => {
     {
       title: t('app.master-data.bom.approverTitle'),
       dataIndex: 'approvedBy',
-      render: (_, record) => {
-        if (!record.approvedBy) return '-';
-        const user = users.find(u => u.id === record.approvedBy);
-        return user ? (user.full_name || user.username) : `${t('app.master-data.bom.approverTitle')}: ${record.approvedBy}`;
-      },
+      render: (_, record) => <BomApproverName userId={record.approvedBy} />,
     },
     {
       title: t('app.master-data.bom.approvalTimeTitle'),

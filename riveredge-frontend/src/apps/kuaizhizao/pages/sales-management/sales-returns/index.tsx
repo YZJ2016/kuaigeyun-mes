@@ -45,6 +45,10 @@ import {
 } from '../../../../../components/uni-batch';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
+import { buildUniPushMenuItems, buildUniPushToolbarDisabledReason, UniPushToolbarButton } from '../../../../../components/uni-push';
+import { getDocumentRelations } from '../../../services/document-relation';
+import { getKuaicaiwuDocumentAction } from '../../../../kuaicaiwu/constants/documentActionRegistry';
+import { buildVoucherStatusEnum } from '../../../../kuaicaiwu/utils/financeSharedOptions';
 import {
   UniPullQueryModal,
   isPullableScope,
@@ -886,8 +890,15 @@ const SalesReturnsPage: React.FC = () => {
           messageApi.warning(t('app.kuaizhizao.salesReturn.refundNoReceipt'));
           return;
         }
-        navigate('/apps/kuaizhizao/finance-management/receipt-refunds', {
-          state: { pullSourceIds: ids },
+        navigate('/apps/kuaicaiwu/finance-management/receipt-refunds', {
+          state: {
+            pullFromSalesReturn: {
+              id: returnId,
+              code: resolved.sales_return_code || record.return_code,
+              sourceIds: ids,
+              sourceCodes: resolved.source_codes || [],
+            },
+          },
         });
       } catch (error) {
         messageApi.error(
@@ -2395,6 +2406,50 @@ const SalesReturnsPage: React.FC = () => {
     [salesReturnLifecycleValueEnum, t],
   );
 
+  const pushReceiptRefundAction = getKuaicaiwuDocumentAction('receipt_refund.pull_from_receipt');
+  const selectedReturnForPush = selectedReturnsForBatch.length === 1 ? selectedReturnsForBatch[0] : null;
+  const salesReturnPushDisabledReason = buildUniPushToolbarDisabledReason(t, {
+    selectedCount: selectedRowKeys.length,
+    hasSelectedRecord: Boolean(selectedReturnForPush),
+  });
+  const salesReturnRefundItemReason = !selectedReturnForPush
+    ? undefined
+    : !receiptRefundPerms.canCreate
+      ? t('app.kuaizhizao.salesReturn.refundNoPermission')
+      : !isSalesReturnRefundEligible(selectedReturnForPush)
+        ? t('app.kuaizhizao.salesReturn.refundNotCompleted')
+        : undefined;
+  const [linkedReceiptRefunds, setLinkedReceiptRefunds] = useState<
+    Array<{ id: number; code: string; status?: string }>
+  >([]);
+
+  useEffect(() => {
+    const returnId = returnDetail?.id;
+    if (returnId == null) {
+      setLinkedReceiptRefunds([]);
+      return;
+    }
+    let cancelled = false;
+    void getDocumentRelations('sales_return', Number(returnId))
+      .then((data) => {
+        if (cancelled) return;
+        const rows = (data.downstream_documents || [])
+          .filter((row) => row.document_type === 'receipt_refund' && Number(row.document_id) > 0)
+          .map((row) => ({
+            id: Number(row.document_id),
+            code: String(row.document_code || row.document_id),
+            status: row.status,
+          }));
+        setLinkedReceiptRefunds(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setLinkedReceiptRefunds([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [returnDetail?.id]);
+
   const salesReturnTraceDocument = useMemo(() => {
     if (returnDetail?.id == null) return null;
     return {
@@ -3067,6 +3122,29 @@ const SalesReturnsPage: React.FC = () => {
                 },
               ]}
             />,
+            <UniPushToolbarButton
+              key={`sales-return-push-${selectedReturnForPush?.id ?? 'none'}`}
+              disabled={selectedRowKeys.length !== 1 || !selectedReturnForPush}
+              disabledReason={salesReturnPushDisabledReason}
+              sourceDocument={
+                selectedReturnForPush?.id
+                  ? { type: 'sales_return', id: Number(selectedReturnForPush.id) }
+                  : null
+              }
+              pushTargets={{ 'push-receipt-refund': 'receipt_refund' }}
+              menuItems={buildUniPushMenuItems([
+                {
+                  key: 'push-receipt-refund',
+                  label: pushReceiptRefundAction.targetLabel,
+                  disabled: Boolean(salesReturnRefundItemReason),
+                  title: salesReturnRefundItemReason,
+                  onClick: () => {
+                    if (!selectedReturnForPush || salesReturnRefundItemReason) return;
+                    void handleCreateRefund(selectedReturnForPush);
+                  },
+                },
+              ])}
+            />,
             <UniBatchMenuButton
               key="sales-return-submit"
               selectedRowKeys={selectedRowKeys}
@@ -3434,14 +3512,51 @@ const SalesReturnsPage: React.FC = () => {
         collaborationTitle={t('app.kuaizhizao.salesOrder.lifecycle')}
         collaborationAuditRecord={returnDetail}
         supplementary={
-          showSalesReturnAttachments ? (
-            <DocumentAttachmentsReadonly attachments={salesReturnAttachments} />
+          linkedReceiptRefunds.length > 0 || showSalesReturnAttachments ? (
+            <>
+              {linkedReceiptRefunds.length > 0 ? (
+                <Space orientation="vertical" style={{ width: '100%', marginBottom: showSalesReturnAttachments ? 16 : 0 }}>
+                  {linkedReceiptRefunds.map((row) => {
+                    const statusText = row.status
+                      ? buildVoucherStatusEnum(t)[row.status as 'Draft' | 'Confirmed' | 'Cancelled']?.text || row.status
+                      : '';
+                    return (
+                      <Space key={row.id}>
+                        {receiptRefundPerms.canRead ? (
+                          <Button
+                            type="link"
+                            size="small"
+                            onClick={() => {
+                              setDetailDrawerVisible(false);
+                              setReturnDetail(null);
+                              navigate(`/apps/kuaicaiwu/finance-management/receipt-refunds?highlight=${row.id}`);
+                            }}
+                          >
+                            {row.code}
+                          </Button>
+                        ) : (
+                          <span>{row.code}</span>
+                        )}
+                        {statusText ? <Tag>{statusText}</Tag> : null}
+                      </Space>
+                    );
+                  })}
+                </Space>
+              ) : null}
+              {showSalesReturnAttachments ? (
+                <DocumentAttachmentsReadonly attachments={salesReturnAttachments} />
+              ) : null}
+            </>
           ) : undefined
         }
         supplementaryTitle={
-          showSalesReturnAttachments ? t('app.uniDetail.sectionAttachments') : undefined
+          linkedReceiptRefunds.length > 0
+            ? t('app.kuaicaiwu.menu.finance-management.receipt-refunds')
+            : showSalesReturnAttachments
+              ? t('app.uniDetail.sectionAttachments')
+              : undefined
         }
-        supplementaryVisible={showSalesReturnAttachments}
+        supplementaryVisible={linkedReceiptRefunds.length > 0 || showSalesReturnAttachments}
         traceDocument={salesReturnTraceDocument}
         linesTitle={t('app.kuaizhizao.salesReturn.itemsInfo')}
         lines={

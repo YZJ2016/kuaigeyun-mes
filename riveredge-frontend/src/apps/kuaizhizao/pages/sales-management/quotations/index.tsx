@@ -4638,7 +4638,7 @@ const QuotationsPage: React.FC = () => {
               }
               pushTargets={{
                 'sales-order': 'sales_order',
-                'sales-review': 'sales_contract',
+                'sales-review': 'sales_review',
               }}
             />,
             <UniBatchMenuButton

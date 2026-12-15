@@ -11,7 +11,7 @@ import {
 } from '@ant-design/pro-components';
 import { Form, Tabs, theme } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { searchUserDisplay } from '../../../../../services/user';
+import { resolveUserDisplay, searchUserDisplay } from '../../../../../services/user';
 import { formatUserDisplayLabel } from '../../../../../utils/userDisplay';
 import { getRoleList } from '../../../../../services/role';
 import { getDepartmentTree, type DepartmentTreeItem } from '../../../../../services/department';
@@ -28,6 +28,45 @@ function departmentTreeSelectData(
     key: item.uuid,
     children: item.children?.length ? departmentTreeSelectData(item.children, t) : undefined,
   }));
+}
+
+function ApprovalUserMultiSelect({ name, label }: { name: string; label: string }) {
+  const form = Form.useFormInstance();
+  const selected = Form.useWatch(name, form);
+  const selectedKey = Array.isArray(selected) ? selected.map((item) => String(item)).join(',') : '';
+  return (
+    <ProFormSelect
+      name={name}
+      label={label}
+      mode="multiple"
+      debounceTime={300}
+      params={{ selectedKey }}
+      fieldProps={{ showSearch: true, filterOption: false }}
+      request={async ({ keyWords }) => {
+        const keyword = typeof keyWords === 'string' ? keyWords.trim() : '';
+        const res = await searchUserDisplay({
+          page: 1,
+          page_size: 20,
+          is_active: true,
+          keyword: keyword || undefined,
+        });
+        const options = (res.items || []).map((user) => ({
+          label: formatUserDisplayLabel(user),
+          value: user.uuid,
+        }));
+        const selectedIds = selectedKey.split(',').map((item) => item.trim()).filter(Boolean);
+        const missing = selectedIds.filter((id) => !options.some((option) => option.value === id));
+        if (missing.length) {
+          const resolved = await resolveUserDisplay({ user_uuids: missing });
+          for (const user of resolved) {
+            if (!user.uuid || options.some((option) => option.value === user.uuid)) continue;
+            options.unshift({ label: formatUserDisplayLabel(user), value: user.uuid });
+          }
+        }
+        return options;
+      }}
+    />
+  );
 }
 
 const APPROVER_OPTIONS = (t: (k: string) => string) => [
@@ -66,17 +105,9 @@ function ApprovalNodeApproverFields({ t }: { t: (key: string) => string }) {
         {({ approverType }) => {
           if (approverType === 'user') {
             return (
-              <ProFormSelect
+              <ApprovalUserMultiSelect
                 name="approvers"
                 label={t('pages.approval.designer.selectUser')}
-                request={async () => {
-                  const res = await searchUserDisplay({ page: 1, page_size: 200, is_active: true });
-                  return (res.items || []).map((u) => ({
-                    label: formatUserDisplayLabel(u),
-                    value: u.uuid,
-                  }));
-                }}
-                mode="multiple"
               />
             );
           }
@@ -336,17 +367,9 @@ export const CcNodeForm: React.FC = () => {
           }
           if (approverType === 'user') {
             return (
-              <ProFormSelect
+              <ApprovalUserMultiSelect
                 name="approvers"
                 label={t('pages.approval.designer.ccSelectUser')}
-                request={async () => {
-                  const res = await searchUserDisplay({ page: 1, page_size: 200, is_active: true });
-                  return (res.items || []).map((u) => ({
-                    label: formatUserDisplayLabel(u),
-                    value: u.uuid,
-                  }));
-                }}
-                mode="multiple"
               />
             );
           }

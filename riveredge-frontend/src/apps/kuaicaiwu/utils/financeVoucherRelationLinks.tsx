@@ -28,6 +28,29 @@ export function FinanceVoucherRelationLinks({
   const blocks: React.ReactNode[] = [];
   const prefix = 'app.kuaicaiwu.financeUi.voucher';
 
+  if (isRefund && kind === 'receipt' && (record.linked_source_documents?.length ?? 0) > 0) {
+    const returns = record.linked_source_documents!.filter((doc) => doc.source_type === 'sales_return');
+    if (returns.length) {
+      blocks.push(
+        <div key="sales-returns">
+          <Typography.Text type="secondary">{t('app.kuaizhizao.salesReturn.entityName')}</Typography.Text>
+          <div>
+            <Space size={8} wrap>
+              {returns.map((doc) => (
+                <Typography.Link
+                  key={doc.id}
+                  onClick={() => linkHandlers.openSourceDocument?.(doc)}
+                >
+                  {doc.code || `#${doc.id}`}
+                </Typography.Link>
+              ))}
+            </Space>
+          </div>
+        </div>,
+      );
+    }
+  }
+
   if (isRefund) {
     const sources =
       record.source_vouchers && record.source_vouchers.length > 0

@@ -92,7 +92,8 @@ async def get_document_relations(
         result = await service.get_relations(
             tenant_id=tenant_id,
             document_type=document_type,
-            document_id=document_id
+            document_id=document_id,
+            current_user=current_user,
         )
         return result
     except NotFoundError as e:

@@ -67,6 +67,8 @@ import {
   type UniBatchMenuItem,
 } from '../../../../../components/uni-batch';
 import { UniPullCreateToolbar } from '../../../../../components/uni-pull';
+import { buildUniPushMenuItems, buildUniPushToolbarDisabledReason, UniPushToolbarButton } from '../../../../../components/uni-push';
+import { getKuaicaiwuDocumentAction } from '../../../../kuaicaiwu/constants/documentActionRegistry';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import {
   UniPullQueryModal,
@@ -2347,8 +2349,12 @@ const PurchaseReturnsPage: React.FC = () => {
           messageApi.warning(t('app.kuaizhizao.purchaseReturn.refundNoPayment'));
           return;
         }
-        navigate('/apps/kuaizhizao/finance-management/payment-refunds', {
-          state: { pullSourceIds: ids },
+        navigate('/apps/kuaicaiwu/finance-management/payment-refunds', {
+          state: {
+            pullSourceIds: ids,
+            purchaseReturnId: returnId,
+            purchaseReturnCode: String(record.return_code || '').trim() || undefined,
+          },
         });
       } catch (error) {
         messageApi.error(
@@ -2358,6 +2364,52 @@ const PurchaseReturnsPage: React.FC = () => {
     },
     [messageApi, navigate, paymentRefundPerms.canCreate, t],
   );
+
+  const pushPaymentRefundAction = getKuaicaiwuDocumentAction('payment_refund.pull_from_payment');
+  const selectedReturnForToolbar = selectedReturnsForBatch.length === 1
+    ? selectedReturnsForBatch[0]
+    : undefined;
+  const canPushPaymentRefund = Boolean(
+    selectedReturnForToolbar
+    && paymentRefundPerms.canCreate
+    && isPurchaseReturnRefundEligible(selectedReturnForToolbar),
+  );
+  const toolbarPushDisabledReason = useMemo(
+    () => buildUniPushToolbarDisabledReason(t, {
+      selectedCount: selectedRowKeys.length,
+      hasSelectedRecord: !!selectedReturnForToolbar,
+    }),
+    [selectedReturnForToolbar, selectedRowKeys.length, t],
+  );
+  const toolbarPushMenuItems = useMemo(() => {
+    const blockedReason = !selectedReturnForToolbar
+      ? undefined
+      : !paymentRefundPerms.canCreate
+        ? t('app.kuaizhizao.purchaseReturn.refundNoPermission')
+        : !isPurchaseReturnRefundEligible(selectedReturnForToolbar)
+          ? t('app.kuaizhizao.purchaseReturn.refundNotCompleted')
+          : undefined;
+    return buildUniPushMenuItems([
+      {
+        key: 'push-payment-refund',
+        label: pushPaymentRefundAction.label,
+        disabled: !canPushPaymentRefund,
+        title: blockedReason,
+        onClick: () => {
+          if (selectedReturnForToolbar && canPushPaymentRefund) {
+            void handleCreateRefund(selectedReturnForToolbar);
+          }
+        },
+      },
+    ]);
+  }, [
+    canPushPaymentRefund,
+    handleCreateRefund,
+    paymentRefundPerms.canCreate,
+    pushPaymentRefundAction.label,
+    selectedReturnForToolbar,
+    t,
+  ]);
 
   const handleGenerateRedPayable = useCallback(
     async (record: PurchaseReturn) => {
@@ -3894,6 +3946,18 @@ const PurchaseReturnsPage: React.FC = () => {
                   onClick: () => void handleCopySelectedPurchaseReturn(),
                 },
               ]}
+            />,
+            <UniPushToolbarButton
+              key={`purchase-return-push-${selectedReturnForToolbar?.id ?? 'none'}`}
+              menuItems={toolbarPushMenuItems}
+              disabled={selectedRowKeys.length !== 1 || !selectedReturnForToolbar}
+              disabledReason={toolbarPushDisabledReason}
+              sourceDocument={
+                selectedReturnForToolbar?.id
+                  ? { type: 'purchase_return', id: Number(selectedReturnForToolbar.id) }
+                  : null
+              }
+              pushTargets={{ 'push-payment-refund': 'payment_refund' }}
             />,
             <UniBatchMenuButton
               key="purchase-return-submit"

@@ -311,7 +311,10 @@ export const qualityApi = {
       }),
     createDefect: async (inspectionId: string, data: any) =>
       apiRequest(`/apps/kuaizhizao/incoming-inspections/${inspectionId}/create-defect`, { method: 'POST', data }),
-    createDefectBatch: async (inspectionId: string, data: { lines: any[] }) =>
+    createDefectBatch: async (
+      inspectionId: string,
+      data: { lines: any[]; document_by?: number; document_date?: string },
+    ) =>
       apiRequest(`/apps/kuaizhizao/incoming-inspections/${inspectionId}/create-defect-batch`, {
         method: 'POST',
         data,
@@ -365,7 +368,10 @@ export const qualityApi = {
       }),
     createDefect: async (inspectionId: string, data: any) =>
       apiRequest(`/apps/kuaizhizao/process-inspections/${inspectionId}/create-defect`, { method: 'POST', data }),
-    createDefectBatch: async (inspectionId: string, data: { lines: any[] }) =>
+    createDefectBatch: async (
+      inspectionId: string,
+      data: { lines: any[]; document_by?: number; document_date?: string },
+    ) =>
       apiRequest(`/apps/kuaizhizao/process-inspections/${inspectionId}/create-defect-batch`, {
         method: 'POST',
         data,
@@ -473,7 +479,10 @@ export const qualityApi = {
       ),
     createDefect: async (inspectionId: string, data: any) =>
       apiRequest(`/apps/kuaizhizao/finished-goods-inspections/${inspectionId}/create-defect`, { method: 'POST', data }),
-    createDefectBatch: async (inspectionId: string, data: { lines: any[] }) =>
+    createDefectBatch: async (
+      inspectionId: string,
+      data: { lines: any[]; document_by?: number; document_date?: string },
+    ) =>
       apiRequest(`/apps/kuaizhizao/finished-goods-inspections/${inspectionId}/create-defect-batch`, {
         method: 'POST',
         data,

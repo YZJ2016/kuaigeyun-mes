@@ -272,7 +272,7 @@ export function PaymentVoucherFormBody({
             method === EMPLOYEE_ADVANCE_PAYMENT_METHOD ? (
               <Row gutter={16}>
                 <Col span={8}>
-                  <PaymentAdvancePayeeField colProps={false} />
+                  <PaymentAdvancePayeeField colProps={false} hostResource="kuaicaiwu:payment" />
                 </Col>
               </Row>
             ) : null
@@ -353,7 +353,7 @@ export function PaymentVoucherFormBody({
             {({ payment_method: method }) =>
               method === EMPLOYEE_ADVANCE_PAYMENT_METHOD ? (
                 <Col span={8}>
-                  <PaymentAdvancePayeeField colProps={false} />
+                  <PaymentAdvancePayeeField colProps={false} hostResource="kuaicaiwu:payment" />
                 </Col>
               ) : null
             }

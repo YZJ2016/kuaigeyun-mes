@@ -128,6 +128,9 @@ export interface DefectLedgerItem {
   remarks?: string;
   quarantine_location?: string;
   status: string;
+  document_by?: number;
+  document_by_name?: string;
+  document_date?: string;
   created_at?: string;
   updated_at?: string;
   created_by_name?: string;

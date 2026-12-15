@@ -9,8 +9,8 @@ import { App, Typography, theme } from 'antd';
 import { FormModalTemplate } from '../../../components/layout-templates';
 import { MODAL_CONFIG } from '../../../components/layout-templates/constants';
 import { workGroupApi } from '../services/factory';
-import { getUserList, searchUserDisplay } from '../../../services/user';
-import { canPickUsersForDisplay, canReadUserDirectory, formatUserDisplayLabel } from '../../../utils/userDisplay';
+import { searchUserDisplay } from '../../../services/user';
+import { canPickUsersForDisplay, formatUserDisplayLabel } from '../../../utils/userDisplay';
 import { renderUserPickOptionLabel, type UserRoleBadgeItem } from '../../../components/user-role-badges';
 import { testGenerateCode, generateCode, getCodeRulePageConfig } from '../../../services/codeRule';
 import { isAutoGenerateEnabled, getPageRuleCode } from '../../../utils/codeRulePage';
@@ -56,40 +56,8 @@ export const WorkGroupFormModal: React.FC<WorkGroupFormModalProps> = ({
 
   const isEdit = Boolean(editUuid);
   const currentUser = useCurrentUser();
-
-  useEffect(() => {
-    if (!canPickUsersForDisplay(currentUser)) {
-      setEmployees([]);
-      return;
-    }
-    void (async () => {
-      try {
-        if (canReadUserDirectory(currentUser)) {
-          const res = await getUserList({ page: 1, page_size: 200, is_active: true });
-          setEmployees(
-            (res.items || []).map((u) => ({
-              id: u.id,
-              label: formatUserDisplayLabel(u),
-              fullName: u.full_name || undefined,
-              roles: (u.roles || []).map((r) => ({ uuid: r.uuid, name: r.name, code: r.code })),
-            })),
-          );
-          return;
-        }
-        const res = await searchUserDisplay({ page: 1, page_size: 200, is_active: true });
-        setEmployees(
-          (res.items || []).map((u) => ({
-            id: u.id,
-            label: u.label || formatUserDisplayLabel(u),
-            fullName: u.full_name || undefined,
-            roles: (u.roles || []).map((r) => ({ uuid: r.uuid, name: r.name, code: r.code })),
-          })),
-        );
-      } catch {
-        setEmployees([]);
-      }
-    })();
-  }, [currentUser]);
+  const employeesRef = useRef(employees);
+  employeesRef.current = employees;
 
   useEffect(() => {
     if (!open) return;
@@ -143,6 +111,16 @@ export const WorkGroupFormModal: React.FC<WorkGroupFormModalProps> = ({
           members,
           isActive: detail.isActive ?? true,
         });
+        setEmployees(
+          members
+            .filter((member) => member.employeeId)
+            .map((member) => ({
+              id: Number(member.employeeId),
+              label: String(member.employeeName || member.employeeId),
+              fullName: member.employeeName ? String(member.employeeName) : undefined,
+              roles: [],
+            })),
+        );
       })
       .catch((err: any) => {
         messageApi.error(err?.message || t('app.master-data.workGroups.getDetailFailed'));
@@ -156,7 +134,9 @@ export const WorkGroupFormModal: React.FC<WorkGroupFormModalProps> = ({
       const members: WorkGroupMemberItem[] = (values.members ?? []).map((m: any, i: number) => ({
         employeeId: m.employeeId ?? m.employee_id,
         employeeName: employeeById.get(m.employeeId ?? m.employee_id)?.fullName
-          || employeeById.get(m.employeeId ?? m.employee_id)?.label,
+          || employeeById.get(m.employeeId ?? m.employee_id)?.label
+          || m.employeeName
+          || m.employee_name,
         performanceWeight: Number(m.performanceWeight ?? m.performance_weight ?? 0),
         sortOrder: i,
       })).filter((m: WorkGroupMemberItem) => m.employeeId);
@@ -282,10 +262,42 @@ export const WorkGroupFormModal: React.FC<WorkGroupFormModalProps> = ({
               name="employeeId"
               label={t('field.workGroup.memberEmployee')}
               placeholder={t('field.workGroup.memberEmployeePlaceholder')}
-              options={employees.map((e) => ({ label: e.label, value: e.id }))}
+              debounceTime={300}
+              params={{ savedMemberIds: employees.map((item) => item.id).join(',') }}
+              request={async ({ keyWords }) => {
+                if (!canPickUsersForDisplay(currentUser)) return [];
+                const keyword = typeof keyWords === 'string' ? keyWords.trim() : '';
+                const res = await searchUserDisplay({
+                  page: 1,
+                  page_size: 20,
+                  is_active: true,
+                  keyword: keyword || undefined,
+                });
+                const options = (res.items || []).map((user) => ({
+                  label: user.label || formatUserDisplayLabel(user),
+                  value: user.id,
+                }));
+                for (const saved of employeesRef.current) {
+                  if (!options.some((option) => option.value === saved.id)) {
+                    options.unshift({ label: saved.fullName || saved.label, value: saved.id });
+                  }
+                }
+                return options;
+              }}
               fieldProps={{
                 showSearch: true,
-                optionFilterProp: 'label',
+                filterOption: false,
+                onChange: (_value: unknown, option: { label?: unknown; value?: unknown } | Array<{ label?: unknown; value?: unknown }>) => {
+                  const picked = Array.isArray(option) ? option[0] : option;
+                  const id = Number(picked?.value);
+                  const label = String(picked?.label ?? '').trim();
+                  if (!Number.isFinite(id) || id <= 0 || !label) return;
+                  setEmployees((prev) => (
+                    prev.some((item) => item.id === id)
+                      ? prev
+                      : [...prev, { id, label, fullName: label, roles: [] }]
+                  ));
+                },
                 optionRender: (option) =>
                   renderUserPickOptionLabel(
                     option.label,

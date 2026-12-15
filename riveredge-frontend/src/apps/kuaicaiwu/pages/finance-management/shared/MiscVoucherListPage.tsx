@@ -73,7 +73,7 @@ import {
   normalizeDocumentAttachments,
   openDocumentAttachment,
 } from '../../../../kuaizhizao/utils/documentAttachments';
-import { resolveAdvancePayeeName } from './PaymentAdvancePayeeField';
+import { PaymentAdvancePayeeField } from './PaymentAdvancePayeeField';
 import {
   buildMiscVoucherLinePayloads,
   miscVoucherLinesMissingPayee,
@@ -128,14 +128,12 @@ import {
   financeDocCodePartnerSearchColumns,
   resolveMiscVoucherListKeywordParams,
 } from '../../../utils/financeListCore';
+import { CustomerSelectDropdown } from '../../../../master-data/components/CustomerSelectDropdown';
+import { SupplierSelectDropdown } from '../../../../master-data/components/SupplierSelectDropdown';
 import {
-  loadCustomerFormReferenceList,
-  loadDepartmentFormReferenceOptions,
-  loadSupplierFormReferenceList,
-  loadUserFormReferenceOptions,
-  type DocumentFormSelectOption,
-} from '../../../../../utils/documentFormReferenceLoad';
-import { ReferenceDisplayAccessError } from '../../../../../utils/referenceDisplay';
+  referenceDisplayToIdOptions,
+  searchReferenceDisplay,
+} from '../../../../../utils/referenceDisplay';
 import { useQuery } from '@tanstack/react-query';
 import { getBusinessConfig } from '../../../../../services/businessConfig';
 import {
@@ -370,6 +368,125 @@ const MiscCategoryQuickSelect: React.FC<MiscCategoryQuickSelectProps> = ({
   );
 };
 
+const MISC_REFERENCE_PAGE_SIZE = 20;
+
+function mergeSelectedReferenceOption(
+  options: { label: string; value: number }[],
+  selectedId: unknown,
+  selectedName: unknown,
+) {
+  const id = Number(selectedId);
+  const name = String(selectedName ?? '').trim();
+  if (!Number.isFinite(id) || id <= 0 || !name) return options;
+  if (options.some((option) => option.value === id)) return options;
+  return [{ value: id, label: name }, ...options];
+}
+
+function MiscStaffSelect({
+  name,
+  nameField,
+  label,
+  hostResource,
+}: {
+  name: string;
+  nameField: string;
+  label: string;
+  hostResource: string;
+}) {
+  const { t } = useTranslation();
+  const form = Form.useFormInstance();
+  const selectedId = Form.useWatch(name, form);
+  const selectedName = Form.useWatch(nameField, form);
+  return (
+    <>
+      <ProFormSelect
+        name={name}
+        label={label}
+        rules={[{ required: true, message: t('common.required') }]}
+        showSearch
+        debounceTime={300}
+        params={{ selectedId: selectedId ?? '', selectedName: selectedName ?? '', hostResource }}
+        request={async ({ keyWords }) => {
+          const keyword = typeof keyWords === 'string' ? keyWords.trim() : '';
+          const res = await searchReferenceDisplay({
+            resource: 'system:user',
+            hostResource,
+            keyword: keyword || undefined,
+            pageSize: MISC_REFERENCE_PAGE_SIZE,
+            isActive: true,
+          });
+          return mergeSelectedReferenceOption(
+            referenceDisplayToIdOptions(res.items),
+            form.getFieldValue(name),
+            form.getFieldValue(nameField),
+          );
+        }}
+        fieldProps={{
+          filterOption: false,
+          onChange: (value: unknown, option: { label?: unknown } | { label?: unknown }[] | undefined) => {
+            const picked = Array.isArray(option) ? option[0] : option;
+            const id = value != null && value !== '' && Number(value) > 0 ? Number(value) : undefined;
+            form.setFieldValue(
+              nameField,
+              id == null ? undefined : String(picked?.label ?? '').trim() || undefined,
+            );
+          },
+        }}
+      />
+      <Form.Item name={nameField} hidden>
+        <Input />
+      </Form.Item>
+    </>
+  );
+}
+
+function MiscDepartmentSelect({ hostResource, label }: { hostResource: string; label: string }) {
+  const form = Form.useFormInstance();
+  const selectedId = Form.useWatch('department_id', form);
+  const selectedName = Form.useWatch('department_name', form);
+  return (
+    <>
+      <ProFormSelect
+        name="department_id"
+        label={label}
+        showSearch
+        debounceTime={300}
+        params={{ selectedId: selectedId ?? '', selectedName: selectedName ?? '', hostResource }}
+        request={async ({ keyWords }) => {
+          const keyword = typeof keyWords === 'string' ? keyWords.trim() : '';
+          const res = await searchReferenceDisplay({
+            resource: 'system:department',
+            hostResource,
+            keyword: keyword || undefined,
+            pageSize: MISC_REFERENCE_PAGE_SIZE,
+            isActive: true,
+          });
+          return mergeSelectedReferenceOption(
+            referenceDisplayToIdOptions(res.items),
+            form.getFieldValue('department_id'),
+            form.getFieldValue('department_name'),
+          );
+        }}
+        fieldProps={{
+          filterOption: false,
+          allowClear: true,
+          onChange: (value: unknown, option: { label?: unknown } | { label?: unknown }[] | undefined) => {
+            const picked = Array.isArray(option) ? option[0] : option;
+            const id = value != null && value !== '' && Number(value) > 0 ? Number(value) : undefined;
+            form.setFieldValue(
+              'department_name',
+              id == null ? undefined : String(picked?.label ?? '').trim() || undefined,
+            );
+          },
+        }}
+      />
+      <Form.Item name="department_name" hidden>
+        <Input />
+      </Form.Item>
+    </>
+  );
+}
+
 export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
   listPath,
   formMenuNewTitleKey,
@@ -425,10 +542,6 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
   const [detailRow, setDetailRow] = useState<(VoucherRow & { lines?: LineFormRow[]; notes?: string }) | null>(null);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [categories, setCategories] = useState<MiscCategory[]>([]);
-  const [customerOptions, setCustomerOptions] = useState<DocumentFormSelectOption[]>([]);
-  const [supplierOptions, setSupplierOptions] = useState<DocumentFormSelectOption[]>([]);
-  const [employeeOptions, setEmployeeOptions] = useState<DocumentFormSelectOption[]>([]);
-  const [departmentOptions, setDepartmentOptions] = useState<Array<{ label: string; value: number }>>([]);
   const formRef = useRef<ProFormInstance>();
   useSubmitShortcut(() => {
     void formRef.current?.submit?.();
@@ -803,68 +916,16 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     const settled = await Promise.allSettled([
       bankAccountService.list({ limit: 200, is_active: true }),
       financeMiscCategoryService.list(catKind, { is_active: true, ensure_defaults: true }),
-      loadCustomerFormReferenceList(hostResource),
-      loadSupplierFormReferenceList(hostResource),
-      loadUserFormReferenceOptions(hostResource),
-      loadDepartmentFormReferenceOptions(hostResource),
     ]);
 
-    const warnReferenceDenied = (result: PromiseSettledResult<unknown>, label: string) => {
-      if (result.status !== 'rejected') {
-        return;
-      }
-      const reason = result.reason;
-      if (reason instanceof ReferenceDisplayAccessError) {
-        messageApi.warning(
-          reason.message ||
-            t('app.kuaicaiwu.otherExpense.referenceLoadDenied', { label, defaultValue: `${label}加载被拒绝，请授予查看或回显权限` }),
-        );
-      }
-    };
-
-    const [banksR, catsR, customersR, suppliersR, employeesR, deptR] = settled;
-    warnReferenceDenied(customersR, t('app.kuaicaiwu.otherExpense.counterparty.customer', { defaultValue: '客户' }));
-    warnReferenceDenied(suppliersR, t('app.kuaicaiwu.otherExpense.counterparty.supplier', { defaultValue: '供应商' }));
-    warnReferenceDenied(employeesR, t('app.kuaicaiwu.otherExpense.counterparty.employee', { defaultValue: '职员' }));
-    warnReferenceDenied(deptR, t(`${i18nPrefix}.field.department`));
-
+    const [banksR, catsR] = settled;
     if (banksR.status === 'fulfilled') {
       setBankAccounts(banksR.value.data ?? []);
     }
     if (catsR.status === 'fulfilled') {
       setCategories(Array.isArray(catsR.value) ? catsR.value : []);
     }
-    if (customersR.status === 'fulfilled') {
-      setCustomerOptions(
-        customersR.value.map((c) => ({
-          value: c.id,
-          label: String(c.name ?? c.code ?? c.id),
-        })),
-      );
-    } else {
-      setCustomerOptions([]);
-    }
-    if (suppliersR.status === 'fulfilled') {
-      setSupplierOptions(
-        suppliersR.value.map((s) => ({
-          value: s.id,
-          label: String(s.name ?? s.code ?? s.id),
-        })),
-      );
-    } else {
-      setSupplierOptions([]);
-    }
-    if (employeesR.status === 'fulfilled') {
-      setEmployeeOptions(employeesR.value);
-    } else {
-      setEmployeeOptions([]);
-    }
-    if (deptR.status === 'fulfilled') {
-      setDepartmentOptions(deptR.value);
-    } else {
-      setDepartmentOptions([]);
-    }
-  }, [catKind, hostResource, i18nPrefix, messageApi, t]);
+  }, [catKind]);
 
   useEffect(() => {
     void loadMeta();
@@ -954,6 +1015,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
           payment_method: header.payment_method,
           bank_account_id: header.bank_account_id,
           department_id: header.department_id,
+          department_name: header.department_name,
           notes: header.notes,
           payable_recognition: otherExpenseSupplierPayableRecognitionForForm(
             header.payable_recognition as string | undefined,
@@ -962,6 +1024,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
           source_id: preview.source_id,
           source_code: preview.source_code,
           advance_payee_id: items.find((item) => Number(item.payee_id ?? 0) > 0)?.payee_id,
+          advance_payee_name: items.find((item) => Number(item.payee_id ?? 0) > 0)?.payee_name,
           lines: items.length
             ? items.map((item) => ({
                 category_code: item.category_code,
@@ -1117,6 +1180,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
         payment_method: full.payment_method,
         bank_account_id: full.bank_account_id,
         department_id: fullExt.department_id ?? undefined,
+        department_name: (full as { department_name?: string | null }).department_name ?? undefined,
         notes: full.notes,
         attachments: mapAttachmentsToUploadList(
           fullExt.attachments as Parameters<typeof mapAttachmentsToUploadList>[0],
@@ -1158,6 +1222,11 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
                   | LineFormRow
                   | undefined
               )?.payee_id,
+              advance_payee_name: (
+                (full.lines ?? []).find((l) => (l as LineFormRow).payee_id != null) as
+                  | LineFormRow
+                  | undefined
+              )?.payee_name,
             }
           : {}),
       };
@@ -1273,7 +1342,16 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
       {
         employeeAdvance,
         headerPayeeId: headerAdvancePayeeId,
-        resolvePayeeName: (payeeId) => resolveAdvancePayeeName(payeeId, employeeOptions),
+        resolvePayeeName: (payeeId) => {
+          const headerId = formRef.current?.getFieldValue('advance_payee_id');
+          const headerName = String(formRef.current?.getFieldValue('advance_payee_name') ?? '').trim();
+          if (headerName && Number(headerId) === Number(payeeId)) return headerName;
+          const rows = normalizeFormListItems<LineFormRow>(formRef.current?.getFieldValue('lines'));
+          const named = rows.find(
+            (row) => Number(row.payee_id) === Number(payeeId) && String(row.payee_name ?? '').trim(),
+          );
+          return named ? String(named.payee_name).trim() : undefined;
+        },
       },
     );
     if (!lines.length) {
@@ -1285,19 +1363,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     const kindValue = String(values.counterparty_kind || 'none');
     const counterpartyIdRaw = values.counterparty_id as number | undefined;
     let counterpartyName: string | undefined;
-    if (kindValue === 'customer' && counterpartyIdRaw != null) {
-      counterpartyName = String(
-        customerOptions.find((o) => o.value === counterpartyIdRaw)?.label ?? '',
-      ).trim();
-    } else if (kindValue === 'supplier' && counterpartyIdRaw != null) {
-      counterpartyName = String(
-        supplierOptions.find((o) => o.value === counterpartyIdRaw)?.label ?? '',
-      ).trim();
-    } else if (kindValue === 'employee' && counterpartyIdRaw != null) {
-      counterpartyName = String(
-        employeeOptions.find((o) => o.value === counterpartyIdRaw)?.label ?? '',
-      ).trim();
-    } else if (kindValue === 'other') {
+    if (kindValue === 'customer' || kindValue === 'supplier' || kindValue === 'employee' || kindValue === 'other') {
       counterpartyName = String(values.counterparty_name ?? '').trim() || undefined;
     }
     if (
@@ -1312,8 +1378,7 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
     const departmentIdRaw = values.department_id as number | undefined;
     const departmentName =
       departmentIdRaw != null
-        ? String(departmentOptions.find((o) => o.value === departmentIdRaw)?.label ?? '').trim() ||
-          undefined
+        ? String(values.department_name ?? '').trim() || undefined
         : undefined;
     const relatedReceiptsRaw = values.related_purchase_receipts;
     const related_purchase_receipts =
@@ -1939,50 +2004,69 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
             const kindStr = String(cpKind ?? 'none');
             const counterpartyField =
               kindStr === 'customer' ? (
-                <ProFormSelect
-                  name="counterparty_id"
-                  label={t(`${i18nPrefix}.field.counterpartyCustomer`)}
-                  rules={[{ required: true, message: t('common.required') }]}
-                  options={customerOptions}
-                  fieldProps={{
-                    showSearch: true,
-                    optionFilterProp: 'label',
-                  }}
-                />
+                <>
+                  <ProForm.Item
+                    name="counterparty_id"
+                    label={t(`${i18nPrefix}.field.counterpartyCustomer`)}
+                    rules={[{ required: true, message: t('common.required') }]}
+                  >
+                    <CustomerSelectDropdown
+                      pageSize={MISC_REFERENCE_PAGE_SIZE}
+                      hostResource={hostResource}
+                      snapshotNameField="counterparty_name"
+                      style={{ width: '100%' }}
+                      onCustomerPick={(customer) => {
+                        formRef.current?.setFieldsValue({
+                          counterparty_name: customer
+                            ? String(customer.name ?? '').trim() || undefined
+                            : undefined,
+                        });
+                      }}
+                    />
+                  </ProForm.Item>
+                  <Form.Item name="counterparty_name" hidden>
+                    <Input />
+                  </Form.Item>
+                </>
               ) : kindStr === 'supplier' ? (
-                <ProFormSelect
-                  name="counterparty_id"
-                  label={t(`${i18nPrefix}.field.counterpartySupplier`)}
-                  rules={[{ required: true, message: t('common.required') }]}
-                  options={supplierOptions}
-                  fieldProps={{
-                    showSearch: true,
-                    optionFilterProp: 'label',
-                    allowClear: true,
-                    onChange: (val: number | undefined) => {
-                      formRef.current?.setFieldsValue({ related_purchase_receipts: [] });
-                      const supplierId =
-                        val != null && Number.isFinite(Number(val)) && Number(val) > 0
-                          ? Number(val)
-                          : null;
-                      pullReceiptSupplierIdRef.current = supplierId;
-                      if (supplierId == null) {
-                        purchaseReceiptLinkQuery.closeModal();
-                        return;
-                      }
-                    },
-                  }}
-                />
+                <>
+                  <ProForm.Item
+                    name="counterparty_id"
+                    label={t(`${i18nPrefix}.field.counterpartySupplier`)}
+                    rules={[{ required: true, message: t('common.required') }]}
+                  >
+                    <SupplierSelectDropdown
+                      pageSize={MISC_REFERENCE_PAGE_SIZE}
+                      hostResource={hostResource}
+                      snapshotNameField="counterparty_name"
+                      allowClear
+                      style={{ width: '100%' }}
+                      onSupplierPick={(supplier) => {
+                        formRef.current?.setFieldsValue({
+                          counterparty_name: supplier
+                            ? String(supplier.name ?? '').trim() || undefined
+                            : undefined,
+                          related_purchase_receipts: [],
+                        });
+                        const supplierId =
+                          supplier != null && Number(supplier.id) > 0 ? Number(supplier.id) : null;
+                        pullReceiptSupplierIdRef.current = supplierId;
+                        if (supplierId == null) {
+                          purchaseReceiptLinkQuery.closeModal();
+                        }
+                      }}
+                    />
+                  </ProForm.Item>
+                  <Form.Item name="counterparty_name" hidden>
+                    <Input />
+                  </Form.Item>
+                </>
               ) : kindStr === 'employee' ? (
-                <ProFormSelect
+                <MiscStaffSelect
                   name="counterparty_id"
+                  nameField="counterparty_name"
                   label={t(`${i18nPrefix}.field.counterpartyEmployee`)}
-                  rules={[{ required: true, message: t('common.required') }]}
-                  options={employeeOptions}
-                  fieldProps={{
-                    showSearch: true,
-                    optionFilterProp: 'label',
-                  }}
+                  hostResource={hostResource}
                 />
               ) : kindStr === 'other' ? (
                 <ProFormText
@@ -1998,15 +2082,9 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
               ) : null;
             if (isExpenseKind) {
               const departmentSelect = (
-                <ProFormSelect
-                  name="department_id"
+                <MiscDepartmentSelect
+                  hostResource={hostResource}
                   label={t(`${i18nPrefix}.field.department`)}
-                  options={departmentOptions}
-                  fieldProps={{
-                    showSearch: true,
-                    optionFilterProp: 'label',
-                    allowClear: true,
-                  }}
                 />
               );
               const hasCounterparty = kindStr !== 'none';
@@ -2070,15 +2148,9 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
             </Col>
             {!isExpenseKind ? (
               <Col span={12}>
-                <ProFormSelect
-                  name="department_id"
+                <MiscDepartmentSelect
+                  hostResource={hostResource}
                   label={t(`${i18nPrefix}.field.department`)}
-                  options={departmentOptions}
-                  fieldProps={{
-                    showSearch: true,
-                    optionFilterProp: 'label',
-                    allowClear: true,
-                  }}
                 />
               </Col>
             ) : null}
@@ -2143,7 +2215,9 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
                       const employeeAdvance = isEmployeeAdvancePaymentMethod(method);
                       formRef.current?.setFieldsValue({
                         employee_advance_enabled: employeeAdvance,
-                        ...(employeeAdvance ? {} : { advance_payee_id: undefined }),
+                        ...(employeeAdvance
+                          ? {}
+                          : { advance_payee_id: undefined, advance_payee_name: undefined }),
                       });
                     },
                   }}
@@ -2153,36 +2227,21 @@ export const MiscVoucherListPage: React.FC<MiscVoucherListPageProps> = ({
                 {({ payment_method: method }) =>
                   isEmployeeAdvancePaymentMethod(method) ? (
                     <Col span={12}>
-                      <ProFormSelect
-                        name="advance_payee_id"
-                        label={t('app.kuaicaiwu.payment.advancePayee')}
-                        options={employeeOptions.map((o) => ({
-                          label: o.label,
-                          value: o.value,
-                        }))}
-                        rules={[
-                          {
-                            required: true,
-                            message: t('app.kuaicaiwu.payment.advancePayeeRequired'),
-                          },
-                        ]}
-                        fieldProps={{
-                          showSearch: true,
-                          optionFilterProp: 'label',
-                          allowClear: true,
-                          onChange: () => {
-                            const rows = normalizeFormListItems<LineFormRow>(
-                              formRef.current?.getFieldValue('lines'),
-                            );
-                            if (!rows.some((row) => row.payee_id || row.payee_name)) return;
-                            formRef.current?.setFieldsValue({
-                              lines: rows.map((row) => ({
-                                ...row,
-                                payee_id: undefined,
-                                payee_name: undefined,
-                              })),
-                            });
-                          },
+                      <PaymentAdvancePayeeField
+                        colProps={false}
+                        hostResource={hostResource}
+                        onPicked={() => {
+                          const rows = normalizeFormListItems<LineFormRow>(
+                            formRef.current?.getFieldValue('lines'),
+                          );
+                          if (!rows.some((row) => row.payee_id || row.payee_name)) return;
+                          formRef.current?.setFieldsValue({
+                            lines: rows.map((row) => ({
+                              ...row,
+                              payee_id: undefined,
+                              payee_name: undefined,
+                            })),
+                          });
                         }}
                       />
                     </Col>

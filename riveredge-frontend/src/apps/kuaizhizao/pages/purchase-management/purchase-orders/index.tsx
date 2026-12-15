@@ -267,7 +267,7 @@ import {
 import { markDocumentLineUnitPriceLocked } from '../../../utils/documentLinePriceLock';
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
 import { SupplierSelectDropdown } from '../../../../master-data/components/SupplierSelectDropdown';
-import { searchUserDisplay, type User } from '../../../../../services/user';
+import { resolveUserDisplay, searchUserDisplay, type User } from '../../../../../services/user';
 import {
   referenceDisplayToIdOptions,
   searchReferenceDisplay,
@@ -391,27 +391,59 @@ const PO_WORKFLOW_REJECTED_STATUSES = [
   ReviewStatusEnum.REJECTED,
 ];
 
-/** 归属采购员：与销售订单业务员字段一致，无匹配选项时用 buyer_name 回显 */
-const PurchaseOrderBuyerField: React.FC<{ userList: User[]; loading: boolean }> = ({ userList, loading }) => {
+/** 归属采购员：每次远端 20 条；已选名称用单据上保存的姓名。 */
+const PurchaseOrderBuyerField: React.FC = () => {
   const { t } = useTranslation();
   const form = AntForm.useFormInstance();
   const buyerId = AntForm.useWatch('buyer_id', form);
   const buyerName = AntForm.useWatch('buyer_name', form);
+  const [options, setOptions] = useState<Array<{ value: number; label: string }>>([]);
+  const [loading, setLoading] = useState(false);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const buyerIdRef = useRef(buyerId);
+  const buyerNameRef = useRef(buyerName);
+  buyerIdRef.current = buyerId;
+  buyerNameRef.current = buyerName;
 
-  const options = useMemo(() => {
-    const base = userList.map((u) => ({
-      value: Number(u.id),
-      label: normalizeUserDisplayName(u.full_name || u.username),
-    }));
-    const bid =
-      buyerId != null && buyerId !== '' && Number.isFinite(Number(buyerId)) ? Number(buyerId) : NaN;
-    if (Number.isFinite(bid) && !base.some((o) => o.value === bid)) {
-      const label =
-        normalizeUserDisplayName(buyerName) || t('app.kuaizhizao.quotation.userFallback', { id: bid });
-      return [{ value: bid, label }, ...base];
+  const loadBuyers = useCallback(async (keyword: string) => {
+    setLoading(true);
+    try {
+      const res = await searchUserDisplay({
+        page: 1,
+        page_size: 20,
+        is_active: true,
+        keyword: keyword.trim() || undefined,
+      });
+      const next = (res.items || []).map((user) => ({
+        value: Number(user.id),
+        label: normalizeUserDisplayName(user.full_name || user.username || user.label),
+      }));
+      const bid = Number(buyerIdRef.current);
+      if (Number.isFinite(bid) && bid > 0) {
+        const snapshot = normalizeUserDisplayName(buyerNameRef.current);
+        const existing = next.find((option) => option.value === bid);
+        if (snapshot) {
+          if (existing) existing.label = snapshot;
+          else next.unshift({ value: bid, label: snapshot });
+        } else if (!existing) {
+          const resolved = await resolveUserDisplay({ user_ids: [bid] });
+          const label = normalizeUserDisplayName(
+            resolved[0]?.full_name || resolved[0]?.label || resolved[0]?.username,
+          );
+          if (label) next.unshift({ value: bid, label });
+        }
+      }
+      setOptions(next);
+    } catch {
+      setOptions([]);
+    } finally {
+      setLoading(false);
     }
-    return base;
-  }, [userList, buyerId, buyerName, t]);
+  }, []);
+
+  useEffect(() => {
+    void loadBuyers('');
+  }, [buyerId, buyerName, loadBuyers]);
 
   return (
     <>
@@ -425,11 +457,18 @@ const PurchaseOrderBuyerField: React.FC<{ userList: User[]; loading: boolean }> 
         <UniDropdown
           placeholder={t('app.kuaizhizao.purchaseOrder.form.buyerPlaceholder')}
           showSearch
+          filterOption={false}
           allowClear
           loading={loading}
           style={{ width: '100%' }}
           options={options}
-          onChange={(_val, opt: any) => {
+          onSearch={(text) => {
+            if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+            searchTimerRef.current = setTimeout(() => {
+              void loadBuyers(text);
+            }, 300);
+          }}
+          onChange={(_val, opt: { label?: string }) => {
             form.setFieldsValue({ buyer_name: opt?.label });
           }}
         />
@@ -4641,7 +4680,7 @@ const PurchaseOrdersPage: React.FC = () => {
           />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <PurchaseOrderBuyerField userList={users} loading={usersLoading} />
+          <PurchaseOrderBuyerField />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
           <PurchaseDepartmentFormField

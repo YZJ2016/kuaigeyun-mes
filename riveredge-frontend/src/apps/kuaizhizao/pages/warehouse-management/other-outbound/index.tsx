@@ -61,6 +61,7 @@ import {
   syncFormLineBatchFields,
 } from '../outbound/outboundBatchAllocation';
 import { getPopupContainerInModal } from '../../../../../utils/modalEventIsolation';
+import { searchReferenceDisplay } from '../../../../../utils/referenceDisplay';
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
 import { useUniTableListReturnState } from '../../../../../components/uni-table/useUniTableListReturnState';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
@@ -413,7 +414,108 @@ function flattenDepartmentTree(items: DepartmentTreeItem[]): DepartmentTreeItem[
   return out;
 }
 
-const OTHER_OUTBOUND_PICKER_USER_PAGE_SIZE = 50;
+const OTHER_OUTBOUND_DEPARTMENT_PAGE_SIZE = 20;
+
+type OtherOutboundDepartmentOption = {
+  value: number;
+  label: string;
+  code?: string;
+  name?: string;
+};
+
+function OtherOutboundPickDepartmentSelect({
+  value,
+  onChange,
+}: {
+  value?: number;
+  onChange?: (value: number | undefined) => void;
+}) {
+  const { t } = useTranslation();
+  const { message } = App.useApp();
+  const form = AntForm.useFormInstance();
+  const selectedName = AntForm.useWatch('pick_department_name', form);
+  const selectedCode = AntForm.useWatch('pick_department_code', form);
+  const [options, setOptions] = useState<OtherOutboundDepartmentOption[]>([]);
+  const [loading, setLoading] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadDepartments = useCallback(async (keyword: string) => {
+    setLoading(true);
+    try {
+      const res = await searchReferenceDisplay({
+        resource: 'system:department',
+        hostResource: 'kuaizhizao:other-outbound',
+        keyword: keyword.trim() || undefined,
+        pageSize: OTHER_OUTBOUND_DEPARTMENT_PAGE_SIZE,
+        isActive: true,
+      });
+      setOptions(
+        (res.items ?? [])
+          .filter((item) => item.id != null)
+          .map((item) => ({
+            value: Number(item.id),
+            label:
+              item.label
+              || (item.code ? `${item.code} - ${item.name ?? ''}` : String(item.name ?? item.id)),
+            code: item.code ?? undefined,
+            name: item.name ?? undefined,
+          })),
+      );
+    } catch (error) {
+      const text = error instanceof Error ? error.message.trim() : '';
+      message.error(text || t('common.loadFailed'));
+    } finally {
+      setLoading(false);
+    }
+  }, [message, t]);
+
+  const mergedOptions = useMemo(() => {
+    const id = Number(value);
+    if (!Number.isFinite(id) || id <= 0) return options;
+    if (options.some((option) => option.value === id)) return options;
+    const name = String(selectedName ?? '').trim();
+    if (!name) return options;
+    const code = String(selectedCode ?? '').trim();
+    return [{ value: id, label: code ? `${code} - ${name}` : name, code, name }, ...options];
+  }, [options, selectedCode, selectedName, value]);
+
+  return (
+    <Select
+      value={value}
+      showSearch
+      allowClear
+      filterOption={false}
+      loading={loading}
+      style={{ width: '100%' }}
+      placeholder={t('app.kuaizhizao.otherOutbound.field.pickDepartmentPlaceholder')}
+      options={mergedOptions}
+      onOpenChange={(open) => {
+        if (open) void loadDepartments('');
+      }}
+      onSearch={(text) => {
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => {
+          void loadDepartments(text);
+        }, 300);
+      }}
+      onChange={(val) => {
+        const id = val != null && Number(val) > 0 ? Number(val) : undefined;
+        onChange?.(id);
+        const row = id == null ? undefined : mergedOptions.find((option) => option.value === id);
+        const label = row?.name
+          || (row?.label?.includes(' - ')
+            ? row.label.split(' - ').slice(1).join(' - ').trim()
+            : row?.label);
+        form.setFieldsValue({
+          pick_department_code: row?.code || undefined,
+          pick_department_name: id == null ? undefined : label,
+        });
+      }}
+    />
+  );
+}
+
+const OTHER_OUTBOUND_PICKER_USER_PAGE_SIZE = 20;
 
 function OtherOutboundUserPickField({
   name,
@@ -640,12 +742,10 @@ const OtherOutboundPage: React.FC = () => {
   const [departmentOptions, setDepartmentOptions] = useState<Array<{ value: number; label: string; code?: string }>>(
     [],
   );
-  const [departmentsLoading, setDepartmentsLoading] = useState(false);
   useEffect(() => {
     if (!isFormPage) return;
     let cancelled = false;
     (async () => {
-      setDepartmentsLoading(true);
       try {
         const deptRes = await getDepartmentTree({ is_active: true });
         if (!cancelled) {
@@ -661,11 +761,6 @@ const OtherOutboundPage: React.FC = () => {
         if (!cancelled) {
           setDepartmentOptions([]);
         }
-      } finally {
-        if (!cancelled) {
-          setDepartmentsLoading(false);
-        }
-      }
     })();
     return () => {
       cancelled = true;
@@ -2307,27 +2402,7 @@ const OtherOutboundPage: React.FC = () => {
                 },
               ]}
             >
-              <UniDropdown
-                placeholder={t('app.kuaizhizao.otherOutbound.field.pickDepartmentPlaceholder')}
-                showSearch
-                allowClear
-                loading={departmentsLoading}
-                style={{ width: '100%' }}
-                options={departmentOptions}
-                onChange={(val, opt) => {
-                  const row = departmentOptions.find((d) => d.value === val);
-                  const label =
-                    typeof opt === 'object' && opt && 'label' in opt && typeof opt.label === 'string'
-                      ? opt.label
-                      : row?.label;
-                  formRef.current?.setFieldsValue({
-                    pick_department_code: row?.code ?? undefined,
-                    pick_department_name: label?.includes(' - ')
-                      ? label.split(' - ').slice(1).join(' - ').trim()
-                      : label,
-                  });
-                }}
-              />
+              <OtherOutboundPickDepartmentSelect />
             </ProFormItem>
             <AntForm.Item name="pick_department_code" hidden>
               <Input />
@@ -2343,6 +2418,7 @@ const OtherOutboundPage: React.FC = () => {
             <ProFormItem name="customer_id" label={t('app.kuaizhizao.otherOutbound.field.customer')}>
               <CustomerSelectDropdown
                 allowClear
+                pageSize={20}
                 placeholder={t('app.kuaizhizao.otherOutbound.field.customerPlaceholder')}
                 hostResource="kuaizhizao:other-outbound"
                 onCustomerPick={(customer: Customer | null) => {

@@ -7,7 +7,7 @@ Author: Luigi Lu
 Date: 2025-01-15
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Optional, Dict, Any, Literal, Tuple
 from decimal import Decimal
 
@@ -2611,6 +2611,12 @@ class DefectRecordService(AppBaseService[DefectRecord]):
 
             # 获取创建人信息
             user_info = await self.get_user_info(created_by)
+            document_snapshot = await self._inspection_document_snapshot(
+                tenant_id=tenant_id,
+                created_by=created_by,
+                document_by=None,
+                document_date=None,
+            )
 
             # 创建不良品记录
             defect_record = await DefectRecord.create(
@@ -2632,6 +2638,7 @@ class DefectRecordService(AppBaseService[DefectRecord]):
                 created_by_name=user_info["name"],
                 updated_by=created_by,
                 updated_by_name=user_info["name"],
+                **document_snapshot,
             )
 
             logger.info(f"从来料检验单 {inspection.inspection_code} 创建不合格品记录: {code}")
@@ -2727,6 +2734,12 @@ class DefectRecordService(AppBaseService[DefectRecord]):
 
             # 获取创建人信息
             user_info = await self.get_user_info(created_by)
+            document_snapshot = await self._inspection_document_snapshot(
+                tenant_id=tenant_id,
+                created_by=created_by,
+                document_by=None,
+                document_date=None,
+            )
 
             # 创建不良品记录
             defect_record = await DefectRecord.create(
@@ -2753,6 +2766,7 @@ class DefectRecordService(AppBaseService[DefectRecord]):
                 created_by_name=user_info["name"],
                 updated_by=created_by,
                 updated_by_name=user_info["name"],
+                **document_snapshot,
             )
 
             logger.info(f"从过程检验单 {inspection.inspection_code} 创建不合格品记录: {code}")
@@ -2848,6 +2862,12 @@ class DefectRecordService(AppBaseService[DefectRecord]):
 
             # 获取创建人信息
             user_info = await self.get_user_info(created_by)
+            document_snapshot = await self._inspection_document_snapshot(
+                tenant_id=tenant_id,
+                created_by=created_by,
+                document_by=None,
+                document_date=None,
+            )
 
             # 创建不良品记录
             defect_record = await DefectRecord.create(
@@ -2871,6 +2891,7 @@ class DefectRecordService(AppBaseService[DefectRecord]):
                 created_by_name=user_info["name"],
                 updated_by=created_by,
                 updated_by_name=user_info["name"],
+                **document_snapshot,
             )
 
             logger.info(f"从成品检验单 {inspection.inspection_code} 创建不合格品记录: {code}")
@@ -2898,6 +2919,34 @@ class DefectRecordService(AppBaseService[DefectRecord]):
             location_code=getattr(defect_data, "location_code", None),
         )
         return DefectRecordResponse.model_validate(defect_record)
+
+    async def _inspection_document_snapshot(
+        self,
+        *,
+        tenant_id: int,
+        created_by: int,
+        document_by: Optional[int],
+        document_date: Optional[date],
+    ) -> Dict[str, Any]:
+        """检验建不合格记录的制单人与制单日期。省略时用当前登录人和站点当天。"""
+        from infra.models.user import User
+
+        maker_id = int(document_by if document_by is not None else created_by)
+        user = await User.get_or_none(
+            id=maker_id,
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+            is_active=True,
+        )
+        if user is None:
+            raise ValidationError("制单人不属于当前组织或已停用")
+        name = (user.full_name or "").strip() or user.username
+        day = document_date if document_date is not None else date.fromisoformat(today_site_str("%Y-%m-%d"))
+        return {
+            "document_by": maker_id,
+            "document_by_name": name,
+            "document_date": day,
+        }
 
     @staticmethod
     def _merge_defect_problem_descriptions(lines: List[DefectRecordCreateFromInspection]) -> str:
@@ -2947,6 +2996,12 @@ class DefectRecordService(AppBaseService[DefectRecord]):
             )
 
             user_info = await self.get_user_info(created_by)
+            document_snapshot = await self._inspection_document_snapshot(
+                tenant_id=tenant_id,
+                created_by=created_by,
+                document_by=batch.document_by,
+                document_date=batch.document_date,
+            )
             today = today_site_str()
 
             for line in batch.lines:
@@ -2975,6 +3030,7 @@ class DefectRecordService(AppBaseService[DefectRecord]):
                     created_by_name=user_info["name"],
                     updated_by=created_by,
                     updated_by_name=user_info["name"],
+                    **document_snapshot,
                 )
                 created_payloads.append((int(defect_record.id), line))
                 logger.info(
@@ -3056,6 +3112,12 @@ class DefectRecordService(AppBaseService[DefectRecord]):
             )
 
             user_info = await self.get_user_info(created_by)
+            document_snapshot = await self._inspection_document_snapshot(
+                tenant_id=tenant_id,
+                created_by=created_by,
+                document_by=batch.document_by,
+                document_date=batch.document_date,
+            )
             today = today_site_str()
 
             for line in batch.lines:
@@ -3089,6 +3151,7 @@ class DefectRecordService(AppBaseService[DefectRecord]):
                     created_by_name=user_info["name"],
                     updated_by=created_by,
                     updated_by_name=user_info["name"],
+                    **document_snapshot,
                 )
                 created_payloads.append((int(defect_record.id), line))
 
@@ -3167,6 +3230,12 @@ class DefectRecordService(AppBaseService[DefectRecord]):
             )
 
             user_info = await self.get_user_info(created_by)
+            document_snapshot = await self._inspection_document_snapshot(
+                tenant_id=tenant_id,
+                created_by=created_by,
+                document_by=batch.document_by,
+                document_date=batch.document_date,
+            )
             today = today_site_str()
 
             for line in batch.lines:
@@ -3197,6 +3266,7 @@ class DefectRecordService(AppBaseService[DefectRecord]):
                     created_by_name=user_info["name"],
                     updated_by=created_by,
                     updated_by_name=user_info["name"],
+                    **document_snapshot,
                 )
                 created_payloads.append((int(defect_record.id), line))
 

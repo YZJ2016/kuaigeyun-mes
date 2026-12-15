@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Modal, Select, Radio, App } from 'antd';
 import { searchUserDisplay } from '../../services/user';
 import { formatUserDisplayLabel } from '../../utils/userDisplay';
@@ -30,7 +30,7 @@ const UniAuditAdvancedActionModal: React.FC<Props> = ({ state, onClose, onConfir
     setSignUsers([]);
     setSignType('before');
     setComment('');
-    searchUserDisplay({ page: 1, page_size: 200, is_active: true }).then((res) => {
+    searchUserDisplay({ page: 1, page_size: 20, is_active: true }).then((res) => {
       setUsers(
         (res.items || []).map((u) => ({
           label: formatUserDisplayLabel(u),
@@ -39,6 +39,34 @@ const UniAuditAdvancedActionModal: React.FC<Props> = ({ state, onClose, onConfir
       );
     });
   }, [state?.open]);
+
+  const userSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchAuditUsers = (keyword: string) => {
+    if (userSearchTimerRef.current) clearTimeout(userSearchTimerRef.current);
+    userSearchTimerRef.current = setTimeout(() => {
+      void searchUserDisplay({
+        page: 1,
+        page_size: 20,
+        is_active: true,
+        keyword: keyword.trim() || undefined,
+      }).then((res) => {
+        const next = (res.items || []).map((u) => ({
+          label: formatUserDisplayLabel(u),
+          value: u.id,
+        }));
+        setUsers((prev) => {
+          const selected = [
+            ...(targetUserId != null ? [targetUserId] : []),
+            ...signUsers,
+          ];
+          const kept = prev.filter(
+            (option) => selected.includes(option.value) && !next.some((item) => item.value === option.value),
+          );
+          return [...kept, ...next];
+        });
+      });
+    }, 300);
+  };
 
   if (!state?.open) return null;
 
@@ -97,7 +125,8 @@ const UniAuditAdvancedActionModal: React.FC<Props> = ({ state, onClose, onConfir
             value={signUsers}
             onChange={setSignUsers}
             showSearch
-            optionFilterProp="label"
+            filterOption={false}
+            onSearch={searchAuditUsers}
           />
         </>
       )}
@@ -109,7 +138,8 @@ const UniAuditAdvancedActionModal: React.FC<Props> = ({ state, onClose, onConfir
           value={targetUserId}
           onChange={setTargetUserId}
           showSearch
-          optionFilterProp="label"
+          filterOption={false}
+          onSearch={searchAuditUsers}
         />
       )}
     </Modal>

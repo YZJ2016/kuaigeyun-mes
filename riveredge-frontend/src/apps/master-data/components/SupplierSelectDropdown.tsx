@@ -59,6 +59,8 @@ export type SupplierSelectDropdownProps = Omit<
    * 设为 false 则不读取 Form。
    */
   snapshotNameField?: string | false;
+  /** 传入后初始加载和关键字搜索都用该条数。不传则保持 50 / 100。 */
+  pageSize?: number;
 };
 
 export const SupplierSelectDropdown: React.FC<SupplierSelectDropdownProps> = ({
@@ -70,10 +72,13 @@ export const SupplierSelectDropdown: React.FC<SupplierSelectDropdownProps> = ({
   autoLoad = true,
   hostResource,
   snapshotNameField = 'supplier_name',
+  pageSize: pageSizeProp,
   onChange,
   value,
   ...rest
 }) => {
+  const initialPageSize = pageSizeProp ?? INITIAL_PAGE_SIZE;
+  const searchPageSize = pageSizeProp ?? SEARCH_PAGE_SIZE;
   const { message: messageApi } = App.useApp();
   const currentUser = useCurrentUser();
   const form = Form.useFormInstance();
@@ -129,7 +134,7 @@ export const SupplierSelectDropdown: React.FC<SupplierSelectDropdownProps> = ({
   const refreshSuppliers = useCallback(async () => {
     setInternalLoading(true);
     try {
-      const list = await fetchSuppliers(undefined, INITIAL_PAGE_SIZE);
+      const list = await fetchSuppliers(undefined, initialPageSize);
       applySupplierList(list);
       return list;
     } catch (err) {
@@ -140,7 +145,7 @@ export const SupplierSelectDropdown: React.FC<SupplierSelectDropdownProps> = ({
     } finally {
       setInternalLoading(false);
     }
-  }, [applySupplierList, fetchSuppliers, messageApi]);
+  }, [applySupplierList, fetchSuppliers, initialPageSize, messageApi]);
 
   useEffect(() => {
     if (autoLoad && suppliersProp == null) {
@@ -170,8 +175,8 @@ export const SupplierSelectDropdown: React.FC<SupplierSelectDropdownProps> = ({
           setSearchLoading(true);
           try {
             const list = keyword
-              ? await fetchSuppliers(keyword, SEARCH_PAGE_SIZE)
-              : await fetchSuppliers(undefined, INITIAL_PAGE_SIZE);
+              ? await fetchSuppliers(keyword, searchPageSize)
+              : await fetchSuppliers(undefined, initialPageSize);
             if (seq !== searchSeqRef.current) return;
             applySupplierList(list);
           } catch (err) {
@@ -187,7 +192,7 @@ export const SupplierSelectDropdown: React.FC<SupplierSelectDropdownProps> = ({
         })();
       }, SEARCH_DEBOUNCE_MS);
     },
-    [applySupplierList, fetchSuppliers, messageApi, suppliersProp],
+    [applySupplierList, fetchSuppliers, initialPageSize, messageApi, searchPageSize, suppliersProp],
   );
 
   const selectedId = value != null && value !== '' ? Number(value) : NaN;
@@ -397,7 +402,7 @@ export const SupplierSelectDropdown: React.FC<SupplierSelectDropdownProps> = ({
                 resource: 'master-data:supply-chain:supplier',
                 hostResource,
                 keyword: values.keyword,
-                pageSize: REFERENCE_DISPLAY_MAX_PAGE_SIZE,
+                pageSize: pageSizeProp ?? REFERENCE_DISPLAY_MAX_PAGE_SIZE,
               });
               const mapped = mapDisplayItemsToSuppliers(res.items);
               let next = allSuppliers;

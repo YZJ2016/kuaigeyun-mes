@@ -1552,48 +1552,63 @@ const EquipmentPage: React.FC = () => {
               return undefined;
             };
 
-            const [workshops, lines, stations, centers, userSearchRes] = await Promise.all([
-              workshopApi.list({ limit: 1000, is_active: true }).then(factoryListItems),
-              productionLineApi.list({ limit: 1000, is_active: true }).then(factoryListItems),
-              workstationApi.list({ limit: 1000, is_active: true }).then(factoryListItems),
-              workCenterApi.list({ limit: 1000, is_active: true }).then(factoryListItems),
-              searchUserDisplay({ page: 1, page_size: 200, is_active: true }),
+            const loadImportUsers = async (): Promise<UserDisplayItem[]> => {
+              const all: UserDisplayItem[] = [];
+              for (let page = 1; page <= 200; page += 1) {
+                const res = await searchUserDisplay({ page, page_size: 200, is_active: true });
+                const items = res.items ?? [];
+                all.push(...items);
+                const total = typeof res.total === 'number' ? res.total : undefined;
+                if (items.length < 200 || (total != null && all.length >= total)) return all;
+              }
+              return all;
+            };
+            const [workshops, lines, stations, centers, importUserDirectory] = await Promise.all([
+              fetchAllListItems((p) => workshopApi.list({ ...p, is_active: true })).then(factoryListItems),
+              fetchAllListItems((p) => productionLineApi.list({ ...p, is_active: true })).then(factoryListItems),
+              fetchAllListItems((p) => workstationApi.list({ ...p, is_active: true })).then(factoryListItems),
+              fetchAllListItems((p) => workCenterApi.list({ ...p, is_active: true })).then(factoryListItems),
+              loadImportUsers(),
             ]);
-            const importUserDirectory = userSearchRes.items ?? [];
-            const resolveImportPersonRef = (ref: string): Pick<UserDisplayItem, 'id' | 'full_name' | 'username'> | undefined => {
+            const resolveImportPersonRef = (
+              ref: string,
+            ): { user?: Pick<UserDisplayItem, 'id' | 'full_name' | 'username'>; ambiguous: boolean } => {
               const trimmed = ref.trim();
-              if (!trimmed) return undefined;
-              const exact = importUserDirectory.find(
-                (user) =>
-                  user.full_name?.trim() === trimmed ||
-                  user.username?.trim() === trimmed ||
-                  user.label?.trim() === trimmed,
-              );
-              if (exact) return exact;
-              return undefined;
+              if (!trimmed) return { ambiguous: false };
+              const matches = importUserDirectory.filter((user) => user.full_name?.trim() === trimmed);
+              if (matches.length > 1) return { ambiguous: true };
+              return { user: matches[0], ambiguous: false };
             };
-            const resolveImportPersonFields = (ref: string) => {
-              const matched = resolveImportPersonRef(ref);
-              if (!matched?.id) return {};
-              return {
-                id: matched.id,
-                name: matched.full_name || matched.username || ref.trim(),
-              };
-            };
-            const matchByCodeOrName = <T extends { id: number; code?: string; name?: string }>(
+            const matchOrgResource = <T extends { id: number; code?: string; name?: string }>(
               list: T[],
               ref: string,
-            ): T | undefined =>
-              list.find(
-                (item) =>
-                  (item.code && String(item.code).trim() === ref) ||
-                  (item.name && String(item.name).trim() === ref),
-              );
+            ): { item?: T; ambiguous: boolean } => {
+              const codeHits = list.filter((item) => item.code && String(item.code).trim() === ref);
+              if (codeHits.length === 1) return { item: codeHits[0], ambiguous: false };
+              if (codeHits.length > 1) return { ambiguous: true };
+              const nameHits = list.filter((item) => item.name && String(item.name).trim() === ref);
+              if (nameHits.length === 1) return { item: nameHits[0], ambiguous: false };
+              if (nameHits.length > 1) return { ambiguous: true };
+              return { ambiguous: false };
+            };
 
             const items: any[] = [];
+            const unmatchedRefs: string[] = [];
             const importRows = data.slice(2).filter((row: any[]) =>
               row?.some((c: any) => c != null && String(c).trim() !== ''),
             );
+            const takeOrgResource = <T extends { id: number; code?: string; name?: string }>(
+              list: T[],
+              ref: string,
+            ): T | undefined | null => {
+              if (!ref) return undefined;
+              const matched = matchOrgResource(list, ref);
+              if (!matched.item) {
+                unmatchedRefs.push(ref);
+                return null;
+              }
+              return matched.item;
+            };
             for (const row of importRows) {
               const name = cellAt(row, 'name');
               if (!name) continue;
@@ -1602,17 +1617,33 @@ const EquipmentPage: React.FC = () => {
               const lineRef = cellAt(row, 'production_line_code');
               const stationRef = cellAt(row, 'workstation_code');
               const centerRef = cellAt(row, 'work_center_code');
-              const workshop = workshopRef ? matchByCodeOrName(workshops, workshopRef) : undefined;
-              const line = lineRef ? matchByCodeOrName(lines, lineRef) : undefined;
-              const station = stationRef ? matchByCodeOrName(stations, stationRef) : undefined;
-              const center = centerRef ? matchByCodeOrName(centers, centerRef) : undefined;
+              const beforeRefs = unmatchedRefs.length;
+              const workshop = takeOrgResource(workshops, workshopRef);
+              const line = takeOrgResource(lines, lineRef);
+              const station = takeOrgResource(stations, stationRef);
+              const center = takeOrgResource(centers, centerRef);
+              const responsibleRef = cellAt(row, 'responsible_person_name');
+              const spotCheckRef = cellAt(row, 'spot_check_person_name');
+              const responsibleMatch = responsibleRef ? resolveImportPersonRef(responsibleRef) : { ambiguous: false };
+              const spotCheckMatch = spotCheckRef ? resolveImportPersonRef(spotCheckRef) : { ambiguous: false };
+              if (responsibleRef && !responsibleMatch.user) unmatchedRefs.push(responsibleRef);
+              if (spotCheckRef && !spotCheckMatch.user) unmatchedRefs.push(spotCheckRef);
+              if (
+                unmatchedRefs.length > beforeRefs
+                || workshop === null
+                || line === null
+                || station === null
+                || center === null
+              ) {
+                continue;
+              }
+              const responsiblePerson = responsibleMatch.user;
+              const spotCheckPerson = spotCheckMatch.user;
 
               const warrantyRaw = cellAt(row, 'warranty_period');
               const warrantyParsed = warrantyRaw ? Number(warrantyRaw) : NaN;
               const status = parseEquipmentDict('EQUIPMENT_STATUS', cellAt(row, 'status')) || '正常';
               const isActive = parseActive(cellAt(row, 'is_active'));
-              const responsiblePerson = resolveImportPersonFields(cellAt(row, 'responsible_person_name'));
-              const spotCheckPerson = resolveImportPersonFields(cellAt(row, 'spot_check_person_name'));
 
               items.push({
                 code: cellAt(row, 'code') || undefined,
@@ -1631,26 +1662,26 @@ const EquipmentPage: React.FC = () => {
                   parseEquipmentDict('EQUIPMENT_NATURE', cellAt(row, 'equipment_nature'))
                   || DEFAULT_EQUIPMENT_LEDGER_NATURE,
                 workshop_id: workshop?.id,
-                workshop_name: workshop?.name ?? (workshopRef || undefined),
+                workshop_name: workshop?.name,
                 production_line_id: line?.id,
-                production_line_code: line?.code ?? (lineRef || undefined),
+                production_line_code: line?.code,
                 production_line_name: line?.name,
                 workstation_id: station?.id,
-                workstation_code: station?.code ?? (stationRef || undefined),
+                workstation_code: station?.code,
                 workstation_name: station?.name,
                 work_center_id: center?.id,
-                work_center_code: center?.code ?? (centerRef || undefined),
+                work_center_code: center?.code,
                 work_center_name: center?.name,
-                ...(responsiblePerson.id
+                ...(responsiblePerson?.id
                   ? {
                       responsible_person_id: responsiblePerson.id,
-                      responsible_person_name: responsiblePerson.name,
+                      responsible_person_name: responsiblePerson.full_name || responsibleRef,
                     }
                   : {}),
-                ...(spotCheckPerson.id
+                ...(spotCheckPerson?.id
                   ? {
                       spot_check_person_id: spotCheckPerson.id,
-                      spot_check_person_name: spotCheckPerson.name,
+                      spot_check_person_name: spotCheckPerson.full_name || spotCheckRef,
                     }
                   : {}),
                 status,
@@ -1658,8 +1689,18 @@ const EquipmentPage: React.FC = () => {
                 ...(isActive === undefined ? {} : { is_active: isActive }),
               });
             }
+            if (unmatchedRefs.length > 0) {
+              const detail = [...new Set(unmatchedRefs)].join('、');
+              messageApi.warning(
+                t('app.kuaizhizao.equipment.importUnmatchedOrgResource', {
+                  detail,
+                }),
+              );
+            }
             if (items.length === 0) {
-              messageApi.warning(t('app.kuaizhizao.equipment.importNoRows'));
+              if (unmatchedRefs.length === 0) {
+                messageApi.warning(t('app.kuaizhizao.equipment.importNoRows'));
+              }
               return;
             }
             const codeToUuid = await buildLedgerCodeUuidMap((p) => equipmentApi.list(p));

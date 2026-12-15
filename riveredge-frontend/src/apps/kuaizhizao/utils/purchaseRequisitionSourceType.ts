@@ -13,6 +13,8 @@ const SOURCE_TYPE_TO_DOC_SUFFIX: Record<string, string> = {
   replenishment_suggestion: 'replenishment_suggestion',
   SalesOrder: 'sales_order',
   sales_order: 'sales_order',
+  SalesForecast: 'sales_forecast',
+  sales_forecast: 'sales_forecast',
   WorkOrder: 'work_order',
   work_order: 'work_order',
   MaterialCall: 'material_call_request',
@@ -26,6 +28,7 @@ const SOURCE_SUFFIX_MARKER_COLOR: Record<string, string> = {
   demand_computation: 'purple',
   work_order: 'green',
   sales_order: 'blue',
+  sales_forecast: 'orange',
   replenishment_suggestion: 'gold',
   material_call_request: 'cyan',
 };

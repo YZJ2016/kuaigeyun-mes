@@ -58,6 +58,8 @@ export type CustomerSelectDropdownProps = Omit<
    * 设为 false 则不读取 Form。
    */
   snapshotNameField?: string | false;
+  /** 传入后初始加载和关键字搜索都用该条数。不传则保持 50 / 100。 */
+  pageSize?: number;
 };
 
 export const CustomerSelectDropdown: React.FC<CustomerSelectDropdownProps> = ({
@@ -69,10 +71,13 @@ export const CustomerSelectDropdown: React.FC<CustomerSelectDropdownProps> = ({
   autoLoad = true,
   hostResource,
   snapshotNameField = 'customer_name',
+  pageSize,
   onChange,
   value,
   ...rest
 }) => {
+  const initialPageSize = pageSize ?? INITIAL_PAGE_SIZE;
+  const searchPageSize = pageSize ?? SEARCH_PAGE_SIZE;
   const { message: messageApi } = App.useApp();
   const currentUser = useCurrentUser();
   const form = Form.useFormInstance();
@@ -133,7 +138,7 @@ export const CustomerSelectDropdown: React.FC<CustomerSelectDropdownProps> = ({
   const refreshCustomers = useCallback(async () => {
     setInternalLoading(true);
     try {
-      const list = await fetchCustomers(undefined, INITIAL_PAGE_SIZE);
+      const list = await fetchCustomers(undefined, initialPageSize);
       applyCustomerList(list);
       return list;
     } catch (err) {
@@ -144,7 +149,7 @@ export const CustomerSelectDropdown: React.FC<CustomerSelectDropdownProps> = ({
     } finally {
       setInternalLoading(false);
     }
-  }, [applyCustomerList, fetchCustomers, messageApi]);
+  }, [applyCustomerList, fetchCustomers, initialPageSize, messageApi]);
 
   useEffect(() => {
     if (autoLoad && customersProp == null) {
@@ -174,8 +179,8 @@ export const CustomerSelectDropdown: React.FC<CustomerSelectDropdownProps> = ({
           setSearchLoading(true);
           try {
             const list = keyword
-              ? await fetchCustomers(keyword, SEARCH_PAGE_SIZE)
-              : await fetchCustomers(undefined, INITIAL_PAGE_SIZE);
+              ? await fetchCustomers(keyword, searchPageSize)
+              : await fetchCustomers(undefined, initialPageSize);
             if (seq !== searchSeqRef.current) return;
             applyCustomerList(list);
           } catch (err) {
@@ -191,7 +196,7 @@ export const CustomerSelectDropdown: React.FC<CustomerSelectDropdownProps> = ({
         })();
       }, SEARCH_DEBOUNCE_MS);
     },
-    [applyCustomerList, customersProp, fetchCustomers, messageApi],
+    [applyCustomerList, customersProp, fetchCustomers, initialPageSize, messageApi, searchPageSize],
   );
 
   const selectedId =

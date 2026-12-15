@@ -562,6 +562,7 @@ const RolesPermissionsPage: React.FC = () => {
   const [addRoleUserUuids, setAddRoleUserUuids] = useState<string[]>([]);
   const [addRoleUsersSubmitting, setAddRoleUsersSubmitting] = useState(false);
   const [addRoleUserOptions, setAddRoleUserOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const addRoleUserSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [addRoleUserOptionsLoading, setAddRoleUserOptionsLoading] = useState(false);
   const [removingRoleUserUuid, setRemovingRoleUserUuid] = useState<string | null>(null);
   const roleResourcePerms = useResourcePermissions('system:role');
@@ -1392,7 +1393,7 @@ const RolesPermissionsPage: React.FC = () => {
     setAddRoleUsersOpen(true);
     setAddRoleUserOptionsLoading(true);
     try {
-      const res = await searchUserDisplay({ page: 1, page_size: 200, is_active: true });
+      const res = await searchUserDisplay({ page: 1, page_size: 20, is_active: true });
       const linked = new Set(roleUsers.map((u) => u.uuid));
       setAddRoleUserOptions(
         (res.items || [])
@@ -2923,14 +2924,41 @@ const RolesPermissionsPage: React.FC = () => {
         <Select
           mode="multiple"
           showSearch
+          filterOption={false}
           allowClear
           style={{ width: '100%' }}
           placeholder={t('pages.system.roles.roleUsersAddPlaceholder')}
           value={addRoleUserUuids}
           onChange={(vals) => setAddRoleUserUuids(vals as string[])}
+          onSearch={(keyword) => {
+            if (addRoleUserSearchTimerRef.current) clearTimeout(addRoleUserSearchTimerRef.current);
+            addRoleUserSearchTimerRef.current = setTimeout(() => {
+            void searchUserDisplay({
+              page: 1,
+              page_size: 20,
+              is_active: true,
+              keyword: keyword.trim() || undefined,
+            }).then((res) => {
+              const linked = new Set(roleUsers.map((u) => u.uuid));
+              const next = (res.items || [])
+                .filter((u) => u.uuid && !linked.has(u.uuid))
+                .map((u) => ({
+                  value: u.uuid,
+                  label: formatUserDisplayLabel(u),
+                }));
+              setAddRoleUserOptions((prev) => {
+                const kept = prev.filter(
+                  (option) =>
+                    addRoleUserUuids.includes(option.value) &&
+                    !next.some((item) => item.value === option.value),
+                );
+                return [...kept, ...next];
+              });
+            });
+            }, 300);
+          }}
           options={addRoleUserOptions}
           loading={addRoleUserOptionsLoading}
-          optionFilterProp="label"
           maxTagCount="responsive"
         />
       </Modal>

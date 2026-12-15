@@ -9,6 +9,7 @@ Date: 2025-01-14
 
 from typing import Optional, List
 from datetime import datetime
+from decimal import Decimal
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -65,6 +66,11 @@ class DocumentRelationResponse(DocumentRelationBase):
     updated_by_name: Optional[str] = None
     # 计算字段：对端单据是否已软删除/不存在（列表下推「已下推」与追溯链共用语义）
     is_deleted: bool = Field(False, description="对端单据是否已软删除或不存在")
+    document_status: Optional[str] = Field(None, description="对端单据状态")
+    document_date: Optional[str] = Field(None, description="对端单据业务日期，不是关联行创建时间")
+    document_quantity: Optional[Decimal] = Field(None, description="对端单据数量")
+    document_amount: Optional[Decimal] = Field(None, description="对端单据金额")
+    can_open: bool = Field(False, description="当前用户是否可读且对端未删除")
 
     class Config:
         from_attributes = True

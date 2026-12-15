@@ -15,8 +15,10 @@ import { Alert, App, Button, Col, Form, Row, Space, Spin, Typography } from 'ant
 import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useDocumentHighlightDeepLink } from '../../../../../hooks/useDocumentHighlightDeepLink';
 import dayjs from 'dayjs';
 import { UniTable } from '../../../../../components/uni-table';
+import { SourceDocumentCode } from '../../../../../components/linked-document-code/SourceDocumentCode';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
@@ -191,6 +193,17 @@ const CONFIG = {
   },
 };
 
+type PurchaseReturnPushLink = { id: number; code?: string };
+
+function readPurchaseReturnPushLink(state: unknown): PurchaseReturnPushLink | null {
+  if (!state || typeof state !== 'object') return null;
+  const raw = state as { purchaseReturnId?: unknown; purchaseReturnCode?: unknown };
+  const id = Number(raw.purchaseReturnId);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const code = String(raw.purchaseReturnCode ?? '').trim();
+  return { id, code: code || undefined };
+}
+
 const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }) => {
   const cfg = CONFIG[mode];
   const NS = cfg.ns;
@@ -211,6 +224,20 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
   const tableRowsRef = useRef<RefundVoucher[]>([]);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const filterSourceIdRef = useRef<number | null>(null);
+  const purchaseReturnLinkRef = useRef<PurchaseReturnPushLink | null>(null);
+  const salesReturnPullRef = useRef<{
+    id: number;
+    code?: string;
+    sourceIds: number[];
+    sourceCodes: string[];
+  } | null>(null);
+  const pendingSalesReturnPullOpenRef = useRef(false);
+  const [salesReturnPull, setSalesReturnPull] = useState<{
+    id: number;
+    code?: string;
+    sourceIds: number[];
+    sourceCodes: string[];
+  } | null>(null);
   const [filterSourceId, setFilterSourceId] = useState<number | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
   const perms = useResourcePermissions(cfg.resource);
@@ -273,6 +300,9 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
     if (!sourceIds.length) return;
 
     options?.closeSourceModal?.();
+    const carriedReturn = mode === 'payment-refund' ? purchaseReturnLinkRef.current : null;
+    const carriedSalesReturn = mode === 'receipt-refund' ? salesReturnPullRef.current : null;
+    purchaseReturnLinkRef.current = null;
     const hideLoading = messageApi.loading(t(`${NS}.pullPreviewLoading`), 0);
     try {
       const data =
@@ -305,6 +335,18 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
         kind: mode,
         sourceIds,
         preview: data,
+        ...(carriedReturn
+          ? {
+              purchaseReturnId: carriedReturn.id,
+              purchaseReturnCode: carriedReturn.code,
+            }
+          : {}),
+        ...(carriedSalesReturn
+          ? {
+              salesReturnId: carriedSalesReturn.id,
+              salesReturnCode: carriedSalesReturn.code,
+            }
+          : {}),
       });
     } catch (e) {
       messageApi.error(getApiErrorMessage(e, t(`${NS}.loadSourceFailed`)));
@@ -319,7 +361,32 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
       pullSourceId?: number;
       pullSourceIds?: number[];
       filterSourceId?: number;
+      pullFromSalesReturn?: {
+        id?: number;
+        code?: string;
+        sourceIds?: number[];
+        sourceCodes?: string[];
+      };
     } | null;
+    const fromReturn = state?.pullFromSalesReturn;
+    const fromReturnId = Number(fromReturn?.id);
+    if (mode === 'receipt-refund' && Number.isFinite(fromReturnId) && fromReturnId > 0) {
+      const sourceIds = (fromReturn?.sourceIds || [])
+        .map((id) => Number(id))
+        .filter((id) => Number.isFinite(id) && id > 0);
+      navigate(location.pathname, { replace: true, state: null });
+      if (!perms.canCreate || !sourceIds.length) return;
+      const next = {
+        id: fromReturnId,
+        code: fromReturn?.code,
+        sourceIds,
+        sourceCodes: (fromReturn?.sourceCodes || []).map((code) => String(code || '').trim()).filter(Boolean),
+      };
+      salesReturnPullRef.current = next;
+      pendingSalesReturnPullOpenRef.current = true;
+      setSalesReturnPull(next);
+      return;
+    }
     const filterId = Number(state?.filterSourceId);
     if (Number.isFinite(filterId) && filterId > 0) {
       filterSourceIdRef.current = filterId;
@@ -329,6 +396,10 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
       actionRef.current?.reload();
       return;
     }
+    if (mode === 'payment-refund') {
+      const carriedReturn = readPurchaseReturnPushLink(state);
+      if (carriedReturn) purchaseReturnLinkRef.current = carriedReturn;
+    }
     const idsFromState = Array.isArray(state?.pullSourceIds)
       ? state!.pullSourceIds!
       : state?.pullSourceId
@@ -337,10 +408,13 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
     const sourceIds = idsFromState
       .map((id) => Number(id))
       .filter((id) => Number.isFinite(id) && id > 0);
-    if (!sourceIds.length) return;
+    if (!sourceIds.length) {
+      purchaseReturnLinkRef.current = null;
+      return;
+    }
     void openPullPreview(sourceIds);
     navigate(location.pathname, { replace: true, state: null });
-  }, [location.pathname, location.state, navigate, messageApi, t, NS]);
+  }, [location.pathname, location.state, mode, navigate, messageApi, perms.canCreate, t, NS]);
 
   const isPullSelectable = useCallback(
     (record: PullCandidate) => {
@@ -369,6 +443,28 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
     defaultScope: 'pullable',
     isRowDisabled: (record) => !isPullSelectable(record),
     loadData: async (params) => {
+      const pinned = mode === 'receipt-refund' ? salesReturnPullRef.current : null;
+      if (pinned?.sourceIds.length) {
+        try {
+          const allow = new Set(pinned.sourceIds);
+          const merged = new Map<number, PullCandidate>();
+          const lookups = pinned.sourceCodes.length
+            ? pinned.sourceCodes
+            : pinned.sourceIds.map((id) => String(id));
+          for (const keyword of lookups) {
+            const page = await receiptRefundService.listPullCandidates({ keyword, limit: 20 });
+            for (const row of page.data || []) {
+              const id = Number(row.id);
+              if (allow.has(id)) merged.set(id, row);
+            }
+          }
+          const data = [...merged.values()];
+          return { data, total: data.length };
+        } catch (e) {
+          messageApi.error(getApiErrorMessage(e, t(`${NS}.loadSourceFailed`)));
+          return { data: [], total: 0 };
+        }
+      }
       try {
         return await loadFinancePullCandidatePage(
           params,
@@ -409,6 +505,12 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
   });
   pullCloseRef.current = pullQuery.closeModal;
   pullOpenRef.current = pullQuery.openModal;
+
+  useEffect(() => {
+    if (!pendingSalesReturnPullOpenRef.current || !salesReturnPull) return;
+    pendingSalesReturnPullOpenRef.current = false;
+    pullQuery.openModal();
+  }, [pullQuery, salesReturnPull]);
 
   const handlePullSubmit = async (values: Record<string, unknown>) => {
     if (!pullPreviewData || !pullPreviewSourceIds.length) return false;
@@ -506,6 +608,11 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
     }
   };
 
+  useDocumentHighlightDeepLink((id) => {
+    if (mode !== 'receipt-refund') return;
+    void openDetail({ id } as RefundVoucher);
+  });
+
   const executeConfirm = async (record: RefundVoucher) => {
     try {
           await cfg.confirm(record.id);
@@ -586,6 +693,8 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
 
   const openPullCreate = useCallback(() => {
     if (!perms.canCreate) return;
+    salesReturnPullRef.current = null;
+    setSalesReturnPull(null);
     pullQuery.openModal();
   }, [perms.canCreate, pullQuery]);
 
@@ -905,6 +1014,38 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
                 scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
               >
                 <Row gutter={16}>
+                  {(() => {
+                    const returnId = Number(pullDraft?.purchaseReturnId);
+                    const returnCode = String(pullDraft?.purchaseReturnCode ?? '').trim();
+                    if (!Number.isFinite(returnId) || returnId <= 0) return null;
+                    return (
+                      <Col span={8}>
+                        <Form.Item label={t('app.kuaizhizao.purchaseReturn.colReturnCode')}>
+                          <SourceDocumentCode
+                            sourceType="purchase_return"
+                            sourceId={returnId}
+                            sourceCode={returnCode || String(returnId)}
+                          />
+                        </Form.Item>
+                      </Col>
+                    );
+                  })()}
+                  {(() => {
+                    const returnId = Number(pullDraft?.salesReturnId);
+                    const returnCode = String(pullDraft?.salesReturnCode ?? '').trim();
+                    if (!Number.isFinite(returnId) || returnId <= 0) return null;
+                    return (
+                      <Col span={8}>
+                        <Form.Item label={t('app.kuaizhizao.salesReturn.colReturnCode')}>
+                          <SourceDocumentCode
+                            sourceType="sales_return"
+                            sourceId={returnId}
+                            sourceCode={returnCode || String(returnId)}
+                          />
+                        </Form.Item>
+                      </Col>
+                    );
+                  })()}
                   <Col span={8}>
                     <ProFormText name="source_code" label={t(`${NS}.pullCol.sourceCode`)} readonly />
                   </Col>
@@ -1402,7 +1543,24 @@ const FinanceRefundVoucherPage: React.FC<Props> = ({ mode, columnPersistenceId }
       <UniPullQueryModal<PullCandidate>
         open={pullQuery.open}
         title={pullAction.label}
-        onCancel={pullQuery.closeModal}
+        onCancel={() => {
+          salesReturnPullRef.current = null;
+          setSalesReturnPull(null);
+          pullQuery.closeModal();
+        }}
+        filterExtra={
+          mode === 'receipt-refund' && salesReturnPull ? (
+            <Typography.Link
+              onClick={() =>
+                navigate(
+                  `/apps/kuaizhizao/sales-management/sales-returns?highlight=${salesReturnPull.id}`,
+                )
+              }
+            >
+              {t('app.kuaizhizao.salesReturn.entityName')} {salesReturnPull.code || `#${salesReturnPull.id}`}
+            </Typography.Link>
+          ) : undefined
+        }
         onOk={() => {
           void pullQuery.handleConfirm();
         }}

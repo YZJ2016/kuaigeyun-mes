@@ -17,6 +17,10 @@ export interface EquipmentPersonSelectProps {
   mode?: 'multiple';
   /** 选人后回调（已写入 id/name）；用于联动部门等业务字段 */
   onUserChange?: (user: User | User[] | undefined) => void;
+  /** 每页条数。不传时仍是 200，其他调用方保持原样 */
+  pageSize?: number;
+  /** 无关键字时是否继续翻页。不传时继续翻页 */
+  loadAllWhenNoKeyword?: boolean;
 }
 
 function pickUser(user: User | User[] | undefined): User | undefined {
@@ -107,6 +111,8 @@ export const EquipmentPersonSelect: React.FC<EquipmentPersonSelectProps> = ({
   formRef,
   mode,
   onUserChange,
+  pageSize = 200,
+  loadAllWhenNoKeyword = true,
 }) => {
   const multiple = mode === 'multiple';
   return (
@@ -116,8 +122,8 @@ export const EquipmentPersonSelect: React.FC<EquipmentPersonSelectProps> = ({
         label={label}
         placeholder={placeholder}
         required={required}
-        pageSize={200}
-        loadAllWhenNoKeyword
+        pageSize={pageSize}
+        loadAllWhenNoKeyword={loadAllWhenNoKeyword}
         mode={multiple ? 'multiple' : undefined}
         fieldProps={multiple ? { maxTagCount: 'responsive' } : undefined}
         onChange={(_uuid, user) => {

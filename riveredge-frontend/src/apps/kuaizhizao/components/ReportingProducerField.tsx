@@ -142,6 +142,8 @@ export const ReportingProducerField: React.FC<ReportingProducerFieldProps> = ({
           <UniUserSelect
             name={workerFieldName}
             label={false}
+            pageSize={20}
+            loadAllWhenNoKeyword={false}
             placeholder={t('app.kuaizhizao.workReporting.formProxyWorkerPlaceholder')}
             defaultBadgeUserIds={defaultBadgeUserIds}
             style={{ width: '100%' }}
@@ -172,6 +174,7 @@ export const ReportingProducerField: React.FC<ReportingProducerFieldProps> = ({
             ]}
           >
             <WorkGroupSelectDropdown
+              pageSize={20}
               placeholder={t('app.kuaizhizao.workReporting.formWorkGroupPlaceholder')}
               modalZIndex={modalZIndex}
               style={{ width: '100%' }}

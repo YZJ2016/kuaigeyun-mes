@@ -18,10 +18,7 @@ import {
 } from '../../../../kuaicaiwu/utils/financeSharedOptions';
 import { searchUserDisplay, type User } from '../../../../../services/user';
 import { displayItemsToUsers, normalizeUserDisplayName } from '../../../../../utils/userDisplay';
-import {
-  listPurchaseDemandParties,
-  type PurchaseDemandParty,
-} from '../../../services/purchase-demand-party';
+import { listPurchaseDemandParties } from '../../../services/purchase-demand-party';
 import { PurchaseDemandPartiesPanel } from '../purchase-demand-parties';
 import { UniTable, readPersistedUniTableViewType } from '../../../../../components/uni-table';
 import {
@@ -77,10 +74,7 @@ import {
   usePurchaseDepartmentOptions,
 } from '../shared/PurchaseDepartmentFormField';
 import { PurchaseSupplierContactPickInput } from '../shared/PurchaseSupplierContactFormFields';
-import {
-  resolveFullSupplierFromList,
-  type SupplierLike,
-} from '../shared/applySupplierFormFields';
+import { type SupplierLike } from '../shared/applySupplierFormFields';
 import { buildSupplierContactPickOptions } from '../shared/partnerSupplierFormSnapshot';
 import {
   handoffInquiryToPurchaseOrderCreate,
@@ -190,10 +184,12 @@ import {
   type PurchaseRequisitionPullLine,
   type DocumentPushPreview,
 } from '../../../services/purchase-requisition';
+import { KUAIZHIZAO_DOC_HOST } from '../../../../../utils/documentFormReferenceLoad';
 import {
-  KUAIZHIZAO_DOC_HOST,
-  loadSupplierFormReferenceList,
-} from '../../../../../utils/documentFormReferenceLoad';
+  mapPartnerReferenceDisplayItem,
+  resolveReferenceDisplay,
+  searchReferenceDisplay,
+} from '../../../../../utils/referenceDisplay';
 import { formatBusinessDateOnly, formatDateTime, formatDateBySiteSetting, formatNumber, formatQuantity, formatCurrencyAmount, formatPrice } from '../../../../../utils/format';
 import { QuantityWithUnitDisplay } from '../../../../../components/quantity-with-unit';
 import { extractProTableSort } from '../../../../../utils/tableQueryKey';
@@ -308,9 +304,13 @@ const PurchaseInquiriesPage: React.FC = () => {
   const [compareInquiryId, setCompareInquiryId] = useState<number | null>(null);
   const [compareRows, setCompareRows] = useState<ComparisonRow[]>([]);
   const [awardSelection, setAwardSelection] = useState<Record<number, number>>({});
-  const [supplierOptions, setSupplierOptions] = useState<SupplierLike[]>([]);
-  const [demandPartyOptions, setDemandPartyOptions] = useState<PurchaseDemandParty[]>([]);
+  const [demandPartyListVersion, setDemandPartyListVersion] = useState(0);
+  const demandPartyNameByIdRef = useRef<Map<number, string>>(new Map());
   const [demandPartyOpen, setDemandPartyOpen] = useState(false);
+  const [vendorSearchHits, setVendorSearchHits] = useState<SupplierLike[]>([]);
+  const [vendorSearchLoading, setVendorSearchLoading] = useState(false);
+  const vendorByIdRef = useRef<Map<number, SupplierLike>>(new Map());
+  const vendorSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [userList, setUserList] = useState<User[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -472,18 +472,7 @@ const PurchaseInquiriesPage: React.FC = () => {
   const [addVendorModalOpen, setAddVendorModalOpen] = useState(false);
   const [selectedSupplierIdsForAdd, setSelectedSupplierIdsForAdd] = useState<number[]>([]);
 
-  const availableSuppliersForAdd = useMemo(
-    () => supplierOptions.filter((s) => !editVendors.some((v) => v.supplier_id === Number(s.id))),
-    [supplierOptions, editVendors],
-  );
-
   useEffect(() => {
-    void loadSupplierFormReferenceList(KUAIZHIZAO_DOC_HOST.purchaseInquiry).then((list) =>
-      setSupplierOptions(list.map((s) => ({ id: s.id!, name: s.name ?? '', code: s.code }))),
-    );
-    void listPurchaseDemandParties({ is_active: true, limit: 500 }).then((res) => {
-      setDemandPartyOptions(res.data ?? []);
-    }).catch(() => setDemandPartyOptions([]));
     const loadUsers = async () => {
       setUsersLoading(true);
       try {
@@ -1615,28 +1604,98 @@ const PurchaseInquiriesPage: React.FC = () => {
   const openAddVendorModal = () => {
     setSelectedSupplierIdsForAdd([]);
     setAddVendorModalOpen(true);
+    void searchVendorsForAdd('');
   };
 
-  const handleConfirmAddVendors = () => {
+  const searchVendorsForAdd = useCallback(async (keyword: string) => {
+    setVendorSearchLoading(true);
+    try {
+      const res = await searchReferenceDisplay({
+        resource: 'master-data:supply-chain:supplier',
+        hostResource: KUAIZHIZAO_DOC_HOST.purchaseInquiry,
+        keyword: keyword.trim() || undefined,
+        pageSize: 20,
+        isActive: true,
+      });
+      const hits = (res.items ?? [])
+        .filter((item) => item.id != null)
+        .map((item) => mapPartnerReferenceDisplayItem(item) as SupplierLike);
+      for (const supplier of hits) {
+        const id = Number(supplier.id);
+        if (Number.isFinite(id) && id > 0) vendorByIdRef.current.set(id, supplier);
+      }
+      setVendorSearchHits(hits);
+    } catch (error) {
+      setVendorSearchHits([]);
+      const text = error instanceof Error ? error.message.trim() : '';
+      message.error(text || t('common.loadFailed'));
+    } finally {
+      setVendorSearchLoading(false);
+    }
+  }, [message, t]);
+
+  const vendorSelectOptions = useMemo(() => {
+    const added = new Set(editVendors.map((vendor) => Number(vendor.supplier_id)));
+    const labelOf = (supplier: SupplierLike) => {
+      const code = String(supplier.code ?? '').trim();
+      const name = String(supplier.name ?? supplier.supplier_name ?? '').trim();
+      return code ? `${code} - ${name}` : name;
+    };
+    const options = vendorSearchHits
+      .filter((supplier) => !added.has(Number(supplier.id)))
+      .map((supplier) => ({
+        value: Number(supplier.id),
+        label: labelOf(supplier),
+      }));
+    for (const id of selectedSupplierIdsForAdd) {
+      if (options.some((option) => option.value === id) || added.has(id)) continue;
+      const kept = vendorByIdRef.current.get(id);
+      if (!kept) continue;
+      options.unshift({ value: id, label: labelOf(kept) });
+    }
+    return options;
+  }, [editVendors, selectedSupplierIdsForAdd, vendorSearchHits]);
+
+  const handleConfirmAddVendors = async () => {
     if (!selectedSupplierIdsForAdd.length) {
       message.warning(t('app.kuaizhizao.purchaseInquiry.selectSuppliersFirst'));
       return;
     }
-    const toAdd = supplierOptions.filter(
-      (s) => selectedSupplierIdsForAdd.includes(Number(s.id)) && !editVendors.some((v) => v.supplier_id === Number(s.id)),
+    const ids = selectedSupplierIdsForAdd.filter(
+      (id) => !editVendors.some((vendor) => Number(vendor.supplier_id) === id),
     );
+    if (!ids.length) {
+      message.warning(t('app.kuaizhizao.purchaseInquiry.suppliersAlreadyAdded'));
+      return;
+    }
+    try {
+      const resolved = await resolveReferenceDisplay({
+        resource: 'master-data:supply-chain:supplier',
+        recordIds: ids,
+        hostResource: KUAIZHIZAO_DOC_HOST.purchaseInquiry,
+      });
+      for (const item of resolved) {
+        const supplier = mapPartnerReferenceDisplayItem(item) as SupplierLike;
+        const id = Number(supplier.id);
+        if (Number.isFinite(id) && id > 0) vendorByIdRef.current.set(id, supplier);
+      }
+    } catch {
+      /* 联系人解析失败时仍用搜索结果里的名称加入 */
+    }
+    const toAdd = ids
+      .map((id) => vendorByIdRef.current.get(id))
+      .filter((supplier): supplier is SupplierLike => supplier != null);
     if (!toAdd.length) {
       message.warning(t('app.kuaizhizao.purchaseInquiry.suppliersAlreadyAdded'));
       return;
     }
     setEditVendors((prev) => [
       ...prev,
-      ...toAdd.map((s) => {
-        const full = resolveFullSupplierFromList({ id: s.id }, supplierOptions);
-        const firstContact = full ? buildSupplierContactPickOptions(full)[0] : undefined;
+      ...toAdd.map((supplier) => {
+        const firstContact = buildSupplierContactPickOptions(supplier)[0];
         return {
-          supplier_id: Number(s.id),
-          supplier_name: String(s.name ?? ''),
+          supplier_id: Number(supplier.id),
+          supplier_name: String(supplier.name ?? supplier.supplier_name ?? ''),
           contact_name: firstContact?.value,
           contact_phone: firstContact?.phone,
           contact_email: undefined,
@@ -1648,15 +1707,6 @@ const PurchaseInquiriesPage: React.FC = () => {
     setSelectedSupplierIdsForAdd([]);
     message.success(t('app.kuaizhizao.purchaseInquiry.vendorsAdded', { count: toAdd.length }));
   };
-
-  const formatSupplierLabel = useCallback(
-    (s: SupplierLike) => {
-      const code = String(s.code ?? '').trim();
-      const name = String(s.name ?? s.supplier_name ?? '').trim();
-      return code ? `${code} - ${name}` : name;
-    },
-    [],
-  );
 
   const patchEditVendor = useCallback((supplierId: number, patch: Partial<PurchaseInquiryVendor>) => {
     setEditVendors((prev) =>
@@ -1671,10 +1721,7 @@ const PurchaseInquiriesPage: React.FC = () => {
         dataIndex: 'supplier_name',
         width: 180,
         ellipsis: true,
-        render: (name: string, record: PurchaseInquiryVendor) => {
-          const matched = supplierOptions.find((s) => s.id === record.supplier_id);
-          return matched ? formatSupplierLabel(matched) : name;
-        },
+        render: (name: string) => name,
       },
       {
         title: t('app.kuaizhizao.purchaseInquiry.vendorContact'),
@@ -1682,7 +1729,7 @@ const PurchaseInquiriesPage: React.FC = () => {
         render: (_: unknown, r: PurchaseInquiryVendor) => (
           <PurchaseSupplierContactPickInput
             supplierId={r.supplier_id}
-            supplierList={supplierOptions}
+            supplierList={[]}
             hostResource={KUAIZHIZAO_DOC_HOST.purchaseInquiry}
             value={r.contact_name}
             placeholder={t('app.kuaizhizao.purchaseInquiry.vendorContact')}
@@ -1745,7 +1792,7 @@ const PurchaseInquiriesPage: React.FC = () => {
         ),
       },
     ],
-    [supplierOptions, t, formatSupplierLabel, patchEditVendor],
+    [t, patchEditVendor],
   );
 
   const purchaseInquiryDetailColumns = useMemo(
@@ -2304,18 +2351,44 @@ const PurchaseInquiriesPage: React.FC = () => {
             name="demand_party_id"
             label={t('app.kuaizhizao.purchaseInquiry.demandPartyName')}
             rules={[{ required: true, message: t('app.kuaizhizao.purchaseInquiry.demandPartyRequired') }]}
-            options={demandPartyOptions.map((p) => ({
-              value: p.id,
-              label: p.code ? `${p.code} - ${p.name}` : p.name,
-            }))}
+            showSearch
+            debounceTime={300}
+            params={{ demandPartyListVersion }}
+            request={async ({ keyWords }) => {
+              const keyword = typeof keyWords === 'string' ? keyWords.trim() : '';
+              const res = await listPurchaseDemandParties({
+                is_active: true,
+                keyword: keyword || undefined,
+                limit: 20,
+              });
+              const options = (res.data ?? []).map((party) => {
+                demandPartyNameByIdRef.current.set(party.id, party.name);
+                return {
+                  value: party.id,
+                  label: party.code ? `${party.code} - ${party.name}` : party.name,
+                  name: party.name,
+                };
+              });
+              const currentId = editForm.getFieldValue('demand_party_id');
+              const currentName = String(editForm.getFieldValue('demand_party_name') ?? '').trim();
+              if (
+                currentId != null
+                && currentId !== ''
+                && currentName
+                && !options.some((option) => Number(option.value) === Number(currentId))
+              ) {
+                options.unshift({ value: Number(currentId), label: currentName, name: currentName });
+              }
+              return options;
+            }}
             fieldProps={{
-              showSearch: true,
-              optionFilterProp: 'label',
+              filterOption: false,
               onChange: (id: number) => {
-                const party = demandPartyOptions.find((p) => p.id === id);
+                const name = demandPartyNameByIdRef.current.get(Number(id))
+                  ?? String(editForm.getFieldValue('demand_party_name') ?? '').trim();
                 editForm.setFieldsValue({
                   demand_party_id: id,
-                  demand_party_name: party?.name,
+                  demand_party_name: name || undefined,
                 });
               },
             }}
@@ -2588,33 +2661,35 @@ const PurchaseInquiriesPage: React.FC = () => {
           <Select
             mode="multiple"
             placeholder={t('app.kuaizhizao.purchaseInquiry.searchVendorPlaceholder')}
-            options={availableSuppliersForAdd.map((s) => ({
-              label: formatSupplierLabel(s),
-              value: s.id,
-            }))}
+            options={vendorSelectOptions}
             value={selectedSupplierIdsForAdd}
             onChange={setSelectedSupplierIdsForAdd}
             style={{ width: '100%' }}
             showSearch
             allowClear
+            loading={vendorSearchLoading}
             maxTagCount="responsive"
-            filterOption={(input, option) => (option?.label ?? '').toString().toLowerCase().includes(input.toLowerCase())}
-            notFoundContent={availableSuppliersForAdd.length === 0 ? t('app.kuaizhizao.purchaseInquiry.noAvailableVendors') : undefined}
+            filterOption={false}
+            onSearch={(value) => {
+              if (vendorSearchTimerRef.current) clearTimeout(vendorSearchTimerRef.current);
+              vendorSearchTimerRef.current = setTimeout(() => {
+                void searchVendorsForAdd(value);
+              }, 300);
+            }}
+            onOpenChange={(open) => {
+              if (open) void searchVendorsForAdd('');
+            }}
+            notFoundContent={
+              vendorSearchLoading ? undefined : t('app.kuaizhizao.purchaseInquiry.noAvailableVendors')
+            }
           />
-          {availableSuppliersForAdd.length === 0 && (
-            <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 12 }}>
-              {t('app.kuaizhizao.purchaseInquiry.noSuppliersHint')}
-            </Typography.Text>
-          )}
         </Modal>
         <Modal
           title={t('app.kuaizhizao.menu.purchase-management.purchase-demand-parties')}
           open={demandPartyOpen}
           onCancel={() => {
             setDemandPartyOpen(false);
-            void listPurchaseDemandParties({ is_active: true, limit: 500 })
-              .then((res) => setDemandPartyOptions(res.data ?? []))
-              .catch(() => setDemandPartyOptions([]));
+            setDemandPartyListVersion((version) => version + 1);
           }}
           footer={null}
           width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
@@ -2622,11 +2697,7 @@ const PurchaseInquiriesPage: React.FC = () => {
         >
           <PurchaseDemandPartiesPanel
             embedded
-            onChanged={() => {
-              void listPurchaseDemandParties({ is_active: true, limit: 500 })
-                .then((res) => setDemandPartyOptions(res.data ?? []))
-                .catch(() => setDemandPartyOptions([]));
-            }}
+            onChanged={() => setDemandPartyListVersion((version) => version + 1)}
           />
         </Modal>
       </>
@@ -2739,19 +2810,16 @@ const PurchaseInquiriesPage: React.FC = () => {
         open={demandPartyOpen}
         onCancel={() => {
           setDemandPartyOpen(false);
-          void listPurchaseDemandParties({ is_active: true, limit: 500 })
-            .then((res) => setDemandPartyOptions(res.data ?? []))
-            .catch(() => setDemandPartyOptions([]));
+          setDemandPartyListVersion((version) => version + 1);
         }}
         footer={null}
         width={MODAL_CONFIG.EXTRA_LARGE_WIDTH}
         destroyOnHidden
       >
-        <PurchaseDemandPartiesPanel embedded onChanged={() => {
-          void listPurchaseDemandParties({ is_active: true, limit: 500 })
-            .then((res) => setDemandPartyOptions(res.data ?? []))
-            .catch(() => setDemandPartyOptions([]));
-        }} />
+        <PurchaseDemandPartiesPanel
+          embedded
+          onChanged={() => setDemandPartyListVersion((version) => version + 1)}
+        />
       </Modal>
 
       <DetailDrawerTemplate

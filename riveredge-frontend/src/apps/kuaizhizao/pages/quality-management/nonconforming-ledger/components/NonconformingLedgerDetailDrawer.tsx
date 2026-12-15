@@ -23,6 +23,7 @@ import {
   renderNcLedgerStatusTag,
 } from '../../components/qualityMeta';
 import { sourceInspectionLabel, sourceInspectionPath, sourceInspectionTypeText } from '../ncLedgerSource';
+import { EMPTY_VALUE_PLACEHOLDER, formatBusinessDateOnly } from '../../../../../../utils/format';
 
 interface NonconformingLedgerDetailDrawerProps {
   open: boolean;
@@ -192,6 +193,16 @@ export const NonconformingLedgerDetailDrawer: React.FC<NonconformingLedgerDetail
             render: (_, row) => renderNcLedgerStatusTag(t, row.status),
           },
           { title: t('common.remark'), dataIndex: 'remarks' },
+          {
+            title: t('app.kuaizhizao.quality.nc.columns.documentBy'),
+            dataIndex: 'document_by_name',
+            render: (_, row) => row.document_by_name || EMPTY_VALUE_PLACEHOLDER,
+          },
+          {
+            title: t('app.kuaizhizao.quality.nc.columns.documentDate'),
+            dataIndex: 'document_date',
+            render: (_, row) => formatBusinessDateOnly(row.document_date),
+          },
           { title: t('common.createdAt'), dataIndex: 'created_at', valueType: 'dateTime' },
           { title: t('common.updatedAt'), dataIndex: 'updated_at', valueType: 'dateTime' },
         ],

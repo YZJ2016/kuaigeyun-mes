@@ -1,7 +1,7 @@
 /**
  * 工作中心选择下拉：复用 UniDropdown + WorkCenterFormModal（快速新建/编辑）
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, theme } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { UniDropdown, type UniDropdownProps } from '../../../components/uni-dropdown';
@@ -43,6 +43,11 @@ export type WorkCenterSelectDropdownProps = Omit<
   modalZIndex?: number;
   /** 未传入 workCenters 时是否自动加载 */
   autoLoad?: boolean;
+  /**
+   * 传入后按该条数远端查询，不再一次拉默认上限。
+   * 不传则保持原先一次 1000 条。
+   */
+  pageSize?: number;
 };
 
 export const WorkCenterSelectDropdown: React.FC<WorkCenterSelectDropdownProps> = ({
@@ -52,6 +57,7 @@ export const WorkCenterSelectDropdown: React.FC<WorkCenterSelectDropdownProps> =
   onWorkCenterPick,
   modalZIndex,
   autoLoad = true,
+  pageSize,
   onChange,
   value,
   ...rest
@@ -64,6 +70,11 @@ export const WorkCenterSelectDropdown: React.FC<WorkCenterSelectDropdownProps> =
   const [internalLoading, setInternalLoading] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editUuid, setEditUuid] = useState<string | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const internalListRef = useRef<WorkCenter[]>([]);
+  const listLimit = pageSize ?? 1000;
+  const remoteSearch = pageSize != null;
+  internalListRef.current = internalList;
 
   const workCenters = workCentersProp ?? internalList;
   const loading = loadingProp ?? internalLoading;
@@ -85,10 +96,18 @@ export const WorkCenterSelectDropdown: React.FC<WorkCenterSelectDropdownProps> =
       try {
         const listRes = await workCenterApi.list({
           is_active: true,
-          limit: 1000,
+          limit: listLimit,
           keyword: keyword?.trim() || undefined,
         });
-        const list = factoryListItems(listRes as any);
+        const fetched = factoryListItems(listRes as any);
+        const selectedId = value != null ? Number(value) : NaN;
+        const list =
+          Number.isFinite(selectedId) && !fetched.some((row) => getWorkCenterId(row) === selectedId)
+            ? [
+                ...internalListRef.current.filter((row) => getWorkCenterId(row) === selectedId),
+                ...fetched,
+              ]
+            : fetched;
         if (workCentersProp == null) {
           setInternalList(list);
         }
@@ -105,7 +124,7 @@ export const WorkCenterSelectDropdown: React.FC<WorkCenterSelectDropdownProps> =
         setInternalLoading(false);
       }
     },
-    [messageApi, onWorkCentersChange, t, workCentersProp],
+    [listLimit, messageApi, onWorkCentersChange, t, value, workCentersProp],
   );
 
   useEffect(() => {
@@ -210,6 +229,17 @@ export const WorkCenterSelectDropdown: React.FC<WorkCenterSelectDropdownProps> =
         value={value}
         showSearch
         allowClear
+        filterOption={remoteSearch ? false : undefined}
+        onSearch={
+          remoteSearch
+            ? (text: string) => {
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                searchTimerRef.current = setTimeout(() => {
+                  void refreshList(text);
+                }, 300);
+              }
+            : undefined
+        }
         loading={loading}
         options={options}
         optionRender={optionRender}

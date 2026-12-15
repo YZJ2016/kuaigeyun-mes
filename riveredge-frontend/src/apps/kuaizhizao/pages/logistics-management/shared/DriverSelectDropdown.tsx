@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, theme } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { UniDropdown, type UniDropdownProps } from '../../../../../components/uni-dropdown';
@@ -13,10 +13,14 @@ export type DriverSelectDropdownProps = Omit<
   'options' | 'quickCreate' | 'quickEdit' | 'advancedSearch' | 'loading'
 > & {
   modalZIndex?: number;
+  pageSize?: number;
+  selectedLabel?: string;
 };
 
 export const DriverSelectDropdown: React.FC<DriverSelectDropdownProps> = ({
   modalZIndex,
+  pageSize,
+  selectedLabel,
   onChange,
   value,
   ...rest
@@ -29,12 +33,23 @@ export const DriverSelectDropdown: React.FC<DriverSelectDropdownProps> = ({
   const [loading, setLoading] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Driver | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const itemsRef = useRef<Driver[]>([]);
+  const listLimit = pageSize ?? 200;
+  const remoteSearch = pageSize != null;
+  itemsRef.current = items;
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (keyword?: string) => {
     setLoading(true);
     try {
-      const res = await listDrivers({ limit: 200 });
-      setItems(res.items);
+      const res = await listDrivers({ limit: listLimit, keyword: keyword?.trim() || undefined });
+      const fetched = res.items ?? [];
+      const selectedId = value != null ? Number(value) : NaN;
+      const next =
+        Number.isFinite(selectedId) && !fetched.some((item) => item.id === selectedId)
+          ? [...itemsRef.current.filter((item) => item.id === selectedId), ...fetched]
+          : fetched;
+      setItems(next);
       return res.items;
     } catch (error) {
       messageApi.warning(getApiErrorMessage(error, t('common.loadFailed')));
@@ -42,16 +57,21 @@ export const DriverSelectDropdown: React.FC<DriverSelectDropdownProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [messageApi, t]);
+  }, [listLimit, messageApi, t, value]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
-  const options = useMemo(
-    () => items.map((item) => ({ value: item.id, label: item.name })),
-    [items],
-  );
+  const options = useMemo(() => {
+    const base = items.map((item) => ({ value: item.id, label: item.name }));
+    const selectedId = value != null ? Number(value) : NaN;
+    const label = selectedLabel?.trim();
+    if (label && Number.isFinite(selectedId) && !base.some((option) => option.value === selectedId)) {
+      return [{ value: selectedId, label }, ...base];
+    }
+    return base;
+  }, [items, selectedLabel, value]);
 
   const handleSuccess = useCallback(
     (record: Driver) => {
@@ -82,6 +102,18 @@ export const DriverSelectDropdown: React.FC<DriverSelectDropdownProps> = ({
         {...rest}
         value={value}
         allowClear
+        showSearch={remoteSearch || rest.showSearch}
+        filterOption={remoteSearch ? false : rest.filterOption}
+        onSearch={
+          remoteSearch
+            ? (text: string) => {
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                searchTimerRef.current = setTimeout(() => {
+                  void refresh(text);
+                }, 300);
+              }
+            : rest.onSearch
+        }
         loading={loading}
         options={options}
         onChange={onChange}

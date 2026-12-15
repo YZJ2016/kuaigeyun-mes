@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   App,
   Button,
   Card,
+  DatePicker,
+  Form,
   Input,
   InputNumber,
   Modal,
@@ -13,12 +15,17 @@ import {
   Table,
   Typography,
 } from 'antd';
+import type { Dayjs } from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { MODAL_CONFIG } from '../../../../../components/layout-templates/constants';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
+import { UniUserSelect } from '../../../../../components/uni-user-select';
+import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
+import dayjs from '../../../../../config/dayjs';
+import { getTimezoneFromSiteSetting, todaySiteDateString } from '../../../../../utils/format';
 import { formatQuantityWithUnit } from '../../../../../utils/materialUnitDisplay';
 import { formatQuantity } from '../../../../../utils/format';
 import { formatInspectionMaterialDisplayValue } from './InspectionConductInfoCard';
@@ -29,9 +36,9 @@ import {
   lineNeedsExpandFields,
   sumDefectLineQuantities,
   toDefectLinePayload,
+  type InspectionDefectBatchPayload,
   type InspectionDefectDispositionSource,
   type InspectionDefectLineDraft,
-  type InspectionDefectLinePayload,
 } from './defectRecordLineTypes';
 
 export type InspectionDefectContext = {
@@ -53,7 +60,7 @@ type CreateInspectionDefectModalProps = {
   disposalLoading?: boolean;
   canReadNcLedger?: boolean;
   ledgerQueryParam: 'incoming_inspection_id' | 'process_inspection_id' | 'finished_goods_inspection_id';
-  createDefectBatch: (inspectionId: string, lines: InspectionDefectLinePayload[]) => Promise<unknown>;
+  createDefectBatch: (inspectionId: string, payload: InspectionDefectBatchPayload) => Promise<unknown>;
 };
 
 function validateLine(
@@ -111,6 +118,9 @@ export function CreateInspectionDefectModal({
   const { t } = useTranslation();
   const { message } = App.useApp();
   const navigate = useNavigate();
+  const currentUser = useCurrentUser();
+  const documentByIdRef = useRef<number | undefined>(currentUser?.id);
+  const [form] = Form.useForm<{ document_by_uuid?: string; document_date: Dayjs }>();
   const [lines, setLines] = useState<InspectionDefectLineDraft[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
@@ -134,7 +144,13 @@ export function CreateInspectionDefectModal({
     const initial = createEmptyDefectLine(maxQuantity, defaultDisposition);
     setLines([initial]);
     setExpandedRowKeys(lineNeedsExpandFields(initial.disposition) ? [initial.key] : []);
-  }, [open, inspection, maxQuantity, defaultDisposition]);
+    const tz = getTimezoneFromSiteSetting();
+    documentByIdRef.current = currentUser?.id;
+    form.setFieldsValue({
+      document_by_uuid: currentUser?.uuid,
+      document_date: dayjs.tz(todaySiteDateString(), tz),
+    });
+  }, [open, inspection, maxQuantity, defaultDisposition, currentUser?.id, currentUser?.uuid, form]);
 
   const updateLine = (key: string, patch: Partial<InspectionDefectLineDraft>) => {
     setLines((prev) =>
@@ -206,12 +222,26 @@ export function CreateInspectionDefectModal({
       return;
     }
 
+    let header: { document_by_uuid?: string; document_date: Dayjs };
+    try {
+      header = await form.validateFields();
+    } catch {
+      return;
+    }
+    const documentDate = header.document_date;
+    const documentById = documentByIdRef.current;
+    if (!dayjs.isDayjs(documentDate) || !documentById) {
+      message.error(t('app.kuaizhizao.quality.common.validation.requiredDocumentBy'));
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await createDefectBatch(
-        String(inspection.id),
-        lines.map((line) => toDefectLinePayload(line)),
-      );
+      await createDefectBatch(String(inspection.id), {
+        lines: lines.map((line) => toDefectLinePayload(line)),
+        document_by: documentById,
+        document_date: documentDate.format('YYYY-MM-DD'),
+      });
       message.success(
         canReadNcLedger
           ? {
@@ -381,6 +411,34 @@ export function CreateInspectionDefectModal({
               </Col>
             </Row>
           </Card>
+
+          <Form form={form} layout="vertical" style={{ marginBottom: 12 }}>
+            <Row gutter={16}>
+              <Col span={12}>
+                <UniUserSelect
+                  name="document_by_uuid"
+                  label={t('app.kuaizhizao.quality.common.form.documentBy')}
+                  required
+                  rules={[{ required: true, message: t('app.kuaizhizao.quality.common.validation.requiredDocumentBy') }]}
+                  width="md"
+                  onChange={(_value, user) => {
+                    if (user && !Array.isArray(user) && typeof user.id === 'number') {
+                      documentByIdRef.current = user.id;
+                    }
+                  }}
+                />
+              </Col>
+              <Col span={12}>
+                <Form.Item
+                  name="document_date"
+                  label={t('app.kuaizhizao.quality.common.form.documentDate')}
+                  rules={[{ required: true, message: t('app.kuaizhizao.quality.common.validation.requiredDocumentDate') }]}
+                >
+                  <DatePicker allowClear={false} style={{ width: '100%' }} />
+                </Form.Item>
+              </Col>
+            </Row>
+          </Form>
 
           <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
             {t('app.kuaizhizao.quality.common.hint.multiDefectLines')}

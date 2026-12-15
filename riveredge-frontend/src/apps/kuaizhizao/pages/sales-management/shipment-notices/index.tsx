@@ -358,6 +358,13 @@ const ShipmentNoticesPage: React.FC = () => {
   const invalidateMenuBadgeCounts = useInvalidateMenuBadgeCounts();
   const [detailDrawerVisible, setDetailDrawerVisible] = useState(false);
   const [noticeDetail, setNoticeDetail] = useState<ShipmentNoticeDetail | null>(null);
+  const [shipmentNoticeOqcAvailability, setShipmentNoticeOqcAvailability] = useState({
+    loading: false,
+    count: 0,
+  });
+  useEffect(() => {
+    setShipmentNoticeOqcAvailability({ loading: false, count: 0 });
+  }, [noticeDetail?.id]);
   const shipmentNoticePerms = useResourcePermissions(SHIPMENT_NOTICE_RESOURCE);
   const [trackingRefreshKey, setTrackingRefreshKey] = useState(0);
 
@@ -2603,6 +2610,7 @@ const ShipmentNoticesPage: React.FC = () => {
       <LinkedOqcPanel
         shipmentNoticeId={noticeDetail.id}
         active={detailDrawerVisible}
+        onAvailability={setShipmentNoticeOqcAvailability}
         onNavigate={(path) => {
           setDetailDrawerVisible(false);
           setNoticeDetail(null);
@@ -3088,7 +3096,7 @@ const ShipmentNoticesPage: React.FC = () => {
         }
         collaborationAuditRecord={noticeDetail}
         supplementaryTitle={
-          noticeDetail?.id != null
+          !shipmentNoticeOqcAvailability.loading && shipmentNoticeOqcAvailability.count > 0
             ? t('app.kuaizhizao.shipmentNotice.oqcSection')
             : hasDocumentAttachments(shipmentNoticeAttachments)
               ? shipmentNoticeAttLabel

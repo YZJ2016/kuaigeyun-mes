@@ -147,13 +147,13 @@ export const OperationFormModal: React.FC<OperationFormModalProps> = ({
     try {
       const [defectsRes, usersRes, teamsRes, workshopsRes] = await Promise.all([
         defectTypeApi.list({ limit: 500 }),
-        searchUserDisplay({ page: 1, page_size: 100, is_active: true }).catch(() => ({
+        searchUserDisplay({ page: 1, page_size: 20, is_active: true, keyword: undefined }).catch(() => ({
           items: [],
           total: 0,
           page: 1,
-          page_size: 100,
+          page_size: 20,
         })),
-        workGroupApi.list({ is_active: true, limit: 500 }),
+        workGroupApi.list({ is_active: true, limit: 20 }),
         workshopApi.list({ is_active: true, limit: 500 }),
       ]);
       const defects = Array.isArray(defectsRes) ? defectsRes : (defectsRes?.data ?? []);
@@ -191,7 +191,7 @@ export const OperationFormModal: React.FC<OperationFormModalProps> = ({
       const [workCentersRes, stationsRes, equipmentRes, plansRes] = await Promise.all([
         workCenterApi.list({ is_active: true, limit: 500 }),
         workstationApi.list({ is_active: true, limit: 500 }),
-        equipmentApi.list({ is_active: true, limit: 500 }),
+        equipmentApi.list({ is_active: true, limit: 20 }),
         // 默认质检方案可跨工序复用，勿按适用工序过滤（与工艺路线工序编辑一致）
         inspectionPlanApi.list({ limit: 500, plan_type: 'process', is_active: true }),
       ]);
@@ -567,6 +567,67 @@ export const OperationFormModal: React.FC<OperationFormModalProps> = ({
     resetFieldValues();
   };
 
+  const operationFormSchemaWithSearch = useMemo(
+    () =>
+      operationFormSchema.map((field) => {
+        if (field.name !== 'defaultPersonnelConfigs' && field.name !== 'defaultEquipmentIds') return field;
+        return {
+          ...field,
+          fieldProps: {
+            ...field.fieldProps,
+            showSearch: true,
+            filterOption: false,
+            onSearch: (text: string) => {
+              const keyword = text.trim() || undefined;
+              const selected = formRef.current?.getFieldValue(field.name);
+              const selectedValues = Array.isArray(selected) ? selected.map(String) : [];
+              if (field.name === 'defaultPersonnelConfigs') {
+                void Promise.all([
+                  searchUserDisplay({ page: 1, page_size: 20, is_active: true, keyword }).catch(() => ({ items: [] })),
+                  workGroupApi.list({ is_active: true, limit: 20, keyword }).catch(() => ({ items: [] })),
+                ]).then(([usersRes, teamsRes]) => {
+                  const next: { label: string; value: string }[] = [];
+                  (usersRes?.items ?? []).forEach((user) => {
+                    next.push({
+                      label: `${t('field.operation.optionPersonnel')} ${user.full_name || user.username}`,
+                      value: `U_${user.uuid}`,
+                    });
+                  });
+                  factoryListItems(teamsRes as any).forEach((team: { id: number; name?: string }) => {
+                    next.push({
+                      label: `${t('field.operation.optionTeam')} ${team.name}`,
+                      value: `T_${team.id}`,
+                    });
+                  });
+                  setPersonnelOptions((prev) => {
+                    const kept = prev.filter(
+                      (option) => selectedValues.includes(String(option.value)) && !next.some((item) => item.value === option.value),
+                    );
+                    return [...kept, ...next];
+                  });
+                });
+                return;
+              }
+              void equipmentApi.list({ is_active: true, limit: 20, search: keyword }).then((equipmentRes) => {
+                const eqItems = equipmentRes?.items ?? (Array.isArray(equipmentRes) ? equipmentRes : []);
+                const next = (Array.isArray(eqItems) ? eqItems : []).map((item: { id: number; code?: string; name?: string }) => ({
+                  label: `${item.code || ''} ${item.name || ''}`.trim() || String(item.id),
+                  value: item.id,
+                }));
+                setEquipmentOptions((prev) => {
+                  const kept = prev.filter(
+                    (option) => selectedValues.includes(String(option.value)) && !next.some((item) => String(item.value) === String(option.value)),
+                  );
+                  return [...kept, ...next];
+                });
+              });
+            },
+          },
+        };
+      }),
+    [t],
+  );
+
   const optionsMap: Record<string, Array<{ value: any; label: string }>> = {
     defaultPersonnelConfigs: personnelOptions,
     defaultWorkshopIds: workshopOptions,
@@ -698,7 +759,7 @@ export const OperationFormModal: React.FC<OperationFormModalProps> = ({
       zIndex={zIndex}
     >
       <SchemaFormRenderer
-        schema={operationFormSchema}
+        schema={operationFormSchemaWithSearch}
         slots={{
           customFields: (
             <CustomFieldsFormSection customFields={customFields} customFieldValues={customFieldValues} gridColumns={2} />

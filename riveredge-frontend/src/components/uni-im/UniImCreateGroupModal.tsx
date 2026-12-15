@@ -48,7 +48,7 @@ export default function UniImCreateGroupModal({
       searchUserDisplay({
         keyword: memberKeyword.trim() || undefined,
         page: 1,
-        page_size: 50,
+        page_size: 20,
       }),
     enabled: open,
     staleTime: 30_000,

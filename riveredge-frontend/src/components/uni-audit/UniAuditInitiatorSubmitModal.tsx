@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Form, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -68,7 +68,7 @@ const UniAuditInitiatorSubmitModal: React.FC<UniAuditInitiatorSubmitModalProps> 
     }
     let cancelled = false;
     setFetchingUsers(true);
-    searchUserDisplay({ page: 1, page_size: 200, is_active: true })
+    searchUserDisplay({ page: 1, page_size: 20, is_active: true })
       .then((res) => {
         if (cancelled) return;
         setUserOptions(
@@ -89,6 +89,35 @@ const UniAuditInitiatorSubmitModal: React.FC<UniAuditInitiatorSubmitModalProps> 
   }, [open, form, branchConditions, defaultHierarchyDepartmentUuid]);
 
   const branchField = (id: string) => `branch_${id}`;
+  const userSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchAuditUsers = useCallback((keyword: string) => {
+    if (userSearchTimerRef.current) clearTimeout(userSearchTimerRef.current);
+    userSearchTimerRef.current = setTimeout(() => {
+      void searchUserDisplay({
+        page: 1,
+        page_size: 20,
+        is_active: true,
+        keyword: keyword.trim() || undefined,
+      }).then((res) => {
+        const next = (res.items || [])
+          .filter((u) => typeof u.id === 'number' && u.id > 0)
+          .map((u) => ({
+            label: formatUserDisplayLabel(u),
+            value: u.id as number,
+          }));
+        setUserOptions((prev) => {
+          const selectedIds = nodes.flatMap((node) => {
+            const raw = form.getFieldValue(node.node_id);
+            return Array.isArray(raw) ? raw.map((id) => Number(id)) : [];
+          });
+          const kept = prev.filter(
+            (option) => selectedIds.includes(option.value) && !next.some((item) => item.value === option.value),
+          );
+          return [...kept, ...next];
+        });
+      });
+    }, 300);
+  }, [form, nodes]);
 
   const handleOk = async () => {
     const values = await form.validateFields();
@@ -217,7 +246,8 @@ const UniAuditInitiatorSubmitModal: React.FC<UniAuditInitiatorSubmitModalProps> 
               mode="multiple"
               allowClear
               showSearch
-              optionFilterProp="label"
+              filterOption={false}
+              onSearch={searchAuditUsers}
               loading={fetchingUsers}
               placeholder={t('pages.approval.submitInitiatorPlaceholder', { entity: entityName })}
               options={userOptions}

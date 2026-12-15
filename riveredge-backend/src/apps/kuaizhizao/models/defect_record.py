@@ -125,6 +125,9 @@ class DefectRecord(BaseModel):
     processed_at = fields.DatetimeField(null=True, description="处理时间")
     processed_by = fields.IntField(null=True, description="处理人ID")
     processed_by_name = fields.CharField(max_length=100, null=True, description="处理人姓名")
+    document_by = fields.IntField(null=True, description="制单人ID（检验建不合格记录时指定，与创建人审计字段分开）")
+    document_by_name = fields.CharField(max_length=100, null=True, description="制单人姓名")
+    document_date = fields.DateField(null=True, description="制单日期（站点日历日）")
 
     # 备注
     remarks = fields.TextField(null=True, description="备注")

@@ -19,7 +19,7 @@ import DocumentAttachmentsField from '../../../components/DocumentAttachmentsFie
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { useTranslation } from 'react-i18next';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
-import { todaySiteDateString } from '../../../../../utils/format';
+import { EMPTY_VALUE_PLACEHOLDER, formatBusinessDateOnly, todaySiteDateString } from '../../../../../utils/format';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { downloadRecordsAsXlsx } from '../../../../../utils/exportRecordsXlsx';
@@ -197,6 +197,8 @@ const NonconformingLedgerPage: React.FC = () => {
             ? `${row.downgrade_material_code || ''} ${row.downgrade_material_name}`.trim()
             : '',
           status: getQualityNcLedgerStatusText(t, row.status),
+          document_by_name: row.document_by_name || '',
+          document_date: row.document_date ? formatBusinessDateOnly(row.document_date, '') : '',
           created_at: row.created_at || '',
         }));
         await downloadRecordsAsXlsx(
@@ -216,6 +218,8 @@ const NonconformingLedgerPage: React.FC = () => {
               { key: 'defect_reason', title: t('app.kuaizhizao.quality.nc.columns.defectReason') },
               { key: 'downgrade_material_name', title: t('app.kuaizhizao.quality.nc.columns.downgradeMaterial') },
               { key: 'status', title: t('common.status') },
+              { key: 'document_by_name', title: t('app.kuaizhizao.quality.nc.columns.documentBy') },
+              { key: 'document_date', title: t('app.kuaizhizao.quality.nc.columns.documentDate') },
               { key: 'created_at', title: t('common.createdAt') },
             ],
           },
@@ -574,6 +578,20 @@ const NonconformingLedgerPage: React.FC = () => {
             </Space>
           );
         },
+      },
+      {
+        title: t('app.kuaizhizao.quality.nc.columns.documentBy'),
+        dataIndex: 'document_by_name',
+        width: 120,
+        hideInSearch: true,
+        render: (_, row) => row.document_by_name || EMPTY_VALUE_PLACEHOLDER,
+      },
+      {
+        title: t('app.kuaizhizao.quality.nc.columns.documentDate'),
+        dataIndex: 'document_date',
+        width: 120,
+        hideInSearch: true,
+        render: (_, row) => formatBusinessDateOnly(row.document_date),
       },
       ...buildDocumentAuditColumns<DefectLedgerItem>(t),
       {

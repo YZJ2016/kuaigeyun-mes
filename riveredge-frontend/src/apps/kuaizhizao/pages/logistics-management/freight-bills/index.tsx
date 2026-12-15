@@ -678,7 +678,12 @@ const FreightBillsPage: React.FC = () => {
               label={t('app.kuaizhizao.logistics.field.carrierName')}
               rules={[{ required: true }]}
             >
-              <CarrierSelectDropdown modalZIndex={token.zIndexPopupBase} disabled={Boolean(editing)} />
+              <CarrierSelectDropdown
+                pageSize={20}
+                selectedLabel={editing?.carrier_name}
+                modalZIndex={token.zIndexPopupBase}
+                disabled={Boolean(editing)}
+              />
             </Form.Item>
           </Col>
         </Row>

@@ -314,6 +314,91 @@ def _current_user_id(current_user: User = Depends(get_current_user)) -> int:
     return int(current_user.id)
 
 
+def _read_process_rss_bytes() -> int:
+    """当前进程驻留集。Windows 用工作集，Linux 用 VmRSS。读不到就抛错，不拿峰值顶替。"""
+    import os
+
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class _ProcessMemoryCounters(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        counters = _ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        psapi.GetProcessMemoryInfo.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(_ProcessMemoryCounters),
+            wintypes.DWORD,
+        ]
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+        ok = psapi.GetProcessMemoryInfo(
+            kernel32.GetCurrentProcess(),
+            ctypes.byref(counters),
+            counters.cb,
+        )
+        if not ok:
+            raise OSError(ctypes.get_last_error())
+        return int(counters.WorkingSetSize)
+
+    with open("/proc/self/status", encoding="ascii") as status:
+        for line in status:
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) * 1024
+    raise OSError("VmRSS missing")
+
+
+def _process_rss_for_log() -> str:
+    try:
+        return str(_read_process_rss_bytes())
+    except Exception as exc:  # noqa: BLE001 — 观测失败不中断待办
+        return f"unreadable:{exc.__class__.__name__}"
+
+
+def _db_pool_occupancy_for_log() -> str:
+    """在用连接数 = 驱动已暴露的 get_size() - get_idle_size()。缺任一方法则不可读，不另计。"""
+    try:
+        from tortoise import Tortoise
+    except Exception as exc:  # noqa: BLE001
+        return f"unreadable:{exc.__class__.__name__}"
+    if not getattr(Tortoise, "_inited", False):
+        return "unreadable:tortoise_not_initialized"
+    try:
+        client = Tortoise.get_connection("default")
+    except Exception as exc:  # noqa: BLE001
+        return f"unreadable:{exc.__class__.__name__}"
+    pool = getattr(client, "_pool", None)
+    if pool is None:
+        return "unreadable:driver_pool_not_exposed"
+    get_size = getattr(pool, "get_size", None)
+    get_idle_size = getattr(pool, "get_idle_size", None)
+    if not callable(get_size) or not callable(get_idle_size):
+        return "unreadable:driver_does_not_expose_pool_occupancy"
+    try:
+        size = get_size()
+        idle = get_idle_size()
+    except Exception as exc:  # noqa: BLE001
+        return f"unreadable:{exc.__class__.__name__}"
+    if type(size) is not int or type(idle) is not int or size < 0 or idle < 0 or idle > size:
+        return "unreadable:driver_pool_counts_inconsistent"
+    return str(size - idle)
+
+
 @router.get("/todos", response_model=TodoListResponse, summary="List todos")
 @cache_by_kwargs(
     namespace="dashboard:todos:v2",
@@ -345,17 +430,20 @@ async def get_todos(
     # 每种来源独立 fetcher：内部自己 try/except，不会互相拖累；一次 gather 并发所有
     # 首次 cache miss 时耗时 ≈ max(单表查询) 而不是 sum（从 ~500ms 降到 ~50ms 级别）
     allowed_prefixes = await resolve_allowed_todo_prefixes(current_user, tenant_id)
+    normalized_module = module.strip().lower() if module and module.strip() else None
     module_prefixes = (
-        MODULE_TODO_ID_PREFIXES.get(module.strip().lower())
-        if module and module.strip()
-        else None
+        MODULE_TODO_ID_PREFIXES.get(normalized_module) if normalized_module else None
     )
+    observe_manufacturing = normalized_module == "manufacturing"
+    awaited_fetchers = 0
 
     async def _gated(prefix: str, fetcher) -> List[TodoItem]:
+        nonlocal awaited_fetchers
         if prefix not in allowed_prefixes:
             return []
         if module_prefixes is not None and prefix not in module_prefixes:
             return []
+        awaited_fetchers += 1
         return await fetcher()
 
     async def _fetch_work_orders() -> List[TodoItem]:
@@ -1389,6 +1477,7 @@ async def get_todos(
             logger.warning("待办预筛 count_many 失败，回落逐表拉取: {}", exc)
             return None
 
+    awaited_fetchers += 1
     approval_items, work_order_items, prescreen_counts = await _asyncio.gather(
         _fetch_approval_tasks(),
         _gated("work_order_", _fetch_work_orders),
@@ -1404,11 +1493,19 @@ async def get_todos(
             if cnt > 0
         ]
 
+    awaited_fetchers += len(non_empty_fetchers)
     doc_results = (
         await _asyncio.gather(*(fetcher() for fetcher in non_empty_fetchers))
         if non_empty_fetchers
         else []
     )
+    if observe_manufacturing:
+        logger.info(
+            "制造待办观测 process_rss_bytes={} awaited_fetchers={} db_pool_occupancy={}",
+            _process_rss_for_log(),
+            awaited_fetchers,
+            _db_pool_occupancy_for_log(),
+        )
     results = [approval_items, work_order_items, *doc_results]
 
     todos: List[TodoItem] = [

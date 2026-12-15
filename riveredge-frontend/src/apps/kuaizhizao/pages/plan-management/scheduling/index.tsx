@@ -133,6 +133,65 @@ import { getEquipmentList } from '../../../../../services/equipment';
 import { getMoldList } from '../../../../../services/mold';
 import { toApiDateTimeString } from '../../../../../utils/formDate';
 const GANTT_WORK_ORDER_LIMIT = 500;
+/** 排产资源按页取完。人员展示搜索单页上限 200，设备/模具列表上限 1000。 */
+const SCHEDULING_USER_PAGE_SIZE = 200;
+const SCHEDULING_RESOURCE_PAGE_SIZE = 200;
+const SCHEDULING_MAX_PAGES = 200;
+
+async function collectSchedulingUsers() {
+  const all: NonNullable<Awaited<ReturnType<typeof searchUserDisplay>>['items']> = [];
+  for (let page = 1; page <= SCHEDULING_MAX_PAGES; page += 1) {
+    const res = await searchUserDisplay({
+      is_active: true,
+      page,
+      page_size: SCHEDULING_USER_PAGE_SIZE,
+    });
+    const items = res.items ?? [];
+    all.push(...items);
+    const total = typeof res.total === 'number' ? res.total : undefined;
+    if (items.length < SCHEDULING_USER_PAGE_SIZE) return all;
+    if (total != null && all.length >= total) return all;
+  }
+  return all;
+}
+
+async function collectSchedulingEquipments() {
+  const all: NonNullable<Awaited<ReturnType<typeof getEquipmentList>>['items']> = [];
+  let skip = 0;
+  for (let page = 0; page < SCHEDULING_MAX_PAGES; page += 1) {
+    const res = await getEquipmentList({
+      is_active: true,
+      skip,
+      limit: SCHEDULING_RESOURCE_PAGE_SIZE,
+    });
+    const items = res.items ?? [];
+    all.push(...items);
+    const total = typeof res.total === 'number' ? res.total : undefined;
+    if (items.length < SCHEDULING_RESOURCE_PAGE_SIZE) return all;
+    if (total != null && all.length >= total) return all;
+    skip += items.length;
+  }
+  return all;
+}
+
+async function collectSchedulingMolds() {
+  const all: NonNullable<Awaited<ReturnType<typeof getMoldList>>['items']> = [];
+  let skip = 0;
+  for (let page = 0; page < SCHEDULING_MAX_PAGES; page += 1) {
+    const res = await getMoldList({
+      is_active: true,
+      skip,
+      limit: SCHEDULING_RESOURCE_PAGE_SIZE,
+    });
+    const items = res.items ?? [];
+    all.push(...items);
+    const total = typeof res.total === 'number' ? res.total : undefined;
+    if (items.length < SCHEDULING_RESOURCE_PAGE_SIZE) return all;
+    if (total != null && all.length >= total) return all;
+    skip += items.length;
+  }
+  return all;
+}
 
 /** 待排表格统一字号；行高沿用改字体前的 Table token（与甘特图 32px 行对齐） */
 const SCHEDULING_POOL_FONT_SIZE = 13;
@@ -407,13 +466,12 @@ const SchedulingPage: React.FC = () => {
     let cancelled = false;
     const loadResources = async () => {
       try {
-        const [usersRes, equipmentRes, moldsRes] = await Promise.all([
-          searchUserDisplay({ is_active: true, page_size: 200 }).catch(() => ({ items: [] })),
-          getEquipmentList({ is_active: true, limit: 200 }).catch(() => ({ items: [] })),
-          getMoldList({ is_active: true, limit: 200 }).catch(() => ({ items: [] })),
+        const [userItems, equipmentItems, moldItems] = await Promise.all([
+          collectSchedulingUsers().catch(() => []),
+          collectSchedulingEquipments().catch(() => []),
+          collectSchedulingMolds().catch(() => []),
         ]);
         if (cancelled) return;
-        const userItems = usersRes?.items || [];
         setSchedulingWorkers(
           userItems.map((u) => {
             const roles = resolveUserRoles(u.roles);
@@ -427,7 +485,7 @@ const SchedulingPage: React.FC = () => {
           })
         );
         setSchedulingEquipments(
-          (equipmentRes?.items || []).map((item: { id?: number; name?: string; code?: string; type?: string }) => ({
+          equipmentItems.map((item: { id?: number; name?: string; code?: string; type?: string }) => ({
             id: Number(item.id),
             name: String(item.name || item.id),
             code: item.code,
@@ -435,7 +493,7 @@ const SchedulingPage: React.FC = () => {
           }))
         );
         setSchedulingMolds(
-          (moldsRes?.items || []).map((item: any) => ({
+          moldItems.map((item) => ({
             id: Number(item.id),
             name: String(item.name || item.id),
             code: item.code,

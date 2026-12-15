@@ -190,6 +190,8 @@ export const ProductProcessLinesTable: React.FC<ProductProcessLinesTableProps> =
   const [userIdToUuid, setUserIdToUuid] = useState<Map<number, string>>(new Map());
   const [userUuidToId, setUserUuidToId] = useState<Map<string, number>>(new Map());
   const [addOpUuid, setAddOpUuid] = useState<string | undefined>();
+  const personnelSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const equipmentSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
 
   const sensors = useSensors(
@@ -204,9 +206,9 @@ export const ProductProcessLinesTable: React.FC<ProductProcessLinesTableProps> =
       try {
         const [workshopsRes, usersRes, teamsRes, equipmentRes, opsRes, suppliersRes] = await Promise.all([
           workshopApi.list({ limit: 500, is_active: true }),
-          searchUserDisplay({ page: 1, page_size: 200 }),
-          workGroupApi.list({ limit: 500, is_active: true }),
-          equipmentApi.list({ is_active: true, limit: 500 }),
+          searchUserDisplay({ page: 1, page_size: 20 }),
+          workGroupApi.list({ limit: 20, is_active: true }),
+          equipmentApi.list({ is_active: true, limit: 20 }),
           operationApi.list({ limit: 1000, is_active: true }),
           supplierApi.list({ limit: 1000, isActive: true }),
         ]);
@@ -559,10 +561,49 @@ export const ProductProcessLinesTable: React.FC<ProductProcessLinesTableProps> =
             mode="multiple"
             allowClear
             showSearch
-            optionFilterProp="label"
+            filterOption={false}
             style={{ width: '100%' }}
             disabled={disabled}
             placeholder={t('field.operation.defaultPersonnelConfigsPlaceholder')}
+            onSearch={(text) => {
+              if (personnelSearchTimerRef.current) clearTimeout(personnelSearchTimerRef.current);
+              personnelSearchTimerRef.current = setTimeout(() => {
+                const keyword = text.trim() || undefined;
+                void Promise.all([
+                  searchUserDisplay({ page: 1, page_size: 20, is_active: true, keyword }),
+                  workGroupApi.list({ limit: 20, is_active: true, keyword }),
+                ]).then(([usersRes, teamsRes]) => {
+                  const idToUuid = new Map<number, string>();
+                  const uuidToId = new Map<string, number>();
+                  const users: UserDisplayItem[] = [];
+                  (usersRes?.items ?? []).forEach((user) => {
+                    idToUuid.set(user.id, user.uuid);
+                    uuidToId.set(user.uuid, user.id);
+                    users.push(user);
+                  });
+                  const teams = factoryListItems(teamsRes as Parameters<typeof factoryListItems>[0]).map((team) => ({
+                    id: team.id as number,
+                    name: team.name,
+                  }));
+                  const neededUserIds = new Set(lines.flatMap((line) => line.operatorIds ?? []));
+                  const neededTeamIds = new Set(lines.flatMap((line) => line.teamIds ?? []));
+                  setUserIdToUuid((prev) => new Map([...prev, ...idToUuid]));
+                  setUserUuidToId((prev) => new Map([...prev, ...uuidToId]));
+                  setRawUsers((prev) => {
+                    const kept = prev.filter((user) => neededUserIds.has(user.id));
+                    const byId = new Map(kept.map((user) => [user.id, user]));
+                    users.forEach((user) => byId.set(user.id, user));
+                    return [...byId.values()];
+                  });
+                  setRawTeams((prev) => {
+                    const kept = prev.filter((team) => neededTeamIds.has(team.id));
+                    const byId = new Map(kept.map((team) => [team.id, team]));
+                    teams.forEach((team) => byId.set(team.id, team));
+                    return [...byId.values()];
+                  });
+                });
+              }, 300);
+            }}
             options={personnelOptions}
             value={lineToPersonnelConfigs(row, userIdToUuid)}
             onChange={(configs) => {
@@ -579,9 +620,31 @@ export const ProductProcessLinesTable: React.FC<ProductProcessLinesTableProps> =
           <Select
             mode="multiple"
             allowClear
+            showSearch
+            filterOption={false}
             style={{ width: '100%' }}
             disabled={disabled}
             placeholder={t('field.operation.defaultEquipmentIdsPlaceholder')}
+            onSearch={(text) => {
+              if (equipmentSearchTimerRef.current) clearTimeout(equipmentSearchTimerRef.current);
+              equipmentSearchTimerRef.current = setTimeout(() => {
+                void equipmentApi.list({ is_active: true, limit: 20, search: text.trim() || undefined }).then((equipmentRes) => {
+                  const eqItems = equipmentRes?.items ?? (Array.isArray(equipmentRes) ? equipmentRes : []);
+                  const next = (Array.isArray(eqItems) ? eqItems : []).map((item: { id: number; code?: string; name?: string }) => ({
+                    label: `${item.code ?? ''} ${item.name ?? ''}`.trim() || String(item.id),
+                    value: item.id,
+                  }));
+                  setEquipmentOptions((prev) => {
+                    const byId = new Map(prev.map((option) => [option.value, option]));
+                    next.forEach((option) => byId.set(option.value, option));
+                    const selected = new Set(lines.flatMap((line) => line.equipmentIds ?? []));
+                    return [...byId.values()].filter(
+                      (option) => selected.has(option.value) || next.some((item) => item.value === option.value),
+                    );
+                  });
+                });
+              }, 300);
+            }}
             options={equipmentOptions}
             value={row.equipmentIds ?? []}
             onChange={(v) => patchLine(index, { equipmentIds: v })}

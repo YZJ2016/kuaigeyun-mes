@@ -2545,8 +2545,8 @@ const IncomingInspectionPage: React.FC = () => {
         disposalLoading={disposalLoading}
         canReadNcLedger={canReadNcLedger}
         ledgerQueryParam="incoming_inspection_id"
-        createDefectBatch={(inspectionId, lines) =>
-          qualityApi.incomingInspection.createDefectBatch(inspectionId, { lines })
+        createDefectBatch={(inspectionId, payload) =>
+          qualityApi.incomingInspection.createDefectBatch(inspectionId, payload)
         }
       />
     </ListPageTemplate>

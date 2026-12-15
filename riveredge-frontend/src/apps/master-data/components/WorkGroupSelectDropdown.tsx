@@ -1,7 +1,7 @@
 /**
  * 工作小组选择下拉：UniDropdown + WorkGroupFormModal（快速新建/编辑）
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, theme } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { UniDropdown, type UniDropdownProps } from '../../../components/uni-dropdown';
@@ -60,6 +60,8 @@ export type WorkGroupSelectDropdownProps = Omit<
   onWorkGroupPick?: (workGroup: WorkGroup | null) => void;
   modalZIndex?: number;
   autoLoad?: boolean;
+  /** 传入后按该条数远端查询。不传则保持一次 500 条。 */
+  pageSize?: number;
 };
 
 export const WorkGroupSelectDropdown: React.FC<WorkGroupSelectDropdownProps> = ({
@@ -69,6 +71,7 @@ export const WorkGroupSelectDropdown: React.FC<WorkGroupSelectDropdownProps> = (
   onWorkGroupPick,
   modalZIndex,
   autoLoad = true,
+  pageSize,
   onChange,
   value,
   ...rest
@@ -81,6 +84,11 @@ export const WorkGroupSelectDropdown: React.FC<WorkGroupSelectDropdownProps> = (
   const [internalLoading, setInternalLoading] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editUuid, setEditUuid] = useState<string | null>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const internalListRef = useRef<WorkGroup[]>([]);
+  const listLimit = pageSize ?? 500;
+  const remoteSearch = pageSize != null;
+  internalListRef.current = internalList;
 
   const workGroups = workGroupsProp ?? internalList;
   const loading = loadingProp ?? internalLoading;
@@ -102,10 +110,18 @@ export const WorkGroupSelectDropdown: React.FC<WorkGroupSelectDropdownProps> = (
       try {
         const listRes = await workGroupApi.list({
           is_active: true,
-          limit: 500,
+          limit: listLimit,
           keyword: keyword?.trim() || undefined,
         });
-        const list = factoryListItems(listRes as any);
+        const fetched = factoryListItems(listRes as any);
+        const selectedId = value != null ? Number(value) : NaN;
+        const list =
+          Number.isFinite(selectedId) && !fetched.some((row) => getWorkGroupId(row) === selectedId)
+            ? [
+                ...internalListRef.current.filter((row) => getWorkGroupId(row) === selectedId),
+                ...fetched,
+              ]
+            : fetched;
         if (workGroupsProp == null) {
           setInternalList(list);
         }
@@ -118,7 +134,7 @@ export const WorkGroupSelectDropdown: React.FC<WorkGroupSelectDropdownProps> = (
         setInternalLoading(false);
       }
     },
-    [messageApi, onWorkGroupsChange, t, workGroupsProp],
+    [listLimit, messageApi, onWorkGroupsChange, t, value, workGroupsProp],
   );
 
   useEffect(() => {
@@ -223,6 +239,17 @@ export const WorkGroupSelectDropdown: React.FC<WorkGroupSelectDropdownProps> = (
         {...rest}
         value={value}
         showSearch
+        filterOption={remoteSearch ? false : undefined}
+        onSearch={
+          remoteSearch
+            ? (text: string) => {
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                searchTimerRef.current = setTimeout(() => {
+                  void refreshList(text);
+                }, 300);
+              }
+            : undefined
+        }
         allowClear
         loading={loading}
         options={options}

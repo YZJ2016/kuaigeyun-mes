@@ -312,7 +312,7 @@ import {
   workstationApi,
   factoryListItems,
 } from '../../../../master-data/services/factory'
-import type { Workshop, WorkCenter } from '../../../../master-data/types/factory'
+import type { Workshop } from '../../../../master-data/types/factory'
 import { WorkCenterSelectDropdown } from '../../../../master-data/components/WorkCenterSelectDropdown'
 import { CustomerSelectDropdown } from '../../../../master-data/components/CustomerSelectDropdown'
 import { bomApi } from '../../../../master-data/services/material'
@@ -2268,8 +2268,6 @@ const WorkOrdersPage: React.FC = () => {
   const [soPullSelectedItemIds, setSoPullSelectedItemIds] = useState<number[]>([])
   const [soPullQuantities, setSoPullQuantities] = useState<Record<number, number>>({})
   const [soPullWorkCenters, setSoPullWorkCenters] = useState<Record<number, number>>({})
-  const [soPullWorkCenterList, setSoPullWorkCenterList] = useState<WorkCenter[]>([])
-  const [soPullWorkCenterLoading, setSoPullWorkCenterLoading] = useState(false)
   const [soPullMode, setSoPullMode] = useState<'draft' | 'confirm'>('draft')
   const [soPullGranularity, setSoPullGranularity] = useState<'grouped' | 'peer_group'>('grouped')
   const [soPullBomParams, setSoPullBomParams] = useState<DirectPushBomParams>({})
@@ -2724,6 +2722,7 @@ const WorkOrdersPage: React.FC = () => {
   const [workshopList, setWorkshopList] = useState<any[]>([])
   const [workCenterList, setWorkCenterList] = useState<any[]>([])
   const [personnelOptions, setPersonnelOptions] = useState<any[]>([])
+  const personnelSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [resourceOptions, setResourceOptions] = useState<any[]>([])
   const resolveWorkOrderOpListContext = useCallback((): WorkOrderOpListContext => ({
     workshops: workshopList,
@@ -3267,8 +3266,8 @@ const WorkOrdersPage: React.FC = () => {
           await Promise.all([
             operationApi.list({ isActive: true, limit: 500 }).catch(() => ({ data: [], total: 0 })),
             processRouteApi.list({ isActive: true, limit: 500 }).catch(() => ({ data: [], total: 0 })),
-            searchUserDisplay({ is_active: true, page_size: 200 }).catch(() => ({ items: [] })),
-            workGroupApi.list({ is_active: true, limit: 500 }).catch(() => ({ items: [], total: 0 })),
+            searchUserDisplay({ is_active: true, page: 1, page_size: 20 }).catch(() => ({ items: [] })),
+            workGroupApi.list({ is_active: true, limit: 20 }).catch(() => ({ items: [], total: 0 })),
             getEquipmentList({ is_active: true, limit: 300 }).catch(() => ({ items: [] })),
             getMoldList({ is_active: true, limit: 100 }).catch(() => ({ items: [] })),
             toolApi.list({ limit: 100 }).catch(() => ({ items: [] })),
@@ -3440,6 +3439,7 @@ const WorkOrdersPage: React.FC = () => {
   >({})
   const [equipmentDispatchSnapshotsLoading, setEquipmentDispatchSnapshotsLoading] = useState(false)
   const [equipmentDispatchSelectOpen, setEquipmentDispatchSelectOpen] = useState(false)
+  const [equipmentDispatchQueriedIds, setEquipmentDispatchQueriedIds] = useState<number[]>([])
   const [currentWorkOrderForDispatch, setCurrentWorkOrderForDispatch] = useState<WorkOrder | null>(
     null
   )
@@ -3641,23 +3641,13 @@ const WorkOrdersPage: React.FC = () => {
   useEffect(() => {
     if (!dispatchModalVisible) return
     let cancelled = false
-    const assignedEquipmentId = Number(currentOperationForDispatch?.assigned_equipment_id ?? 0)
     const load = async () => {
       setDispatchPickListsLoading(true)
       try {
-        const equipmentParams: {
-          is_active: boolean
-          limit: number
-          include_equipment_id?: number
-        } = { is_active: true, limit: 300 }
-        if (Number.isInteger(assignedEquipmentId) && assignedEquipmentId > 0) {
-          equipmentParams.include_equipment_id = assignedEquipmentId
-        }
-        const [users, teams, stations, equipment, molds, tools, workshops, workCenters] = await Promise.all([
+        const [users, teams, stations, molds, tools, workshops, workCenters] = await Promise.all([
           searchUserDisplay({ is_active: true, page_size: 200 }).catch(() => ({ items: [] })),
           workGroupApi.list({ is_active: true, limit: 500 }).catch(() => ({ items: [], total: 0 })),
           workstationApi.list({ is_active: true, limit: 1000 }).catch(() => ({ items: [], total: 0 })),
-          getEquipmentList(equipmentParams).catch(() => ({ items: [] })),
           getMoldList({ is_active: true, limit: 300 }).catch(() => ({ items: [] })),
           toolApi.list({ limit: 300 }).catch(() => ({ items: [] })),
           workshopApi.list({ is_active: true, limit: 500 }).catch(() => ({ items: [], total: 0 })),
@@ -3667,7 +3657,6 @@ const WorkOrdersPage: React.FC = () => {
         setWorkerList(displayItemsToUsers(users?.items ?? []))
         setTeamList(factoryListItems(teams as any))
         setStationList(factoryListItems(stations as any))
-        setEquipmentList(equipment?.items ?? [])
         setMoldList(molds?.items ?? [])
         setToolList(
           (tools as any)?.items ?? (Array.isArray(tools) ? tools : [])
@@ -3695,13 +3684,16 @@ const WorkOrdersPage: React.FC = () => {
   }, [dispatchModalVisible, currentOperationForDispatch])
 
   useEffect(() => {
-    if (!equipmentDispatchSelectOpen) {
+    if (!dispatchModalVisible) {
       return
     }
     if (!equipmentReadPerms.canRead) {
       return
     }
-    const ids = equipmentList.map((row) => Number(row.id)).filter((id) => Number.isInteger(id) && id > 0)
+    const ids = Array.from(new Set([
+      ...getOperationAssignedEquipmentIds(currentOperationForDispatch),
+      ...equipmentDispatchQueriedIds,
+    ])).filter((id) => Number.isInteger(id) && id > 0)
     if (!ids.length) {
       setEquipmentDispatchSnapshotsById({})
       return
@@ -3736,12 +3728,13 @@ const WorkOrdersPage: React.FC = () => {
     return () => {
       cancelled = true
     }
-  }, [equipmentDispatchSelectOpen, equipmentList, equipmentReadPerms.canRead, messageApi, t])
+  }, [currentOperationForDispatch, dispatchModalVisible, equipmentDispatchQueriedIds, equipmentReadPerms.canRead, messageApi, t])
 
   useEffect(() => {
     if (!dispatchModalVisible) {
       setEquipmentDispatchSelectOpen(false)
       setEquipmentDispatchSnapshotsById({})
+      setEquipmentDispatchQueriedIds([])
     }
   }, [dispatchModalVisible])
 
@@ -4022,19 +4015,6 @@ const WorkOrdersPage: React.FC = () => {
     setSoPullBomExpand({})
   }, [])
 
-  const ensureSoPullWorkCenters = useCallback(async () => {
-    if (soPullWorkCenterList.length > 0) return
-    try {
-      setSoPullWorkCenterLoading(true)
-      const listRes = await workCenterApi.list({ is_active: true, limit: 1000 })
-      setSoPullWorkCenterList(factoryListItems(listRes as any))
-    } catch (e: any) {
-      messageApi.warning(e?.message || t('app.kuaizhizao.salesOrder.loadWorkCentersFailed'))
-    } finally {
-      setSoPullWorkCenterLoading(false)
-    }
-  }, [messageApi, soPullWorkCenterList.length, t])
-
   const openSoPullPreview = useCallback(
     async (salesOrderId: number, preferredItemIds?: number[]) => {
       setSoPullPreviewOpen(true)
@@ -4051,10 +4031,7 @@ const WorkOrdersPage: React.FC = () => {
       setSoPullBomMaterials([])
       setSoPullBomExpand({})
       try {
-        const [res] = await Promise.all([
-          previewPushSalesOrderToWorkOrder(salesOrderId),
-          ensureSoPullWorkCenters(),
-        ])
+        const res = await previewPushSalesOrderToWorkOrder(salesOrderId)
         setSoPullPreviewData(res)
         const preferred = new Set(
           (preferredItemIds || []).map((id) => Number(id)).filter((id) => id > 0),
@@ -4100,7 +4077,7 @@ const WorkOrdersPage: React.FC = () => {
         setSoPullPreviewLoading(false)
       }
     },
-    [ensureSoPullWorkCenters, messageApi, resetSoPullPreview, t],
+    [messageApi, resetSoPullPreview, t],
   )
 
   useEffect(() => {
@@ -5172,6 +5149,26 @@ const WorkOrdersPage: React.FC = () => {
           assigned_tool_id: operation.assigned_tool_id,
           remarks: operation.remarks,
         })
+        const workerNames = String(operation.assigned_worker_name || '')
+          .split('、')
+          .map((name: string) => name.trim())
+          .filter(Boolean)
+        setPersonnelOptions((prev) => {
+          const extra: Array<{ label: string; value: string }> = []
+          getOperationAssignedWorkerIds(operation).forEach((workerId, index) => {
+            const value = `U_${workerId}`
+            if (prev.some((option) => option.value === value) || extra.some((option) => option.value === value)) return
+            const label = workerNames[index] || workerNames[0]
+            if (label) extra.push({ label: `[人员] ${label}`, value })
+          })
+          if (operation.assigned_team_id && operation.assigned_team_name) {
+            const value = `T_${operation.assigned_team_id}`
+            if (!prev.some((option) => option.value === value)) {
+              extra.push({ label: `[小组] ${operation.assigned_team_name}`, value })
+            }
+          }
+          return extra.length ? [...extra, ...prev] : prev
+        })
       }
     }, 100)
   }
@@ -5233,11 +5230,11 @@ const WorkOrdersPage: React.FC = () => {
       const assigned_equipment_id = assigned_equipment_ids[0] ?? null
       const assigned_equipment_name = assigned_equipment_ids
         .map((equipmentId: number) => {
+          const snap = equipmentDispatchSnapshotsById[equipmentId]
           const matched = equipmentList.find((e) => Number(e.id) === equipmentId)
-          if (!matched) {
-            return ''
-          }
-          return `${matched.code ?? ''} ${matched.name ?? ''}`.trim()
+          const code = snap?.code ?? matched?.code ?? ''
+          const name = snap?.name ?? matched?.name ?? ''
+          return `${code} ${name}`.trim()
         })
         .filter(Boolean)
         .join('、') || null
@@ -11825,13 +11822,10 @@ const WorkOrdersPage: React.FC = () => {
                       const itemId = Number(row?.item_id)
                       return (
                         <WorkCenterSelectDropdown
+                          pageSize={20}
                           placeholder={t('app.kuaizhizao.salesOrder.selectWorkCenter')}
                           style={{ width: '100%' }}
                           value={soPullWorkCenters[itemId]}
-                          workCenters={soPullWorkCenterList}
-                          loading={soPullWorkCenterLoading}
-                          autoLoad={false}
-                          onWorkCentersChange={setSoPullWorkCenterList}
                           modalZIndex={token.zIndexPopupBase}
                           onChange={(val) => {
                             setSoPullWorkCenters((prev) => {
@@ -12780,8 +12774,38 @@ const WorkOrdersPage: React.FC = () => {
                     placeholder="请选择人员或小组"
                     allowClear
                     showSearch
+                    filterOption={false}
                     mode="multiple"
                     options={personnelOptions}
+                    onSearch={(text) => {
+                      if (personnelSearchTimerRef.current) clearTimeout(personnelSearchTimerRef.current)
+                      personnelSearchTimerRef.current = setTimeout(() => {
+                        const keyword = text.trim() || undefined
+                        void Promise.all([
+                          searchUserDisplay({ is_active: true, page: 1, page_size: 20, keyword }).catch(() => ({ items: [] })),
+                          workGroupApi.list({ is_active: true, limit: 20, keyword }).catch(() => ({ items: [], total: 0 })),
+                        ]).then(([usersRes, teamsRes]) => {
+                          const next: Array<{ label: string; value: string }> = []
+                          for (const user of (usersRes as { items?: Array<{ id?: number; full_name?: string; username?: string }> }).items || []) {
+                            next.push({
+                              label: `[人员] ${user.full_name || user.username || user.id}`,
+                              value: `U_${user.id}`,
+                            })
+                          }
+                          for (const team of factoryListItems(teamsRes as any)) {
+                            next.push({ label: `[小组] ${team.name}`, value: `T_${team.id}` })
+                          }
+                          const selected = dispatchFormRef.current?.getFieldValue?.('assigned_personnel')
+                          const selectedValues = Array.isArray(selected) ? selected.map(String) : []
+                          setPersonnelOptions((prev) => {
+                            const kept = prev.filter(
+                              (option) => selectedValues.includes(String(option.value)) && !next.some((item) => item.value === option.value),
+                            )
+                            return [...kept, ...next]
+                          })
+                        })
+                      }, 300)
+                    }}
                     advancedSearch={{
                       label: t('app.kuaizhizao.workOrder.formAdvancedSearch'),
                       fields: [
@@ -12945,6 +12969,10 @@ const WorkOrdersPage: React.FC = () => {
                   value={Array.isArray(assignedEquipmentIds) ? assignedEquipmentIds : []}
                   onConfirm={(equipmentIds) => {
                     dispatchFormRef.current?.setFieldsValue?.({ assigned_equipment_ids: equipmentIds })
+                    setEquipmentDispatchQueriedIds((prev) => Array.from(new Set([...prev, ...equipmentIds])))
+                  }}
+                  onQueriedIds={(ids) => {
+                    setEquipmentDispatchQueriedIds((prev) => Array.from(new Set([...prev, ...ids])))
                   }}
                   equipmentList={equipmentList}
                   snapshotsById={equipmentDispatchSnapshotsById}

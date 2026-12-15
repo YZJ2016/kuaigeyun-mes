@@ -335,6 +335,22 @@ async def enrich_voucher_detail(
             enriched["source_voucher_id"] = sources[0]["id"]
             enriched["source_voucher_code"] = "、".join(str(s["code"]) for s in sources)
         await attach_refund_bank_flow_capabilities(tenant_id, [enriched], kind=kind)
+        if kind == "receipt":
+            from apps.kuaicaiwu.services.return_refund_bridge_service import ReturnRefundBridgeService
+
+            returns = await ReturnRefundBridgeService().list_sales_returns_for_refund_receipt(
+                tenant_id, voucher_id
+            )
+            if returns:
+                enriched["linked_source_documents"] = [
+                    {
+                        "source_type": "sales_return",
+                        "id": int(row["id"]),
+                        "code": str(row.get("code") or row["id"]),
+                    }
+                    for row in returns
+                    if row.get("id")
+                ]
     else:
         enriched["linked_refund_vouchers"] = await _list_refund_voucher_refs(
             tenant_id, voucher_id, kind

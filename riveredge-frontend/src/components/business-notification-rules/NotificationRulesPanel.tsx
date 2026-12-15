@@ -7,7 +7,7 @@ import { ActionConfirmPopconfirm } from '../action-confirm';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { App, Button, Layout, Typography, Divider } from 'antd';
+import { App, Button, Form, Layout, Typography, Divider } from 'antd';
 import type { ActionType, ProColumns, ProDescriptionsItemProps, ProFormInstance } from '@ant-design/pro-components';
 import { ProFormSelect, ProFormDependency, ProFormCheckbox, ProFormSwitch, ProFormDigit } from '@ant-design/pro-components';
 import { UniTable } from '../uni-table';
@@ -16,7 +16,7 @@ import { FormModalTemplate } from '../layout-templates';
 import { getBusinessConfig, batchUpdateProcessParameters } from '../../services/businessConfig';
 import { getMessageConfigList, type MessageConfig } from '../../services/messageConfig';
 import { getMessageTemplateList, type MessageTemplate } from '../../services/messageTemplate';
-import { getUserList, type User } from '../../services/user';
+import { resolveUserDisplay, searchUserDisplay, type UserDisplayItem } from '../../services/user';
 import {
   getInstalledApplicationList,
   installedApplicationsQueryKey,
@@ -163,6 +163,94 @@ const toArrayValue = (value: unknown): string[] => {
   return [];
 };
 
+const NOTIFICATION_USER_PAGE_SIZE = 20;
+
+function notificationUserOptionLabel(item: UserDisplayItem): string {
+  const label = String(item.label || '').trim();
+  if (label) return label;
+  return String(item.full_name || item.username || item.id || '');
+}
+
+function NotificationRuleUserSelect({
+  name,
+  label,
+  placeholder,
+}: {
+  name: string;
+  label: React.ReactNode;
+  placeholder?: string;
+}) {
+  const form = Form.useFormInstance();
+  const selected = Form.useWatch(name, form);
+  const selectedIds = React.useMemo(() => {
+    const raw = Array.isArray(selected) ? selected : [];
+    return raw.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+  }, [selected]);
+  const [labels, setLabels] = React.useState<Record<number, string>>({});
+  const attemptedRef = React.useRef<Set<number>>(new Set());
+
+  React.useEffect(() => {
+    const missing = selectedIds.filter((id) => labels[id] == null && !attemptedRef.current.has(id));
+    if (!missing.length) return;
+    missing.forEach((id) => attemptedRef.current.add(id));
+    let cancelled = false;
+    void resolveUserDisplay({ user_ids: missing })
+      .then((items) => {
+        if (cancelled) return;
+        setLabels((prev) => {
+          const next = { ...prev };
+          for (const item of items) {
+            if (item.id != null) next[item.id] = notificationUserOptionLabel(item);
+          }
+          return next;
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [labels, selectedIds]);
+
+  return (
+    <>
+      <ProFormSelect
+        name={name}
+        label={label}
+        mode="multiple"
+        showSearch
+        debounceTime={300}
+        params={{
+          selectedKey: selectedIds.join(','),
+          labelKey: selectedIds.map((id) => labels[id] || '').join('|'),
+        }}
+        request={async ({ keyWords }) => {
+          const keyword = typeof keyWords === 'string' ? keyWords.trim() : '';
+          const res = await searchUserDisplay({
+            page: 1,
+            page_size: NOTIFICATION_USER_PAGE_SIZE,
+            is_active: true,
+            keyword: keyword || undefined,
+          });
+          const options = (res.items || []).map((item) => ({
+            value: item.id,
+            label: notificationUserOptionLabel(item),
+          }));
+          for (const id of selectedIds) {
+            if (options.some((option) => Number(option.value) === id)) continue;
+            const kept = labels[id];
+            if (kept) options.unshift({ value: id, label: kept });
+          }
+          return options;
+        }}
+        fieldProps={{
+          filterOption: false,
+          placeholder,
+        }}
+      />
+    </>
+  );
+}
+
 export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ showPageHeader = true }) => {
   const { t, i18n } = useTranslation();
   const { message: messageApi } = App.useApp();
@@ -221,12 +309,6 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
   // 加载失败时丢弃 keepPreviousData，避免展示过期组织的规则（模板 UUID 会对不上）
   const bizRes = businessConfigError ? undefined : bizResRaw;
 
-  const { data: usersRes } = useQuery({
-    queryKey: ['notificationRulesUsers'],
-    queryFn: () => getUserList({ page: 1, page_size: 200, is_active: true }),
-    staleTime: 300_000,
-  });
-
   const { data: messageChannels = [] } = useQuery({
     queryKey: ['notificationRulesChannels'],
     queryFn: () => getMessageConfigList({ skip: 0, limit: 500, is_active: true }),
@@ -247,15 +329,6 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
     if (i18n.exists(key)) return t(key);
     return fallback || key;
   };
-
-  const userOptions = useMemo(
-    () =>
-      (usersRes?.items || []).map((u: User) => ({
-        value: u.id,
-        label: `${u.full_name || u.username}${u.department?.name ? (i18n.language?.startsWith('zh') ? `（${u.department.name}）` : ` (${u.department.name})`) : ''}`,
-      })),
-    [usersRes, i18n.language],
-  );
 
   /** 渠道可选（邮件/短信等一并列出）；一期投递仍以站内信为准，选项可先配置备后续启用 */
   const channelOptions = useMemo(() => {
@@ -1205,20 +1278,18 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
               );
             }}
           </ProFormDependency>
-          <ProFormSelect
+          <NotificationRuleUserSelect
             name="recipient_user_ids"
             label={
               cfg.formUserScopeOption
                 ? t('pages.system.configCenter.notification.form.fixedUsers')
                 : t('pages.system.configCenter.notification.form.specifiedUsers')
             }
-            mode="multiple"
-            options={userOptions}
-            fieldProps={{
-              placeholder: cfg.formUserScopeOption
+            placeholder={
+              cfg.formUserScopeOption
                 ? t('pages.system.configCenter.notification.form.fixedUsersPlaceholder')
-                : t('pages.system.configCenter.notification.form.specifiedUsersPlaceholder'),
-            }}
+                : t('pages.system.configCenter.notification.form.specifiedUsersPlaceholder')
+            }
           />
           {cfg.formUserScopeOption ? (
             <>
@@ -1237,16 +1308,12 @@ export const NotificationRulesPanel: React.FC<NotificationRulesPanelProps> = ({ 
               <ProFormDependency name={['enable_form_user_notify']}>
                 {({ enable_form_user_notify }) =>
                   enable_form_user_notify ? (
-                    <ProFormSelect
+                    <NotificationRuleUserSelect
                       name="form_notify_default_user_ids"
                       label={t('pages.system.configCenter.notification.form.formUserDefaultUsers')}
-                      mode="multiple"
-                      options={userOptions}
-                      fieldProps={{
-                        placeholder: t(
-                          'pages.system.configCenter.notification.form.formUserDefaultUsersPlaceholder',
-                        ),
-                      }}
+                      placeholder={t(
+                        'pages.system.configCenter.notification.form.formUserDefaultUsersPlaceholder',
+                      )}
                     />
                   ) : null
                 }

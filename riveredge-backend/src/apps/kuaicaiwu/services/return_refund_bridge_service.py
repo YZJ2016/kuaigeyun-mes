@@ -229,6 +229,197 @@ class ReturnRefundBridgeService:
             "source_codes": codes,
         }
 
+    async def _gather_sales_return_source_ids(
+        self,
+        tenant_id: int,
+        ret: SalesReturn,
+    ) -> tuple[Set[int], Set[int]]:
+        delivery_ids: Set[int] = set()
+        order_ids: Set[int] = set()
+        _add_positive_ids(delivery_ids, ret.sales_delivery_id)
+        _add_positive_ids(order_ids, ret.sales_order_id)
+
+        inbound_rels = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            target_type__in=list(_SALES_RETURN_REL_TYPES),
+            target_id=int(ret.id),
+        ).all()
+        for rel in inbound_rels:
+            st = str(rel.source_type or "").strip()
+            if st in _SALES_DELIVERY_REL_TYPES:
+                _add_positive_ids(delivery_ids, rel.source_id)
+            elif st in _SALES_ORDER_REL_TYPES:
+                _add_positive_ids(order_ids, rel.source_id)
+
+        items = await SalesReturnItem.filter(
+            tenant_id=tenant_id,
+            return_id=int(ret.id),
+        ).all()
+        delivery_item_ids = {
+            int(it.sales_delivery_item_id)
+            for it in items
+            if it.sales_delivery_item_id
+        }
+        if delivery_item_ids:
+            delivery_rows = await SalesDeliveryItem.filter(
+                tenant_id=tenant_id,
+                id__in=list(delivery_item_ids),
+            ).all()
+            for row in delivery_rows:
+                _add_positive_ids(delivery_ids, row.delivery_id)
+
+        await _expand_sales_deliveries_for_orders(tenant_id, order_ids, delivery_ids)
+        return delivery_ids, order_ids
+
+    async def list_refund_receipts_for_sales_return(
+        self,
+        tenant_id: int,
+        sales_return_id: int,
+    ) -> List[Dict[str, Any]]:
+        """已落库的收款退款。不要求退货仍有可退余额。"""
+        ret = await SalesReturn.get_or_none(
+            tenant_id=tenant_id,
+            id=sales_return_id,
+            deleted_at__isnull=True,
+        )
+        if not ret:
+            return []
+        delivery_ids, order_ids = await self._gather_sales_return_source_ids(tenant_id, ret)
+        if not delivery_ids and not order_ids:
+            return []
+        receipt_ids = await self._collect_receipt_ids_for_sources(
+            tenant_id,
+            delivery_ids=delivery_ids,
+            order_ids=order_ids,
+        )
+        if not receipt_ids:
+            return []
+        relations = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="receipt",
+            source_id__in=list(receipt_ids),
+            target_type="receipt",
+            relation_mode="pull",
+        ).all()
+        refund_ids = [int(rel.target_id) for rel in relations if rel.target_id]
+        if not refund_ids:
+            return []
+        rows = await Receipt.filter(
+            tenant_id=tenant_id,
+            id__in=refund_ids,
+            settlement_type="refund",
+            deleted_at__isnull=True,
+        ).all()
+        return [
+            {
+                "id": int(row.id),
+                "code": str(row.receipt_code or row.id),
+                "status": row.status,
+            }
+            for row in rows
+        ]
+
+    async def list_sales_returns_for_refund_receipt(
+        self,
+        tenant_id: int,
+        refund_receipt_id: int,
+    ) -> List[Dict[str, Any]]:
+        """收款退款沿源收款单回到销售退货。没有对应退货时返回空列表。"""
+        relations = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="receipt",
+            target_type="receipt",
+            target_id=refund_receipt_id,
+            relation_mode="pull",
+        ).all()
+        source_ids = {int(rel.source_id) for rel in relations if rel.source_id}
+        if not source_ids:
+            return []
+
+        delivery_ids: Set[int] = set()
+        order_ids: Set[int] = set()
+        direct_rels = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            target_type="receipt",
+            target_id__in=list(source_ids),
+        ).all()
+        for rel in direct_rels:
+            st = str(rel.source_type or "").strip()
+            if st in _SALES_DELIVERY_REL_TYPES:
+                _add_positive_ids(delivery_ids, rel.source_id)
+            elif st in _SALES_ORDER_REL_TYPES:
+                _add_positive_ids(order_ids, rel.source_id)
+
+        receivable_ids: Set[int] = set()
+        for rel in direct_rels:
+            if str(rel.source_type or "").strip() == "receivable" and rel.source_id:
+                receivable_ids.add(int(rel.source_id))
+        settlements = await SettlementRecord.filter(
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+            is_active=True,
+            credit_doc_type="Receipt",
+            credit_doc_id__in=list(source_ids),
+            debit_doc_type="Receivable",
+        ).all()
+        for st in settlements:
+            if st.debit_doc_id:
+                receivable_ids.add(int(st.debit_doc_id))
+        if receivable_ids:
+            receivables = await Receivable.filter(
+                tenant_id=tenant_id,
+                id__in=list(receivable_ids),
+                deleted_at__isnull=True,
+            ).all()
+            for ar in receivables:
+                source_type = str(ar.source_type or "").strip()
+                if source_type in _SALES_DELIVERY_REL_TYPES or source_type == RECEIVABLE_SOURCE_SALES_DELIVERY:
+                    _add_positive_ids(delivery_ids, ar.source_id)
+                elif source_type in _SALES_ORDER_REL_TYPES:
+                    _add_positive_ids(order_ids, ar.source_id)
+
+        return_ids: Set[int] = set()
+        header_q = Q()
+        if delivery_ids:
+            header_q |= Q(sales_delivery_id__in=list(delivery_ids))
+        if order_ids:
+            header_q |= Q(sales_order_id__in=list(order_ids))
+        if header_q:
+            header_rows = await SalesReturn.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+            ).filter(header_q).limit(20)
+            _add_positive_ids(return_ids, *[row.id for row in header_rows])
+
+        if delivery_ids:
+            delivery_item_ids = await SalesDeliveryItem.filter(
+                tenant_id=tenant_id,
+                delivery_id__in=list(delivery_ids),
+            ).values_list("id", flat=True)
+            item_ids = [int(item_id) for item_id in delivery_item_ids if item_id]
+            if item_ids:
+                return_item_ids = await SalesReturnItem.filter(
+                    tenant_id=tenant_id,
+                    sales_delivery_item_id__in=item_ids,
+                ).values_list("return_id", flat=True)
+                _add_positive_ids(return_ids, *return_item_ids)
+
+        if not return_ids:
+            return []
+        rows = await SalesReturn.filter(
+            tenant_id=tenant_id,
+            id__in=list(return_ids),
+            deleted_at__isnull=True,
+        ).limit(20)
+        return [
+            {
+                "id": int(row.id),
+                "code": str(row.return_code or row.id),
+                "status": row.status,
+            }
+            for row in rows
+        ]
+
     async def resolve_payments_for_purchase_return(
         self,
         tenant_id: int,

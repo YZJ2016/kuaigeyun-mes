@@ -158,6 +158,12 @@ export function buildFinanceVoucherLinkHandlers(options: {
         options.navigate(
           `/apps/kuaizhizao/purchase-management/payment-applications?keyword=${encodeURIComponent(kw)}`,
         );
+        return;
+      }
+      if (st === 'sales_return') {
+        options.navigate(
+          `/apps/kuaizhizao/sales-management/sales-returns?highlight=${doc.id}`,
+        );
       }
     },
     createRefund: (kind, sourceId) => {

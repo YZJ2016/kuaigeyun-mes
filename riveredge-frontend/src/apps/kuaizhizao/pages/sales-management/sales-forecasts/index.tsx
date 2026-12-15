@@ -2554,7 +2554,13 @@ export default function SalesForecastsPage() {
                   ? { type: 'sales_forecast', id: Number(selectedForecastForToolbar.id) }
                   : null
               }
-              pushTargets={{ 'push-to-computation': 'demand_computation' }}
+              pushTargets={{
+                'push-to-computation': 'demand_computation',
+                'push-to-work-order': 'work_order',
+                'push-to-purchase-requisition': 'purchase_requisition',
+                'push-to-purchase-order': 'purchase_order',
+                'push-to-sales-order': 'sales_order',
+              }}
               menuItems={buildUniPushMenuItems([
                 {
                   key: 'push-to-computation',

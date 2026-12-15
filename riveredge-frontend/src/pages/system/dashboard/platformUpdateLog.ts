@@ -44,6 +44,48 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'remote-select-page-size',
+    date: '2026-12-15',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.remote-select-page-size.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.remote-select-page-size.description',
+  },
+  {
+    id: 'purchase-chain-push',
+    date: '2026-12-15',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.purchase-chain-push.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.purchase-chain-push.description',
+  },
+  {
+    id: 'sales-push-and-shipment-inspection',
+    date: '2026-12-15',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.sales-push-and-shipment-inspection.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.sales-push-and-shipment-inspection.description',
+  },
+  {
+    id: 'related-document-groups',
+    date: '2026-12-15',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.related-document-groups.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.related-document-groups.description',
+  },
+  {
+    id: 'manufacturing-todo-scope',
+    date: '2026-12-15',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.manufacturing-todo-scope.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.manufacturing-todo-scope.description',
+  },
+  {
+    id: 'inspection-defect-document-maker',
+    date: '2026-12-15',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.inspection-defect-document-maker.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.inspection-defect-document-maker.description',
+  },
+  {
     id: 'bom-version-default-selection',
     date: '2026-12-13',
     type: 'improvement',

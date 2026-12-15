@@ -603,6 +603,8 @@ const DrawingLoansPage: React.FC = () => {
               name="borrowerUserUuid"
               label={t('app.master-data.drawingLoans.borrowerUser')}
               placeholder={t('app.master-data.drawingLoans.borrowerUserPlaceholder')}
+              pageSize={20}
+              loadAllWhenNoKeyword={false}
               required
               departmentUuid={borrowerDepartmentUuid}
               onChange={(_value: unknown, user: unknown) => {

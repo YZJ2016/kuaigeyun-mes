@@ -122,14 +122,13 @@ import {
   isPrepaymentOffsetPaymentMethod,
 } from '../../../../kuaicaiwu/utils/financeSharedOptions';
 import { formatPayeeAccountFields } from '../../../utils/partnerPayeeAccounts';
-import {
-  PaymentAdvancePayeeField,
-  resolveAdvancePayeeName,
-} from '../../../../kuaicaiwu/pages/finance-management/shared/PaymentAdvancePayeeField';
+import { PaymentAdvancePayeeField } from '../../../../kuaicaiwu/pages/finance-management/shared/PaymentAdvancePayeeField';
 import { getDictionaryOptions } from '../../../../master-data/services/supply-chain';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
-import { loadUserFormReferenceOptions } from '../../../../../utils/documentFormReferenceLoad';
-import { useQuery } from '@tanstack/react-query';
+import {
+  referenceDisplayToIdOptions,
+  searchReferenceDisplay,
+} from '../../../../../utils/referenceDisplay';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { getStatusLabel, isPendingReviewStatus } from '../../../constants/documentStatus';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
@@ -523,29 +522,12 @@ function PaymentApplicationBankAccountField({ accounts }: { accounts: BankAccoun
   );
 }
 
-/** 采购员（id + 姓名快照）：随来源订单带入，选项里没有的用姓名快照回显 */
-function PaymentApplicationBuyerField({
-  userOptions,
-}: {
-  userOptions: Array<{ label: string; value: number | string }>;
-}) {
+/** 采购员（id + 姓名快照）：每次远端查 20 条，选项里没有的用姓名快照回显 */
+function PaymentApplicationBuyerField() {
   const { t } = useTranslation();
   const form = Form.useFormInstance();
   const buyerId = Form.useWatch('buyerId', form);
   const buyerName = Form.useWatch('buyerName', form);
-
-  const options = useMemo(() => {
-    const base = userOptions.map((o) => ({ label: o.label, value: o.value }));
-    if (
-      buyerId != null
-      && buyerId !== ''
-      && !base.some((o) => Number(o.value) === Number(buyerId))
-    ) {
-      const label = String(buyerName ?? '').trim() || `#${buyerId}`;
-      return [{ label, value: buyerId }, ...base];
-    }
-    return base;
-  }, [buyerId, buyerName, userOptions]);
 
   return (
     <>
@@ -553,11 +535,34 @@ function PaymentApplicationBuyerField({
         name="buyerId"
         label={t('app.kuaizhizao.purchaseOrder.form.buyer')}
         placeholder={t('app.kuaizhizao.purchaseOrder.form.buyerPlaceholder')}
-        options={options}
         showSearch
         allowClear
+        debounceTime={300}
+        params={{ buyerId: buyerId ?? '', buyerName: buyerName ?? '' }}
+        request={async ({ keyWords }) => {
+          const keyword = typeof keyWords === 'string' ? keyWords.trim() : '';
+          const res = await searchReferenceDisplay({
+            resource: 'system:user',
+            hostResource: KUAIZHIZAO_DOC_HOST.paymentApplication,
+            keyword: keyword || undefined,
+            pageSize: 20,
+            isActive: true,
+          });
+          const options = referenceDisplayToIdOptions(res.items);
+          const currentId = form.getFieldValue('buyerId');
+          const currentName = String(form.getFieldValue('buyerName') ?? '').trim();
+          if (
+            currentId != null
+            && currentId !== ''
+            && currentName
+            && !options.some((option) => Number(option.value) === Number(currentId))
+          ) {
+            options.unshift({ value: Number(currentId), label: currentName });
+          }
+          return options;
+        }}
         fieldProps={{
-          optionFilterProp: 'label',
+          filterOption: false,
           onChange: (
             _value: unknown,
             option: { label?: unknown } | { label?: unknown }[] | undefined,
@@ -649,11 +654,6 @@ const PaymentApplicationsPage: React.FC = () => {
     [],
   );
   const paymentMethodOptions = useMemo(() => getPaymentMethodOptions(t), [t]);
-  const { data: advancePayeeUserOptions = [] } = useQuery({
-    queryKey: ['payment-advance-payee-users'],
-    queryFn: () => loadUserFormReferenceOptions(),
-    staleTime: 60_000,
-  });
   const invoiceStatusOptions = useMemo(
     () => [
       {
@@ -1033,6 +1033,7 @@ const PaymentApplicationsPage: React.FC = () => {
           expectedPaymentDate: coerceFormDate(full.expectedPaymentDate),
           paymentMethod: full.paymentMethod || BANK_TRANSFER_PAYMENT_METHOD,
           advancePayeeId: full.advancePayeeId,
+          advancePayeeName: full.advancePayeeName,
           applicationKind: formApplicationKind(full.applicationKind),
           invoiceStatus: full.invoiceStatus,
           currency: full.currency || 'CNY',
@@ -1257,6 +1258,19 @@ const PaymentApplicationsPage: React.FC = () => {
             hideInSearch: true,
             render: (_, r) =>
               renderDocumentAmountDisplay(r.remainingAmount, RESOURCE, 'remaining_amount', r.currency),
+          },
+          {
+            title: t('app.kuaizhizao.paymentApplication.paidAmount'),
+            key: 'paid_amount',
+            dataIndex: 'paidAmount',
+            align: 'right',
+            width: 132,
+            minWidth: 132,
+            uniTableKeepWidth: true,
+            resizable: false,
+            hideInSearch: true,
+            render: (_, r) =>
+              renderDocumentAmountDisplay(r.paidAmount, RESOURCE, 'paid_amount', r.currency),
           },
           {
             title: t('app.kuaizhizao.paymentApplication.applicationDate'),
@@ -1484,7 +1498,7 @@ const PaymentApplicationsPage: React.FC = () => {
       paymentTerms: String(values.paymentTerms ?? '').trim() || undefined,
       advancePayeeId: employeeAdvance ? values.advancePayeeId : undefined,
       advancePayeeName: employeeAdvance
-        ? resolveAdvancePayeeName(values.advancePayeeId, advancePayeeUserOptions)
+        ? String(values.advancePayeeName ?? '').trim() || undefined
         : undefined,
       invoiceStatus: values.invoiceStatus,
       supplierAccountName: hidePayeeAccount ? undefined : values.supplierAccountName,
@@ -1606,6 +1620,7 @@ const PaymentApplicationsPage: React.FC = () => {
         expectedPaymentDate: coerceFormDate(full.expectedPaymentDate),
         paymentMethod: full.paymentMethod || BANK_TRANSFER_PAYMENT_METHOD,
         advancePayeeId: full.advancePayeeId,
+        advancePayeeName: full.advancePayeeName,
         applicationKind: formApplicationKind(full.applicationKind),
         invoiceStatus: full.invoiceStatus,
         currency: full.currency || 'CNY',
@@ -1940,7 +1955,7 @@ const PaymentApplicationsPage: React.FC = () => {
             <PaymentApplicationBankAccountField accounts={bankAccounts} />
           </Col>
           <Col {...paymentApplicationFifthCol(3)}>
-            <PaymentApplicationBuyerField userOptions={advancePayeeUserOptions} />
+            <PaymentApplicationBuyerField />
           </Col>
           <Col {...paymentApplicationFifthCol(4)}>
             <ProFormText
@@ -1958,6 +1973,8 @@ const PaymentApplicationsPage: React.FC = () => {
                   <PaymentAdvancePayeeField
                     methodField="paymentMethod"
                     payeeIdField="advancePayeeId"
+                    payeeNameField="advancePayeeName"
+                    hostResource={KUAIZHIZAO_DOC_HOST.paymentApplication}
                     colProps={false}
                   />
                 </Col>
@@ -2446,6 +2463,14 @@ const PaymentApplicationsPage: React.FC = () => {
                   detail.remainingAmount,
                   RESOURCE,
                   'remaining_amount',
+                  detail.currency,
+                )}
+              </Descriptions.Item>
+              <Descriptions.Item label={t('app.kuaizhizao.paymentApplication.paidAmount')}>
+                {renderDocumentAmountDisplay(
+                  detail.paidAmount,
+                  RESOURCE,
+                  'paid_amount',
                   detail.currency,
                 )}
               </Descriptions.Item>

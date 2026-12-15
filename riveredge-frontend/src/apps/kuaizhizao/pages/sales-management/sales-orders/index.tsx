@@ -336,7 +336,6 @@ import { useResourcePermissions } from '../../../../../hooks/useResourcePermissi
 
 import type { Material } from '../../../../master-data/types/material';
 import { workCenterApi, factoryListItems } from '../../../../master-data/services/factory';
-import type { WorkCenter } from '../../../../master-data/types/factory';
 import { WorkCenterSelectDropdown } from '../../../../master-data/components/WorkCenterSelectDropdown';
 import type { Customer } from '../../../../master-data/types/supply-chain';
 import {
@@ -390,7 +389,7 @@ import {
 } from '../../../components/documentLineAttachmentsColumns';
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
 /** 用户列表：对接系统管理-用户管理-帐户管理（/core/users） */
-import { searchUserDisplay, type User } from '../../../../../services/user';
+import { resolveUserDisplay, searchUserDisplay, type User } from '../../../../../services/user';
 import { useGlobalStore } from '../../../../../stores';
 import { displayItemsToUsers, normalizeUserDisplayName } from '../../../../../utils/userDisplay';
 import {
@@ -612,29 +611,59 @@ const SALES_ORDER_TABLE_CACHE_ID = 'apps.kuaizhizao.pages.sales-management.sales
 const SALES_CONTRACT_RESOURCE = 'kuaizhizao:sales-contract';
 const SALES_ORDER_CREATE_PATH = `${SALES_ORDER_LIST_PATH}/new`;
 
-/** 归属业务员：与报价单一致，无匹配选项时用 salesman_name 回显 */
-const SalesOrderSalesmanField: React.FC<{ userList: User[]; loading: boolean }> = ({ userList, loading }) => {
+/** 归属业务员：每次远端 20 条；已选名称用单据上保存的姓名，不改成目录里的新姓名。 */
+const SalesOrderSalesmanField: React.FC = () => {
   const { t } = useTranslation();
   const form = AntForm.useFormInstance();
   const salesmanId = AntForm.useWatch('salesman_id', form);
   const salesmanName = AntForm.useWatch('salesman_name', form);
+  const [options, setOptions] = useState<Array<{ value: number; label: string }>>([]);
+  const [loading, setLoading] = useState(false);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const salesmanIdRef = useRef(salesmanId);
+  const salesmanNameRef = useRef(salesmanName);
+  salesmanIdRef.current = salesmanId;
+  salesmanNameRef.current = salesmanName;
 
-  const options = useMemo(() => {
-    const base = userList.map((u) => ({
-      value: Number(u.id),
-      label: normalizeUserDisplayName(u.full_name || u.username),
-    }));
-    const sid =
-      salesmanId != null && salesmanId !== '' && Number.isFinite(Number(salesmanId))
-        ? Number(salesmanId)
-        : NaN;
-    if (Number.isFinite(sid) && !base.some((o) => o.value === sid)) {
-      const label =
-        normalizeUserDisplayName(salesmanName) || t('app.kuaizhizao.quotation.userFallback', { id: sid });
-      return [{ value: sid, label }, ...base];
+  const loadSalesmen = useCallback(async (keyword: string) => {
+    setLoading(true);
+    try {
+      const res = await searchUserDisplay({
+        page: 1,
+        page_size: 20,
+        is_active: true,
+        keyword: keyword.trim() || undefined,
+      });
+      const next = (res.items || []).map((user) => ({
+        value: Number(user.id),
+        label: normalizeUserDisplayName(user.full_name || user.username || user.label),
+      }));
+      const sid = Number(salesmanIdRef.current);
+      if (Number.isFinite(sid) && sid > 0) {
+        const snapshot = normalizeUserDisplayName(salesmanNameRef.current);
+        const existing = next.find((option) => option.value === sid);
+        if (snapshot) {
+          if (existing) existing.label = snapshot;
+          else next.unshift({ value: sid, label: snapshot });
+        } else if (!existing) {
+          const resolved = await resolveUserDisplay({ user_ids: [sid] });
+          const label = normalizeUserDisplayName(
+            resolved[0]?.full_name || resolved[0]?.label || resolved[0]?.username,
+          );
+          if (label) next.unshift({ value: sid, label });
+        }
+      }
+      setOptions(next);
+    } catch {
+      setOptions([]);
+    } finally {
+      setLoading(false);
     }
-    return base;
-  }, [userList, salesmanId, salesmanName, t]);
+  }, []);
+
+  useEffect(() => {
+    void loadSalesmen('');
+  }, [loadSalesmen, salesmanId, salesmanName]);
 
   return (
     <>
@@ -648,11 +677,18 @@ const SalesOrderSalesmanField: React.FC<{ userList: User[]; loading: boolean }> 
         <UniDropdown
           placeholder={t('field.customer.salesmanPlaceholder')}
           showSearch
+          filterOption={false}
           allowClear
           loading={loading}
           style={{ width: '100%' }}
           options={options}
-          onChange={(_val, opt: any) => {
+          onSearch={(text) => {
+            if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+            searchTimerRef.current = setTimeout(() => {
+              void loadSalesmen(text);
+            }, 300);
+          }}
+          onChange={(_val, opt: { label?: string }) => {
             form.setFieldsValue({ salesman_name: opt?.label });
           }}
         />
@@ -2425,8 +2461,6 @@ const SalesOrdersPage: React.FC = () => {
   const [workOrderPushQuantities, setWorkOrderPushQuantities] = useState<Record<number, number>>({});
   const [workOrderPushRemarks, setWorkOrderPushRemarks] = useState<Record<number, string>>({});
   const [workOrderSelectedWorkCenters, setWorkOrderSelectedWorkCenters] = useState<Record<number, number>>({});
-  const [workCenterList, setWorkCenterList] = useState<WorkCenter[]>([]);
-  const [workCenterListLoading, setWorkCenterListLoading] = useState(false);
   const [workOrderPushMode, setWorkOrderPushMode] = useState<'draft' | 'confirm'>('draft');
   const [workOrderGranularity, setWorkOrderGranularity] = useState<'grouped' | 'peer_group'>('grouped');
   const [workOrderBomParams, setWorkOrderBomParams] = useState<DirectPushBomParams>({});
@@ -2484,18 +2518,6 @@ const SalesOrdersPage: React.FC = () => {
     setPushReturnLineSerial({});
     setPushDeliveryNotes('');
     setPushPrepaymentAmount(0);
-    const ensureWorkCentersLoaded = async () => {
-      if (workCenterList.length > 0) return;
-      try {
-        setWorkCenterListLoading(true);
-        const listRes = await workCenterApi.list({ is_active: true, limit: 1000 });
-        setWorkCenterList(factoryListItems(listRes as any));
-      } catch (error: any) {
-        messageApi.warning(error?.message || t('app.kuaizhizao.salesOrder.loadWorkCentersFailed'));
-      } finally {
-        setWorkCenterListLoading(false);
-      }
-    };
     fetchPreview()
       .then((res) => {
         setPushPreviewData(res);
@@ -2509,9 +2531,6 @@ const SalesOrdersPage: React.FC = () => {
           'sales_return',
         ]);
         if (res?.target_type === 'work_order' || lineSelectableTargets.has(res.target_type)) {
-          if (res?.target_type === 'work_order') {
-            void ensureWorkCentersLoaded();
-          }
           const rows = Array.isArray(res.items) ? res.items : [];
           const ids: number[] = [];
           const qtyMap: Record<number, number> = {};
@@ -5603,7 +5622,7 @@ const SalesOrdersPage: React.FC = () => {
           </ProForm.Item>
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <SalesOrderSalesmanField userList={users} loading={usersLoading} />
+          <SalesOrderSalesmanField />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
           <ProFormText
@@ -7432,13 +7451,10 @@ const SalesOrdersPage: React.FC = () => {
                       if (!Number.isFinite(itemId) || itemId <= 0) return null;
                       return (
                         <WorkCenterSelectDropdown
+                          pageSize={20}
                           placeholder={t('app.kuaizhizao.salesOrder.selectWorkCenter')}
                           style={{ width: '100%' }}
                           value={workOrderSelectedWorkCenters[itemId]}
-                          workCenters={workCenterList}
-                          loading={workCenterListLoading}
-                          autoLoad={false}
-                          onWorkCentersChange={setWorkCenterList}
                           modalZIndex={elevatedModalZIndex}
                           onChange={(val) => {
                             setWorkOrderSelectedWorkCenters((prev) => {

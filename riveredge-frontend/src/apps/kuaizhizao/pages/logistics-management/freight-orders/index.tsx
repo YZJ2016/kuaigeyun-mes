@@ -683,17 +683,17 @@ const FreightOrdersPage: React.FC = () => {
           </Col>
           <Col span={8}>
             <Form.Item name="carrier_id" label={t('app.kuaizhizao.logistics.field.carrierName')}>
-              <CarrierSelectDropdown />
+              <CarrierSelectDropdown pageSize={20} selectedLabel={editingOrder?.carrier_name} />
             </Form.Item>
           </Col>
           <Col span={8}>
             <Form.Item name="vehicle_id" label={t('app.kuaizhizao.logistics.field.plateNumber')}>
-              <VehicleSelectDropdown />
+              <VehicleSelectDropdown pageSize={20} selectedLabel={editingOrder?.vehicle_plate} />
             </Form.Item>
           </Col>
           <Col span={8}>
             <Form.Item name="driver_id" label={t('app.kuaizhizao.logistics.field.driverName')}>
-              <DriverSelectDropdown />
+              <DriverSelectDropdown pageSize={20} selectedLabel={editingOrder?.driver_name} />
             </Form.Item>
           </Col>
           <Col span={8}>

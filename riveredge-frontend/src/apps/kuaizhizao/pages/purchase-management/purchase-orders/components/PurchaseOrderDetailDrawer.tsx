@@ -19,6 +19,10 @@ import {
 } from '../../../../../../components/layout-templates';
 import { UniLifecycleStepper } from '../../../../../../components/uni-lifecycle';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../../components/document-tracking-panel';
+import DocumentRelationDisplay, {
+  type DocumentRelationData,
+} from '../../../../../../components/document-relation-display';
+import { getDocumentRelations } from '../../../../services/document-relation';
 import { UniWorkflowActions } from '../../../../../../components/uni-workflow-actions';
 import { rowActionKind } from '../../../../../../components/uni-action';
 import {
@@ -50,7 +54,11 @@ import {
 } from '../../../sales-management/shared/documentFieldAlignment';
 import { OrderPaymentMilestonesReadOnly } from '../../../sales-management/shared/orderPaymentMilestonesFields';
 import { MarkerTag } from '../../../../../../constants/statusBadges';
-import { formatDateTimeBySiteSetting, formatCurrencyAmount, formatCurrencyPrice } from '../../../../../../utils/format';
+import { formatDateTimeBySiteSetting, formatCurrencyAmount, formatCurrencyPrice, formatQuantity } from '../../../../../../utils/format';
+import {
+  DocumentPushProgressBar,
+  ratioToPushProgressPercent,
+} from '../../../sales-management/shared/DocumentPushProgressBar';
 import { resolveSystemDictionaryItemLabel } from '../../../../../../utils/systemDictionaryI18n';
 import { useAuditRequired } from '../../../../../../hooks/useAuditRequired';
 import { useResourcePermissions } from '../../../../../../hooks/useResourcePermissions';
@@ -67,6 +75,30 @@ import {
 import { normalizePurchasePriceType } from '../../shared/purchasePriceType';
 
 const PURCHASE_ORDER_RESOURCE = 'kuaizhizao:purchase-order';
+const PURCHASE_ORDER_CHAIN_TYPES = new Set([
+  'incoming_inspection',
+  'payable',
+  'purchase_invoice',
+  'payment_application',
+  'payment',
+]);
+
+function purchaseOrderChainRelations(data: DocumentRelationData | null): DocumentRelationData | null {
+  if (!data) return null;
+  const upstream = (data.upstream_documents ?? []).filter((row) =>
+    PURCHASE_ORDER_CHAIN_TYPES.has(row.document_type),
+  );
+  const downstream = (data.downstream_documents ?? []).filter((row) =>
+    PURCHASE_ORDER_CHAIN_TYPES.has(row.document_type),
+  );
+  if (upstream.length === 0 && downstream.length === 0) return null;
+  return {
+    upstream_documents: upstream,
+    downstream_documents: downstream,
+    upstream_count: upstream.length,
+    downstream_count: downstream.length,
+  };
+}
 const PLACEHOLDER: PurchaseOrder = { id: 0 };
 const DETAIL_ITEMS_MIN_WIDTH = 1440;
 
@@ -231,6 +263,37 @@ export const PurchaseOrderDetailDrawer: React.FC<PurchaseOrderDetailDrawerProps>
     effective.id,
     trackingRefreshKey,
   );
+  const [chainRelations, setChainRelations] = useState<DocumentRelationData | null>(null);
+  const [chainError, setChainError] = useState(false);
+
+  useEffect(() => {
+    if (!open || !contentReady || !effective.id) {
+      setChainRelations(null);
+      setChainError(false);
+      return;
+    }
+    let cancelled = false;
+    setChainError(false);
+    void getDocumentRelations('purchase_order', effective.id)
+      .then((data) => {
+        if (!cancelled) setChainRelations(data);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setChainRelations(null);
+          setChainError(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, contentReady, effective.id, trackingRefreshKey]);
+
+  const chainDocuments = useMemo(
+    () => purchaseOrderChainRelations(chainRelations),
+    [chainRelations],
+  );
+  const executionLines = contentReady ? effective.items ?? [] : [];
 
   const lifecycle = useMemo(
     () => (contentReady ? getPurchaseOrderLifecycle(effective, auditRequired, t) : null),
@@ -541,6 +604,87 @@ export const PurchaseOrderDetailDrawer: React.FC<PurchaseOrderDetailDrawerProps>
         ) : showError ? null : (
           <div style={{ minHeight: 80 }} />
         )
+      }
+      supplementary={
+        contentReady && (executionLines.length > 0 || chainDocuments || chainError) ? (
+          <>
+            {executionLines.length > 0 ? (
+              <Table<PurchaseOrderItem>
+                size="small"
+                pagination={false}
+                rowKey="id"
+                dataSource={executionLines}
+                columns={[
+                  {
+                    title: t('app.kuaizhizao.purchaseOrder.col.materialCode'),
+                    dataIndex: 'material_code',
+                    width: 140,
+                    ellipsis: true,
+                  },
+                  {
+                    title: t('app.kuaizhizao.purchaseOrder.col.materialName'),
+                    dataIndex: 'material_name',
+                    ellipsis: true,
+                  },
+                  {
+                    title: t('app.kuaizhizao.purchaseOrder.col.orderedQty'),
+                    dataIndex: 'ordered_quantity',
+                    width: 120,
+                    align: 'right',
+                    render: (val: number, row: PurchaseOrderItem) => (
+                      <QuantityWithUnitDisplay quantity={val} unit={row.unit} />
+                    ),
+                  },
+                  {
+                    title: t('app.kuaizhizao.purchaseOrder.col.receivedQty'),
+                    dataIndex: 'received_quantity',
+                    width: 120,
+                    align: 'right',
+                    render: (val: number, row: PurchaseOrderItem) => (
+                      <QuantityWithUnitDisplay quantity={val} unit={row.unit} />
+                    ),
+                  },
+                  {
+                    title: t('app.kuaizhizao.purchaseOrder.col.lineReceiptProgress'),
+                    key: 'line_receipt_progress',
+                    width: 160,
+                    render: (_: unknown, row: PurchaseOrderItem) => {
+                      const ordered = Number(row.ordered_quantity ?? 0);
+                      const received = Number(row.received_quantity ?? 0);
+                      const percent = ratioToPushProgressPercent(received, ordered);
+                      return (
+                        <DocumentPushProgressBar
+                          percent={percent}
+                          tooltip={t('app.kuaizhizao.purchaseOrder.col.receiptProgressTip', {
+                            received: formatQuantity(received),
+                            ordered: formatQuantity(ordered),
+                            percent,
+                          })}
+                        />
+                      );
+                    },
+                  },
+                ]}
+              />
+            ) : null}
+            {chainError ? (
+              <Typography.Text type="danger">{t('common.loadFailed')}</Typography.Text>
+            ) : null}
+            {chainDocuments ? (
+              <div style={{ marginTop: executionLines.length > 0 ? 16 : 0 }}>
+                <div style={{ marginBottom: 8, fontWeight: 'bold' }}>
+                  {t('app.kuaizhizao.purchaseOrder.executionDocuments')}
+                </div>
+                <DocumentRelationDisplay framed={false} relations={chainDocuments} />
+              </div>
+            ) : null}
+          </>
+        ) : null
+      }
+      supplementaryTitle={
+        executionLines.length > 0
+          ? t('app.kuaizhizao.purchaseOrder.lineExecutionProgress')
+          : t('app.kuaizhizao.purchaseOrder.executionDocuments')
       }
       collaboration={
         contentReady && lifecycle && (lifecycle.mainStages ?? []).length > 0 ? (

@@ -16,8 +16,12 @@ export const PUSHED_DOCUMENT_LIST_PATHS: Record<string, string> = {
   sales_return: ROUTES.SALES_RETURNS,
   demand_computation: ROUTES.DEMAND_COMPUTATION,
   purchase_requisition: ROUTES.PURCHASE_REQUISITIONS,
+  purchase_inquiry: ROUTES.PURCHASE_INQUIRIES,
   purchase_order: ROUTES.PURCHASE_ORDERS,
+  purchase_receipt: ROUTES.WM_INBOUND,
+  receipt_notice: ROUTES.RECEIPT_NOTICES,
   purchase_return: ROUTES.PURCHASE_RETURNS,
+  payment_refund: '/apps/kuaicaiwu/finance-management/payment-refunds',
   payment_application: `${APP_BASE}/purchase-management/payment-applications`,
   sales_order: ROUTES.SALES_ORDERS,
   sales_forecast: ROUTES.SALES_FORECASTS,
@@ -28,6 +32,7 @@ export const PUSHED_DOCUMENT_LIST_PATHS: Record<string, string> = {
   receipt: `${APP_BASE}/finance-management/receipts`,
   delivery_project: `${APP_BASE}/delivery-project/projects`,
   sales_review: `${APP_BASE}/sales-management/sales-reviews`,
+  receipt_refund: '/apps/kuaicaiwu/finance-management/receipt-refunds',
 };
 
 /** 有独立详情页时优先深链到详情（无需再靠列表筛选） */
@@ -56,6 +61,12 @@ export function buildPushedDocumentNavigateUrl(doc: UniPushLinkedDocument): stri
   const detailBuilder = PUSHED_DOCUMENT_DETAIL_PATH_BUILDERS[docType];
   if (detailBuilder) {
     return detailBuilder(docId);
+  }
+
+  if (docType === 'receipt_refund') {
+    const refundPath = resolvePushedDocumentListPath(docType);
+    if (!refundPath) return null;
+    return `${refundPath}?highlight=${docId}`;
   }
 
   const listPath = resolvePushedDocumentListPath(docType);

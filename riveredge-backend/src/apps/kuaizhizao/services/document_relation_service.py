@@ -20,6 +20,7 @@ from apps.kuaizhizao.models.reporting_record import ReportingRecord
 from apps.kuaizhizao.models.sales_forecast import SalesForecast
 from apps.kuaizhizao.models.sales_order import SalesOrder
 from apps.kuaizhizao.models.quotation import Quotation
+from apps.kuaizhizao.models.sales_review import SalesReview
 from apps.kuaizhizao.models.sales_contract import SalesContract
 from apps.kuaizhizao.models.document_relation import DocumentRelation
 from apps.kuaizhizao.models.material_borrow import MaterialBorrow
@@ -1108,6 +1109,30 @@ class DocumentRelationService:
             upstream.append(_rel_doc("after_sales_ticket", ticket, "ticket_code"))
         return upstream
 
+    async def _get_sales_return_downstream(
+        self,
+        tenant_id: int,
+        return_id: int,
+    ) -> List[Dict[str, Any]]:
+        """销售退货下游：已生成的收款退款（沿现有出库/订单到收款再到退款的来源，不新开关系类型）。"""
+        from apps.kuaicaiwu.services.return_refund_bridge_service import ReturnRefundBridgeService
+
+        rows = await ReturnRefundBridgeService().list_refund_receipts_for_sales_return(
+            tenant_id, return_id
+        )
+        return [
+            {
+                "document_type": "receipt_refund",
+                "document_id": row["id"],
+                "document_code": row["code"],
+                "document_name": None,
+                "status": row.get("status"),
+                "created_at": None,
+            }
+            for row in rows
+            if row.get("id")
+        ]
+
     async def _get_shipment_notice_upstream(
         self,
         tenant_id: int,
@@ -2012,6 +2037,22 @@ class DocumentRelationService:
                         "status": ar.status if hasattr(ar, "status") else None,
                         "created_at": to_api_isoformat(ar.created_at) if ar.created_at else None,
                     })
+        if str(getattr(rc, "settlement_type", "") or "") == "refund":
+            from apps.kuaicaiwu.services.return_refund_bridge_service import ReturnRefundBridgeService
+
+            for row in await ReturnRefundBridgeService().list_sales_returns_for_refund_receipt(
+                tenant_id, receipt_id
+            ):
+                if not row.get("id"):
+                    continue
+                upstream.append({
+                    "document_type": "sales_return",
+                    "document_id": row["id"],
+                    "document_code": row.get("code"),
+                    "document_name": None,
+                    "status": row.get("status"),
+                    "created_at": None,
+                })
         return _dedupe_relation_documents(upstream)
 
     async def _get_payment_upstream(
@@ -2205,6 +2246,67 @@ class DocumentRelationService:
                         "status": wo.status,
                         "created_at": to_api_isoformat(wo.created_at) if wo.created_at else None
                     })
+
+        seen = {
+            (item.get("document_type"), item.get("document_id"))
+            for item in downstream
+        }
+
+        def _append_downstream(doc: Dict[str, Any]) -> None:
+            key = (doc.get("document_type"), doc.get("document_id"))
+            if not key[0] or key[1] in (None, 0) or key in seen:
+                return
+            seen.add(key)
+            downstream.append(doc)
+
+        direct_orders = await PurchaseOrder.filter(
+            tenant_id=tenant_id,
+            source_type="sales_forecast",
+            source_id=forecast_id,
+            deleted_at__isnull=True,
+        ).limit(10)
+        for po in direct_orders:
+            _append_downstream({
+                "document_type": "purchase_order",
+                "document_id": po.id,
+                "document_code": po.order_code,
+                "document_name": _order_display_name(po),
+                "status": po.status,
+                "created_at": to_api_isoformat(po.created_at) if po.created_at else None,
+            })
+
+        requisitions = await PurchaseRequisition.filter(
+            tenant_id=tenant_id,
+            source_type="sales_forecast",
+            source_id=forecast_id,
+            deleted_at__isnull=True,
+        ).limit(10)
+        for req in requisitions:
+            _append_downstream({
+                "document_type": "purchase_requisition",
+                "document_id": req.id,
+                "document_code": req.requisition_code,
+                "document_name": req.requisition_name,
+                "status": req.status,
+                "created_at": to_api_isoformat(req.created_at) if req.created_at else None,
+            })
+
+        rels = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="sales_forecast",
+            source_id=forecast_id,
+        ).limit(30)
+        for rel in rels:
+            if not rel.target_type or not rel.target_id:
+                continue
+            _append_downstream({
+                "document_type": rel.target_type,
+                "document_id": rel.target_id,
+                "document_code": rel.target_code,
+                "document_name": rel.target_name,
+                "status": None,
+                "created_at": to_api_isoformat(rel.created_at) if rel.created_at else None,
+            })
 
         return downstream
 
@@ -3054,6 +3156,21 @@ class DocumentRelationService:
                 "status": None,
                 "created_at": None,
             })
+        if quotation and quotation.sales_review_id:
+            review = await SalesReview.get_or_none(
+                tenant_id=tenant_id,
+                id=quotation.sales_review_id,
+                deleted_at__isnull=True,
+            )
+            if review:
+                downstream.append({
+                    "document_type": "sales_review",
+                    "document_id": review.id,
+                    "document_code": review.review_code,
+                    "document_name": None,
+                    "status": review.status,
+                    "created_at": to_api_isoformat(review.created_at) if review.created_at else None,
+                })
         return downstream
 
     async def _get_sales_contract_upstream(
@@ -4124,7 +4241,8 @@ def _build_document_relation_strategies() -> Dict[str, Any]:
 
     async def strat_sales_return(svc: DocumentRelationService, tenant_id: int, document_id: int):
         upstream_documents = await svc._get_sales_return_upstream(tenant_id, document_id)
-        return upstream_documents, []
+        downstream_documents = await svc._get_sales_return_downstream(tenant_id, document_id)
+        return upstream_documents, downstream_documents
 
     async def strat_payable(svc: DocumentRelationService, tenant_id: int, document_id: int):
         upstream_documents = await svc._get_payable_upstream(tenant_id, document_id)

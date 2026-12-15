@@ -1873,8 +1873,8 @@ const FinishedGoodsInspectionPage: React.FC = () => {
         disposalLoading={disposalLoading}
         canReadNcLedger={canReadNcLedger}
         ledgerQueryParam="finished_goods_inspection_id"
-        createDefectBatch={(inspectionId, lines) =>
-          qualityApi.finishedGoodsInspection.createDefectBatch(inspectionId, { lines })
+        createDefectBatch={(inspectionId, payload) =>
+          qualityApi.finishedGoodsInspection.createDefectBatch(inspectionId, payload)
         }
       />
 

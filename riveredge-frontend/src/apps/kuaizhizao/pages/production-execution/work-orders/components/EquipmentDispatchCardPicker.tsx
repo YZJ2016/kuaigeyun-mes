@@ -130,6 +130,12 @@ export interface EquipmentDispatchCardPickerProps {
 
   dispatchOperationId?: number;
 
+  /** 关键字交给调用方远端查询，不再在已加载列表里本地过滤 */
+
+  remoteSearch?: boolean;
+
+  onKeywordChange?: (keyword: string) => void;
+
 }
 
 
@@ -310,6 +316,10 @@ const EquipmentDispatchCardPicker: React.FC<EquipmentDispatchCardPickerProps> = 
 
   dispatchOperationId,
 
+  remoteSearch = false,
+
+  onKeywordChange,
+
 }) => {
 
   const { t } = useTranslation();
@@ -399,7 +409,7 @@ const EquipmentDispatchCardPicker: React.FC<EquipmentDispatchCardPickerProps> = 
 
       const name = String(row.name ?? snap?.name ?? '').toLowerCase();
 
-      if (q && !code.includes(q) && !name.includes(q)) {
+      if (!remoteSearch && q && !code.includes(q) && !name.includes(q)) {
 
         return false;
 
@@ -511,6 +521,8 @@ const EquipmentDispatchCardPicker: React.FC<EquipmentDispatchCardPickerProps> = 
 
     occupancyFilters,
 
+    remoteSearch,
+
     snapshotsById,
 
     statusFilter,
@@ -529,7 +541,7 @@ const EquipmentDispatchCardPicker: React.FC<EquipmentDispatchCardPickerProps> = 
 
 
 
-  if (loading) {
+  if (loading && !remoteSearch) {
 
     return (
 
@@ -545,7 +557,7 @@ const EquipmentDispatchCardPicker: React.FC<EquipmentDispatchCardPickerProps> = 
 
 
 
-  if (!equipmentList.length) {
+  if (!remoteSearch && !equipmentList.length) {
 
     return <Empty description={t('app.kuaizhizao.workOrder.equipmentDispatchPreview.noCapableEquipment')} />;
 
@@ -595,7 +607,15 @@ const EquipmentDispatchCardPicker: React.FC<EquipmentDispatchCardPickerProps> = 
 
             value={keyword}
 
-            onChange={(e) => setKeyword(e.target.value)}
+            onChange={(e) => {
+
+              const next = e.target.value;
+
+              setKeyword(next);
+
+              onKeywordChange?.(next);
+
+            }}
 
           />
 
@@ -731,7 +751,7 @@ const EquipmentDispatchCardPicker: React.FC<EquipmentDispatchCardPickerProps> = 
 
       ) : null}
 
-      <Spin spinning={snapshotsLoading}>
+      <Spin spinning={snapshotsLoading || (remoteSearch && loading)}>
 
         <div
 

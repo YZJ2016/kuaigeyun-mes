@@ -51,7 +51,7 @@ async function fetchUsers(keyword?: string, currentUser?: CurrentUser | null): P
   if (useFullList) {
     const response = await getUserList({
       page: 1,
-      page_size: 200,
+      page_size: 20,
       keyword,
       ...commonFilters,
     });
@@ -59,7 +59,7 @@ async function fetchUsers(keyword?: string, currentUser?: CurrentUser | null): P
   }
   const response = await searchUserDisplay({
     page: 1,
-    page_size: 200,
+    page_size: 20,
     keyword,
     ...commonFilters,
   });

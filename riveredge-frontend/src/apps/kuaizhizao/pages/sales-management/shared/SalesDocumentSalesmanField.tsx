@@ -1,38 +1,66 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ProForm } from '@ant-design/pro-components';
 import { Form as AntForm, Input } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
-import type { User } from '../../../../../services/user';
+import { resolveUserDisplay, searchUserDisplay } from '../../../../../services/user';
 import { normalizeUserDisplayName } from '../../../../../utils/userDisplay';
 
-/** 销售单据归属业务员：下拉选人，无匹配选项时用 salesman_name 回显 */
+/** 销售单据归属业务员：远端每次 20 条，已选名称用单据保存的姓名。 */
 export const SalesDocumentSalesmanField: React.FC<{
-  userList: User[];
-  loading: boolean;
   label: string;
-}> = ({ userList, loading, label }) => {
+}> = ({ label }) => {
   const { t } = useTranslation();
   const form = AntForm.useFormInstance();
   const salesmanId = AntForm.useWatch('salesman_id', form);
   const salesmanName = AntForm.useWatch('salesman_name', form);
+  const [options, setOptions] = useState<Array<{ value: number; label: string }>>([]);
+  const [loading, setLoading] = useState(false);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const salesmanIdRef = useRef(salesmanId);
+  const salesmanNameRef = useRef(salesmanName);
+  salesmanIdRef.current = salesmanId;
+  salesmanNameRef.current = salesmanName;
 
-  const options = useMemo(() => {
-    const base = userList.map((u) => ({
-      value: Number(u.id),
-      label: normalizeUserDisplayName(u.full_name || u.username),
-    }));
-    const sid =
-      salesmanId != null && salesmanId !== '' && Number.isFinite(Number(salesmanId))
-        ? Number(salesmanId)
-        : NaN;
-    if (Number.isFinite(sid) && !base.some((o) => o.value === sid)) {
-      const fallbackLabel =
-        normalizeUserDisplayName(salesmanName) || t('app.kuaizhizao.quotation.userFallback', { id: sid });
-      return [{ value: sid, label: fallbackLabel }, ...base];
+  const loadSalesmen = useCallback(async (keyword: string) => {
+    setLoading(true);
+    try {
+      const res = await searchUserDisplay({
+        page: 1,
+        page_size: 20,
+        is_active: true,
+        keyword: keyword.trim() || undefined,
+      });
+      const next = (res.items || []).map((user) => ({
+        value: Number(user.id),
+        label: normalizeUserDisplayName(user.full_name || user.username || user.label),
+      }));
+      const sid = Number(salesmanIdRef.current);
+      if (Number.isFinite(sid) && sid > 0) {
+        const snapshot = normalizeUserDisplayName(salesmanNameRef.current);
+        const existing = next.find((option) => option.value === sid);
+        if (snapshot) {
+          if (existing) existing.label = snapshot;
+          else next.unshift({ value: sid, label: snapshot });
+        } else if (!existing) {
+          const resolved = await resolveUserDisplay({ user_ids: [sid] });
+          const resolvedLabel = normalizeUserDisplayName(
+            resolved[0]?.full_name || resolved[0]?.label || resolved[0]?.username,
+          );
+          if (resolvedLabel) next.unshift({ value: sid, label: resolvedLabel });
+        }
+      }
+      setOptions(next);
+    } catch {
+      setOptions([]);
+    } finally {
+      setLoading(false);
     }
-    return base;
-  }, [userList, salesmanId, salesmanName, t]);
+  }, []);
+
+  useEffect(() => {
+    void loadSalesmen('');
+  }, [loadSalesmen, salesmanId, salesmanName]);
 
   return (
     <>
@@ -46,10 +74,17 @@ export const SalesDocumentSalesmanField: React.FC<{
         <UniDropdown
           placeholder={t('field.customer.salesmanPlaceholder')}
           showSearch
+          filterOption={false}
           allowClear
           loading={loading}
           style={{ width: '100%' }}
           options={options}
+          onSearch={(text) => {
+            if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+            searchTimerRef.current = setTimeout(() => {
+              void loadSalesmen(text);
+            }, 300);
+          }}
           onChange={(_val, opt: { label?: string }) => {
             form.setFieldsValue({ salesman_name: opt?.label });
           }}

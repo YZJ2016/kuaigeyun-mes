@@ -2455,20 +2455,17 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     // 备注已展示在基本信息区，不再 supplementary 重复
     if (currentOrder.outbound_type === 'sales_delivery' && currentOrder.id) {
       nodes.push(
-        <div key="oqc" style={{ marginTop: nodes.length > 0 ? 16 : undefined }}>
-          <Typography.Text strong style={{ display: 'block', marginBottom: 8 }}>
-            {t('app.kuaizhizao.warehouseOutbound.section.oqc')}
-          </Typography.Text>
-          <LinkedOqcPanel
-            salesDeliveryId={currentOrder.id}
-            active={detailDrawerVisible}
-            onNavigate={(path) => {
-              setDetailDrawerVisible(false);
-              setCurrentOrder(null);
-              navigate(path);
-            }}
-          />
-        </div>,
+        <LinkedOqcPanel
+          key="oqc"
+          salesDeliveryId={currentOrder.id}
+          active={detailDrawerVisible}
+          sectionTitle={t('app.kuaizhizao.warehouseOutbound.section.oqc')}
+          onNavigate={(path) => {
+            setDetailDrawerVisible(false);
+            setCurrentOrder(null);
+            navigate(path);
+          }}
+        />,
       );
     }
     const base = nodes.length === 0 ? undefined : <>{nodes}</>;

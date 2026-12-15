@@ -592,9 +592,7 @@ const ReceiptNoticesPage: React.FC = () => {
     }
   }, [messageApi, selectedNoticesForBatch, t]);
 
-  const canPushPurchaseReceiptToolbar = !!selectedNoticeForToolbar
-    && selectedNoticeForToolbar.capabilities?.withdraw?.allowed === true
-    && !selectedNoticeForToolbar.purchase_receipt_id;
+  const canPushPurchaseReceiptToolbar = selectedNoticeForToolbar?.capabilities?.notify?.allowed === true;
 
   const toolbarPushDisabledReason = useMemo(() => {
     const base = buildUniPushToolbarDisabledReason(t, {
@@ -603,13 +601,8 @@ const ReceiptNoticesPage: React.FC = () => {
     });
     if (base) return base;
     if (selectedNoticeForToolbar && !canPushPurchaseReceiptToolbar) {
-      if (selectedNoticeForToolbar.purchase_receipt_id) {
-        return t('app.kuaizhizao.receiptNotice.capability.notify.already_notified', {
-          defaultValue: '该收货通知单已关联采购入库单',
-        });
-      }
       return receiptNoticeCapabilityReasonMessage(
-        selectedNoticeForToolbar.capabilities?.withdraw?.reason,
+        selectedNoticeForToolbar.capabilities?.notify?.reason,
         t,
       ) || t('components.uniPush.disabled.unavailable');
     }
@@ -618,14 +611,10 @@ const ReceiptNoticesPage: React.FC = () => {
 
   const toolbarPushMenuItems = useMemo(() => {
     const pushBlockedReason = selectedNoticeForToolbar && !canPushPurchaseReceiptToolbar
-      ? (selectedNoticeForToolbar.purchase_receipt_id
-        ? t('app.kuaizhizao.receiptNotice.capability.notify.already_notified', {
-          defaultValue: '该收货通知单已关联采购入库单',
-        })
-        : receiptNoticeCapabilityReasonMessage(
-            selectedNoticeForToolbar.capabilities?.withdraw?.reason,
-            t,
-          ))
+      ? receiptNoticeCapabilityReasonMessage(
+          selectedNoticeForToolbar.capabilities?.notify?.reason,
+          t,
+        )
       : undefined;
     return buildUniPushMenuItems([
       {

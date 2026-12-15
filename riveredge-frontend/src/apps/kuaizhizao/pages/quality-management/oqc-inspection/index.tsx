@@ -517,6 +517,19 @@ const OQCInspectionPage: React.FC = () => {
     }
   }, [loadOqcFieldValuesForDetail]);
 
+  useEffect(() => {
+    if (isFormPage || !oqcPerms.canRead) return;
+    const id = Number(oqcInspectionIdFromQuery);
+    if (!Number.isFinite(id) || id <= 0) return;
+    let cancelled = false;
+    void qualityImprovementApi.oqc.get(id).then((row) => {
+      if (!cancelled && row) handleDetail(row);
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [handleDetail, isFormPage, oqcInspectionIdFromQuery, oqcPerms.canRead]);
+
   const executeRevokeConduct = useCallback(async (record: OQCInspection) => {
     await qualityImprovementApi.oqc.revokeConduct(Number(record.id));
           messageApi.success(t('app.kuaizhizao.quality.common.messages.revokeConductSuccess'));

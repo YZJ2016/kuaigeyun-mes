@@ -1,7 +1,7 @@
 /**
  * 售后派工/回访/维修：按来源类型下拉选择来源单据，回填 source_id + source_code。
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Form, Input, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { afterSalesTicketApi } from '../../../services/after-sales-ticket';
@@ -35,8 +35,14 @@ type Props = {
 export async function loadAfterSalesSourceOptions(
   sourceType: AfterSalesSourceKind,
   customerId?: number | null,
+  keyword?: string,
 ): Promise<SourceOption[]> {
-  const params = { skip: 0, limit: 100, customer_id: customerId || undefined };
+  const params = {
+    skip: 0,
+    limit: 20,
+    customer_id: customerId || undefined,
+    keyword: keyword?.trim() || undefined,
+  };
   if (sourceType === 'install_execution') {
     const res = await installExecutionApi.list(params);
     return (res.data ?? []).map((row) => ({
@@ -85,7 +91,10 @@ export const AfterSalesSourceDocumentSelect: React.FC<Props> = ({
   const sourceType = fixedSourceType ?? watchedType;
   const [options, setOptions] = useState<SourceOption[]>([]);
   const [loading, setLoading] = useState(false);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const allowedKey = allowedTypes.join(',');
+  const sourceId = Form.useWatch(sourceIdField, form);
+  const sourceCode = Form.useWatch(sourceCodeField, form);
 
   useEffect(() => {
     if (hideTypeSelect && fixedSourceType) {
@@ -102,7 +111,13 @@ export const AfterSalesSourceDocumentSelect: React.FC<Props> = ({
     setLoading(true);
     void loadAfterSalesSourceOptions(sourceType, customerId)
       .then((rows) => {
-        if (!cancelled) setOptions(rows);
+        if (cancelled) return;
+        const selectedId = Number(sourceId);
+        const code = String(sourceCode ?? '').trim();
+        if (Number.isFinite(selectedId) && selectedId > 0 && code && !rows.some((row) => row.value === selectedId)) {
+          rows = [{ value: selectedId, code, label: code }, ...rows];
+        }
+        setOptions(rows);
       })
       .catch(() => {
         if (!cancelled) setOptions([]);
@@ -113,7 +128,7 @@ export const AfterSalesSourceDocumentSelect: React.FC<Props> = ({
     return () => {
       cancelled = true;
     };
-  }, [allowedKey, customerId, sourceType]);
+  }, [allowedKey, customerId, sourceCode, sourceId, sourceType]);
 
   const selectOptions = options.map((option) => {
     const state = optionStateById?.[option.value];
@@ -169,8 +184,31 @@ export const AfterSalesSourceDocumentSelect: React.FC<Props> = ({
         <Select
           allowClear
           showSearch
-          optionFilterProp="label"
+          filterOption={false}
           loading={loading}
+          onSearch={(text) => {
+            if (!sourceType) return;
+            if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+            searchTimerRef.current = setTimeout(() => {
+              setLoading(true);
+              void loadAfterSalesSourceOptions(sourceType, customerId, text)
+                .then((rows) => {
+                  const selectedId = Number(sourceId);
+                  const code = String(sourceCode ?? '').trim();
+                  if (
+                    Number.isFinite(selectedId) &&
+                    selectedId > 0 &&
+                    code &&
+                    !rows.some((row) => row.value === selectedId)
+                  ) {
+                    rows = [{ value: selectedId, code, label: code }, ...rows];
+                  }
+                  setOptions(rows);
+                })
+                .catch(() => setOptions([]))
+                .finally(() => setLoading(false));
+            }, 300);
+          }}
           disabled={!sourceType}
           placeholder={
             sourceType

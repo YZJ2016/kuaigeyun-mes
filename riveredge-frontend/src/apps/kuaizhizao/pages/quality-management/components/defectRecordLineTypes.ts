@@ -33,6 +33,12 @@ export type InspectionDefectLinePayload = {
   product_line_code?: string;
 };
 
+export type InspectionDefectBatchPayload = {
+  lines: InspectionDefectLinePayload[];
+  document_by: number;
+  document_date: string;
+};
+
 export function createEmptyDefectLine(
   quantity = 0,
   defaultDisposition = 'quarantine',

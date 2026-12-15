@@ -47,7 +47,6 @@ import { openFinancePullFormPage, readFinancePullDraft } from '../shared/finance
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { FinanceVoucherDetailDrawer } from '../shared/FinanceVoucherDetailDrawer';
-import { resolveAdvancePayeeName } from '../shared/PaymentAdvancePayeeField';
 import { PaymentVoucherFormBody } from '../shared/PaymentVoucherFormBody';
 import {
   toPaymentRemediationSnapshot,
@@ -66,8 +65,6 @@ import {
   applyPaymentHeaderAmountToPullLines,
 } from '../shared/usePaymentVoucherFormLinePull';
 import { usePaymentVoucherFormPrepaymentOffsetLines } from '../shared/usePaymentVoucherFormPrepaymentOffsetLines';
-import { loadUserFormReferenceOptions } from '../../../../../utils/documentFormReferenceLoad';
-import { useQuery } from '@tanstack/react-query';
 import {
   EMPLOYEE_ADVANCE_PAYMENT_METHOD,
   isEmployeeAdvancePaymentMethod,
@@ -322,11 +319,6 @@ const PaymentsPage: React.FC = () => {
 
   const paymentMethodOptions = useMemo(() => getPaymentMethodOptions(t), [t]);
   const paymentSettlementTypeOptions = useMemo(() => getPaymentSettlementTypeOptions(t), [t]);
-  const { data: advancePayeeUserOptions = [] } = useQuery({
-    queryKey: ['payment-advance-payee-users'],
-    queryFn: () => loadUserFormReferenceOptions(),
-    staleTime: 60_000,
-  });
 
   useEffect(() => {
     const load = async () => {
@@ -417,7 +409,7 @@ const PaymentsPage: React.FC = () => {
     const payeeId = Number(values.advance_payee_id);
     return {
       advance_payee_id: Number.isFinite(payeeId) && payeeId > 0 ? payeeId : undefined,
-      advance_payee_name: resolveAdvancePayeeName(values.advance_payee_id, advancePayeeUserOptions),
+      advance_payee_name: String(values.advance_payee_name ?? '').trim() || undefined,
     };
   };
 
@@ -1740,6 +1732,7 @@ const PaymentsPage: React.FC = () => {
     counterparty_bank_name: detail.counterparty_bank_name,
     counterparty_bank_account: detail.counterparty_bank_account,
     advance_payee_id: detail.advance_payee_id,
+    advance_payee_name: detail.advance_payee_name,
     notes: detail.notes,
     attachments: mapAttachmentsToUploadList(
       detail.attachments as Parameters<typeof mapAttachmentsToUploadList>[0],

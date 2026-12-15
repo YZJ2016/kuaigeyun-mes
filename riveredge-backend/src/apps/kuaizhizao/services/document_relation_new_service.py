@@ -9,8 +9,10 @@ Date: 2025-01-14
 """
 
 import asyncio
+from dataclasses import dataclass
+from decimal import Decimal
 from typing import List, Dict, Any, Optional, Tuple
-from datetime import datetime
+from datetime import date, datetime
 from loguru import logger
 
 from infra.models.user import User
@@ -46,6 +48,99 @@ def _relation_key(source_type: str, source_id: int, target_type: str, target_id:
 # 与 DocumentRelationResponse 中 code/name 字段长度上限一致，防止校验失败导致整批推导关联被丢弃
 _DERIVED_DOC_CODE_MAX_LEN = 50
 _DERIVED_DOC_NAME_MAX_LEN = 200
+
+# 对端头字段：只读模型上真实存在的第一列。不含 created_at，缺列保持空，不把金额写成 0。
+_PEER_STATUS_FIELDS = ("status", "computation_status")
+_PEER_DATE_FIELDS = (
+    "document_date",
+    "order_date",
+    "business_date",
+    "application_date",
+    "invoice_date",
+    "payment_date",
+    "receipt_date",
+    "quotation_date",
+    "contract_date",
+    "notice_date",
+    "requisition_date",
+    "delivery_time",
+    "receipt_time",
+    "return_time",
+    "inspection_time",
+)
+_PEER_QUANTITY_FIELDS = ("total_quantity", "inspection_quantity", "quantity")
+_PEER_AMOUNT_FIELDS = ("total_amount", "total_request_amount")
+_PEER_PROJECTION_FIELDS = (
+    _PEER_STATUS_FIELDS + _PEER_DATE_FIELDS + _PEER_QUANTITY_FIELDS + _PEER_AMOUNT_FIELDS
+)
+
+
+def _row_field_names(row: Any) -> set[str]:
+    meta = getattr(row, "_meta", None)
+    fields_map = getattr(meta, "fields_map", None)
+    if isinstance(fields_map, dict) and fields_map:
+        return set(fields_map)
+    data = getattr(row, "__dict__", None)
+    if isinstance(data, dict):
+        return {key for key in data if not str(key).startswith("_")}
+    return set()
+
+
+def _designated_value(row: Any, names: Tuple[str, ...]) -> Any:
+    fields = _row_field_names(row)
+    for name in names:
+        if name in fields:
+            return getattr(row, name, None)
+    return None
+
+
+def _peer_date_text(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return to_api_isoformat(value)
+    if isinstance(value, date):
+        return value.isoformat()
+    return None
+
+
+def _peer_decimal(value: Any) -> Optional[Decimal]:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, Decimal):
+        return value
+    if isinstance(value, (int, float)):
+        return Decimal(str(value))
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        return Decimal(text)
+    return None
+
+
+def project_peer_document(row: Any) -> Dict[str, Any]:
+    """从对端单据头读取状态、业务日期、数量、金额。没有该列则为空。"""
+    status = _designated_value(row, _PEER_STATUS_FIELDS)
+    if isinstance(status, str):
+        status = status.strip() or None
+    elif status is not None:
+        status = str(status)
+    return {
+        "document_status": status,
+        "document_date": _peer_date_text(_designated_value(row, _PEER_DATE_FIELDS)),
+        "document_quantity": _peer_decimal(_designated_value(row, _PEER_QUANTITY_FIELDS)),
+        "document_amount": _peer_decimal(_designated_value(row, _PEER_AMOUNT_FIELDS)),
+    }
+
+
+@dataclass(frozen=True)
+class _PeerSnapshot:
+    is_deleted: bool
+    document_status: Optional[str] = None
+    document_date: Optional[str] = None
+    document_quantity: Optional[Decimal] = None
+    document_amount: Optional[Decimal] = None
 
 
 def _derived_to_response(
@@ -187,7 +282,8 @@ class DocumentRelationNewService:
         self,
         tenant_id: int,
         document_type: str,
-        document_id: int
+        document_id: int,
+        current_user: Optional[User] = None,
     ) -> DocumentRelationListResponse:
         """
         获取单据的关联关系（上游和下游单据）
@@ -355,10 +451,10 @@ class DocumentRelationNewService:
 
         upstream_responses, downstream_responses = await asyncio.gather(
             self._enrich_relations_deleted_flags(
-                tenant_id, upstream_responses, side="upstream"
+                tenant_id, upstream_responses, side="upstream", current_user=current_user
             ),
             self._enrich_relations_deleted_flags(
-                tenant_id, downstream_responses, side="downstream"
+                tenant_id, downstream_responses, side="downstream", current_user=current_user
             ),
         )
 
@@ -367,15 +463,26 @@ class DocumentRelationNewService:
             downstream=downstream_responses,
         )
 
-    async def _batch_peer_deleted_flags(
+    def _relation_model_registry(self) -> Dict[str, tuple]:
+        from core.services.document_tracking_service import DOCUMENT_MODEL_REGISTRY
+
+        registry = dict(DOCUMENT_MODEL_REGISTRY())
+        if "payment_application" not in registry:
+            from apps.kuaizhizao.models.payment_application import PaymentApplication
+
+            registry["payment_application"] = (PaymentApplication, "application_code")
+        if "receipt_refund" not in registry and "receipt" in registry:
+            registry["receipt_refund"] = registry["receipt"]
+        return registry
+
+    async def _batch_peer_snapshots(
         self,
         tenant_id: int,
         peers: List[Tuple[str, int]],
-    ) -> Dict[Tuple[str, int], bool]:
-        """按单据类型批量判断对端是否已删/不存在（替代逐条 DocumentTracking 查询）。"""
+    ) -> Dict[Tuple[str, int], _PeerSnapshot]:
+        """按单据类型一次读取对端删除标记和头字段，不按单据再请求详情。"""
         if not peers:
             return {}
-        from core.services.document_tracking_service import DOCUMENT_MODEL_REGISTRY
 
         by_type: Dict[str, set] = {}
         for doc_type, doc_id in peers:
@@ -384,51 +491,65 @@ class DocumentRelationNewService:
             by_type.setdefault(str(doc_type), set()).add(int(doc_id))
 
         alive: set = set()
-        registry = DOCUMENT_MODEL_REGISTRY()
+        projections: Dict[Tuple[str, int], Dict[str, Any]] = {}
+        registry = self._relation_model_registry()
 
         async def _load(doc_type: str, ids: set) -> None:
             reg = registry.get(doc_type)
             if not reg:
-                # 无注册表项时与单条 resolve 一致：不标删除
                 for i in ids:
                     alive.add((doc_type, int(i)))
                 return
             model, _code_field = reg
+            field_names = set(model._meta.fields_map)
+            only_fields = ["id"]
+            for name in ("deleted_at", "category", *_PEER_PROJECTION_FIELDS):
+                if name in field_names and name not in only_fields:
+                    only_fields.append(name)
             try:
                 if doc_type == "sales_invoice":
                     rows = await model.filter(
                         tenant_id=tenant_id, id__in=list(ids), category="OUT"
-                    ).only("id", "deleted_at", "category")
+                    ).only(*only_fields)
                 elif doc_type in ("receipt", "payment", "purchase_invoice"):
                     rows = await model.filter(
                         tenant_id=tenant_id, id__in=list(ids), deleted_at__isnull=True
-                    ).only("id")
+                    ).only(*only_fields)
                     for row in rows:
-                        alive.add((doc_type, int(row.id)))
+                        key = (doc_type, int(row.id))
+                        alive.add(key)
+                        projections[key] = project_peer_document(row)
                     return
                 else:
                     rows = await model.filter(
                         tenant_id=tenant_id, id__in=list(ids)
-                    ).only("id", "deleted_at")
+                    ).only(*only_fields)
             except Exception:
                 return
             for row in rows:
+                key = (doc_type, int(row.id))
                 if getattr(row, "deleted_at", None):
+                    projections[key] = project_peer_document(row)
                     continue
                 if doc_type == "sales_invoice" and getattr(row, "category", None) != "OUT":
                     continue
-                alive.add((doc_type, int(row.id)))
+                alive.add(key)
+                projections[key] = project_peer_document(row)
 
         if by_type:
             await asyncio.gather(*[_load(t, ids) for t, ids in by_type.items()])
 
-        out: Dict[Tuple[str, int], bool] = {}
+        out: Dict[Tuple[str, int], _PeerSnapshot] = {}
         for doc_type, doc_id in peers:
             key = (str(doc_type), int(doc_id))
-            if doc_type == "reporting_timeline":
-                out[key] = False
-            else:
-                out[key] = key not in alive
+            projected = projections.get(key) or {}
+            out[key] = _PeerSnapshot(
+                is_deleted=False if doc_type == "reporting_timeline" else key not in alive,
+                document_status=projected.get("document_status"),
+                document_date=projected.get("document_date"),
+                document_quantity=projected.get("document_quantity"),
+                document_amount=projected.get("document_amount"),
+            )
         return out
 
     async def _enrich_relations_deleted_flags(
@@ -437,8 +558,9 @@ class DocumentRelationNewService:
         rows: List[DocumentRelationResponse],
         *,
         side: str,
+        current_user: Optional[User] = None,
     ) -> List[DocumentRelationResponse]:
-        """为关联列表补齐对端 is_deleted（与追溯节点语义一致）。"""
+        """为关联列表补齐对端删除标记、头字段，以及当前用户是否可打开详情。"""
         if not rows:
             return rows
         peers: List[Tuple[str, int]] = []
@@ -447,20 +569,38 @@ class DocumentRelationNewService:
                 peers.append((r.source_type, int(r.source_id)))
             else:
                 peers.append((r.target_type, int(r.target_id)))
-        deleted_map = await self._batch_peer_deleted_flags(tenant_id, peers)
-        return [
-            r.model_copy(
-                update={
-                    "is_deleted": bool(
-                        deleted_map.get(
-                            (peers[i][0], peers[i][1]),
-                            True,
-                        )
-                    )
-                }
+        snapshots = await self._batch_peer_snapshots(tenant_id, peers)
+        type_list = list({peer_type for peer_type, _peer_id in peers})
+        readable: set[str] = set()
+        if current_user is not None and type_list:
+            from apps.kuaizhizao.utils.document_chain_read_access import (
+                user_can_read_document_type,
             )
-            for i, r in enumerate(rows)
-        ]
+
+            flags = await asyncio.gather(
+                *[
+                    user_can_read_document_type(current_user, tenant_id, doc_type)
+                    for doc_type in type_list
+                ]
+            )
+            readable = {doc_type for doc_type, ok in zip(type_list, flags) if ok}
+        enriched: List[DocumentRelationResponse] = []
+        for index, row in enumerate(rows):
+            key = peers[index]
+            snap = snapshots.get(key) or _PeerSnapshot(is_deleted=True)
+            enriched.append(
+                row.model_copy(
+                    update={
+                        "is_deleted": snap.is_deleted,
+                        "document_status": snap.document_status,
+                        "document_date": snap.document_date,
+                        "document_quantity": snap.document_quantity,
+                        "document_amount": snap.document_amount,
+                        "can_open": (not snap.is_deleted) and key[0] in readable,
+                    }
+                )
+            )
+        return enriched
 
     async def _cached_get_relations(
         self,
