@@ -217,6 +217,7 @@ class OtherIncomeResponse(BaseSchema):
 class OtherExpenseResponse(BaseSchema):
     id: int
     expense_code: str
+    print_count: int = 0
     source_type: Optional[str] = None
     source_id: Optional[int] = None
     source_code: Optional[str] = None

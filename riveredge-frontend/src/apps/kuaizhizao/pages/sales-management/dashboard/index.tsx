@@ -122,7 +122,7 @@ const SalesDashboard: React.FC = () => {
   );
 
   const { data: followUpsData, loading: followUpsLoading } = useDashboardRequest(
-    () => customerFollowUpApi.list({ limit: 6 }),
+    () => customerFollowUpApi.list({ limit: 6, latest_per_customer: false }),
     'kz:sales-dashboard:follow-ups',
   );
 

@@ -8531,19 +8531,197 @@ class SalesOrderService:
             ],
         )
 
+    @staticmethod
+    def _explicit_sales_order_item_id(value: Any) -> Optional[int]:
+        if value is None:
+            return None
+        item_id = int(value)
+        if item_id <= 0:
+            return None
+        return item_id
+
+    @staticmethod
+    def _header_supplement_lines(lines: Sequence[dict]) -> Optional[list[dict]]:
+        """表头挂本单、且明细都没有订单行 id 时返回这些明细。
+
+        任一明细已经写了订单行 id 时不在这里补：本单行由按行查询带出，其他订单行整单不混入。
+        没有明细行时不补。
+        """
+        if not lines:
+            return None
+        for line in lines:
+            if SalesOrderService._explicit_sales_order_item_id(line.get("sales_order_item_id")) is not None:
+                return None
+        return list(lines)
+
+    async def _sales_order_material_shipments(
+        self, tenant_id: int, sales_order_id: int
+    ) -> list:
+        """物料页发货通知、销售出库，以及发货进度里的销售出库，共用这一结果。"""
+        from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
+        from apps.kuaizhizao.models.shipment_notice import ShipmentNotice
+        from apps.kuaizhizao.models.shipment_notice_item import ShipmentNoticeItem
+        from apps.kuaizhizao.schemas.sales_order import SalesOrderMaterialShipmentRow
+
+        live_rows = await SalesOrderItem.filter(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+            deleted_at__isnull=True,
+        ).values("id")
+        live_ids = [int(row["id"]) for row in live_rows]
+
+        notice_line_rows: list[dict] = []
+        if live_ids:
+            notice_line_rows = await ShipmentNoticeItem.filter(
+                tenant_id=tenant_id,
+                sales_order_item_id__in=live_ids,
+            ).values(
+                "notice_id",
+                "sales_order_item_id",
+                "material_id",
+                "material_code",
+                "material_name",
+                "notice_quantity",
+            )
+        linked_notice_ids = {int(row["notice_id"]) for row in notice_line_rows}
+        notice_headers = await ShipmentNotice.filter(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+            deleted_at__isnull=True,
+        ).values("id", "notice_code", "status", "planned_ship_date")
+        notice_by_id = {int(row["id"]): row for row in notice_headers}
+        extra_notice_ids = [nid for nid in notice_by_id if nid not in linked_notice_ids]
+        if extra_notice_ids:
+            extra_notice_lines = await ShipmentNoticeItem.filter(
+                tenant_id=tenant_id,
+                notice_id__in=extra_notice_ids,
+            ).values(
+                "notice_id",
+                "sales_order_item_id",
+                "material_id",
+                "material_code",
+                "material_name",
+                "notice_quantity",
+            )
+            grouped_notices: dict[int, list[dict]] = defaultdict(list)
+            for row in extra_notice_lines:
+                grouped_notices[int(row["notice_id"])].append(row)
+            for notice_id in extra_notice_ids:
+                accepted = self._header_supplement_lines(grouped_notices.get(notice_id, []))
+                if accepted:
+                    notice_line_rows.extend(accepted)
+
+        missing_notice_ids = [
+            nid for nid in {int(row["notice_id"]) for row in notice_line_rows} if nid not in notice_by_id
+        ]
+        if missing_notice_ids:
+            more_notices = await ShipmentNotice.filter(
+                tenant_id=tenant_id,
+                id__in=missing_notice_ids,
+                deleted_at__isnull=True,
+            ).values("id", "notice_code", "status", "planned_ship_date")
+            for row in more_notices:
+                notice_by_id[int(row["id"])] = row
+
+        shipments: list[SalesOrderMaterialShipmentRow] = []
+        for row in notice_line_rows:
+            header = notice_by_id.get(int(row["notice_id"]))
+            if header is None:
+                continue
+            shipments.append(SalesOrderMaterialShipmentRow(
+                document_type="shipment_notice",
+                document_id=int(header["id"]),
+                document_code=header["notice_code"] or "",
+                status=header["status"] or "",
+                sales_order_item_id=row["sales_order_item_id"],
+                material_id=row["material_id"],
+                material_code=row["material_code"] or "",
+                material_name=row["material_name"] or "",
+                quantity=float(row["notice_quantity"] or 0),
+                planned_ship_date=header["planned_ship_date"],
+            ))
+
+        delivery_line_rows: list[dict] = []
+        if live_ids:
+            delivery_line_rows = await SalesDeliveryItem.filter(
+                tenant_id=tenant_id,
+                sales_order_item_id__in=live_ids,
+                deleted_at__isnull=True,
+            ).values(
+                "delivery_id",
+                "sales_order_item_id",
+                "material_id",
+                "material_code",
+                "material_name",
+                "delivery_quantity",
+            )
+        linked_delivery_ids = {int(row["delivery_id"]) for row in delivery_line_rows}
+        delivery_headers = await SalesDelivery.filter(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+            deleted_at__isnull=True,
+        ).values("id", "delivery_code", "status", "delivery_time")
+        delivery_by_id = {int(row["id"]): row for row in delivery_headers}
+        extra_delivery_ids = [did for did in delivery_by_id if did not in linked_delivery_ids]
+        if extra_delivery_ids:
+            extra_delivery_lines = await SalesDeliveryItem.filter(
+                tenant_id=tenant_id,
+                delivery_id__in=extra_delivery_ids,
+                deleted_at__isnull=True,
+            ).values(
+                "delivery_id",
+                "sales_order_item_id",
+                "material_id",
+                "material_code",
+                "material_name",
+                "delivery_quantity",
+            )
+            grouped_deliveries: dict[int, list[dict]] = defaultdict(list)
+            for row in extra_delivery_lines:
+                grouped_deliveries[int(row["delivery_id"])].append(row)
+            for delivery_id in extra_delivery_ids:
+                accepted = self._header_supplement_lines(grouped_deliveries.get(delivery_id, []))
+                if accepted:
+                    delivery_line_rows.extend(accepted)
+
+        missing_delivery_ids = [
+            did for did in {int(row["delivery_id"]) for row in delivery_line_rows} if did not in delivery_by_id
+        ]
+        if missing_delivery_ids:
+            more_deliveries = await SalesDelivery.filter(
+                tenant_id=tenant_id,
+                id__in=missing_delivery_ids,
+                deleted_at__isnull=True,
+            ).values("id", "delivery_code", "status", "delivery_time")
+            for row in more_deliveries:
+                delivery_by_id[int(row["id"])] = row
+
+        for row in delivery_line_rows:
+            header = delivery_by_id.get(int(row["delivery_id"]))
+            if header is None:
+                continue
+            shipments.append(SalesOrderMaterialShipmentRow(
+                document_type="sales_delivery",
+                document_id=int(header["id"]),
+                document_code=header["delivery_code"] or "",
+                status=header["status"] or "",
+                sales_order_item_id=row["sales_order_item_id"],
+                material_id=row["material_id"],
+                material_code=row["material_code"] or "",
+                material_name=row["material_name"] or "",
+                quantity=float(row["delivery_quantity"] or 0),
+                delivery_time=header["delivery_time"],
+            ))
+        return shipments
+
     async def get_sales_order_material_context(self, tenant_id: int, sales_order_id: int):
         """销售订单物料标签：发货、生产、质检按行取已落库的数量和状态。"""
         from apps.kuaizhizao.models.finished_goods_inspection import FinishedGoodsInspection
         from apps.kuaizhizao.models.process_inspection import ProcessInspection
-        from apps.kuaizhizao.models.sales_delivery import SalesDelivery
-        from apps.kuaizhizao.models.sales_delivery_item import SalesDeliveryItem
-        from apps.kuaizhizao.models.shipment_notice import ShipmentNotice
-        from apps.kuaizhizao.models.shipment_notice_item import ShipmentNoticeItem
         from apps.kuaizhizao.models.work_order import WorkOrder
         from apps.kuaizhizao.schemas.sales_order import (
             SalesOrderMaterialContextResponse,
             SalesOrderMaterialInspectionRow,
-            SalesOrderMaterialShipmentRow,
             SalesOrderMaterialWorkOrderRow,
         )
 
@@ -8552,13 +8730,6 @@ class SalesOrderService:
         ).exists()
         if not exists:
             raise NotFoundError(f"销售订单不存在: {sales_order_id}")
-
-        item_rows = await SalesOrderItem.filter(
-            tenant_id=tenant_id,
-            sales_order_id=sales_order_id,
-            deleted_at__isnull=True,
-        ).values("id")
-        item_ids = [int(row["id"]) for row in item_rows]
 
         work_rows = await WorkOrder.filter(
             tenant_id=tenant_id,
@@ -8592,78 +8763,7 @@ class SalesOrderService:
             for row in work_rows
         ]
 
-        shipments: list[SalesOrderMaterialShipmentRow] = []
-        if item_ids:
-            notice_items = await ShipmentNoticeItem.filter(
-                tenant_id=tenant_id,
-                sales_order_item_id__in=item_ids,
-            ).values(
-                "notice_id",
-                "sales_order_item_id",
-                "material_id",
-                "material_code",
-                "material_name",
-                "notice_quantity",
-            )
-            notice_ids = list({int(row["notice_id"]) for row in notice_items})
-            notice_headers = await ShipmentNotice.filter(
-                tenant_id=tenant_id,
-                id__in=notice_ids,
-                deleted_at__isnull=True,
-            ).values("id", "notice_code", "status", "planned_ship_date") if notice_ids else []
-            notice_by_id = {int(row["id"]): row for row in notice_headers}
-            for row in notice_items:
-                header = notice_by_id.get(int(row["notice_id"]))
-                if header is None:
-                    continue
-                shipments.append(SalesOrderMaterialShipmentRow(
-                    document_type="shipment_notice",
-                    document_id=int(header["id"]),
-                    document_code=header["notice_code"] or "",
-                    status=header["status"] or "",
-                    sales_order_item_id=row["sales_order_item_id"],
-                    material_id=row["material_id"],
-                    material_code=row["material_code"] or "",
-                    material_name=row["material_name"] or "",
-                    quantity=float(row["notice_quantity"] or 0),
-                    planned_ship_date=header["planned_ship_date"],
-                ))
-
-            delivery_items = await SalesDeliveryItem.filter(
-                tenant_id=tenant_id,
-                sales_order_item_id__in=item_ids,
-                deleted_at__isnull=True,
-            ).values(
-                "delivery_id",
-                "sales_order_item_id",
-                "material_id",
-                "material_code",
-                "material_name",
-                "delivery_quantity",
-            )
-            delivery_ids = list({int(row["delivery_id"]) for row in delivery_items})
-            delivery_headers = await SalesDelivery.filter(
-                tenant_id=tenant_id,
-                id__in=delivery_ids,
-                deleted_at__isnull=True,
-            ).values("id", "delivery_code", "status", "delivery_time") if delivery_ids else []
-            delivery_by_id = {int(row["id"]): row for row in delivery_headers}
-            for row in delivery_items:
-                header = delivery_by_id.get(int(row["delivery_id"]))
-                if header is None:
-                    continue
-                shipments.append(SalesOrderMaterialShipmentRow(
-                    document_type="sales_delivery",
-                    document_id=int(header["id"]),
-                    document_code=header["delivery_code"] or "",
-                    status=header["status"] or "",
-                    sales_order_item_id=row["sales_order_item_id"],
-                    material_id=row["material_id"],
-                    material_code=row["material_code"] or "",
-                    material_name=row["material_name"] or "",
-                    quantity=float(row["delivery_quantity"] or 0),
-                    delivery_time=header["delivery_time"],
-                ))
+        shipments = await self._sales_order_material_shipments(tenant_id, sales_order_id)
 
         inspections: list[SalesOrderMaterialInspectionRow] = []
         finished_rows = await FinishedGoodsInspection.filter(
@@ -8748,7 +8848,6 @@ class SalesOrderService:
             SalesOrderTrackingResponse, TrackingWorkOrderInfo, TrackingDeliveryInfo, TrackingMaterialShortageInfo
         )
         from apps.kuaizhizao.models.work_order import WorkOrder
-        from apps.kuaizhizao.models.sales_delivery import SalesDelivery
         from apps.kuaizhizao.models.demand_computation_item import DemandComputationItem
         
         order = await SalesOrder.get_or_none(tenant_id=tenant_id, id=sales_order_id, deleted_at__isnull=True)
@@ -8824,19 +8923,21 @@ class SalesOrderService:
             if order.status in ("COMPLETED", "FINISHED"): 
                 production_progress = 100.0
                 
-        # 3. 发货进度 (Delivery)
-        deliveries = await SalesDelivery.filter(
-            tenant_id=tenant_id, 
-            sales_order_id=sales_order_id, 
-            deleted_at__isnull=True
-        ).all()
+        # 3. 发货进度：与物料页发货、出库同一组装结果里的销售出库单据
+        from core.utils.timezone_utils import to_site_date
+
+        shipment_rows = await self._sales_order_material_shipments(tenant_id, sales_order_id)
         del_list = []
-        for de in deliveries:
+        seen_delivery_ids: set[int] = set()
+        for row in shipment_rows:
+            if row.document_type != "sales_delivery" or row.document_id in seen_delivery_ids:
+                continue
+            seen_delivery_ids.add(row.document_id)
             del_list.append(TrackingDeliveryInfo(
-                delivery_id=de.id,
-                delivery_code=de.delivery_code,
-                delivery_date=de.delivery_date,
-                status=de.status
+                delivery_id=row.document_id,
+                delivery_code=row.document_code,
+                delivery_date=to_site_date(row.delivery_time) if row.delivery_time is not None else None,
+                status=row.status,
             ))
             
         shipped_by = await self._shipped_qty_by_sales_order(tenant_id, [sales_order_id])

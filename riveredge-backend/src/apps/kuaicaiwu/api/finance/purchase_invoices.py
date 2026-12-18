@@ -895,7 +895,7 @@ async def update_purchase_invoice(
             400, "已作废或已红冲的发票不能修改", "/purchase-invoices/{id}", tenant_id
         )
     if status_text == "已审核":
-        extra = set(provided) - {"invoice_number", "attachments"}
+        extra = set(provided) - {"invoice_number", "attachments", "line_invoice_numbers"}
         if extra:
             raise _http_exception_with_trace(
                 400,
@@ -941,6 +941,10 @@ async def update_purchase_invoice(
             update_data["tax_rate"] = tax_rate_percent
     if data.discount_amount is not None:
         update_data["discount_amount"] = Decimal(str(data.discount_amount))
+    if "payment_terms_days" in provided:
+        update_data["payment_terms_days"] = data.payment_terms_days
+    if "payment_due_date" in provided:
+        update_data["payment_due_date"] = data.payment_due_date
     if data.adjust_payable is not None:
         update_data["adjust_payable"] = bool(data.adjust_payable)
 
@@ -952,6 +956,27 @@ async def update_purchase_invoice(
                 invoice_number=data.invoice_number,
                 updated_by=current_user.id,
             )
+
+    if data.line_invoice_numbers is not None:
+        from apps.kuaicaiwu.models.purchase_invoice_item import PurchaseInvoiceItem
+
+        for row in data.line_invoice_numbers:
+            number = (row.invoice_number or "").strip() or None
+            line_update: dict = {"invoice_number": number}
+            apply_update_audit(line_update, current_user)
+            updated = await PurchaseInvoiceItem.filter(
+                tenant_id=tenant_id,
+                purchase_invoice_id=id,
+                id=int(row.id),
+                deleted_at__isnull=True,
+            ).update(**line_update)
+            if updated != 1:
+                raise _http_exception_with_trace(
+                    400,
+                    f"采购发票明细不存在: {row.id}",
+                    "/purchase-invoices/{id}",
+                    tenant_id,
+                )
 
     try:
         return await invoice_service.get_purchase_invoice_by_id(tenant_id, id)

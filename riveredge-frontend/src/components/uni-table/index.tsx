@@ -8,7 +8,7 @@
  *    - **2.1 左侧**：**uni-search** — `UniSearch`（模糊/高级搜索、重置等）。
  *    - **2.2 右侧**：**uni-view** — `UniView`（表格/明细/卡片/看板/… 及 `customViews`）。
  * 3. **第二行工具区**（`ProTable` 的标题行 + 工具栏）：
- *    - **3.1 左侧功能按钮区** — `headerTitle` ← `buildLeftActions()`：新建 / 下推 / 批量 / 编辑 / 详情等；**开关类列表偏好**（高亮逾期、显示金额）须用 **`options.setting.extra` + `UniTableColumnSettingSwitch`**，与斑马纹同面板，禁止 `toolBarActionsEnd`。
+ *    - **3.1 左侧功能按钮区** — `headerTitle` ← `buildLeftActions()`：新建 / 下推 / 批量 / 编辑 / 详情等；**开关类列表偏好**（高亮逾期、显示金额）须用 **`options.setting.extra` + `UniTableColumnSettingSwitch`**，进入列设置里列展示上方的自定义区开关行，禁止 `toolBarActionsEnd`。
  *    - **3.2 右侧** — 组件内 `buildRightActions()` + `toolbar.actions`：**打印**、**uni-import**、**uni-export**、**uni-sync**、**指标卡**（有 ListPageTemplate.statCards 时）、**数据集**（可选）；**表格设定**为 ProTable 原生 **`options`**。宽度够时显示文案，不足时仅图标（`.uni-table-data-actions`）。
  *
  * **重要**：传入的 **`toolBarRender` 会被剥离后只在左侧复用**：其返回值并入 `headerTitle`，**不会**出现在 ProTable 默认右侧工具栏；传给 `ProTable` 的 `toolBarRender` 由本组件重写，仅负责同步选中行并渲染 **3.2** 内建按钮。
@@ -3683,13 +3683,22 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
         ...pageSettingRest,
         settingIcon: uniTableSettingIcon,
         extra: (
-          <>
-            {tableId ? <UniTableColumnWidthResizeHelp /> : null}
-            <TableZebraStripeSwitch checked={zebraStripeEnabled} onChange={handleZebraStripeChange} />
-            {pageSettingExtra as React.ReactNode}
-            {tableId ? <TableColumnMeasureButton onMeasure={handleMeasureColumnWidths} /> : null}
-            <TableColumnResetButton onResetResizable={handleColumnReset} />
-          </>
+          <div className="uni-table-column-setting-custom">
+            <div className="uni-table-column-setting-custom-head">
+              <span className="uni-table-column-setting-custom-title">
+                {t('components.uniTable.columnSettingCustom')}
+              </span>
+              <span className="uni-table-column-setting-custom-actions">
+                {tableId ? <UniTableColumnWidthResizeHelp /> : null}
+                {tableId ? <TableColumnMeasureButton onMeasure={handleMeasureColumnWidths} /> : null}
+                <TableColumnResetButton onResetResizable={handleColumnReset} />
+              </span>
+            </div>
+            <div className="uni-table-column-setting-custom-switches">
+              <TableZebraStripeSwitch checked={zebraStripeEnabled} onChange={handleZebraStripeChange} />
+              {pageSettingExtra as React.ReactNode}
+            </div>
+          </div>
         ),
       },
       ...restToolbarOptions,

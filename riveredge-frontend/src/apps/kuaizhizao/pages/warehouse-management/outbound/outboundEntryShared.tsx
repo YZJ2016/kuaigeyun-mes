@@ -38,7 +38,68 @@ export type OutboundPickDepartmentOption = {
   value: number;
   label: string;
   code?: string;
+  uuid?: string;
 };
+
+export type PersonDepartmentFields = {
+  uuid?: string;
+  name?: string;
+  code?: string;
+} | null;
+
+export type PickDepartmentFormValues = {
+  pick_department_id: number | null;
+  pick_department_code: string | null;
+  pick_department_name: string | null;
+};
+
+function departmentNameFromOptionLabel(label: string): string | null {
+  const text = label.trim();
+  if (!text) return null;
+  if (!text.includes(' - ')) return text;
+  return text.split(' - ').slice(1).join(' - ').trim() || null;
+}
+
+/** 换领用人时写入该人部门。没有部门则清空。部门 id 来自领用部门下拉已加载的选项，不另查组织架构。 */
+export function pickDepartmentFormValues(
+  personDepartment: PersonDepartmentFields | undefined,
+  departmentOptions: OutboundPickDepartmentOption[],
+): PickDepartmentFormValues {
+  const uuid = String(personDepartment?.uuid ?? '').trim();
+  const code = String(personDepartment?.code ?? '').trim();
+  const name = String(personDepartment?.name ?? '').trim();
+  if (!uuid && !code && !name) {
+    return {
+      pick_department_id: null,
+      pick_department_code: null,
+      pick_department_name: null,
+    };
+  }
+  const row =
+    (uuid ? departmentOptions.find((item) => item.uuid && item.uuid === uuid) : undefined)
+    ?? (code ? departmentOptions.find((item) => item.code && item.code === code) : undefined);
+  if (!row) {
+    return {
+      pick_department_id: null,
+      pick_department_code: code || null,
+      pick_department_name: name || null,
+    };
+  }
+  return {
+    pick_department_id: row.value,
+    pick_department_code: row.code || code || null,
+    pick_department_name: name || departmentNameFromOptionLabel(row.label),
+  };
+}
+
+export function useApplyPickDepartmentFromPerson(
+  departmentOptions: OutboundPickDepartmentOption[] | undefined,
+) {
+  const form = Form.useFormInstance();
+  return useCallback((personDepartment: PersonDepartmentFields) => {
+    form.setFieldsValue(pickDepartmentFormValues(personDepartment, departmentOptions ?? []));
+  }, [departmentOptions, form]);
+}
 
 export function useOutboundPickDepartmentSelect(enabled = true) {
   const [options, setOptions] = useState<OutboundPickDepartmentOption[]>([]);
@@ -60,6 +121,7 @@ export function useOutboundPickDepartmentSelect(enabled = true) {
               value: d.id,
               label: d.code ? `${d.code} - ${d.name}` : d.name,
               code: d.code,
+              uuid: d.uuid,
             })),
           );
         }
@@ -109,6 +171,13 @@ export function useOutboundPickDepartmentSelect(enabled = true) {
     ];
   }, [departmentCode, departmentId, departmentName, options]);
 
+  const applyPersonDepartment = useCallback((personDepartment: PersonDepartmentFields) => {
+    const fields = pickDepartmentFormValues(personDepartment, options);
+    setDepartmentId(fields.pick_department_id ?? undefined);
+    setDepartmentCode(fields.pick_department_code ?? undefined);
+    setDepartmentName(fields.pick_department_name ?? undefined);
+  }, [options]);
+
   const handleDepartmentChange = useCallback(
     (val: number | undefined) => {
       setDepartmentId(val);
@@ -136,6 +205,7 @@ export function useOutboundPickDepartmentSelect(enabled = true) {
     loading,
     departmentId,
     handleDepartmentChange,
+    applyPersonDepartment,
     restoreFromDetail,
     reset,
     toPayload,

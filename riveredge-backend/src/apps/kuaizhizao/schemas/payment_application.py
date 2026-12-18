@@ -209,6 +209,7 @@ class PaymentApplicationResponse(UuidStrCoerceMixin, BaseSchema):
     tax_rate: Optional[Decimal] = Field(None, alias="taxRate")
     payment_terms: Optional[str] = Field(None, alias="paymentTerms")
     notes: Optional[str] = None
+    print_count: int = Field(0, alias="printCount", description="打印按钮成功点击次数")
     require_payment_voucher: bool = Field(
         False,
         alias="requirePaymentVoucher",

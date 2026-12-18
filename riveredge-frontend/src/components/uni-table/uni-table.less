@@ -808,17 +808,56 @@
   }
 }
 
-/* 列展示 Popover：重置始终贴右；页面偏好开关紧跟斑马纹（extra 注入顺序） */
+/* 列展示上方的自定义区：标题与操作一行，开关在下一行，再往下才是列展示 */
 .ant-pro-table-column-setting-title {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+
+  > .ant-space {
+    order: -1;
+    flex: 1 0 100%;
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+.uni-table-column-setting-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ant-color-border-secondary, rgba(0, 0, 0, 0.06));
+  box-sizing: border-box;
+}
+
+.uni-table-column-setting-custom-head {
+  display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
 }
 
-.ant-pro-table-column-setting-title .uni-table-column-setting-measure.ant-btn-link,
-.ant-pro-table-column-setting-title .uni-table-column-setting-reset.ant-btn-link {
+.uni-table-column-setting-custom-title {
+  flex: 0 0 auto;
+  line-height: 22px;
+  font-weight: 500;
+}
+
+.uni-table-column-setting-custom-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+.uni-table-column-setting-custom .uni-table-column-setting-measure.ant-btn-link,
+.uni-table-column-setting-custom .uni-table-column-setting-reset.ant-btn-link {
   height: 22px;
   padding: 0;
   line-height: 22px;
@@ -828,18 +867,17 @@
   box-shadow: none !important;
 }
 
-.ant-pro-table-column-setting-title .uni-table-column-setting-measure.ant-btn-link,
-.ant-pro-table-column-setting-title .uni-table-column-setting-reset.ant-btn-link {
-  margin-inline-start: auto;
+.uni-table-column-setting-custom-switches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  width: 100%;
 }
 
-.ant-pro-table-column-setting-title .uni-table-column-setting-measure + .uni-table-column-setting-reset.ant-btn-link {
-  margin-inline-start: 12px;
-}
-
-.ant-pro-table-column-setting-title .uni-table-zebra-stripe-switch,
-.ant-pro-table-column-setting-title .uni-table-column-setting-pref-switch {
-  margin-inline-end: 4px;
+.uni-table-column-setting-custom-switches .uni-table-zebra-stripe-switch,
+.uni-table-column-setting-custom-switches .uni-table-column-setting-pref-switch {
+  margin-inline-end: 0;
   white-space: nowrap;
   line-height: 22px;
 }
@@ -864,9 +902,9 @@
 /* 列设置：固定操作区宽度，避免悬停显隐固定按钮时 panel 横向抖动 */
 .ant-pro-table-column-setting-overlay.ant-popover {
   .ant-popover-inner-content {
-    width: 220px;
-    min-width: 220px;
-    max-width: 220px;
+    width: 280px;
+    min-width: 280px;
+    max-width: 280px;
     box-sizing: border-box;
     background: var(--ant-color-bg-elevated, #ffffff);
   }

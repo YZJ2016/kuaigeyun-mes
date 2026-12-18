@@ -2321,7 +2321,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
       supplierId,
       supplierName,
       itemQuantities,
-      itemUnitPrices,
       itemSuppliers,
       persistDefaultSupplier,
     } = convertFormRef.current;
@@ -2333,15 +2332,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
       messageApi.error(t('app.kuaizhizao.purchaseRequisition.selectLineSupplier'));
       return;
     }
-    if (
-      selectedIds.some((id) => {
-        const price = itemUnitPrices[id];
-        return price == null || !Number.isFinite(price) || !(Number(price) > 0);
-      })
-    ) {
-      messageApi.error(t('app.kuaizhizao.purchaseRequisition.convert.invalidUnitPrice'));
-      return;
-    }
     setPushPoPreviewConfirming(true);
     try {
       const handoffResult = await handoffRequisitionToPurchaseOrderCreate(navigate, {
@@ -2349,7 +2339,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
         supplier_id: supplierId || undefined,
         supplier_name: supplierName || undefined,
         item_quantities: itemQuantities,
-        item_unit_prices: Object.fromEntries(selectedIds.map((id) => [id, itemUnitPrices[id] ?? 0])),
         item_suppliers: Object.fromEntries(selectedIds.map((id) => [id, itemSuppliers[id]])),
         persist_default_supplier_to_material: persistDefaultSupplier,
       });
@@ -4392,7 +4381,7 @@ const ConvertForm: React.FC<{
   }>;
 }> = ({ items, unconvertedIds, maxPushByItemId, suppliers, formRef }) => {
   const { t } = useTranslation();
-  const { quantity: quantityDecimals, price: priceDecimals, amount: amountDecimals } = useNumericPrecision();
+  const { quantity: quantityDecimals } = useNumericPrecision();
   const fallbackSupplierId = suppliers[0]?.id || 0;
   const [selected, setSelected] = useState<number[]>(unconvertedIds);
   const isPushableItem = (item: PurchaseRequisitionItem) =>
@@ -4420,24 +4409,8 @@ const ConvertForm: React.FC<{
     });
     return q;
   });
-  const [unitPrices, setUnitPrices] = useState<Record<number, number>>(() => {
-    const p: Record<number, number> = {};
-    items.filter(isPushableItem).forEach((i) => {
-      if (i.id != null) p[i.id] = Number(i.suggested_unit_price ?? 0);
-    });
-    return p;
-  });
   const [persistDefault, setPersistDefault] = useState(false);
   const hasSuppliers = suppliers && suppliers.length > 0;
-
-  const formatLineAmount = (itemId: number) => {
-    const qty = quantities[itemId] ?? 0;
-    const price = unitPrices[itemId] ?? 0;
-    return computeSimpleDocumentLineTotal(qty, price).toLocaleString('zh-CN', {
-      minimumFractionDigits: amountDecimals,
-      maximumFractionDigits: amountDecimals,
-    });
-  };
 
   const applyBatchToSelected = () => {
     const selectedSet = new Set(selected);
@@ -4459,7 +4432,7 @@ const ConvertForm: React.FC<{
   useEffect(() => {
     formRef.current.selectedIds = selected;
     formRef.current.itemQuantities = quantities;
-    formRef.current.itemUnitPrices = unitPrices;
+    formRef.current.itemUnitPrices = {};
     formRef.current.itemSuppliers = rowSuppliers;
     formRef.current.persistDefaultSupplier = persistDefault;
     const firstSelectedId = selected[0];
@@ -4467,7 +4440,7 @@ const ConvertForm: React.FC<{
     const currentSupplierId = (head || batchSupplierId || 0) as number;
     formRef.current.supplierId = currentSupplierId;
     formRef.current.supplierName = suppliers.find((x) => x.id === currentSupplierId)?.name || '';
-  }, [selected, quantities, unitPrices, rowSuppliers, persistDefault, batchSupplierId, suppliers, formRef]);
+  }, [selected, quantities, rowSuppliers, persistDefault, batchSupplierId, suppliers, formRef]);
 
   return (
     <div style={{ margin: 0 }}>
@@ -4578,34 +4551,6 @@ const ConvertForm: React.FC<{
                   onChange={(v) => setQuantities((prev) => ({ ...prev, [record.id!]: Number(v) || 0 }))}
                   style={{ width: 100 }}
                 />
-              ) : (
-                '-'
-              ),
-          },
-          {
-            title: t('app.kuaizhizao.purchaseRequisition.convert.col.unitPrice'),
-            width: 120,
-            align: 'right',
-            render: (_: unknown, record: PurchaseRequisitionItem) =>
-              record.id != null && unconvertedIds.includes(record.id) ? (
-                <InputNumber
-                  min={0}
-                  precision={priceDecimals}
-                  value={unitPrices[record.id] ?? Number(record.suggested_unit_price ?? 0)}
-                  onChange={(v) => setUnitPrices((prev) => ({ ...prev, [record.id!]: Number(v) || 0 }))}
-                  style={{ width: 100 }}
-                />
-              ) : (
-                '-'
-              ),
-          },
-          {
-            title: t('app.kuaizhizao.purchaseRequisition.convert.col.lineAmount'),
-            width: 110,
-            align: 'right',
-            render: (_: unknown, record: PurchaseRequisitionItem) =>
-              record.id != null && unconvertedIds.includes(record.id) ? (
-                <Typography.Text>{formatLineAmount(record.id)}</Typography.Text>
               ) : (
                 '-'
               ),

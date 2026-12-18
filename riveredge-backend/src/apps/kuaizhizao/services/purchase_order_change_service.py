@@ -37,6 +37,7 @@ from apps.kuaizhizao.services.document_lifecycle_service import get_purchase_ord
 from apps.kuaizhizao.services.document_action_policy.enricher import (
     enrich_purchase_order_change_capabilities_on_response,
 )
+from apps.kuaizhizao.services.document_action_policy.types import CAPABILITY_REASON_MESSAGES
 from apps.kuaizhizao.services.document_action_policy.purchase_order_change import (
     assert_purchase_order_change_capability,
 )
@@ -69,6 +70,31 @@ def _line_tax_percent(value: Any) -> Optional[Decimal]:
     )
 
     return normalize_po_tax_rate_to_percent(value)
+
+
+def _fill_purchase_change_price_split(
+    row: dict,
+    *,
+    price_type: str,
+    amount_places: int,
+) -> None:
+    """按采购订单价类把录入单价拆成不含税金额、税额、价税合计。"""
+    from apps.kuaizhizao.utils.document_line_amounts import calc_document_line_amounts
+
+    def _side(prefix: str) -> None:
+        qty = Decimal(str(row.get(f"{prefix}_quantity") or 0))
+        price = Decimal(str(row.get(f"{prefix}_unit_price") or 0))
+        tax = row.get(f"{prefix}_tax_rate")
+        tax_pct = Decimal(str(tax if tax is not None else 0))
+        excl, tax_amt, incl = calc_document_line_amounts(
+            qty, price, tax_pct, price_type, amount_places
+        )
+        row[f"{prefix}_excl_amount"] = excl
+        row[f"{prefix}_tax_amount"] = tax_amt
+        row[f"{prefix}_incl_amount"] = incl
+
+    _side("before")
+    _side("after")
 
 
 def _sanitize_order_header_changes(raw: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -336,6 +362,18 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             after_delivery_date=item.after_delivery_date,
             before_amount=item.before_amount,
             after_amount=item.after_amount,
+            before_excl_amount=getattr(item, "before_excl_amount", None),
+            before_tax_amount=getattr(item, "before_tax_amount", None),
+            before_incl_amount=getattr(item, "before_incl_amount", None),
+            after_excl_amount=getattr(item, "after_excl_amount", None),
+            after_tax_amount=getattr(item, "after_tax_amount", None),
+            after_incl_amount=getattr(item, "after_incl_amount", None),
+            incl_delta_amount=(
+                None
+                if getattr(item, "before_incl_amount", None) is None
+                or getattr(item, "after_incl_amount", None) is None
+                else Decimal(str(item.after_incl_amount)) - Decimal(str(item.before_incl_amount))
+            ),
             delta_amount=item.delta_amount,
             after_quality_requirements=getattr(item, "after_quality_requirements", None),
             after_inspection_required=getattr(item, "after_inspection_required", None),
@@ -347,6 +385,10 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         items = await PurchaseOrderChangeItem.filter(tenant_id=doc.tenant_id, change_order_id=doc.id).order_by("line_no")
         lifecycle = get_purchase_order_change_lifecycle(doc.status, doc.review_status, doc.applied_at)
         has_content = await self._has_change_content(doc.tenant_id, doc)
+        source_order = await PurchaseOrder.get_or_none(
+            tenant_id=doc.tenant_id, id=doc.source_order_id
+        )
+        source_price_type = str(getattr(source_order, "price_type", None) or "") or None
         resp = PurchaseOrderChangeWithItemsResponse(
             id=doc.id,
             change_code=doc.change_code,
@@ -357,6 +399,7 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             supplier_name=doc.supplier_name,
             department_id=getattr(doc, "department_id", None),
             department_name=getattr(doc, "department_name", None),
+            source_price_type=source_price_type,
             change_category=doc.change_category,
             change_reason=doc.change_reason,
             change_date=getattr(doc, "change_date", None),
@@ -383,8 +426,18 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             lifecycle=lifecycle,
             items=[self._item_to_response(i) for i in items],
         )
+        from apps.kuaizhizao.services.warehouse_service import (
+            purchase_order_ids_with_confirmed_receipt,
+        )
+
+        received_ids = await purchase_order_ids_with_confirmed_receipt(
+            doc.tenant_id, [int(doc.source_order_id)]
+        )
         return enrich_purchase_order_change_capabilities_on_response(
-            doc, resp, has_change_content=has_content
+            doc,
+            resp,
+            has_change_content=has_content,
+            source_has_confirmed_receipt=int(doc.source_order_id) in received_ids,
         )
 
     async def _validate_source_order(self, tenant_id: int, order_id: int) -> PurchaseOrder:
@@ -393,7 +446,20 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             raise NotFoundError(f"采购订单不存在: {order_id}")
         if not is_source_order_locked_for_direct_edit(order.status, order.review_status):
             raise BusinessLogicError("仅已确认或执行中的采购订单可创建变更单")
+        await self._assert_source_order_has_no_confirmed_receipt(tenant_id, order_id)
         return order
+
+    @staticmethod
+    async def _assert_source_order_has_no_confirmed_receipt(tenant_id: int, order_id: int) -> None:
+        from apps.kuaizhizao.services.warehouse_service import (
+            purchase_order_ids_with_confirmed_receipt,
+        )
+
+        received = await purchase_order_ids_with_confirmed_receipt(tenant_id, [int(order_id)])
+        if int(order_id) in received:
+            raise BusinessLogicError(
+                CAPABILITY_REASON_MESSAGES["purchase_order.create_change.received"]
+            )
 
     async def _has_pending_change(self, tenant_id: int, order_id: int) -> bool:
         pending = await PurchaseOrderChangeOrder.filter(
@@ -598,6 +664,11 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             })
         if not rows:
             raise BusinessLogicError("变更单至少包含一条有效变更行")
+        amount_places = await self.business_config_service.get_amount_decimal_places(tenant_id)
+        for row in rows:
+            _fill_purchase_change_price_split(
+                row, price_type=price_type, amount_places=amount_places
+            )
         return rows, before_qty, after_qty, before_amt, after_amt, line_types
 
     async def create_from_order(
@@ -652,6 +723,11 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
                 "delta_amount": Decimal("0"),
                 "notes": None,
             })
+        amount_places = await self.business_config_service.get_amount_decimal_places(tenant_id)
+        for row in rows:
+            _fill_purchase_change_price_split(
+                row, price_type=price_type, amount_places=amount_places
+            )
         async with in_transaction():
             user_info = await self.get_user_info(created_by)
             doc = await PurchaseOrderChangeOrder.create(
@@ -744,6 +820,10 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             "delta_amount": Decimal("0"),
             "notes": None,
         }
+        amount_places = await self.business_config_service.get_amount_decimal_places(tenant_id)
+        _fill_purchase_change_price_split(
+            row, price_type=price_type, amount_places=amount_places
+        )
 
         async with in_transaction():
             user_info = await self.get_user_info(created_by)
@@ -904,6 +984,14 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         for it in all_items:
             items_by_change.setdefault(it.change_order_id, []).append(it)
 
+        from apps.kuaizhizao.services.warehouse_service import (
+            purchase_order_ids_with_confirmed_receipt,
+        )
+
+        received_order_ids = await purchase_order_ids_with_confirmed_receipt(
+            tenant_id,
+            [int(doc.source_order_id) for doc in docs if doc.source_order_id],
+        )
         result: List[PurchaseOrderChangeListResponse] = []
         for doc in docs:
             lifecycle = get_purchase_order_change_lifecycle(doc.status, doc.review_status, doc.applied_at)
@@ -957,7 +1045,10 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             )
             result.append(
                 enrich_purchase_order_change_capabilities_on_response(
-                    doc, row, has_change_content=has_content
+                    doc,
+                    row,
+                    has_change_content=has_content,
+                    source_has_confirmed_receipt=int(doc.source_order_id or 0) in received_order_ids,
                 )
             )
         from core.services.approval.audit_record_enricher import enrich_items
@@ -1421,8 +1512,6 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
             raise NotFoundError(f"采购变更单不存在: {change_id}")
         if doc.status == OrderChangeApplyStatus.APPLIED.value:
             return await self._to_detail(doc)
-        assert_purchase_order_change_capability(doc, "apply")
-
         order = await PurchaseOrder.get_or_none(tenant_id=tenant_id, id=doc.source_order_id)
         if not order:
             raise NotFoundError("原采购订单不存在")
@@ -1431,6 +1520,12 @@ class PurchaseOrderChangeService(AppBaseService[PurchaseOrderChangeOrder]):
         operator_name = user_info["name"]
 
         async with in_transaction():
+            await self._assert_source_order_has_no_confirmed_receipt(tenant_id, int(order.id))
+            assert_purchase_order_change_capability(
+                doc,
+                "apply",
+                source_has_confirmed_receipt=False,
+            )
             if doc.header_changes:
                 for field, val in doc.header_changes.items():
                     # 表头变更只回写白名单字段（建单 / 保存已校验，这里再挡一次历史数据）

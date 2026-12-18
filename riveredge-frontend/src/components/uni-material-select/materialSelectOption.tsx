@@ -102,12 +102,15 @@ export type MaterialSelectOptionContentProps = {
   fallbackLabel?: React.ReactNode;
   /** 下拉搜索框当前关键词，用于候选项高亮 */
   searchKeyword?: string;
+  /** 下拉主行改用选中格式（品名 - 编码）。默认仍是带字段前缀的下拉格式。 */
+  chosenDropdownTitle?: boolean;
 };
 
 export const MaterialSelectOptionContent: React.FC<MaterialSelectOptionContentProps> = ({
   material,
   fallbackLabel,
   searchKeyword = '',
+  chosenDropdownTitle = false,
 }) => {
   const { t } = useTranslation();
   const { token } = theme.useToken();
@@ -131,8 +134,10 @@ export const MaterialSelectOptionContent: React.FC<MaterialSelectOptionContentPr
     metaParts.push(`${t('app.master-data.materials.model')}: ${model}`);
   }
 
-  const titleText =
-    mainCode || nameVal ? formatMaterialSelectDropdownTitle(material) : String(fallbackLabel ?? '');
+  const titleSource = chosenDropdownTitle
+    ? formatMaterialSelectLabel(material)
+    : formatMaterialSelectDropdownTitle(material);
+  const titleText = mainCode || nameVal ? titleSource : String(fallbackLabel ?? '');
   const highlightStyle: React.CSSProperties = {
     background: token.colorPrimaryBg,
     color: token.colorPrimary,
@@ -180,7 +185,7 @@ export const MaterialSelectOptionContent: React.FC<MaterialSelectOptionContentPr
       </div>
       <div style={{ flex: 1, minWidth: 0, lineHeight: 1.3 }}>
         <div
-          title={formatMaterialSelectDropdownTitle(material)}
+          title={titleSource}
           style={{
             whiteSpace: 'normal',
             wordBreak: 'break-word',

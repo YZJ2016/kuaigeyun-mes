@@ -25,6 +25,13 @@ export function buildPaymentPayablePullQueryColumns(
       render: (v: unknown, record) => String(v || record.code || '—'),
     },
     {
+      title: t('app.kuaizhizao.purchaseOrder.col.orderCode'),
+      dataIndex: 'purchase_order_code',
+      width: 128,
+      ellipsis: true,
+      render: (v: unknown) => (v ? String(v) : ''),
+    },
+    {
       title: t('app.kuaicaiwu.common.supplier'),
       dataIndex: 'supplier_name',
       width: 160,

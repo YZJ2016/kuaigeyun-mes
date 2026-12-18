@@ -710,6 +710,20 @@ PURCHASE_ORDER_EXEC_SUB_STAGES = [
 ]
 
 
+def normalize_purchase_order_progress_stage(stage: Optional[str]) -> str:
+    """采购订单四个履约页签。其它阶段名返回空，列表继续按状态筛选。"""
+    s = _norm(stage)
+    if s in ("已确认", "confirmed"):
+        return "已确认"
+    if s in ("执行中", "executing"):
+        return "执行中"
+    if s in ("账款发票", "账款发票处理", "invoicing"):
+        return "账款发票"
+    if s in ("已完成", "completed"):
+        return "已完成"
+    return ""
+
+
 def get_purchase_order_lifecycle(
     order: Any,
     milestones: Optional[List[Dict[str, Any]]] = None,
@@ -718,6 +732,9 @@ def get_purchase_order_lifecycle(
     has_incoming_inspection: bool = False,
     has_purchase_receipt: bool = False,
     has_purchase_invoice: bool = False,
+    receipt_complete: bool = False,
+    invoice_amount_progress: Optional[float] = None,
+    payment_progress: Optional[float] = None,
 ) -> Dict[str, Any]:
     """采购订单生命周期：对齐采购履约链路（确认→收货入库→发票→完成）。
     执行子阶段以业务事实为准，不依赖追溯链里程碑。
@@ -740,13 +757,11 @@ def get_purchase_order_lifecycle(
             current_stage_key=stage_key,
         )
 
-    exec_started = (
-        has_receipt_notice
-        or has_incoming_inspection
-        or has_purchase_receipt
-        or has_purchase_invoice
-        or status in ("IN_PROGRESS", "执行中", "进行中")
-    )
+    invoice_progress = float(invoice_amount_progress or 0)
+    pay_progress = float(payment_progress or 0)
+    finance_started = invoice_progress > 0 or pay_progress > 0 or has_purchase_invoice
+    finance_complete = invoice_progress >= 100 and pay_progress >= 100
+    receipt_started = has_receipt_notice or has_incoming_inspection or has_purchase_receipt
 
     sub_stages = [
         {
@@ -764,7 +779,7 @@ def get_purchase_order_lifecycle(
             "status": "done"
             if has_incoming_inspection or status in ("已完成", "COMPLETED", "completed")
             else "active"
-            if exec_started
+            if receipt_started
             else "pending",
         },
         {
@@ -773,7 +788,7 @@ def get_purchase_order_lifecycle(
             "status": "done"
             if has_purchase_receipt or status in ("已完成", "COMPLETED", "completed")
             else "active"
-            if exec_started
+            if receipt_started
             else "pending",
         },
         {
@@ -788,7 +803,9 @@ def get_purchase_order_lifecycle(
     ]
 
     business_effective = _is_approved(review_status) and (
-        _is_confirmed(status) or status in LEGACY_AUDITED_VALUES
+        _is_confirmed(status)
+        or status in LEGACY_AUDITED_VALUES
+        or status in ("IN_PROGRESS", "执行中", "进行中", "COMPLETED", "已完成", "completed")
     )
 
     if _is_rejected(review_status) or status in ("REJECTED", "已驳回", "rejected"):
@@ -819,7 +836,7 @@ def get_purchase_order_lifecycle(
             sub_stages=sub_stages,
         )
 
-    if status in ("已完成", "COMPLETED", "completed"):
+    if status in ("已完成", "COMPLETED", "completed") or finance_complete:
         return {
             "current_stage_key": "completed",
             "current_stage_name": "已完成",
@@ -830,7 +847,7 @@ def get_purchase_order_lifecycle(
             "milestones": milestones,
         }
 
-    if exec_started and has_purchase_receipt and not has_purchase_invoice:
+    if receipt_complete and finance_started and not finance_complete:
         return {
             "current_stage_key": "invoicing",
             "current_stage_name": "账款发票",
@@ -841,7 +858,7 @@ def get_purchase_order_lifecycle(
             "milestones": milestones,
         }
 
-    if exec_started:
+    if receipt_started:
         return {
             "current_stage_key": "executing",
             "current_stage_name": "执行中",
@@ -852,7 +869,11 @@ def get_purchase_order_lifecycle(
             "milestones": milestones,
         }
 
-    if _is_approved(review_status) and (_is_confirmed(status) or status in LEGACY_AUDITED_VALUES):
+    if _is_approved(review_status) and (
+        _is_confirmed(status)
+        or status in LEGACY_AUDITED_VALUES
+        or status in ("IN_PROGRESS", "执行中", "进行中")
+    ):
         return {
             "current_stage_key": "confirmed",
             "current_stage_name": "已确认",

@@ -108,6 +108,7 @@ import {
   displayItemsToUsers,
   formatUserDisplayLabel,
   normalizeUserDisplayName,
+  personDepartmentFromUser,
 } from '../../../../../utils/userDisplay';
 import {
   getDepartmentTree,
@@ -160,7 +161,7 @@ import {
 } from './outboundBatchAllocation';
 import { isOutboundEditable, outboundDocumentCode } from './outboundHubTypes';
 import type { OutboundHubOrder } from './outboundHubTypes';
-import { resolvePrimaryDefaultWarehouse } from './outboundEntryShared';
+import { resolvePrimaryDefaultWarehouse, useApplyPickDepartmentFromPerson } from './outboundEntryShared';
 
 const OUTBOUND_HOST_RESOURCE = 'kuaizhizao:outbound';
 
@@ -271,11 +272,12 @@ function UserPickField({
   placeholder: string;
   userList: User[];
   loading: boolean;
-  departmentOptions?: Array<{ value: number; label: string; code?: string }>;
+  departmentOptions?: Array<{ value: number; label: string; code?: string; uuid?: string }>;
   required?: boolean;
 }) {
   const { t } = useTranslation();
   const form = AntForm.useFormInstance();
+  const applyPersonDepartment = useApplyPickDepartmentFromPerson(departmentOptions);
   const pickedId = AntForm.useWatch(name, form);
   const pickedName = AntForm.useWatch(nameField, form);
 
@@ -330,20 +332,10 @@ function UserPickField({
             const uid =
               val != null && val !== '' && Number.isFinite(Number(val)) ? Number(val) : NaN;
             const picked = Number.isFinite(uid) ? userList.find((u) => Number(u.id) === uid) : undefined;
-            if (departmentOptions?.length && picked?.department?.code) {
-              const hasDept = form.getFieldValue('pick_department_id');
-              if (hasDept == null || hasDept === '') {
-                const row = departmentOptions.find((d) => d.code === picked.department?.code);
-                if (row) {
-                  patch.pick_department_id = row.value;
-                  patch.pick_department_code = row.code;
-                  patch.pick_department_name = row.label.includes(' - ')
-                    ? row.label.split(' - ').slice(1).join(' - ').trim()
-                    : row.label;
-                }
-              }
-            }
             form.setFieldsValue(patch);
+            if (picked) {
+              applyPersonDepartment(personDepartmentFromUser(picked));
+            }
           }}
         />
       </ProFormItem>
@@ -522,7 +514,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [departmentOptions, setDepartmentOptions] = useState<
-    Array<{ value: number; label: string; code?: string }>
+    Array<{ value: number; label: string; code?: string; uuid?: string }>
   >([]);
   const [departmentsLoading, setDepartmentsLoading] = useState(false);
   const [batchOptionsByKey, setBatchOptionsByKey] = useState<Record<string, InventoryPickOption[]>>({});
@@ -763,6 +755,7 @@ export const ProductionPickingCreateModal: React.FC = () => {
               value: d.id,
               label: d.code ? `${d.code} - ${d.name}` : d.name,
               code: d.code,
+              uuid: d.uuid,
             })),
           );
         }

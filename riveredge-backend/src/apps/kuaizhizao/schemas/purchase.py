@@ -169,6 +169,7 @@ class PurchaseOrderBase(BaseSchema):
 
 class PurchaseOrderCreate(PurchaseOrderBase):
     """采购订单创建Schema"""
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
     order_code: Optional[str] = Field(None, max_length=50, description="订单编码")
     items: List["PurchaseOrderItemCreate"] = Field(..., description="订单明细")
     payment_milestones: List[PurchaseOrderMilestoneCreate] = Field(
@@ -517,6 +518,7 @@ class PurchaseOrderListParams(BaseModel):
     include_items: bool = False
     column_filters: Optional[str] = None
     pending_my_review: Optional[bool] = None
+    lifecycle_stage: Optional[str] = None
     skip: int = 0
     limit: int = 20
 

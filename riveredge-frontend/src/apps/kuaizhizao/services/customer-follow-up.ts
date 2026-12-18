@@ -49,6 +49,8 @@ export interface CustomerFollowUpListParams {
   occurred_to?: string;
   pending_only?: boolean;
   order_by?: string;
+  /** 列表默认每个客户一条；详情历史传 false */
+  latest_per_customer?: boolean;
 }
 
 export const customerFollowUpApi = {

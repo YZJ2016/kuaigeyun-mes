@@ -379,6 +379,13 @@ class PayablePrepaymentApplyService:
 
         return po_by_invoice
 
+    @staticmethod
+    def single_purchase_order_id(po_ids: set[int]) -> Optional[int]:
+        """应付展示只接受唯一采购订单；没有或多张都不取其中一张。"""
+        if len(po_ids) == 1:
+            return next(iter(po_ids))
+        return None
+
     async def resolve_purchase_order_ids_for_payables(
         self,
         tenant_id: int,
@@ -490,10 +497,13 @@ class PayablePrepaymentApplyService:
                 target_type="payable",
                 target_id__in=fallback_ids,
             ).order_by("id").all()
+            po_ids_by_payable: Dict[int, set[int]] = {}
             for rel in relations:
                 pid = int(rel.target_id or 0)
                 if pid in result and result.get(pid) is None and rel.source_id:
-                    result[pid] = int(rel.source_id)
+                    po_ids_by_payable.setdefault(pid, set()).add(int(rel.source_id))
+            for pid, po_ids in po_ids_by_payable.items():
+                result[pid] = self.single_purchase_order_id(po_ids)
 
         receipt_fallback = sorted(
             pid for pid in receipt_refs if result.get(pid) is None and pid not in invoice_resolution_final
@@ -506,15 +516,14 @@ class PayablePrepaymentApplyService:
                 target_type="purchase_receipt",
                 target_id__in=receipt_ids,
             ).order_by("id").all()
-            po_by_receipt_rel: Dict[int, int] = {}
+            po_ids_by_receipt: Dict[int, set[int]] = {}
             for rel in relations:
                 receipt_id = int(rel.target_id or 0)
-                if receipt_id and rel.source_id and receipt_id not in po_by_receipt_rel:
-                    po_by_receipt_rel[receipt_id] = int(rel.source_id)
+                if receipt_id and rel.source_id:
+                    po_ids_by_receipt.setdefault(receipt_id, set()).add(int(rel.source_id))
             for pid in receipt_fallback:
-                po_id = po_by_receipt_rel.get(int(receipt_refs[pid]))
-                if po_id:
-                    result[pid] = int(po_id)
+                po_ids = po_ids_by_receipt.get(int(receipt_refs[pid]), set())
+                result[pid] = self.single_purchase_order_id(po_ids)
 
         return result
 

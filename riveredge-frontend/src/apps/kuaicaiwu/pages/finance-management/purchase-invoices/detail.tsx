@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ProDescriptions } from '@ant-design/pro-components';
-import { App, Button, Spin, Empty, Typography, Timeline, Space, Table } from 'antd';
+import { App, Button, Spin, Empty, Typography, Timeline, Space, Table, Tabs } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -11,9 +12,8 @@ import { UniWorkflowActions } from '../../../../../components/uni-workflow-actio
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
 import {
   DetailDrawerSection,
-  DOCUMENT_DETAIL_PAGE_HEADER_STYLE,
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
-  uniTabsChildPageVerticalInsetStyle,
+  DocumentDetailPageLayout,
 } from '../../../../../components/layout-templates';
 import { getChineseInvoiceLifecycle } from '../../../utils/financeLifecycle';
 import { formatChineseInvoiceType } from '../../../utils/financeSharedOptions';
@@ -36,6 +36,8 @@ import {
 import { useKuaizhizaoPrintModal } from '../../../../kuaizhizao/hooks/useKuaizhizaoPrintModal';
 import { formatBusinessDateOnly, formatDateTimeBySiteSetting } from '../../../../../utils/format';
 import { formatApiErrorDetail } from '../../../../../services/api';
+import { publishCustomPageTitle } from '../../../../../utils/customPageTitle';
+import { DetailDrawerInlineFullChain } from '../../../../../components/layout-templates/DetailDrawerInlineFullChain';
 
 const P = 'app.kuaicaiwu.purchaseInvoice';
 const LINE = 'app.kuaicaiwu.salesInvoice';
@@ -79,6 +81,7 @@ const PurchaseInvoiceDetail: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [editVisible, setEditVisible] = useState(false);
   const [editSubmitting, setEditSubmitting] = useState(false);
+  const [activeTab, setActiveTab] = useState('basic');
   const purchaseInvoicePerms = useResourcePermissions(PURCHASE_INVOICE_RESOURCE);
   const { openPrint, PrintModal } = useKuaizhizaoPrintModal();
   const {
@@ -94,24 +97,17 @@ const PurchaseInvoiceDetail: React.FC = () => {
   const hidePurchaseInvoiceTimeField = (fieldKey: string) =>
     isDetailTimeFieldHidden(fieldKey, 'purchase_invoice', timeFieldHidden, basicUpdatedAtEnabled);
 
-  const pageTitle = useMemo(() => {
-    const num = String(data?.invoice_number ?? '').trim();
-    return num ? t(`${P}.detailTitleWithNumber`, { number: num }) : t(`${P}.detailTitle`);
-  }, [data?.invoice_number, t]);
-
-  const tabTitle = useMemo(() => {
-    const num = String(data?.invoice_number ?? '').trim();
-    return num || t(`${P}.detailTitle`);
-  }, [data?.invoice_number, t]);
+  const documentCode = String(data?.invoice_code || data?.invoice_number || '').trim();
+  const pageTitle = documentCode
+    ? t('app.kuaicaiwu.invoice.documentTitle.detail', { code: documentCode })
+    : t('app.kuaicaiwu.invoice.documentTitle.detailPlain');
+  const tabTitle = documentCode
+    ? t('app.kuaicaiwu.invoice.tabTitle.detail', { code: documentCode })
+    : t('app.kuaicaiwu.invoice.tabTitle.detailPlain');
 
   useEffect(() => {
     if (!data) return;
-    const tabKey = location.pathname + location.search;
-    window.dispatchEvent(
-      new CustomEvent('riveredge:update-tab-title', {
-        detail: { key: tabKey, title: tabTitle },
-      }),
-    );
+    publishCustomPageTitle(location.pathname, location.search, tabTitle);
   }, [data, tabTitle, location.pathname, location.search]);
 
   const loadData = async () => {
@@ -184,7 +180,6 @@ const PurchaseInvoiceDetail: React.FC = () => {
 
   const pageActions = data ? (
     <>
-      <Button onClick={() => navigate(-1)}>{t('common.back')}</Button>
       {canFillPurchaseInvoiceNumber(data) && purchaseInvoicePerms.canUpdate ? (
         <Button type={canFullEdit ? 'primary' : 'default'} onClick={() => setEditVisible(true)}>
           {canFullEdit ? t('common.edit') : t(`${P}.editNumberTitle`)}
@@ -284,17 +279,30 @@ const PurchaseInvoiceDetail: React.FC = () => {
     [t, data?.invoice_number],
   );
 
-  const renderShell = (body: React.ReactNode) => (
-    <div style={uniTabsChildPageVerticalInsetStyle()}>
-      <div style={DOCUMENT_DETAIL_PAGE_HEADER_STYLE}>
-        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {pageTitle}
-        </Typography.Title>
-        {pageActions ? <Space wrap size={8}>{pageActions}</Space> : null}
-      </div>
-      {body}
+  const renderShell = (main: React.ReactNode, rail: React.ReactNode = null) => (
+    <>
+      <DocumentDetailPageLayout
+        header={(
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, width: '100%' }}>
+            <Space size={8}>
+              <Button
+                type="text"
+                icon={<ArrowLeftOutlined />}
+                aria-label={t('common.back')}
+                onClick={() => navigate(invoiceListBase)}
+              />
+              <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+                {pageTitle}
+              </Typography.Title>
+            </Space>
+            {pageActions ? <Space wrap size={8}>{pageActions}</Space> : null}
+          </div>
+        )}
+        main={main}
+        rail={rail}
+      />
       {PrintModal}
-    </div>
+    </>
   );
 
   if (!id) return null;
@@ -312,9 +320,29 @@ const PurchaseInvoiceDetail: React.FC = () => {
   }
 
   const lc = getChineseInvoiceLifecycle(data as unknown as Record<string, unknown>, t);
+  const timelineItems = !showPurchaseInvoiceOperationLog
+    ? []
+    : [
+        ...(hidePurchaseInvoiceTimeField('created_at')
+          ? []
+          : [{ color: 'green', children: t(`${P}.activityCreated`, { time: formatDateTimeBySiteSetting(data.created_at) }) }]),
+        ...(data.updated_at && data.updated_at !== data.created_at && !hidePurchaseInvoiceTimeField('updated_at')
+          ? [{ color: 'blue', children: t(`${P}.activityUpdated`, { time: formatDateTimeBySiteSetting(data.updated_at) }) }]
+          : []),
+      ];
 
   return renderShell(
     <>
+      <Tabs
+        className="document-detail-page-tabs"
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        items={[
+          {
+            key: 'basic',
+            label: t('app.uniDetail.sectionBasic'),
+            children: (
+              <>
       <DetailDrawerSection title={t('app.uniDetail.sectionBasic')}>
         <ProDescriptions column={3} dataSource={data as unknown as Record<string, unknown>} loading={loading}>
           <ProDescriptions.Item label={t(`${P}.col.purchaseOrder`)}>{data.purchase_order_code || '-'}</ProDescriptions.Item>
@@ -335,6 +363,12 @@ const PurchaseInvoiceDetail: React.FC = () => {
           </ProDescriptions.Item>
           <ProDescriptions.Item label={t('app.kuaicaiwu.partnerStatement.ledgerPostingMode')}>
             {formatPurchaseInvoiceLedgerPostingMode(data.ledger_posting_mode, t)}
+          </ProDescriptions.Item>
+          <ProDescriptions.Item label={t(`${P}.col.paymentTermsDays`)}>
+            {data.payment_terms_days != null ? data.payment_terms_days : '—'}
+          </ProDescriptions.Item>
+          <ProDescriptions.Item label={t(`${P}.col.paymentDueDate`)}>
+            {data.payment_due_date ? formatBusinessDateOnly(data.payment_due_date) : '—'}
           </ProDescriptions.Item>
           <ProDescriptions.Item label={t(`${P}.col.invoiceType`)}>{formatChineseInvoiceType(data.invoice_type, t)}</ProDescriptions.Item>
           <ProDescriptions.Item label={t(`${P}.col.invoiceAmount`)}>{data.invoice_amount}</ProDescriptions.Item>
@@ -379,27 +413,29 @@ const PurchaseInvoiceDetail: React.FC = () => {
           scroll={{ x: 1000 }}
         />
       </DetailDrawerSection>
-
-      {(() => {
-        if (!showPurchaseInvoiceOperationLog) return null;
-        const timelineItems = [
-          ...(hidePurchaseInvoiceTimeField('created_at')
-            ? []
-            : [{ color: 'green', children: t(`${P}.activityCreated`, { time: formatDateTimeBySiteSetting(data.created_at) }) }]),
-          ...(data.updated_at && data.updated_at !== data.created_at && !hidePurchaseInvoiceTimeField('updated_at')
-            ? [{ color: 'blue', children: t(`${P}.activityUpdated`, { time: formatDateTimeBySiteSetting(data.updated_at) }) }]
-            : []),
-        ];
-        if (!timelineItems.length) return null;
-        return (
-          <DetailDrawerSection title={t('app.uniDetail.sectionTimeline')} marginBottom={0}>
-            <Timeline items={timelineItems} />
-          </DetailDrawerSection>
-        );
-      })()}
-
+              </>
+            ),
+          },
+          {
+            key: 'chain',
+            label: t('app.kuaicaiwu.invoice.tab.chain'),
+            children: activeTab === 'chain' ? (
+              <DetailDrawerInlineFullChain
+                documentType="purchase_invoice"
+                documentId={data.id}
+                selfDocumentId={data.id}
+                active
+                fill
+              />
+            ) : (
+              <div style={{ minHeight: 120 }} />
+            ),
+          },
+        ]}
+      />
       <InvoiceFaceEditModal
         kind="purchase"
+        purchaseDetailLines={location.pathname.includes('/purchase-detail-invoices')}
         record={data}
         open={editVisible}
         submitting={editSubmitting}
@@ -407,6 +443,10 @@ const PurchaseInvoiceDetail: React.FC = () => {
         onFinish={handleEditSubmit}
       />
     </>,
+    <div style={{ padding: 16 }}>
+      <Typography.Title level={5}>{t('app.uniDetail.sectionTimeline')}</Typography.Title>
+      {timelineItems.length > 0 ? <Timeline items={timelineItems} /> : null}
+    </div>,
   );
 };
 

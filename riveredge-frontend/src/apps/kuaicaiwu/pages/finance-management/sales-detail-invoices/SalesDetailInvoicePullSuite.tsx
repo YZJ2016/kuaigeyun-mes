@@ -5,7 +5,7 @@
  */
 import React, { useRef, useState, useEffect, useMemo, useCallback, forwardRef, useImperativeHandle, memo } from 'react';
 import { ActionType } from '@ant-design/pro-components';
-import { Alert, App, Button, Empty, Form, Input, Modal, Space, Spin, Table, theme, Typography } from 'antd';
+import { Alert, App, Button, Empty, Form, Input, Modal, Space, Spin, theme, Typography } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
@@ -68,6 +68,7 @@ import {
 } from '../../../../../components/uni-pull-query';
 import { loadFinancePullCandidatePage } from '../shared/loadFinancePullCandidatePage';
 import { useTranslation } from 'react-i18next';
+import { publishCustomPageTitle } from '../../../../../utils/customPageTitle';
 import dayjs from 'dayjs';
 import { getKuaicaiwuDocumentAction } from '../../../constants/documentActionRegistry';
 import {
@@ -81,7 +82,6 @@ import {
   convertInvoiceAmountBetweenModes,
   resolveInvoiceFormTaxRatePercent,
   moneyExceedsMax,
-  recalcEnteredAmountOnTaxRateChange,
   resolveInvoiceAmountsForSubmit,
   type InvoiceAmountInputMode,
 } from '../../../utils/invoiceAmountInput';
@@ -114,6 +114,8 @@ import {
   FINANCE_PULL_PREVIEW_FORM_CLASS,
 } from '../shared/financePullPreviewLayout';
 import '../shared/financePullPreview.less';
+import { AdaptiveScrollDetailTable } from '../../../../../components/uni-table-detail/UniTableDetail';
+import { PURCHASE_DETAIL_INVOICE_LINE_TABLE_WIDTH } from '../shared/purchaseDetailInvoicePullLineColumns';
 import { buildSalesDetailInvoicePullLineColumns } from '../shared/salesDetailInvoicePullLineColumns';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import {
@@ -132,17 +134,30 @@ type PullPreviewKind = SalesInvoicePullPreviewKind;
 
 const formatPullMoney = (value: number) => formatCurrencyAmount(value || 0);
 
-const TAX_RATE_OPTIONS = [
-  { label: '13%', value: 13 },
-  { label: '9%', value: 9 },
-  { label: '6%', value: 6 },
-  { label: '1%', value: 1 },
-  { label: '0%', value: 0 },
-];
-
 const P = 'app.kuaicaiwu.salesInvoice';
 const PAGE = 'app.kuaicaiwu.salesDetailInvoice';
 const SALES_DETAIL_INVOICE_ROUTE = 'sales-detail-invoices';
+
+function deriveHeaderTaxRatePercent(
+  selectedIds: number[],
+  amounts: Record<number, number>,
+  rates: Record<number, number>,
+  lines: PullReceiptFinanceDetailLine[],
+): number {
+  const byId = new Map(lines.map((row) => [row.purchase_receipt_item_id, row]));
+  let excl = 0;
+  let tax = 0;
+  for (const id of selectedIds) {
+    const incl = Number(amounts[id] ?? 0);
+    if (!(incl > 0)) continue;
+    const rate = Number(rates[id] ?? byId.get(id)?.tax_rate ?? 0);
+    const lineExcl = Math.round((incl / (1 + rate / 100)) * 100) / 100;
+    excl += lineExcl;
+    tax += Math.round((incl - lineExcl) * 100) / 100;
+  }
+  if (!(excl > 0)) return 0;
+  return Math.round((tax / excl) * 10000) / 100;
+}
 
 function resolveApiErrorMessage(error: unknown, fallback: string): string {
   const err = error as { response?: { data?: { detail?: unknown } }; message?: string };
@@ -180,6 +195,11 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
   const leaveInvoiceFormPage = useLeaveFormTab(financeListPath(SALES_DETAIL_INVOICE_ROUTE));
   const formPageInitRef = useRef<string | null>(null);
   const { t } = useTranslation();
+  const createTabTitle = t('app.kuaicaiwu.invoice.documentTitle.create');
+  useEffect(() => {
+    if (!pageMode) return;
+    publishCustomPageTitle(location.pathname, location.search, createTabTitle);
+  }, [pageMode, location.pathname, location.search, createTabTitle]);
   const invoiceTypeOptions = useMemo(() => getChineseInvoiceTypeOptions(t), [t]);
   const [pullSubmitting, setPullSubmitting] = useState(false);
   const [pullPreviewData, setPullPreviewData] = useState<SalesInvoicePullPreview | null>(null);
@@ -226,6 +246,7 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
   const [pullReceiptLineAmounts, setPullReceiptLineAmounts] = useState<Record<number, number>>({});
   const [pullReceiptLineQuantities, setPullReceiptLineQuantities] = useState<Record<number, number>>({});
   const [pullReceiptLineInvoiceNumbers, setPullReceiptLineInvoiceNumbers] = useState<Record<number, string>>({});
+  const [pullReceiptLineTaxRates, setPullReceiptLineTaxRates] = useState<Record<number, number>>({});
   const pullReceiptLineSelectEnabled = useMemo(
     () =>
       (
@@ -737,9 +758,15 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
       messageApi.warning(t(`${P}.amountRequired`));
       return false;
     }
-    const taxRate = resolveInvoiceFormTaxRatePercent(values.tax_rate);
     const amountMode = (values.amount_input_mode || 'tax_inclusive') as InvoiceAmountInputMode;
-    const { invoiceAmountExcl: invoiceAmount, totalIncl: estimatedTotal } = resolveInvoiceAmountsForSubmit(
+    const detailLinesForRate = (pullPreviewData.detail_lines ?? []) as PullReceiptFinanceDetailLine[];
+    let taxRate = deriveHeaderTaxRatePercent(
+      pullReceiptSelectedIds,
+      pullReceiptLineAmounts,
+      pullReceiptLineTaxRates,
+      detailLinesForRate,
+    );
+    let { invoiceAmountExcl: invoiceAmount, totalIncl: estimatedTotal } = resolveInvoiceAmountsForSubmit(
       enteredAmount,
       taxRate,
       amountMode,
@@ -828,11 +855,17 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
         qtyMap,
         pullReceiptLineInvoiceNumbers,
         headerInvoiceNumber,
+        pullReceiptLineTaxRates,
       ) as Record<string, unknown>[];
       if (!detailItems.length) {
         messageApi.warning(t(`${P}.pull.selectAtLeastOneLine`));
         return false;
       }
+      const exclSum = detailItems.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+      const taxSum = detailItems.reduce((sum, row) => sum + Number(row.tax_amount || 0), 0);
+      invoiceAmount = Math.round(exclSum * 100) / 100;
+      estimatedTotal = Math.round((exclSum + taxSum) * 100) / 100;
+      taxRate = exclSum > 0 ? Math.round((taxSum / exclSum) * 10000) / 100 : 0;
     }
     if (
       pullPreviewKind
@@ -1399,6 +1432,15 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
       effectiveAmounts = reconciled.amounts;
       sum = reconciled.lineSum;
     }
+    setPullReceiptLineTaxRates((prev) => {
+      const next = { ...prev };
+      for (const line of lines) {
+        const id = Number(line.purchase_receipt_item_id);
+        if (!(id > 0) || next[id] != null || line.tax_rate == null) continue;
+        next[id] = Number(line.tax_rate);
+      }
+      return next;
+    });
     setPullReceiptSelectedIds(effectiveIds);
     setPullReceiptLineAmounts(effectiveAmounts);
     setPullReceiptLineQuantities((prev) =>
@@ -1411,7 +1453,15 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
   }, [pullPreviewOpen, pullPreviewKind, pullPreviewData, syncPullReceiptSumToInvoiceForm]);
 
   const pullAmountInputMode = Form.useWatch('amount_input_mode', pullForm) as InvoiceAmountInputMode | undefined;
-  const pullTaxRateWatch = Form.useWatch('tax_rate', pullForm);
+  const pullTaxRateWatch = useMemo(
+    () => deriveHeaderTaxRatePercent(
+      pullReceiptSelectedIds,
+      pullReceiptLineAmounts,
+      pullReceiptLineTaxRates,
+      (pullPreviewData?.detail_lines ?? []) as PullReceiptFinanceDetailLine[],
+    ),
+    [pullReceiptSelectedIds, pullReceiptLineAmounts, pullReceiptLineTaxRates, pullPreviewData?.detail_lines],
+  );
   const pullInvoiceAmountWatch = Form.useWatch('invoice_amount', pullForm);
   const pullInvoiceNumberWatch = Form.useWatch('invoice_number', pullForm);
 
@@ -1445,7 +1495,12 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
         setPullReceiptLineQuantities,
         pullReceiptLineInvoiceNumbers,
         setPullReceiptLineInvoiceNumbers,
+        invoiceNumberLineIds: (
+          (pullPreviewData?.detail_lines ?? []) as PullReceiptFinanceDetailLine[]
+        ).map((row) => Number(row.purchase_receipt_item_id)).filter((id) => id > 0),
         headerInvoiceNumber: String(pullInvoiceNumberWatch ?? '').trim(),
+        lineTaxRatePercent: pullReceiptLineTaxRates,
+        setLineTaxRatePercent: setPullReceiptLineTaxRates,
         syncPullReceiptSumToInvoiceForm,
         formatMoney: formatPullMoney,
         formatPercent: (rate) =>
@@ -1458,6 +1513,8 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
       pullReceiptLineAmounts,
       pullReceiptLineQuantities,
       pullReceiptLineInvoiceNumbers,
+      pullReceiptLineTaxRates,
+      pullPreviewData?.detail_lines,
       pullInvoiceNumberWatch,
       syncPullReceiptSumToInvoiceForm,
     ],
@@ -1539,7 +1596,7 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
           onClick={leaveInvoiceFormPage}
         />
         <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {t('app.kuaizhizao.menu.finance-management.sales-detail-invoices.new')}
+          {t('app.kuaicaiwu.invoice.documentTitle.create')}
         </Typography.Title>
       </Space>
       {/* 取单一步建成草稿，没有「先存草稿」：只留主按钮 */}
@@ -1736,12 +1793,6 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
                 {...financeFormGridProps}
               >
                 <ProFormText
-                  name="source_code"
-                  label={t(`${P}.form.sourceCode`)}
-                  readonly
-                  colProps={financeColFifth}
-                />
-                <ProFormText
                   name="invoice_number"
                   label={t('app.kuaicaiwu.invoice.col.invoiceNumber')}
                   placeholder={t(`${P}.form.invoiceNumberOptional`)}
@@ -1752,6 +1803,18 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
                   label={t(`${P}.col.invoiceType`)}
                   options={invoiceTypeOptions}
                   rules={[{ required: true, message: t(`${P}.form.selectInvoiceType`) }]}
+                  colProps={financeColFifth}
+                />
+                <ProFormItem label={t('app.kuaicaiwu.common.customer')} colProps={financeColFifth}>
+                  <Input disabled value={pullPreviewData.customer_name || ''} placeholder="—" />
+                </ProFormItem>
+                <ProFormSelect
+                  name="ledger_posting_mode"
+                  label={t('app.kuaicaiwu.partnerStatement.ledgerPostingMode')}
+                  tooltip={t(`${P}.form.ledgerPostingModePullHint`)}
+                  options={ledgerPostingModeOptions}
+                  disabled
+                  rules={[{ required: true }]}
                   colProps={financeColFifth}
                 />
                 <ProFormDatePicker
@@ -1770,45 +1833,10 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
                   fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
                   colProps={financeColFifth}
                 />
-                <ProFormItem label={t('app.kuaicaiwu.common.customer')} colProps={financeColFifth}>
-                  <Input disabled value={pullPreviewData.customer_name || ''} placeholder="—" />
-                </ProFormItem>
-                <ProFormSelect
-                  name="ledger_posting_mode"
-                  label={t('app.kuaicaiwu.partnerStatement.ledgerPostingMode')}
-                  tooltip={t(`${P}.form.ledgerPostingModePullHint`)}
-                  options={ledgerPostingModeOptions}
-                  disabled
-                  rules={[{ required: true }]}
-                  colProps={financeColFifth}
-                />
                 <PurchaseDepartmentFormField
                   options={departmentOptions}
                   loading={departmentOptionsLoading}
                   colProps={financeColFifth}
-                />
-                <ProFormSelect
-                  name="tax_rate"
-                  label={t(`${P}.form.taxRate`)}
-                  options={TAX_RATE_OPTIONS}
-                  rules={[{ required: true, message: t(`${P}.form.selectTaxRate`) }]}
-                  colProps={financeColFifth}
-                  fieldProps={{
-                    onChange: (nextRate: number) => {
-                      const prevRate = pullTaxRateRef.current;
-                      const mode = (pullForm.getFieldValue('amount_input_mode')
-                        || 'tax_inclusive') as InvoiceAmountInputMode;
-                      const current = Number(pullForm.getFieldValue('invoice_amount')) || 0;
-                      const next = Number(nextRate) || 0;
-                      if (current > 0) {
-                        pullForm.setFieldValue(
-                          'invoice_amount',
-                          recalcEnteredAmountOnTaxRateChange(current, prevRate, next, mode),
-                        );
-                      }
-                      pullTaxRateRef.current = next;
-                    },
-                  }}
                 />
                 <ProFormField
                   name="amount_input_mode"
@@ -1847,13 +1875,15 @@ function SalesDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
                         {t(`${P}.pull.detailTitle`)}
                       </Typography.Paragraph>
                       {(pullPreviewData.detail_lines?.length ?? 0) > 0 ? (
-                        <div className={FINANCE_PULL_PREVIEW_DETAIL_TABLE_CLASS}>
-                          <Table<PullReceiptFinanceDetailLine>
+                        <div className={`${FINANCE_PULL_PREVIEW_DETAIL_TABLE_CLASS} uni-table-detail`} style={{ marginBottom: 0 }}>
+                          <AdaptiveScrollDetailTable
+                            className="uni-detail-table"
                             size="small"
+                            totalWidth={PURCHASE_DETAIL_INVOICE_LINE_TABLE_WIDTH}
+                            rowCount={(pullPreviewData.detail_lines ?? []).length}
                             dataSource={pullPreviewData.detail_lines as PullReceiptFinanceDetailLine[]}
                             rowKey={pullReceiptDetailLineRowKey}
                             pagination={false}
-                            scroll={{ x: 2208, y: 260 }}
                             rowSelection={{
                               selectedRowKeys: pullReceiptSelectedIdsAsRowKeys(pullReceiptSelectedIds),
                               onChange: (keys) => {

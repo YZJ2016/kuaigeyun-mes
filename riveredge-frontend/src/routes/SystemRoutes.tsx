@@ -40,6 +40,9 @@ const QRCodeScanPage = React.lazy(() => import('../pages/qrcode/scan'));
 const DocsPage = React.lazy(() => import('../pages/docs'));
 const H5ApprovalMyPage = React.lazy(() => import('../pages/h5/approval/my'));
 const H5ApprovalDetailPage = React.lazy(() => import('../pages/h5/approval/detail'));
+const DocumentPrintPreviewPage = React.lazy(
+  () => import('../apps/kuaizhizao/components/KuaizhizaoDocumentPrintModal'),
+);
 
 /**
  * 延迟显示的 Fallback 组件
@@ -207,6 +210,7 @@ const SystemRoutes: React.FC = () => (
     <Route path="/h5/approval" element={<Navigate to="/h5/approval/my" replace />} />
     <Route path="/h5/approval/my" element={withSuspense(H5ApprovalMyPage)} />
     <Route path="/h5/approval/detail" element={withSuspense(H5ApprovalDetailPage)} />
+    <Route path="/document-print" element={withSuspense(DocumentPrintPreviewPage)} />
     {/* 组织入口唯一真源：/{tenantDomain}（须排在单段静态公开路由之后） */}
     <Route path="/:tenantDomain" element={<TenantDomainLoginRoute />} />
 

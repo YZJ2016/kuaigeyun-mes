@@ -210,6 +210,11 @@ def _compose_purchase_receipt_finance_detail_lines(
                 "warehouse_name": str(getattr(item, "warehouse_name", None) or ""),
                 "location_code": str(getattr(item, "location_code", None) or ""),
                 "batch_number": str(getattr(item, "batch_number", None) or ""),
+                "line_notes": (
+                    str(getattr(item, "notes", None)).strip()
+                    if getattr(item, "notes", None)
+                    else None
+                ),
                 "secondary_source_quantity": (
                     float(_q_qty(item.aux_quantity))
                     if getattr(item, "aux_quantity", None) is not None
@@ -786,6 +791,11 @@ async def build_purchase_order_invoice_detail_lines(
                 "occupied_amount": float(occupied),
                 "max_push_amount": float(max_push),
                 "max_push_quantity": float(line_qty),
+                "line_notes": (
+                    str(getattr(item, "notes", None)).strip()
+                    if getattr(item, "notes", None)
+                    else None
+                ),
             }
         )
     return lines

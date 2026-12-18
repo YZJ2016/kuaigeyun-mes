@@ -239,9 +239,11 @@ class PaymentPullService(AppBaseService[Payment]):
                 PayablePrepaymentApplyService,
             )
 
-            purchase_order_id = await PayablePrepaymentApplyService().resolve_purchase_order_id_for_payable(
-                tenant_id, pid
+            # 取单预览展示走唯一订单归集。抵扣仍用 resolve_purchase_order_id_for_payable，不在这里改分摊。
+            po_by_payable = await PayablePrepaymentApplyService().resolve_purchase_order_ids_for_payables(
+                tenant_id, [pid]
             )
+            purchase_order_id = po_by_payable.get(pid)
             purchase_order_labels = await purchase_order_labels_for_ids(
                 tenant_id, [int(purchase_order_id or 0)]
             )

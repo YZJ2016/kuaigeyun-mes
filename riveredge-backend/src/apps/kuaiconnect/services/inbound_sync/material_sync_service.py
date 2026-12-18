@@ -10,6 +10,10 @@ from infra.exceptions.exceptions import ValidationError
 from infra.models.user import User
 
 from apps.common.audit_actor import apply_create_audit, apply_update_audit
+from apps.master_data.constants.material_inventory_category import (
+    INVENTORY_CATEGORY_ASSET,
+    require_canonical_material_inventory_category_optional,
+)
 from apps.master_data.constants.material_source_type import require_canonical_material_source_type
 from apps.master_data.models.material import Material
 from apps.master_data.models.master_data_sync_binding import MaterialSyncBinding
@@ -338,6 +342,37 @@ def _coerce_material_extra_value(
         return require_canonical_material_source_type(text)
     text = cell_str(raw)
     return text or None
+
+
+def resolve_synced_material_inventory_category(
+    main_code: str,
+    row: Dict[str, Any],
+) -> Tuple[bool, Optional[str]]:
+    """返回 (是否写入存货类别, 写入值)。
+
+    主编码以 99 开头时强制资产预置编码，覆盖来源映射。
+    其他编码仅当行内带 inventory_category 时写入规范化值，否则不改。
+    """
+    code = cell_str(main_code)
+    if code.startswith("99"):
+        return True, INVENTORY_CATEGORY_ASSET
+    if "inventory_category" not in row:
+        return False, None
+    return True, require_canonical_material_inventory_category_optional(row.get("inventory_category"))
+
+
+def _apply_synced_material_inventory_category(
+    material: Material,
+    main_code: str,
+    row: Dict[str, Any],
+    update_fields: List[str],
+) -> None:
+    write, value = resolve_synced_material_inventory_category(main_code, row)
+    if not write:
+        return
+    material.inventory_category = value
+    if "inventory_category" not in update_fields:
+        update_fields.append("inventory_category")
 
 
 def _apply_material_extra_scalars(
@@ -953,6 +988,12 @@ class MaterialSyncService:
                         }:
                             continue
                         proposed[field_name] = coerced
+                    write_category, category_value = resolve_synced_material_inventory_category(
+                        main_code,
+                        mapped_row,
+                    )
+                    if write_category:
+                        proposed["inventory_category"] = category_value
                     # 自定义字段有映射时无法在此廉价比对，仍走更新；纯系统字段无变更则跳过
                     has_custom_mapping = any(
                         str(key).startswith("custom:") for key in mapped_row.keys()
@@ -982,6 +1023,12 @@ class MaterialSyncService:
                         update_fields,
                         conversion_entries=conversion_entries,
                         source_field_names=source_field_names,
+                    )
+                    _apply_synced_material_inventory_category(
+                        existing,
+                        main_code,
+                        mapped_row,
+                        update_fields,
                     )
                     _apply_material_default_tax_rate(existing, mapped_row, update_fields)
                     existing.external_sync_at = sync_at
@@ -1038,6 +1085,7 @@ class MaterialSyncService:
                         conversion_entries=conversion_entries,
                         source_field_names=source_field_names,
                     )
+                    _apply_synced_material_inventory_category(material, main_code, mapped_row, [])
                     _apply_material_default_tax_rate(material, mapped_row, [])
                     to_create.append(material)
             except Exception as exc:

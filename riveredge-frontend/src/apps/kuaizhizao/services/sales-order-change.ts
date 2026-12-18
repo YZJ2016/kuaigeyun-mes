@@ -37,6 +37,13 @@ export interface OrderChangeItem {
   after_inspection_required?: boolean | null;
   before_delivery_date?: string;
   after_delivery_date?: string;
+  before_excl_amount?: number | string | null;
+  before_tax_amount?: number | string | null;
+  before_incl_amount?: number | string | null;
+  after_excl_amount?: number | string | null;
+  after_tax_amount?: number | string | null;
+  after_incl_amount?: number | string | null;
+  incl_delta_amount?: number | string | null;
   before_amount?: number;
   after_amount?: number;
   delta_amount?: number;

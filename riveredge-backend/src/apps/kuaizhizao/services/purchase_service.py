@@ -884,6 +884,26 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
 
         # 获取订单明细
         items = await PurchaseOrderItem.filter(tenant_id=tenant_id, order_id=order_id).all()
+        ordered_qty = sum(
+            (Decimal(str(item.ordered_quantity or 0)) for item in items),
+            Decimal("0"),
+        )
+
+        async def _confirmed_receipt_facts() -> tuple[bool, bool]:
+            from apps.kuaizhizao.services.warehouse_service import (
+                batch_confirmed_purchase_receipt_totals_by_order_ids,
+                purchase_order_ids_with_confirmed_receipt,
+            )
+
+            confirmed_ids, totals = await asyncio.gather(
+                purchase_order_ids_with_confirmed_receipt(tenant_id, [order_id]),
+                batch_confirmed_purchase_receipt_totals_by_order_ids(tenant_id, [order_id]),
+            )
+            received = totals.get(int(order_id), Decimal("0"))
+            return (
+                int(order_id) in confirmed_ids,
+                ordered_qty > 0 and received >= ordered_qty,
+            )
 
         # 使用model_validate，但需要手动处理items字段（因为order.items是ReverseRelation）
         # 先获取订单的所有字段，排除items
@@ -916,7 +936,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             payment_milestones,
             has_receipt_notice,
             has_incoming_inspection,
-            has_purchase_receipt,
+            confirmed_receipt_facts,
             finance_lifecycle,
         ) = await asyncio.gather(
             self._load_material_fallback_for_po_items(tenant_id, items),
@@ -929,9 +949,10 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             IncomingInspection.filter(
                 tenant_id=tenant_id, purchase_order_id=order_id, deleted_at__isnull=True
             ).exists(),
-            self._purchase_order_has_purchase_receipt(tenant_id, order_id),
+            _confirmed_receipt_facts(),
             _finance_lifecycle(),
         )
+        has_purchase_receipt, receipt_complete = confirmed_receipt_facts
         has_purchase_invoice = bool(finance_lifecycle and finance_lifecycle.has_purchase_invoice)
         if buyer_name:
             response.buyer_name = buyer_name
@@ -957,6 +978,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             has_incoming_inspection=bool(has_incoming_inspection),
             has_purchase_receipt=bool(has_purchase_receipt),
             has_purchase_invoice=has_purchase_invoice,
+            receipt_complete=receipt_complete,
             invoice_amount_progress=(
                 finance_lifecycle.invoice_amount_progress if finance_lifecycle else None
             ),
@@ -1040,6 +1062,15 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             )
 
             pending_map = await _purchase_order_pending_change_by_ids(tenant_id, order_ids)
+        from apps.kuaizhizao.services.warehouse_service import (
+            purchase_order_ids_with_confirmed_receipt,
+        )
+
+        confirmed_receipt_ids = (
+            await purchase_order_ids_with_confirmed_receipt(tenant_id, order_ids)
+            if pull_target_norm == "purchase_order_change" and order_ids
+            else set()
+        )
 
         option_items_by_order: Dict[int, List[PurchaseOrderItem]] = {}
         if params.include_items and order_ids:
@@ -1090,6 +1121,7 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                     order,
                     has_items=ic > 0,
                     has_pending_change=pending_map.get(oid, False),
+                    has_confirmed_receipt=oid in confirmed_receipt_ids,
                 )
                 resp = _attach_capabilities_to_response(
                     resp, caps, print_gate_record=order
@@ -1109,6 +1141,92 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             )
 
         return {"data": result, "total": total, "success": True}
+
+    async def _purchase_order_ids_for_progress_stage(
+        self,
+        tenant_id: int,
+        query,
+        stage: str,
+        order_clause: str,
+    ) -> List[int]:
+        """按 get_purchase_order_lifecycle 的履约阶段筛出订单 id，顺序与列表排序一致。"""
+        import asyncio
+        from types import SimpleNamespace
+
+        from apps.kuaizhizao.models.incoming_inspection import IncomingInspection
+        from apps.kuaizhizao.services.document_lifecycle_service import get_purchase_order_lifecycle
+        from apps.kuaizhizao.services.warehouse_service import (
+            batch_confirmed_purchase_receipt_totals_by_order_ids,
+        )
+
+        headers = await query.order_by(order_clause, "-id").values(
+            "id",
+            "status",
+            "review_status",
+            "net_amount",
+            "total_amount",
+            "tax_amount",
+        )
+        if not headers:
+            return []
+        order_ids = [int(row["id"]) for row in headers]
+        from apps.common.app_orm import finance_orm_ready
+        from apps.kuaicaiwu.services.purchase_order_finance_lifecycle import (
+            batch_compute_purchase_order_finance_lifecycle,
+            batch_sum_prepayment_unsettled_by_order_ids,
+        )
+        from apps.kuaicaiwu.services.purchase_settlement import purchase_order_settlement_gross
+
+        totals_by_order, downstream_by_order, confirmed_by_order, iqc_rows = await asyncio.gather(
+            self._batch_order_receipt_totals(tenant_id, order_ids),
+            self._batch_order_downstream_totals(tenant_id, order_ids),
+            batch_confirmed_purchase_receipt_totals_by_order_ids(tenant_id, order_ids),
+            IncomingInspection.filter(
+                tenant_id=tenant_id,
+                purchase_order_id__in=order_ids,
+                deleted_at__isnull=True,
+            ).values_list("purchase_order_id", flat=True),
+        )
+        iqc_ids = {int(oid) for oid in iqc_rows if oid}
+        finance_by_order = {}
+        if finance_orm_ready():
+            prepay_by_order = await batch_sum_prepayment_unsettled_by_order_ids(
+                tenant_id, order_ids
+            )
+            finance_by_order = await batch_compute_purchase_order_finance_lifecycle(
+                tenant_id,
+                [
+                    (
+                        int(row["id"]),
+                        purchase_order_settlement_gross(SimpleNamespace(**row)),
+                        prepay_by_order.get(int(row["id"]), Decimal("0")),
+                    )
+                    for row in headers
+                ],
+            )
+        matched: List[int] = []
+        for row in headers:
+            oid = int(row["id"])
+            totals = totals_by_order.get(oid, {})
+            downstream = downstream_by_order.get(oid, {})
+            ordered_total = Decimal(str(totals.get("ordered_total") or 0))
+            confirmed_received = confirmed_by_order.get(oid, Decimal("0"))
+            finance_snap = finance_by_order.get(oid)
+            lifecycle = get_purchase_order_lifecycle(
+                SimpleNamespace(**row),
+                has_receipt_notice=int(downstream.get("notice_count") or 0) > 0,
+                has_incoming_inspection=oid in iqc_ids,
+                has_purchase_receipt=confirmed_received > 0,
+                has_purchase_invoice=bool(finance_snap and finance_snap.has_purchase_invoice),
+                receipt_complete=ordered_total > 0 and confirmed_received >= ordered_total,
+                invoice_amount_progress=(
+                    finance_snap.invoice_amount_progress if finance_snap else None
+                ),
+                payment_progress=finance_snap.payment_progress if finance_snap else None,
+            )
+            if lifecycle.get("current_stage_name") == stage:
+                matched.append(oid)
+        return matched
 
     async def list_purchase_orders(
         self,
@@ -1143,7 +1261,14 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             query = query.filter(supplier_id=params.supplier_id)
         if params.buyer_id is not None and int(params.buyer_id) > 0:
             query = query.filter(buyer_id=int(params.buyer_id))
-        if params.status:
+        from apps.kuaizhizao.services.document_lifecycle_service import (
+            normalize_purchase_order_progress_stage,
+        )
+
+        progress_stage = normalize_purchase_order_progress_stage(
+            getattr(params, "lifecycle_stage", None)
+        )
+        if params.status and not progress_stage:
             query = query.filter(status=params.status)
         if params.review_status:
             query = query.filter(review_status=params.review_status)
@@ -1292,12 +1417,29 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
         skip = params.skip or 0
         limit = params.limit or 20
 
-        total = await query.count()
         order_clause = params.order_by or "-created_at"
         field = order_clause.lstrip("-")
         if field not in PURCHASE_ORDER_SORTABLE_FIELDS:
             order_clause = "-created_at"
-        orders = await query.offset(skip).limit(limit).order_by(order_clause, "-id")
+        if progress_stage:
+            matched_ids = await self._purchase_order_ids_for_progress_stage(
+                tenant_id, query, progress_stage, order_clause
+            )
+            total = len(matched_ids)
+            page_ids = matched_ids[skip : skip + limit]
+            if page_ids:
+                fetched = await PurchaseOrder.filter(
+                    tenant_id=tenant_id,
+                    id__in=page_ids,
+                    deleted_at__isnull=True,
+                ).order_by(order_clause, "-id")
+                by_id = {int(order.id): order for order in fetched}
+                orders = [by_id[oid] for oid in page_ids if oid in by_id]
+            else:
+                orders = []
+        else:
+            total = await query.count()
+            orders = await query.offset(skip).limit(limit).order_by(order_clause, "-id")
 
         view_norm = (getattr(params, "view", None) or "").strip().lower()
         if view_norm == "options":
@@ -1348,6 +1490,47 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             batch_confirmed_purchase_receipt_totals_by_order_ids,
         )
 
+        async def _iqc_order_ids() -> set[int]:
+            from apps.kuaizhizao.models.incoming_inspection import IncomingInspection
+
+            if not order_ids:
+                return set()
+            rows = await IncomingInspection.filter(
+                tenant_id=tenant_id,
+                purchase_order_id__in=order_ids,
+                deleted_at__isnull=True,
+            ).values_list("purchase_order_id", flat=True)
+            return {int(oid) for oid in rows if oid}
+
+        async def _finance_by_order():
+            from apps.common.app_orm import finance_orm_ready
+            from apps.kuaicaiwu.services.purchase_order_finance_lifecycle import (
+                batch_compute_purchase_order_finance_lifecycle,
+                batch_sum_prepayment_unsettled_by_order_ids,
+            )
+            from apps.kuaicaiwu.services.purchase_settlement import (
+                purchase_order_settlement_gross,
+            )
+
+            if not orders or not finance_orm_ready():
+                return {}
+            page_ids = [int(order.id) for order in orders if order.id is not None]
+            prepay_by_order = await batch_sum_prepayment_unsettled_by_order_ids(
+                tenant_id, page_ids
+            )
+            return await batch_compute_purchase_order_finance_lifecycle(
+                tenant_id,
+                [
+                    (
+                        int(order.id),
+                        purchase_order_settlement_gross(order),
+                        prepay_by_order.get(int(order.id), Decimal("0")),
+                    )
+                    for order in orders
+                    if order.id is not None
+                ],
+            )
+
         (
             totals_by_order,
             downstream_totals_by_order,
@@ -1355,6 +1538,8 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             (items_by_order, material_fallback),
             buyer_name_by_id,
             overdue_by_po,
+            iqc_order_ids,
+            finance_by_order,
         ) = await asyncio.gather(
             self._batch_order_receipt_totals(tenant_id, order_ids),
             self._batch_order_downstream_totals(tenant_id, order_ids),
@@ -1362,6 +1547,8 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             _load_list_items(),
             self._batch_buyer_display_names(tenant_id, missing_buyer_ids),
             PurchaseArrivalWarningService().batch_po_has_arrival_overdue(tenant_id, order_ids),
+            _iqc_order_ids(),
+            _finance_by_order(),
         )
 
         result = []
@@ -1450,7 +1637,22 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
             resp.outstanding_total = outstanding_total
             resp.receipt_progress = receipt_progress
             from apps.kuaizhizao.services.document_lifecycle_service import get_purchase_order_lifecycle
-            resp.lifecycle = get_purchase_order_lifecycle(order)
+
+            finance_snap = finance_by_order.get(int(order.id))
+            resp.lifecycle = get_purchase_order_lifecycle(
+                order,
+                has_receipt_notice=int(downstream_totals.get("notice_count") or 0) > 0,
+                has_incoming_inspection=int(order.id) in iqc_order_ids,
+                has_purchase_receipt=confirmed_received > 0,
+                has_purchase_invoice=bool(
+                    finance_snap and finance_snap.has_purchase_invoice
+                ),
+                receipt_complete=ordered_total > 0 and confirmed_received >= ordered_total,
+                invoice_amount_progress=(
+                    finance_snap.invoice_amount_progress if finance_snap else None
+                ),
+                payment_progress=finance_snap.payment_progress if finance_snap else None,
+            )
             result.append(resp)
 
         has_items_by_id = {

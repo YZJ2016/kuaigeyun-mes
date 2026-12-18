@@ -2570,7 +2570,17 @@ class PurchaseInvoicePullService(AppBaseService[PurchaseInvoice]):
             )
         else:
             raise BusinessLogicError(f"不支持的加载源单类型: {st}")
-        return preview
+        from apps.kuaicaiwu.services.purchase_invoice_payment_due import (
+            attach_purchase_invoice_payment_suggestion,
+        )
+
+        return await attach_purchase_invoice_payment_suggestion(
+            tenant_id,
+            preview,
+            source_type=st,
+            source_ids=ids,
+            from_partner_statement=bool(partner_statement_ids),
+        )
 
     async def assert_pull_create_allowed(
         self,

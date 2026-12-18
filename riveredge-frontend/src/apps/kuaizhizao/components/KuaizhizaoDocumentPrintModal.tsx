@@ -1,17 +1,18 @@
 /**
- * 快制造 — 业务单据打印预览（模板选择 + 浏览器打印）
+ * 快制造 — 业务单据打印预览独立页面（模板选择、浏览器打印、PDF、Excel）。
+ * 浏览器打印读本页正文，不再嵌在弹窗 iframe 里。
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Modal, Select, Space, Spin, theme } from 'antd';
-import { FilePdfOutlined, PrinterOutlined } from '@ant-design/icons';
+import React, { useMemo, useState } from 'react';
+import { App, Button, Select, Space, Spin, theme } from 'antd';
+import { FileExcelOutlined, FilePdfOutlined, PrinterOutlined } from '@ant-design/icons';
+import { useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { apiRequest } from '../../../services/api';
 import { getPrintTemplateList, type PrintTemplate } from '../../../services/printTemplate';
 import { DOCUMENT_TYPE_TO_CODE, PRINT_TEMPLATE_SCHEMAS } from '../../../config/printTemplateSchemas';
 import { loadKuaizhizaoPrintTemplatePresets } from '../services/print';
 import { buildKuaizhizaoPrintApiPath, getPrintTemplateDocumentTypesForPicker } from '../utils/kuaizhizaoPrintConfig';
-import { MODAL_CONFIG } from '../../../components/layout-templates';
-import { useStackedOverlayZIndex } from '../../../components/layout-templates/useStackedOverlayZIndex';
 import { handleError } from '../../../utils/errorHandler';
 import {
   downloadPrintPdfFromApiResult,
@@ -19,6 +20,12 @@ import {
   type DocumentPrintApiResult,
   withPrintPreviewScreenPadding,
 } from '../../../utils/printResponseHelpers';
+import { downloadPrintHtmlExcel } from '../utils/documentPrintExcel';
+import {
+  DOCUMENT_PRINT_PREVIEW_MESSAGE,
+  loadDocumentPrintPreview,
+  type DocumentPrintPreviewSession,
+} from '../utils/documentPrintPreviewSession';
 
 function readDefaultForDocumentTypes(tpl: PrintTemplate): string[] {
   const raw = tpl.config?.default_for_document_types;
@@ -57,201 +64,163 @@ function printTemplateOptionLabel(tpl: PrintTemplate, documentType: string): str
   return `${tpl.name}${typeHint}${defaultHint}`;
 }
 
-interface KuaizhizaoDocumentPrintModalProps {
-  open: boolean;
-  onClose: () => void;
-  documentType: string;
-  documentId?: number | null;
-  /** 多单分别预览/打印；有值时优先于单 documentId */
-  documentIds?: number[];
-  /** 不传则按 documentType + documentId 从 kuaizhizaoPrintConfig 解析 */
-  printApiPath?: string;
-  /** 额外 query，与 template_uuid / output_format 等一并传给打印接口 */
-  printApiParams?: Record<string, string | number | boolean | Array<string | number>>;
-  title?: string;
-  /** PDF 下载文件名（不含路径；未传则用 documentType-documentId.pdf） */
-  pdfDownloadFilename?: string;
-  /** 成功触发浏览器打印后回调（如报价单 record-print） */
-  onAfterPrint?: () => void | Promise<void>;
-  /** 仅打印按钮，不含保存 PDF */
-  onPrinted?: () => void | Promise<void>;
-  /** 显式 zIndex；默认按详情抽屉 chrome / 侧链抬层 */
-  zIndex?: number;
+function PrintSheet({ html }: { html: string }) {
+  const prepared = withPrintPreviewScreenPadding(html);
+  const parsed = useMemo(() => {
+    const doc = new window.DOMParser().parseFromString(prepared, 'text/html');
+    const styles = Array.from(doc.querySelectorAll('style'))
+      .map((node) => node.textContent || '')
+      .join('\n');
+    return { styles, body: doc.body?.innerHTML ?? '' };
+  }, [prepared]);
+  return (
+    <>
+      <style>{parsed.styles}</style>
+      <div dangerouslySetInnerHTML={{ __html: parsed.body }} />
+    </>
+  );
 }
 
-const KuaizhizaoDocumentPrintModal: React.FC<KuaizhizaoDocumentPrintModalProps> = ({
-  open,
-  onClose,
-  documentType,
-  documentId,
-  documentIds,
-  printApiPath: printApiPathProp,
-  printApiParams,
-  title = '打印预览',
-  pdfDownloadFilename,
-  onAfterPrint,
-  onPrinted,
-  zIndex: zIndexProp,
-}) => {
+function notifyOpener(key: string, action: 'printed' | 'after-print') {
+  if (!window.opener || window.opener.closed) return;
+  window.opener.postMessage(
+    { type: DOCUMENT_PRINT_PREVIEW_MESSAGE, key, action },
+    window.location.origin,
+  );
+}
+
+async function recordPersistedPrintCount(documentType: string, ids: number[]) {
+  if (documentType !== 'payment_application' && documentType !== 'other_expense') return;
+  for (const id of ids) {
+    const path =
+      documentType === 'payment_application'
+        ? `/apps/kuaizhizao/payment-applications/${id}/print-count`
+        : `/apps/kuaicaiwu/other-expenses/${id}/print-count`;
+    await apiRequest(path, { method: 'POST' });
+  }
+}
+
+async function loadTemplates(documentType: string): Promise<{ templates: PrintTemplate[]; defaultId?: string }> {
+  try {
+    await loadKuaizhizaoPrintTemplatePresets();
+  } catch {
+    // 无预设加载权限时跳过，仍可使用已有模板
+  }
+  const typeList = getPrintTemplateDocumentTypesForPicker(documentType);
+  const lists = await Promise.all(
+    typeList.map((dt) => getPrintTemplateList({ is_active: true, document_type: dt })),
+  );
+  const byUuid = new Map<string, PrintTemplate>();
+  for (const list of lists) {
+    for (const tpl of list) {
+      if (tpl.uuid && !byUuid.has(tpl.uuid)) byUuid.set(tpl.uuid, tpl);
+    }
+  }
+  let data = Array.from(byUuid.values());
+  const code = DOCUMENT_TYPE_TO_CODE[documentType];
+  if (!data.length && code) {
+    const all = await getPrintTemplateList({ is_active: true });
+    data = all.filter(
+      (tpl) =>
+        tpl.code === code ||
+        tpl.code?.toUpperCase().startsWith(`${code}_`) ||
+        typeList.includes(String(tpl.config?.document_type || '')),
+    );
+  }
+  return { templates: data, defaultId: pickDefaultPrintTemplate(data, documentType, code)?.uuid };
+}
+
+const KuaizhizaoDocumentPrintPage: React.FC = () => {
   const { message: messageApi } = App.useApp();
   const { token } = theme.useToken();
-  const stackedZIndex = useStackedOverlayZIndex(zIndexProp);
-  const previewScreenOptions = useMemo(
-    () => ({ borderRadius: token.borderRadiusLG }),
-    [token.borderRadiusLG],
-  );
-  const [templates, setTemplates] = useState<PrintTemplate[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [searchParams] = useSearchParams();
+  const previewKey = searchParams.get('key') || '';
+  const sessionState = useMemo(() => {
+    try {
+      const loaded = loadDocumentPrintPreview(previewKey);
+      if (!loaded) {
+        return { session: null as DocumentPrintPreviewSession | null, error: '打印预览已失效，请从单据重新打开' };
+      }
+      return { session: loaded, error: '' };
+    } catch (error) {
+      return {
+        session: null as DocumentPrintPreviewSession | null,
+        error: error instanceof Error ? error.message : '打印预览已失效，请从单据重新打开',
+      };
+    }
+  }, [previewKey]);
+  const session = sessionState.session;
+  const documentType = session?.documentType ?? '';
+  const [pickedTemplate, setPickedTemplate] = useState<{ documentType: string; id: string } | null>(null);
   const [printLoading, setPrintLoading] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>();
-  const [previewHtml, setPreviewHtml] = useState('');
-  const latestRef = useRef<{ templateId?: string; docKey?: string }>({});
-  const previewIframeRef = useRef<HTMLIFrameElement>(null);
+  const [excelLoading, setExcelLoading] = useState(false);
 
   const printDocIds = useMemo(() => {
-    const fromBatch = (documentIds ?? [])
+    const fromBatch = (session?.documentIds ?? [])
       .map((id) => Number(id))
       .filter((id) => Number.isFinite(id) && id > 0);
     if (fromBatch.length > 0) return Array.from(new Set(fromBatch));
-    const single = Number(documentId ?? 0);
+    const single = Number(session?.documentId ?? 0);
     return Number.isFinite(single) && single > 0 ? [single] : [];
-  }, [documentId, documentIds]);
+  }, [session]);
   const effectiveId = printDocIds[0];
   const isMultiDoc = printDocIds.length > 1;
   const docKey = printDocIds.join(',');
-  /** 单接口批量（如设备卡 uuids）仍走传入的 printApiPath；多付款单则按 id 逐张取 */
   const resolvedPrintApiPath =
-    printApiPathProp ||
+    session?.printApiPath ||
     (effectiveId && documentType && !isMultiDoc
       ? buildKuaizhizaoPrintApiPath(documentType, effectiveId)
       : '');
-  latestRef.current = { templateId: selectedTemplateId, docKey };
 
-  useEffect(() => {
-    if (!open) return;
-    setSelectedTemplateId(undefined);
-    setPreviewHtml('');
-    void (async () => {
-      setLoading(true);
-      try {
-        try {
-          await loadKuaizhizaoPrintTemplatePresets();
-        } catch {
-          // 无预设加载权限时跳过，仍可使用已有模板
-        }
-        const typeList = getPrintTemplateDocumentTypesForPicker(documentType);
-        const lists = await Promise.all(
-          typeList.map((dt) => getPrintTemplateList({ is_active: true, document_type: dt })),
-        );
-        const byUuid = new Map<string, PrintTemplate>();
-        for (const list of lists) {
-          for (const tpl of list) {
-            if (tpl.uuid && !byUuid.has(tpl.uuid)) byUuid.set(tpl.uuid, tpl);
-          }
-        }
-        let data = Array.from(byUuid.values());
-        const code = DOCUMENT_TYPE_TO_CODE[documentType];
-        if (!data.length && code) {
-          const all = await getPrintTemplateList({ is_active: true });
-          data = all.filter(
-            (tpl) =>
-              tpl.code === code ||
-              tpl.code?.toUpperCase().startsWith(`${code}_`) ||
-              typeList.includes(String(tpl.config?.document_type || '')),
-          );
-        }
-        setTemplates(data);
-        const defaultTpl = pickDefaultPrintTemplate(data, documentType, code);
-        if (defaultTpl) setSelectedTemplateId(defaultTpl.uuid);
-      } catch (e) {
-        handleError(e as Error, '加载打印模板失败');
-        setTemplates([]);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [open, documentType]);
+  const templatesQuery = useQuery({
+    queryKey: ['document-print-templates', documentType],
+    enabled: Boolean(documentType),
+    queryFn: () => loadTemplates(documentType),
+  });
+  const templates = templatesQuery.data?.templates ?? [];
+  const selectedTemplateId =
+    pickedTemplate && pickedTemplate.documentType === documentType
+      ? pickedTemplate.id
+      : templatesQuery.data?.defaultId;
 
-  useEffect(() => {
-    if (!open || printDocIds.length === 0 || !selectedTemplateId) {
-      setPreviewHtml('');
-      return;
-    }
-    if (!isMultiDoc && !resolvedPrintApiPath) {
-      setPreviewHtml('');
-      return;
-    }
-    if (isMultiDoc && !documentType) {
-      setPreviewHtml('');
-      return;
-    }
-    setPrintLoading(true);
-    const requestKey = docKey;
-    void (async () => {
-      try {
-        let content = '';
-        if (isMultiDoc) {
-          const htmlParts: string[] = [];
-          for (const id of printDocIds) {
-            const path = buildKuaizhizaoPrintApiPath(documentType, id);
-            const result = await apiRequest<{ content?: string }>(path, {
-              method: 'GET',
-              params: {
-                template_uuid: selectedTemplateId,
-                output_format: 'html',
-                response_format: 'json',
-              },
-            });
-            if (result?.content) htmlParts.push(result.content);
-          }
-          content = joinPrintHtmlDocuments(htmlParts);
-        } else {
-          const result = await apiRequest<{ content?: string }>(resolvedPrintApiPath, {
+  const previewParamsKey = JSON.stringify(session?.printApiParams ?? null);
+  const previewQuery = useQuery({
+    queryKey: ['document-print-html', documentType, docKey, selectedTemplateId, resolvedPrintApiPath, previewParamsKey],
+    enabled: Boolean(
+      selectedTemplateId && printDocIds.length > 0 && (isMultiDoc || resolvedPrintApiPath),
+    ),
+    queryFn: async () => {
+      if (!selectedTemplateId) return '';
+      if (isMultiDoc) {
+        const htmlParts: string[] = [];
+        for (const id of printDocIds) {
+          const path = buildKuaizhizaoPrintApiPath(documentType, id);
+          const result = await apiRequest<{ content?: string }>(path, {
             method: 'GET',
             params: {
-              ...printApiParams,
               template_uuid: selectedTemplateId,
               output_format: 'html',
               response_format: 'json',
             },
           });
-          content = result?.content ?? '';
+          if (result?.content) htmlParts.push(result.content);
         }
-        if (
-          latestRef.current.templateId !== selectedTemplateId ||
-          latestRef.current.docKey !== requestKey
-        ) {
-          return;
-        }
-        setPreviewHtml(content);
-      } catch (e) {
-        if (
-          latestRef.current.templateId === selectedTemplateId &&
-          latestRef.current.docKey === requestKey
-        ) {
-          handleError(e as Error, '打印预览失败');
-          setPreviewHtml('');
-        }
-      } finally {
-        if (
-          latestRef.current.templateId === selectedTemplateId &&
-          latestRef.current.docKey === requestKey
-        ) {
-          setPrintLoading(false);
-        }
+        return joinPrintHtmlDocuments(htmlParts);
       }
-    })();
-  }, [
-    open,
-    printDocIds,
-    docKey,
-    isMultiDoc,
-    documentType,
-    selectedTemplateId,
-    resolvedPrintApiPath,
-    printApiParams,
-  ]);
+      const result = await apiRequest<{ content?: string }>(resolvedPrintApiPath, {
+        method: 'GET',
+        params: {
+          ...session?.printApiParams,
+          template_uuid: selectedTemplateId,
+          output_format: 'html',
+          response_format: 'json',
+        },
+      });
+      return result?.content ?? '';
+    },
+  });
+  const previewHtml = previewQuery.data ?? '';
 
   const handlePrint = async () => {
     if (printDocIds.length === 0) {
@@ -266,36 +235,12 @@ const KuaizhizaoDocumentPrintModal: React.FC<KuaizhizaoDocumentPrintModalProps> 
       messageApi.warning('请先等待预览加载完成');
       return;
     }
-    const iframe = previewIframeRef.current;
-    const iframeWin = iframe?.contentWindow;
-    if (!iframe || !iframeWin) {
-      messageApi.error('无法获取打印内容');
-      return;
-    }
     setPrintLoading(true);
     try {
-      const doc = iframe.contentDocument;
-      if (doc?.readyState === 'loading') {
-        await new Promise<void>((resolve, reject) => {
-          const timer = window.setTimeout(() => reject(new Error('预览加载超时')), 10000);
-          iframeWin.addEventListener(
-            'load',
-            () => {
-              window.clearTimeout(timer);
-              resolve();
-            },
-            { once: true },
-          );
-        });
-      }
-      iframeWin.focus();
-      iframeWin.print();
-      if (onPrinted) {
-        await onPrinted();
-      }
-      if (onAfterPrint) {
-        await onAfterPrint();
-      }
+      window.print();
+      await recordPersistedPrintCount(documentType, printDocIds);
+      notifyOpener(previewKey, 'printed');
+      notifyOpener(previewKey, 'after-print');
     } catch (e) {
       handleError(e as Error, '打印失败');
     } finally {
@@ -343,7 +288,7 @@ const KuaizhizaoDocumentPrintModal: React.FC<KuaizhizaoDocumentPrintModalProps> 
         const result = await apiRequest<DocumentPrintApiResult>(resolvedPrintApiPath, {
           method: 'GET',
           params: {
-            ...printApiParams,
+            ...session?.printApiParams,
             template_uuid: selectedTemplateId,
             output_format: 'pdf',
             response_format: 'json',
@@ -354,13 +299,11 @@ const KuaizhizaoDocumentPrintModal: React.FC<KuaizhizaoDocumentPrintModalProps> 
           return;
         }
         const filename =
-          pdfDownloadFilename?.trim() || `${documentType}-${effectiveId}.pdf`;
+          session?.pdfDownloadFilename?.trim() || `${documentType}-${effectiveId}.pdf`;
         downloadPrintPdfFromApiResult(result, filename);
         messageApi.success('PDF 已保存');
       }
-      if (onAfterPrint) {
-        await onAfterPrint();
-      }
+      notifyOpener(previewKey, 'after-print');
     } catch (e) {
       handleError(e as Error, '保存 PDF 失败');
     } finally {
@@ -368,71 +311,86 @@ const KuaizhizaoDocumentPrintModal: React.FC<KuaizhizaoDocumentPrintModalProps> 
     }
   };
 
+  const handleSaveExcel = async () => {
+    if (!previewHtml) {
+      messageApi.warning('请先等待预览加载完成');
+      return;
+    }
+    setExcelLoading(true);
+    try {
+      const filename = `${documentType}-${effectiveId || 'print'}.xlsx`;
+      await downloadPrintHtmlExcel(previewHtml, filename);
+      messageApi.success('Excel 已保存');
+    } catch (e) {
+      handleError(e as Error, '保存 Excel 失败');
+    } finally {
+      setExcelLoading(false);
+    }
+  };
+
+  if (sessionState.error) {
+    return <div style={{ padding: 24 }}>{sessionState.error}</div>;
+  }
+
+  const busy = templatesQuery.isFetching || previewQuery.isFetching || printLoading || pdfLoading || excelLoading;
+
   return (
-    <Modal
-      {...MODAL_CONFIG}
-      title={title}
-      open={open}
-      onCancel={onClose}
-      width={960}
-      centered
-      zIndex={stackedZIndex}
-      styles={{ body: { paddingTop: 12, paddingBottom: 16 } }}
-      footer={
+    <div style={{ minHeight: '100vh', background: '#f8fafc' }}>
+      <style>{`
+        @media print {
+          .document-print-toolbar { display: none !important; }
+          .document-print-page { background: #fff !important; padding: 0 !important; }
+        }
+      `}</style>
+      <div
+        className="document-print-toolbar"
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 2,
+          display: 'flex',
+          gap: 12,
+          alignItems: 'center',
+          padding: '12px 16px',
+          background: token.colorBgContainer,
+          borderBottom: `1px solid ${token.colorBorderSecondary}`,
+        }}
+      >
+        <Select
+          style={{ flex: 1, minWidth: 220 }}
+          placeholder="选择打印模板"
+          value={selectedTemplateId}
+          onChange={(id) => setPickedTemplate({ documentType, id })}
+          options={templates.map((tpl) => ({
+            value: tpl.uuid,
+            label: printTemplateOptionLabel(tpl, documentType),
+          }))}
+        />
         <Space>
-          <Button onClick={onClose}>关闭</Button>
-          <Button type="primary" icon={<PrinterOutlined />} loading={printLoading} onClick={() => void handlePrint()}>
+          <Button type="primary" icon={<PrinterOutlined />} loading={printLoading || previewQuery.isFetching} onClick={() => void handlePrint()}>
             打印
           </Button>
           <Button icon={<FilePdfOutlined />} loading={pdfLoading} onClick={() => void handleSavePdf()}>
             保存为PDF
           </Button>
+          <Button icon={<FileExcelOutlined />} loading={excelLoading} onClick={() => void handleSaveExcel()}>
+            保存为Excel
+          </Button>
         </Space>
-      }
-    >
-      <Spin spinning={loading || printLoading || pdfLoading}>
-        <Space orientation="vertical" style={{ width: '100%' }} size="medium">
-          <Select
-            style={{ width: '100%' }}
-            placeholder="选择打印模板"
-            value={selectedTemplateId}
-            onChange={setSelectedTemplateId}
-            options={templates.map((tpl) => ({
-              value: tpl.uuid,
-              label: printTemplateOptionLabel(tpl, documentType),
-            }))}
-          />
-          <div
-            style={{
-              border: '1px solid #e2e8f0',
-              borderRadius: token.borderRadiusLG,
-              minHeight: 560,
-              maxHeight: '78vh',
-              overflow: 'auto',
-              background: '#e2e8f0',
-            }}
-          >
-            {previewHtml ? (
-              <iframe
-                ref={previewIframeRef}
-                title="print-preview"
-                srcDoc={withPrintPreviewScreenPadding(previewHtml, previewScreenOptions)}
-                style={{
-                  width: '100%',
-                  minHeight: 560,
-                  border: 'none',
-                  display: 'block',
-                  background: 'transparent',
-                }}
-              />
-            ) : (
-              <div style={{ padding: 24, color: '#94a3b8', textAlign: 'center' }}>选择模板后将显示预览</div>
-            )}
-          </div>
-        </Space>
+      </div>
+      <Spin spinning={busy}>
+        <div className="document-print-page" style={{ padding: 16 }}>
+          {previewQuery.isError ? (
+            <div style={{ padding: 24, textAlign: 'center' }}>打印预览失败</div>
+          ) : previewHtml ? (
+            <PrintSheet html={previewHtml} />
+          ) : (
+            <div style={{ padding: 24, color: '#94a3b8', textAlign: 'center' }}>选择模板后将显示预览</div>
+          )}
+        </div>
       </Spin>
-    </Modal>
+    </div>
   );
 };
 
-export default KuaizhizaoDocumentPrintModal;
+export default KuaizhizaoDocumentPrintPage;

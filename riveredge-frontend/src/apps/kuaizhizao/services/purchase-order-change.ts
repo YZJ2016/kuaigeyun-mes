@@ -48,6 +48,8 @@ export interface PurchaseOrderChange {
   applied_at?: string;
   created_at?: string;
   updated_at?: string;
+  /** 来源采购订单价类：tax_inclusive / tax_exclusive */
+  source_price_type?: string | null;
   items?: OrderChangeItem[];
   lifecycle?: Record<string, unknown>;
   header_changes?: Record<string, unknown>;

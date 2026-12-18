@@ -139,6 +139,7 @@ class OtherExpense(BaseModel):
         default="on_receipt",
         description="立账策略（应付确认时点，单据真源）",
     )
+    print_count = fields.IntField(default=0, description="打印按钮成功点击次数")
     deleted_at = fields.DatetimeField(null=True, description="删除时间")
 
     def __str__(self):

@@ -41,6 +41,19 @@ from infra.models.user import User
 from apps.kuaizhizao.utils.customer_follow_up_plan import follow_up_plan_flags
 from core.utils.timezone_utils import resolve_business_datetime, to_site_date
 
+def pick_latest_follow_up_ids(rows: List[dict]) -> List[int]:
+    """每个客户保留 occurred_at 最新、相同时 id 更大的一条。"""
+    best: Dict[int, Tuple[datetime, int]] = {}
+    for row in rows:
+        customer_id = int(row["customer_id"])
+        follow_id = int(row["id"])
+        occurred_at = row["occurred_at"]
+        current = best.get(customer_id)
+        if current is None or (occurred_at, follow_id) > current:
+            best[customer_id] = (occurred_at, follow_id)
+    return [item[1] for item in best.values()]
+
+
 CUSTOMER_FOLLOW_UP_SORTABLE_FIELDS = frozenset({
     "customer_name",
     "activity_type_code",
@@ -728,6 +741,7 @@ class CustomerFollowUpService:
         market_scope: Optional[str] = None,
         salesman_id: Optional[int] = None,
         owned_by_user_id: Optional[int] = None,
+        latest_per_customer: bool = False,
     ) -> CustomerFollowUpListEnvelope:
         query = cls._filter_query(
             tenant_id,
@@ -753,9 +767,21 @@ class CustomerFollowUpService:
         if query is None:
             return CustomerFollowUpListEnvelope(items=[], total=0)
         query = await cls._apply_list_scope(query, tenant_id, current_user)
-        total = await query.count()
         primary_order, secondary_order = cls._resolve_list_order_by(order_by, pending_only)
-        rows = await query.offset(skip).limit(limit).order_by(primary_order, secondary_order)
+        if latest_per_customer:
+            id_rows = await query.values("id", "customer_id", "occurred_at")
+            latest_ids = pick_latest_follow_up_ids(id_rows)
+            total = len(latest_ids)
+            if not latest_ids:
+                return CustomerFollowUpListEnvelope(items=[], total=0)
+            rows = await CustomerFollowUp.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+                id__in=latest_ids,
+            ).offset(skip).limit(limit).order_by(primary_order, secondary_order)
+        else:
+            total = await query.count()
+            rows = await query.offset(skip).limit(limit).order_by(primary_order, secondary_order)
         count_map = await cls._customer_follow_up_counts(
             tenant_id,
             [row.customer_id for row in rows],

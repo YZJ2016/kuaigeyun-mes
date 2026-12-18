@@ -676,7 +676,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
             compactKey="create-sales-detail-invoice-with-pull"
             createIcon={<PlusOutlined />}
             createLabel={t(`${PAGE}.createTitle`)}
-            onCreate={() => messageApi.warning(t(`${P}.detailRegisterFromSourceOnly`))}
+            onCreate={() => openPull('openFromSalesOrder')}
             menuItems={[
               ...buildKuaicaiwuPullCreateMenuItems([
                 {
@@ -718,6 +718,7 @@ const SalesDetailInvoicesPage: React.FC = () => {
 
       <InvoiceFaceEditModal
         kind="sales"
+        salesDetailLines
         record={editingRecord}
         open={editVisible}
         submitting={editSubmitting}

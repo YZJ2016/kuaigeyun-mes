@@ -161,6 +161,8 @@ interface UniMaterialSelectProps {
   groupId?: number;
   /** 限定为指定仓库内有库存的物料（即时库存汇总口径） */
   warehouseId?: number;
+  /** 下拉主行使用选中格式（品名 - 编码）。未传时仍用带字段前缀的下拉格式。 */
+  chosenDropdownTitle?: boolean;
   /** 宿主 {app}:{module}，供引用展示鉴权；未传时按当前路由菜单自动推断 */
   hostResource?: string;
   /** 多选；与 fieldProps.mode='multiple' 等价，显式传入更稳妥 */
@@ -207,6 +209,7 @@ export const UniMaterialSelect: React.FC<UniMaterialSelectProps> = ({
   sourceTypes,
   groupId,
   warehouseId,
+  chosenDropdownTitle = false,
   hostResource,
   mode,
   onChange,
@@ -797,10 +800,11 @@ export const UniMaterialSelect: React.FC<UniMaterialSelectProps> = ({
           material={material as Record<string, unknown> | undefined}
           fallbackLabel={option.label}
           searchKeyword={optionSearchKeyword}
+          chosenDropdownTitle={chosenDropdownTitle}
         />
       );
     },
-    [materialById, optionSearchKeyword],
+    [chosenDropdownTitle, materialById, optionSearchKeyword],
   );
 
   const embedValueProps = embedInProFormField

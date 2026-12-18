@@ -80,13 +80,26 @@ def _section_title(title: str) -> dict[str, Any]:
     )
 
 
-def _detail_table(collection: str, columns: list[dict[str, str]]) -> dict[str, Any]:
+def _detail_table(collection: str, columns: list[dict[str, Any]]) -> dict[str, Any]:
+    compiled_columns: list[dict[str, Any]] = []
+    for col in columns[:12]:
+        item: dict[str, Any] = {
+            "key": col["key"],
+            "label": col["label"],
+            "type": col.get("type", "text"),
+        }
+        width = str(col.get("width") or "").strip()
+        if width:
+            item["width"] = width
+        if col.get("precision") is not None:
+            item["precision"] = col["precision"]
+        compiled_columns.append(item)
     return {
         "id": _id("tbl"),
         "type": "detail_table",
         "collection": collection,
         "row_alias": "row",
-        "columns": [{"key": c["key"], "label": c["label"], "type": c.get("type", "text")} for c in columns[:12]],
+        "columns": compiled_columns,
         "tableStyle": dict(TABLE_STYLE),
     }
 
@@ -277,7 +290,42 @@ def _qrcode_block(key: str, *, size: int = 72) -> dict[str, Any]:
     }
 
 
-def _header_block(title: str, *, qrcode_key: str | None = None) -> dict[str, Any]:
+# 不含税金额五字在固定列宽下单行放下（表头约 13px，含单元格内边距）
+PURCHASE_ORDER_TAX_EXCLUSIVE_COLUMN_WIDTH = "28mm"
+
+PURCHASE_ORDER_PRINT_TOTALS = (
+    "总数量：{{ total_quantity | number }}    "
+    "含税金额：{{ tax_inclusive_amount | money }}"
+    "{% if fee_details %}    费用金额：{{ total_fee_amount | money }}{% endif %}"
+)
+
+PURCHASE_ORDER_FEE_COLUMNS: list[dict[str, Any]] = [
+    {"key": "type", "label": "费用类型", "type": "text"},
+    {"key": "amount", "label": "金额", "type": "number", "precision": 2},
+    {"key": "bearer", "label": "承担方", "type": "text"},
+    {"key": "notes", "label": "备注", "type": "text"},
+]
+
+
+def purchase_order_fee_if_block() -> dict[str, Any]:
+    """有费用明细才输出费用区，空列表不留表头。"""
+    return {
+        "id": "po-fee-section",
+        "type": "if",
+        "condition": "fee_details",
+        "blocks": [
+            _section_title("费用明细"),
+            _detail_table("fee_details", PURCHASE_ORDER_FEE_COLUMNS),
+        ],
+    }
+
+
+def _header_block(
+    title: str,
+    *,
+    qrcode_key: str | None = None,
+    show_print_count: bool = False,
+) -> dict[str, Any]:
     right_blocks: list[dict[str, Any]] = []
     if qrcode_key:
         right_blocks.append(_qrcode_block(qrcode_key))
@@ -285,6 +333,8 @@ def _header_block(title: str, *, qrcode_key: str | None = None) -> dict[str, Any
         _field("code", "单号"),
         _field("print_time", "打印时间"),
     ])
+    if show_print_count:
+        right_blocks.append(_field("print_count", "打印次数"))
     return {
         "id": _id("hdr"),
         "type": "columns",
@@ -1111,7 +1161,11 @@ def build_designer_schema(layout: DocumentLayout) -> dict[str, Any]:
         else None
     )
     blocks: list[dict[str, Any]] = [
-        _header_block(layout.title, qrcode_key=qrcode_key),
+        _header_block(
+            layout.title,
+            qrcode_key=qrcode_key,
+            show_print_count=layout.document_type in {"payment_application", "other_expense"},
+        ),
         _section_title("基本信息"),
         _info_columns(layout.info_items),
     ]
@@ -1141,12 +1195,11 @@ def build_designer_schema(layout: DocumentLayout) -> dict[str, Any]:
                 ),
             ]
         )
+    if layout.document_type == "purchase_order":
+        blocks.append(purchase_order_fee_if_block())
     if layout.show_totals:
         if layout.document_type == "purchase_order":
-            totals_text = (
-                "总数量：{{ total_quantity | number }}    "
-                "含税金额：{{ tax_inclusive_amount | money }}"
-            )
+            totals_text = PURCHASE_ORDER_PRINT_TOTALS
         elif layout.document_type == "other_expense":
             totals_text = "合计金额：{{ total_amount | money }}"
         elif layout.document_type in ("sales_order", "sales_contract"):

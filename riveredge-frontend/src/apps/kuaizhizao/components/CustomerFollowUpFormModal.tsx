@@ -400,6 +400,7 @@ export const CustomerFollowUpFormModal: React.FC<CustomerFollowUpFormModalProps>
           customer_id: Number(modalCustomerId),
           limit: 200,
           skip: 0,
+          latest_per_customer: false,
         });
         if (cancelled) return;
         const filtered = (res.items || [])

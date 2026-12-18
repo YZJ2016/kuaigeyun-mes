@@ -29,6 +29,8 @@ export interface PurchaseInvoice {
     department_id?: number | null;
     department_name?: string | null;
     ledger_posting_mode?: 'immediate' | 'by_invoice' | string | null;
+    payment_terms_days?: number | null;
+    payment_due_date?: string | null;
     invoice_type: string;
     tax_rate: number;
     invoice_amount: number;
@@ -119,6 +121,8 @@ export interface PurchaseInvoiceCreateData {
     department_id?: number;
     department_name?: string;
     ledger_posting_mode?: 'immediate' | 'by_invoice' | string;
+    payment_terms_days?: number | null;
+    payment_due_date?: string | null;
     invoice_type: string;
     tax_rate: number;
     invoice_amount: number;

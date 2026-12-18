@@ -1201,6 +1201,14 @@ async def _purchase_order_pushable_notice_outstanding_by_ids(
     return result
 
 
+async def _purchase_order_confirmed_receipt_ids(tenant_id: int, order_ids: List[int]) -> set[int]:
+    from apps.kuaizhizao.services.warehouse_service import (
+        purchase_order_ids_with_confirmed_receipt,
+    )
+
+    return await purchase_order_ids_with_confirmed_receipt(tenant_id, order_ids)
+
+
 async def _purchase_order_received_by_ids(tenant_id: int, order_ids: List[int]) -> dict[int, bool]:
     from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem
 
@@ -1473,6 +1481,7 @@ def enrich_purchase_order_capabilities_on_response(
     has_downstream: bool = False,
     has_revoke_blocking_downstream: Optional[bool] = None,
     has_pending_change: bool = False,
+    has_confirmed_receipt: bool = False,
     has_returnable: bool = False,
     has_prepayment_payment: bool = False,
     has_prepayment_application: bool = False,
@@ -1492,6 +1501,7 @@ def enrich_purchase_order_capabilities_on_response(
         has_downstream=has_downstream,
         has_revoke_blocking_downstream=has_revoke_blocking_downstream,
         has_pending_change=has_pending_change,
+        has_confirmed_receipt=has_confirmed_receipt,
         has_returnable=has_returnable,
         has_prepayment_payment=has_prepayment_payment,
         has_prepayment_application=has_prepayment_application,
@@ -1530,6 +1540,7 @@ async def enrich_purchase_order_detail_capabilities(
         revoke_block_downstream,
         pending_change_map,
         returnable_map,
+        confirmed_receipt_ids,
         prepay_map,
         require_app,
         reserved_map,
@@ -1546,6 +1557,7 @@ async def enrich_purchase_order_detail_capabilities(
         purchase_order_has_revoke_blocking_downstream(tenant_id, order_id),
         _purchase_order_pending_change_by_ids(tenant_id, [order_id]),
         _purchase_order_returnable_by_ids(tenant_id, [order_id]),
+        _purchase_order_confirmed_receipt_ids(tenant_id, [order_id]),
         _order_prepayment_linked_by_ids(
             tenant_id, [order_id], source_type="purchase_order", target_type="payment"
         ),
@@ -1572,6 +1584,7 @@ async def enrich_purchase_order_detail_capabilities(
         has_downstream=has_downstream,
         has_revoke_blocking_downstream=revoke_block_downstream,
         has_pending_change=pending_change_map.get(order_id, False),
+        has_confirmed_receipt=order_id in confirmed_receipt_ids,
         has_returnable=returnable_map.get(order_id, False),
         has_prepayment_payment=prepay_map.get(order_id, False),
         has_prepayment_application=prepay_app_map.get(order_id, False),
@@ -1659,6 +1672,7 @@ async def enrich_purchase_order_list_capabilities(
         revoke_block_map,
         pending_change_map,
         returnable_map,
+        confirmed_receipt_ids,
         prepay_map,
         require_app,
         reserved_map,
@@ -1674,6 +1688,7 @@ async def enrich_purchase_order_list_capabilities(
         _purchase_order_downstream_by_ids(tenant_id, order_ids, for_revoke=True),
         _purchase_order_pending_change_by_ids(tenant_id, order_ids),
         _purchase_order_returnable_by_ids(tenant_id, order_ids),
+        _purchase_order_confirmed_receipt_ids(tenant_id, order_ids),
         _order_prepayment_linked_by_ids(
             tenant_id, order_ids, source_type="purchase_order", target_type="payment"
         ),
@@ -1703,6 +1718,7 @@ async def enrich_purchase_order_list_capabilities(
             has_downstream=downstream_map.get(oid, False),
             has_revoke_blocking_downstream=revoke_block_map.get(oid, False),
             has_pending_change=pending_change_map.get(oid, False),
+            has_confirmed_receipt=oid in confirmed_receipt_ids,
             has_returnable=returnable_map.get(oid, False),
             has_prepayment_payment=prepay_map.get(oid, False),
             has_prepayment_application=prepay_app_map.get(oid, False),
@@ -1725,8 +1741,13 @@ def enrich_purchase_order_change_capabilities_on_response(
     response: T,
     *,
     has_change_content: bool = True,
+    source_has_confirmed_receipt: bool = False,
 ) -> T:
-    caps = derive_purchase_order_change_capabilities(doc, has_change_content=has_change_content)
+    caps = derive_purchase_order_change_capabilities(
+        doc,
+        has_change_content=has_change_content,
+        source_has_confirmed_receipt=source_has_confirmed_receipt,
+    )
     if hasattr(response, "model_copy"):
         return _attach_capabilities_to_response(response, caps)
     return response

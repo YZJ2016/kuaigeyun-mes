@@ -47,6 +47,7 @@ export type PullReceiptFinanceDetailLine = {
   warehouse_name?: string;
   location_code?: string;
   batch_number?: string;
+  line_notes?: string | null;
   secondary_source_quantity?: number | null;
   partner_statement_line_id?: number | null;
   outsource_order_receipt_id?: number;
@@ -291,8 +292,8 @@ export function buildPurchaseDetailItemsFromPullLines(
   lineQuantities?: Record<number, number>,
   lineInvoiceNumbers?: Record<number, string>,
   headerInvoiceNumber?: string,
+  lineTaxRatePercent?: Record<number, number>,
 ): PurchaseInvoiceDetailItemPayload[] {
-  const rateDec = taxRatePercent / 100;
   const detailById = new Map(detailLines.map((row) => [row.purchase_receipt_item_id, row]));
   const items: PurchaseInvoiceDetailItemPayload[] = [];
   for (const itemId of selectedItemIds) {
@@ -300,6 +301,8 @@ export function buildPurchaseDetailItemsFromPullLines(
     if (!line) continue;
     const incl = Math.round((Number(lineAmounts[itemId] ?? 0) || 0) * 100) / 100;
     if (!(incl > 0)) continue;
+    const lineRate = lineTaxRatePercent?.[itemId];
+    const rateDec = (lineRate != null && Number.isFinite(lineRate) ? lineRate : taxRatePercent) / 100;
     const excl = Math.round((incl / (1 + rateDec)) * 100) / 100;
     const tax = Math.round((incl - excl) * 100) / 100;
     const explicitQty = lineQuantities?.[itemId];

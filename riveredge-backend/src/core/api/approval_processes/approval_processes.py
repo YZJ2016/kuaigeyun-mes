@@ -24,7 +24,7 @@ from core.schemas.resource_category import (
 )
 from core.services.approval.approval_process_service import ApprovalProcessService
 from core.services.approval.audit_config_pending_guard import (
-    count_pending_for_process_id,
+    close_taskless_pending_and_count,
     pending_count_by_process_ids,
 )
 from core.services.resource.resource_category_service import ResourceCategoryService
@@ -93,9 +93,10 @@ async def _to_response_model(
     if pending_instance_count is not None:
         payload["pending_instance_count"] = int(pending_instance_count)
     elif tenant_id is not None and getattr(approval_process, "id", None):
-        payload["pending_instance_count"] = await count_pending_for_process_id(
-            tenant_id, int(approval_process.id)
+        counts = await close_taskless_pending_and_count(
+            tenant_id, [int(approval_process.id)]
         )
+        payload["pending_instance_count"] = int(counts.get(int(approval_process.id), 0))
     return ApprovalProcessResponse.model_validate(payload)
 
 

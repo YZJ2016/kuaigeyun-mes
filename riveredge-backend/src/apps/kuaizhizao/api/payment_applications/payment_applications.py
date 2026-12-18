@@ -378,3 +378,22 @@ async def print_payment_application(
     if response_format == "html":
         return HTMLResponse(content=result.get("content", ""), status_code=200)
     return JSONResponse(content=result, status_code=200)
+
+
+@router.post("/payment-applications/{application_id}/print-count", summary="Record payment application print click")
+async def record_payment_application_print(
+    application_id: int = Path(..., ge=1),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+    _auth: object = Depends(require_permission_codes("kuaizhizao:payment-application:print")),
+):
+    """打印按钮成功唤起浏览器打印后，次数加一。"""
+    from apps.kuaizhizao.services.print_service import DocumentPrintService
+
+    try:
+        count = await DocumentPrintService().record_successful_print(
+            tenant_id, "payment_application", application_id
+        )
+    except NotFoundError as e:
+        raise _http(404, str(e), f"/payment-applications/{application_id}/print-count", tenant_id) from e
+    return {"print_count": count}

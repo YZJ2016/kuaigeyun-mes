@@ -109,6 +109,140 @@ export function resolveMaterialScenarioUnit(
   return baseUnit;
 }
 
+type ScaledDecimal = { negative: boolean; digits: bigint; scale: number };
+
+type FixedUnitRatio = { numerator: number; denominator: number };
+
+function numberToScaledDecimal(value: number): ScaledDecimal | null {
+  if (!Number.isFinite(value)) return null;
+  if (value === 0) return { negative: false, digits: 0n, scale: 0 };
+  const negative = value < 0;
+  const raw = String(Math.abs(value)).toLowerCase();
+  let mantissa = raw;
+  let exp = 0;
+  const expIndex = raw.indexOf('e');
+  if (expIndex >= 0) {
+    mantissa = raw.slice(0, expIndex);
+    exp = Number(raw.slice(expIndex + 1));
+    if (!Number.isFinite(exp)) return null;
+  }
+  const [whole, frac = ''] = mantissa.split('.');
+  const digitsText = `${whole}${frac}`;
+  if (!/^\d+$/.test(digitsText)) return null;
+  let scale = frac.length - exp;
+  let digits = BigInt(digitsText);
+  if (scale < 0) {
+    digits *= 10n ** BigInt(-scale);
+    scale = 0;
+  }
+  return { negative, digits, scale };
+}
+
+function gcdBig(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a;
+  let y = b < 0n ? -b : b;
+  while (y !== 0n) {
+    const next = x % y;
+    x = y;
+    y = next;
+  }
+  return x || 1n;
+}
+
+function incrementDecimalText(whole: bigint, frac: string): string {
+  const digits = `${whole.toString()}${frac}`;
+  const bumped = (BigInt(digits) + 1n).toString().padStart(digits.length, '0');
+  if (!frac) return bumped;
+  const wholeLength = bumped.length - frac.length;
+  return `${bumped.slice(0, wholeLength)}.${bumped.slice(wholeLength)}`;
+}
+
+/** 有理数写成十进制再转 number。能除尽则不舍入；循环小数在第 20 位后按余数进位。 */
+function rationalToNumber(numer: bigint, denom: bigint): number | null {
+  if (denom === 0n) return null;
+  const negative = (numer < 0n) !== (denom < 0n);
+  let n = numer < 0n ? -numer : numer;
+  let d = denom < 0n ? -denom : denom;
+  const g = gcdBig(n, d);
+  n /= g;
+  d /= g;
+  const whole = n / d;
+  let rem = n % d;
+  if (rem === 0n) {
+    return Number(`${negative ? '-' : ''}${whole.toString()}`);
+  }
+  let frac = '';
+  while (rem !== 0n && frac.length < 20) {
+    rem *= 10n;
+    frac += (rem / d).toString();
+    rem %= d;
+  }
+  let text = `${whole.toString()}.${frac}`;
+  if (rem !== 0n) {
+    rem *= 10n;
+    if (rem / d >= 5n) {
+      text = incrementDecimalText(whole, frac);
+    }
+  }
+  return Number(`${negative ? '-' : ''}${text}`);
+}
+
+function scaledProduct(parts: ScaledDecimal[]): { negative: boolean; digits: bigint; scale: number } {
+  let digits = 1n;
+  let scale = 0;
+  let negative = false;
+  for (const part of parts) {
+    digits *= part.digits;
+    scale += part.scale;
+    negative = negative !== part.negative;
+  }
+  return { negative, digits, scale };
+}
+
+/** quantity * numerator / denominator，用分子分母的十进制整数乘除，不先做成浮点因子。 */
+export function multiplyByUnitRatio(
+  quantity: number,
+  numerator: number,
+  denominator: number,
+): number | null {
+  const qty = numberToScaledDecimal(quantity);
+  const num = numberToScaledDecimal(numerator);
+  const den = numberToScaledDecimal(denominator);
+  if (!qty || !num || !den || num.digits <= 0n || den.digits <= 0n) return null;
+  const left = scaledProduct([qty, num]);
+  let numer = left.digits;
+  let denom = den.digits;
+  let scale = left.scale - den.scale;
+  if (scale > 0) {
+    denom *= 10n ** BigInt(scale);
+  } else if (scale < 0) {
+    numer *= 10n ** BigInt(-scale);
+  }
+  const value = rationalToNumber(left.negative ? -numer : numer, denom);
+  return value;
+}
+
+function resolveFixedUnitRatio(
+  material: MaterialUnitLike | null | undefined,
+  unitName?: string | null,
+): FixedUnitRatio | null | 'identity' {
+  const target = String(unitName ?? '').trim();
+  const baseUnit = readBaseUnit(material);
+  if (!target || !baseUnit || target === baseUnit) return 'identity';
+
+  const unitsCfg = parseMaterialUnitsConfig(material?.units);
+  const matched = (unitsCfg?.units ?? []).find((u) => String(u.unit ?? '').trim() === target);
+  if (!matched) return 'identity';
+  if (isFloatingMaterialUnit(matched)) return null;
+
+  const numerator = Number(matched.numerator ?? 1);
+  const denominator = Number(matched.denominator ?? 1);
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || numerator <= 0 || denominator <= 0) {
+    return null;
+  }
+  return { numerator, denominator };
+}
+
 export function resolveUnitToBaseFactor(
   material: MaterialUnitLike | null | undefined,
   unitName?: string | null,
@@ -119,23 +253,10 @@ export function resolveUnitToBaseFactor(
     if (Number.isFinite(rate) && rate > 0) return rate;
   }
 
-  const target = String(unitName ?? '').trim();
-  const baseUnit = readBaseUnit(material);
-  if (!target || !baseUnit || target === baseUnit) return 1;
-
-  const unitsCfg = parseMaterialUnitsConfig(material?.units);
-  const units = unitsCfg?.units ?? [];
-  const matched = units.find((u) => String(u.unit ?? '').trim() === target);
-  if (!matched) return 1;
-
-  if (isFloatingMaterialUnit(matched)) return null;
-
-  const numerator = Number(matched.numerator ?? 1);
-  const denominator = Number(matched.denominator ?? 1);
-  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || numerator <= 0 || denominator <= 0) {
-    return null;
-  }
-  return numerator / denominator;
+  const ratio = resolveFixedUnitRatio(material, unitName);
+  if (ratio === 'identity') return 1;
+  if (ratio == null) return null;
+  return multiplyByUnitRatio(1, ratio.numerator, ratio.denominator);
 }
 
 export function convertToBaseQuantity(
@@ -146,9 +267,11 @@ export function convertToBaseQuantity(
   const qty = Number(quantity);
   if (!Number.isFinite(qty) || qty <= 0) return qty;
   const unitName = fromUnit ?? resolveMaterialScenarioUnit(material, 'production');
-  const factor = resolveUnitToBaseFactor(material, unitName);
-  if (factor == null || factor <= 0) return qty;
-  return qty * factor;
+  const ratio = resolveFixedUnitRatio(material, unitName);
+  if (ratio === 'identity') return qty;
+  if (ratio == null) return qty;
+  const converted = multiplyByUnitRatio(qty, ratio.numerator, ratio.denominator);
+  return converted == null ? qty : converted;
 }
 
 export function convertFromBaseQuantity(
@@ -161,12 +284,14 @@ export function convertFromBaseQuantity(
   const unitName = toUnit ?? resolveMaterialScenarioUnit(material, 'production');
   const baseUnit = readBaseUnit(material);
   if (!unitName || unitName === baseUnit) return qty;
-  const factor = resolveUnitToBaseFactor(material, unitName);
-  if (factor == null || factor <= 0) return qty;
-  return qty / factor;
+  const ratio = resolveFixedUnitRatio(material, unitName);
+  if (ratio === 'identity') return qty;
+  if (ratio == null) return qty;
+  const converted = multiplyByUnitRatio(qty, ratio.denominator, ratio.numerator);
+  return converted == null ? qty : converted;
 }
 
-/** 切换业务单位时重算数量：newQty = oldQty × (old→base) / (new→base) */
+/** 切换业务单位时重算数量：一次有理数乘除，不经过浮点中间因子。 */
 export function convertQuantityBetweenUnits(
   material: MaterialUnitLike | null | undefined,
   quantity: number,
@@ -178,8 +303,25 @@ export function convertQuantityBetweenUnits(
   const from = String(fromUnit ?? '').trim();
   const to = String(toUnit ?? '').trim();
   if (!from || !to || from === to) return qty;
-  const baseQty = convertToBaseQuantity(material, qty, from);
-  return convertFromBaseQuantity(material, baseQty, to);
+  if (qty <= 0) return qty;
+  const fromRatio = resolveFixedUnitRatio(material, from);
+  const toRatio = resolveFixedUnitRatio(material, to);
+  if (fromRatio == null) return convertFromBaseQuantity(material, qty, to);
+  if (toRatio == null || toRatio === 'identity') {
+    if (fromRatio === 'identity') return qty;
+    const converted = multiplyByUnitRatio(qty, fromRatio.numerator, fromRatio.denominator);
+    return converted == null ? qty : converted;
+  }
+  if (fromRatio === 'identity') {
+    const converted = multiplyByUnitRatio(qty, toRatio.denominator, toRatio.numerator);
+    return converted == null ? qty : converted;
+  }
+  const converted = multiplyByUnitRatio(
+    qty,
+    fromRatio.numerator * toRatio.denominator,
+    fromRatio.denominator * toRatio.numerator,
+  );
+  return converted == null ? qty : converted;
 }
 
 export function usesProductionDisplayUnit(record: {

@@ -18,8 +18,8 @@ from core.models.audit_document_binding import AuditDocumentBinding
 from core.services.approval.approval_process_service import ApprovalProcessService
 from core.services.approval.audit_config_pending_guard import (
     AUDIT_CONFIG_PENDING_BLOCK_MESSAGE,
+    close_taskless_pending_and_count,
     count_pending_for_node,
-    pending_count_by_process_ids,
     collect_process_ids_for_node,
 )
 from core.services.system.installed_feature_scope import (
@@ -292,7 +292,9 @@ class AuditBindingService:
         for binding in binding_map.values():
             if binding.process_id:
                 all_process_ids.add(int(binding.process_id))
-        pending_by_process = await pending_count_by_process_ids(tenant_id, all_process_ids)
+        pending_by_process = await close_taskless_pending_and_count(
+            tenant_id, all_process_ids
+        )
 
         items: List[Dict[str, Any]] = []
         for entry in all_entries():

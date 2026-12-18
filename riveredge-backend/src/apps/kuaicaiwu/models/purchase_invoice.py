@@ -47,6 +47,8 @@ class PurchaseInvoice(BaseModel):
         null=True,
         description="立账方式 immediate 已立账 | by_invoice 发票立账",
     )
+    payment_terms_days = fields.IntField(null=True, description="付款账期（天）")
+    payment_due_date = fields.DateField(null=True, description="付款到期日")
     invoice_type = fields.CharField(max_length=20, description="发票类型")
     tax_period = fields.CharField(max_length=7, null=True, description="税务属期 YYYY-MM")
     tax_rate = fields.DecimalField(max_digits=5, decimal_places=2, description="税率")

@@ -1387,29 +1387,56 @@ const RolesPermissionsPage: React.FC = () => {
     }
   }, [applyRoleUsersResult]);
 
-  const openAddRoleUsersModal = useCallback(async () => {
+  const openAddRoleUsersModal = useCallback(() => {
     if (!selectedRole?.uuid || !canAssignRoleUsers) return;
+    if (addRoleUserSearchTimerRef.current) {
+      clearTimeout(addRoleUserSearchTimerRef.current);
+      addRoleUserSearchTimerRef.current = null;
+    }
     setAddRoleUserUuids([]);
+    setAddRoleUserOptions([]);
+    setAddRoleUserOptionsLoading(false);
     setAddRoleUsersOpen(true);
-    setAddRoleUserOptionsLoading(true);
-    try {
-      const res = await searchUserDisplay({ page: 1, page_size: 20, is_active: true });
-      const linked = new Set(roleUsers.map((u) => u.uuid));
-      setAddRoleUserOptions(
-        (res.items || [])
+  }, [selectedRole?.uuid, canAssignRoleUsers]);
+
+  const searchAddRoleUsers = useCallback((keyword: string) => {
+    if (addRoleUserSearchTimerRef.current) clearTimeout(addRoleUserSearchTimerRef.current);
+    const text = keyword.trim();
+    if (!text) {
+      setAddRoleUserOptionsLoading(false);
+      setAddRoleUserOptions((prev) => prev.filter((option) => addRoleUserUuids.includes(option.value)));
+      return;
+    }
+    addRoleUserSearchTimerRef.current = setTimeout(() => {
+      setAddRoleUserOptionsLoading(true);
+      void searchUserDisplay({
+        page: 1,
+        page_size: 20,
+        is_active: true,
+        keyword: text,
+      }).then((res) => {
+        const linked = new Set(roleUsers.map((u) => u.uuid));
+        const next = (res.items || [])
           .filter((u) => u.uuid && !linked.has(u.uuid))
           .map((u) => ({
             value: u.uuid,
             label: formatUserDisplayLabel(u),
-          })),
-      );
-    } catch (e: any) {
-      messageApi.error(getApiErrorMessage(e, t('common.loadFailed')));
-      setAddRoleUserOptions([]);
-    } finally {
-      setAddRoleUserOptionsLoading(false);
-    }
-  }, [selectedRole?.uuid, canAssignRoleUsers, roleUsers, messageApi, t]);
+          }));
+        setAddRoleUserOptions((prev) => {
+          const kept = prev.filter(
+            (option) =>
+              addRoleUserUuids.includes(option.value) &&
+              !next.some((item) => item.value === option.value),
+          );
+          return [...kept, ...next];
+        });
+      }).catch((e: any) => {
+        messageApi.error(getApiErrorMessage(e, t('common.loadFailed')));
+      }).finally(() => {
+        setAddRoleUserOptionsLoading(false);
+      });
+    }, 300);
+  }, [addRoleUserUuids, roleUsers, messageApi, t]);
 
   const handleConfirmAddRoleUsers = useCallback(async () => {
     if (!selectedRole?.uuid || addRoleUserUuids.length === 0) return;
@@ -2930,33 +2957,7 @@ const RolesPermissionsPage: React.FC = () => {
           placeholder={t('pages.system.roles.roleUsersAddPlaceholder')}
           value={addRoleUserUuids}
           onChange={(vals) => setAddRoleUserUuids(vals as string[])}
-          onSearch={(keyword) => {
-            if (addRoleUserSearchTimerRef.current) clearTimeout(addRoleUserSearchTimerRef.current);
-            addRoleUserSearchTimerRef.current = setTimeout(() => {
-            void searchUserDisplay({
-              page: 1,
-              page_size: 20,
-              is_active: true,
-              keyword: keyword.trim() || undefined,
-            }).then((res) => {
-              const linked = new Set(roleUsers.map((u) => u.uuid));
-              const next = (res.items || [])
-                .filter((u) => u.uuid && !linked.has(u.uuid))
-                .map((u) => ({
-                  value: u.uuid,
-                  label: formatUserDisplayLabel(u),
-                }));
-              setAddRoleUserOptions((prev) => {
-                const kept = prev.filter(
-                  (option) =>
-                    addRoleUserUuids.includes(option.value) &&
-                    !next.some((item) => item.value === option.value),
-                );
-                return [...kept, ...next];
-              });
-            });
-            }, 300);
-          }}
+          onSearch={searchAddRoleUsers}
           options={addRoleUserOptions}
           loading={addRoleUserOptionsLoading}
           maxTagCount="responsive"

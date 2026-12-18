@@ -163,7 +163,7 @@ import { qualityInspectionRowGates, qualityInspectionCapabilityReasonMessage } f
 import { buildUniPushMenuItems, buildUniPushToolbarDisabledReason, UniPushToolbarButton } from '../../../../../components/uni-push';
 import { UniAuditBatchMenuButton, createUniAuditBatchHandlers } from '../../../../../components/uni-batch';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import KuaizhizaoDocumentPrintModal from '../../../components/KuaizhizaoDocumentPrintModal';
+import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
 import { useCustomFields } from '../../../../../hooks/useCustomFields';
 import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
 import {
@@ -425,7 +425,7 @@ const FinishedGoodsInspectionPage: React.FC = () => {
   } = useCustomFieldsForList<FinishedGoodsInspection>({ tableName: FINISHED_GOODS_INSPECTION_CUSTOM_FIELD_TABLE });
   // 详情Drawer状态
   const [detailDrawerVisible, setDetailDrawerVisible] = useState(false);
-  const [certificatePrintOpen, setCertificatePrintOpen] = useState(false);
+  const { openPrint } = useKuaizhizaoPrintModal();
   const [inspectionDetail, setInspectionDetail] = useState<FinishedGoodsInspection | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -1806,7 +1806,15 @@ const FinishedGoodsInspectionPage: React.FC = () => {
               inspectionDetail.quality_status === '合格' ? (
                 <Button
                   icon={<PrinterOutlined />}
-                  onClick={() => setCertificatePrintOpen(true)}
+                  onClick={() => {
+                    if (!inspectionDetail.id) return;
+                    openPrint({
+                      documentType: 'product_quality_certificate',
+                      documentId: inspectionDetail.id,
+                      printApiPath: `/apps/kuaizhizao/finished-goods-inspections/${inspectionDetail.id}/print-certificate`,
+                      title: t('app.kuaizhizao.quality.finished.modal.printCertificateTitle'),
+                    });
+                  }}
                 >
                   {t('app.kuaizhizao.quality.finished.actions.printCertificate')}
                 </Button>
@@ -2095,18 +2103,6 @@ const FinishedGoodsInspectionPage: React.FC = () => {
         ) : null}
       </Modal>
 
-      <KuaizhizaoDocumentPrintModal
-        open={certificatePrintOpen}
-        onClose={() => setCertificatePrintOpen(false)}
-        documentType="product_quality_certificate"
-        documentId={inspectionDetail?.id ?? null}
-        printApiPath={
-          inspectionDetail?.id
-            ? `/apps/kuaizhizao/finished-goods-inspections/${inspectionDetail.id}/print-certificate`
-            : ''
-        }
-        title={t('app.kuaizhizao.quality.finished.modal.printCertificateTitle')}
-      />
     </ListPageTemplate>
   );
 };

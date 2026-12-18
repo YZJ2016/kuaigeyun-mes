@@ -891,4 +891,16 @@ SYSTEM_DICTIONARIES: List[Dict[str, Any]] = [
             {"label": "停薪留职", "value": "suspended", "description": "", "sort_order": 3},
         ],
     },
+    {
+        "code": "FINANCE_MISC_INCOME_CATEGORY",
+        "name": "其他收入类别",
+        "description": "其他费用收入的类别。预置项由迁移和单据首次打开写入，租户可在数据字典中增删。",
+        "items": [],
+    },
+    {
+        "code": "FINANCE_MISC_EXPENSE_CATEGORY",
+        "name": "其他支出类别",
+        "description": "其他费用支出与支出申请的类别。预置项由迁移和单据首次打开写入，租户可在数据字典中增删。",
+        "items": [],
+    },
 ]

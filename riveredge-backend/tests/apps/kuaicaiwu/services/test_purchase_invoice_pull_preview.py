@@ -8,6 +8,15 @@ from apps.kuaicaiwu.services.purchase_invoice_pull_service import PurchaseInvoic
 from infra.exceptions.exceptions import BusinessLogicError
 
 
+def _patch_payment_suggestion():
+    """分发测试不触库：付款账期建议单独由 test_purchase_invoice_payment_due 覆盖。"""
+
+    return patch(
+        "apps.kuaicaiwu.services.purchase_invoice_payment_due.attach_purchase_invoice_payment_suggestion",
+        new=AsyncMock(side_effect=lambda tenant_id, preview, **kwargs: preview),
+    )
+
+
 @pytest.mark.asyncio
 async def test_preview_pull_dispatches_purchase_order_single():
     svc = PurchaseInvoicePullService()
@@ -16,7 +25,7 @@ async def test_preview_pull_dispatches_purchase_order_single():
         svc,
         "preview_pull_from_purchase_order",
         new=AsyncMock(return_value=preview),
-    ) as single:
+    ) as single, _patch_payment_suggestion():
         out = await svc.preview_pull(
             1, source_type="purchase_order", source_ids=[9]
         )
@@ -32,7 +41,7 @@ async def test_preview_pull_dispatches_purchase_order_multi():
         svc,
         "preview_pull_from_purchase_orders",
         new=AsyncMock(return_value=preview),
-    ) as multi:
+    ) as multi, _patch_payment_suggestion():
         out = await svc.preview_pull(
             1, source_type="purchase_order", source_ids=[9, 10]
         )

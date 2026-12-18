@@ -80,6 +80,7 @@ class PaymentApplication(BaseModel):
         description="是否要求后续付款单上传付款凭证",
     )
     attachments = fields.JSONField(null=True, description="附件")
+    print_count = fields.IntField(default=0, description="打印按钮成功点击次数")
     deleted_at = fields.DatetimeField(null=True, description="删除时间")
 
     lines: fields.ReverseRelation["PaymentApplicationLine"]

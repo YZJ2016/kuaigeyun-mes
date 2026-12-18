@@ -46,6 +46,7 @@ def derive_purchase_order_change_capabilities(
     doc: Any,
     *,
     has_change_content: bool = True,
+    source_has_confirmed_receipt: bool = False,
 ) -> PurchaseOrderChangeCapabilities:
     status = getattr(doc, "status", None)
     submitted = is_submitted_status(status)
@@ -84,10 +85,11 @@ def derive_purchase_order_change_capabilities(
         normalize_status(_norm_status(status)) == DocumentStatus.AUDITED.value
         or _norm_status(getattr(doc, "review_status", None)) == ReviewStatus.APPROVED.value
     )
-    apply_cap = _cap(
-        apply_allowed,
-        "purchase_order_change.apply.not_audited" if not apply_allowed else None,
-    )
+    apply_reason = None if apply_allowed else "purchase_order_change.apply.not_audited"
+    if apply_allowed and source_has_confirmed_receipt:
+        apply_allowed = False
+        apply_reason = "purchase_order_change.apply.received"
+    apply_cap = _cap(apply_allowed, apply_reason)
 
     is_audited = normalize_status(_norm_status(status)) == DocumentStatus.AUDITED.value
     is_rejected = normalize_status(_norm_status(status)) == DocumentStatus.REJECTED.value
@@ -125,8 +127,13 @@ def assert_purchase_order_change_capability(
     action: str,
     *,
     has_change_content: bool = True,
+    source_has_confirmed_receipt: bool = False,
 ) -> None:
-    caps = derive_purchase_order_change_capabilities(doc, has_change_content=has_change_content)
+    caps = derive_purchase_order_change_capabilities(
+        doc,
+        has_change_content=has_change_content,
+        source_has_confirmed_receipt=source_has_confirmed_receipt,
+    )
     cap_map = {
         "update": caps.update,
         "delete": caps.delete,

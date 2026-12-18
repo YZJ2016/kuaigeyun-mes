@@ -18,6 +18,8 @@ import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidate
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import {
+  OUTSOURCE_MATERIAL_RETURN_LIST_PATH,
+  OUTSOURCE_PRODUCT_RETURN_LIST_PATH,
   OUTSOURCE_RECEIPT_LIST_PATH,
   inboundOutsourceEntryPath,
 } from '../../warehouse-management/inbound/inboundPaths';
@@ -75,13 +77,20 @@ import {
   DocumentFormPageLayout,
   DocumentFormPageHeaderActions,
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  FormModalGridBlock,
   useDetailDrawerDescriptionItems,
   type StatCard,
 } from '../../../../../components/layout-templates';
+import { UniTableDetailHeader } from '../../../../../components/uni-table-detail';
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import { SimpleSparkline } from '../../../../../components';
 import { outsourceWorkOrderApi } from '../../../services/production';
-import { outsourceMaterialIssueApi, outsourceMaterialReceiptApi } from '../../../services/production';
+import {
+  outsourceMaterialIssueApi,
+  outsourceMaterialReceiptApi,
+  outsourceMaterialReturnApi,
+  outsourceProductReturnApi,
+} from '../../../services/production';
 import { getOutsourceWorkOrderLifecycle, buildOutsourceWorkOrderLifecycleValueEnum, resolveOutsourceWorkOrderListApiParams } from '../../../utils/outsourceWorkOrderLifecycle';
 import { UniLifecycle, UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../components/document-tracking-panel';
@@ -244,6 +253,8 @@ interface OutsourceWorkOrder {
   capabilities?: {
     push_outsource_issue?: { allowed?: boolean; reason?: string };
     push_outsource_receipt?: { allowed?: boolean; reason?: string };
+    push_outsource_material_return?: { allowed?: boolean; reason?: string };
+    push_outsource_product_return?: { allowed?: boolean; reason?: string };
     cancel?: { allowed?: boolean; reason?: string };
     close?: { allowed?: boolean; reason?: string };
   };
@@ -1521,6 +1532,63 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
     void openPushPreview(record);
   };
 
+  const handlePushToOutsourceReturn = (
+    record: OutsourceWorkOrder,
+    kind: 'outsource_material_return' | 'outsource_product_return',
+  ) => {
+    void (async () => {
+      if (!record.id) return;
+      const capability =
+        kind === 'outsource_material_return'
+          ? record.capabilities?.push_outsource_material_return
+          : record.capabilities?.push_outsource_product_return;
+      if (capability?.allowed !== true) {
+        messageApi.warning(
+          outsourceWorkOrderCapabilityReasonMessage(capability?.reason, t) ||
+            t('components.uniPush.disabled.unavailable'),
+        );
+        return;
+      }
+      try {
+        const res =
+          kind === 'outsource_material_return'
+            ? await outsourceMaterialReturnApi.returnPreview(record.id)
+            : await outsourceProductReturnApi.returnPreview(record.id);
+        const raw = (res as { data?: { lines?: Array<Record<string, unknown>>; message?: string }; lines?: Array<Record<string, unknown>>; message?: string })?.data
+          ?? res;
+        const preview = raw as { lines?: Array<Record<string, unknown>>; message?: string };
+        const lines = preview.lines ?? [];
+        const hasReturnable = lines.some(
+          (line) => Number(line.returnable_quantity ?? line.returnableQuantity ?? 0) > 0,
+        );
+        if (!hasReturnable) {
+          messageApi.warning(
+            preview.message ||
+              t(
+                kind === 'outsource_material_return'
+                  ? 'app.kuaizhizao.warehouseInbound.entry.outsource.noMaterialReturnLines'
+                  : 'app.kuaizhizao.warehouseInbound.entry.outsource.noProductReturnLines',
+              ),
+          );
+          return;
+        }
+        navigate(
+          inboundOutsourceEntryPath(
+            record.id,
+            kind,
+            kind === 'outsource_material_return'
+              ? OUTSOURCE_MATERIAL_RETURN_LIST_PATH
+              : OUTSOURCE_PRODUCT_RETURN_LIST_PATH,
+          ),
+        );
+      } catch (error: unknown) {
+        messageApi.error(
+          getApiErrorMessage(error, t('app.kuaizhizao.warehouseInbound.pull.outsource.previewFailed')),
+        );
+      }
+    })();
+  };
+
   const pushPreviewTitle = pushToOutboundAction.label;
 
   const selectedOwoForToolbar = useMemo(() => {
@@ -1530,12 +1598,97 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
     return tableRowsRef.current.find((row) => row.id === id) ?? null;
   }, [selectedRowKeys]);
 
-  const owoPushEligible = !!selectedOwoForToolbar
-    && (selectedOwoForToolbar.status === 'released' || selectedOwoForToolbar.status === 'in_progress');
-  const canPushOutboundToolbar = owoPushEligible
-    && selectedOwoForToolbar?.capabilities?.push_outsource_issue?.allowed === true;
-  const canPushInboundToolbar = owoPushEligible
-    && selectedOwoForToolbar?.capabilities?.push_outsource_receipt?.allowed === true;
+  const buildOutsourcePushMenuItems = (record: OutsourceWorkOrder | null) => {
+      const issueAllowed = record?.capabilities?.push_outsource_issue?.allowed === true;
+      const receiptAllowed = record?.capabilities?.push_outsource_receipt?.allowed === true;
+      const materialReturnAllowed = record?.capabilities?.push_outsource_material_return?.allowed === true;
+      const productReturnAllowed = record?.capabilities?.push_outsource_product_return?.allowed === true;
+      return buildUniPushMenuItems([
+        {
+          key: 'push-outbound',
+          label: pushToOutboundAction.label,
+          disabled: !record || !issueAllowed,
+          title: record && !issueAllowed
+            ? outsourceWorkOrderCapabilityReasonMessage(
+                record.capabilities?.push_outsource_issue?.reason,
+                t,
+              )
+            : undefined,
+          onClick: () => {
+            if (record && issueAllowed) handlePushToOutboundEntry(record);
+          },
+        },
+        {
+          key: 'push-inbound',
+          label: pushToInboundAction.label,
+          disabled: !record || !receiptAllowed,
+          title: record && !receiptAllowed
+            ? outsourceWorkOrderCapabilityReasonMessage(
+                record.capabilities?.push_outsource_receipt?.reason,
+                t,
+              )
+            : undefined,
+          onClick: () => {
+            if (record && receiptAllowed) handlePushToInboundEntry(record);
+          },
+        },
+        {
+          key: 'push-material-return',
+          label: t('app.kuaizhizao.warehouseInbound.pull.outsourceType.materialReturn'),
+          disabled: !record || !materialReturnAllowed,
+          title: record && !materialReturnAllowed
+            ? outsourceWorkOrderCapabilityReasonMessage(
+                record.capabilities?.push_outsource_material_return?.reason,
+                t,
+              )
+            : undefined,
+          onClick: () => {
+            if (record && materialReturnAllowed) {
+              handlePushToOutsourceReturn(record, 'outsource_material_return');
+            }
+          },
+        },
+        {
+          key: 'push-product-return',
+          label: t('app.kuaizhizao.warehouseInbound.pull.outsourceType.productReturn'),
+          disabled: !record || !productReturnAllowed,
+          title: record && !productReturnAllowed
+            ? outsourceWorkOrderCapabilityReasonMessage(
+                record.capabilities?.push_outsource_product_return?.reason,
+                t,
+              )
+            : undefined,
+          onClick: () => {
+            if (record && productReturnAllowed) {
+              handlePushToOutsourceReturn(record, 'outsource_product_return');
+            }
+          },
+        },
+      ]);
+  };
+
+  const toolbarPushMenuItems = buildOutsourcePushMenuItems(selectedOwoForToolbar);
+  const detailPushMenuItems = buildOutsourcePushMenuItems(workOrderDetail);
+
+  const outsourcePushBlockedReason = useCallback(
+    (record: OutsourceWorkOrder | null) => {
+      if (!record) return undefined;
+      const allowed = [
+        record.capabilities?.push_outsource_issue,
+        record.capabilities?.push_outsource_receipt,
+        record.capabilities?.push_outsource_material_return,
+        record.capabilities?.push_outsource_product_return,
+      ];
+      if (allowed.some((cap) => cap?.allowed === true)) return undefined;
+      return (
+        outsourceWorkOrderCapabilityReasonMessage(
+          allowed.map((cap) => cap?.reason).find((reason) => !!reason),
+          t,
+        ) || t('components.uniPush.disabled.unavailable')
+      );
+    },
+    [t],
+  );
 
   const toolbarPushDisabledReason = useMemo(() => {
     const base = buildUniPushToolbarDisabledReason(t, {
@@ -1543,63 +1696,8 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
       hasSelectedRecord: !!selectedOwoForToolbar,
     });
     if (base) return base;
-    if (selectedOwoForToolbar && !canPushOutboundToolbar && !canPushInboundToolbar) {
-      return (
-        outsourceWorkOrderCapabilityReasonMessage(
-          selectedOwoForToolbar.capabilities?.push_outsource_issue?.reason
-            || selectedOwoForToolbar.capabilities?.push_outsource_receipt?.reason,
-          t,
-        ) || t('components.uniPush.disabled.unavailable')
-      );
-    }
-    return undefined;
-  }, [canPushInboundToolbar, canPushOutboundToolbar, selectedOwoForToolbar, selectedRowKeys.length, t]);
-
-  const toolbarPushMenuItems = useMemo(
-    () =>
-      buildUniPushMenuItems([
-        {
-          key: 'push-outbound',
-          label: pushToOutboundAction.label,
-          disabled: !selectedOwoForToolbar || !canPushOutboundToolbar,
-          title: selectedOwoForToolbar && !canPushOutboundToolbar
-            ? outsourceWorkOrderCapabilityReasonMessage(
-                selectedOwoForToolbar.capabilities?.push_outsource_issue?.reason,
-                t,
-              )
-            : undefined,
-          onClick: () => {
-            if (selectedOwoForToolbar && canPushOutboundToolbar) {
-              handlePushToOutboundEntry(selectedOwoForToolbar);
-            }
-          },
-        },
-        {
-          key: 'push-inbound',
-          label: pushToInboundAction.label,
-          disabled: !selectedOwoForToolbar || !canPushInboundToolbar,
-          title: selectedOwoForToolbar && !canPushInboundToolbar
-            ? outsourceWorkOrderCapabilityReasonMessage(
-                selectedOwoForToolbar.capabilities?.push_outsource_receipt?.reason,
-                t,
-              )
-            : undefined,
-          onClick: () => {
-            if (selectedOwoForToolbar && canPushInboundToolbar) {
-              handlePushToInboundEntry(selectedOwoForToolbar);
-            }
-          },
-        },
-      ]),
-    [
-      canPushInboundToolbar,
-      canPushOutboundToolbar,
-      pushToInboundAction.label,
-      pushToOutboundAction.label,
-      selectedOwoForToolbar,
-      t,
-    ],
-  );
+    return outsourcePushBlockedReason(selectedOwoForToolbar);
+  }, [outsourcePushBlockedReason, selectedOwoForToolbar, selectedRowKeys.length, t]);
 
   const renderOwoRowActionNodes = (record: OutsourceWorkOrder): React.ReactNode[] => {
     const nodes: React.ReactNode[] = [];
@@ -2233,6 +2331,14 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
         disabled={isEdit}
         colProps={{ span: isEdit ? 24 : 12 }}
       />
+      <FormModalGridBlock>
+        <div className="uni-table-detail">
+          <UniTableDetailHeader
+            title={t('app.kuaizhizao.outsourceWorkOrder.productSectionTitle')}
+            required
+          />
+        </div>
+      </FormModalGridBlock>
       <ProFormSelect
         name="productId"
         label={t('app.kuaizhizao.outsourceWorkOrder.fieldProduct')}
@@ -2492,7 +2598,9 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
               }
               pushTargets={{
                 'push-outbound': 'outsource_issue',
-                'push-inbound': ['outsource_receipt', 'outsource_material_return', 'outsource_product_return'],
+                'push-inbound': 'outsource_receipt',
+                'push-material-return': 'outsource_material_return',
+                'push-product-return': 'outsource_product_return',
               }}
             />,
           ]}
@@ -2575,6 +2683,21 @@ export const OutsourceWorkOrdersTable: React.FC = () => {
                 </Button>
               ) : null}
             </Space>
+          ) : null
+        }
+        footer={
+          workOrderDetail?.id ? (
+            <UniPushToolbarButton
+              menuItems={detailPushMenuItems}
+              disabledReason={outsourcePushBlockedReason(workOrderDetail)}
+              sourceDocument={{ type: 'outsource_work_order', id: Number(workOrderDetail.id) }}
+              pushTargets={{
+                'push-outbound': 'outsource_issue',
+                'push-inbound': 'outsource_receipt',
+                'push-material-return': 'outsource_material_return',
+                'push-product-return': 'outsource_product_return',
+              }}
+            />
           ) : null
         }
         collaborationTitleSuffix={

@@ -199,6 +199,25 @@ export async function searchUserNameOptions(args: {
 }
 
 /** 编辑回显：批量解析用户 id → 展示名 */
+/** 选人结果里已经带的所属部门。没有部门时返回 null。 */
+export function personDepartmentFromUser(
+  user: {
+    department_uuid?: string | null;
+    department?: { uuid?: string | null; name?: string | null; code?: string | null } | null;
+  } | null | undefined,
+): { uuid?: string; name?: string; code?: string } | null {
+  if (!user) return null;
+  const uuid = String(user.department?.uuid || user.department_uuid || '').trim();
+  const name = String(user.department?.name ?? '').trim();
+  const code = String(user.department?.code ?? '').trim();
+  if (!uuid && !name && !code) return null;
+  return {
+    ...(uuid ? { uuid } : {}),
+    ...(name ? { name } : {}),
+    ...(code ? { code } : {}),
+  };
+}
+
 /** 将 display API 结果转为页面沿用的 User 列表（仅含展示/选人必要字段） */
 export function displayItemsToUsers(items: UserDisplayItem[]): User[] {
   return items.map((u) => ({

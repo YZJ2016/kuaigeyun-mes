@@ -3,7 +3,8 @@
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { App, Button, Modal, Popconfirm, Space, Tag, theme } from 'antd'
+import { App, Button, Popconfirm, Space, Tag, Typography, theme } from 'antd'
+import { formatDateTime } from '../../../../../../utils/format'
 import { HolderOutlined } from '@ant-design/icons'
 import {
   DndContext,
@@ -28,6 +29,8 @@ export interface WorkOrderOperationsListProps {
   operations: any[]
   workOrderStatus?: string
   readOnly?: boolean
+  /** 已拆分主单等只读原因，展示在工序列表上方 */
+  editBlockedReason?: string
   onUpdate: () => Promise<void>
   onEdit: (operation: any) => void
 }
@@ -87,7 +90,7 @@ const SortableOperationItem: React.FC<SortableOperationItemProps> = ({
           </div>
         )}
         <div style={{ flex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: (operation.workshop_name || operation.standard_time > 0) ? '4px' : 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: 4 }}>
             <span style={{ fontWeight: 'bold', color: isReported ? token.colorTextSecondary : token.colorText }}>
               {operation.sequence}.{' '}
               {(operation.operation_code || operation.code) ? (
@@ -100,22 +103,7 @@ const SortableOperationItem: React.FC<SortableOperationItemProps> = ({
             <Tag color={statusConfig.color}>{statusConfig.text}</Tag>
             {isReported && <Tag color="warning">{t('app.kuaizhizao.workOrder.tagReported')}</Tag>}
           </div>
-          {(operation.workshop_name || operation.standard_time > 0) ? (
-            <div style={{ fontSize: '12px', color: token.colorTextSecondary }}>
-              <Space separator={<span>|</span>}>
-                {operation.workshop_name && (
-                  <span>
-                    {t('app.kuaizhizao.workOrder.colWorkshop')}: {operation.workshop_name}
-                  </span>
-                )}
-                {operation.standard_time > 0 && (
-                  <span>
-                    {t('app.kuaizhizao.workOrder.colStandardTime')}: {operation.standard_time}h
-                  </span>
-                )}
-              </Space>
-            </div>
-          ) : null}
+          <OperationAssignmentLine operation={operation} />
         </div>
         {canEdit && (
           <Space>
@@ -140,11 +128,55 @@ const SortableOperationItem: React.FC<SortableOperationItemProps> = ({
   )
 }
 
+const EDITABLE_WORK_ORDER_STATUSES = ['draft', '草稿', 'released', '已下达', 'in_progress', '执行中', '进行中']
+
+function operationText(value: unknown): string {
+  if (value == null) return ''
+  return String(value).trim()
+}
+
+function operationHours(value: unknown): string {
+  if (value == null || value === '') return ''
+  return `${value}h`
+}
+
+function operationDateTime(value: unknown): string {
+  const text = operationText(value)
+  if (!text) return ''
+  return formatDateTime(text, 'YYYY-MM-DD HH:mm')
+}
+
+const OperationAssignmentLine: React.FC<{ operation: any }> = ({ operation }) => {
+  const { t } = useTranslation()
+  const { token } = theme.useToken()
+  const fields: Array<[string, string]> = [
+    [t('app.kuaizhizao.workOrder.colWorkshop'), operationText(operation.workshop_name ?? operation.workshopName)],
+    [t('app.kuaizhizao.workOrder.colWorkstation'), operationText(operation.assigned_station_name ?? operation.assignedStationName)],
+    [t('app.kuaizhizao.workOrder.colEquipment'), operationText(operation.assigned_equipment_name ?? operation.assignedEquipmentName)],
+    [t('app.kuaizhizao.workOrder.colOperator'), operationText(operation.assigned_worker_name ?? operation.assignedWorkerName)],
+    [t('app.kuaizhizao.workOrder.colStandardTime'), operationHours(operation.standard_time ?? operation.standardTime)],
+    [t('app.kuaizhizao.workOrder.colPlannedStart'), operationDateTime(operation.planned_start_date ?? operation.plannedStartDate)],
+    [t('app.kuaizhizao.workOrder.colPlannedEnd'), operationDateTime(operation.planned_end_date ?? operation.plannedEndDate)],
+  ]
+  return (
+    <div style={{ fontSize: 12, color: token.colorTextSecondary }}>
+      <Space separator={<span>|</span>} wrap>
+        {fields.map(([label, value]) => (
+          <span key={label}>
+            {label}: {value}
+          </span>
+        ))}
+      </Space>
+    </div>
+  )
+}
+
 const WorkOrderOperationsList: React.FC<WorkOrderOperationsListProps> = ({
   workOrderId,
   operations,
   workOrderStatus,
   readOnly = false,
+  editBlockedReason,
   onUpdate,
   onEdit,
 }) => {
@@ -244,18 +276,28 @@ const WorkOrderOperationsList: React.FC<WorkOrderOperationsListProps> = ({
         }
   };
 
-  const canEdit = !readOnly && workOrderStatus && ['draft', 'released'].includes(workOrderStatus)
+  const canEdit = !readOnly && !!workOrderStatus && EDITABLE_WORK_ORDER_STATUSES.includes(workOrderStatus)
+
+  const blockedNotice = editBlockedReason ? (
+    <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+      {editBlockedReason}
+    </Typography.Paragraph>
+  ) : null
 
   if (localOperations.length === 0) {
     return (
-      <div style={{ padding: '48px 24px', textAlign: 'center', color: token.colorTextSecondary }}>
-        {t('app.kuaizhizao.workOrder.msgNoOperations')}
-      </div>
+      <>
+        {blockedNotice}
+        <div style={{ padding: '48px 24px', textAlign: 'center', color: token.colorTextSecondary }}>
+          {t('app.kuaizhizao.workOrder.msgNoOperations')}
+        </div>
+      </>
     )
   }
 
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+      {blockedNotice}
       <SortableContext
         items={localOperations.map(op => op.id)}
         strategy={verticalListSortingStrategy}

@@ -11,7 +11,8 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { Button, Form, Input, Modal, Space, Spin, Table, Tag, Typography, message, Empty } from 'antd';
+import { Button, Form, Input, Modal, Space, Spin, Table, Tabs, Tag, Timeline, Typography, message, Empty } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -20,10 +21,11 @@ import { apiRequest, formatApiErrorDetail } from '../../../../../services/api';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
 import {
   DetailDrawerSection,
-  DOCUMENT_DETAIL_PAGE_HEADER_STYLE,
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
-  uniTabsChildPageVerticalInsetStyle,
+  DocumentDetailPageLayout,
 } from '../../../../../components/layout-templates';
+import { DetailDrawerInlineFullChain } from '../../../../../components/layout-templates/DetailDrawerInlineFullChain';
+import { publishCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { getChineseInvoiceLifecycle } from '../../../utils/financeLifecycle';
 import {
   formatChineseInvoiceType,
@@ -105,6 +107,8 @@ interface SalesInvoiceDetail {
   department_id?: number | null;
   department_name?: string | null;
   ledger_posting_mode?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
   items: SalesInvoiceLine[];
 }
 
@@ -142,15 +146,18 @@ const SalesInvoiceDetailPage: React.FC = () => {
   const reasonFieldKeyRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<SalesInvoiceDetail | null>(null);
+  const [activeTab, setActiveTab] = useState('basic');
 
   const invoiceTypeOptions = useMemo(() => getChineseInvoiceTypeOptions(t), [t]);
   const reviewStatusEnum = useMemo(() => buildReviewStatusEnum(t), [t]);
 
-  const invoiceNumber = data?.invoice_number?.trim() || '';
-  const pageTitle = invoiceNumber
-    ? t(`${P}.detailTitleWithNumber`, { number: invoiceNumber })
-    : t(`${P}.detailTitle`);
-  const tabTitle = invoiceNumber || t(`${P}.detailTitle`);
+  const documentCode = String(data?.invoice_code || data?.invoice_number || '').trim();
+  const pageTitle = documentCode
+    ? t('app.kuaicaiwu.invoice.documentTitle.detail', { code: documentCode })
+    : t('app.kuaicaiwu.invoice.documentTitle.detailPlain');
+  const tabTitle = documentCode
+    ? t('app.kuaicaiwu.invoice.tabTitle.detail', { code: documentCode })
+    : t('app.kuaicaiwu.invoice.tabTitle.detailPlain');
 
   const formatStatusLabel = useCallback(
     (status: string) => {
@@ -170,12 +177,7 @@ const SalesInvoiceDetailPage: React.FC = () => {
 
   useEffect(() => {
     if (!data) return;
-    const tabKey = location.pathname + location.search;
-    window.dispatchEvent(
-      new CustomEvent('riveredge:update-tab-title', {
-        detail: { key: tabKey, title: tabTitle },
-      }),
-    );
+    publishCustomPageTitle(location.pathname, location.search, tabTitle);
   }, [tabTitle, data, location.pathname, location.search]);
 
   const load = useCallback(async () => {
@@ -401,7 +403,6 @@ const SalesInvoiceDetailPage: React.FC = () => {
 
   const pageActions = data ? (
     <Space wrap size={8}>
-      <Button onClick={() => navigate(invoiceListBase)}>{t('common.back')}</Button>
       {editable && salesInvoicePerms.canUpdate ? (
         <Button type="primary" onClick={save}>
           {t(`${P}.saveChanges`)}
@@ -435,17 +436,30 @@ const SalesInvoiceDetailPage: React.FC = () => {
     </Space>
   ) : null;
 
-  const renderShell = (body: React.ReactNode) => (
-    <div style={uniTabsChildPageVerticalInsetStyle()}>
-      <div style={DOCUMENT_DETAIL_PAGE_HEADER_STYLE}>
-        <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {pageTitle}
-        </Typography.Title>
-        {pageActions}
-      </div>
-      {body}
+  const renderShell = (main: React.ReactNode, rail: React.ReactNode = null) => (
+    <>
+      <DocumentDetailPageLayout
+        header={(
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, width: '100%' }}>
+            <Space size={8}>
+              <Button
+                type="text"
+                icon={<ArrowLeftOutlined />}
+                aria-label={t('common.back')}
+                onClick={() => navigate(invoiceListBase)}
+              />
+              <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+                {pageTitle}
+              </Typography.Title>
+            </Space>
+            {pageActions}
+          </div>
+        )}
+        main={main}
+        rail={rail}
+      />
       {PrintModal}
-    </div>
+    </>
   );
 
   if (loading && !data) {
@@ -463,8 +477,27 @@ const SalesInvoiceDetailPage: React.FC = () => {
   const lc = getChineseInvoiceLifecycle(data as unknown as Record<string, unknown>, t);
   const reviewLabel = reviewStatusEnum[data.review_status]?.text ?? data.review_status;
 
+  const timelineItems = [
+    ...(data.created_at && !hideSalesInvoiceTimeField('created_at')
+      ? [{ color: 'green', children: t('app.kuaicaiwu.invoice.activityCreated', { time: formatDateTimeBySiteSetting(data.created_at) }) }]
+      : []),
+    ...(data.updated_at && data.updated_at !== data.created_at && !hideSalesInvoiceTimeField('updated_at')
+      ? [{ color: 'blue', children: t('app.kuaicaiwu.invoice.activityUpdated', { time: formatDateTimeBySiteSetting(data.updated_at) }) }]
+      : []),
+  ];
+
   return renderShell(
     <>
+      <Tabs
+        className="document-detail-page-tabs"
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        items={[
+          {
+            key: 'basic',
+            label: t('app.uniDetail.sectionBasic'),
+            children: (
+              <>
       <DetailDrawerSection title={t(`${P}.section.statusAndLink`)}>
         <Space align="start" size={24} wrap>
           <UniLifecycle percent={lc.percent} stageName={lc.stageName} status={lc.status} subStages={lc.subStages} showLabel size="small" />
@@ -604,7 +637,37 @@ const SalesInvoiceDetailPage: React.FC = () => {
           scroll={{ x: 1000 }}
         />
       </DetailDrawerSection>
+              </>
+            ),
+          },
+          {
+            key: 'chain',
+            label: t('app.kuaicaiwu.invoice.tab.chain'),
+            children: activeTab === 'chain' ? (
+              <DetailDrawerInlineFullChain
+                documentType="sales_invoice"
+                documentId={data.id}
+                selfDocumentId={data.id}
+                active
+                fill
+              />
+            ) : (
+              <div style={{ minHeight: 120 }} />
+            ),
+          },
+        ]}
+      />
     </>,
+    timelineItems.length > 0 ? (
+      <div style={{ padding: 16 }}>
+        <Typography.Title level={5}>{t('app.uniDetail.sectionTimeline')}</Typography.Title>
+        <Timeline items={timelineItems} />
+      </div>
+    ) : (
+      <div style={{ padding: 16 }}>
+        <Typography.Title level={5}>{t('app.uniDetail.sectionTimeline')}</Typography.Title>
+      </div>
+    ),
   );
 };
 

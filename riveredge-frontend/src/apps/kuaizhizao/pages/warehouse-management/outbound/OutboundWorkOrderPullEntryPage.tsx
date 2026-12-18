@@ -178,8 +178,12 @@ const OutboundWorkOrderPullEntryPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { message: messageApi } = App.useApp();
-  const operatorHook = useOutboundOperatorSelect();
   const pickDepartmentHook = useOutboundPickDepartmentSelect();
+  const operatorHook = useOutboundOperatorSelect({
+    onPersonDepartment: (department) => {
+      pickDepartmentHook.applyPersonDepartment(department);
+    },
+  });
   const invalidateMenuBadgeCounts = useInvalidateMenuBadgeCounts();
   const productionPickingAuditRequired = useAuditRequired('production_picking', false);
   const initRef = useRef(false);

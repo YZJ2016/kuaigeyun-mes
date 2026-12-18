@@ -35,7 +35,7 @@ class Payable(BaseModel):
     remaining_amount = fields.DecimalField(max_digits=14, decimal_places=4, description="剩余金额")
 
     # 账期信息
-    due_date = fields.DateField(description="到期日期")
+    due_date = fields.DateField(null=True, description="到期日期")
     payment_terms = fields.CharField(max_length=100, null=True, description="付款条件")
     payment_method_code = fields.CharField(max_length=50, null=True, description="结算方式编码")
     payment_wire_percent = fields.DecimalField(

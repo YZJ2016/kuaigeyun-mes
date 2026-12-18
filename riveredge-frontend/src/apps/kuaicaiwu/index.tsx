@@ -99,9 +99,6 @@ const OtherExpenseApplicationFormPage = lazy(() => import('./pages/finance-manag
 const OtherExpenseApplicationsPage = lazy(
   () => import('./pages/finance-management/other-expense-applications'),
 );
-const FinanceMiscCategoriesPage = lazy(
-  () => import('./pages/finance-management/finance-misc-categories'),
-);
 const StandardCostsPage = lazy(() => import('./pages/cost-management/standard-costs'));
 
 // 总账管理
@@ -204,11 +201,6 @@ const KuaicaiwuApp: React.FC = () => {
         path="finance-management/other-expense-applications"
         element={withPageSuspense(OtherExpenseApplicationsPage)}
       />
-      <Route
-        path="finance-management/finance-misc-categories"
-        element={withPageSuspense(FinanceMiscCategoriesPage)}
-      />
-
       {/* 成本管理路由 */}
       <Route
         path="cost-management/dashboard"

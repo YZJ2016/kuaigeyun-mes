@@ -282,6 +282,8 @@ export interface PurchaseOrderListParams {
   column_filters?: string;
   /** 仅当前登录人待审批 */
   pending_my_review?: boolean;
+  /** 履约页签：已确认、执行中、账款发票、已完成 */
+  lifecycle_stage?: string;
 }
 
 export interface PurchaseOrderListResponse {

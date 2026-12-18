@@ -120,6 +120,10 @@ async def _on_worker_startup(_state: TaskiqState) -> None:
     except Exception as e:  # pragma: no cover
         logger.warning("Taskiq 消息回收调度失败: {}", e)
 
+    from core.tasks.worker_liveness import install_worker_liveness
+
+    install_worker_liveness(broker)
+
 
 async def _recover_stale_taskiq_messages_delayed() -> None:
     # listen() 在 WORKER_STARTUP 之后才开始消费；稍延迟再 NOTIFY，避免通知丢失

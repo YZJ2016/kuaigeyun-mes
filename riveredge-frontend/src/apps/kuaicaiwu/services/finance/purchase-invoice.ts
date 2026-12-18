@@ -59,6 +59,8 @@ export type PurchaseInvoicePullPreview = DocumentPushPreview & {
   ledger_posting_mode?: 'immediate' | 'by_invoice' | string;
   /** 源单建议税率（%），含 0 */
   tax_rate?: number;
+  /** 来源或供应商带出的付款账期（天），不一致或无来源时为空 */
+  payment_terms_days?: number | null;
 };
 
 /** 明细采购收票：入库开口行取单 */
@@ -108,6 +110,8 @@ export type PurchaseInvoicePullCandidate = {
   receipt_ids?: number[];
   outsource_order_receipt_ids?: number[];
   ledger_posting_mode?: 'immediate' | 'by_invoice' | string;
+  payment_terms_days?: number | null;
+  payment_due_date?: string | null;
   capabilities?: { pull_purchase_invoice?: { allowed?: boolean; reason?: string } };
 };
 
@@ -173,7 +177,10 @@ export const purchaseInvoiceService = {
       total_amount?: number;
       discount_amount?: number;
       notes?: string;
+      payment_terms_days?: number | null;
+      payment_due_date?: string | null;
       attachments?: unknown[];
+      line_invoice_numbers?: { id: number; invoice_number?: string }[];
     },
   ) => {
     return apiRequest<PurchaseInvoice>(`${PURCHASE_INVOICE_API}/${id}`, {

@@ -1207,10 +1207,15 @@ class PrintTemplateService:
                         lines.append(f'<div style="{field_style}">{content}</div>')
                 elif blk_type == "if":
                     condition = str(blk.get("condition") or "").strip()
-                    content = str(blk.get("content") or "")
                     if not condition:
                         warnings_list.append(f"block[{index}] if 缺少 condition，已跳过")
                         continue
+                    child_blocks = blk.get("blocks")
+                    if isinstance(child_blocks, list):
+                        inner = _render_blocks(child_blocks, warnings_list, is_root=False)
+                        lines.append(f"{{% if {condition} %}}{inner}{{% endif %}}")
+                        continue
+                    content = str(blk.get("content") or "")
                     lines.append(f"{{% if {condition} %}}{content}{{% endif %}}")
                 elif blk_type == "for":
                     item = str(blk.get("item") or "item").strip()

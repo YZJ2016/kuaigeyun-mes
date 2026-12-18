@@ -65,6 +65,7 @@ import { searchReferenceDisplay } from '../../../../../utils/referenceDisplay';
 import { UniTable, type UniTableRequestMeta} from '../../../../../components/uni-table';
 import { useUniTableListReturnState } from '../../../../../components/uni-table/useUniTableListReturnState';
 import { UniMaterialSelect } from '../../../../../components/uni-material-select';
+import { formatMaterialSelectLabel } from '../../../../../components/uni-material-select/materialSelectOption';
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
 import { fetchBatchMaterialInventory } from '../../../../../components/uni-material-batch-picker/utils';
 import {
@@ -178,7 +179,9 @@ import {
   displayItemsToUsers,
   formatUserDisplayLabel,
   normalizeUserDisplayName,
+  personDepartmentFromUser,
 } from '../../../../../utils/userDisplay';
+import { useApplyPickDepartmentFromPerson } from '../outbound/outboundEntryShared';
 import {
   getDepartmentTree,
   type DepartmentTreeItem,
@@ -532,9 +535,10 @@ function OtherOutboundUserPickField({
   placeholder: string;
   required?: boolean;
   operatorNumberField?: string;
-  departmentOptions?: Array<{ value: number; label: string; code?: string }>;
+  departmentOptions?: Array<{ value: number; label: string; code?: string; uuid?: string }>;
 }) {
   const form = AntForm.useFormInstance();
+  const applyPersonDepartment = useApplyPickDepartmentFromPerson(departmentOptions);
   const pickedId = AntForm.useWatch(name, form);
   const pickedName = AntForm.useWatch(nameField, form);
   const [userList, setUserList] = useState<User[]>([]);
@@ -639,20 +643,10 @@ function OtherOutboundUserPickField({
               const emp = String(picked?.employee_number ?? '').trim();
               patch[operatorNumberField] = emp || undefined;
             }
-            if (departmentOptions?.length && picked?.department?.code) {
-              const hasDept = form.getFieldValue('pick_department_id');
-              if (hasDept == null || hasDept === '') {
-                const row = departmentOptions.find((d) => d.code === picked.department?.code);
-                if (row) {
-                  patch.pick_department_id = row.value;
-                  patch.pick_department_code = row.code;
-                  patch.pick_department_name = row.label.includes(' - ')
-                    ? row.label.split(' - ').slice(1).join(' - ').trim()
-                    : row.label;
-                }
-              }
-            }
             form.setFieldsValue(patch);
+            if (picked) {
+              applyPersonDepartment(personDepartmentFromUser(picked));
+            }
           }}
         />
       </ProFormItem>
@@ -739,9 +733,9 @@ const OtherOutboundPage: React.FC = () => {
   const serialOptionsLoadingRef = useRef<Record<string, boolean>>({});
   const [batchOptionsByKey, setBatchOptionsByKey] = useState<Record<string, InventoryPickOption[]>>({});
   const [batchOptionsLoadingKey, setBatchOptionsLoadingKey] = useState<string | null>(null);
-  const [departmentOptions, setDepartmentOptions] = useState<Array<{ value: number; label: string; code?: string }>>(
-    [],
-  );
+  const [departmentOptions, setDepartmentOptions] = useState<
+    Array<{ value: number; label: string; code?: string; uuid?: string }>
+  >([]);
   useEffect(() => {
     if (!isFormPage) return;
     let cancelled = false;
@@ -754,6 +748,7 @@ const OtherOutboundPage: React.FC = () => {
               value: d.id,
               label: d.code ? `${d.code} - ${d.name}` : d.name,
               code: d.code,
+              uuid: d.uuid,
             })),
           );
         }
@@ -761,6 +756,7 @@ const OtherOutboundPage: React.FC = () => {
         if (!cancelled) {
           setDepartmentOptions([]);
         }
+      }
     })();
     return () => {
       cancelled = true;
@@ -1439,8 +1435,11 @@ const OtherOutboundPage: React.FC = () => {
                     ? {
                         value: mid,
                         label:
-                          `${row.material_code || ''} - ${row.material_name || ''}`.trim() ||
-                          String(mid),
+                          formatMaterialSelectLabel({
+                            name: row.material_name,
+                            mainCode: row.material_code,
+                            code: row.material_code,
+                          }) || String(mid),
                       }
                     : undefined;
                 return (
@@ -1452,9 +1451,7 @@ const OtherOutboundPage: React.FC = () => {
                     size={DOCUMENT_DETAIL_CONTROL_SIZE}
                     listFieldKey={index}
                     listFieldName="items"
-                    warehouseId={
-                      Number(row?.warehouse_id) > 0 ? Number(row.warehouse_id) : undefined
-                    }
+                    chosenDropdownTitle
                     fillMapping={withMaterialLineFillMapping({ material_unit: 'inventoryUnit' })}
                     onChange={async (_val, material) => {
                       clearLineWarehouseDependents(index);

@@ -36,7 +36,7 @@ class PayableBase(BaseSchema):
     total_amount: Decimal = Field(..., description="应付总金额（红字/冲减来源可为负）")
     paid_amount: Decimal = Field(Decimal("0"), ge=0, description="已付金额")
     remaining_amount: Decimal = Field(..., description="剩余金额（红字应付可为负或零）")
-    due_date: date = Field(..., description="到期日期")
+    due_date: Optional[date] = Field(None, description="到期日期")
     payment_terms: Optional[str] = Field(None, max_length=100, description="付款条件")
     status: str = Field("未付款", max_length=20, description="付款状态")
     refunded_amount: Decimal = Field(Decimal("0"), ge=0, description="已确认退款冲回合计")
@@ -189,6 +189,8 @@ class PurchaseInvoiceBase(BaseSchema):
         max_length=16,
         description="立账方式 immediate 或 by_invoice",
     )
+    payment_terms_days: Optional[int] = Field(None, ge=0, description="付款账期（天）")
+    payment_due_date: Optional[date] = Field(None, description="付款到期日")
     invoice_type: str = Field(..., max_length=20, description="发票类型")
     tax_rate: Decimal = Field(..., ge=0, le=100, description="税率（百分比，如 13 表示 13%）")
     invoice_amount: Decimal = Field(..., ge=0, description="未税金额")
@@ -261,6 +263,13 @@ class PurchaseInvoiceCreate(PurchaseInvoiceBase):
     )
 
 
+class PurchaseInvoiceLineInvoiceNumberUpdate(BaseSchema):
+    """已保存明细行的发票号码。不改数量、金额和占用。"""
+
+    id: int
+    invoice_number: Optional[str] = Field(None, max_length=100)
+
+
 class PurchaseInvoiceUpdate(BaseSchema):
     """采购发票更新（部分字段）；已审核仅允许补全发票号码与附件"""
 
@@ -270,6 +279,8 @@ class PurchaseInvoiceUpdate(BaseSchema):
     department_id: Optional[int] = None
     department_name: Optional[str] = Field(None, max_length=200)
     ledger_posting_mode: Optional[str] = Field(None, max_length=16)
+    payment_terms_days: Optional[int] = Field(None, ge=0)
+    payment_due_date: Optional[date] = None
     invoice_type: Optional[str] = Field(None, max_length=20)
     tax_rate: Optional[Decimal] = Field(None, ge=0, le=100, description="税率（百分比）")
     invoice_amount: Optional[Decimal] = Field(None, ge=0, description="未税金额")
@@ -284,6 +295,10 @@ class PurchaseInvoiceUpdate(BaseSchema):
     notes: Optional[str] = None
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
     attachment_path: Optional[str] = Field(None, max_length=500)
+    line_invoice_numbers: Optional[List[PurchaseInvoiceLineInvoiceNumberUpdate]] = Field(
+        None,
+        description="明细行发票号码；只更新已有行的发票号码",
+    )
 
 class PurchaseInvoiceResponse(PurchaseInvoiceBase):
     """采购发票响应schema"""

@@ -53,12 +53,17 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | SyncFromSource、多源映射、只补缺字段、match_key 合并 | `features/sync-from-source-multi-source-merge.md` |
 | 通知仓库 504、服务器暂时不可用、NestedTransaction 死锁 | `features/notify-warehouse-nested-tx-deadlock.md` |
 | BOM 外领料、allow_non_bom_production_issue、工单取单加料 | `features/non-bom-production-picking.md` |
+| 领用人带出领用部门、换人覆盖部门、生产领料/工单领料/其他出库 | `features/picking-department-from-person.md` |
 | 企业微信、消息提醒推企微、push wecom、站内信不进企微 | `features/wecom-push-from-pc-messages.md` |
 | 审批完成重复通知、通知漏发补投、dedupe_key、core_message_logs outbox | `features/approval-completion-notification-outbox.md` |
 | UniTable 返回保留查询页码、reset 不复活旧查询、disableListReturnState | `features/unitable-list-return-state.md` |
+| UniTable 列设置自定义区、斑马纹、自动测量列宽、列展示上方 | `features/unitable-setting-custom-section.md` |
 | 单位/物料同步串扰、单位写成物料编码、query_measureunits | `features/unit-material-sync-decouple.md` |
 | 单位显示成编码、库存/工单见吨(T)、MaterialUnitLabel、单位名称 | `features/material-unit-display-name.md` |
 | 来源类型转换没生效、FErpClsID、source_type 仍 Buy | `features/sync-material-source-type-conversion.md` |
+| 99 开头物料、存货类别资产、CHLB08_SYS | `features/material-sync-asset-category-prefix.md` |
+| 客户跟进列表每个客户一条、最新跟进、行内编辑 | `features/customer-follow-up-latest-per-customer.md` |
+| BOM 主副数量长尾小数、分子分母换算、1.04 克 | `features/bom-unit-fraction-quantity.md` |
 | BOM 自制件下拉空、mainMaterialScope make 找不到 | `features/bom-main-material-make-scope.md` |
 | 物料分组空拉、BD_MATERIALGROUP、FormId 名对体错 | `features/sync-material-group-empty-pull.md` |
 | entry / FEntity、嵌套明细摊平、`normalizeApiBodyToRows` | `features/sync-from-source-nested-detail-expand.md` |
@@ -68,6 +73,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 导入 limit 2000、物料列表 le、采购订单 Excel | `features/list-api-import-limit.md` |
 | 业务自动化、需求计算自动执行、采购自动审核、收货通知自动下推 | `features/planning-procurement-automation.md` |
 | 定时任务、Taskiq、缺少 event、租户隔离 | `features/scheduled-task-tenant-isolation-event.md` |
+| Taskiq worker 停滞退出、领任务失活、事件循环心跳 180 秒 | `features/taskiq-worker-stall-exit.md` |
 | 数据备份、任务堆积、pending 卡住、reclaim | `features/data-backup-stalled-reclaim.md` |
 | 数据备份定时、对象存储落点、保留天数/份数清理 | `features/data-backup-policy-schedule-storage.md` |
 | 应用连接器 RustFS、S3 兼容存储、文件/备份落点 | `features/connector-storage-rustfs.md` |
@@ -134,6 +140,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 客户供应商多收付款账户、settlementAccounts、付款账户 | `features/partner-settlement-accounts.md` |
 | 付款申请、采购请款、push_payment_application、可请款占用 | `features/payment-application-procurement.md` |
 | 付款单来源单据、打印导出、FINANCE_PAYMENT_PRINT | `features/finance-payment-source-print.md` |
+| 单据打印独立页面、保存 Excel、采购订单打印费用、付款申请打印次数 | `features/document-print-preview-page.md` |
 | 付款凭证必传、requirePaymentVoucher、付款申请要求上传凭证 | `features/payment-require-voucher.md` |
 | 期初余额、科目余额表有期初期初页没有、应交税费 2221、非末级残留期初、rollup | `features/gl-nonleaf-opening-residual.md` |
 | 其他费用收入、其他费用支出、支出申请、收支类别、other_income / other_expense_application | `features/finance-other-misc-vouchers.md` |
@@ -141,7 +148,9 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 应付/应收审核要点两遍、流程过了单据仍待审、FinanceService | `features/finance-ar-ap-audit-writeback.md` |
 | 新建销售订单很慢、进页预拉物料 2000 | `features/sales-order-form-material-preload.md` |
 | 销售订单列表慢、菜单销售订单徽章不显示 | `features/sales-order-list-perf-menu-badge.md` |
+| 销售出库回写已交数量、同物料多行不分配、表头挂出库出现在物料页 | `features/sales-delivery-order-line-writeback.md` |
 | 角色同步创建职位、职位代码已存在 | `features/role-create-position-reuse-code.md` |
+| 角色关联用户搜索、添加关联用户、searchUserDisplay keyword | `features/role-linked-user-search.md` |
 | SOP 配错物料、工序兜底、QC 分域 | `features/sop-shopfloor-match-domain.md` |
 | Modal 点击穿透、portal 冒泡、遮罩点到列表、maskProps | `features/modal-portal-click-isolation.md` |
 | 工作台更新说明、platformUpdateLog、版本卡 | `features/platform-update-log.md` |
@@ -155,11 +164,13 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | 保养计划方案真源、设备绑定、维护类型周期 | `features/maintenance-plan-scheme-bind.md` |
 | 移动/工位点检跟绑定、保养执行带计划方案 | `features/equip-ops-scheme-bind-clients.md` |
 | 审核反审核、空壳待审、writeback_failure、revoke_noop | `features/pc-audit-unreview-empty-pending.md` |
+| 审批人解析失败残留待审、无待办 pending 关闭、taskless_closed | `features/approval-orphan-pending-cleanup.md` |
 | 终审撤销回到上一级、终审人无审核按钮、撤销应留终审人待办可再审 | `features/audit-revoke-reopen-final-node.md` |
 | 审批流撤回反审、viewer_can_revoke、allowSubmitterWithdraw、recall_own | `features/approval-flow-withdraw-revoke-policy.md` |
 | 手机待我审批、UniAudit 门控、executeUniAuditAction | `features/mobile-approval-uni-audit-parity.md` |
 | 驳回上一级、驳回到制单人、reject_target、reject_options | `features/audit-reject-targets.md` |
 | 采购订单采购员空白、不含税金额不能改、金额单价互算 | `features/purchase-order-buyer-amount-edit.md` |
+| 采购变更已入库阻断、变更价税列、订单履约页签、保存草稿不送审、申请下推不填单价 | `features/purchase-order-progress-change-and-draft.md` |
 | 采购申请到货日带入行、行到货日必填、required_date | `features/purchase-requisition-line-delivery-carry.md` |
 | 采购申请分批余量、实际占用、草稿队列建单、取单日期 NameError | `features/purchase-requisition-open-quantity-draft-handoff.md` |
 | 采购申请有权限列表空、角标有数、钉住草稿已驳回无单 | `features/purchase-requisition-lifecycle-pin-mode-a.md` |
@@ -240,6 +251,7 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/partner-settlement-accounts.md` | 客户/供应商多收付款账户 JSON | master-data | 已交付 |
 | `features/sales-order-form-material-preload.md` | 销售订单表单物料按需缓存 | master-data-ui | 已交付 |
 | `features/sales-order-list-perf-menu-badge.md` | 销售订单列表并行取数与菜单徽章 DataScope | kuaizhizao-sales | 已交付 |
+| `features/sales-delivery-order-line-writeback.md` | 销售出库回写唯一订单行与表头挂出库展示 | kuaizhizao-sales | 已交付 |
 | `features/aoci-mcp-three-repos.md` | AOCI MCP 三仓绑定 | tooling | 有效 |
 | `features/station-wo-queue-shared-filter.md` | 工位工单队列筛选固定/共享同一套 | mes-station | 已交付 |
 | `features/station-shift-handover-summary.md` | 交接班摘要按工位归属与写路径 | mes-station | 已交付 |
@@ -259,6 +271,9 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/unit-material-sync-decouple.md` | 单位/物料同步别名与写入前去重拆开 | sync-from-source | 已交付 |
 | `features/material-unit-display-name.md` | 用户可见单位一律显示目录名称 | materialUnitDisplay / MaterialUnitLabel | 已交付 |
 | `features/sync-material-source-type-conversion.md` | 物料来源类型转换依赖 FieldKeys | sync-from-source | 已交付 |
+| `features/material-sync-asset-category-prefix.md` | 99 开头物料同步写入资产存货类别 | sync-from-source | 已交付 |
+| `features/customer-follow-up-latest-per-customer.md` | 客户跟进列表按客户取最新一条 | kuaizhizao-sales | 已交付 |
+| `features/bom-unit-fraction-quantity.md` | BOM 主副数量按分子分母换算 | master-data-ui | 已交付 |
 | `features/bom-main-material-make-scope.md` | BOM 主物料自制件下拉须服务端滤 Make | master-data-ui | 已交付 |
 | `features/sync-material-group-empty-pull.md` | 物料分组空拉与 FormId/createorg | sync-from-source | 已交付 |
 | `features/sync-from-source-nested-detail-expand.md` | 入站同步：嵌套明细统一摊平 | sync-from-source | 已交付 |
@@ -310,13 +325,18 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/partner-price-book-bulk-register.md` | 价格本批量登记与冲突策略 | master-data | 有效 |
 | `features/tenant-password-policy.md` | 租户简易/加强登录密码策略 | core-platform | 有效 |
 | `features/pc-audit-unreview-empty-pending.md` | PC 审核反审核空壳待审与补齐写回 | approval | 已交付 |
+| `features/approval-orphan-pending-cleanup.md` | 解析失败回滚待审与无待办残留关闭 | approval | 已交付 |
+| `features/role-linked-user-search.md` | 角色关联用户按姓名账号搜索 | rbac | 已交付 |
+| `features/taskiq-worker-stall-exit.md` | Taskiq worker 停滞退出 | scheduler | 已交付 |
 | `features/audit-revoke-reopen-final-node.md` | 撤销审核重开终审节点待再审 | approval | 已交付 |
 | `features/approval-flow-withdraw-revoke-policy.md` | 审批流撤回/反审设计器与身份门控 | approval | 已交付 |
 | `features/mobile-approval-uni-audit-parity.md` | 手机审批中心与 PC getApprovalStatus/uni-audit | mobile, approval | 已交付 |
 | `features/approval-completion-notification-outbox.md` | 审批完成通知 outbox 与分钟补投 | approval | 已交付 |
 | `features/unitable-list-return-state.md` | UniTable 中央列表返回状态 | pc-unitable | 已交付 |
+| `features/unitable-setting-custom-section.md` | UniTable 列设置自定义区 | pc-unitable | 已交付 |
 | `features/audit-reject-targets.md` | 驳回上一级/制单人 reject_target | approval, UniAudit | 已交付 |
 | `features/purchase-order-buyer-amount-edit.md` | 采购订单采购员默认与金额单价互算 | mes-purchase | 已交付 |
+| `features/purchase-order-progress-change-and-draft.md` | 采购订单履约页签、变更入库阻断与价税列、草稿不送审、申请下推不填单价 | mes-purchase | 已交付 |
 | `features/purchase-requisition-line-delivery-carry.md` | 采购申请表头到货日带入行且行必填 | mes-purchase | 已交付 |
 | `features/purchase-requisition-open-quantity-draft-handoff.md` | 申请实际余量与采购订单草稿队列 | mes-purchase | 代码已交付，浏览器联验开放 |
 | `features/purchase-requisition-lifecycle-pin-mode-a.md` | 采购申请 Mode A 钉住草稿/驳回筛空 | mes-purchase | 已交付 |
@@ -336,7 +356,9 @@ Grep 建议：在 `.cursor/memory/` 搜任务里的组件名、权限码、`sour
 | `features/gl-nonleaf-opening-residual.md` | 总账非末级残留期初与科目余额表轧卷 | kuaicaiwu | 已交付 |
 | `features/dashboard-todo-rbac-filter.md` | 工作台待办按单据 :read 权限过滤 | rbac | 已交付 |
 | `features/print-pdf-playwright-path.md` | 打印/追溯 PDF Playwright 浏览器路径 | core-print | 有效 |
+| `features/document-print-preview-page.md` | 单据打印独立预览、Excel、采购费用与打印次数 | kuaizhizao | 已交付 |
 | `features/purchase-inquiry-demand-party.md` | 采购询价需方与商务条款 | kuaizhizao-purchase | 已交付 |
 | `features/purchase-inquiry-vendor-system-pdf.md` | 采购询价发布按供应商生成系统 PDF | kuaizhizao-purchase | 已交付 |
+| `features/picking-department-from-person.md` | 领用人换人时写入所属部门 | kuaizhizao | 已交付 |
 
 Obsidian 镜像可用 wikilink，Agent 检索请用上表路径，不要只依赖 `[[...]]`。

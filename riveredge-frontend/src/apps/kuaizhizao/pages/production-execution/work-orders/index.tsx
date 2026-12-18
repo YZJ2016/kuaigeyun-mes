@@ -319,6 +319,7 @@ import { bomApi } from '../../../../master-data/services/material'
 import { UniWarehouseSelect } from '../../../../../components/uni-warehouse-select'
 import { getDepartmentTree } from '../../../../../services/department'
 import { warehouseApi } from '../../../services/warehouse-execution'
+import { warehouseApi as masterWarehouseApi } from '../../../../master-data/services/warehouse'
 import { productionInboundNoticeApi } from '../../../services/production-inbound-notice'
 import {
   KUAIZHIZAO_DOC_HOST,
@@ -1214,6 +1215,34 @@ function renderWorkOrderListQuantity(record: WorkOrder, splitRemainingText: stri
       </span>
     </span>
   )
+}
+
+type InboundWarehouseChoice = { id: number; name: string }
+
+function activeNormalWarehouseOptions(
+  whRes: unknown,
+): Array<{ label: string; value: number; name: string }> {
+  const whList = Array.isArray(whRes)
+    ? whRes
+    : ((whRes as { items?: unknown[] } | null)?.items ?? [])
+  return (Array.isArray(whList) ? whList : []).flatMap((row) => {
+    const warehouse = row as {
+      id?: number
+      name?: string
+      warehouse_type?: string
+      warehouseType?: string
+    }
+    const warehouseType = warehouse.warehouse_type ?? warehouse.warehouseType
+    if (warehouseType != null && String(warehouseType) !== 'normal') return []
+    const id = Number(warehouse.id)
+    if (!Number.isFinite(id) || id <= 0) return []
+    const name = String(warehouse.name || '').trim()
+    return [{ label: name || String(id), value: id, name }]
+  })
+}
+
+function isInboundWarehouseAmbiguousMessage(message: string): boolean {
+  return message.includes('请指定入库仓库')
 }
 
 function isSplitParentWorkOrder(record: WorkOrder): boolean {
@@ -2280,6 +2309,13 @@ const WorkOrdersPage: React.FC = () => {
   const [notifyInboundPreviewConfirming, setNotifyInboundPreviewConfirming] = useState(false)
   const [notifyInboundPreviewData, setNotifyInboundPreviewData] = useState<any>(null)
   const [notifyInboundWorkOrder, setNotifyInboundWorkOrder] = useState<WorkOrder | null>(null)
+  const [inboundWarehousePickerOpen, setInboundWarehousePickerOpen] = useState(false)
+  const [inboundWarehousePickerLoading, setInboundWarehousePickerLoading] = useState(false)
+  const [inboundWarehouseOptions, setInboundWarehouseOptions] = useState<
+    Array<{ label: string; value: number; name: string }>
+  >([])
+  const [inboundWarehousePickerId, setInboundWarehousePickerId] = useState<number | undefined>()
+  const inboundWarehousePickerResolver = useRef<((value: InboundWarehouseChoice | null) => void) | null>(null)
 
   type WorkOrderToolbarPushKind =
     | 'production_picking'
@@ -4246,6 +4282,77 @@ const WorkOrdersPage: React.FC = () => {
     [messageApi, resetNotifyInboundPreview, t],
   )
 
+  const settleInboundWarehousePicker = useCallback((value: InboundWarehouseChoice | null) => {
+    const resolve = inboundWarehousePickerResolver.current
+    inboundWarehousePickerResolver.current = null
+    setInboundWarehousePickerOpen(false)
+    setInboundWarehousePickerLoading(false)
+    setInboundWarehouseOptions([])
+    setInboundWarehousePickerId(undefined)
+    resolve?.(value)
+  }, [])
+
+  const promptInboundWarehouse = useCallback(async (): Promise<InboundWarehouseChoice | null> => {
+    if (inboundWarehousePickerResolver.current) {
+      inboundWarehousePickerResolver.current(null)
+      inboundWarehousePickerResolver.current = null
+    }
+    setInboundWarehousePickerOpen(true)
+    setInboundWarehousePickerLoading(true)
+    setInboundWarehousePickerId(undefined)
+    try {
+      const whRes = await masterWarehouseApi.list({
+        is_active: true,
+        warehouse_type: 'normal',
+        limit: 500,
+      })
+      const options = activeNormalWarehouseOptions(whRes)
+      if (!options.length) {
+        messageApi.error(t('app.kuaizhizao.workOrder.inboundWarehouseNone'))
+        setInboundWarehousePickerOpen(false)
+        setInboundWarehousePickerLoading(false)
+        return null
+      }
+      setInboundWarehouseOptions(options)
+      setInboundWarehousePickerLoading(false)
+      return await new Promise((resolve) => {
+        inboundWarehousePickerResolver.current = resolve
+      })
+    } catch (error: unknown) {
+      messageApi.error(getApiErrorMessage(error, t('common.operationFailed')))
+      setInboundWarehousePickerOpen(false)
+      setInboundWarehousePickerLoading(false)
+      return null
+    }
+  }, [messageApi, t])
+
+  const resolveInboundWarehouseForPush = useCallback(
+    async (
+      workOrderId: number,
+    ): Promise<{ warehouse_id?: number; warehouse_name?: string } | 'abort'> => {
+      try {
+        const resolved = await workOrderApi.getDefaultInboundWarehouse(String(workOrderId))
+        if (resolved?.warehouse_id) {
+          return {
+            warehouse_id: Number(resolved.warehouse_id),
+            warehouse_name: resolved.warehouse_name || undefined,
+          }
+        }
+        return {}
+      } catch (error: unknown) {
+        const msg = getApiErrorMessage(error, '')
+        if (!isInboundWarehouseAmbiguousMessage(msg)) {
+          messageApi.error(msg || t('common.operationFailed'))
+          return 'abort'
+        }
+        const picked = await promptInboundWarehouse()
+        if (!picked) return 'abort'
+        return { warehouse_id: picked.id, warehouse_name: picked.name }
+      }
+    },
+    [messageApi, promptInboundWarehouse, t],
+  )
+
   const handleNotifyInboundConfirm = useCallback(async () => {
     if (!notifyInboundWorkOrder?.id || !notifyInboundPreviewData) return
     const lines = notifyInboundPreviewData.lines || []
@@ -4254,10 +4361,14 @@ const WorkOrdersPage: React.FC = () => {
       messageApi.warning(t('app.kuaizhizao.workOrder.notifyInboundNoPending'))
       return
     }
+    const warehouse = await resolveInboundWarehouseForPush(notifyInboundWorkOrder.id)
+    if (warehouse === 'abort') return
     setNotifyInboundPreviewConfirming(true)
     try {
       await warehouseApi.finishedGoodsReceipt.batchReceipt({
         work_order_ids: [notifyInboundWorkOrder.id],
+        warehouse_id: warehouse.warehouse_id,
+        warehouse_name: warehouse.warehouse_name,
       })
       messageApi.success(t('app.kuaizhizao.workOrder.notifyInboundSuccess'))
       resetNotifyInboundPreview()
@@ -4267,7 +4378,7 @@ const WorkOrdersPage: React.FC = () => {
     } finally {
       setNotifyInboundPreviewConfirming(false)
     }
-  }, [messageApi, notifyInboundPreviewData, notifyInboundWorkOrder, resetNotifyInboundPreview, t])
+  }, [messageApi, notifyInboundPreviewData, notifyInboundWorkOrder, resetNotifyInboundPreview, resolveInboundWarehouseForPush, t])
 
   const pullFromWorkOrderScopeOptions = useMemo(
     () => [
@@ -7800,7 +7911,12 @@ const WorkOrdersPage: React.FC = () => {
     void (async () => {
       if (!record.id) return
       try {
-        await productionInboundNoticeApi.createFromWorkOrder({ work_order_id: record.id })
+        const warehouse = await resolveInboundWarehouseForPush(record.id)
+        if (warehouse === 'abort') return
+        await productionInboundNoticeApi.createFromWorkOrder({
+          work_order_id: record.id,
+          ...warehouse,
+        })
         messageApi.success(t('app.kuaizhizao.productionInboundNotice.notify.success'))
         navigate('/apps/kuaizhizao/production-execution/production-inbound-notices')
       } catch (e: unknown) {
@@ -11924,6 +12040,40 @@ const WorkOrdersPage: React.FC = () => {
       </Modal>
 
       <Modal
+        title={t('app.kuaizhizao.warehouseInbound.entry.workOrder.selectWarehouse')}
+        open={inboundWarehousePickerOpen}
+        confirmLoading={inboundWarehousePickerLoading}
+        okText={t('common.confirm')}
+        cancelText={t('common.cancel')}
+        okButtonProps={{ disabled: inboundWarehousePickerLoading || inboundWarehousePickerId == null }}
+        onCancel={() => settleInboundWarehousePicker(null)}
+        onOk={() => {
+          const picked = inboundWarehouseOptions.find((option) => option.value === inboundWarehousePickerId)
+          if (!picked) {
+            messageApi.warning(t('app.kuaizhizao.warehouseInbound.entry.workOrder.selectWarehouse'))
+            return
+          }
+          settleInboundWarehousePicker({ id: picked.value, name: picked.name })
+        }}
+      >
+        {inboundWarehousePickerLoading ? (
+          <div style={{ minHeight: 80, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Spin />
+          </div>
+        ) : (
+          <Select
+            showSearch
+            optionFilterProp="label"
+            style={{ width: '100%' }}
+            placeholder={t('app.kuaizhizao.warehouseInbound.entry.workOrder.selectWarehouse')}
+            options={inboundWarehouseOptions}
+            value={inboundWarehousePickerId}
+            onChange={(value) => setInboundWarehousePickerId(Number(value))}
+          />
+        )}
+      </Modal>
+
+      <Modal
         title={toolbarPushPreviewTitle}
         open={toolbarPushPreviewOpen}
         destroyOnHidden
@@ -13222,6 +13372,10 @@ const WorkOrdersPage: React.FC = () => {
             if (!workOrderDetail?.id) {
               throw new Error('工单ID不存在')
             }
+            if (isSplitParentWorkOrder(workOrderDetail)) {
+              messageApi.warning(t('app.kuaizhizao.workOrder.msgEditOperationsOnSplitChild'))
+              return false
+            }
 
             const formValues =
               operationFormRef.current?.getFieldsValue(true) ?? values
@@ -13454,24 +13608,30 @@ const WorkOrdersPage: React.FC = () => {
           precision={2}
           initialValue={0}
         />
-        <ProFormDatePicker
-          name="planned_start_date"
-          label="计划开始时间"
-          placeholder="请选择计划开始时间"
-          fieldProps={{ showTime: true }}
-        />
-        <ProFormDatePicker
-          name="planned_end_date"
-          label="计划结束时间"
-          placeholder="请选择计划结束时间"
-          fieldProps={buildFutureDateShortcutFieldProps({
-            getForm: () => operationFormRef.current,
-            fieldName: 'planned_end_date',
-            baseFieldName: 'planned_start_date',
-            t,
-            fieldProps: { showTime: true },
-          })}
-        />
+        <Row gutter={16}>
+          <Col span={12}>
+            <ProFormDatePicker
+              name="planned_start_date"
+              label="计划开始时间"
+              placeholder="请选择计划开始时间"
+              fieldProps={{ showTime: true, style: { width: '100%' } }}
+            />
+          </Col>
+          <Col span={12}>
+            <ProFormDatePicker
+              name="planned_end_date"
+              label="计划结束时间"
+              placeholder="请选择计划结束时间"
+              fieldProps={buildFutureDateShortcutFieldProps({
+                getForm: () => operationFormRef.current,
+                fieldName: 'planned_end_date',
+                baseFieldName: 'planned_start_date',
+                t,
+                fieldProps: { showTime: true, style: { width: '100%' } },
+              })}
+            />
+          </Col>
+        </Row>
         <ProFormTextArea
           name="remarks"
           label="备注"

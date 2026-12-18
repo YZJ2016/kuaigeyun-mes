@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
 import { UniTable } from '../../../../../components/uni-table';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
-import { MultiTabListPageTemplate, MODAL_CONFIG } from '../../../../../components/layout-templates';
+import { ListPageTemplate, MultiTabListPageTemplate, MODAL_CONFIG } from '../../../../../components/layout-templates';
 import { settlementService, type SettlementPreview } from '../../../services/finance/settlement';
 import { receivableService } from '../../../services/finance/receivable';
 import { receiptService } from '../../../services/finance/receipt';
@@ -78,23 +78,27 @@ const SettlementPage: React.FC = () => {
   const payableActionRef = useRef<ActionType>();
   const paymentActionRef = useRef<ActionType>();
   const historyActionRef = useRef<ActionType>();
-  const [activeTab, setActiveTab] = useState(() => {
-    const tab = searchParams.get('tab');
-    if (tab === 'payable' || tab === 'history') return tab;
-    return 'receivable';
+  const [entry] = useState(() => {
+    const supplierId = parsePositiveInt(searchParams.get('supplierId'));
+    const customerId = parsePositiveInt(searchParams.get('customerId'));
+    const paymentId = parsePositiveInt(searchParams.get('paymentId'));
+    const receiptId = parsePositiveInt(searchParams.get('receiptId'));
+    const remedy =
+      supplierId != null || customerId != null || paymentId != null || receiptId != null;
+    const tabParam = searchParams.get('tab');
+    const tab = !remedy
+      ? 'history'
+      : tabParam === 'payable' || tabParam === 'history' || tabParam === 'receivable'
+        ? tabParam
+        : 'receivable';
+    return { remedy, tab, supplierId, customerId, paymentId, receiptId };
   });
-  const [focusSupplierId, setFocusSupplierId] = useState<number | null>(() =>
-    parsePositiveInt(searchParams.get('supplierId')),
-  );
-  const [focusCustomerId, setFocusCustomerId] = useState<number | null>(() =>
-    parsePositiveInt(searchParams.get('customerId')),
-  );
-  const [focusPaymentId, setFocusPaymentId] = useState<number | null>(() =>
-    parsePositiveInt(searchParams.get('paymentId')),
-  );
-  const [focusReceiptId, setFocusReceiptId] = useState<number | null>(() =>
-    parsePositiveInt(searchParams.get('receiptId')),
-  );
+  const remedyEntry = entry.remedy;
+  const [activeTab, setActiveTab] = useState(entry.tab);
+  const [focusSupplierId, setFocusSupplierId] = useState<number | null>(entry.supplierId);
+  const [focusCustomerId, setFocusCustomerId] = useState<number | null>(entry.customerId);
+  const [focusPaymentId, setFocusPaymentId] = useState<number | null>(entry.paymentId);
+  const [focusReceiptId, setFocusReceiptId] = useState<number | null>(entry.receiptId);
   const [focusPaymentCode, setFocusPaymentCode] = useState<string>('');
   const [focusReceiptCode, setFocusReceiptCode] = useState<string>('');
   const [selectedReceivable, setSelectedReceivable] = useState<Record<string, unknown> | null>(null);
@@ -973,11 +977,13 @@ const SettlementPage: React.FC = () => {
   );
 
   const settlementHistory = (
-    <>
-      <Alert type="info" showIcon style={{ marginBottom: 16 }} title={t(`${P}.history.alert`)} />
-      <UniTable<SettlementRecord>
-        headerTitle={t(`${P}.history.title`)}
+    <UniTable<SettlementRecord>
         actionRef={historyActionRef}
+        toolBarRender={() => [
+          <Typography.Text key="history-hint" type="secondary">
+            {t(`${P}.history.alert`)}
+          </Typography.Text>,
+        ]}
         rowKey="id"
         viewTypes={[...tableOnlyViewTypes, 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.settlement)}
@@ -1006,7 +1012,6 @@ const SettlementPage: React.FC = () => {
         }}
         columns={historyColumns}
       />
-    </>
   );
 
   useEffect(() => {
@@ -1342,19 +1347,23 @@ const SettlementPage: React.FC = () => {
     [t],
   );
 
+  const remedyTabs = (
+    <MultiTabListPageTemplate
+      activeTabKey={activeTab}
+      onTabChange={handleTabChange}
+      preserveMounted
+      tabBarExtraContent={tabBarExtraContent}
+      tabs={[
+        { key: 'receivable', label: t(`${P}.tabReceivable`), children: receivableSettlement },
+        { key: 'payable', label: t(`${P}.tabPayable`), children: payableSettlement },
+        { key: 'history', label: t(`${P}.tabHistory`), children: settlementHistory },
+      ]}
+    />
+  );
+
   return (
     <>
-      <MultiTabListPageTemplate
-        activeTabKey={activeTab}
-        onTabChange={handleTabChange}
-        preserveMounted
-        tabBarExtraContent={tabBarExtraContent}
-        tabs={[
-          { key: 'receivable', label: t(`${P}.tabReceivable`), children: receivableSettlement },
-          { key: 'payable', label: t(`${P}.tabPayable`), children: payableSettlement },
-          { key: 'history', label: t(`${P}.tabHistory`), children: settlementHistory },
-        ]}
-      />
+      {remedyEntry ? remedyTabs : <ListPageTemplate>{settlementHistory}</ListPageTemplate>}
 
       <Modal
         title={t(`${P}.helpTitle`)}

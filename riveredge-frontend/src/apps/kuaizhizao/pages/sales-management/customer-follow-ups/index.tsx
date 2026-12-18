@@ -10,7 +10,7 @@ import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidate
 import { ActionType, ProColumns, ProDescriptionsItemProps } from '@ant-design/pro-components';
 import { App, Button, Modal, Space, Descriptions, Typography, Table, Empty, Spin } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { PlusOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
+import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import { UniTable } from '../../../../../components/uni-table';
@@ -20,14 +20,14 @@ import {
   useUserPreferenceStore,
 } from '../../../../../stores/userPreferenceStore';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
-import { useOptionalLinkedDocumentDetail } from '../../../../../components/linked-document-detail';
 import {
   ListPageTemplate,
   DetailDrawerTemplate,
   DRAWER_CONFIG,
   useDetailDrawerDescriptionItems,
 } from '../../../../../components/layout-templates';
-import { UniLifecycleStepper } from '../../../../../components/uni-lifecycle';
+import { LinkedDocumentCode } from '../../../../../components/linked-document-code/LinkedDocumentCode';
+import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { rowActionKind, rowActionAddFollowUpFromDocument } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
@@ -38,16 +38,12 @@ import {
   getDictionaryOptions,
   getDictionaryOptionsSync,
 } from '../../../../master-data/services/supply-chain';
-import {
-  UniTableStackedPrimaryCell,
-} from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import {
   CustomerFollowUpFormModal,
   type CustomerFollowUpPreset,
 } from '../../../components/CustomerFollowUpFormModal';
-import { CustomerFollowUpAttachments } from '../../../components/CustomerFollowUpAttachments';
-import { getCustomerFollowUpLifecycle, isCustomerFollowUpRevisitOverdue } from '../../../utils/customerFollowUpLifecycle';
+import { isCustomerFollowUpRevisitOverdue } from '../../../utils/customerFollowUpLifecycle';
 import { formatDateTime } from '../../../../../utils/format';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 import {
@@ -104,7 +100,9 @@ const CustomerFollowUpsPage: React.FC = () => {
     });
   }, []);
   const { message, modal } = App.useApp();
-  const linkedDetail = useOptionalLinkedDocumentDetail();
+  const followUpPerms = useResourcePermissions('kuaizhizao:customer-follow-up');
+  const quotationPerms = useResourcePermissions('kuaizhizao:quotation');
+  const salesOrderPerms = useResourcePermissions('kuaizhizao:sales-order');
   const actionRef = useRef<ActionType>(null);
   const detailIdRef = useRef<number | null>(null);
   const pendingOnlySkipReloadRef = useRef(true);
@@ -122,6 +120,7 @@ const CustomerFollowUpsPage: React.FC = () => {
   const [detailRecord, setDetailRecord] = useState<CustomerFollowUp | null>(null);
   const [recentLoading, setRecentLoading] = useState(false);
   const [recentItems, setRecentItems] = useState<CustomerFollowUp[]>([]);
+  const [recentReloadToken, setRecentReloadToken] = useState(0);
 
   const {
     customFields: followUpListCustomFields,
@@ -179,49 +178,95 @@ const CustomerFollowUpsPage: React.FC = () => {
     [activityOptions],
   );
 
-  const detailLifecycle = useMemo(
-    () => (detailRecord ? getCustomerFollowUpLifecycle(detailRecord, t) : null),
-    [detailRecord, t],
-  );
-  const detailNextSteps = detailLifecycle?.nextStepSuggestions;
-  const hideDetailStepperNextRow = Boolean(detailNextSteps?.length);
-  const showDetailLifecycleTitleSuffix = Boolean(detailNextSteps?.length);
+  const openEdit = (record: CustomerFollowUp) => {
+    setFollowUpPreset(null);
+    setEditing(record);
+    setModalOpen(true);
+  };
+
+  const renderRowDocumentCode = (
+    documentType: 'quotation' | 'sales_order',
+    id: number | null | undefined,
+    code: string | null | undefined,
+    canRead: boolean,
+  ) => {
+    const text = String(code ?? '').trim();
+    const docId = id != null ? Number(id) : NaN;
+    if (!text || !Number.isFinite(docId) || docId <= 0) return null;
+    if (!canRead) return <span>{text}</span>;
+    return (
+      <LinkedDocumentCode
+        documentType={documentType}
+        documentId={docId}
+        code={text}
+        copyable={false}
+        emptyText=""
+      />
+    );
+  };
 
   const recentColumns: ColumnsType<CustomerFollowUp> = useMemo(
     () => [
       {
         title: t('app.kuaizhizao.customerFollowUp.colOccurredAt'),
         dataIndex: 'occurred_at',
-        width: 162,
-        render: (_, r) => (r.occurred_at ? formatDateTime(r.occurred_at, 'YYYY-MM-DD HH:mm') : '—'),
+        width: '16%',
+        ellipsis: true,
+        render: (_, r) => (r.occurred_at ? formatDateTime(r.occurred_at, 'YYYY-MM-DD HH:mm') : ''),
       },
       {
         title: t('app.kuaizhizao.customerFollowUp.colFollowUpPerson'),
         dataIndex: 'created_by_name',
-        width: 100,
+        width: '12%',
         ellipsis: true,
-        render: (_, r) => (String(r.created_by_name ?? '').trim() || '—'),
+        render: (_, r) => String(r.created_by_name ?? '').trim(),
       },
       {
         title: t('app.kuaizhizao.customerFollowUp.colActivityType'),
         dataIndex: 'activity_type_code',
-        width: 100,
+        width: '12%',
         ellipsis: true,
         render: (_, r) => renderActivityTypeTag(r.activity_type_code),
       },
       {
         title: t('app.kuaizhizao.customerFollowUp.colContent'),
         dataIndex: 'content',
-        width: 360,
         ellipsis: true,
         render: (_, r) => (
-          <Typography.Text ellipsis={{ tooltip: r.content ?? '—' }}>
-            {r.content?.trim() ? r.content : '—'}
+          <Typography.Text ellipsis={{ tooltip: r.content ?? '' }} style={{ maxWidth: '100%' }}>
+            {r.content?.trim() ? r.content : ''}
           </Typography.Text>
         ),
       },
+      {
+        title: t('app.kuaizhizao.customerFollowUp.colQuotation'),
+        dataIndex: 'quotation_code',
+        width: '14%',
+        ellipsis: true,
+        render: (_, r) =>
+          renderRowDocumentCode('quotation', r.quotation_id, r.quotation_code, quotationPerms.canRead),
+      },
+      {
+        title: t('app.kuaizhizao.customerFollowUp.colSalesOrder'),
+        dataIndex: 'sales_order_code',
+        width: '14%',
+        ellipsis: true,
+        render: (_, r) =>
+          renderRowDocumentCode('sales_order', r.sales_order_id, r.sales_order_code, salesOrderPerms.canRead),
+      },
+      {
+        title: t('common.actions'),
+        key: 'edit',
+        width: 72,
+        render: (_, r) =>
+          followUpPerms.canUpdate ? (
+            <Button type="link" size="small" onClick={() => openEdit(r)}>
+              {t('common.edit')}
+            </Button>
+          ) : null,
+      },
     ],
-    [t, renderActivityTypeTag],
+    [t, renderActivityTypeTag, quotationPerms.canRead, salesOrderPerms.canRead, followUpPerms.canUpdate],
   );
 
   const detailBasicColumns: ProDescriptionsItemProps<CustomerFollowUp>[] = useMemo(
@@ -242,14 +287,6 @@ const CustomerFollowUpsPage: React.FC = () => {
         title: t('app.kuaizhizao.customerFollowUp.colNextFollowUp'),
         dataIndex: 'next_follow_up_at',
         valueType: 'dateTime',
-      },
-      {
-        title: t('app.kuaizhizao.customerFollowUp.colQuotation'),
-        dataIndex: 'quotation_code',
-      },
-      {
-        title: t('app.kuaizhizao.customerFollowUp.colSalesOrder'),
-        dataIndex: 'sales_order_code',
       },
       {
         title: t('app.kuaizhizao.customerFollowUp.colFollowUpPerson'),
@@ -281,23 +318,36 @@ const CustomerFollowUpsPage: React.FC = () => {
 
   useEffect(() => {
     if (!detailDrawerVisible || detailRecord?.customer_id == null) {
-      setRecentItems([]);
       return;
     }
     let cancelled = false;
     const cid = detailRecord.customer_id;
-    const excludeId = detailRecord.id;
-    setRecentLoading(true);
-    customerFollowUpApi
-      .list({ customer_id: cid, limit: 10 })
-      .then((res) => {
-        if (!cancelled) {
-          const items = (res.items || []).filter((row) => row.id !== excludeId);
-          setRecentItems(items);
-        }
+    const pageSize = 200;
+    const loadHistory = async () => {
+      const items: CustomerFollowUp[] = [];
+      let skip = 0;
+      for (;;) {
+        const res = await customerFollowUpApi.list({
+          customer_id: cid,
+          skip,
+          limit: pageSize,
+          latest_per_customer: false,
+        });
+        const batch = res.items || [];
+        items.push(...batch);
+        if (batch.length < pageSize) return items;
+        skip += batch.length;
+      }
+    };
+    loadHistory()
+      .then((items) => {
+        if (!cancelled) setRecentItems(items);
       })
       .catch(() => {
-        if (!cancelled) setRecentItems([]);
+        if (!cancelled) {
+          setRecentItems([]);
+          message.error(t('app.kuaizhizao.customerFollowUp.loadFailed'));
+        }
       })
       .finally(() => {
         if (!cancelled) setRecentLoading(false);
@@ -305,7 +355,7 @@ const CustomerFollowUpsPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [detailDrawerVisible, detailRecord?.customer_id, detailRecord?.id]);
+  }, [detailDrawerVisible, detailRecord?.customer_id, detailRecord?.id, recentReloadToken, message, t]);
 
   const reloadTable = () => {
     invalidateMenuBadgeCounts();
@@ -324,12 +374,6 @@ const CustomerFollowUpsPage: React.FC = () => {
   const openCreate = () => {
     setEditing(null);
     setFollowUpPreset(null);
-    setModalOpen(true);
-  };
-
-  const openEdit = (record: CustomerFollowUp) => {
-    setFollowUpPreset(null);
-    setEditing(record);
     setModalOpen(true);
   };
 
@@ -361,12 +405,15 @@ const CustomerFollowUpsPage: React.FC = () => {
 
   const handleDetail = async (id: number) => {
     try {
+      setRecentLoading(true);
+      setRecentItems([]);
       const row = await customerFollowUpApi.get(id);
       detailIdRef.current = id;
       setDetailRecord(row);
       setDetailDrawerVisible(true);
       await loadFollowUpFieldValuesForDetail(id);
     } catch {
+      setRecentLoading(false);
       message.error(t('app.kuaizhizao.customerFollowUp.loadFailed'));
     }
   };
@@ -375,6 +422,8 @@ const CustomerFollowUpsPage: React.FC = () => {
     setDetailDrawerVisible(false);
     setDetailRecord(null);
     detailIdRef.current = null;
+    setRecentItems([]);
+    setRecentLoading(false);
     resetFollowUpDetailFieldValues();
   };
 
@@ -449,31 +498,7 @@ const CustomerFollowUpsPage: React.FC = () => {
       fixed: 'left',
       sorter: true,
       hideInSearch: true,
-      render: (_, row) => {
-        const soCode = String(row.sales_order_code ?? '').trim();
-        const qCode = String(row.quotation_code ?? '').trim();
-        const soId = row.sales_order_id != null ? Number(row.sales_order_id) : NaN;
-        const qId = row.quotation_id != null ? Number(row.quotation_id) : NaN;
-        const preferSo = Boolean(soCode) && Number.isFinite(soId) && soId > 0;
-        const preferQ = !preferSo && Boolean(qCode) && Number.isFinite(qId) && qId > 0;
-        return (
-          <UniTableStackedPrimaryCell
-            primary={row.customer_name || '-'}
-            secondary={soCode || qCode || '-'}
-            onSecondaryClick={
-              preferSo
-                ? () => {
-                    linkedDetail?.openLinkedDocumentDetail('sales_order', soId);
-                  }
-                : preferQ
-                  ? () => {
-                      linkedDetail?.openLinkedDocumentDetail('quotation', qId);
-                    }
-                  : undefined
-            }
-          />
-        );
-      },
+      render: (_, row) => row.customer_name || '',
     },
     {
       title: t('app.kuaizhizao.customerFollowUp.colActivityType'),
@@ -489,7 +514,7 @@ const CustomerFollowUpsPage: React.FC = () => {
       },
     },
     {
-      title: t('app.kuaizhizao.customerFollowUp.colActivityType'),
+      title: t('app.kuaizhizao.customerFollowUp.colLatestActivityType'),
       dataIndex: 'activity_type_code',
       width: 120,
       minWidth: 120,
@@ -511,7 +536,7 @@ const CustomerFollowUpsPage: React.FC = () => {
       ),
     },
     {
-      title: t('app.kuaizhizao.customerFollowUp.colContent'),
+      title: t('app.kuaizhizao.customerFollowUp.colLatestContent'),
       key: 'follow_up_content',
       dataIndex: 'content',
       // RemainderFlex：跟进内容长度不确定；key=follow_up_content 进跟进段位，勿用裸 content
@@ -543,7 +568,7 @@ const CustomerFollowUpsPage: React.FC = () => {
       fieldProps: { placeholder: t('app.kuaizhizao.customerFollowUp.colSalesOrder') },
     },
     {
-      title: t('app.kuaizhizao.customerFollowUp.colOccurredAt'),
+      title: t('app.kuaizhizao.customerFollowUp.colLatestOccurredAt'),
       dataIndex: 'occurred_at',
       width: 132,
       minWidth: 132,
@@ -743,6 +768,7 @@ const CustomerFollowUpsPage: React.FC = () => {
                 occurred_to: occurredTo,
                 pending_only: pendingOnlyFilter || undefined,
                 order_by: orderBy,
+                latest_per_customer: true,
               });
               const items = await enrichFollowUpRecordsWithCustomFields(res.items || []);
               return {
@@ -776,9 +802,6 @@ const CustomerFollowUpsPage: React.FC = () => {
               <Button type="primary" icon={<PlusOutlined />} onClick={openNewFollowUpFromDetail}>
                 {t('app.kuaizhizao.customerFollowUp.new')}
               </Button>
-              <Button icon={<EditOutlined />} onClick={() => openEdit(detailRecord)}>
-                {t('common.edit')}
-              </Button>
               <Button danger icon={<DeleteOutlined />} onClick={() => handleDelete(detailRecord, { closeDrawer: true })}>
                 {t('common.delete')}
               </Button>
@@ -804,47 +827,6 @@ const CustomerFollowUpsPage: React.FC = () => {
             </>
           ) : undefined
         }
-        collaborationTitleSuffix={
-          showDetailLifecycleTitleSuffix ? (
-            <Typography.Text type="secondary" style={{ fontSize: 13, fontWeight: 400 }}>
-              {t('common.next')}：
-              {detailNextSteps!.join(t('components.uniLifecycle.nextStepSeparator'))}
-            </Typography.Text>
-          ) : undefined
-        }
-        collaborationLifecycle={
-          detailRecord && detailLifecycle?.mainStages?.length ? (
-            <UniLifecycleStepper
-              steps={detailLifecycle.mainStages}
-              status={detailLifecycle.status}
-              showLabels
-              nextStepSuggestions={detailLifecycle.nextStepSuggestions}
-              hideNextStepSuggestions={hideDetailStepperNextRow}
-            />
-          ) : undefined
-        }
-        linesTitle={t('app.kuaizhizao.customerFollowUp.colContent')}
-        lines={
-          detailRecord ? (
-            <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-              <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                {detailRecord.content?.trim() ? detailRecord.content : '—'}
-              </Typography.Paragraph>
-              <div>
-                <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 6 }}>
-                  {t('app.kuaizhizao.customerFollowUp.fieldAttachments')}
-                </Typography.Text>
-                <CustomerFollowUpAttachments
-                  uuids={
-                    Array.isArray(detailRecord.attachment_uuids)
-                      ? detailRecord.attachment_uuids.map(String).filter(Boolean)
-                      : []
-                  }
-                />
-              </div>
-            </Space>
-          ) : undefined
-        }
         timelineTitle={t('app.kuaizhizao.customerFollowUp.recentSameCustomerTitle')}
         timeline={
           detailRecord ? (
@@ -859,6 +841,8 @@ const CustomerFollowUpsPage: React.FC = () => {
                 size="small"
                 rowKey="id"
                 pagination={false}
+                tableLayout="fixed"
+                style={{ width: '100%' }}
                 columns={recentColumns}
                 dataSource={recentItems}
               />
@@ -879,6 +863,8 @@ const CustomerFollowUpsPage: React.FC = () => {
         onSuccess={() => {
           reloadTable();
           refreshOpenDetail();
+          setRecentLoading(true);
+          setRecentReloadToken((token) => token + 1);
         }}
       />
     </>

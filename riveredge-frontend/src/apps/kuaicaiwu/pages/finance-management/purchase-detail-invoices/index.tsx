@@ -664,7 +664,7 @@ const PurchaseInvoiceList: React.FC = () => {
             compactKey="create-purchase-detail-invoice-with-pull"
             createIcon={<PlusOutlined />}
             createLabel={t(`${PAGE}.createTitle`)}
-            onCreate={() => messageApi.warning(t(`${P}.detailRegisterFromSourceOnly`))}
+            onCreate={() => openPull('openFromPurchaseReceipt')}
             menuItems={buildKuaicaiwuPullCreateMenuItems([
               {
                 key: 'pull-from-pr',
@@ -688,6 +688,7 @@ const PurchaseInvoiceList: React.FC = () => {
 
       <InvoiceFaceEditModal
         kind="purchase"
+        purchaseDetailLines
         record={editingRecord}
         open={editVisible}
         submitting={editSubmitting}

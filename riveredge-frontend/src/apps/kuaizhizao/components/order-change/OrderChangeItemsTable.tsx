@@ -37,6 +37,8 @@ interface OrderChangeItemsTableProps {
   pricing?: OrderChangeItemsTablePricing;
   /** 只读详情没有 pricing 时声明单据侧；税率列只在销售变更显示（采购变更行暂无税率列） */
   side?: OrderChangeItemsTablePricing['side'];
+  /** 采购变更传入来源订单价类后，展示含税/不含税单价和已拆好的金额 */
+  purchasePriceType?: 'tax_inclusive' | 'tax_exclusive' | null;
   /** 表单页明细限高：表头列固定、表身在区域内纵向滚动 */
   bodyMaxHeight?: number;
 }
@@ -46,6 +48,11 @@ function resolveRowKey(row: OrderChangeItem): string {
   if (row.source_item_id != null) return `src-${row.source_item_id}`;
   // 新建行尚无 id：用行号+物料稳定标识，避免 rowKey(record, index) 触发 antd 弃用警告
   return `new-${row.line_no ?? 0}-${row.material_id ?? row.material_code ?? 'x'}-${row.change_type ?? ''}`;
+}
+
+function showStoredAmount(value: number | string | null | undefined): string {
+  if (value == null || value === '') return '-';
+  return String(value);
 }
 
 function calcDelta(row: OrderChangeItem): number {
@@ -124,6 +131,7 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
   onChange,
   pricing,
   side: sideProp,
+  purchasePriceType,
   bodyMaxHeight,
 }) => {
   const { t } = useTranslation();
@@ -491,13 +499,54 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
         },
       },
       {
-        title: t('app.kuaizhizao.orderChange.colBeforeUnitPrice'),
+        title: purchasePriceType
+          ? t(
+              purchasePriceType === 'tax_inclusive'
+                ? 'app.kuaizhizao.orderChange.colBeforeTaxInclusivePrice'
+                : 'app.kuaizhizao.orderChange.colBeforeTaxExclusivePrice',
+            )
+          : t('app.kuaizhizao.orderChange.colBeforeUnitPrice'),
         dataIndex: 'before_unit_price',
-        width: 96,
+        width: 120,
         render: (v: number) => v ?? '-',
       },
+      ...(purchasePriceType
+        ? [
+            {
+              title: t('app.kuaizhizao.orderChange.colBeforeTaxRate'),
+              dataIndex: 'before_tax_rate',
+              width: 96,
+              render: (v: number | string | null | undefined) =>
+                v == null || v === '' ? '-' : `${v}%`,
+            },
+            {
+              title: t('app.kuaizhizao.orderChange.colBeforeExclAmount'),
+              dataIndex: 'before_excl_amount',
+              width: 120,
+              render: (v: number | string | null | undefined) => showStoredAmount(v),
+            },
+            {
+              title: t('app.kuaizhizao.orderChange.colBeforeTaxAmount'),
+              dataIndex: 'before_tax_amount',
+              width: 96,
+              render: (v: number | string | null | undefined) => showStoredAmount(v),
+            },
+            {
+              title: t('app.kuaizhizao.orderChange.colBeforeInclAmount'),
+              dataIndex: 'before_incl_amount',
+              width: 120,
+              render: (v: number | string | null | undefined) => showStoredAmount(v),
+            },
+          ]
+        : []),
       {
-        title: t('app.kuaizhizao.orderChange.colAfterUnitPrice'),
+        title: purchasePriceType
+          ? t(
+              purchasePriceType === 'tax_inclusive'
+                ? 'app.kuaizhizao.orderChange.colAfterTaxInclusivePrice'
+                : 'app.kuaizhizao.orderChange.colAfterTaxExclusivePrice',
+            )
+          : t('app.kuaizhizao.orderChange.colAfterUnitPrice'),
         dataIndex: 'after_unit_price',
         // 销售侧新增行带赠品勾选
         width: side === 'sales' ? 210 : 110,
@@ -539,6 +588,37 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
           );
         },
       },
+      ...(purchasePriceType
+        ? [
+            {
+              title: t('app.kuaizhizao.orderChange.colAfterTaxRate'),
+              dataIndex: 'after_tax_rate',
+              width: 96,
+              render: (v: number | string | null | undefined, row: OrderChangeItem) => {
+                const rate = v ?? row.tax_rate;
+                return rate == null || rate === '' ? '-' : `${rate}%`;
+              },
+            },
+            {
+              title: t('app.kuaizhizao.orderChange.colAfterExclAmount'),
+              dataIndex: 'after_excl_amount',
+              width: 120,
+              render: (v: number | string | null | undefined) => showStoredAmount(v),
+            },
+            {
+              title: t('app.kuaizhizao.orderChange.colAfterTaxAmount'),
+              dataIndex: 'after_tax_amount',
+              width: 96,
+              render: (v: number | string | null | undefined) => showStoredAmount(v),
+            },
+            {
+              title: t('app.kuaizhizao.orderChange.colAfterInclAmount'),
+              dataIndex: 'after_incl_amount',
+              width: 120,
+              render: (v: number | string | null | undefined) => showStoredAmount(v),
+            },
+          ]
+        : []),
       {
         title: t('app.kuaizhizao.orderChange.colAfterDeliveryDate'),
         dataIndex: 'after_delivery_date',
@@ -594,7 +674,8 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
         title: t('app.kuaizhizao.salesOrderChange.colDeltaAmount'),
         dataIndex: 'delta_amount',
         width: 88,
-        render: (_: number, row: OrderChangeItem) => calcDelta(row).toFixed(2),
+        render: (_: number, row: OrderChangeItem) =>
+          purchasePriceType ? showStoredAmount(row.incl_delta_amount) : calcDelta(row).toFixed(2),
       },
     ];
 
@@ -624,7 +705,7 @@ export const OrderChangeItemsTable: React.FC<OrderChangeItemsTableProps> = ({
     }
 
     return cols;
-  }, [editable, items, pickedMaterials, pricing, repriceLineIfAllowed, side, t]);
+  }, [editable, items, pickedMaterials, pricing, purchasePriceType, repriceLineIfAllowed, side, t]);
 
   return (
     <div style={{ marginBottom: 24 }}>

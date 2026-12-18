@@ -478,6 +478,7 @@ export const PURCHASE_ORDER_CHANGE_CAPABILITY_REASON_MESSAGES: Record<string, st
   'purchase_order_change.withdraw_submit.not_pending': '仅待审核状态可撤回',
   'purchase_order_change.approve.not_pending': '仅待审核状态可审批',
   'purchase_order_change.apply.not_audited': '变更单未审核通过，无法生效',
+  'purchase_order_change.apply.received': '采购订单已有已入库的采购入库单，请先撤销采购入库后再创建变更单',
   'purchase_order_change.reopen.not_supported': '采购变更单不支持重新编辑',
 };
 
@@ -872,6 +873,7 @@ export const PURCHASE_ORDER_CAPABILITY_REASON_MESSAGES: Record<string, string> =
   'purchase_order.create_change.not_audited': '只有已审核或已确认的采购单可创建变更单',
   'purchase_order.create_change.no_items': '采购单没有明细，无法创建变更单',
   'purchase_order.create_change.pending_exists': '该采购订单存在未完成的变更单，请先处理后再创建',
+  'purchase_order.create_change.received': '采购订单已有已入库的采购入库单，请先撤销采购入库后再创建变更单',
 };
 
 export function purchaseOrderCapabilityReasonMessage(

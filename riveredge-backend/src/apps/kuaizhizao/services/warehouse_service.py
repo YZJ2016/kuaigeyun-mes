@@ -1782,6 +1782,25 @@ _PURCHASE_RECEIPT_CONFIRMED_STATUSES = frozenset(
 )
 
 
+async def purchase_order_ids_with_confirmed_receipt(
+    tenant_id: int,
+    order_ids: List[int],
+) -> set[int]:
+    """订单下存在未删除、且状态属于已确认入库集合的采购入库单。"""
+    from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+
+    ids = sorted({int(i) for i in order_ids if i})
+    if not ids:
+        return set()
+    rows = await PurchaseReceipt.filter(
+        tenant_id=tenant_id,
+        purchase_order_id__in=ids,
+        deleted_at__isnull=True,
+        status__in=list(_PURCHASE_RECEIPT_CONFIRMED_STATUSES),
+    ).values_list("purchase_order_id", flat=True)
+    return {int(oid) for oid in rows if oid}
+
+
 def _select_inbound_line_for_po_return(
     open_lines: List[Dict[str, Any]],
     *,
@@ -12772,6 +12791,62 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                 updated_by=updated_by,
             )
 
+    @staticmethod
+    def _sales_order_item_for_delivery_writeback(
+        delivery_item: SalesDeliveryItem,
+        by_id: Dict[int, Any],
+        by_material: Dict[int, List[Any]],
+    ) -> Optional[Any]:
+        """确认与撤回共用。有订单行 id 时只取该未删除行；没有时仅同物料恰好一行才取那一行。
+
+        销售订单变更取消旧行是物理删除（``SalesOrderItem.delete()``），不是把数量改为 0。
+        数量为 0 且未删除的行仍算候选。这里不改出库明细上的订单行 id。
+        """
+        raw_id = getattr(delivery_item, "sales_order_item_id", None)
+        if raw_id is not None and int(raw_id) > 0:
+            return by_id.get(int(raw_id))
+        material_id = int(getattr(delivery_item, "material_id", 0) or 0)
+        if material_id <= 0:
+            return None
+        candidates = by_material.get(material_id) or []
+        if len(candidates) == 1:
+            return candidates[0]
+        return None
+
+    @staticmethod
+    def _write_sales_order_delivered_quantity(order_item: Any, delivered: Decimal) -> None:
+        order_qty = Decimal(str(order_item.order_quantity or 0))
+        order_item.delivered_quantity = delivered
+        order_item.remaining_quantity = max(order_qty - delivered, Decimal("0"))
+        if delivered <= 0:
+            order_item.delivery_status = "待交货"
+        elif order_item.remaining_quantity <= 0:
+            order_item.delivery_status = "已交货"
+        else:
+            order_item.delivery_status = "部分交货"
+
+    async def _load_live_sales_order_items_for_delivery_writeback(
+        self,
+        *,
+        tenant_id: int,
+        sales_order_id: int,
+    ) -> tuple[Dict[int, Any], Dict[int, List[Any]]]:
+        from apps.kuaizhizao.models.sales_order_item import SalesOrderItem
+
+        order_items = await SalesOrderItem.filter(
+            tenant_id=tenant_id,
+            sales_order_id=sales_order_id,
+            deleted_at__isnull=True,
+        ).order_by("id").all()
+        by_id: Dict[int, Any] = {}
+        by_material: Dict[int, List[Any]] = {}
+        for order_item in order_items:
+            by_id[int(order_item.id)] = order_item
+            material_id = int(order_item.material_id or 0)
+            if material_id > 0:
+                by_material.setdefault(material_id, []).append(order_item)
+        return by_id, by_material
+
     async def _apply_confirmed_delivery_to_sales_order_items(
         self,
         *,
@@ -12780,59 +12855,38 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         delivery_items: List[SalesDeliveryItem],
     ) -> None:
         """
-        销售出库确认后，将本单实发数量按物料匹配并累加到销售订单明细的已交货数量。
-        订单列表/详情中的 delivery_progress 与生命周期「发货出库」阶段依赖该字段。
+        销售出库确认后回写销售订单明细已交货数量。
+
+        出库明细已有订单行 id 时只记该行；该行已删除则不改记到别的行。
+        没有订单行 id 时，未删除的同物料行恰好一行才记那一行，多行不分配。
+        未能回写不拒绝出库，也不把空的订单行 id 改写成猜测的行。
         """
         if not sales_order_id or not delivery_items:
             return
-        from apps.kuaizhizao.models.sales_order_item import SalesOrderItem
-
-        order_items = await SalesOrderItem.filter(
+        by_id, by_material = await self._load_live_sales_order_items_for_delivery_writeback(
             tenant_id=tenant_id,
             sales_order_id=sales_order_id,
-        ).order_by("id").all()
-        if not order_items:
+        )
+        if not by_id:
             return
-
-        by_material: Dict[int, List[SalesOrderItem]] = {}
-        for oi in order_items:
-            mid = int(oi.material_id or 0)
-            if mid <= 0:
-                continue
-            by_material.setdefault(mid, []).append(oi)
 
         for d_item in sorted(delivery_items, key=lambda x: int(x.id or 0)):
             qty = Decimal(str(d_item.delivery_quantity or 0))
             if qty <= 0:
                 continue
-            mid = int(d_item.material_id or 0)
-            if mid <= 0:
-                continue
-            candidates = by_material.get(mid) or []
-            for oi in candidates:
-                if qty <= 0:
-                    break
-                order_qty = Decimal(str(oi.order_quantity or 0))
-                delivered = Decimal(str(oi.delivered_quantity or 0))
-                room = order_qty - delivered
-                if room <= 0:
-                    continue
-                take = min(room, qty)
-                new_delivered = delivered + take
-                oi.delivered_quantity = new_delivered
-                oi.remaining_quantity = order_qty - new_delivered
-                if oi.remaining_quantity < 0:
-                    oi.remaining_quantity = Decimal("0")
-                oi.delivery_status = "已交货" if oi.remaining_quantity <= 0 else "部分交货"
-                await oi.save()
-                qty -= take
-            if qty > 0:
+            target = self._sales_order_item_for_delivery_writeback(d_item, by_id, by_material)
+            if target is None:
                 logger.warning(
-                    "销售出库确认：仍有 %s 数量未能匹配到销售订单行 (material_id=%s, sales_order_id=%s)",
-                    qty,
-                    mid,
+                    "销售出库确认：未回写已交数量 (sales_order_id=%s, delivery_item_id=%s, material_id=%s, sales_order_item_id=%s)",
                     sales_order_id,
+                    getattr(d_item, "id", None),
+                    getattr(d_item, "material_id", None),
+                    getattr(d_item, "sales_order_item_id", None),
                 )
+                continue
+            delivered = Decimal(str(target.delivered_quantity or 0)) + qty
+            self._write_sales_order_delivered_quantity(target, delivered)
+            await target.save()
 
     async def _rollback_confirmed_delivery_from_sales_order_items(
         self,
@@ -12841,49 +12895,28 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         sales_order_id: int,
         delivery_items: List[SalesDeliveryItem],
     ) -> None:
-        """销售出库撤回后，将本单已交数量从销售订单明细中回退。"""
+        """销售出库撤回后，按确认时同一候选规则冲回已交数量。多行未分配的不减任意一行。"""
         if not sales_order_id or not delivery_items:
             return
-        from apps.kuaizhizao.models.sales_order_item import SalesOrderItem
-
-        order_items = await SalesOrderItem.filter(
+        by_id, by_material = await self._load_live_sales_order_items_for_delivery_writeback(
             tenant_id=tenant_id,
             sales_order_id=sales_order_id,
-            deleted_at__isnull=True,
-        ).order_by("id").all()
-        if not order_items:
+        )
+        if not by_id:
             return
 
-        by_material: Dict[int, List[SalesOrderItem]] = {}
-        for oi in order_items:
-            mid = int(oi.material_id or 0)
-            if mid > 0:
-                by_material.setdefault(mid, []).append(oi)
-
-        # 逆序回退，尽量对应确认时的分摊顺序
         for d_item in sorted(delivery_items, key=lambda x: int(x.id or 0), reverse=True):
             qty = Decimal(str(d_item.delivery_quantity or 0))
             if qty <= 0:
                 continue
-            mid = int(d_item.material_id or 0)
-            if mid <= 0:
+            target = self._sales_order_item_for_delivery_writeback(d_item, by_id, by_material)
+            if target is None:
                 continue
-            candidates = list(by_material.get(mid) or [])
-            candidates.reverse()
-            for oi in candidates:
-                if qty <= 0:
-                    break
-                delivered = Decimal(str(oi.delivered_quantity or 0))
-                if delivered <= 0:
-                    continue
-                take = min(delivered, qty)
-                new_delivered = delivered - take
-                order_qty = Decimal(str(oi.order_quantity or 0))
-                oi.delivered_quantity = new_delivered
-                oi.remaining_quantity = max(order_qty - new_delivered, Decimal("0"))
-                oi.delivery_status = "待交货" if new_delivered <= 0 else "部分交货"
-                await oi.save()
-                qty -= take
+            delivered = Decimal(str(target.delivered_quantity or 0)) - qty
+            if delivered < 0:
+                delivered = Decimal("0")
+            self._write_sales_order_delivered_quantity(target, delivered)
+            await target.save()
 
     async def _split_sales_delivery_item_for_batch_allocations(
         self,

@@ -86,6 +86,10 @@ async def list_follow_ups(
     occurred_to: Optional[datetime] = Query(None),
     pending_only: bool = Query(False, description="仅显示已到期待跟进（下次跟进时间已至）"),
     order_by: Optional[str] = Query(None, description="排序字段，如 occurred_at、-next_follow_up_at"),
+    latest_per_customer: bool = Query(
+        True,
+        description="为真时每个客户只返回最新一条，total 为客户数；详情历史传假",
+    ),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -115,6 +119,7 @@ async def list_follow_ups(
         order_by=safe_order_by,
         current_user=current_user,
         owned_by_user_id=None if can_assign else current_user.id,
+        latest_per_customer=latest_per_customer,
     )
 
 

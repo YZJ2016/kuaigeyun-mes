@@ -13,8 +13,8 @@ keywords: other_income, other_expense, other_expense_application, finance-misc-c
 - 服务：`other_income_service.py` / `other_expense_service.py` / `other_expense_application_service.py`；审核 `other_income_audit_service.py` / `other_expense_audit_service.py` / `other_expense_application_audit_service.py`；过账 `misc_voucher_posting_service.py`；关联/识别回写 `misc_voucher_finance_bridge.py`
 - API：`/apps/kuaicaiwu/other-incomes`、`other-expenses`、`other-expense-applications`、`finance-misc-categories/{income|expense}`
 - 前端：`pages/finance-management/other-incomes|other-expenses|other-expense-applications`（共享 `shared/MiscVoucherListPage` + `MiscVoucherDetailDrawer`，申请单走 `documentVariant="expense_application"`）；明细行类别用 `MiscCategoryQuickSelect` = `UniDropdown.quickCreate` + `QuickCreateModal`（禁止 Select 自写 popupRender）
-- 类别维护：`finance-misc-categories/index.tsx`（UniTable 标准壳）
-- 权限 manifest：`kuaicaiwu:other-income:*`、`kuaicaiwu:other-expense:*`、`kuaicaiwu:other-expense-application:*`（含 `:push`）、`kuaicaiwu:finance-misc-category:*`
+- 类别维护：数据字典 `FINANCE_MISC_INCOME_CATEGORY` / `FINANCE_MISC_EXPENSE_CATEGORY`（侧栏不再有收支类别设置页）。单据下拉仍是 `MiscCategoryQuickSelect`，读写走类别接口，接口内部写字典项。快速新增只要求 `kuaicaiwu:finance-misc-category:create`，不另要求 `system:data-dictionary:update`。
+- 权限 manifest：`kuaicaiwu:other-income:*`、`kuaicaiwu:other-expense:*`、`kuaicaiwu:other-expense-application:*`（含 `:push`）、`kuaicaiwu:finance-misc-category:*`（保留给快速新增与列表，不再挂菜单）
 - 审核节点：`manifest.audit` → `other_income` / `other_expense` / `other_expense_application`（`check_audit_required`；finance_misc 策略）
 
 ## 状态语义（硬契约）

@@ -312,3 +312,22 @@ async def print_other_expense(
     if response_format == "html":
         return HTMLResponse(content=result.get("content", ""), status_code=200)
     return JSONResponse(content=result, status_code=200)
+
+
+@router.post("/{expense_id}/print-count", summary="记录其他费用支出打印次数")
+async def record_other_expense_print(
+    expense_id: int = Path(..., ge=1),
+    _auth: object = Depends(require_permission_codes("kuaicaiwu:other-expense:print")),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """打印按钮成功唤起浏览器打印后，次数加一。"""
+    from apps.kuaizhizao.services.print_service import DocumentPrintService
+
+    try:
+        count = await DocumentPrintService().record_successful_print(
+            tenant_id, "other_expense", expense_id
+        )
+    except NotFoundError as exc:
+        raise _http(404, str(exc)) from exc
+    return {"print_count": count}

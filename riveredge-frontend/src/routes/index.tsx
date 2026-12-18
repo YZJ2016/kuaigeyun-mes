@@ -62,7 +62,7 @@ const useShouldRenderLayout = (): boolean => {
   const publicRoutes = ['/', '/login', '/infra', '/infra/login', '/lock-screen', '/docs'];
   const publicRoutePrefixes = ['/init/'];
   // 受登录保护的响应式 H5 页面：不使用 PC BasicLayout，但仍走 AuthGuard
-  const protectedNoShellPrefixes = ['/h5/'];
+  const protectedNoShellPrefixes = ['/h5/', '/document-print'];
   // 报表/大屏分享页（全屏展示，无需布局）
   const sharedViewPaths = ['/apps/kuaireport/dashboards/shared', '/apps/kuaireport/reports/shared'];
 

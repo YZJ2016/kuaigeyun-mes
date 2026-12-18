@@ -212,6 +212,13 @@ export const WorkOrderDetailDrawer: React.FC<WorkOrderDetailDrawerProps> = ({
   const showLoading = loading || (!contentReady && !showError);
   const effective = workOrder ?? PLACEHOLDER;
   const code = String(effective.work_order_code ?? effective.code ?? '').trim();
+  const isSplitParent = ['split', '已拆分'].includes(String(effective.status || ''));
+  const operationsLocked = operationsReadOnly || (contentReady && isSplitParent);
+  const operationsEditBlockedReason =
+    contentReady && isSplitParent
+      ? t('app.kuaizhizao.workOrder.msgEditOperationsOnSplitChild')
+      : undefined;
+  const basicColumnCount = detailDrawerBasicColumn(false);
 
   const tracking = useDocumentTracking(
     open && contentReady ? 'work_order' : undefined,
@@ -390,7 +397,7 @@ export const WorkOrderDetailDrawer: React.FC<WorkOrderDetailDrawerProps> = ({
         {
           title: t('app.kuaizhizao.workOrder.colAttachments'),
           dataIndex: 'attachments',
-          span: 2,
+          span: basicColumnCount,
           render: (_, record) => {
             const files = mapWorkOrderAttachmentsToUploadList(record.attachments as unknown[]);
             if (!files.length) return '-';
@@ -416,15 +423,15 @@ export const WorkOrderDetailDrawer: React.FC<WorkOrderDetailDrawerProps> = ({
           },
         },
       ] as ProDescriptionsItemProps<WorkOrderDetailRecord>[]),
-    [t, headerQuantities],
+    [t, headerQuantities, basicColumnCount],
   );
 
   const notesColumn = useMemo(
     () =>
       alignDescriptionColumns([
-        { title: t('common.remark'), dataIndex: 'remarks', span: 2 },
+        { title: t('common.remark'), dataIndex: 'remarks', span: basicColumnCount },
       ] as ProDescriptionsItemProps<WorkOrderDetailRecord>[]),
-    [t],
+    [t, basicColumnCount],
   );
   const basicItems = useDetailDrawerDescriptionItems(basicColumns, effective, 'work_order');
   const notesItems = useDetailDrawerDescriptionItems(notesColumn, effective, 'work_order');
@@ -480,7 +487,7 @@ export const WorkOrderDetailDrawer: React.FC<WorkOrderDetailDrawerProps> = ({
         contentReady ? (
           <>
             <Descriptions
-              column={detailDrawerBasicColumn(true)}
+              column={basicColumnCount}
               size="small"
               items={basicItems}
             />
@@ -493,7 +500,7 @@ export const WorkOrderDetailDrawer: React.FC<WorkOrderDetailDrawerProps> = ({
               </div>
             ) : null}
             <Descriptions
-              column={detailDrawerBasicColumn(true)}
+              column={basicColumnCount}
               size="small"
               style={{ marginTop: 16 }}
               items={notesItems}
@@ -502,29 +509,6 @@ export const WorkOrderDetailDrawer: React.FC<WorkOrderDetailDrawerProps> = ({
         ) : showError ? null : (
           <div style={{ minHeight: 80 }} />
         )
-      }
-      basicExtra={
-        contentReady && code ? (
-          <>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {t('app.kuaizhizao.workOrder.qrTitle')}
-            </Typography.Text>
-            <Suspense fallback={<Spin />}>
-              <LazyQRCodeGenerator
-                qrcodeType="WO"
-                data={{
-                  work_order_uuid: effective.id?.toString() || '',
-                  work_order_code: code,
-                  work_order_name: String(effective.name ?? ''),
-                }}
-                autoGenerate
-                size={6}
-                showCardTitle={false}
-                noCard
-              />
-            </Suspense>
-          </>
-        ) : undefined
       }
       collaboration={
         contentReady && lifecycle && (lifecycle.mainStages ?? []).length > 0 ? (
@@ -545,13 +529,52 @@ export const WorkOrderDetailDrawer: React.FC<WorkOrderDetailDrawerProps> = ({
               workOrderId={effective.id}
               operations={operations}
               workOrderStatus={effective.status}
-              readOnly={operationsReadOnly}
+              readOnly={operationsLocked}
+              editBlockedReason={operationsEditBlockedReason}
               onUpdate={async () => {
                 await onOperationsUpdate?.();
               }}
               onEdit={(operation) => onEditOperation?.(operation)}
             />
           </Suspense>
+        ) : null
+      }
+      beforeTimeline={
+        contentReady && code ? (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              marginBottom: 16,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t('app.kuaizhizao.workOrder.qrTitle')}
+              </Typography.Text>
+              <Suspense fallback={<Spin />}>
+                <LazyQRCodeGenerator
+                  qrcodeType="WO"
+                  data={{
+                    work_order_uuid: effective.id?.toString() || '',
+                    work_order_code: code,
+                    work_order_name: String(effective.name ?? ''),
+                  }}
+                  autoGenerate
+                  size={6}
+                  showCardTitle={false}
+                  noCard
+                />
+              </Suspense>
+            </div>
+          </div>
         ) : null
       }
       timeline={

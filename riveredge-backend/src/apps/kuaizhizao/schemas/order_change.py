@@ -45,6 +45,13 @@ class OrderChangeItemBase(BaseModel):
     after_delivery_date: Optional[date] = None
     before_amount: Optional[Decimal] = None
     after_amount: Optional[Decimal] = None
+    before_excl_amount: Optional[Decimal] = Field(None, description="变更前不含税金额")
+    before_tax_amount: Optional[Decimal] = Field(None, description="变更前税额")
+    before_incl_amount: Optional[Decimal] = Field(None, description="变更前价税合计")
+    after_excl_amount: Optional[Decimal] = Field(None, description="变更后不含税金额")
+    after_tax_amount: Optional[Decimal] = Field(None, description="变更后税额")
+    after_incl_amount: Optional[Decimal] = Field(None, description="变更后价税合计")
+    incl_delta_amount: Optional[Decimal] = Field(None, description="变更后价税合计减变更前价税合计")
     delta_amount: Optional[Decimal] = None
     after_quality_requirements: Optional[str] = Field(
         None, description="变更后质量要求（采购变更新增行生效时落到订单行）"
@@ -209,6 +216,9 @@ class PurchaseOrderChangeWithItemsResponse(OrderChangeWithItemsResponse):
     supplier_name: str
     department_id: Optional[int] = None
     department_name: Optional[str] = None
+    source_price_type: Optional[str] = Field(
+        None, description="来源采购订单价类：tax_inclusive / tax_exclusive"
+    )
 
 
 class ChangeImpactPreviewResponse(BaseModel):

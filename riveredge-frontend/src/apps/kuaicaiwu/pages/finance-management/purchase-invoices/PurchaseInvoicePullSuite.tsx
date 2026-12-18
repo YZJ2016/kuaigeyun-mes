@@ -8,6 +8,7 @@ import { ActionType } from '@ant-design/pro-components';
 import { Alert, App, Button, Form, Input, InputNumber, Modal, Row, Col, Space, Spin, Typography, theme } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { publishCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { formatApiErrorDetail } from '../../../../../services/api';
 import {
   makeFinanceSupplierSelectRequest,
@@ -40,6 +41,7 @@ import {
   replaceFinanceFormTabWith,
 } from '../shared/financeFormTab';
 import { financeColFull, financeColHalf, financeFormGridProps } from '../../../utils/financeFormLayout';
+import { suggestPurchaseInvoiceDueDate } from '../../../utils/purchaseInvoicePaymentDue';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import {
   UniPullQueryModal,
@@ -205,6 +207,11 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
   );
   const navigate = useNavigate();
   const location = useLocation();
+  const createTabTitle = t('app.kuaicaiwu.invoice.documentTitle.create');
+  useEffect(() => {
+    if (!pageMode) return;
+    publishCustomPageTitle(location.pathname, location.search, createTabTitle);
+  }, [pageMode, location.pathname, location.search, createTabTitle]);
   /** 页签表单形态：/new 为空白登记，/new?flow= 为取单新建（预览结果由取单弹窗经 location.state 交过来） */
   const isCreateRoute = Boolean(pageMode)
     && location.pathname === financeCreatePath(PURCHASE_INVOICE_ROUTE);
@@ -314,6 +321,12 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
         invoice_number: values.invoice_number,
         invoice_date: formatDateTime(values.invoice_date || dayjs(), 'YYYY-MM-DD'),
         invoice_type: values.invoice_type || '增值税专用发票',
+        ...(values.payment_terms_days != null && values.payment_terms_days !== ''
+          ? { payment_terms_days: Number(values.payment_terms_days) }
+          : {}),
+        ...(values.payment_due_date
+          ? { payment_due_date: formatDateTime(values.payment_due_date, 'YYYY-MM-DD') }
+          : {}),
         tax_rate: taxRate,
         invoice_amount: invoiceAmountExcl,
         tax_amount: taxAmount,
@@ -923,6 +936,10 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
             : undefined,
         invoice_number: String(values.invoice_number ?? '').trim(),
         invoice_date: formatDateTime(values.invoice_date || dayjs(), 'YYYY-MM-DD'),
+        payment_terms_days: values.payment_terms_days ?? null,
+        payment_due_date: values.payment_due_date
+          ? formatDateTime(values.payment_due_date, 'YYYY-MM-DD')
+          : null,
         invoice_type: values.invoice_type || '增值税专用发票',
         tax_rate: taxRate,
         invoice_amount: invoiceAmount,
@@ -1207,6 +1224,14 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
       invoice_date: invoiceDay,
       settlement_closing_date: invoiceDay,
       ledger_posting_mode: ledgerMode,
+      payment_terms_days: pullPreviewData.payment_terms_days ?? undefined,
+      payment_due_date: suggestPurchaseInvoiceDueDate({
+        termsDays: pullPreviewData.payment_terms_days,
+        ledgerPostingMode: ledgerMode,
+        invoiceDate: invoiceDay,
+        settlementClosingDate: invoiceDay,
+        fromPartnerStatement: pullPartnerStatementIdsRef.current.length > 0,
+      }),
       ...deptDefaults,
       invoice_type: '增值税专用发票',
       tax_rate: taxRate,
@@ -1439,7 +1464,7 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
           onClick={leaveInvoiceFormPage}
         />
         <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {t('app.kuaizhizao.menu.finance-management.purchase-invoices.new')}
+          {t('app.kuaicaiwu.invoice.documentTitle.create')}
         </Typography.Title>
       </Space>
       {/* 发票登记 / 取单一步建成草稿，没有「先存草稿」：只留主按钮 */}
@@ -1489,6 +1514,7 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
             layout="vertical"
             grid={false}
           >
+            <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionBasic')}</Typography.Title>
             <Row gutter={FORM_LAYOUT.GRID_GUTTER}>
               <Col span={12}>
                 <ProFormText
@@ -1504,26 +1530,6 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
                   label={t(`${P}.col.invoiceType`)}
                   options={invoiceTypeOptions}
                   rules={[{ required: true, message: t(`${P}.form.invoiceTypeRequired`) }]}
-                />
-              </Col>
-            </Row>
-            <Row gutter={FORM_LAYOUT.GRID_GUTTER}>
-              <Col span={12}>
-                <ProFormDatePicker
-                  name="invoice_date"
-                  label={t('app.kuaicaiwu.common.invoiceDate')}
-                  tooltip={t('app.kuaicaiwu.common.invoiceDateTip')}
-                  rules={[{ required: true, message: t(`${P}.form.invoiceDateRequired`) }]}
-                  fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
-                />
-              </Col>
-              <Col span={12}>
-                <ProFormDatePicker
-                  name="settlement_closing_date"
-                  label={t(`${P}.col.settlementClosingDate`)}
-                  tooltip={t(`${P}.form.settlementClosingDateTip`)}
-                  rules={[{ required: true, message: t(`${P}.form.settlementClosingDateRequired`) }]}
-                  fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
                 />
               </Col>
             </Row>
@@ -1554,11 +1560,51 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
             </Row>
             <Row gutter={FORM_LAYOUT.GRID_GUTTER}>
               <Col span={12}>
+                <ProFormDatePicker
+                  name="invoice_date"
+                  label={t('app.kuaicaiwu.common.invoiceDate')}
+                  tooltip={t('app.kuaicaiwu.common.invoiceDateTip')}
+                  rules={[{ required: true, message: t(`${P}.form.invoiceDateRequired`) }]}
+                  fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
+                />
+              </Col>
+              <Col span={12}>
+                <ProFormDatePicker
+                  name="settlement_closing_date"
+                  label={t(`${P}.col.settlementClosingDate`)}
+                  tooltip={t(`${P}.form.settlementClosingDateTip`)}
+                  rules={[{ required: true, message: t(`${P}.form.settlementClosingDateRequired`) }]}
+                  fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
+                />
+              </Col>
+            </Row>
+            <Row gutter={FORM_LAYOUT.GRID_GUTTER}>
+              <Col span={12}>
+                <ProFormDigit
+                  name="payment_terms_days"
+                  label={t(`${P}.col.paymentTermsDays`)}
+                  min={0}
+                  fieldProps={{ precision: 0, style: { width: '100%' } }}
+                />
+              </Col>
+              <Col span={12}>
+                <ProFormDatePicker
+                  name="payment_due_date"
+                  label={t(`${P}.col.paymentDueDate`)}
+                  fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
+                />
+              </Col>
+            </Row>
+            <Row gutter={FORM_LAYOUT.GRID_GUTTER}>
+              <Col span={12}>
                 <PurchaseDepartmentFormField
                   options={departmentOptions}
                   loading={departmentOptionsLoading}
                 />
               </Col>
+            </Row>
+            <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionAmount')}</Typography.Title>
+            <Row gutter={FORM_LAYOUT.GRID_GUTTER}>
               <Col span={12}>
                 <ProFormSelect
                   name="tax_rate"
@@ -1649,6 +1695,7 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
                 </Col>
               ) : null}
             </Row>
+            <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionFace')}</Typography.Title>
             <Row gutter={FORM_LAYOUT.GRID_GUTTER}>
               <Col span={24}>
                 <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 2 }} />
@@ -1746,6 +1793,7 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
         <FormModalGridBlock>
           <p style={{ color: '#8c8c8c', fontSize: 13, marginBottom: 0 }}>{t(`${P}.createHint`)}</p>
         </FormModalGridBlock>
+        <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionBasic')}</Typography.Title>
         <ProFormSelect
           name="supplier_id"
           label={t('app.kuaicaiwu.common.supplier')}
@@ -1778,6 +1826,20 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
           fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
           colProps={financeColHalf}
         />
+        <ProFormDigit
+          name="payment_terms_days"
+          label={t(`${P}.col.paymentTermsDays`)}
+          min={0}
+          fieldProps={{ precision: 0, style: { width: '100%' } }}
+          colProps={financeColHalf}
+        />
+        <ProFormDatePicker
+          name="payment_due_date"
+          label={t(`${P}.col.paymentDueDate`)}
+          fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
+          colProps={financeColHalf}
+        />
+        <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionAmount')}</Typography.Title>
         <ProFormField
           name="tax_rate"
           label={t(`${P}.col.taxRate`)}
@@ -1873,6 +1935,7 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
             />
           )}
         />
+        <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionFace')}</Typography.Title>
         <ProFormTextArea name="notes" label={t('common.remark')} colProps={financeColFull} />
         <DocumentAttachmentsField category="purchase_invoice_attachments" />
             </ProForm>

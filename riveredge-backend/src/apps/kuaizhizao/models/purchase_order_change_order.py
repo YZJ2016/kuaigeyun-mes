@@ -96,6 +96,24 @@ class PurchaseOrderChangeItem(DocumentLinePartnerMaterialSnapshotMixin, BaseMode
     after_delivery_date = fields.DateField(null=True)
     before_amount = fields.DecimalField(max_digits=16, decimal_places=4, null=True)
     after_amount = fields.DecimalField(max_digits=16, decimal_places=4, null=True)
+    before_excl_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, description="变更前不含税金额"
+    )
+    before_tax_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, description="变更前税额"
+    )
+    before_incl_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, description="变更前价税合计"
+    )
+    after_excl_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, description="变更后不含税金额"
+    )
+    after_tax_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, description="变更后税额"
+    )
+    after_incl_amount = fields.DecimalField(
+        max_digits=16, decimal_places=4, null=True, description="变更后价税合计"
+    )
     delta_amount = fields.DecimalField(max_digits=16, decimal_places=4, default=0)
     after_quality_requirements = fields.TextField(null=True, description="变更后质量要求（新增行用）")
     after_inspection_required = fields.BooleanField(null=True, description="变更后是否检验（新增行用）")

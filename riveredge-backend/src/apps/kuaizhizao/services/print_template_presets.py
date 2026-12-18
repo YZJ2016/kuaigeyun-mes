@@ -451,6 +451,7 @@ async def upgrade_other_expense_print_detail_columns(tenant_id: int) -> int:
         schema_copy = copy.deepcopy(schema)
         changed = patch_other_expense_print_detail_columns(schema_copy)
         changed = patch_other_expense_print_basic_fields(schema_copy) or changed
+        changed = patch_print_count_header(schema_copy) or changed
         if not changed:
             continue
         try:
@@ -738,6 +739,11 @@ def patch_purchase_order_print_header_and_type(schema: dict) -> bool:
 
 def patch_purchase_order_print_tax_inclusive_amount(schema: dict) -> bool:
     """采购订单明细对齐：数量、含税单价、含税金额（替换旧「单价/金额」列）。"""
+    from apps.kuaizhizao.print.designer_presets import (
+        PURCHASE_ORDER_PRINT_TOTALS,
+        PURCHASE_ORDER_TAX_EXCLUSIVE_COLUMN_WIDTH,
+    )
+
     changed = False
 
     def visit(block: dict) -> None:
@@ -840,8 +846,20 @@ def patch_purchase_order_print_tax_inclusive_amount(schema: dict) -> bool:
                         "label": "不含税金额",
                         "type": "number",
                         "precision": 2,
+                        "width": PURCHASE_ORDER_TAX_EXCLUSIVE_COLUMN_WIDTH,
                     },
                 )
+                changed = True
+
+            for index, col in enumerate(next_columns):
+                if not isinstance(col, dict) or col.get("key") != "tax_exclusive_amount":
+                    continue
+                if str(col.get("width") or "").strip():
+                    continue
+                next_columns[index] = {
+                    **col,
+                    "width": PURCHASE_ORDER_TAX_EXCLUSIVE_COLUMN_WIDTH,
+                }
                 changed = True
 
             if next_columns != columns:
@@ -849,13 +867,21 @@ def patch_purchase_order_print_tax_inclusive_amount(schema: dict) -> bool:
                 changed = True
         if block.get("type") == "text":
             content = str(block.get("content") or "")
-            if content in (_PO_PRINT_TOTALS, _PO_PRINT_TOTALS_WITH_INCLUSIVE) or (
-                content.startswith("总数量：")
-                and "总金额：{{ total_amount" in content
-                and "tax_inclusive_amount" in content
+            if (
+                content
+                in (
+                    _PO_PRINT_TOTALS,
+                    _PO_PRINT_TOTALS_WITH_INCLUSIVE,
+                    _PO_PRINT_TOTALS_QTY_INCLUSIVE_ONLY,
+                )
+                or (
+                    content.startswith("总数量：")
+                    and "总金额：{{ total_amount" in content
+                    and "tax_inclusive_amount" in content
+                )
             ):
-                if content != _PO_PRINT_TOTALS_QTY_INCLUSIVE_ONLY:
-                    block["content"] = _PO_PRINT_TOTALS_QTY_INCLUSIVE_ONLY
+                if content != PURCHASE_ORDER_PRINT_TOTALS:
+                    block["content"] = PURCHASE_ORDER_PRINT_TOTALS
                     changed = True
 
     def walk(blocks: object) -> None:
@@ -874,6 +900,116 @@ def patch_purchase_order_print_tax_inclusive_amount(schema: dict) -> bool:
 
     walk(schema.get("blocks"))
     return changed
+
+
+def _print_schema_has_collection(blocks: object, collection: str) -> bool:
+    found = False
+
+    def walk(nodes: object) -> None:
+        nonlocal found
+        if found or not isinstance(nodes, list):
+            return
+        for block in nodes:
+            if not isinstance(block, dict):
+                continue
+            if (
+                block.get("type") == "detail_table"
+                and str(block.get("collection") or "") == collection
+            ):
+                found = True
+                return
+            walk(block.get("blocks"))
+            cols = block.get("cols")
+            if isinstance(cols, list):
+                for col in cols:
+                    if isinstance(col, dict):
+                        walk(col.get("blocks"))
+
+    walk(blocks)
+    return found
+
+
+def patch_purchase_order_print_fee_section(schema: dict) -> bool:
+    """物料表后补费用区。已有 fee_details 表则不动，避免改用户另存的表。"""
+    from apps.kuaizhizao.print.designer_presets import purchase_order_fee_if_block
+
+    blocks = schema.get("blocks")
+    if not isinstance(blocks, list):
+        return False
+    if _print_schema_has_collection(blocks, "fee_details"):
+        return False
+    items_index = next(
+        (
+            index
+            for index, block in enumerate(blocks)
+            if isinstance(block, dict)
+            and block.get("type") == "detail_table"
+            and str(block.get("collection") or "items") == "items"
+        ),
+        None,
+    )
+    if items_index is None:
+        return False
+    blocks.insert(items_index + 1, purchase_order_fee_if_block())
+    return True
+
+
+def _print_schema_has_field(blocks: object, key: str) -> bool:
+    found = False
+
+    def walk(nodes: object) -> None:
+        nonlocal found
+        if found or not isinstance(nodes, list):
+            return
+        for block in nodes:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "field" and str(block.get("key") or "") == key:
+                found = True
+                return
+            walk(block.get("blocks"))
+            cols = block.get("cols")
+            if isinstance(cols, list):
+                for col in cols:
+                    if isinstance(col, dict):
+                        walk(col.get("blocks"))
+
+    walk(blocks)
+    return found
+
+
+def patch_print_count_header(schema: dict) -> bool:
+    """打印时间正下方补打印次数。已有该字段则不改。"""
+    from apps.kuaizhizao.print.designer_presets import _field
+
+    if _print_schema_has_field(schema.get("blocks"), "print_count"):
+        return False
+    inserted = False
+
+    def walk(nodes: object) -> None:
+        nonlocal inserted
+        if inserted or not isinstance(nodes, list):
+            return
+        index = 0
+        while index < len(nodes):
+            block = nodes[index]
+            if isinstance(block, dict) and block.get("type") == "field" and str(block.get("key") or "") == "print_time":
+                nodes.insert(index + 1, _field("print_count", "打印次数"))
+                inserted = True
+                return
+            if isinstance(block, dict):
+                walk(block.get("blocks"))
+                cols = block.get("cols")
+                if isinstance(cols, list):
+                    for col in cols:
+                        if isinstance(col, dict):
+                            walk(col.get("blocks"))
+                if inserted:
+                    return
+            index += 1
+
+    walk(schema.get("blocks"))
+    return inserted
 
 
 def patch_print_numeric_column_precision(schema: dict) -> bool:
@@ -975,9 +1111,10 @@ async def upgrade_purchase_order_print_tax_inclusive_amount(tenant_id: int) -> i
             continue
         schema_copy = copy.deepcopy(schema)
         columns_changed = patch_purchase_order_print_tax_inclusive_amount(schema_copy)
+        fee_changed = patch_purchase_order_print_fee_section(schema_copy)
         layout_changed = patch_purchase_order_print_header_and_type(schema_copy)
         header_fields_changed = patch_purchase_order_print_basic_info_fields(schema_copy)
-        layout_changed = layout_changed or header_fields_changed
+        layout_changed = layout_changed or header_fields_changed or fee_changed
         if not columns_changed and not layout_changed:
             continue
         try:
@@ -1500,7 +1637,14 @@ async def upgrade_payment_application_print_template(tenant_id: int) -> int:
         line_changed = patch_payment_application_print_line_items(schema_copy)
         po_changed = patch_payment_application_print_po_detail(schema_copy)
         dept_changed = patch_payment_application_print_department_field(schema_copy)
-        if not layout_changed and not line_changed and not po_changed and not dept_changed:
+        count_changed = patch_print_count_header(schema_copy)
+        if (
+            not layout_changed
+            and not line_changed
+            and not po_changed
+            and not dept_changed
+            and not count_changed
+        ):
             continue
         try:
             tpl.content = recompile_designer_schema(schema_copy)

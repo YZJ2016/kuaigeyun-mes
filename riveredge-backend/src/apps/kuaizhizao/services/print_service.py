@@ -1875,6 +1875,22 @@ class DocumentPrintService:
                 await self._format_sales_invoice_data(document),
             )
 
+        elif document_type == "other_expense":
+            from apps.kuaicaiwu.models.other_voucher import OtherExpense
+
+            document = await OtherExpense.get_or_none(
+                tenant_id=tenant_id, id=document_id, deleted_at__isnull=True
+            )
+            if not document:
+                raise NotFoundError(f"其他费用支出不存在: {document_id}")
+            return await self._finalize_print_context(
+                tenant_id,
+                document_type,
+                document_id,
+                document,
+                await self._format_other_expense_data(document, loc),
+            )
+
         elif document_type == "partner_statement":
             from apps.kuaicaiwu.models.partner_statement import PartnerStatement
 
@@ -2381,25 +2397,47 @@ class DocumentPrintService:
         self, order: PurchaseOrder, i18n: PrintLocalization
     ) -> Dict[str, Any]:
         """格式化采购单数据"""
+        from apps.kuaizhizao.utils.sales_header_amount_split import split_stored_line_amount
+
+        from infra.services.business_config_service import BusinessConfigService
+
+        fmt = await self._resolve_print_numeric_formatters(order.tenant_id)
+        fmt_qty, fmt_price, fmt_amount = fmt["fmt_qty"], fmt["fmt_price"], fmt["fmt_amount"]
+        amount_places = await BusinessConfigService().get_amount_decimal_places(order.tenant_id)
         items = await PurchaseOrderItem.filter(
             tenant_id=order.tenant_id, order_id=order.id
         ).all()
-        items_data = [
-            {
-                "material_code": i.material_code,
-                "material_name": i.material_name,
-                "material_spec": i.material_spec,
-                "material_unit": i.unit,
-                "ordered_quantity": str(i.ordered_quantity),
-                "unit_price": str(i.unit_price),
-                "total_amount": str(i.total_price),
-                "received_quantity": str(i.received_quantity),
-                "outstanding_quantity": str(i.outstanding_quantity),
-                "required_date": to_api_isoformat(i.required_date) if i.required_date else None,
-                "notes": i.notes,
-            }
-            for i in items
-        ]
+        price_type = str(getattr(order, "price_type", None) or "")
+        items_data = []
+        for i in items:
+            _excl, _tax, inclusive = split_stored_line_amount(
+                i.total_price,
+                i.tax_rate,
+                price_type,
+                amount_places,
+                stored="exclusive",
+            )
+            inclusive_unit = ""
+            if price_type == "tax_inclusive" and getattr(i, "display_unit_price", None) is not None:
+                inclusive_unit = fmt_price(i.display_unit_price)
+            items_data.append(
+                {
+                    "material_code": i.material_code,
+                    "material_name": i.material_name,
+                    "material_spec": i.material_spec,
+                    "material_unit": i.unit,
+                    "ordered_quantity": fmt_qty(i.ordered_quantity),
+                    "unit_price": fmt_price(i.unit_price),
+                    "tax_inclusive_unit_price": inclusive_unit,
+                    "tax_inclusive_amount": fmt_amount(inclusive),
+                    "tax_exclusive_amount": fmt_amount(i.total_price),
+                    "total_amount": fmt_amount(i.total_price),
+                    "received_quantity": fmt_qty(i.received_quantity),
+                    "outstanding_quantity": fmt_qty(i.outstanding_quantity),
+                    "required_date": to_api_isoformat(i.required_date) if i.required_date else None,
+                    "notes": i.notes,
+                }
+            )
         header_required_date = (
             to_api_isoformat(order.delivery_date) if order.delivery_date else None
         )
@@ -2420,7 +2458,8 @@ class DocumentPrintService:
                     or buyer.id
                 ).strip()
         status_label = self._resolve_print_document_status(i18n, order.status)
-        return {
+        fee_rows = await self._purchase_order_fee_print_rows(order, fmt_amount)
+        payload: Dict[str, Any] = {
             "document_type": "purchase_order",
             "code": order.order_code,
             "order_name": getattr(order, "order_name", None) or order.order_code,
@@ -2431,12 +2470,50 @@ class DocumentPrintService:
             "order_date": to_api_isoformat(order.order_date) if order.order_date else None,
             "delivery_date": header_required_date,
             "required_date": header_required_date,
-            "total_amount": str(order.total_amount),
+            "total_quantity": fmt_qty(order.total_quantity),
+            "total_amount": fmt_amount(order.total_amount),
+            "tax_inclusive_amount": fmt_amount(order.net_amount),
             "status": status_label,
             "status_code": order.status,
             "created_at": to_api_isoformat(order.created_at) if order.created_at else None,
             "items": items_data,
         }
+        if fee_rows:
+            payload["fee_details"] = fee_rows
+            payload["total_fee_amount"] = fmt_amount(order.total_fee_amount)
+        return payload
+
+    async def _purchase_order_fee_print_rows(
+        self,
+        order: PurchaseOrder,
+        fmt_amount: Any,
+    ) -> list[Dict[str, Any]]:
+        """费用行只取订单已保存的 fee_details，不用行上分摊 JSON。"""
+        raw = getattr(order, "fee_details", None)
+        if not isinstance(raw, list) or not raw:
+            return []
+        rows: list[Dict[str, Any]] = []
+        for fee in raw:
+            if not isinstance(fee, dict):
+                continue
+            bearer = str(fee.get("bearer") or "").strip()
+            if bearer == "our_side":
+                bearer_label = "我方"
+            elif bearer == "counterparty":
+                bearer_label = "对方"
+            else:
+                bearer_label = bearer
+            rows.append(
+                {
+                    "type": await _resolve_print_dictionary_label(
+                        order.tenant_id, "FEE_TYPE", fee.get("type")
+                    ),
+                    "amount": fmt_amount(fee.get("amount")),
+                    "bearer": bearer_label,
+                    "notes": str(fee.get("notes") or ""),
+                }
+            )
+        return rows
 
     async def _resolve_print_reviewer_name(
         self,
@@ -2648,7 +2725,107 @@ class DocumentPrintService:
             if application.created_at
             else None,
             "items": items_data,
+            "print_count": int(getattr(application, "print_count", 0) or 0) + 1,
         }
+
+    _OTHER_EXPENSE_COUNTERPARTY_LABELS = {
+        "none": "无",
+        "customer": "客户",
+        "supplier": "供应商",
+        "employee": "职员",
+        "other": "其他",
+    }
+
+    async def _format_other_expense_data(
+        self, expense: Any, i18n: PrintLocalization
+    ) -> Dict[str, Any]:
+        """格式化其他费用支出。打印次数是已记录次数加一，此处不写库。"""
+        from apps.kuaicaiwu.models.other_voucher import OtherExpenseLine
+        from core.utils.amount_precision import format_business_amount
+        from infra.services.business_config_service import BusinessConfigService
+
+        amount_places = await BusinessConfigService().get_amount_decimal_places(
+            expense.tenant_id
+        )
+
+        def _amount(value: Any) -> str:
+            return format_business_amount(value, amount_places)
+
+        lines = (
+            await OtherExpenseLine.filter(
+                tenant_id=expense.tenant_id, other_expense_id=expense.id
+            )
+            .order_by("line_no")
+            .all()
+        )
+        items_data = [
+            {
+                "line_no": line.line_no,
+                "category_name": line.category_name or "",
+                "description": line.description or "",
+                "amount": _amount(line.amount),
+                "payee_name": line.payee_name or "",
+            }
+            for line in lines
+        ]
+        kind = str(getattr(expense, "counterparty_kind", None) or "").strip()
+        status_raw = str(getattr(expense, "status", None) or "")
+        return {
+            "document_type": "other_expense",
+            "code": expense.expense_code,
+            "business_date": to_api_isoformat(expense.business_date)
+            if expense.business_date
+            else None,
+            "counterparty_name": expense.counterparty_name or "",
+            "counterparty_account_name": expense.counterparty_account_name or "",
+            "counterparty_bank_name": expense.counterparty_bank_name or "",
+            "counterparty_bank_account": expense.counterparty_bank_account or "",
+            "counterparty_kind": self._OTHER_EXPENSE_COUNTERPARTY_LABELS.get(kind, kind),
+            "department_name": expense.department_name or "",
+            "payment_method": expense.payment_method or "",
+            "total_amount": _amount(expense.total_amount),
+            "status": self._FINANCE_PAYMENT_STATUS_LABELS.get(
+                status_raw, self._resolve_print_document_status(i18n, status_raw)
+            ),
+            "status_code": status_raw,
+            "notes": expense.notes or "",
+            "created_by_name": getattr(expense, "created_by_name", None) or "",
+            "reviewer_name": await self._resolve_print_reviewer_name(
+                tenant_id=expense.tenant_id,
+                entity_type="other_expense",
+                entity_id=expense.id,
+                fallback=expense.reviewer_name,
+            ),
+            "items": items_data,
+            "print_count": int(getattr(expense, "print_count", 0) or 0) + 1,
+        }
+
+    async def record_successful_print(
+        self, tenant_id: int, document_type: str, document_id: int
+    ) -> int:
+        """打印按钮成功唤起浏览器打印后，次数加一。预览生成不调用。"""
+        from tortoise.expressions import F
+
+        if document_type == "payment_application":
+            model = PaymentApplication
+            missing = "付款申请不存在"
+        elif document_type == "other_expense":
+            from apps.kuaicaiwu.models.other_voucher import OtherExpense
+
+            model = OtherExpense
+            missing = "其他费用支出不存在"
+        else:
+            raise ValidationError("该单据不记录打印次数")
+        exists = await model.filter(
+            tenant_id=tenant_id, id=document_id, deleted_at__isnull=True
+        ).exists()
+        if not exists:
+            raise NotFoundError(f"{missing}: {document_id}")
+        await model.filter(
+            tenant_id=tenant_id, id=document_id, deleted_at__isnull=True
+        ).update(print_count=F("print_count") + 1)
+        fresh = await model.get(tenant_id=tenant_id, id=document_id)
+        return int(fresh.print_count or 0)
 
     _FINANCE_PAYMENT_SOURCE_TYPE_LABELS = {
         "payable": "应付单",

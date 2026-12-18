@@ -893,6 +893,32 @@ class PurchaseInvoiceService(AppBaseService[PurchaseInvoice]):
             payload["invoice_amount"] = amount_excl
             payload["tax_amount"] = tax_amount
             payload["total_amount"] = total_amount
+            provided_fields = invoice_data.model_fields_set
+            if (
+                "payment_terms_days" not in provided_fields
+                or "payment_due_date" not in provided_fields
+            ):
+                from apps.kuaicaiwu.services.purchase_invoice_payment_due import (
+                    suggest_purchase_invoice_payment,
+                )
+
+                source_ids = list(getattr(invoice_data, "source_ids", None) or [])
+                if not source_ids and getattr(invoice_data, "source_id", None):
+                    source_ids = [int(invoice_data.source_id)]
+                terms, due = await suggest_purchase_invoice_payment(
+                    tenant_id,
+                    supplier_id=invoice_data.supplier_id,
+                    source_type=str(getattr(invoice_data, "source_type", None) or ""),
+                    source_ids=source_ids,
+                    ledger_posting_mode=invoice_data.ledger_posting_mode,
+                    invoice_date=invoice_data.invoice_date,
+                    settlement_closing_date=invoice_data.settlement_closing_date,
+                    from_partner_statement=bool(getattr(invoice_data, "partner_statement_ids", None)),
+                )
+                if "payment_terms_days" not in provided_fields:
+                    payload["payment_terms_days"] = terms
+                if "payment_due_date" not in provided_fields:
+                    payload["payment_due_date"] = due
             payload["discount_amount"] = Decimal(str(payload.get("discount_amount") or 0))
             if not getattr(invoice_data, "adjust_payable", False):
                 payload["adjust_payable"] = False

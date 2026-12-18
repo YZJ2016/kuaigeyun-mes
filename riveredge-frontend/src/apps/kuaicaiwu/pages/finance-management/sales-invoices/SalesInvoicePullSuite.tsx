@@ -63,6 +63,7 @@ import {
 } from '../../../../../components/uni-pull-query';
 import { loadFinancePullCandidatePage } from '../shared/loadFinancePullCandidatePage';
 import { useTranslation } from 'react-i18next';
+import { publishCustomPageTitle } from '../../../../../utils/customPageTitle';
 import dayjs from 'dayjs';
 import { getKuaicaiwuDocumentAction } from '../../../constants/documentActionRegistry';
 import {
@@ -154,6 +155,11 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
+  const createTabTitle = t('app.kuaicaiwu.invoice.documentTitle.create');
+  useEffect(() => {
+    if (!pageMode) return;
+    publishCustomPageTitle(location.pathname, location.search, createTabTitle);
+  }, [pageMode, location.pathname, location.search, createTabTitle]);
   const invoiceTypeOptions = useMemo(() => getChineseInvoiceTypeOptions(t), [t]);
   const [pullSubmitting, setPullSubmitting] = useState(false);
   const [pullPreviewData, setPullPreviewData] = useState<SalesInvoicePullPreview | null>(null);
@@ -1257,7 +1263,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
           onClick={leaveInvoiceFormPage}
         />
         <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {t('app.kuaizhizao.menu.finance-management.sales-invoices.new')}
+          {t('app.kuaicaiwu.invoice.documentTitle.create')}
         </Typography.Title>
       </Space>
       {/* 发票登记 / 取单一步建成草稿，没有「先存草稿」：只留主按钮 */}
@@ -1312,12 +1318,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
                 layout="vertical"
                 {...financeFormGridProps}
               >
-                <ProFormText
-                  name="source_code"
-                  label={t(`${P}.form.sourceCode`)}
-                  readonly
-                  colProps={financeColFifth}
-                />
+                <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionBasic')}</Typography.Title>
                 <ProFormText
                   name="invoice_number"
                   label={t('app.kuaicaiwu.invoice.col.invoiceNumber')}
@@ -1329,6 +1330,18 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
                   label={t(`${P}.col.invoiceType`)}
                   options={invoiceTypeOptions}
                   rules={[{ required: true, message: t(`${P}.form.selectInvoiceType`) }]}
+                  colProps={financeColFifth}
+                />
+                <ProFormItem label={t('app.kuaicaiwu.common.customer')} colProps={financeColFifth}>
+                  <Input disabled value={pullPreviewData.customer_name || ''} placeholder="—" />
+                </ProFormItem>
+                <ProFormSelect
+                  name="ledger_posting_mode"
+                  label={t('app.kuaicaiwu.partnerStatement.ledgerPostingMode')}
+                  tooltip={t(`${P}.form.ledgerPostingModePullHint`)}
+                  options={ledgerPostingModeOptions}
+                  disabled
+                  rules={[{ required: true }]}
                   colProps={financeColFifth}
                 />
                 <ProFormDatePicker
@@ -1347,16 +1360,10 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
                   fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
                   colProps={financeColFifth}
                 />
-                <ProFormItem label={t('app.kuaicaiwu.common.customer')} colProps={financeColFifth}>
-                  <Input disabled value={pullPreviewData.customer_name || ''} placeholder="—" />
-                </ProFormItem>
-                <ProFormSelect
-                  name="ledger_posting_mode"
-                  label={t('app.kuaicaiwu.partnerStatement.ledgerPostingMode')}
-                  tooltip={t(`${P}.form.ledgerPostingModePullHint`)}
-                  options={ledgerPostingModeOptions}
-                  disabled
-                  rules={[{ required: true }]}
+                <ProFormText
+                  name="source_code"
+                  label={t(`${P}.form.sourceCode`)}
+                  readonly
                   colProps={financeColFifth}
                 />
                 <PurchaseDepartmentFormField
@@ -1364,6 +1371,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
                   loading={departmentOptionsLoading}
                   colProps={financeColFifth}
                 />
+                <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionAmount')}</Typography.Title>
                 <ProFormSelect
                   name="tax_rate"
                   label={t(`${P}.form.taxRate`)}
@@ -1423,6 +1431,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
                   colProps={financeColFifth}
                   fieldProps={{ precision: 2, style: { width: '100%' } }}
                 />
+                <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionFace')}</Typography.Title>
                 <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 2 }} colProps={financeColFull} />
                 {canConcurrentReceipt ? (
                   <>
@@ -1483,6 +1492,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
               scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
               {...financeFormGridProps}
             >
+        <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionBasic')}</Typography.Title>
         <ProFormSelect
           name="customer_id"
           label={t('app.kuaicaiwu.common.customer')}
@@ -1539,6 +1549,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
           fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
           colProps={financeColHalf}
         />
+        <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionAmount')}</Typography.Title>
         <ProFormSelect
           name="tax_rate"
           label={t(`${P}.form.taxRate`)}
@@ -1555,6 +1566,7 @@ function SalesInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, ref
           fieldProps={{ precision: 2, style: { width: '100%' } }}
           colProps={financeColHalf}
         />
+        <Typography.Title level={5}>{t('app.kuaicaiwu.invoice.form.sectionFace')}</Typography.Title>
         <ProFormText
           name="partner_tax_no"
           label={t(`${P}.col.partnerTaxNo`)}

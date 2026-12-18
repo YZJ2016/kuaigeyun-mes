@@ -212,6 +212,10 @@ async def list_purchase_orders(
     pending_my_review: Optional[bool] = Query(
         None, description="仅当前用户待审批的采购订单"
     ),
+    lifecycle_stage: Optional[str] = Query(
+        None,
+        description="履约页签：已确认、执行中、账款发票、已完成。草稿和审核页签仍用 status",
+    ),
     current_user: CurrentUser = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant)
 ):
@@ -250,6 +254,7 @@ async def list_purchase_orders(
         include_items=include_items,
         column_filters=column_filters,
         pending_my_review=pending_my_review,
+        lifecycle_stage=lifecycle_stage,
     )
 
     result = await PurchaseService().list_purchase_orders(tenant_id, params, current_user=current_user)

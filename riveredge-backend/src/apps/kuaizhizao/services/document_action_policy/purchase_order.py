@@ -160,6 +160,7 @@ def derive_purchase_order_capabilities(
     has_downstream: bool = False,
     has_revoke_blocking_downstream: Optional[bool] = None,
     has_pending_change: bool = False,
+    has_confirmed_receipt: bool = False,
     has_returnable: bool = False,
     has_prepayment_payment: bool = False,
     has_prepayment_application: bool = False,
@@ -331,6 +332,8 @@ def derive_purchase_order_capabilities(
         create_change_reason = "purchase_order.create_change.not_allowed"
     elif not has_items:
         create_change_reason = "purchase_order.create_change.no_items"
+    elif has_confirmed_receipt:
+        create_change_reason = "purchase_order.create_change.received"
     else:
         create_change_allowed = True
         create_change_reason = None
@@ -386,6 +389,7 @@ def assert_purchase_order_capability(
     has_downstream: bool = False,
     has_revoke_blocking_downstream: Optional[bool] = None,
     has_pending_change: bool = False,
+    has_confirmed_receipt: bool = False,
     has_returnable: bool = False,
     has_prepayment_payment: bool = False,
     has_prepayment_application: bool = False,
@@ -406,6 +410,7 @@ def assert_purchase_order_capability(
         has_downstream=has_downstream,
         has_revoke_blocking_downstream=has_revoke_blocking_downstream,
         has_pending_change=has_pending_change,
+        has_confirmed_receipt=has_confirmed_receipt,
         has_returnable=has_returnable,
         has_prepayment_payment=has_prepayment_payment,
         has_prepayment_application=has_prepayment_application,

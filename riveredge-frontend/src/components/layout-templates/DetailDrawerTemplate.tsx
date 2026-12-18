@@ -108,6 +108,8 @@ export interface DetailDrawerTemplateProps<T extends Record<string, any> = Recor
   timeline?: ReactNode;
   timelineTitle?: ReactNode;
   timelineVisible?: boolean;
+  /** 操作记录区块之前的内容，不随操作记录开关隐藏 */
+  beforeTimeline?: ReactNode;
 
   /** 兼容：仅标题区 + Descriptions（请逐步改为 basic + detailDrawerDescriptionItems） */
   dataSource?: T | null;
@@ -241,6 +243,7 @@ export const DetailDrawerTemplate = <T extends Record<string, any> = Record<stri
   timeline,
   timelineTitle,
   timelineVisible,
+  beforeTimeline,
   dataSource,
   columns = [],
   column = 3,
@@ -473,6 +476,7 @@ export const DetailDrawerTemplate = <T extends Record<string, any> = Record<stri
           {collaborationSection}
         </>
       )}
+      {beforeTimeline}
       {showTimeline ? (
         <DetailDrawerSection titleAccent title={resolvedTimelineTitle}>
           {timeline}

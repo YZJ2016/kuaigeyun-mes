@@ -223,7 +223,7 @@ export function buildPurchaseOrderLifecycleValueEnum(
 export function resolvePurchaseOrderListLifecycleParams(
   searchFormValues?: Record<string, unknown> | null,
   params?: Record<string, unknown> | null,
-): { status?: string; review_status?: string; pending_my_review?: boolean } {
+): { status?: string; review_status?: string; pending_my_review?: boolean; lifecycle_stage?: string } {
   const stage = resolveListLifecycleStageFromSearch(searchFormValues, params);
   if (!stage) {
     return {};
@@ -233,7 +233,7 @@ export function resolvePurchaseOrderListLifecycleParams(
 
 export function mapPurchaseOrderLifecycleStageToApiParams(
   stage: string,
-): { status?: string; review_status?: string; pending_my_review?: boolean } {
+): { status?: string; review_status?: string; pending_my_review?: boolean; lifecycle_stage?: string } {
   const normalized = normalizeStageName(stage);
   switch (normalized) {
     case '草稿':
@@ -245,13 +245,10 @@ export function mapPurchaseOrderLifecycleStageToApiParams(
     case '已审核':
       return { status: 'AUDITED' };
     case '已确认':
-      return { status: 'CONFIRMED' };
     case '执行中':
-      return { status: 'IN_PROGRESS' };
     case '账款发票':
-      return { status: 'IN_PROGRESS' };
     case '已完成':
-      return { status: 'COMPLETED' };
+      return { lifecycle_stage: normalized };
     case '已驳回':
       return { review_status: 'REJECTED' };
     case '已取消':
@@ -541,6 +538,7 @@ export function resolvePurchaseOrderListApiParams(
   };
 
   const lifecycleMapped = resolvePurchaseOrderListLifecycleParams(searchFormValues, params);
+  if (lifecycleMapped.lifecycle_stage) apiParams.lifecycle_stage = lifecycleMapped.lifecycle_stage;
   if (lifecycleMapped.status) apiParams.status = lifecycleMapped.status;
   if (lifecycleMapped.review_status) apiParams.review_status = lifecycleMapped.review_status;
   if (lifecycleMapped.pending_my_review) apiParams.pending_my_review = true;

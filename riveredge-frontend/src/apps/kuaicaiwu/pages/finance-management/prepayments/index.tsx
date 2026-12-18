@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
-import { ProFormMoney, ProFormSelect, ProFormDatePicker, ProFormTextArea } from '@ant-design/pro-components';
+import { ProFormMoney, ProFormSelect } from '@ant-design/pro-components';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { App, Button, Tabs } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
-import dayjs from 'dayjs';
-import { FormModalTemplate, MultiTabListPageTemplate, MODAL_CONFIG, type StatCard } from '../../../../../components/layout-templates';
+import { FormModalTemplate, ListPageTemplate, MultiTabListPageTemplate, MODAL_CONFIG, type StatCard } from '../../../../../components/layout-templates';
 import { UniTable } from '../../../../../components/uni-table';
 import { UniTableStackedPrimaryCell } from '../../../../../components/uni-table/stackedPrimaryColumn';
 import { MarkerTag } from '../../../../../constants/statusBadges';
@@ -14,20 +13,15 @@ import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../../../kuaizhiz
 import { apiRequest } from '../../../../../services/api';
 import { receiptService, type ReceiptListParams } from '../../../services/finance/receipt';
 import { paymentService, type PaymentListParams } from '../../../services/finance/payment';
-import { bankAccountService, type BankAccount } from '../../../services/finance/bank-account';
 import { prepaymentService } from '../../../services/finance/prepayment';
 import { receivableService } from '../../../services/finance/receivable';
 import { payableService } from '../../../services/finance/payable';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { formatSettlementType } from '../../../utils/financeUiLabels';
-import { buildVoucherStatusEnum, assertBankAccountForPaymentMethod, getPaymentMethodOptions, BANK_TRANSFER_PAYMENT_METHOD } from '../../../utils/financeSharedOptions';
-import {
-  LedgerAccountFormFields,
-  resolveLedgerAccountNote,
-} from '../../../components/LedgerAccountFormFields';
-import { formatDateTime } from '../../../../../utils/format';
-import { normalizeDocumentAttachments } from '../../../../kuaizhizao/utils/documentAttachments';
-import DocumentAttachmentsField from '../../../../kuaizhizao/components/DocumentAttachmentsField';
+import { buildVoucherStatusEnum } from '../../../utils/financeSharedOptions';
+import { receiptCreatePath, type ReceiptCopySeedState } from '../receipts/receiptPaths';
+import { paymentCreatePath, type PaymentCopySeedState } from '../payments/paymentPaths';
 import type { TFunction } from 'i18next';
 import {
   FINANCE_DOC_PINNED_STATUS_FIELD,
@@ -48,16 +42,24 @@ type PrepaymentRow = Record<string, unknown>;
 const P = 'app.kuaicaiwu.prepayment';
 const PREPAYMENT_RESOURCE = 'kuaicaiwu:prepayment';
 
-const prepaymentTag = (type: string | undefined, t: TFunction) => {
-  const label = formatSettlementType(type, t);
+const prepaymentTag = (type: string | undefined, t: TFunction, side: 'receipt' | 'payment') => {
   if (type === 'prepayment') {
+    const label = t(
+      side === 'receipt'
+        ? 'app.kuaicaiwu.receipt.settlementType.prepayment'
+        : 'app.kuaicaiwu.payment.settlementType.prepayment',
+    );
     return <MarkerTag color="processing">{label}</MarkerTag>;
   }
-  return <MarkerTag>{label}</MarkerTag>;
+  return <MarkerTag>{formatSettlementType(type, t)}</MarkerTag>;
 };
 
 const PrepaymentsPage: React.FC = () => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const sideParam = searchParams.get('side');
+  const side = sideParam === 'receipt' || sideParam === 'payment' ? sideParam : null;
   const { message: messageApi } = App.useApp();
   const queryClient = useQueryClient();
   const customerBalanceRef = useRef<ActionType>();
@@ -71,9 +73,6 @@ const PrepaymentsPage: React.FC = () => {
   const [paymentSubTab, setPaymentSubTab] = useState('summary');
   const [applyReceiptVisible, setApplyReceiptVisible] = useState(false);
   const [applyPaymentVisible, setApplyPaymentVisible] = useState(false);
-  const [createReceiptVisible, setCreateReceiptVisible] = useState(false);
-  const [createPaymentVisible, setCreatePaymentVisible] = useState(false);
-  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [selectedReceipt, setSelectedReceipt] = useState<PrepaymentRow | null>(null);
   const [selectedPayment, setSelectedPayment] = useState<PrepaymentRow | null>(null);
   const [receivableOptions, setReceivableOptions] = useState<{ label: string; value: number; remaining: number }[]>([]);
@@ -81,8 +80,6 @@ const PrepaymentsPage: React.FC = () => {
   const [customerOptions, setCustomerOptions] = useState<{ label: string; value: number }[]>([]);
   const [supplierOptions, setSupplierOptions] = useState<{ label: string; value: number }[]>([]);
   const prepaymentPerms = useResourcePermissions(PREPAYMENT_RESOURCE);
-  const paymentMethodOptions = useMemo(() => getPaymentMethodOptions(t), [t]);
-
   const { data: balances } = useQuery({
     queryKey: ['prepaymentBalances'],
     queryFn: () => prepaymentService.getBalances(),
@@ -92,13 +89,11 @@ const PrepaymentsPage: React.FC = () => {
     let cancelled = false;
     (async () => {
       try {
-        const [customerRes, supplierRes, bankRes] = await Promise.all([
+        const [customerRes, supplierRes] = await Promise.all([
           apiRequest<unknown>('/apps/master-data/supply-chain/customers', { params: { limit: 1000, is_active: true } }),
           apiRequest<unknown>('/apps/master-data/supply-chain/suppliers', { params: { limit: 1000, is_active: true } }),
-          bankAccountService.list({ skip: 0, limit: 500, is_active: true }), // API le=500
         ]);
         if (cancelled) return;
-        setBankAccounts(bankRes?.data || []);
         const mapOptions = (res: unknown) => {
           const list = Array.isArray(res) ? res : (res as { data?: unknown[]; items?: unknown[] })?.data ?? (res as { items?: unknown[] })?.items ?? [];
           return (Array.isArray(list) ? list : []).map((row: { id: number; name?: string; customer_name?: string; supplier_name?: string; code?: string }) => ({
@@ -121,23 +116,28 @@ const PrepaymentsPage: React.FC = () => {
   }, []);
 
   const statCards: StatCard[] = useMemo(
-    () => [
-      {
-        key: 'customer',
-        title: t(`${P}.statCustomerTotal`),
-        value: balances?.total_customer_prepayment ?? 0,
-        precision: 2,
-        prefix: '¥',
-      },
-      {
-        key: 'supplier',
-        title: t(`${P}.statSupplierTotal`),
-        value: balances?.total_supplier_prepayment ?? 0,
-        precision: 2,
-        prefix: '¥',
-      },
-    ],
-    [balances, t],
+    () => {
+      const cards: StatCard[] = [
+        {
+          key: 'customer',
+          title: t(`${P}.statCustomerTotal`),
+          value: balances?.total_customer_prepayment ?? 0,
+          precision: 2,
+          prefix: '¥',
+        },
+        {
+          key: 'supplier',
+          title: t(`${P}.statSupplierTotal`),
+          value: balances?.total_supplier_prepayment ?? 0,
+          precision: 2,
+          prefix: '¥',
+        },
+      ];
+      if (side === 'receipt') return cards.filter((card) => card.key === 'customer');
+      if (side === 'payment') return cards.filter((card) => card.key === 'supplier');
+      return cards;
+    },
+    [balances, side, t],
   );
 
   const balanceColumns: ProColumns<PrepaymentRow>[] = useMemo(
@@ -265,7 +265,7 @@ const PrepaymentsPage: React.FC = () => {
       dataIndex: 'settlement_type',
       ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
       hideInSearch: true,
-      render: (_, r) => prepaymentTag(String(r.settlement_type ?? 'normal'), t),
+      render: (_, r) => prepaymentTag(String(r.settlement_type ?? 'normal'), t, 'receipt'),
     },
     {
       title: t('common.status'),
@@ -408,7 +408,7 @@ const PrepaymentsPage: React.FC = () => {
       dataIndex: 'settlement_type',
       ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
       hideInSearch: true,
-      render: (_, r) => prepaymentTag(String(r.settlement_type ?? 'normal'), t),
+      render: (_, r) => prepaymentTag(String(r.settlement_type ?? 'normal'), t, 'payment'),
     },
     {
       title: t('common.status'),
@@ -483,7 +483,13 @@ const PrepaymentsPage: React.FC = () => {
         key="create-prepayment-receipt"
         type="primary"
         icon={<PlusOutlined />}
-        onClick={() => setCreateReceiptVisible(true)}
+        onClick={() =>
+          navigate(receiptCreatePath(), {
+            state: {
+              receiptCopySeed: { settlement_type: 'prepayment' },
+            } satisfies ReceiptCopySeedState,
+          })
+        }
       >
         {t(`${P}.createPreReceipt`)}
       </Button>
@@ -493,7 +499,13 @@ const PrepaymentsPage: React.FC = () => {
         key="create-prepayment-payment"
         type="primary"
         icon={<PlusOutlined />}
-        onClick={() => setCreatePaymentVisible(true)}
+        onClick={() =>
+          navigate(paymentCreatePath(), {
+            state: {
+              paymentCopySeed: { settlement_type: 'prepayment' },
+            } satisfies PaymentCopySeedState,
+          })
+        }
       >
         {t(`${P}.createPrePayment`)}
       </Button>
@@ -534,7 +546,7 @@ const PrepaymentsPage: React.FC = () => {
                           ...listParams,
                         });
                         return {
-                          data: (res?.items || []) as PrepaymentRow[],
+                          data: (res?.items || []) as unknown as PrepaymentRow[],
                           total: res?.total || 0,
                           success: true,
                         };
@@ -575,7 +587,7 @@ const PrepaymentsPage: React.FC = () => {
                       try {
                         const res = await receiptService.listReceipts(apiParams);
                         return {
-                          data: (res?.items || []) as PrepaymentRow[],
+                          data: (res?.items || []) as unknown as PrepaymentRow[],
                           total: res?.total || 0,
                           success: true,
                         };
@@ -626,7 +638,7 @@ const PrepaymentsPage: React.FC = () => {
                           ...listParams,
                         });
                         return {
-                          data: (res?.items || []) as PrepaymentRow[],
+                          data: (res?.items || []) as unknown as PrepaymentRow[],
                           total: res?.total || 0,
                           success: true,
                         };
@@ -667,7 +679,7 @@ const PrepaymentsPage: React.FC = () => {
                       try {
                         const res = await paymentService.listPayments(apiParams);
                         return {
-                          data: (res?.items || []) as PrepaymentRow[],
+                          data: (res?.items || []) as unknown as PrepaymentRow[],
                           total: res?.total || 0,
                           success: true,
                         };
@@ -692,21 +704,33 @@ const PrepaymentsPage: React.FC = () => {
     messageApi,
     paymentColumns,
     paymentSubTab,
+    navigate,
     prepaymentPerms.canCreate,
     receiptColumns,
     receiptSubTab,
     t,
   ]);
 
-  return (
-    <>
+  const visibleTabs = side ? tabs.filter((tab) => tab.key === side) : tabs;
+  const listBody = visibleTabs.length === 1
+    ? (
+      <ListPageTemplate statCards={statCards}>
+        {visibleTabs[0].children}
+      </ListPageTemplate>
+    )
+    : (
       <MultiTabListPageTemplate
         statCards={statCards}
         activeTabKey={activeTab}
         onTabChange={setActiveTab}
         preserveMounted
-        tabs={tabs}
+        tabs={visibleTabs}
       />
+    );
+
+  return (
+    <>
+      {listBody}
 
       <FormModalTemplate
         title={t(`${P}.convertReceipt`)}
@@ -782,129 +806,6 @@ const PrepaymentsPage: React.FC = () => {
         />
       </FormModalTemplate>
 
-      <FormModalTemplate
-        title={t(`${P}.createPreReceipt`)}
-        open={createReceiptVisible}
-        onClose={() => setCreateReceiptVisible(false)}
-        width={MODAL_CONFIG.STANDARD_WIDTH}
-        initialValues={{
-          receipt_date: dayjs(),
-          payment_method: BANK_TRANSFER_PAYMENT_METHOD,
-          settlement_type: 'prepayment',
-        }}
-        onFinish={async (values) => {
-          try {
-            assertBankAccountForPaymentMethod(values.payment_method, values.bank_account_id, t);
-          } catch (e: unknown) {
-            messageApi.warning((e as Error).message);
-            return false;
-          }
-          await receiptService.create({
-            customer_id: values.customer_id,
-            customer_name: customerOptions.find((o) => o.value === values.customer_id)?.label || '',
-            total_amount: values.total_amount,
-            receipt_date: formatDateTime(values.receipt_date || dayjs(), 'YYYY-MM-DD'),
-            payment_method: values.payment_method,
-            bank_account_id: values.bank_account_id,
-            bank_account: resolveLedgerAccountNote(bankAccounts, values.bank_account_id, values.bank_account),
-            settlement_type: 'prepayment',
-            notes: values.notes,
-            attachments: normalizeDocumentAttachments(values.attachments),
-          });
-          messageApi.success(t(`${P}.createPreReceiptSuccess`));
-          reloadBalanceTables();
-          receiptRef.current?.reload();
-          setCreateReceiptVisible(false);
-          setActiveTab('receipt');
-          setReceiptSubTab('detail');
-          return true;
-        }}
-      >
-        <ProFormSelect
-          name="customer_id"
-          label={t('app.kuaicaiwu.common.customer')}
-          rules={[{ required: true }]}
-          options={customerOptions}
-          showSearch
-        />
-        <ProFormDatePicker
-          name="receipt_date"
-          label={t(`${P}.col.receiptDate`)}
-          rules={[{ required: true }]}
-          fieldProps={{ style: { width: '100%' } }}
-        />
-        <ProFormMoney name="total_amount" label={t(`${P}.col.receiptAmount`)} min={0.01} rules={[{ required: true }]} />
-        <ProFormSelect name="payment_method" label={t('app.kuaicaiwu.receipt.col.paymentMethod')} options={paymentMethodOptions} rules={[{ required: true }]} />
-        <LedgerAccountFormFields
-          accounts={bankAccounts}
-          accountLabel={t('app.kuaicaiwu.receipt.bankAccount')}
-          noteLabel={t('app.kuaicaiwu.receipt.bankAccountNote')}
-        />
-        <ProFormTextArea name="notes" label={t('common.remark')} />
-        <DocumentAttachmentsField name="attachments" />
-      </FormModalTemplate>
-
-      <FormModalTemplate
-        title={t(`${P}.createPrePayment`)}
-        open={createPaymentVisible}
-        onClose={() => setCreatePaymentVisible(false)}
-        width={MODAL_CONFIG.STANDARD_WIDTH}
-        initialValues={{
-          payment_date: dayjs(),
-          payment_method: BANK_TRANSFER_PAYMENT_METHOD,
-          settlement_type: 'prepayment',
-        }}
-        onFinish={async (values) => {
-          try {
-            assertBankAccountForPaymentMethod(values.payment_method, values.bank_account_id, t);
-          } catch (e: unknown) {
-            messageApi.warning((e as Error).message);
-            return false;
-          }
-          await paymentService.create({
-            supplier_id: values.supplier_id,
-            supplier_name: supplierOptions.find((o) => o.value === values.supplier_id)?.label || '',
-            total_amount: values.total_amount,
-            payment_date: formatDateTime(values.payment_date || dayjs(), 'YYYY-MM-DD'),
-            payment_method: values.payment_method,
-            bank_account_id: values.bank_account_id,
-            bank_account: resolveLedgerAccountNote(bankAccounts, values.bank_account_id, values.bank_account),
-            settlement_type: 'prepayment',
-            notes: values.notes,
-            attachments: normalizeDocumentAttachments(values.attachments),
-          });
-          messageApi.success(t(`${P}.createPrePaymentSuccess`));
-          reloadBalanceTables();
-          paymentRef.current?.reload();
-          setCreatePaymentVisible(false);
-          setActiveTab('payment');
-          setPaymentSubTab('detail');
-          return true;
-        }}
-      >
-        <ProFormSelect
-          name="supplier_id"
-          label={t('app.kuaicaiwu.common.supplier')}
-          rules={[{ required: true }]}
-          options={supplierOptions}
-          showSearch
-        />
-        <ProFormDatePicker
-          name="payment_date"
-          label={t(`${P}.col.paymentDate`)}
-          rules={[{ required: true }]}
-          fieldProps={{ style: { width: '100%' } }}
-        />
-        <ProFormMoney name="total_amount" label={t(`${P}.col.paymentAmount`)} min={0.01} rules={[{ required: true }]} />
-        <ProFormSelect name="payment_method" label={t('app.kuaicaiwu.payment.col.paymentMethod')} options={paymentMethodOptions} rules={[{ required: true }]} />
-        <LedgerAccountFormFields
-          accounts={bankAccounts}
-          accountLabel={t('app.kuaicaiwu.payment.outBankAccount')}
-          noteLabel={t('app.kuaicaiwu.payment.outAccountNote')}
-        />
-        <ProFormTextArea name="notes" label={t('common.remark')} />
-        <DocumentAttachmentsField name="attachments" />
-      </FormModalTemplate>
     </>
   );
 };

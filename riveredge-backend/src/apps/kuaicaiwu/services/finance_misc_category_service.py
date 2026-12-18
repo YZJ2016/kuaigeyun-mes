@@ -1,4 +1,4 @@
-"""收支类别主数据服务"""
+"""其他收支类别：收入、支出各一个数据字典。"""
 
 from __future__ import annotations
 
@@ -6,72 +6,107 @@ from typing import Any, Dict, List, Literal, Optional
 
 from tortoise.expressions import Q
 
-from apps.common.audit_actor import apply_create_audit, apply_update_audit
-from apps.kuaicaiwu.models.finance_misc_category import (
-    MiscExpenseCategory,
-    MiscIncomeCategory,
-)
-from core.utils.timezone_utils import now_utc, resolve_business_datetime
+from core.models.data_dictionary import DataDictionary
+from core.models.dictionary_item import DictionaryItem
+from core.schemas.dictionary_item import DictionaryItemCreate, DictionaryItemUpdate
+from core.services.data.data_dictionary_service import DataDictionaryService
 from infra.exceptions.exceptions import NotFoundError, ValidationError
-from infra.models.user import User
 
 Kind = Literal["income", "expense"]
 
+INCOME_DICTIONARY_CODE = "FINANCE_MISC_INCOME_CATEGORY"
+EXPENSE_DICTIONARY_CODE = "FINANCE_MISC_EXPENSE_CATEGORY"
+_LABEL_MAX = 100
+
+# 字典尚无项时写入的预置。与单据列表首次打开时的类别一致。
 DEFAULT_MISC_INCOME_CATEGORIES: tuple[dict[str, Any], ...] = (
-    {"code": "GOVT_SUBSIDY", "name": "政府补助", "sort_order": 10},
-    {"code": "SCRAP_SALE", "name": "废品变卖", "sort_order": 20},
-    {"code": "INTEREST", "name": "利息收入", "sort_order": 30},
-    {"code": "RENT_INCOME", "name": "租赁收入", "sort_order": 40},
-    {"code": "OTHER_INCOME", "name": "其他收入", "sort_order": 900},
+    {"code": "OI-INT", "name": "利息收入", "sort_order": 1},
+    {"code": "OI-INV", "name": "投资收益", "sort_order": 2},
+    {"code": "OI-FX", "name": "汇兑收益", "sort_order": 3},
+    {"code": "OI-OV", "name": "盘盈收入", "sort_order": 4},
+    {"code": "OI-OTH", "name": "其他收入", "sort_order": 5},
 )
 
 DEFAULT_MISC_EXPENSE_CATEGORIES: tuple[dict[str, Any], ...] = (
-    {"code": "OFFICE", "name": "办公费", "sort_order": 10},
-    {"code": "TRAVEL", "name": "差旅费", "sort_order": 20},
-    {"code": "ENTERTAIN", "name": "业务招待费", "sort_order": 30},
-    {"code": "WELFARE", "name": "福利费", "sort_order": 40},
-    {"code": "OTHER_EXPENSE", "name": "其他支出", "sort_order": 900},
+    {"code": "OE-FEE", "name": "银行手续费", "sort_order": 1},
+    {"code": "OE-FINE", "name": "罚款及滞纳金", "sort_order": 2},
+    {"code": "OE-DON", "name": "捐赠支出", "sort_order": 3},
+    {"code": "OE-LOSS", "name": "盘亏损失", "sort_order": 4},
+    {"code": "OE-OTH", "name": "其他支出", "sort_order": 5},
 )
 
 
+class ActiveMiscCategory:
+    """单据校验用的类别快照。字典项没有默认科目列，不从旧类别表回读。"""
+
+    def __init__(self, code: str, name: str):
+        self.code = code
+        self.name = name
+        self.default_gl_account_code = None
+
+
 class FinanceMiscCategoryService:
-    def _model(self, kind: Kind):
+    def dictionary_code(self, kind: Kind) -> str:
         if kind == "income":
-            return MiscIncomeCategory
-        return MiscExpenseCategory
+            return INCOME_DICTIONARY_CODE
+        if kind == "expense":
+            return EXPENSE_DICTIONARY_CODE
+        raise ValidationError(f"不支持的类别类型: {kind}")
 
     def _default_catalog(self, kind: Kind) -> tuple[dict[str, Any], ...]:
         if kind == "income":
             return DEFAULT_MISC_INCOME_CATEGORIES
         return DEFAULT_MISC_EXPENSE_CATEGORIES
 
-    async def ensure_default_categories(self, tenant_id: int, kind: Kind, user: User) -> int:
-        """租户该方向尚无类别时写入产品预置项；已有数据则不改动。"""
-        Model = self._model(kind)
-        exists = await Model.filter(tenant_id=tenant_id, deleted_at__isnull=True).exists()
+    async def _dictionary(self, tenant_id: int, kind: Kind) -> DataDictionary:
+        code = self.dictionary_code(kind)
+        dictionary = await DataDictionaryService.ensure_system_dictionary_exists(tenant_id, code)
+        if dictionary is None:
+            raise ValidationError(f"数据字典 {code} 不存在")
+        return dictionary
+
+    def _to_row(self, item: DictionaryItem) -> Dict[str, Any]:
+        return {
+            "id": item.id,
+            "code": item.value,
+            "name": item.label,
+            "is_active": item.is_active,
+            "default_gl_account_code": None,
+            "sort_order": item.sort_order,
+        }
+
+    async def ensure_default_categories(self, tenant_id: int, kind: Kind, user: Any = None) -> int:
+        """该方向字典尚无项时写入预置；已有项不改。"""
+        del user
+        dictionary = await self._dictionary(tenant_id, kind)
+        exists = await DictionaryItem.filter(
+            tenant_id=tenant_id,
+            dictionary_id=dictionary.id,
+            deleted_at__isnull=True,
+        ).exists()
         if exists:
             return 0
         created = 0
         for item in self._default_catalog(kind):
-            await self.create_category(tenant_id, kind, dict(item), user)
+            await self.create_category(tenant_id, kind, dict(item), user=None)
             created += 1
         return created
 
     async def _allocate_category_code(self, tenant_id: int, kind: Kind) -> str:
-        Model = self._model(kind)
-        prefix = "OI" if kind == "income" else "OE"
-        rows = await Model.filter(tenant_id=tenant_id, deleted_at__isnull=True).values_list(
-            "code", flat=True
-        )
+        dictionary = await self._dictionary(tenant_id, kind)
+        prefix = "OI-" if kind == "income" else "OE-"
+        rows = await DictionaryItem.filter(
+            tenant_id=tenant_id,
+            dictionary_id=dictionary.id,
+            deleted_at__isnull=True,
+            value__startswith=prefix,
+        ).values_list("value", flat=True)
         max_seq = 0
         for raw in rows:
-            code = str(raw or "")
-            if not code.startswith(prefix):
-                continue
-            suffix = code[len(prefix) :]
+            suffix = str(raw or "")[len(prefix) :]
             if suffix.isdigit():
                 max_seq = max(max_seq, int(suffix))
-        return f"{prefix}{max_seq + 1:04d}"
+        return f"{prefix}{max_seq + 1:03d}"
 
     async def list_categories(
         self,
@@ -81,68 +116,78 @@ class FinanceMiscCategoryService:
         keyword: Optional[str] = None,
         is_active: Optional[bool] = None,
         ensure_defaults: bool = False,
-        user: Optional[User] = None,
+        user: Any = None,
     ) -> List[Dict[str, Any]]:
-        if ensure_defaults and user is not None:
+        if ensure_defaults:
             await self.ensure_default_categories(tenant_id, kind, user)
-        Model = self._model(kind)
-        q = Model.filter(tenant_id=tenant_id, deleted_at__isnull=True)
+        dictionary = await self._dictionary(tenant_id, kind)
+        q = DictionaryItem.filter(
+            tenant_id=tenant_id,
+            dictionary_id=dictionary.id,
+            deleted_at__isnull=True,
+        )
         if is_active is not None:
             q = q.filter(is_active=is_active)
         kw = (keyword or "").strip()
         if kw:
-            q = q.filter(Q(code__icontains=kw) | Q(name__icontains=kw))
-        rows = await q.order_by("sort_order", "code")
-        return [
-            {
-                "id": r.id,
-                "code": r.code,
-                "name": r.name,
-                "is_active": r.is_active,
-                "default_gl_account_code": r.default_gl_account_code,
-                "sort_order": r.sort_order,
-            }
-            for r in rows
-        ]
+            q = q.filter(Q(value__icontains=kw) | Q(label__icontains=kw))
+        rows = await q.order_by("sort_order", "value")
+        return [self._to_row(row) for row in rows]
 
-    async def get_active_by_code(self, tenant_id: int, kind: Kind, code: str):
-        Model = self._model(kind)
-        row = await Model.get_or_none(
+    async def get_active_by_code(self, tenant_id: int, kind: Kind, code: str) -> ActiveMiscCategory:
+        dictionary = await self._dictionary(tenant_id, kind)
+        row = await DictionaryItem.get_or_none(
             tenant_id=tenant_id,
-            code=code.strip(),
+            dictionary_id=dictionary.id,
+            value=code.strip(),
             deleted_at__isnull=True,
             is_active=True,
         )
         if not row:
             raise ValidationError(f"类别 {code} 不存在或已停用")
+        return ActiveMiscCategory(code=row.value, name=row.label)
+
+    async def _item_in_kind(self, tenant_id: int, kind: Kind, category_id: int) -> DictionaryItem:
+        dictionary = await self._dictionary(tenant_id, kind)
+        row = await DictionaryItem.get_or_none(
+            tenant_id=tenant_id,
+            dictionary_id=dictionary.id,
+            id=category_id,
+            deleted_at__isnull=True,
+        )
+        if not row:
+            raise NotFoundError("类别不存在")
         return row
 
     async def create_category(
-        self, tenant_id: int, kind: Kind, payload: Dict[str, Any], user: User
+        self, tenant_id: int, kind: Kind, payload: Dict[str, Any], user: Any = None
     ) -> Dict[str, Any]:
-        Model = self._model(kind)
+        del user
         name = str(payload.get("name") or "").strip()
         if not name:
             raise ValidationError("名称必填")
+        if len(name) > _LABEL_MAX:
+            raise ValidationError(f"类别名称不能超过{_LABEL_MAX}个字")
+        dictionary = await self._dictionary(tenant_id, kind)
         code = str(payload.get("code") or "").strip()
         if not code:
             code = await self._allocate_category_code(tenant_id, kind)
-        exists = await Model.filter(
-            tenant_id=tenant_id, code=code, deleted_at__isnull=True
-        ).exists()
-        if exists:
-            raise ValidationError(f"类别编码 {code} 已存在")
-        row = Model(
-            tenant_id=tenant_id,
-            code=code,
-            name=name,
-            is_active=bool(payload.get("is_active", True)),
-            default_gl_account_code=(payload.get("default_gl_account_code") or None),
-            sort_order=int(payload.get("sort_order") or 0),
+        item = await DataDictionaryService.create_item(
+            tenant_id,
+            DictionaryItemCreate(
+                dictionary_uuid=str(dictionary.uuid),
+                label=name,
+                value=code,
+                sort_order=int(payload.get("sort_order") or 0),
+                is_active=bool(payload.get("is_active", True)),
+            ),
         )
-        apply_create_audit(row, user)
-        await row.save()
-        return {"id": row.id, "code": row.code, "name": row.name}
+        await DataDictionaryService._clear_dictionary_cache(
+            tenant_id,
+            dictionary_code=dictionary.code,
+            dictionary_uuid=str(dictionary.uuid),
+        )
+        return self._to_row(item)
 
     async def update_category(
         self,
@@ -150,35 +195,47 @@ class FinanceMiscCategoryService:
         kind: Kind,
         category_id: int,
         payload: Dict[str, Any],
-        user: User,
+        user: Any = None,
     ) -> Dict[str, Any]:
-        Model = self._model(kind)
-        row = await Model.get_or_none(
-            tenant_id=tenant_id, id=category_id, deleted_at__isnull=True
-        )
-        if not row:
-            raise NotFoundError("类别不存在")
-        if "name" in payload and payload["name"] is not None:
-            row.name = str(payload["name"]).strip()
-        if "is_active" in payload and payload["is_active"] is not None:
-            row.is_active = bool(payload["is_active"])
-        if "default_gl_account_code" in payload:
-            row.default_gl_account_code = payload.get("default_gl_account_code") or None
-        if "sort_order" in payload and payload["sort_order"] is not None:
-            row.sort_order = int(payload["sort_order"])
-        apply_update_audit(row, user)
-        await row.save()
-        return {"id": row.id, "code": row.code, "name": row.name}
+        del user
+        row = await self._item_in_kind(tenant_id, kind, category_id)
+        data: Dict[str, Any] = {}
+        if payload.get("name") is not None:
+            name = str(payload.get("name") or "").strip()
+            if not name:
+                raise ValidationError("名称必填")
+            if len(name) > _LABEL_MAX:
+                raise ValidationError(f"类别名称不能超过{_LABEL_MAX}个字")
+            data["label"] = name
+        if payload.get("code"):
+            data["value"] = str(payload["code"]).strip()
+        if payload.get("is_active") is not None:
+            data["is_active"] = bool(payload["is_active"])
+        if payload.get("sort_order") is not None:
+            data["sort_order"] = int(payload["sort_order"])
+        if data:
+            row = await DataDictionaryService.update_item(
+                tenant_id,
+                str(row.uuid),
+                DictionaryItemUpdate(**data),
+            )
+            await row.fetch_related("dictionary")
+            await DataDictionaryService._clear_dictionary_cache(
+                tenant_id,
+                dictionary_code=row.dictionary.code,
+                dictionary_uuid=str(row.dictionary.uuid),
+            )
+        return self._to_row(row)
 
     async def delete_category(
-        self, tenant_id: int, kind: Kind, category_id: int, user: User
+        self, tenant_id: int, kind: Kind, category_id: int, user: Any = None
     ) -> None:
-        Model = self._model(kind)
-        row = await Model.get_or_none(
-            tenant_id=tenant_id, id=category_id, deleted_at__isnull=True
+        del user
+        row = await self._item_in_kind(tenant_id, kind, category_id)
+        await row.fetch_related("dictionary")
+        await DataDictionaryService.delete_item(tenant_id, str(row.uuid))
+        await DataDictionaryService._clear_dictionary_cache(
+            tenant_id,
+            dictionary_code=row.dictionary.code,
+            dictionary_uuid=str(row.dictionary.uuid),
         )
-        if not row:
-            raise NotFoundError("类别不存在")
-        row.deleted_at = resolve_business_datetime()
-        apply_update_audit(row, user)
-        await row.save()

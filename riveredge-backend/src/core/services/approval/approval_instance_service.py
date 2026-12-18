@@ -19,6 +19,7 @@ from loguru import logger
 from core.models.approval_history import ApprovalHistory
 
 from tortoise.exceptions import IntegrityError
+from tortoise.transactions import in_transaction
 from tortoise.expressions import Q, RawSQL
 
 from core.models.approval_instance import ApprovalInstance
@@ -130,6 +131,7 @@ class ApprovalInstanceService:
             "urge": "催办",
             "timeout_escalate": "超时升级",
             "condition_route": "条件分支",
+            "taskless_closed": "残留待审关闭",
             "unknown": "未知操作",
         }
         return labels.get(key, labels["unknown"])
@@ -177,32 +179,34 @@ class ApprovalInstanceService:
                 data.data if isinstance(data.data, dict) else {},
                 process_code=process.code,
             )
-            approval_instance = ApprovalInstance(
-                tenant_id=tenant_id,
-                process=process,
-                title=data.title,
-                content=data.content,
-                data=instance_data,
-                status="pending",
-                submitter_id=user_id,
-                submitted_at=resolve_business_datetime(),
-                process_version=getattr(process, "published_version", None) or 1,
-            )
-            await approval_instance.save()
+            async with in_transaction():
+                approval_instance = ApprovalInstance(
+                    tenant_id=tenant_id,
+                    process=process,
+                    title=data.title,
+                    content=data.content,
+                    data=instance_data,
+                    status="pending",
+                    submitter_id=user_id,
+                    submitted_at=resolve_business_datetime(),
+                    process_version=getattr(process, "published_version", None) or 1,
+                )
+                await approval_instance.save()
 
-            # 同步推进到首个待办节点并创建任务（不依赖 Taskiq Worker）
-            await ApprovalInstanceService.bootstrap_instance_workflow(
-                tenant_id, approval_instance
-            )
+                # 同步推进到首个待办节点并创建任务（不依赖 Taskiq Worker）。
+                # 审批人解析失败与本次保存同一事务，异常退出则实例不提交。
+                await ApprovalInstanceService.bootstrap_instance_workflow(
+                    tenant_id, approval_instance
+                )
 
-            await ApprovalInstanceService._create_approval_history(
-                tenant_id=tenant_id,
-                approval_instance_id=approval_instance.id,
-                action="submit",
-                action_by=user_id,
-                from_node="start",
-                to_node=approval_instance.current_node,
-            )
+                await ApprovalInstanceService._create_approval_history(
+                    tenant_id=tenant_id,
+                    approval_instance_id=approval_instance.id,
+                    action="submit",
+                    action_by=user_id,
+                    from_node="start",
+                    to_node=approval_instance.current_node,
+                )
 
             if send_notification:
                 ApprovalInstanceService.notify_approval_submitted(

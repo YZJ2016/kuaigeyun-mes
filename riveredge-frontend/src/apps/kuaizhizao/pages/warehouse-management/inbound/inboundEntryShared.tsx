@@ -16,6 +16,7 @@ import {
   canPickUsersForDisplay,
   canReadUserDirectory,
   formatUserDisplayLabel,
+  personDepartmentFromUser,
 } from '../../../../../utils/userDisplay';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 
@@ -56,6 +57,12 @@ function displayItemToUser(item: UserDisplayItem): User {
     created_at: '',
     updated_at: '',
     department_uuid: item.department_uuid ?? undefined,
+    department: item.department_uuid
+      ? {
+          uuid: item.department_uuid,
+          name: String(item.department_name ?? ''),
+        }
+      : undefined,
   };
 }
 
@@ -65,7 +72,12 @@ type InboundReceiverOption = {
   value: number;
   name: string;
   uuid?: string;
+  /** 来自本次选人结果；合成的回显项没有这项 */
+  departmentKnown?: boolean;
+  department?: { uuid?: string; name?: string; code?: string } | null;
 };
+
+export type InboundReceiverPersonDepartment = { uuid?: string; name?: string; code?: string } | null;
 
 function userOptionFromUser(user: User): InboundReceiverOption | null {
   const id = Number(user.id);
@@ -76,6 +88,8 @@ function userOptionFromUser(user: User): InboundReceiverOption | null {
     value: id,
     name: name || String(id),
     uuid: user.uuid || undefined,
+    departmentKnown: true,
+    department: personDepartmentFromUser(user),
   };
 }
 
@@ -112,7 +126,9 @@ export function resolveInboundConfirmReceiverFromDetail(detail: Record<string, u
   return { id, name };
 }
 
-export function useInboundReceiverSelect() {
+export function useInboundReceiverSelect(options?: {
+  onPersonDepartment?: (department: InboundReceiverPersonDepartment) => void;
+}) {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
   const currentUser = useCurrentUser();
@@ -128,6 +144,7 @@ export function useInboundReceiverSelect() {
   const [receiverUuid, setReceiverUuid] = useState<string | undefined>();
   const [receiverOptions, setReceiverOptions] = useState<InboundReceiverOption[]>([]);
   const [receiverLoading, setReceiverLoading] = useState(false);
+  const onPersonDepartment = options?.onPersonDepartment;
 
   const applyUser = useCallback((id: number | undefined, name: string, uuid?: string) => {
     setReceiverId(id);
@@ -247,8 +264,11 @@ export function useInboundReceiverSelect() {
     (id: number) => {
       const picked = receiverSelectOptions.find((opt) => opt.value === id);
       applyUser(id, picked?.name || String(id), picked?.uuid);
+      if (picked?.departmentKnown) {
+        onPersonDepartment?.(picked.department ?? null);
+      }
     },
-    [applyUser, receiverSelectOptions],
+    [applyUser, onPersonDepartment, receiverSelectOptions],
   );
 
   /**

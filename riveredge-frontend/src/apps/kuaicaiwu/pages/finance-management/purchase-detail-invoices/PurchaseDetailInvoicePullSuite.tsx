@@ -5,9 +5,10 @@
  */
 import React, { useRef, useState, useEffect, useMemo, useCallback, forwardRef, useImperativeHandle, memo } from 'react';
 import type { ActionType } from '@ant-design/pro-components';
-import { Alert, App, Button, Empty, Modal, Form, Row, Col, Input, Space, Spin, Table, theme, Typography } from 'antd';
+import { Alert, App, Button, Empty, Modal, Form, Row, Col, Input, Space, Spin, theme, Typography } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { publishCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { formatApiErrorDetail } from '../../../../../services/api';
 import {
   purchaseInvoiceService,
@@ -41,6 +42,7 @@ import {
   financeColFull,
   financeFormGridProps,
 } from '../../../utils/financeFormLayout';
+import { suggestPurchaseInvoiceDueDate } from '../../../utils/purchaseInvoicePaymentDue';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import {
   UniPullQueryModal,
@@ -104,7 +106,11 @@ import {
   FINANCE_PULL_PREVIEW_FORM_CLASS,
 } from '../shared/financePullPreviewLayout';
 import '../shared/financePullPreview.less';
-import { buildPurchaseDetailInvoicePullLineColumns } from '../shared/purchaseDetailInvoicePullLineColumns';
+import { AdaptiveScrollDetailTable } from '../../../../../components/uni-table-detail/UniTableDetail';
+import {
+  PURCHASE_DETAIL_INVOICE_LINE_TABLE_WIDTH,
+  buildPurchaseDetailInvoicePullLineColumns,
+} from '../shared/purchaseDetailInvoicePullLineColumns';
 import dayjs from 'dayjs';
 import { getKuaicaiwuDocumentAction } from '../../../constants/documentActionRegistry';
 import DocumentAttachmentsField from '../../../../kuaizhizao/components/DocumentAttachmentsField';
@@ -123,7 +129,7 @@ import {
 import { bankAccountService, type BankAccount } from '../../../services/finance/bank-account';
 import { purchaseInvoiceCapabilityReasonMessage } from '../../../utils/purchaseInvoiceCapabilityMessages';
 import { collectPurchaseStatementPullSourceIds } from '../../../utils/partnerStatementInvoicePull';
-import { formatDateTime, formatCurrencyAmount, formatAmount, formatQuantity } from '../../../../../utils/format';
+import { EMPTY_VALUE_PLACEHOLDER, formatDateTime, formatCurrencyAmount, formatAmount, formatQuantity } from '../../../../../utils/format';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import {
@@ -236,6 +242,11 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
   );
   const navigate = useNavigate();
   const location = useLocation();
+  const createTabTitle = t('app.kuaicaiwu.invoice.documentTitle.create');
+  useEffect(() => {
+    if (!pageMode) return;
+    publishCustomPageTitle(location.pathname, location.search, createTabTitle);
+  }, [pageMode, location.pathname, location.search, createTabTitle]);
   /** 页签表单形态：/new 即取单新建（预览结果由取单弹窗经 location.state 交过来），本套件没有空白登记 */
   const pullDraft = pageMode && location.pathname === financeCreatePath(PURCHASE_DETAIL_INVOICE_ROUTE)
     ? readFinancePullDraft<PurchaseInvoicePullPreview>(location.state)
@@ -1018,6 +1029,10 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
           department_id: departmentPayload.department_id,
           department_name: departmentPayload.department_name,
           ledger_posting_mode: pullLedgerMode,
+          payment_terms_days: values.payment_terms_days ?? null,
+          payment_due_date: values.payment_due_date
+            ? formatDateTime(values.payment_due_date, 'YYYY-MM-DD')
+            : null,
           source_type: pullPreviewKind,
           source_id: createSourceIds[0],
           source_ids:
@@ -1373,6 +1388,14 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
       invoice_date: invoiceDay,
       settlement_closing_date: invoiceDay,
       ledger_posting_mode: ledgerMode,
+      payment_terms_days: pullPreviewData.payment_terms_days ?? undefined,
+      payment_due_date: suggestPurchaseInvoiceDueDate({
+        termsDays: pullPreviewData.payment_terms_days,
+        ledgerPostingMode: ledgerMode,
+        invoiceDate: invoiceDay,
+        settlementClosingDate: invoiceDay,
+        fromPartnerStatement: pullPartnerStatementIdsRef.current.length > 0,
+      }),
       ...deptDefaults,
       invoice_type: '增值税专用发票',
       tax_rate: taxRate,
@@ -1684,8 +1707,12 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
         headerInvoiceNumber: String(pullInvoiceNumberWatch ?? '').trim(),
         syncPullReceiptSumToInvoiceForm,
         formatMoney: formatPullMoney,
-        formatPercent: (rate) => (rate != null && Number.isFinite(Number(rate)) ? `${Number(rate)}%` : '-'),
-        formatQty: (qty) => (qty != null && Number(qty) > 0 ? formatQuantity(qty) : '-'),
+        formatPercent: (rate) => (
+          rate != null && Number.isFinite(Number(rate)) ? `${Number(rate)}%` : EMPTY_VALUE_PLACEHOLDER
+        ),
+        formatQty: (qty) => (
+          qty != null && Number.isFinite(Number(qty)) ? formatQuantity(qty) : EMPTY_VALUE_PLACEHOLDER
+        ),
       }),
     [
       t,
@@ -1734,7 +1761,7 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
           onClick={leaveInvoiceFormPage}
         />
         <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
-          {t('app.kuaizhizao.menu.finance-management.purchase-detail-invoices.new')}
+          {t('app.kuaicaiwu.invoice.documentTitle.create')}
         </Typography.Title>
       </Space>
       {/* 取单一步建成草稿，没有「先存草稿」：只留主按钮 */}
@@ -1950,6 +1977,18 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
                   rules={[{ required: true, message: t(`${P}.form.invoiceTypeRequired`) }]}
                   colProps={financeColFifth}
                 />
+                <ProFormItem label={t('app.kuaicaiwu.common.supplier')} colProps={financeColFifth}>
+                  <Input disabled value={pullPreviewData.supplier_name || ''} placeholder="—" />
+                </ProFormItem>
+                <ProFormSelect
+                  name="ledger_posting_mode"
+                  label={t('app.kuaicaiwu.partnerStatement.ledgerPostingMode')}
+                  tooltip={t(`${P}.form.ledgerPostingModePullHint`)}
+                  options={ledgerPostingModeOptions}
+                  disabled
+                  rules={[{ required: true }]}
+                  colProps={financeColFifth}
+                />
                 <ProFormDatePicker
                   name="invoice_date"
                   label={t('app.kuaicaiwu.common.invoiceDate')}
@@ -1966,16 +2005,17 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
                   fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
                   colProps={financeColFifth}
                 />
-                <ProFormItem label={t('app.kuaicaiwu.common.supplier')} colProps={financeColFifth}>
-                  <Input disabled value={pullPreviewData.supplier_name || ''} placeholder="—" />
-                </ProFormItem>
-                <ProFormSelect
-                  name="ledger_posting_mode"
-                  label={t('app.kuaicaiwu.partnerStatement.ledgerPostingMode')}
-                  tooltip={t(`${P}.form.ledgerPostingModePullHint`)}
-                  options={ledgerPostingModeOptions}
-                  disabled
-                  rules={[{ required: true }]}
+                <ProFormDigit
+                  name="payment_terms_days"
+                  label={t(`${P}.col.paymentTermsDays`)}
+                  min={0}
+                  fieldProps={{ precision: 0, style: { width: '100%' } }}
+                  colProps={financeColFifth}
+                />
+                <ProFormDatePicker
+                  name="payment_due_date"
+                  label={t(`${P}.col.paymentDueDate`)}
+                  fieldProps={{ style: { width: '100%' }, format: 'YYYY-MM-DD' }}
                   colProps={financeColFifth}
                 />
                 <PurchaseDepartmentFormField
@@ -2043,13 +2083,15 @@ function PurchaseDetailInvoicePullSuite({ listActionRef, pageMode }, ref) {
                         {t(`${P}.pull.detailTitle`)}
                       </Typography.Paragraph>
                       {(pullPreviewData.detail_lines?.length ?? 0) > 0 ? (
-                        <div className={FINANCE_PULL_PREVIEW_DETAIL_TABLE_CLASS}>
-                          <Table<PullReceiptFinanceDetailLine>
+                        <div className={`${FINANCE_PULL_PREVIEW_DETAIL_TABLE_CLASS} uni-table-detail`} style={{ marginBottom: 0 }}>
+                          <AdaptiveScrollDetailTable
+                            className="uni-detail-table"
                             size="small"
+                            totalWidth={PURCHASE_DETAIL_INVOICE_LINE_TABLE_WIDTH}
+                            rowCount={(pullPreviewData.detail_lines ?? []).length}
                             dataSource={pullPreviewData.detail_lines as PullReceiptFinanceDetailLine[]}
                             rowKey={pullReceiptDetailLineRowKey}
                             pagination={false}
-                            scroll={{ x: 2256, y: 260 }}
                             rowSelection={{
                               selectedRowKeys: pullReceiptSelectedIdsAsRowKeys(pullReceiptSelectedIds),
                               onChange: (keys) => {

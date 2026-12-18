@@ -60,12 +60,8 @@ async def maybe_auto_generate_payable_for_purchase_invoice(
     if total <= 0:
         return None, None
 
-    from apps.kuaicaiwu.services.finance_due_date import resolve_partner_due_date
-
     biz_date = getattr(invoice, "invoice_date", None) or to_site_date(resolve_business_datetime())
-    due = await resolve_partner_due_date(
-        tenant_id, "supplier", int(invoice.supplier_id), biz_date
-    )
+    due = getattr(invoice, "payment_due_date", None)
     payable = await _payable_service.create_payable(
         tenant_id=tenant_id,
         payable_data=PayableCreate(
@@ -149,12 +145,8 @@ async def maybe_create_discount_adjustment_payable_for_purchase_invoice(
     if not await _business_config.check_node_enabled(tenant_id, "payable"):
         return None, None
 
-    from apps.kuaicaiwu.services.finance_due_date import resolve_partner_due_date
-
     biz_date = getattr(invoice, "invoice_date", None) or to_site_date(resolve_business_datetime())
-    due = await resolve_partner_due_date(
-        tenant_id, "supplier", int(invoice.supplier_id), biz_date
-    )
+    due = getattr(invoice, "payment_due_date", None)
     payable = await _payable_service.create_payable(
         tenant_id=tenant_id,
         payable_data=PayableCreate(

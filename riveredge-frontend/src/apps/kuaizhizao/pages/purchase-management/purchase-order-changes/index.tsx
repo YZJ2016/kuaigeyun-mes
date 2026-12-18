@@ -207,6 +207,7 @@ const PurchaseOrderChangesPage: React.FC = () => {
   const [sourcePurchaseOrderLoading, setSourcePurchaseOrderLoading] = useState(false);
   const commitAfterSaveRef = useRef(false);
   const [changePricing, setChangePricing] = useState<OrderChangeItemsTablePricing | undefined>();
+  const [loadedPriceType, setLoadedPriceType] = useState<'tax_inclusive' | 'tax_exclusive' | undefined>();
   const [impactOpen, setImpactOpen] = useState(false);
   const [impactLoading, setImpactLoading] = useState(false);
   const [impactData, setImpactData] = useState<Awaited<ReturnType<typeof previewPurchaseOrderChangeImpact>> | null>(null);
@@ -268,6 +269,11 @@ const PurchaseOrderChangesPage: React.FC = () => {
   const hydratePurchaseOrderChangeEditForm = useCallback(async (full: PurchaseOrderChange) => {
     setEditingId(full.id!);
     setEditingStatus(full.status ?? null);
+    setLoadedPriceType(
+      full.source_price_type === 'tax_inclusive' || full.source_price_type === 'tax_exclusive'
+        ? full.source_price_type
+        : undefined,
+    );
     setSourcePurchaseOrder(null);
     setSourcePurchaseOrderLoading(
       full.source_order_id != null && Number(full.source_order_id) > 0,
@@ -1269,6 +1275,12 @@ const PurchaseOrderChangesPage: React.FC = () => {
                     editable
                     onChange={setEditItems}
                     pricing={changePricing}
+                    purchasePriceType={
+                      sourcePurchaseOrder?.price_type === 'tax_inclusive'
+                      || sourcePurchaseOrder?.price_type === 'tax_exclusive'
+                        ? sourcePurchaseOrder.price_type
+                        : loadedPriceType
+                    }
                   />
                   <ProFormTextArea name="notes" label={t('common.remark')} fieldProps={{ rows: 3 }} />
                 </DetailDrawerSection>
@@ -1537,7 +1549,15 @@ const PurchaseOrderChangesPage: React.FC = () => {
                   style={{ marginBottom: 12 }}
                 />
               ) : null}
-              <OrderChangeItemsTable items={filterOrderChangeItemsWithContent(detail.items)} />
+              <OrderChangeItemsTable
+                items={filterOrderChangeItemsWithContent(detail.items)}
+                purchasePriceType={
+                  detail.source_price_type === 'tax_inclusive'
+                  || detail.source_price_type === 'tax_exclusive'
+                    ? detail.source_price_type
+                    : undefined
+                }
+              />
             </>
           ) : undefined
         }

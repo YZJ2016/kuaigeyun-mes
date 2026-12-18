@@ -1037,6 +1037,20 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
         ),
       },
       {
+        title: t('app.kuaizhizao.purchaseOrder.col.orderCode'),
+        dataIndex: 'purchaseOrderCode',
+        width: 140,
+        render: (_: unknown, field: FormListFieldData) => (
+          <Form.Item shouldUpdate style={{ margin: 0 }}>
+            {() =>
+              String(
+                formRef.current?.getFieldValue(['pull_lines', field.name, 'purchaseOrderCode']) || '',
+              ).trim()
+            }
+          </Form.Item>
+        ),
+      },
+      {
         title: t(`${P}.pullLines.col.sourceCode`),
         dataIndex: 'sourceCode',
         width: 160,

@@ -6,6 +6,8 @@ import {
 } from '../apps/master-data/utils/materialConversionType';
 import {
   parseMaterialUnitsConfig,
+  convertFromBaseQuantity,
+  convertToBaseQuantity,
   resolveUnitToBaseFactor,
   type MaterialScenario,
 } from './materialScenarioUnit';
@@ -130,12 +132,10 @@ export function syncDualQuantitiesFixed(params: {
 
   if (changed === 'primary' && Number.isFinite(qty) && qty > 0) {
     let baseQty = qty;
-    if (lineUnit === auxUnit) {
-      baseQty = qty * factor;
-    } else if (lineUnit !== base) {
-      baseQty = qty * factor;
+    if (lineUnit === auxUnit || lineUnit !== base) {
+      baseQty = convertToBaseQuantity(material, qty, auxUnit);
     }
-    const nextAux = baseQty / factor;
+    const nextAux = convertFromBaseQuantity(material, baseQty, auxUnit);
     if (Number.isFinite(nextAux) && nextAux > 0) {
       value.aux_quantity = nextAux;
     }
@@ -147,7 +147,7 @@ export function syncDualQuantitiesFixed(params: {
   }
 
   if (changed === 'aux' && Number.isFinite(auxQty) && auxQty > 0) {
-    const baseQty = auxQty * factor;
+    const baseQty = convertToBaseQuantity(material, auxQty, auxUnit);
     value.quantity = baseQty;
     value.material_unit = base;
     value.unit_conversion_rate = factor;
