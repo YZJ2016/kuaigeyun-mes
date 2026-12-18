@@ -51,6 +51,29 @@ export function FinanceVoucherRelationLinks({
     }
   }
 
+  if (isRefund && kind === 'payment' && (record.linked_source_documents?.length ?? 0) > 0) {
+    const returns = record.linked_source_documents!.filter((doc) => doc.source_type === 'purchase_return');
+    if (returns.length) {
+      blocks.push(
+        <div key="purchase-returns">
+          <Typography.Text type="secondary">{t('app.kuaizhizao.purchaseReturn.entityName')}</Typography.Text>
+          <div>
+            <Space size={8} wrap>
+              {returns.map((doc) => (
+                <Typography.Link
+                  key={doc.id}
+                  onClick={() => linkHandlers.openSourceDocument?.(doc)}
+                >
+                  {doc.code || `#${doc.id}`}
+                </Typography.Link>
+              ))}
+            </Space>
+          </div>
+        </div>,
+      );
+    }
+  }
+
   if (isRefund) {
     const sources =
       record.source_vouchers && record.source_vouchers.length > 0

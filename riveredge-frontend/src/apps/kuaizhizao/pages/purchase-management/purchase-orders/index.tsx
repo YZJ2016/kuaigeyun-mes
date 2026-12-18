@@ -572,6 +572,16 @@ const PURCHASE_ORDER_LIST_PATH = '/apps/kuaizhizao/purchase-management/purchase-
 const PURCHASE_ORDER_CREATE_PATH = `${PURCHASE_ORDER_LIST_PATH}/new`;
 const purchaseOrderEditPath = (id: number) => `${PURCHASE_ORDER_LIST_PATH}/${id}/edit`;
 
+const PURCHASE_ORDER_PUSH_TARGETS: Record<string, string | string[]> = {
+  'receipt-notice': 'receipt_notice',
+  receipt: 'purchase_receipt',
+  invoice: 'purchase_invoice',
+  prepayment: 'payment',
+  'incoming-inspection': 'incoming_inspection',
+  'purchase-return': 'purchase_return',
+  'purchase-order-change': 'purchase_order_change',
+};
+
 const PurchaseOrdersPage: React.FC = () => {
   const { t, i18n } = useTranslation();
   const { quantity: quantityDecimals, price: priceDecimals, amount: amountDecimals } = useNumericPrecision();
@@ -5768,15 +5778,7 @@ const PurchaseOrdersPage: React.FC = () => {
                     ? { type: 'purchase_order', id: Number(selectedOrderForToolbar.id) }
                     : null
                 }
-                pushTargets={{
-                  'receipt-notice': 'receipt_notice',
-                  receipt: 'purchase_receipt',
-                  invoice: 'purchase_invoice',
-                  prepayment: 'payment',
-                  'incoming-inspection': 'incoming_inspection',
-                  'purchase-return': 'purchase_return',
-                  'purchase-order-change': 'purchase_order_change',
-                }}
+                pushTargets={PURCHASE_ORDER_PUSH_TARGETS}
               />,
               <UniBatchMenuButton
                 key="purchase-order-submit"
@@ -6781,6 +6783,15 @@ const PurchaseOrdersPage: React.FC = () => {
         customFields={purchaseOrderListCustomFields}
         customFieldValues={purchaseOrderDetailCustomFieldValues}
         feeTypeOptions={feeTypeOptions}
+        push={
+          orderDetail?.id
+            ? {
+                sourceDocument: { type: 'purchase_order', id: Number(orderDetail.id) },
+                menuItems: buildToolbarPushMenuItems(orderDetail),
+                pushTargets: PURCHASE_ORDER_PUSH_TARGETS,
+              }
+            : null
+        }
         extra={
           orderDetail ? (
             <DetailDrawerActions

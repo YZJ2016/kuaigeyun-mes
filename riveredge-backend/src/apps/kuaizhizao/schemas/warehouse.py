@@ -1041,6 +1041,8 @@ class SalesDeliveryResponse(SalesDeliveryBase):
 class SalesDeliveryWithItemsResponse(SalesDeliveryResponse):
     """销售出库单详情响应（含明细）"""
     items: List["SalesDeliveryItemResponse"] = Field(default_factory=list, description="出库明细列表")
+    missing_receivable: bool = Field(False, description="已出库但按当前立账策略尚缺应收单")
+    missing_receivable_reason: Optional[str] = Field(None, description="缺应收说明")
 
 
 # === 销售出库单明细 ===

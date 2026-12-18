@@ -21,6 +21,7 @@ import { UniLifecycleStepper } from '../../../../../../components/uni-lifecycle'
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../../components/document-tracking-panel';
 import DocumentRelationDisplay, {
   type DocumentRelationData,
+  type DocumentRelationPushConfig,
 } from '../../../../../../components/document-relation-display';
 import { getDocumentRelations } from '../../../../services/document-relation';
 import { UniWorkflowActions } from '../../../../../../components/uni-workflow-actions';
@@ -137,6 +138,7 @@ export type PurchaseOrderDetailDrawerProps = {
   customFields?: CustomField[];
   customFieldValues?: Record<string, unknown>;
   feeTypeOptions?: Array<{ value?: string; label?: string }>;
+  push?: DocumentRelationPushConfig | null;
 };
 
 export const PurchaseOrderDetailReadonlyExtra: React.FC<{
@@ -248,6 +250,7 @@ export const PurchaseOrderDetailDrawer: React.FC<PurchaseOrderDetailDrawerProps>
   customFields = [],
   customFieldValues = {},
   feeTypeOptions = [],
+  push = null,
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -675,7 +678,7 @@ export const PurchaseOrderDetailDrawer: React.FC<PurchaseOrderDetailDrawerProps>
                 <div style={{ marginBottom: 8, fontWeight: 'bold' }}>
                   {t('app.kuaizhizao.purchaseOrder.executionDocuments')}
                 </div>
-                <DocumentRelationDisplay framed={false} relations={chainDocuments} />
+                <DocumentRelationDisplay framed={false} relations={chainDocuments} push={push} />
               </div>
             ) : null}
           </>

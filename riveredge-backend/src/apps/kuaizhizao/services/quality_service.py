@@ -335,6 +335,16 @@ class IncomingInspectionService(AppBaseService[IncomingInspection]):
             )
             await _ensure_inspection_material_unit(tenant_id, create_data)
             await _ensure_inspection_material_spec_model(tenant_id, create_data)
+            if create_data.get("receipt_notice_id") and not create_data.get("receipt_notice_code"):
+                from apps.kuaizhizao.models.receipt_notice import ReceiptNotice
+
+                rn = await ReceiptNotice.get_or_none(
+                    tenant_id=tenant_id,
+                    id=int(create_data["receipt_notice_id"]),
+                    deleted_at__isnull=True,
+                )
+                if rn:
+                    create_data["receipt_notice_code"] = rn.notice_code
 
             inspection = await IncomingInspection.create(
                 tenant_id=tenant_id,
@@ -402,6 +412,8 @@ class IncomingInspectionService(AppBaseService[IncomingInspection]):
             query = query.filter(material_id=filters['material_id'])
         if filters.get('purchase_receipt_id'):
             query = query.filter(purchase_receipt_id=filters['purchase_receipt_id'])
+        if filters.get('receipt_notice_id'):
+            query = query.filter(receipt_notice_id=filters['receipt_notice_id'])
         if filters.get('customer_material_registration_id'):
             query = query.filter(
                 customer_material_registration_id=filters['customer_material_registration_id']
@@ -417,6 +429,7 @@ class IncomingInspectionService(AppBaseService[IncomingInspection]):
                 "material_name",
                 "supplier_name",
                 "purchase_receipt_code",
+                "receipt_notice_code",
                 "purchase_order_code",
                 "customer_material_registration_code",
                 "outsource_material_receipt_code",

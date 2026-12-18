@@ -164,6 +164,12 @@ export function buildFinanceVoucherLinkHandlers(options: {
         options.navigate(
           `/apps/kuaizhizao/sales-management/sales-returns?highlight=${doc.id}`,
         );
+        return;
+      }
+      if (st === 'purchase_return') {
+        options.navigate(
+          `/apps/kuaizhizao/purchase-management/purchase-returns?highlight=${doc.id}`,
+        );
       }
     },
     createRefund: (kind, sourceId) => {

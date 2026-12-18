@@ -351,6 +351,22 @@ async def enrich_voucher_detail(
                     for row in returns
                     if row.get("id")
                 ]
+        elif kind == "payment":
+            from apps.kuaicaiwu.services.return_refund_bridge_service import ReturnRefundBridgeService
+
+            returns = await ReturnRefundBridgeService().list_purchase_returns_for_refund_payment(
+                tenant_id, voucher_id
+            )
+            if returns:
+                enriched["linked_source_documents"] = [
+                    {
+                        "source_type": "purchase_return",
+                        "id": int(row["id"]),
+                        "code": str(row.get("code") or row["id"]),
+                    }
+                    for row in returns
+                    if row.get("id")
+                ]
     else:
         enriched["linked_refund_vouchers"] = await _list_refund_voucher_refs(
             tenant_id, voucher_id, kind

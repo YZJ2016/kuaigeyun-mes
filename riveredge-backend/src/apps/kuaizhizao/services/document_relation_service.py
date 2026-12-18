@@ -1061,6 +1061,20 @@ class DocumentRelationService:
                     "status": pr.status if hasattr(pr, "status") else None,
                     "created_at": to_api_isoformat(pr.created_at) if pr.created_at else None,
                 })
+        inspections = await IncomingInspection.filter(
+            tenant_id=tenant_id,
+            receipt_notice_id=notice_id,
+            deleted_at__isnull=True,
+        ).order_by("id").limit(50)
+        for insp in inspections:
+            downstream.append({
+                "document_type": "incoming_inspection",
+                "document_id": insp.id,
+                "document_code": insp.inspection_code,
+                "document_name": getattr(insp, "material_name", None),
+                "status": insp.status if hasattr(insp, "status") else None,
+                "created_at": to_api_isoformat(insp.created_at) if insp.created_at else None,
+            })
         downstream.extend(
             await self._freight_orders_for_source(tenant_id, "receipt_notice", notice_id)
         )
@@ -1353,6 +1367,23 @@ class DocumentRelationService:
             return []
 
         upstream = []
+
+        # 关联收货通知单
+        if getattr(inspection, "receipt_notice_id", None):
+            rn = await ReceiptNotice.get_or_none(
+                tenant_id=tenant_id,
+                id=inspection.receipt_notice_id,
+                deleted_at__isnull=True,
+            )
+            if rn:
+                upstream.append({
+                    "document_type": "receipt_notice",
+                    "document_id": rn.id,
+                    "document_code": rn.notice_code,
+                    "document_name": None,
+                    "status": rn.status if hasattr(rn, "status") else None,
+                    "created_at": to_api_isoformat(rn.created_at) if rn.created_at else None,
+                })
 
         # 关联采购入库单
         if inspection.purchase_receipt_id:
@@ -2094,7 +2125,47 @@ class DocumentRelationService:
                         "status": py.status if hasattr(py, "status") else None,
                         "created_at": to_api_isoformat(py.created_at) if py.created_at else None,
                     })
+        if str(getattr(pv, "settlement_type", "") or "") == "refund":
+            from apps.kuaicaiwu.services.return_refund_bridge_service import ReturnRefundBridgeService
+
+            for row in await ReturnRefundBridgeService().list_purchase_returns_for_refund_payment(
+                tenant_id, payment_id
+            ):
+                if not row.get("id"):
+                    continue
+                upstream.append({
+                    "document_type": "purchase_return",
+                    "document_id": row["id"],
+                    "document_code": row.get("code"),
+                    "document_name": None,
+                    "status": row.get("status"),
+                    "created_at": None,
+                })
         return _dedupe_relation_documents(upstream)
+
+    async def _get_purchase_return_downstream(
+        self,
+        tenant_id: int,
+        return_id: int,
+    ) -> List[Dict[str, Any]]:
+        """采购退货下游：已生成的付款退款（沿现有入库/订单/发票到付款再到退款的来源，不新开关系类型）。"""
+        from apps.kuaicaiwu.services.return_refund_bridge_service import ReturnRefundBridgeService
+
+        rows = await ReturnRefundBridgeService().list_refund_payments_for_purchase_return(
+            tenant_id, return_id
+        )
+        return [
+            {
+                "document_type": "payment_refund",
+                "document_id": row["id"],
+                "document_code": row["code"],
+                "document_name": None,
+                "status": row.get("status"),
+                "created_at": None,
+            }
+            for row in rows
+            if row.get("id")
+        ]
 
     async def _get_purchase_invoice_upstream(
         self,
@@ -4215,7 +4286,8 @@ def _build_document_relation_strategies() -> Dict[str, Any]:
 
     async def strat_purchase_return(svc: DocumentRelationService, tenant_id: int, document_id: int):
         upstream_documents = await svc._get_purchase_return_upstream(tenant_id, document_id)
-        return upstream_documents, []
+        downstream_documents = await svc._get_purchase_return_downstream(tenant_id, document_id)
+        return upstream_documents, downstream_documents
 
     async def strat_reporting_record(svc: DocumentRelationService, tenant_id: int, document_id: int):
         upstream_documents = await svc._get_reporting_record_upstream(tenant_id, document_id)

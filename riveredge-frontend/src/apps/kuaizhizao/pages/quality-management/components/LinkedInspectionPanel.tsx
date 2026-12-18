@@ -8,43 +8,77 @@ import { qualityImprovementApi } from '../../../services/quality-improvement';
 import { normalizeQualityInspectionListResponse } from '../../../utils/qualityInspectionListCore';
 import { renderQualityDocStatusTag, renderQualityQualityStatusTag } from './qualityMeta';
 
+const IQC_RESOURCE = 'kuaizhizao:quality-management-incoming-inspection';
 const OQC_RESOURCE = 'kuaizhizao:quality-management-oqc-inspection';
 
 const { Text } = Typography;
 
 interface LinkedIqcPanelProps {
   purchaseReceiptId?: number;
+  receiptNoticeId?: number;
   customerMaterialRegistrationId?: number;
   active?: boolean;
+  hideWhenEmpty?: boolean;
+  sectionTitle?: string;
+  onAvailability?: (availability: { loading: boolean; count: number }) => void;
   onNavigate: (path: string) => void;
 }
 
 export const LinkedIqcPanel: React.FC<LinkedIqcPanelProps> = ({
   purchaseReceiptId,
+  receiptNoticeId,
   customerMaterialRegistrationId,
   active,
+  hideWhenEmpty = false,
+  sectionTitle,
+  onAvailability,
   onNavigate,
 }) => {
   const { t } = useTranslation();
-  const sourceId = purchaseReceiptId ?? customerMaterialRegistrationId;
+  const iqcPerms = useResourcePermissions(IQC_RESOURCE);
+  const canRead = iqcPerms.canRead;
+  const sourceId = purchaseReceiptId ?? receiptNoticeId ?? customerMaterialRegistrationId;
   const { data, loading } = useRequest(
     () =>
       qualityApi.incomingInspection.list({
         limit: 50,
         ...(purchaseReceiptId ? { purchase_receipt_id: purchaseReceiptId } : {}),
+        ...(receiptNoticeId ? { receipt_notice_id: receiptNoticeId } : {}),
         ...(customerMaterialRegistrationId
           ? { customer_material_registration_id: customerMaterialRegistrationId }
           : {}),
       }),
-    { ready: !!sourceId && active !== false, refreshDeps: [purchaseReceiptId, customerMaterialRegistrationId, active] },
+    {
+      ready: !!sourceId && active !== false && (!hideWhenEmpty || canRead),
+      refreshDeps: [purchaseReceiptId, receiptNoticeId, customerMaterialRegistrationId, active, hideWhenEmpty, canRead],
+    },
   );
 
-  const rows = (data as any)?.items || [];
+  const rows = ((!hideWhenEmpty || canRead) ? (data as any)?.items || [] : []) as Array<{
+    id: number;
+    inspection_code: string;
+    status: string;
+    quality_status?: string;
+  }>;
+  const visibleCount = !sourceId || (hideWhenEmpty && !canRead) ? 0 : loading ? 0 : rows.length;
+
+  useEffect(() => {
+    onAvailability?.({
+      loading: Boolean(sourceId && (!hideWhenEmpty || canRead) && loading),
+      count: visibleCount,
+    });
+  }, [canRead, hideWhenEmpty, loading, onAvailability, sourceId, visibleCount]);
 
   const gotoIqcList = () => {
     if (purchaseReceiptId != null) {
       onNavigate(
         `/apps/kuaizhizao/quality-management/incoming-inspection?purchase_receipt_id=${purchaseReceiptId}`,
+      );
+      return;
+    }
+    if (receiptNoticeId != null) {
+      onNavigate(
+        `/apps/kuaizhizao/quality-management/incoming-inspection?receipt_notice_id=${receiptNoticeId}`,
       );
       return;
     }
@@ -58,21 +92,26 @@ export const LinkedIqcPanel: React.FC<LinkedIqcPanelProps> = ({
   };
 
   if (!sourceId) return null;
-  if (loading) return <Text type="secondary">{t('app.kuaizhizao.quality.linked.loadingIqc')}</Text>;
-  if (rows.length === 0) {
-    return (
-      <Space>
-        <Text type="secondary">{t('app.kuaizhizao.quality.linked.noLinkedIqc')}</Text>
-        <Button type="link" size="small" onClick={gotoIqcList}>
-          {t('app.kuaizhizao.quality.linked.gotoIqc')}
-        </Button>
-      </Space>
-    );
+  if (hideWhenEmpty) {
+    if (!canRead || loading || rows.length === 0) return null;
+  } else {
+    if (loading) return <Text type="secondary">{t('app.kuaizhizao.quality.linked.loadingIqc')}</Text>;
+    if (rows.length === 0) {
+      return (
+        <Space>
+          <Text type="secondary">{t('app.kuaizhizao.quality.linked.noLinkedIqc')}</Text>
+          <Button type="link" size="small" onClick={gotoIqcList}>
+            {t('app.kuaizhizao.quality.linked.gotoIqc')}
+          </Button>
+        </Space>
+      );
+    }
   }
 
   return (
     <Space orientation="vertical" style={{ width: '100%' }}>
-      {rows.map((row: { id: number; inspection_code: string; status: string; quality_status?: string }) => (
+      {sectionTitle ? <Typography.Text strong>{sectionTitle}</Typography.Text> : null}
+      {rows.map((row) => (
         <Space key={row.id}>
           <Button
             type="link"

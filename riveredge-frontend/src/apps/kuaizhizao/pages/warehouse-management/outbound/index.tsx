@@ -18,7 +18,7 @@ import { SyncPushHubButton } from '../../../../../components/sync-push-hub';
 import SalesDeliveryDocumentPushPanel from './SalesDeliveryDocumentPushPanel';
 import ProductionPickingDocumentPushPanel from './ProductionPickingDocumentPushPanel';
 import { ActionType, ProColumns, type ProFormInstance } from '@ant-design/pro-components';
-import { App, Button, Tag, Space, Modal, Table, Tooltip, Typography, Spin, Empty, Select, theme as AntdTheme } from 'antd';
+import { App, Alert, Button, Tag, Space, Modal, Table, Tooltip, Typography, Spin, Empty, Select, theme as AntdTheme } from 'antd';
 import { CheckCircleOutlined, PlayCircleOutlined, PlusOutlined, RollbackOutlined } from '@ant-design/icons';
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
@@ -401,6 +401,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
   const workOrderPerms = useResourcePermissions('kuaizhizao:work-order');
   const purchaseReturnPerms = useResourcePermissions(PURCHASE_RETURN_RESOURCE);
   const deliveryNoticePerms = useResourcePermissions('kuaizhizao:delivery-notice');
+  const receivablePerms = useResourcePermissions('kuaicaiwu:receivable');
   const currentUser = useCurrentUser();
   const packingBindingPerms = useResourcePermissions('kuaizhizao:production-execution-packing-binding');
   const canLoadExecutionConfig =
@@ -2430,6 +2431,39 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     const nodes: React.ReactNode[] = [];
     if (
       currentOrder.outbound_type === 'sales_delivery' &&
+      (currentOrder as { missing_receivable?: boolean }).missing_receivable
+    ) {
+      const reason =
+        (currentOrder as { missing_receivable_reason?: string | null }).missing_receivable_reason ||
+        t('app.kuaizhizao.warehouseOutbound.missingReceivableDesc');
+      nodes.push(
+        <Alert
+          key="missing-receivable"
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          title={t('app.kuaizhizao.warehouseOutbound.missingReceivableTitle')}
+          description={reason}
+          action={
+            receivablePerms.canCreate ? (
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => {
+                  setDetailDrawerVisible(false);
+                  setCurrentOrder(null);
+                  navigate('/apps/kuaicaiwu/finance-management/receivables');
+                }}
+              >
+                {t('app.kuaizhizao.warehouseOutbound.goCreateReceivable')}
+              </Button>
+            ) : undefined
+          }
+        />,
+      );
+    }
+    if (
+      currentOrder.outbound_type === 'sales_delivery' &&
       hasCustomFieldsDetailContent(salesDeliveryListCustomFields, salesDeliveryDetailCustomFieldValues)
     ) {
       nodes.push(
@@ -2484,6 +2518,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     navigate,
     productionPickingDetailCustomFieldValues,
     productionPickingListCustomFields,
+    receivablePerms.canCreate,
     salesDeliveryDetailCustomFieldValues,
     salesDeliveryListCustomFields,
     t,

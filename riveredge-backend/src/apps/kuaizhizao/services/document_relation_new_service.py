@@ -473,6 +473,8 @@ class DocumentRelationNewService:
             registry["payment_application"] = (PaymentApplication, "application_code")
         if "receipt_refund" not in registry and "receipt" in registry:
             registry["receipt_refund"] = registry["receipt"]
+        if "payment_refund" not in registry and "payment" in registry:
+            registry["payment_refund"] = registry["payment"]
         return registry
 
     async def _batch_peer_snapshots(

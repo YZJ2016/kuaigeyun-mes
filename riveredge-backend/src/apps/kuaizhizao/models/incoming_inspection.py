@@ -23,12 +23,16 @@ class IncomingInspection(BaseModel):
     source_type = fields.CharField(
         max_length=30,
         default="purchase_receipt",
-        description="来源类型（purchase_receipt/customer_material_inbound/purchase_order/outsource_material_receipt）",
+        description="来源类型（purchase_receipt/receipt_notice/customer_material_inbound/purchase_order/outsource_material_receipt）",
     )
 
     # 关联采购入库单
     purchase_receipt_id = fields.IntField(null=True, description="采购入库单ID")
     purchase_receipt_code = fields.CharField(max_length=50, null=True, description="采购入库单编码")
+
+    # 关联收货通知单
+    receipt_notice_id = fields.IntField(null=True, description="收货通知单ID")
+    receipt_notice_code = fields.CharField(max_length=50, null=True, description="收货通知单编码")
 
     # 关联采购订单（到货前从来料检验下推）
     purchase_order_id = fields.IntField(null=True, description="采购订单ID")
@@ -106,6 +110,7 @@ class IncomingInspection(BaseModel):
         table_description = "快格轻制造 - 来料检验单"
         indexes = [
             ("tenant_id", "purchase_receipt_id"),
+            ("tenant_id", "receipt_notice_id"),
             ("tenant_id", "purchase_order_id"),
             ("tenant_id", "outsource_material_receipt_id"),
             ("supplier_id",),

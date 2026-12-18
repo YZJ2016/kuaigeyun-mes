@@ -17,6 +17,8 @@ import {
   paymentRefundService,
   PAYMENT_REFUND_RESOURCE,
 } from '../../../../kuaicaiwu/services/finance/payment-refund';
+import { getDocumentRelations } from '../../../services/document-relation';
+import { buildVoucherStatusEnum } from '../../../../kuaicaiwu/utils/financeSharedOptions';
 import {
   ActionType,
   ProColumns,
@@ -48,6 +50,7 @@ import {
   Select,
   List,
   Spin,
+  Tag,
   theme,
 } from 'antd';
 import { ArrowLeftOutlined, EyeOutlined, CheckCircleOutlined, EditOutlined, PlusOutlined, AppstoreAddOutlined, ImportOutlined } from '@ant-design/icons';
@@ -891,6 +894,36 @@ const PurchaseReturnsPage: React.FC = () => {
 
   const [detailDrawerVisible, setDetailDrawerVisible] = useState(false);
   const [returnDetail, setReturnDetail] = useState<PurchaseReturnDetail | null>(null);
+  const [linkedPaymentRefunds, setLinkedPaymentRefunds] = useState<
+    Array<{ id: number; code: string; status?: string }>
+  >([]);
+
+  useEffect(() => {
+    const returnId = returnDetail?.id;
+    if (returnId == null) {
+      setLinkedPaymentRefunds([]);
+      return;
+    }
+    let cancelled = false;
+    void getDocumentRelations('purchase_return', Number(returnId))
+      .then((data) => {
+        if (cancelled) return;
+        const rows = (data.downstream_documents || [])
+          .filter((row) => row.document_type === 'payment_refund' && Number(row.document_id) > 0)
+          .map((row) => ({
+            id: Number(row.document_id),
+            code: String(row.document_code || row.document_id),
+            status: row.status,
+          }));
+        setLinkedPaymentRefunds(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setLinkedPaymentRefunds([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [returnDetail?.id]);
   const purchaseReturnLifecycle = useMemo(
     () => (returnDetail ? getPurchaseReturnLifecycle(returnDetail, t) : null),
     [returnDetail, t],
@@ -4544,14 +4577,51 @@ const PurchaseReturnsPage: React.FC = () => {
           ) : null
         }
         supplementary={
-          showPurchaseReturnAttachments ? (
-            <DocumentAttachmentsReadonly attachments={purchaseReturnAttachments} />
+          linkedPaymentRefunds.length > 0 || showPurchaseReturnAttachments ? (
+            <>
+              {linkedPaymentRefunds.length > 0 ? (
+                <Space orientation="vertical" style={{ width: '100%', marginBottom: showPurchaseReturnAttachments ? 16 : 0 }}>
+                  {linkedPaymentRefunds.map((row) => {
+                    const statusText = row.status
+                      ? buildVoucherStatusEnum(t)[row.status as 'Draft' | 'Confirmed' | 'Cancelled']?.text || row.status
+                      : '';
+                    return (
+                      <Space key={row.id}>
+                        {paymentRefundPerms.canRead ? (
+                          <Button
+                            type="link"
+                            size="small"
+                            onClick={() => {
+                              setDetailDrawerVisible(false);
+                              setReturnDetail(null);
+                              navigate(`/apps/kuaicaiwu/finance-management/payment-refunds?highlight=${row.id}`);
+                            }}
+                          >
+                            {row.code}
+                          </Button>
+                        ) : (
+                          <span>{row.code}</span>
+                        )}
+                        {statusText ? <Tag>{statusText}</Tag> : null}
+                      </Space>
+                    );
+                  })}
+                </Space>
+              ) : null}
+              {showPurchaseReturnAttachments ? (
+                <DocumentAttachmentsReadonly attachments={purchaseReturnAttachments} />
+              ) : null}
+            </>
           ) : undefined
         }
         supplementaryTitle={
-          showPurchaseReturnAttachments ? t('app.uniDetail.sectionAttachments') : undefined
+          linkedPaymentRefunds.length > 0
+            ? t('app.kuaicaiwu.menu.finance-management.payment-refunds')
+            : showPurchaseReturnAttachments
+              ? t('app.uniDetail.sectionAttachments')
+              : undefined
         }
-        supplementaryVisible={showPurchaseReturnAttachments}
+        supplementaryVisible={linkedPaymentRefunds.length > 0 || showPurchaseReturnAttachments}
         lines={
           returnDetail ? (
             returnDetail.items && returnDetail.items.length > 0 ? (

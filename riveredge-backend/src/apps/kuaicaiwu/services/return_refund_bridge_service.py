@@ -420,21 +420,11 @@ class ReturnRefundBridgeService:
             for row in rows
         ]
 
-    async def resolve_payments_for_purchase_return(
+    async def _gather_purchase_return_source_ids(
         self,
         tenant_id: int,
-        purchase_return_id: int,
-    ) -> Dict[str, Any]:
-        ret = await PurchaseReturn.get_or_none(
-            tenant_id=tenant_id,
-            id=purchase_return_id,
-            deleted_at__isnull=True,
-        )
-        if not ret:
-            raise NotFoundError(f"采购退货单不存在: {purchase_return_id}")
-        if not _is_returned(ret.status):
-            raise BusinessLogicError("仅已完成的采购退货单可发起退款")
-
+        ret: PurchaseReturn,
+    ) -> tuple[Set[int], Set[int]]:
         receipt_ids: Set[int] = set()
         order_ids: Set[int] = set()
         _add_positive_ids(receipt_ids, ret.purchase_receipt_id)
@@ -443,7 +433,7 @@ class ReturnRefundBridgeService:
         inbound_rels = await DocumentRelation.filter(
             tenant_id=tenant_id,
             target_type__in=list(_PURCHASE_RETURN_REL_TYPES),
-            target_id=purchase_return_id,
+            target_id=int(ret.id),
         ).all()
         for rel in inbound_rels:
             st = str(rel.source_type or "").strip()
@@ -454,7 +444,7 @@ class ReturnRefundBridgeService:
 
         items = await PurchaseReturnItem.filter(
             tenant_id=tenant_id,
-            return_id=purchase_return_id,
+            return_id=int(ret.id),
         ).all()
         receipt_item_ids = {
             int(it.purchase_receipt_item_id)
@@ -470,6 +460,184 @@ class ReturnRefundBridgeService:
                 _add_positive_ids(receipt_ids, row.receipt_id)
 
         await _expand_purchase_receipts_for_orders(tenant_id, order_ids, receipt_ids)
+        return receipt_ids, order_ids
+
+    async def list_refund_payments_for_purchase_return(
+        self,
+        tenant_id: int,
+        purchase_return_id: int,
+    ) -> List[Dict[str, Any]]:
+        """已落库的付款退款。不要求退货仍有可退余额。"""
+        ret = await PurchaseReturn.get_or_none(
+            tenant_id=tenant_id,
+            id=purchase_return_id,
+            deleted_at__isnull=True,
+        )
+        if not ret:
+            return []
+        receipt_ids, order_ids = await self._gather_purchase_return_source_ids(tenant_id, ret)
+        if not receipt_ids and not order_ids:
+            return []
+        payment_ids = await self._collect_payment_ids_for_sources(
+            tenant_id,
+            purchase_receipt_ids=receipt_ids,
+            order_ids=order_ids,
+        )
+        if not payment_ids:
+            return []
+        relations = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="payment",
+            source_id__in=list(payment_ids),
+            target_type="payment",
+            relation_mode="pull",
+        ).all()
+        refund_ids = [int(rel.target_id) for rel in relations if rel.target_id]
+        if not refund_ids:
+            return []
+        rows = await Payment.filter(
+            tenant_id=tenant_id,
+            id__in=refund_ids,
+            settlement_type="refund",
+            deleted_at__isnull=True,
+        ).all()
+        return [
+            {
+                "id": int(row.id),
+                "code": str(row.payment_code or row.id),
+                "status": row.status,
+            }
+            for row in rows
+        ]
+
+    async def list_purchase_returns_for_refund_payment(
+        self,
+        tenant_id: int,
+        refund_payment_id: int,
+    ) -> List[Dict[str, Any]]:
+        """付款退款沿源付款单回到采购退货。没有对应退货时返回空列表。"""
+        relations = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="payment",
+            target_type="payment",
+            target_id=refund_payment_id,
+            relation_mode="pull",
+        ).all()
+        source_ids = {int(rel.source_id) for rel in relations if rel.source_id}
+        if not source_ids:
+            return []
+
+        receipt_ids: Set[int] = set()
+        order_ids: Set[int] = set()
+        invoice_ids: Set[int] = set()
+        direct_rels = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            target_type="payment",
+            target_id__in=list(source_ids),
+        ).all()
+        for rel in direct_rels:
+            st = str(rel.source_type or "").strip()
+            if st in _PURCHASE_RECEIPT_REL_TYPES:
+                _add_positive_ids(receipt_ids, rel.source_id)
+            elif st in _PURCHASE_ORDER_REL_TYPES:
+                _add_positive_ids(order_ids, rel.source_id)
+
+        payable_ids: Set[int] = set()
+        for rel in direct_rels:
+            if str(rel.source_type or "").strip() == "payable" and rel.source_id:
+                payable_ids.add(int(rel.source_id))
+        settlements = await SettlementRecord.filter(
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+            is_active=True,
+            credit_doc_type="Payment",
+            credit_doc_id__in=list(source_ids),
+            debit_doc_type="Payable",
+        ).all()
+        for st in settlements:
+            if st.debit_doc_id:
+                payable_ids.add(int(st.debit_doc_id))
+        if payable_ids:
+            payables = await Payable.filter(
+                tenant_id=tenant_id,
+                id__in=list(payable_ids),
+                deleted_at__isnull=True,
+            ).all()
+            for ap in payables:
+                source_type = str(ap.source_type or "").strip()
+                if source_type in _PURCHASE_RECEIPT_REL_TYPES or source_type == PAYABLE_SOURCE_PURCHASE_RECEIPT:
+                    _add_positive_ids(receipt_ids, ap.source_id)
+                elif source_type in _PURCHASE_ORDER_REL_TYPES:
+                    _add_positive_ids(order_ids, ap.source_id)
+                elif source_type in _PURCHASE_INVOICE_REL_TYPES or source_type == PAYABLE_SOURCE_PURCHASE_INVOICE:
+                    _add_positive_ids(invoice_ids, ap.source_id)
+        if invoice_ids:
+            invoices = await PurchaseInvoice.filter(
+                tenant_id=tenant_id,
+                id__in=list(invoice_ids),
+                deleted_at__isnull=True,
+            ).all()
+            for inv in invoices:
+                _add_positive_ids(order_ids, getattr(inv, "purchase_order_id", None))
+
+        return_ids: Set[int] = set()
+        header_q = Q()
+        if receipt_ids:
+            header_q |= Q(purchase_receipt_id__in=list(receipt_ids))
+        if order_ids:
+            header_q |= Q(purchase_order_id__in=list(order_ids))
+        if header_q:
+            header_rows = await PurchaseReturn.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+            ).filter(header_q).limit(20)
+            _add_positive_ids(return_ids, *[row.id for row in header_rows])
+
+        if receipt_ids:
+            receipt_item_ids = await PurchaseReceiptItem.filter(
+                tenant_id=tenant_id,
+                receipt_id__in=list(receipt_ids),
+            ).values_list("id", flat=True)
+            item_ids = [int(item_id) for item_id in receipt_item_ids if item_id]
+            if item_ids:
+                return_item_ids = await PurchaseReturnItem.filter(
+                    tenant_id=tenant_id,
+                    purchase_receipt_item_id__in=item_ids,
+                ).values_list("return_id", flat=True)
+                _add_positive_ids(return_ids, *return_item_ids)
+
+        if not return_ids:
+            return []
+        rows = await PurchaseReturn.filter(
+            tenant_id=tenant_id,
+            id__in=list(return_ids),
+            deleted_at__isnull=True,
+        ).limit(20)
+        return [
+            {
+                "id": int(row.id),
+                "code": str(row.return_code or row.id),
+                "status": row.status,
+            }
+            for row in rows
+        ]
+
+    async def resolve_payments_for_purchase_return(
+        self,
+        tenant_id: int,
+        purchase_return_id: int,
+    ) -> Dict[str, Any]:
+        ret = await PurchaseReturn.get_or_none(
+            tenant_id=tenant_id,
+            id=purchase_return_id,
+            deleted_at__isnull=True,
+        )
+        if not ret:
+            raise NotFoundError(f"采购退货单不存在: {purchase_return_id}")
+        if not _is_returned(ret.status):
+            raise BusinessLogicError("仅已完成的采购退货单可发起退款")
+
+        receipt_ids, order_ids = await self._gather_purchase_return_source_ids(tenant_id, ret)
 
         if not receipt_ids and not order_ids:
             raise BusinessLogicError("退货单未关联采购入库或采购订单，无法定位对应付款单")

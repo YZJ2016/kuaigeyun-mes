@@ -66,6 +66,7 @@ import type { Material } from '../../../../master-data/types/material';
 import { UniWarehouseSelect } from '../../../../../components/uni-warehouse-select';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
 import { DocumentAmountSummaryWatch } from '../../../components/document-amount-summary/DocumentAmountSummary';
+import { LinkedIqcPanel } from '../../quality-management/components/LinkedInspectionPanel';
 import { computeSimpleDocumentLineTotal } from '../../../utils/documentLineAmounts';
 import {
   ListPageTemplate,
@@ -2344,6 +2345,15 @@ const ReceiptNoticesPage: React.FC = () => {
   const receiptNoticeAttachments = documentAttachmentsFromRecord(noticeDetail);
   const showReceiptNoticeAttachments =
     Boolean(noticeDetail) && hasDocumentAttachments(receiptNoticeAttachments);
+  const [linkedIqcCount, setLinkedIqcCount] = useState(0);
+  const handleLinkedIqcAvailability = useCallback(({ count }: { loading: boolean; count: number }) => {
+    setLinkedIqcCount(count);
+  }, []);
+  useEffect(() => {
+    if (!noticeDetail?.id) {
+      setLinkedIqcCount(0);
+    }
+  }, [noticeDetail?.id]);
 
   const receiptNoticeCanCommitEdit =
     isCreatePage
@@ -2801,14 +2811,40 @@ const ReceiptNoticesPage: React.FC = () => {
           ) : null
         }
         supplementary={
-          showReceiptNoticeAttachments ? (
-            <DocumentAttachmentsReadonly attachments={receiptNoticeAttachments} />
+          noticeDetail ? (
+            <>
+              <LinkedIqcPanel
+                receiptNoticeId={noticeDetail.id}
+                active={detailDrawerVisible}
+                hideWhenEmpty
+                sectionTitle={
+                  showReceiptNoticeAttachments
+                    ? t('app.kuaizhizao.quality.linked.iqcTitle')
+                    : undefined
+                }
+                onAvailability={handleLinkedIqcAvailability}
+                onNavigate={(path) => {
+                  setDetailDrawerVisible(false);
+                  setNoticeDetail(null);
+                  navigate(path);
+                }}
+              />
+              {showReceiptNoticeAttachments ? (
+                <div style={{ marginTop: linkedIqcCount > 0 ? 16 : 0 }}>
+                  <DocumentAttachmentsReadonly attachments={receiptNoticeAttachments} />
+                </div>
+              ) : null}
+            </>
           ) : undefined
         }
         supplementaryTitle={
-          showReceiptNoticeAttachments ? t('app.uniDetail.sectionAttachments') : undefined
+          linkedIqcCount > 0 && !showReceiptNoticeAttachments
+            ? t('app.kuaizhizao.quality.linked.iqcTitle')
+            : showReceiptNoticeAttachments
+              ? t('app.uniDetail.sectionAttachments')
+              : undefined
         }
-        supplementaryVisible={showReceiptNoticeAttachments}
+        supplementaryVisible={linkedIqcCount > 0 || showReceiptNoticeAttachments}
         lines={
           noticeDetail ? (
             noticeDetail.items && noticeDetail.items.length > 0 ? (

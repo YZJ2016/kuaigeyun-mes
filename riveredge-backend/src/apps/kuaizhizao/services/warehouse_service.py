@@ -10247,6 +10247,66 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                 cleanup_exc,
             )
 
+    async def _evaluate_missing_receivable(
+        self,
+        tenant_id: int,
+        delivery: SalesDelivery,
+    ) -> tuple[bool, Optional[str]]:
+        """判断已确认销售出库单是否按当前立账策略尚缺应收单。缺财务模块或检测异常时降级不阻断详情。"""
+        status_str = str(getattr(delivery, "status", "") or "").strip()
+        if status_str not in {"已出库", "已完成", "completed", "COMPLETED", "DELIVERED"}:
+            return False, None
+        try:
+            from apps.kuaizhizao.services.document_recognition import (
+                revenue_recognition_from_doc,
+                should_auto_receivable_on_sales_delivery,
+            )
+
+            strategy = revenue_recognition_from_doc(delivery)
+            if not should_auto_receivable_on_sales_delivery(strategy):
+                return False, None
+
+            if getattr(delivery, "sales_order_id", None):
+                from apps.kuaizhizao.models.sales_order import SalesOrder
+                from apps.kuaizhizao.services.contract_milestone_billing_service import (
+                    ContractMilestoneBillingService,
+                )
+
+                so = await SalesOrder.get_or_none(
+                    tenant_id=tenant_id,
+                    id=int(delivery.sales_order_id),
+                    deleted_at__isnull=True,
+                )
+                if so:
+                    contract_id = int(so.contract_id) if getattr(so, "contract_id", None) else None
+                    if await ContractMilestoneBillingService().should_skip_shipment_receivable_for_order(
+                        tenant_id,
+                        so.customer_id,
+                        contract_id,
+                        sales_order_id=int(so.id),
+                    ):
+                        return False, None
+
+            from apps.kuaicaiwu.services.receivable_pull_service import ReceivablePullService
+
+            preview = await ReceivablePullService().preview_pull_from_sales_delivery(
+                tenant_id, int(delivery.id)
+            )
+            if preview.get("has_blocking_issues"):
+                return False, None
+            items = preview.get("items") or []
+            net_amount = Decimal(str((items[0] if items else {}).get("max_push_quantity") or 0))
+            if net_amount <= 0:
+                return False, None
+            return True, "该销售出库单已确认出库，但尚未生成对应应收单"
+        except Exception as exc:
+            logger.warning(
+                "销售出库单 %s 缺应收检测降级跳过: %s",
+                getattr(delivery, "delivery_code", getattr(delivery, "id", None)),
+                exc,
+            )
+            return False, None
+
     async def get_sales_delivery_by_id(self, tenant_id: int, delivery_id: int) -> SalesDeliveryWithItemsResponse:
         """根据ID获取销售出库单（含明细）"""
         from apps.kuaizhizao.services.document_action_policy.enricher import (
@@ -10266,6 +10326,9 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
         resp = SalesDeliveryWithItemsResponse.model_validate(delivery)
         resp.lifecycle = get_sales_delivery_lifecycle(delivery)
         resp.items = [_build_sales_delivery_item_response(i) for i in items]
+        missing_ar, missing_ar_reason = await self._evaluate_missing_receivable(tenant_id, delivery)
+        resp.missing_receivable = missing_ar
+        resp.missing_receivable_reason = missing_ar_reason
         from core.services.approval.audit_record_enricher import audit_enabled_for, enrich_record
 
         audit_required = await audit_enabled_for(tenant_id, "sales_delivery")
