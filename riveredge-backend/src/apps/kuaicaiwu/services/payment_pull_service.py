@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Sequence
 
 from tortoise.queryset import Q
+from tortoise.transactions import in_transaction
 
 from apps.common.base_service import AppBaseService
 from apps.kuaicaiwu.models.payment import Payment
@@ -254,14 +255,20 @@ class PaymentPullService(AppBaseService[Payment]):
             )
         else:
             purchase_order_id, purchase_order_code = purchase_order_info
-        return [
-            self._build_preview_item(
-                payable=payable,
-                reserved_unsettled=reserved_unsettled,
-                purchase_order_id=purchase_order_id,
-                purchase_order_code=purchase_order_code,
-            )
-        ]
+        from apps.kuaicaiwu.services.pull_line_material_snapshot import (
+            payable_doc_snapshot,
+        )
+
+        item = self._build_preview_item(
+            payable=payable,
+            reserved_unsettled=reserved_unsettled,
+            purchase_order_id=purchase_order_id,
+            purchase_order_code=purchase_order_code,
+        )
+        item.update(
+            await payable_doc_snapshot(tenant_id, pid)
+        )
+        return [item]
 
     def _payable_source_allowed(self, payable: Any) -> bool:
         from apps.kuaicaiwu.constants.finance_source_types import is_purchase_return_offset_payable
@@ -1093,6 +1100,9 @@ class PaymentPullService(AppBaseService[Payment]):
         created_by: int,
     ) -> None:
         from apps.kuaicaiwu.models.payment_pull_line import PaymentPullLine
+        from apps.kuaicaiwu.services.pull_line_material_snapshot import (
+            payment_pull_line_snapshot,
+        )
 
         relation_seen: set[tuple[str, int]] = set()
         for index, line in enumerate(pull_lines, start=1):
@@ -1101,7 +1111,12 @@ class PaymentPullService(AppBaseService[Payment]):
             source_code = str(pull_line_field(line, "source_code", "") or "").strip() or str(
                 source_id
             )
+            raw_line_id = pull_line_field(line, "source_line_id", None)
+            source_line_id = int(raw_line_id) if raw_line_id else None
             amount = Decimal(str(pull_line_field(line, "amount", 0) or 0))
+            snapshot = await payment_pull_line_snapshot(
+                tenant_id, source_type, source_id, source_line_id
+            )
             await PaymentPullLine.create(
                 tenant_id=tenant_id,
                 payment_id=payment_id,
@@ -1109,7 +1124,9 @@ class PaymentPullService(AppBaseService[Payment]):
                 source_type=source_type,
                 source_id=source_id,
                 source_code=source_code,
+                source_line_id=source_line_id,
                 amount=amount,
+                **snapshot,
             )
             rel_key = (source_type, source_id)
             if rel_key in relation_seen:
@@ -1197,8 +1214,15 @@ class PaymentPullService(AppBaseService[Payment]):
                 "source_type": str(row.source_type),
                 "source_id": int(row.source_id),
                 "source_code": row.source_code,
+                "source_line_id": row.source_line_id,
                 "amount": Decimal(str(row.amount or 0)),
                 "max_amount": None,
+                "material_name": row.material_name,
+                "material_spec": row.material_spec,
+                "quantity": (
+                    Decimal(str(row.quantity)) if row.quantity is not None else None
+                ),
+                "material_unit": row.material_unit,
             }
             if enrich_max:
                 if item["source_type"] == "payable":
@@ -1945,27 +1969,37 @@ class PaymentPullService(AppBaseService[Payment]):
             )
             if not payment:
                 return False
-            for line in pull_lines:
-                amount = Decimal(str(line.amount or 0))
-                if amount <= 0:
-                    continue
-                payment = await Payment.get_or_none(
-                    tenant_id=tenant_id, id=payment_id, deleted_at__isnull=True
-                )
-                if not payment:
-                    return False
-                unsettled = Decimal(str(payment.unsettled_amount or 0))
-                if unsettled <= 0:
-                    raise ValidationError("应付已由其他付款核销，本单已无待付金额")
-                settle_amt = min(amount, unsettled)
-                await self.settle_pull_created_payment(
-                    tenant_id=tenant_id,
-                    payable_id=int(line.source_id),
-                    payment_id=payment_id,
-                    amount=settle_amt,
-                    operator_id=operator_id,
-                )
-                settled_payable_pull = True
+            line_total = sum(
+                (Decimal(str(line.amount or 0)) for line in pull_lines),
+                Decimal("0"),
+            ).quantize(Decimal("0.01"))
+            expected_total = Decimal(str(payment.total_amount or 0)).quantize(
+                Decimal("0.01")
+            )
+            if line_total != expected_total:
+                raise ValidationError("付款金额与明细本次付款合计不一致，请先修改明细")
+            async with in_transaction():
+                for line in pull_lines:
+                    amount = Decimal(str(line.amount or 0))
+                    if amount <= 0:
+                        continue
+                    payment = await Payment.get_or_none(
+                        tenant_id=tenant_id, id=payment_id, deleted_at__isnull=True
+                    )
+                    if not payment:
+                        return False
+                    unsettled = Decimal(str(payment.unsettled_amount or 0))
+                    if unsettled <= 0:
+                        raise ValidationError("应付已由其他付款核销，本单已无待付金额")
+                    settle_amt = min(amount, unsettled)
+                    await self.settle_pull_created_payment(
+                        tenant_id=tenant_id,
+                        payable_id=int(line.source_id),
+                        payment_id=payment_id,
+                        amount=settle_amt,
+                        operator_id=operator_id,
+                    )
+                    settled_payable_pull = True
             if settled_payable_pull:
                 return True
 

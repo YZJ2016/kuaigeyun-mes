@@ -53,6 +53,10 @@ class PartnerPriceBook(BaseModel):
     effective_from = fields.DateField(null=True, description="生效起始日（空=不限）")
     effective_to = fields.DateField(null=True, description="生效截止日（空=不限）")
     remark = fields.TextField(null=True, description="备注")
+    attachments = fields.JSONField(
+        null=True,
+        description="价格记录附件列表（最多5个；可为上传文件或物料图片/图纸引用）",
+    )
     is_active = fields.BooleanField(default=True, description="是否启用")
     deleted_at = fields.DatetimeField(null=True, description="删除时间（软删除）")
 

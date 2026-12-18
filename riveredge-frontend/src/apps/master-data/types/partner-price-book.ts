@@ -38,6 +38,8 @@ export interface PartnerPriceBook {
   effectiveFrom?: string;
   effectiveTo?: string;
   remark?: string;
+  /** 附件（上传文件或物料图片/图纸引用），最多5个 */
+  attachments?: Array<Record<string, unknown>>;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -58,6 +60,8 @@ export interface PartnerPriceBookCreate {
   /** null/省略 = 不限，一直生效 */
   effectiveTo?: string | null;
   remark?: string;
+  /** 附件（上传文件或物料图片/图纸引用），最多5个 */
+  attachments?: Array<Record<string, unknown>>;
   isActive?: boolean;
   /** 无编号映射时可提交，保存后回写 MaterialCodeAlias */
   partnerMaterialCode?: string;

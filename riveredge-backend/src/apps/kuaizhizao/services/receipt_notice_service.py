@@ -10,6 +10,7 @@ Date: 2026-02-22
 from typing import List, Optional, Tuple, Dict, Any
 from datetime import datetime, date, time
 from decimal import Decimal
+from loguru import logger
 from tortoise.transactions import in_transaction
 from tortoise.expressions import Q
 
@@ -27,7 +28,13 @@ from apps.kuaizhizao.schemas.receipt_notice import (
     ReceiptNoticeItemCreate,
     ReceiptNoticeItemResponse,
 )
-from infra.exceptions.exceptions import NotFoundError, BusinessLogicError, ValidationError
+from infra.exceptions.exceptions import (
+    NotFoundError,
+    BusinessLogicError,
+    ConflictError,
+    ValidationError,
+)
+from infra.infrastructure.cache.cache import cache
 from infra.services.business_config_service import BusinessConfigService
 from apps.kuaizhizao.services.document_action_policy.receipt_notice import (
     assert_receipt_notice_capability,
@@ -1074,7 +1081,37 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
         notice_id: int,
         notified_by: int
     ) -> ReceiptNoticeResponse:
-        """通知仓库：标记已通知，并同步生成采购入库单（草稿），供仓库核对后确认入库。"""
+        """通知仓库：标记已通知，并同步生成采购入库单（草稿），供仓库核对后确认入库。
+
+        同一张通知单处理中再点：处理中键立即拒绝（幂等中间件同款 cache.add），
+        事务内 CAS 抢「待收货」状态兜底并发；任一失败整体回滚，可再通知。
+        """
+        from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem
+        from apps.kuaizhizao.services.warehouse_service import PurchaseReceiptService, _resolve_warehouse_name_by_id
+        from apps.kuaizhizao.schemas.warehouse import PurchaseReceiptCreate, PurchaseReceiptItemCreate
+
+        inflight_key = f"riveredge:receipt-notify:{tenant_id}:{notice_id}"
+        inflight_acquired = await cache.add(inflight_key, "1", expire=120.0)
+        if not inflight_acquired:
+            raise ConflictError("该收货通知单正在通知仓库，请稍候再试")
+        try:
+            return await self._notify_warehouse_inner(
+                tenant_id=tenant_id,
+                notice_id=notice_id,
+                notified_by=notified_by,
+            )
+        finally:
+            try:
+                await cache.delete(inflight_key)
+            except Exception:
+                logger.warning("收货通知单处理中键释放失败 {}", inflight_key)
+
+    async def _notify_warehouse_inner(
+        self,
+        tenant_id: int,
+        notice_id: int,
+        notified_by: int
+    ) -> ReceiptNoticeResponse:
         from apps.kuaizhizao.models.purchase_order import PurchaseOrderItem
         from apps.kuaizhizao.services.warehouse_service import PurchaseReceiptService, _resolve_warehouse_name_by_id
         from apps.kuaizhizao.schemas.warehouse import PurchaseReceiptCreate, PurchaseReceiptItemCreate
@@ -1151,6 +1188,17 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
             rows = await PurchaseOrderItem.filter(tenant_id=tenant_id, id__in=po_item_ids).all()
             po_items_by_id = {int(r.id): r for r in rows}
         tolerance_resolver = OverQtyToleranceResolver(tenant_id)
+        # 容差一次取数：组织默认 + 通知行/订单行物料批量预取，避免逐行重复查询
+        await tolerance_resolver.preload_materials(
+            [
+                int(mid)
+                for mid in (
+                    [getattr(ni, "material_id", None) for ni in notice_items]
+                    + [getattr(pi, "material_id", None) for pi in po_items_by_id.values()]
+                )
+                if int(mid or 0) > 0
+            ]
+        )
         receipt_items: List[PurchaseReceiptItemCreate] = []
         for line_idx, ni in enumerate(notice_items, start=1):
             qty = Decimal(str(ni.notice_quantity or 0)) - occupied_by_notice_item.get(int(ni.id), Decimal("0"))
@@ -1248,20 +1296,33 @@ class ReceiptNoticeService(AppBaseService[ReceiptNotice]):
         )
 
         receipt_svc = PurchaseReceiptService()
-        receipt = await receipt_svc.create_purchase_receipt(
-            tenant_id=tenant_id,
-            receipt_data=receipt_data,
-            created_by=notified_by,
-        )
+        operator_name = (await self.get_user_info(notified_by))["name"]
+        async with in_transaction():
+            # CAS 抢「待收货」：并发第二个请求在生成入库单前被行锁拦下，提交后抢不到即拒绝，
+            # 不会产生第二张入库单；后续任一步失败整体回滚，状态退回待收货可再通知
+            claimed = await ReceiptNotice.filter(
+                tenant_id=tenant_id, id=notice_id, status="待收货"
+            ).update(
+                status="已通知",
+                updated_by=notified_by,
+                updated_by_name=operator_name,
+            )
+            if not claimed:
+                raise ConflictError("该收货通知单正在通知仓库或已通知，请勿重复提交")
 
-        await ReceiptNotice.filter(tenant_id=tenant_id, id=notice_id).update(
-            status="已通知",
-            notified_at=resolve_business_datetime(),
-            updated_by=notified_by,
-            updated_by_name=(await self.get_user_info(notified_by))["name"],
-            purchase_receipt_id=receipt.id,
-            purchase_receipt_code=receipt.receipt_code,
-        )
+            receipt = await receipt_svc.create_purchase_receipt(
+                tenant_id=tenant_id,
+                receipt_data=receipt_data,
+                created_by=notified_by,
+            )
+
+            await ReceiptNotice.filter(tenant_id=tenant_id, id=notice_id).update(
+                notified_at=resolve_business_datetime(),
+                updated_by=notified_by,
+                updated_by_name=operator_name,
+                purchase_receipt_id=receipt.id,
+                purchase_receipt_code=receipt.receipt_code,
+            )
         updated = await ReceiptNotice.get(tenant_id=tenant_id, id=notice_id)
         resp = ReceiptNoticeResponse.model_validate(updated)
         return await self._enrich_notice_response(tenant_id, updated, resp)

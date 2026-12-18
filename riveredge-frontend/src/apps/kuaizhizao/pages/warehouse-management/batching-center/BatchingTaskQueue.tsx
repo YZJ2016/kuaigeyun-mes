@@ -1202,7 +1202,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
     () =>
       completeMode === 'batching'
         ? [
-            { title: t('app.kuaizhizao.warehouseCommon.colMaterial'), key: 'mat', render: (_, it) => `${it.material_code ?? ''} ${it.material_name ?? ''}`.trim() },
+            { title: t('app.kuaizhizao.warehouseCommon.colMaterial'), key: 'mat', width: 220, render: (_, it) => `${it.material_code ?? ''} ${it.material_name ?? ''}`.trim() },
             {
               // 拣选仓库 / 库位在明细行上，确认备料时从这里扣减
               title: t('app.kuaizhizao.warehouseCommon.colWarehouse'),
@@ -1319,7 +1319,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
             },
           ]
         : [
-            { title: t('app.kuaizhizao.warehouseCommon.colMaterial'), key: 'mat', render: (_, it) => `${it.material_code ?? ''} ${it.material_name ?? ''}`.trim() },
+            { title: t('app.kuaizhizao.warehouseCommon.colMaterial'), key: 'mat', width: 220, render: (_, it) => `${it.material_code ?? ''} ${it.material_name ?? ''}`.trim() },
             {
               title: t('common.quantity'),
               key: 'qty',
@@ -1476,7 +1476,8 @@ const BatchingTaskQueue: React.FC<Props> = ({
             columns={completeBatchColumns}
             dataSource={completeItems}
             pagination={false}
-            scroll={{ y: 320 }}
+            // 各列固定宽度，合计超出弹窗时横向滚动，不把仓库名和物料挤成竖排
+            scroll={{ x: completeMode === 'batching' ? 1058 : 800, y: 320 }}
           />
         </Form>
       </Modal>

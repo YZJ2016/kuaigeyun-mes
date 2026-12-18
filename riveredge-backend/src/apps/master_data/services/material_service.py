@@ -5004,7 +5004,8 @@ class MaterialService:
                    BOOL_OR(b.is_obsolete) AS is_obsolete,
                    COUNT(*)::int AS item_count,
                    MAX(COALESCE(NULLIF(m.main_code, ''), NULLIF(m.code, ''), '')) AS material_code,
-                   MAX(COALESCE(m.name, '')) AS material_name
+                   MAX(COALESCE(m.name, '')) AS material_name,
+                   MAX(b.updated_at) AS group_updated_at
             FROM "{table}" b
             LEFT JOIN "{mat_table}" m
               ON m.id = b.material_id AND m.tenant_id = b.tenant_id AND m.deleted_at IS NULL
@@ -5027,13 +5028,15 @@ class MaterialService:
                 f'''
                 WITH grouped AS ({grouped_sql}),
                 page_mids AS (
-                    SELECT DISTINCT material_id FROM grouped
-                    ORDER BY material_id
+                    SELECT material_id, MAX(group_updated_at) AS material_updated_at
+                    FROM grouped
+                    GROUP BY material_id
+                    ORDER BY material_updated_at DESC NULLS LAST, material_id
                     LIMIT ${limit_idx} OFFSET ${skip_idx}
                 )
                 SELECT g.* FROM grouped g
                 INNER JOIN page_mids p ON p.material_id = g.material_id
-                ORDER BY g.material_id, g.version
+                ORDER BY p.material_updated_at DESC NULLS LAST, g.material_id, g.version
                 ''',
                 page_params,
             )

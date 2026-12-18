@@ -81,8 +81,13 @@ export interface ReceiptVoucher {
     source_type: string;
     source_id: number;
     source_code?: string;
+    source_line_id?: number | null;
     amount: number;
     max_amount?: number;
+    material_name?: string | null;
+    material_spec?: string | null;
+    quantity?: number | string | null;
+    material_unit?: string | null;
   }>;
   attachments?: unknown;
 }
@@ -148,6 +153,7 @@ export type ReceiptCreateData = {
     source_type: string;
     source_id: number;
     source_code?: string;
+    source_line_id?: number;
     amount: number;
   }>;
 };

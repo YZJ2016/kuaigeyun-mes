@@ -101,8 +101,13 @@ export interface PaymentVoucher {
     source_type: string;
     source_id: number;
     source_code?: string;
+    source_line_id?: number | null;
     amount: number;
     max_amount?: number;
+    material_name?: string | null;
+    material_spec?: string | null;
+    quantity?: number | string | null;
+    material_unit?: string | null;
   }>;
   offset_prepayment_lines?: Array<{
     line_no: number;
@@ -194,6 +199,7 @@ export type PaymentCreateData = {
     source_type: string;
     source_id: number;
     source_code?: string;
+    source_line_id?: number;
     amount: number;
   }>;
   offset_prepayment_lines?: Array<{

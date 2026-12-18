@@ -392,6 +392,13 @@ const ReceivableList: React.FC = () => {
                 availableAmount: available,
             });
         }
+        if (mode === 'merge_receipt') {
+            // 合并收款改用收款单明细页按行填写本次金额
+            navigate('/apps/kuaicaiwu/finance-management/receipts', {
+                state: { pullReceivableIds: sources.map((s) => s.id) },
+            });
+            return;
+        }
         setMergeMode(mode);
         setMergeSources(sources);
         setMergeModalOpen(true);
@@ -1612,7 +1619,9 @@ const ReceivableList: React.FC = () => {
                 ]}
                 enableRowSelection
                 rowSelectionGetCheckboxProps={(record) => ({
-                    disabled: isSalesReturnOffsetReceivable(record),
+                    disabled:
+                        isSalesReturnOffsetReceivable(record) ||
+                        record.capabilities?.delete?.allowed === false,
                 })}
                 selectedRowKeys={selectedRowKeys}
                 onRowSelectionChange={setSelectedRowKeys}

@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence
 
 from tortoise.queryset import Q
+from tortoise.transactions import in_transaction
 
 from apps.common.base_service import AppBaseService
 from apps.kuaicaiwu.models.receipt import Receipt
@@ -131,12 +132,16 @@ class ReceiptPullService(AppBaseService[Receipt]):
                 tenant_id, [rid], {rid: code}
             )
             reserved_unsettled = reserved_map.get(rid, Decimal("0"))
-        return [
-            self._build_preview_item(
-                receivable=receivable,
-                reserved_unsettled=reserved_unsettled,
-            )
-        ]
+        from apps.kuaicaiwu.services.pull_line_material_snapshot import (
+            receivable_doc_snapshot,
+        )
+
+        item = self._build_preview_item(
+            receivable=receivable,
+            reserved_unsettled=reserved_unsettled,
+        )
+        item.update(await receivable_doc_snapshot(tenant_id, rid))
+        return [item]
 
     def _receivable_source_allowed(self, receivable: Any) -> bool:
         from apps.kuaicaiwu.constants.finance_source_types import is_sales_return_offset_receivable
@@ -875,27 +880,28 @@ class ReceiptPullService(AppBaseService[Receipt]):
             by_receivable: Dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
             for pl in pull_rows:
                 by_receivable[int(pl.source_id)] += Decimal(str(pl.amount or 0))
-            for receivable_id, amount in by_receivable.items():
-                if amount <= 0:
-                    continue
-                await self.align_draft_receipts_to_receivable_remaining(tenant_id, receivable_id)
-                receipt = await Receipt.get_or_none(
-                    tenant_id=tenant_id, id=receipt_id, deleted_at__isnull=True
-                )
-                if not receipt:
-                    return settled_any
-                unsettled = Decimal(str(receipt.unsettled_amount or 0))
-                if unsettled <= 0:
-                    raise ValidationError("应收已由其他收款核销，本单已无待收金额")
-                settle_amt = min(amount, unsettled)
-                await self.settle_pull_created_receipt(
-                    tenant_id=tenant_id,
-                    receivable_id=receivable_id,
-                    receipt_id=receipt_id,
-                    amount=settle_amt,
-                    operator_id=operator_id,
-                )
-                settled_any = True
+            async with in_transaction():
+                for receivable_id, amount in by_receivable.items():
+                    if amount <= 0:
+                        continue
+                    await self.align_draft_receipts_to_receivable_remaining(tenant_id, receivable_id)
+                    receipt = await Receipt.get_or_none(
+                        tenant_id=tenant_id, id=receipt_id, deleted_at__isnull=True
+                    )
+                    if not receipt:
+                        return settled_any
+                    unsettled = Decimal(str(receipt.unsettled_amount or 0))
+                    if unsettled <= 0:
+                        raise ValidationError("应收已由其他收款核销，本单已无待收金额")
+                    settle_amt = min(amount, unsettled)
+                    await self.settle_pull_created_receipt(
+                        tenant_id=tenant_id,
+                        receivable_id=receivable_id,
+                        receipt_id=receipt_id,
+                        amount=settle_amt,
+                        operator_id=operator_id,
+                    )
+                    settled_any = True
             return settled_any
 
         rel = await DocumentRelation.filter(
@@ -1021,6 +1027,9 @@ class ReceiptPullService(AppBaseService[Receipt]):
         created_by: int,
     ) -> None:
         from apps.kuaicaiwu.models.receipt_pull_line import ReceiptPullLine
+        from apps.kuaicaiwu.services.pull_line_material_snapshot import (
+            receipt_pull_line_snapshot,
+        )
         from apps.kuaicaiwu.services.payment_pull_service import pull_line_field
 
         relation_seen: set[tuple[str, int]] = set()
@@ -1030,7 +1039,12 @@ class ReceiptPullService(AppBaseService[Receipt]):
             source_code = str(pull_line_field(line, "source_code", "") or "").strip() or str(
                 source_id
             )
+            raw_line_id = pull_line_field(line, "source_line_id", None)
+            source_line_id = int(raw_line_id) if raw_line_id else None
             amount = Decimal(str(pull_line_field(line, "amount", 0) or 0))
+            snapshot = await receipt_pull_line_snapshot(
+                tenant_id, source_type, source_id, source_line_id
+            )
             await ReceiptPullLine.create(
                 tenant_id=tenant_id,
                 receipt_id=receipt_id,
@@ -1038,7 +1052,9 @@ class ReceiptPullService(AppBaseService[Receipt]):
                 source_type=source_type,
                 source_id=source_id,
                 source_code=source_code,
+                source_line_id=source_line_id,
                 amount=amount,
+                **snapshot,
             )
             rel_key = (source_type, source_id)
             if rel_key in relation_seen:
@@ -1072,7 +1088,14 @@ class ReceiptPullService(AppBaseService[Receipt]):
                 "source_type": str(r.source_type),
                 "source_id": int(r.source_id),
                 "source_code": r.source_code,
+                "source_line_id": r.source_line_id,
                 "amount": Decimal(str(r.amount or 0)),
+                "material_name": r.material_name,
+                "material_spec": r.material_spec,
+                "quantity": (
+                    Decimal(str(r.quantity)) if r.quantity is not None else None
+                ),
+                "material_unit": r.material_unit,
             }
             for r in rows
         ]

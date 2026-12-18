@@ -26,13 +26,13 @@ from apps.kuaicaiwu.schemas.finance import (
     MergeSalesInvoiceCreate,
     PurchaseInvoiceCreate,
 )
-from apps.kuaicaiwu.services.finance_service import AccountSettlementService, PurchaseInvoiceService
+from apps.kuaicaiwu.services.finance_service import PurchaseInvoiceService
 from apps.kuaicaiwu.services.finance_tax import resolve_invoice_amounts_for_create
 from apps.kuaicaiwu.services.payment_pull_service import PaymentPullService
 from apps.kuaicaiwu.services.purchase_invoice_pull_service import PurchaseInvoicePullService
 from apps.kuaicaiwu.services.receipt_pull_service import ReceiptPullService
 from apps.kuaicaiwu.services.sales_invoice_service import SalesInvoiceService
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str
+from core.utils.timezone_utils import today_site_str
 from infra.exceptions.exceptions import BusinessLogicError
 from infra.models.user import User
 
@@ -68,7 +68,6 @@ class MergeSettlementService:
         self.payment_pull = PaymentPullService()
         self.sales_invoice = SalesInvoiceService()
         self.purchase_invoice_pull = PurchaseInvoicePullService()
-        self.settlement = AccountSettlementService()
         self.purchase_invoice_svc = PurchaseInvoiceService()
 
     async def merge_create_receipt(
@@ -121,14 +120,6 @@ class MergeSettlementService:
             partner_name=customer_name,
             source_codes=source_codes,
         )
-        biz_day = resolve_business_datetime()
-        settlement_codes = await self.settlement.generate_code_batch(
-            tenant_id,
-            "SETTLEMENT_CODE",
-            len(lines),
-            prefix=f"HX{biz_day.strftime('%Y%m%d')}",
-        )
-
         async with in_transaction():
             receipt_payload = {
                 "tenant_id": tenant_id,
@@ -152,32 +143,30 @@ class MergeSettlementService:
             apply_create_audit(receipt_payload, current_user)
             receipt = await Receipt.create(**receipt_payload)
 
-            settled_pairs: List[Dict[str, Any]] = []
-            for (sid, amount), preview, settlement_code in zip(lines, previews, settlement_codes):
-                await self.receipt_pull.create_pull_relation(
-                    tenant_id=tenant_id,
-                    source_type="receivable",
-                    source_id=sid,
-                    source_code=str(preview.get("source_code") or ""),
-                    receipt_id=int(receipt.id),
-                    receipt_code=str(receipt.receipt_code),
-                    created_by=current_user.id,
-                )
-                await self.settlement.apply_receivable_settlement(
-                    tenant_id=tenant_id,
-                    receivable_id=sid,
-                    receipt_id=int(receipt.id),
-                    amount=amount,
-                    operator_id=current_user.id,
-                    settlement_code=settlement_code,
-                )
-                settled_pairs.append(
-                    {
-                        "source_id": sid,
-                        "source_code": preview.get("source_code"),
-                        "amount": float(amount),
-                    }
-                )
+            pull_line_dicts = [
+                {
+                    "source_type": "receivable",
+                    "source_id": sid,
+                    "source_code": str(preview.get("source_code") or ""),
+                    "amount": amount,
+                }
+                for (sid, amount), preview in zip(lines, previews)
+            ]
+            await self.receipt_pull.persist_pull_lines(
+                tenant_id,
+                receipt_id=int(receipt.id),
+                receipt_code=str(receipt.receipt_code),
+                pull_lines=pull_line_dicts,
+                created_by=current_user.id,
+            )
+            settled_pairs: List[Dict[str, Any]] = [
+                {
+                    "source_id": sid,
+                    "source_code": preview.get("source_code"),
+                    "amount": float(amount),
+                }
+                for (sid, amount), preview in zip(lines, previews)
+            ]
 
             if data.bank_account_id:
                 from apps.kuaicaiwu.services.finance_voucher_posting_service import (
@@ -267,14 +256,6 @@ class MergeSettlementService:
             partner_name=supplier_name,
             source_codes=source_codes,
         )
-        biz_day = resolve_business_datetime()
-        settlement_codes = await self.settlement.generate_code_batch(
-            tenant_id,
-            "SETTLEMENT_CODE",
-            len(lines),
-            prefix=f"HX{biz_day.strftime('%Y%m%d')}",
-        )
-
         async with in_transaction():
             payment_payload = {
                 "tenant_id": tenant_id,
@@ -298,32 +279,30 @@ class MergeSettlementService:
             apply_create_audit(payment_payload, current_user)
             payment = await Payment.create(**payment_payload)
 
-            settled_pairs: List[Dict[str, Any]] = []
-            for (sid, amount), preview, settlement_code in zip(lines, previews, settlement_codes):
-                await self.payment_pull.create_pull_relation(
-                    tenant_id=tenant_id,
-                    source_type="payable",
-                    source_id=sid,
-                    source_code=str(preview.get("source_code") or ""),
-                    payment_id=int(payment.id),
-                    payment_code=str(payment.payment_code),
-                    created_by=current_user.id,
-                )
-                await self.settlement.apply_payable_settlement(
-                    tenant_id=tenant_id,
-                    payable_id=sid,
-                    payment_id=int(payment.id),
-                    amount=amount,
-                    operator_id=current_user.id,
-                    settlement_code=settlement_code,
-                )
-                settled_pairs.append(
-                    {
-                        "source_id": sid,
-                        "source_code": preview.get("source_code"),
-                        "amount": float(amount),
-                    }
-                )
+            pull_line_dicts = [
+                {
+                    "source_type": "payable",
+                    "source_id": sid,
+                    "source_code": str(preview.get("source_code") or ""),
+                    "amount": amount,
+                }
+                for (sid, amount), preview in zip(lines, previews)
+            ]
+            await self.payment_pull.persist_pull_lines(
+                tenant_id,
+                payment_id=int(payment.id),
+                payment_code=str(payment.payment_code),
+                pull_lines=pull_line_dicts,
+                created_by=current_user.id,
+            )
+            settled_pairs: List[Dict[str, Any]] = [
+                {
+                    "source_id": sid,
+                    "source_code": preview.get("source_code"),
+                    "amount": float(amount),
+                }
+                for (sid, amount), preview in zip(lines, previews)
+            ]
 
             if data.bank_account_id:
                 from apps.kuaicaiwu.services.finance_voucher_posting_service import (

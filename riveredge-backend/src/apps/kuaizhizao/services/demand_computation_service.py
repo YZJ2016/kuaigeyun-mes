@@ -1231,7 +1231,8 @@ class DemandComputationService(AppBaseService):
         else:
             from collections import defaultdict
 
-            from apps.kuaizhizao.models.sales_order import SalesOrder, SalesOrderItem
+            from apps.kuaizhizao.models.sales_order import SalesOrder
+            from apps.kuaizhizao.models.sales_order_item import SalesOrderItem
             from apps.kuaizhizao.services.plan_source_line_fulfillment import (
                 resolve_demand_item_id_for_sales_order_item,
                 sales_order_item_fulfillment_rows,

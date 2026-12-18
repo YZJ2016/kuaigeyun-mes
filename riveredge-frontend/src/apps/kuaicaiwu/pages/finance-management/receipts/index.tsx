@@ -50,7 +50,6 @@ import { openFinancePullFormPage, readFinancePullDraft } from '../shared/finance
 import { resolveFormListFieldForSubmit } from '../../../../../utils/formListItems';
 import { ReceiptVoucherFormBody } from '../shared/ReceiptVoucherFormBody';
 import {
-  applyReceiptHeaderAmountToPullLines,
   handleReceiptVoucherFormValuesChange,
   mapFormPullLinesToApi,
   requireReceiptPullLinesForNormalSettlement,
@@ -175,6 +174,11 @@ const ReceiptsPage: React.FC = () => {
   const [pullPreviewData, setPullPreviewData] = useState<ReceiptPullPreview | null>(null);
   const [pullPreviewSourceIds, setPullPreviewSourceIds] = useState<number[]>([]);
   const [pullForm] = Form.useForm();
+  const pullFormRefLike = useMemo(
+    () => ({ current: pullForm as unknown as ProFormInstance }),
+    [pullForm],
+  );
+  const pullFormLinePull = useReceiptVoucherFormLinePull({ formRef: pullFormRefLike });
   const [pullSubmitting, setPullSubmitting] = useState(false);
   /** 取单新建页签顶栏与 Ctrl+Enter：提交取单表单；提交中忽略重复点击 */
   const submitPullFormPage = () => {
@@ -309,18 +313,6 @@ const ReceiptsPage: React.FC = () => {
     if (detailOpen && id != null) void loadDetail(id);
   };
 
-  const syncReceiptFormPullLinesFromHeader = (values: Record<string, unknown>) => {
-    const total = Number(values.total_amount);
-    const rows = values.pull_lines;
-    if (!Array.isArray(rows) || !rows.length || !Number.isFinite(total) || total <= 0) {
-      return values;
-    }
-    return {
-      ...values,
-      pull_lines: applyReceiptHeaderAmountToPullLines(total, rows as Record<string, unknown>[]),
-    };
-  };
-
   const counterpartyFieldsFromForm = (values: Record<string, unknown>) => {
     if (hidesSupplierPayeeAccount(String(values.payment_method ?? ''))) {
       return {
@@ -349,7 +341,6 @@ const ReceiptsPage: React.FC = () => {
         'pull_lines',
       ),
     };
-    formValues = syncReceiptFormPullLinesFromHeader(formValues);
     try {
       assertBankAccountForPaymentMethod(
         formValues.payment_method as string,
@@ -541,9 +532,16 @@ const ReceiptsPage: React.FC = () => {
   pullFromReceivableOpenRef.current = pullFromReceivableQuery.openModal;
 
   useEffect(() => {
-    const pullReceivableId = (location.state as { pullReceivableId?: number } | null)?.pullReceivableId;
-    if (!pullReceivableId) return;
-    void openPullPreview(pullReceivableId);
+    const state = location.state as
+      | { pullReceivableId?: number; pullReceivableIds?: number[] }
+      | null;
+    const pullIds = Array.isArray(state?.pullReceivableIds) && state.pullReceivableIds.length
+      ? state.pullReceivableIds
+      : state?.pullReceivableId
+        ? [state.pullReceivableId]
+        : [];
+    if (!pullIds.length) return;
+    void openPullPreview(pullIds);
     navigate(location.pathname, { replace: true, state: null });
   }, [location.state, location.pathname, navigate]);
 
@@ -575,12 +573,30 @@ const ReceiptsPage: React.FC = () => {
     }
     setPullSubmitting(true);
     try {
+      const resolvedPullLines = resolveFormListFieldForSubmit(
+        pullFormRefLike,
+        values as Record<string, unknown>,
+        'pull_lines',
+      );
+      const pullLineError = requireReceiptPullLinesForNormalSettlement(
+        values.settlement_type,
+        resolvedPullLines,
+        totalAmount,
+        t,
+      );
+      if (pullLineError) {
+        messageApi.warning(pullLineError);
+        return false;
+      }
+      const pull_lines = mapFormPullLinesToApi(resolvedPullLines) ?? [];
+      if (!pull_lines.length) {
+        messageApi.warning(t(`${R}.pullLines.noNewLines`));
+        return false;
+      }
       const created = await receiptService.create({
         customer_id: Number(pullPreviewData.customer_id || 0),
         customer_name: pullPreviewData.customer_name || '',
-        source_type: 'receivable',
-        source_id: pullPreviewSourceIds[0],
-        source_ids: pullPreviewSourceIds,
+        pull_lines,
         total_amount: totalAmount,
         receipt_date: formatDateTime(values.receipt_date || dayjs(), 'YYYY-MM-DD'),
         payment_method: values.payment_method,
@@ -717,7 +733,6 @@ const ReceiptsPage: React.FC = () => {
         'pull_lines',
       ),
     };
-    formValues = syncReceiptFormPullLinesFromHeader(formValues);
     try {
       assertBankAccountForPaymentMethod(
         formValues.payment_method as string,
@@ -1394,8 +1409,13 @@ const ReceiptsPage: React.FC = () => {
       sourceType: line.source_type,
       sourceId: line.source_id,
       sourceCode: line.source_code,
+      sourceLineId: line.source_line_id ?? undefined,
       receiptAmount: line.amount,
       maxAmount: line.max_amount,
+      materialName: line.material_name ?? undefined,
+      materialSpec: line.material_spec ?? undefined,
+      quantity: line.quantity != null ? Number(line.quantity) : undefined,
+      materialUnit: line.material_unit ?? undefined,
     })),
   });
 
@@ -1476,10 +1496,32 @@ const ReceiptsPage: React.FC = () => {
             0,
           ),
       ) || 0;
+    const seededPullLines: Record<string, unknown>[] = (
+      (data.items ?? []) as unknown as Array<Record<string, unknown>>
+    )
+      .map((item) => {
+        const sourceId = Number(item.item_id ?? item.receivable_id ?? 0);
+        const maxAmount = Number(item.max_push_quantity ?? 0);
+        if (!sourceId || !(maxAmount > 0)) return null;
+        return {
+          sourceType: 'receivable',
+          sourceId,
+          sourceCode: String(item.source_code ?? sourceId),
+          maxAmount,
+          receiptAmount: maxAmount,
+          materialName: item.material_name ?? item.materialName,
+          materialSpec: item.material_spec ?? item.materialSpec,
+          quantity:
+            item.quantity != null && item.quantity !== '' ? Number(item.quantity) : undefined,
+          materialUnit: item.material_unit ?? item.materialUnit,
+        };
+      })
+      .filter((row): row is Record<string, unknown> => row != null);
     pullForm.setFieldsValue({
       source_code: data.source_code,
       customer_id: data.customer_id,
       customer_name: data.customer_name,
+      pull_lines: seededPullLines,
       total_amount: maxPush > 0 ? maxPush : undefined,
       receipt_date: dayjs(),
       payment_method: BANK_TRANSFER_PAYMENT_METHOD,
@@ -1569,40 +1611,53 @@ const ReceiptsPage: React.FC = () => {
   if (isFormPage) {
     if (isPullCreatePage) {
       return (
-        <DocumentFormPageLayout header={pullFormPageHeader}>
-          <Spin spinning={pullSubmitting}>
-            <div className="form-modal-content-inner">
-              {!pullDraft ? (
-                <Alert type="error" showIcon title={t('app.kuaicaiwu.pullForm.draftMissing')} />
-              ) : pullPreviewData ? (
-                <ProForm
-                  key={`pull-receipt-${pullPreviewSourceIds.join('-')}`}
-                  form={pullForm}
-                  grid={false}
-                  layout="vertical"
-                  submitter={false}
-                  onFinish={handlePullCreateSubmit}
-                  onFinishFailed={({ errorFields }) => {
-                    const first = errorFields?.[0];
-                    const errText = first?.errors?.filter(Boolean)[0];
-                    messageApi.error(
-                      errText || t('components.layoutTemplates.formModal.checkFormHint'),
-                    );
-                  }}
-                  scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
-                >
-                  <ReceiptVoucherFormBody
-                    mode="pull"
-                    bankAccounts={bankAccounts}
-                    customerOptions={customerOptions}
-                    paymentMethodOptions={paymentMethodOptions}
-                    settlementTypeOptions={receiptSettlementTypeOptions}
-                  />
-                </ProForm>
-              ) : null}
-            </div>
-          </Spin>
-        </DocumentFormPageLayout>
+        <>
+          <DocumentFormPageLayout header={pullFormPageHeader}>
+            <Spin spinning={pullSubmitting}>
+              <div className="form-modal-content-inner">
+                {!pullDraft ? (
+                  <Alert type="error" showIcon title={t('app.kuaicaiwu.pullForm.draftMissing')} />
+                ) : pullPreviewData ? (
+                  <ProForm
+                    key={`pull-receipt-${pullPreviewSourceIds.join('-')}`}
+                    form={pullForm}
+                    grid={false}
+                    layout="vertical"
+                    submitter={false}
+                    onFinish={handlePullCreateSubmit}
+                    onValuesChange={(changedValues, allValues) => {
+                      handleReceiptVoucherFormValuesChange(
+                        pullFormRefLike,
+                        changedValues as Record<string, unknown>,
+                        allValues as Record<string, unknown>,
+                      );
+                    }}
+                    onFinishFailed={({ errorFields }) => {
+                      const first = errorFields?.[0];
+                      const errText = first?.errors?.filter(Boolean)[0];
+                      messageApi.error(
+                        errText || t('components.layoutTemplates.formModal.checkFormHint'),
+                      );
+                    }}
+                    scrollToFirstError={{ behavior: 'smooth', block: 'center' }}
+                  >
+                    <ReceiptVoucherFormBody
+                      mode="pull"
+                      bankAccounts={bankAccounts}
+                      customerOptions={customerOptions}
+                      paymentMethodOptions={paymentMethodOptions}
+                      settlementTypeOptions={receiptSettlementTypeOptions}
+                      showPullLines
+                      pullLineColumns={pullFormLinePull.pullLineColumns}
+                      pullLineHeaderExtra={pullFormLinePull.renderPullLineHeaderActions()}
+                    />
+                  </ProForm>
+                ) : null}
+              </div>
+            </Spin>
+          </DocumentFormPageLayout>
+          {pullFormLinePull.renderPullModals()}
+        </>
       );
     }
     const showPullLines = isCreatePage || editingForForm?.status === 'Draft';

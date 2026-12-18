@@ -196,6 +196,11 @@ class MaterialBase(BaseModel):
         None, alias="countryOfOrigin", max_length=100, description="原产国"
     )
     customs_code: Optional[str] = Field(None, alias="customsCode", max_length=50, description="海关编码")
+    ext_field1: Optional[str] = Field(None, alias="extField1", max_length=500, description="扩展字段1（显示名按租户字段管理配置）")
+    ext_field2: Optional[str] = Field(None, alias="extField2", max_length=500, description="扩展字段2")
+    ext_field3: Optional[str] = Field(None, alias="extField3", max_length=500, description="扩展字段3")
+    ext_field4: Optional[str] = Field(None, alias="extField4", max_length=500, description="扩展字段4")
+    ext_field5: Optional[str] = Field(None, alias="extField5", max_length=500, description="扩展字段5")
     is_active: bool = Field(True, alias="isActive", description="是否启用")
     
     # 部门编码列表（用于创建时输入）
@@ -344,6 +349,11 @@ class MaterialUpdate(BaseModel):
     reference_cost: Optional[Decimal] = Field(None, alias="referenceCost", ge=0, description="参考成本")
     country_of_origin: Optional[str] = Field(None, alias="countryOfOrigin", max_length=100, description="原产国")
     customs_code: Optional[str] = Field(None, alias="customsCode", max_length=50, description="海关编码")
+    ext_field1: Optional[str] = Field(None, alias="extField1", max_length=500, description="扩展字段1（显示名按租户字段管理配置）")
+    ext_field2: Optional[str] = Field(None, alias="extField2", max_length=500, description="扩展字段2")
+    ext_field3: Optional[str] = Field(None, alias="extField3", max_length=500, description="扩展字段3")
+    ext_field4: Optional[str] = Field(None, alias="extField4", max_length=500, description="扩展字段4")
+    ext_field5: Optional[str] = Field(None, alias="extField5", max_length=500, description="扩展字段5")
     is_active: Optional[bool] = Field(None, description="是否启用")
     
     # 部门编码列表（用于更新时输入；与 Create 一致同时认 snake/camel）

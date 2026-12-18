@@ -62,7 +62,6 @@ import {
   requirePaymentPullLinesForNormalSettlement,
   validatePaymentPullLinesBeforeSubmit,
   handlePaymentVoucherFormValuesChange,
-  applyPaymentHeaderAmountToPullLines,
 } from '../shared/usePaymentVoucherFormLinePull';
 import { usePaymentVoucherFormPrepaymentOffsetLines } from '../shared/usePaymentVoucherFormPrepaymentOffsetLines';
 import {
@@ -228,6 +227,11 @@ const PaymentsPage: React.FC = () => {
   const [pullPreviewData, setPullPreviewData] = useState<PaymentPullPreview | null>(null);
   const [pullPreviewSourceIds, setPullPreviewSourceIds] = useState<number[]>([]);
   const [pullForm] = Form.useForm();
+  const pullFormRefLike = useMemo(
+    () => ({ current: pullForm as unknown as ProFormInstance }),
+    [pullForm],
+  );
+  const pullFormLinePull = usePaymentVoucherFormLinePull({ formRef: pullFormRefLike });
   const pullFormOffsetLines = usePaymentVoucherFormPrepaymentOffsetLines({
     formRef: { current: pullForm },
   });
@@ -413,62 +417,6 @@ const PaymentsPage: React.FC = () => {
     };
   };
 
-  const buildPullLinesFromToolbarPreview = (
-    preview: PaymentPullPreview,
-    sourceIds: number[],
-    kind: 'payable' | 'payment_application',
-    totalAmount: number,
-  ) => {
-    if (kind === 'payment_application') {
-      return [
-        {
-          source_type: 'payment_application' as const,
-          source_id: sourceIds[0],
-          source_code: String(preview.source_code ?? sourceIds[0]),
-          amount: totalAmount,
-        },
-      ];
-    }
-    let left = totalAmount;
-    const lines: Array<{
-      source_type: 'payable';
-      source_id: number;
-      source_code?: string;
-      amount: number;
-    }> = [];
-    for (const item of preview.items ?? []) {
-      if (left <= 0) break;
-      const sourceId = Number(item.item_id ?? 0);
-      if (!sourceId) continue;
-      const maxPush = Number(item.max_push_quantity ?? 0);
-      if (!(maxPush > 0)) continue;
-      const amount = Math.min(maxPush, left);
-      left -= amount;
-      lines.push({
-        source_type: 'payable',
-        source_id: sourceId,
-        source_code: String(item.source_code ?? sourceId),
-        amount,
-      });
-    }
-    return lines;
-  };
-
-  const syncPaymentFormPullLinesFromHeader = (values: Record<string, unknown>) => {
-    const total = Number(values.total_amount);
-    const rows = values.pull_lines;
-    if (!Array.isArray(rows) || !rows.length || !Number.isFinite(total) || total <= 0) {
-      return values;
-    }
-    return {
-      ...values,
-      pull_lines: applyPaymentHeaderAmountToPullLines(
-        total,
-        rows as Record<string, unknown>[],
-      ),
-    };
-  };
-
   const handleCreate = async (values: any) => {
     values = {
       ...(values as Record<string, unknown>),
@@ -478,7 +426,6 @@ const PaymentsPage: React.FC = () => {
         'pull_lines',
       ),
     };
-    values = syncPaymentFormPullLinesFromHeader(values as Record<string, unknown>);
     const prepayOffset = isPrepaymentOffsetPaymentMethod(values.payment_method);
     if (!prepayOffset) {
       try {
@@ -748,9 +695,16 @@ const PaymentsPage: React.FC = () => {
   pullFromPaymentApplicationOpenRef.current = pullFromPaymentApplicationQuery.openModal;
 
   useEffect(() => {
-    const pullPayableId = (location.state as { pullPayableId?: number } | null)?.pullPayableId;
-    if (!pullPayableId) return;
-    void openPullPreview(pullPayableId);
+    const state = location.state as
+      | { pullPayableId?: number; pullPayableIds?: number[] }
+      | null;
+    const pullIds = Array.isArray(state?.pullPayableIds) && state.pullPayableIds.length
+      ? state.pullPayableIds
+      : state?.pullPayableId
+        ? [state.pullPayableId]
+        : [];
+    if (!pullIds.length) return;
+    void openPullPreview(pullIds);
     navigate(location.pathname, { replace: true, state: null });
   }, [location.state, location.pathname, navigate]);
 
@@ -783,18 +737,30 @@ const PaymentsPage: React.FC = () => {
       messageApi.warning(t(`${P}.pullExceedMax`, { max: formatCurrencyAmount(maxPush) }));
       return false;
     }
+    const resolvedPullLines = resolveFormListFieldForSubmit(
+      pullFormRefLike,
+      values as Record<string, unknown>,
+      'pull_lines',
+    );
+    const pullLineError = requirePaymentPullLinesForNormalSettlement(
+      values.settlement_type,
+      resolvedPullLines,
+      totalAmount,
+      t,
+      values.payment_method,
+      values.offset_prepayment_lines,
+    );
+    if (pullLineError) {
+      messageApi.warning(pullLineError);
+      return false;
+    }
     setPullSubmitting(true);
     try {
       const pullAction =
         pullSourceKind === 'payment_application'
           ? pullFromPaymentApplicationAction
           : pullFromPayableAction;
-      const pull_lines = buildPullLinesFromToolbarPreview(
-        pullPreviewData,
-        pullPreviewSourceIds,
-        pullSourceKind,
-        totalAmount,
-      );
+      const pull_lines = mapFormPullLinesToApi(resolvedPullLines) ?? [];
       if (!pull_lines.length) {
         messageApi.warning(t(`${P}.pullLines.noNewLines`));
         return false;
@@ -990,7 +956,6 @@ const PaymentsPage: React.FC = () => {
         'pull_lines',
       ),
     };
-    values = syncPaymentFormPullLinesFromHeader(values as Record<string, unknown>);
     const prepayOffset = isPrepaymentOffsetPaymentMethod(values.payment_method);
     if (!prepayOffset) {
       try {
@@ -1741,8 +1706,13 @@ const PaymentsPage: React.FC = () => {
       sourceType: line.source_type,
       sourceId: line.source_id,
       sourceCode: line.source_code,
+      sourceLineId: line.source_line_id ?? undefined,
       paymentAmount: line.amount,
       maxAmount: line.max_amount,
+      materialName: line.material_name ?? undefined,
+      materialSpec: line.material_spec ?? undefined,
+      quantity: line.quantity != null ? Number(line.quantity) : undefined,
+      materialUnit: line.material_unit ?? undefined,
     })),
     offset_prepayment_lines: (detail.offset_prepayment_lines ?? []).map((line) => ({
       prepaymentPaymentId: line.prepayment_payment_id,
@@ -1835,10 +1805,61 @@ const PaymentsPage: React.FC = () => {
             0,
           ),
       ) || 0;
+    const seededPullLines: Record<string, unknown>[] = isPaymentApplication
+      ? maxPush > 0
+        ? [
+            {
+              sourceType: 'payment_application',
+              sourceId: Number(pullDraft.sourceIds?.[0] ?? 0),
+              sourceCode: String(data.source_code ?? ''),
+              maxAmount: maxPush,
+              paymentAmount: maxPush,
+              materialName:
+                (data.items?.[0] as Record<string, unknown> | undefined)?.material_name ??
+                undefined,
+              materialSpec:
+                (data.items?.[0] as Record<string, unknown> | undefined)?.material_spec ??
+                undefined,
+              quantity:
+                (data.items?.[0] as Record<string, unknown> | undefined)?.quantity != null
+                  ? Number(
+                      (data.items?.[0] as Record<string, unknown> | undefined)?.quantity,
+                    )
+                  : undefined,
+              materialUnit:
+                (data.items?.[0] as Record<string, unknown> | undefined)?.material_unit ??
+                undefined,
+            },
+          ]
+        : []
+      : ((data.items ?? []) as unknown as Array<Record<string, unknown>>)
+          .map((item) => {
+            const sourceId = Number(item.item_id ?? item.payable_id ?? 0);
+            const maxAmount = Number(item.max_push_quantity ?? 0);
+            if (!sourceId || !(maxAmount > 0)) return null;
+            return {
+              sourceType: 'payable',
+              sourceId,
+              sourceCode: String(item.source_code ?? sourceId),
+              maxAmount,
+              paymentAmount: maxAmount,
+              purchaseOrderId: Number(item.purchase_order_id ?? 0) || undefined,
+              purchaseOrderCode: String(item.purchase_order_code ?? '').trim() || undefined,
+              materialName: item.material_name ?? item.materialName,
+              materialSpec: item.material_spec ?? item.materialSpec,
+              quantity:
+                item.quantity != null && item.quantity !== ''
+                  ? Number(item.quantity)
+                  : undefined,
+              materialUnit: item.material_unit ?? item.materialUnit,
+            };
+          })
+          .filter((row): row is Record<string, unknown> => row != null);
     pullForm.setFieldsValue({
       source_code: data.source_code,
       supplier_id: data.supplier_id,
       supplier_name: data.supplier_name,
+      pull_lines: seededPullLines,
       total_amount: maxPush > 0 ? maxPush : undefined,
       payment_date: dayjs(),
       payment_method: data.payment_method ?? BANK_TRANSFER_PAYMENT_METHOD,
@@ -1957,6 +1978,13 @@ const PaymentsPage: React.FC = () => {
                     layout="vertical"
                     submitter={false}
                     onFinish={handlePullCreateSubmit}
+                    onValuesChange={(changedValues, allValues) => {
+                      handlePaymentVoucherFormValuesChange(
+                        pullFormRefLike,
+                        changedValues as Record<string, unknown>,
+                        allValues as Record<string, unknown>,
+                      );
+                    }}
                     onFinishFailed={({ errorFields }) => {
                       const first = errorFields?.[0];
                       const errText = first?.errors?.filter(Boolean)[0];
@@ -1974,6 +2002,9 @@ const PaymentsPage: React.FC = () => {
                       settlementTypeOptions={paymentSettlementTypeOptions}
                       attachmentsRequired={Boolean(pullPreviewData?.require_payment_voucher)}
                       attachmentsRequiredMessage={t(`${P}.requirePaymentVoucherMissing`)}
+                      showPullLines
+                      pullLineColumns={pullFormLinePull.pullLineColumns}
+                      pullLineHeaderExtra={pullFormLinePull.renderPullLineHeaderActions()}
                       offsetPrepaymentLineColumns={pullFormOffsetLines.offsetPrepaymentLineColumns}
                       offsetPrepaymentHeaderExtra={pullFormOffsetLines.renderOffsetPrepaymentHeaderActions()}
                     />
@@ -1982,6 +2013,7 @@ const PaymentsPage: React.FC = () => {
               </div>
             </Spin>
           </DocumentFormPageLayout>
+          {pullFormLinePull.renderPullModals()}
           {pullFormOffsetLines.renderOffsetPullModals()}
         </>
       );

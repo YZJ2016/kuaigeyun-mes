@@ -256,6 +256,13 @@ class Material(BaseModel):
     country_of_origin = fields.CharField(max_length=100, null=True, description="原产国")
     customs_code = fields.CharField(max_length=50, null=True, description="海关编码")
 
+    # 预置扩展字段（固定编码 ext_field1..5；显示名/显隐/排序按租户配置）
+    ext_field1 = fields.CharField(max_length=500, null=True, description="扩展字段1（显示名按租户字段管理配置）")
+    ext_field2 = fields.CharField(max_length=500, null=True, description="扩展字段2（显示名按租户字段管理配置）")
+    ext_field3 = fields.CharField(max_length=500, null=True, description="扩展字段3（显示名按租户字段管理配置）")
+    ext_field4 = fields.CharField(max_length=500, null=True, description="扩展字段4（显示名按租户字段管理配置）")
+    ext_field5 = fields.CharField(max_length=500, null=True, description="扩展字段5（显示名按租户字段管理配置）")
+
     # 关联关系（ForeignKeyField 会自动创建 group_id 字段）
     group = fields.ForeignKeyField(
         "models.MaterialGroup",

@@ -16,7 +16,10 @@ from apps.kuaicaiwu.schemas.finance import (
     MergeSalesInvoiceCreate,
     MergeFinanceVoucherResponse,
 )
-from apps.kuaicaiwu.services.finance_service import ReceivableService
+from apps.kuaicaiwu.services.finance_service import (
+    ReceivableService,
+    enrich_arap_delete_capability,
+)
 from apps.kuaicaiwu.services.merge_settlement_service import MergeSettlementService
 from apps.kuaicaiwu.services.receivable_pull_service import ReceivablePullService
 from apps.kuaicaiwu.utils.settlement_db_guard import (
@@ -218,6 +221,9 @@ async def list_receivables(
     enriched = await receivable_pull_service.enrich_push_receipt_capabilities(tenant_id, receivables)
     enriched = await receivable_pull_service.enrich_push_sales_invoice_capabilities(
         tenant_id, enriched
+    )
+    enriched = await enrich_arap_delete_capability(
+        tenant_id, enriched, target_type="receivable"
     )
     payloads = [ReceivableResponse.model_validate(row).model_dump() for row in enriched]
     masked_payloads = await PermissionPolicyService.apply_field_masks_to_list(

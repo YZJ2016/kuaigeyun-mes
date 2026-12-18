@@ -46,6 +46,32 @@ from infra.models.user import User
 
 class PartnerPriceBookService:
     PARTNER_TYPES = ("customer", "supplier")
+    MAX_ATTACHMENTS = 5
+
+    @classmethod
+    def _normalize_attachments_for_storage(
+        cls, raw: Optional[List[Any]]
+    ) -> Optional[List[Dict[str, Any]]]:
+        """附件列表落库：仅保留有效条目与已知键；超过上限整次拒绝。"""
+        if raw is None:
+            return None
+        items: List[Dict[str, Any]] = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            if not any(entry.get(k) for k in ("uid", "uuid", "name", "url")):
+                continue
+            item = {
+                k: entry[k]
+                for k in ("uid", "uuid", "name", "status", "url", "kind", "source")
+                if entry.get(k) is not None
+            }
+            items.append(item)
+        if len(items) > cls.MAX_ATTACHMENTS:
+            raise ValidationError(
+                f"附件最多 {cls.MAX_ATTACHMENTS} 个，当前 {len(items)} 个"
+            )
+        return items or None
 
     @staticmethod
     def _normalize_variant_attributes(attrs: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -543,6 +569,7 @@ class PartnerPriceBookService:
             "effective_from": row.effective_from,
             "effective_to": row.effective_to,
             "remark": row.remark,
+            "attachments": row.attachments,
             "is_active": row.is_active,
             "created_at": row.created_at,
             "updated_at": row.updated_at,
@@ -586,6 +613,10 @@ class PartnerPriceBookService:
             payload["unit"] = material.base_unit
         payload["variant_prices"] = cls._serialize_variant_prices_for_storage(payload.get("variant_prices"))
         payload["tier_prices"] = cls._serialize_tier_prices_for_storage(payload.get("tier_prices"))
+        if "attachments" in payload:
+            payload["attachments"] = cls._normalize_attachments_for_storage(
+                payload.get("attachments")
+            )
         apply_create_audit(payload, current_user)
 
         async with in_transaction():
@@ -1001,6 +1032,10 @@ class PartnerPriceBookService:
                 payload["variant_prices"] = cls._serialize_variant_prices_for_storage(payload.get("variant_prices"))
             if "tier_prices" in payload:
                 payload["tier_prices"] = cls._serialize_tier_prices_for_storage(payload.get("tier_prices"))
+            if "attachments" in payload:
+                payload["attachments"] = cls._normalize_attachments_for_storage(
+                    payload.get("attachments")
+                )
             for key, value in payload.items():
                 setattr(row, key, value)
             apply_update_audit(row, current_user)

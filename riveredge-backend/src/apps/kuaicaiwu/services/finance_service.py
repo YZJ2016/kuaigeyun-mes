@@ -29,6 +29,80 @@ from apps.kuaicaiwu.services.purchase_invoice_amounts import purchase_invoice_oc
 
 _MANUAL_FINANCE_SOURCE_TYPES = frozenset({"手工", "manual", "MANUAL", "Manual"})
 _SETTLEMENT_ELIGIBLE_REVIEW = ("已审核",)
+
+
+def _is_manual_arap_source(source_type: Optional[str]) -> bool:
+    """手工/无来源的应收应付可视为手工单据。"""
+    st = str(source_type or "").strip()
+    return not st or st in _MANUAL_FINANCE_SOURCE_TYPES
+
+
+async def _arap_pull_relation_ids(
+    tenant_id: int, target_type: str, target_ids: List[int]
+) -> set[int]:
+    """目标单据上存在“加载创建”关系的 id 集合（源单加载出来的应收应付）。"""
+    from apps.kuaizhizao.models.document_relation import DocumentRelation
+
+    ids = [int(i) for i in target_ids if i]
+    if not ids:
+        return set()
+    rows = await DocumentRelation.filter(
+        tenant_id=tenant_id,
+        target_type=target_type,
+        target_id__in=ids,
+        relation_mode="pull",
+    ).values_list("target_id", flat=True)
+    return {int(i) for i in rows if i}
+
+
+async def assert_arap_delete_allowed(
+    tenant_id: int,
+    *,
+    source_type: Optional[str],
+    target_type: str,
+    target_id: int,
+    doc_label: str,
+) -> None:
+    """spec 339：已能证明由上游单据自动生成的应收/应付禁止删除。
+
+    判定：非手工 source_type 且单据上不存在 relation_mode=pull 的加载关系。
+    上游自动生成走 relation_mode=push 或不建关系；手工与源单加载（pull）仍可删。
+    """
+    if _is_manual_arap_source(source_type):
+        return
+    pull_linked = await _arap_pull_relation_ids(tenant_id, target_type, [int(target_id)])
+    if int(target_id) not in pull_linked:
+        raise BusinessLogicError(
+            f"该{doc_label}由上游单据自动生成，不可删除，请到上游单据撤回或删除"
+        )
+
+
+async def enrich_arap_delete_capability(
+    tenant_id: int,
+    rows: List[Dict[str, Any]],
+    *,
+    target_type: str,
+) -> List[Dict[str, Any]]:
+    """为应收/应付列表行补充 capabilities.delete，前端据此隐藏自动生单据的删除。"""
+    ids = []
+    for row in rows:
+        rid = row.get("id") if isinstance(row, dict) else getattr(row, "id", None)
+        if rid:
+            ids.append(int(rid))
+    pull_linked = await _arap_pull_relation_ids(tenant_id, target_type, ids)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        st = row.get("source_type")
+        rid = int(row.get("id") or 0)
+        auto = (not _is_manual_arap_source(st)) and rid not in pull_linked
+        caps = dict(row.get("capabilities") or {})
+        caps["delete"] = {
+            "allowed": not auto,
+            "reason": "auto_generated" if auto else None,
+        }
+        row["capabilities"] = caps
+    return rows
 # 列表筛选合计字段（与前端 *_LIST_AMOUNT_SUMMARY_FIELDS 一一对应）
 RECEIVABLE_LIST_SUMMARY_FIELDS = ("total_amount", "received_amount", "remaining_amount")
 PAYABLE_LIST_SUMMARY_FIELDS = ("total_amount", "paid_amount", "remaining_amount")
@@ -720,6 +794,13 @@ class PayableService(AppBaseService[Payable]):
         payable = await self.get_payable_by_id(tenant_id, payable_id)
         if is_purchase_return_offset_payable(getattr(payable, "source_type", None)):
             raise BusinessLogicError("采购退货冲减应付不可删除")
+        await assert_arap_delete_allowed(
+            tenant_id,
+            source_type=getattr(payable, "source_type", None),
+            target_type="payable",
+            target_id=int(payable.id),
+            doc_label="应付单",
+        )
         self._assert_payable_review_editable(payable)
         if self._money(payable.paid_amount) > Decimal("0.00"):
             raise BusinessLogicError("已有付款记录的应付单不能删除")
@@ -2019,6 +2100,13 @@ class ReceivableService(AppBaseService[Receivable]):
         receivable = await self.get_receivable_by_id(tenant_id, receivable_id)
         if is_sales_return_offset_receivable(getattr(receivable, "source_type", None)):
             raise BusinessLogicError("销售退货冲减应收不可删除")
+        await assert_arap_delete_allowed(
+            tenant_id,
+            source_type=getattr(receivable, "source_type", None),
+            target_type="receivable",
+            target_id=int(receivable.id),
+            doc_label="应收单",
+        )
         self._assert_receivable_review_editable(receivable)
         if self._money(receivable.received_amount) > Decimal("0.00"):
             raise BusinessLogicError("已有收款记录的应收单不能删除")

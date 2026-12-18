@@ -14,7 +14,7 @@ import type { DataNode } from 'antd/es/tree';
 import type { ColumnsType } from 'antd/es/table';
 import { DeleteOutlined, PlusOutlined, MinusCircleOutlined, CheckCircleOutlined, CloseCircleOutlined, UploadOutlined, DiffOutlined, HistoryOutlined, CalculatorOutlined, UndoOutlined, StarOutlined, ProductOutlined, UnorderedListOutlined, ClusterOutlined, CopyOutlined, PrinterOutlined, SearchOutlined, NodeIndexOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { UniTable, type UniTableRequestMeta, readPersistedUniTableViewType, uniTableViewTypePreferencePath } from '../../../../../components/uni-table';
+import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
 import { UniBatchMenuButton } from '../../../../../components/uni-batch';
 import { UniMaterialBatchPicker } from '../../../../../components/uni-material-batch-picker';
@@ -81,7 +81,6 @@ import { isAutoGenerateEnabled, getPageRuleCode } from '../../../../../utils/cod
 import { downloadFile } from '../../../../../utils';
 import { buildFutureDateShortcutFieldProps } from '../../../../../utils/futureDatePickerShortcuts';
 import { resolveUserDisplay } from '../../../../../services/user';
-import { useGlobalStore, useUserPreferenceStore } from '../../../../../stores';
 import {
   extractProTableSort,
   pickListSearchKeywordOrFields,
@@ -169,26 +168,9 @@ function BomApproverName({ userId }: { userId?: number }) {
   return <>{name || '-'}</>;
 }
 
-/** 与 UniTable 视图偏好恢复逻辑一致，避免 UI 为「全部 BOM」但首屏 request 仍用 productBom */
+/** 进入物料清单恒停在成品 BOM（15-03）：不恢复上次视图，本次停留内可手动切换 */
 function resolveInitialBomListViewType(): BomListViewType {
-  const allowed = BOM_LIST_VIEW_TYPES as unknown as readonly string[];
-  const fromServerPref = useUserPreferenceStore
-    .getState()
-    .getPreference<string | undefined>(
-      uniTableViewTypePreferencePath(BOM_LIST_COLUMN_PERSISTENCE_ID),
-      undefined,
-    );
-  if (fromServerPref && fromServerPref !== 'help' && allowed.includes(fromServerPref)) {
-    return fromServerPref as BomListViewType;
-  }
-  const fromLocal = readPersistedUniTableViewType(
-    BOM_LIST_COLUMN_PERSISTENCE_ID,
-    'productBom',
-    allowed,
-  );
-  return (BOM_LIST_VIEW_TYPES as readonly string[]).includes(fromLocal)
-    ? (fromLocal as BomListViewType)
-    : 'productBom';
+  return 'productBom';
 }
 
 function resolveBomMaterialImageFileUuid(raw: unknown): string | null {
@@ -506,6 +488,8 @@ const BOMPage: React.FC = () => {
   const isCreatePage = location.pathname.endsWith('/engineering-bom/new');
   const leaveBomFormTab = useLeaveFormTab(BOM_LIST_PATH);
   const bomCreateInitRef = useRef(false);
+  /** 新建页「保存并审核」：create 完成后对锚点走 uni-audit submit（免审直接生效，开审进待审核） */
+  const auditAfterCreateRef = useRef(false);
   const actionRef = useRef<ActionType>(null);
   const formRef = useRef<ProFormInstance>();
   const [bomSyncFreshnessKey, setBomSyncFreshnessKey] = useState(0);
@@ -1771,6 +1755,9 @@ const BOMPage: React.FC = () => {
    * 编辑时：replaceVersionItems 原子替换指定版本明细
    */
   const handleSubmit = async (values: any) => {
+    // 进函数即消费标记，避免上次「保存并审核」校验失败后残留影响下次保存
+    const auditAfterCreate = auditAfterCreateRef.current;
+    auditAfterCreateRef.current = false;
     try {
       setFormLoading(true);
       const { customData, standardValues } = extractBomFormValues(values);
@@ -1908,6 +1895,14 @@ const BOMPage: React.FC = () => {
       const headerId = createdList[0]?.id;
       if (headerId != null) {
         await saveBomCustomFieldValues(headerId, customData);
+      }
+
+      if (auditAfterCreate) {
+        if (headerId != null) {
+          // 保存并审核：沿用现有送审通道，免审直接生效、开审进入待审核
+          await bomApi.runAudit(headerId, 'submit');
+          messageApi.success(t('components.layoutTemplates.documentFormPage.saveAndAuditSuccess'));
+        }
       }
 
       patchLocalMaterialSourcesAfterSave(standardValues.items);
@@ -4652,8 +4647,15 @@ const BOMPage: React.FC = () => {
                 onPrimarySubmit={triggerBomFormSubmit}
                 isCreatePage
                 showSaveDraft={false}
+                canSubmitAfterSave={false}
+                showCommitSubmit={bomPerms.canAction?.('submit') === true}
+                onSaveAndAudit={() => {
+                  auditAfterCreateRef.current = true;
+                  triggerBomFormSubmit();
+                }}
                 primaryLoading={formLoading}
                 saveDraftLoading={formLoading}
+                saveAndAuditLoading={formLoading}
               />
             </>
           }
@@ -4703,6 +4705,7 @@ const BOMPage: React.FC = () => {
         viewTypes={['productBom', 'semiProductBom', 'allBom', 'help']}
         helpViewConfig={buildListPageHelpViewConfig('masterData.bom')}
         defaultViewType="productBom"
+        persistViewType={false}
         tableViewTypes={['productBom', 'semiProductBom', 'allBom']}
         customViews={[
           { key: 'productBom', label: t('app.master-data.bom.viewProductBom'), icon: ProductOutlined, render: () => null },

@@ -14211,6 +14211,20 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
                 upstream=po_upstream,
                 provided=provided_pay,
             )
+            # 币种白名单（ISO 3 字母）：供应商未维护币种或异常值（如立账策略代码）不得入库；
+            # 先承接来源采购订单币种，否则回填租户本位币
+            import re as _re
+
+            _raw_currency = str(receipt_dict.get("currency") or "").strip().upper()
+            if not _re.fullmatch(r"[A-Z]{3}", _raw_currency):
+                _po_currency = str(getattr(po_upstream, "currency", "") or "").strip().upper()
+                if _re.fullmatch(r"[A-Z]{3}", _po_currency):
+                    _raw_currency = _po_currency
+                else:
+                    from apps.kuaicaiwu.utils.base_currency import read_tenant_base_currency
+
+                    _raw_currency = (await read_tenant_base_currency(tenant_id)).strip().upper()
+            receipt_dict["currency"] = _raw_currency
             receipt = await PurchaseReceipt.create(**receipt_dict)
             
             # 创建入库单明细

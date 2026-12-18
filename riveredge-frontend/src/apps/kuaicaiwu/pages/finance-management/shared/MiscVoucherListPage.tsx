@@ -131,6 +131,7 @@ import {
 import { CustomerSelectDropdown } from '../../../../master-data/components/CustomerSelectDropdown';
 import { SupplierSelectDropdown } from '../../../../master-data/components/SupplierSelectDropdown';
 import {
+  formatReferenceDisplayLabel,
   referenceDisplayToIdOptions,
   searchReferenceDisplay,
 } from '../../../../../utils/referenceDisplay';
@@ -370,16 +371,16 @@ const MiscCategoryQuickSelect: React.FC<MiscCategoryQuickSelectProps> = ({
 
 const MISC_REFERENCE_PAGE_SIZE = 20;
 
-function mergeSelectedReferenceOption(
-  options: { label: string; value: number }[],
+function mergeSelectedReferenceOption<T extends { label: string; value: number }>(
+  options: T[],
   selectedId: unknown,
   selectedName: unknown,
-) {
+): T[] {
   const id = Number(selectedId);
   const name = String(selectedName ?? '').trim();
   if (!Number.isFinite(id) || id <= 0 || !name) return options;
   if (options.some((option) => option.value === id)) return options;
-  return [{ value: id, label: name }, ...options];
+  return [{ value: id, label: name } as T, ...options];
 }
 
 function MiscStaffSelect({
@@ -416,19 +417,27 @@ function MiscStaffSelect({
             isActive: true,
           });
           return mergeSelectedReferenceOption(
-            referenceDisplayToIdOptions(res.items),
+            res.items
+              .filter((i) => i.id != null)
+              .map((i) => ({
+                label: formatReferenceDisplayLabel(i),
+                value: i.id as number,
+                rawName: String(i.name ?? '').trim(),
+              })),
             form.getFieldValue(name),
             form.getFieldValue(nameField),
           );
         }}
         fieldProps={{
           filterOption: false,
-          onChange: (value: unknown, option: { label?: unknown } | { label?: unknown }[] | undefined) => {
+          onChange: (value: unknown, option: { label?: unknown; rawName?: unknown } | { label?: unknown; rawName?: unknown }[] | undefined) => {
             const picked = Array.isArray(option) ? option[0] : option;
             const id = value != null && value !== '' && Number(value) > 0 ? Number(value) : undefined;
             form.setFieldValue(
               nameField,
-              id == null ? undefined : String(picked?.label ?? '').trim() || undefined,
+              id == null
+                ? undefined
+                : String(picked?.rawName ?? picked?.label ?? '').trim() || undefined,
             );
           },
         }}

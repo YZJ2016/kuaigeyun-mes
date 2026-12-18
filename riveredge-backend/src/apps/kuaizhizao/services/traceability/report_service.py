@@ -3,6 +3,7 @@
 """
 
 import html
+import re
 from datetime import datetime
 from typing import Optional, Tuple
 from uuid import uuid4
@@ -45,6 +46,108 @@ _DOC_TYPE_ZH = {
     "reporting_record": "报工记录",
 }
 
+# 在库状态（MaterialSerial.status / MaterialBatch.status）与工单阶段（WorkOrder.status）
+# 中文名与页面已用词一致：主数据批次/序列号页 inventoryStatus、工单生命周期
+_STOCK_STATUS_ZH = {
+    "in_stock": "在库",
+    "out_stock": "已出库",
+    "sold": "已销售",
+    "returned": "已退货",
+    "expired": "已过期",
+    "scrapped": "已报废",
+}
+
+_WORK_ORDER_STATUS_ZH = {
+    "draft": "草稿",
+    "released": "已下达",
+    "in_progress": "执行中",
+    "completed": "已完成",
+    "cancelled": "已取消",
+    "split": "已拆分",
+}
+
+# 批次库存质量态（apps.master_data.constants.batch_quality_status）与页面通用合格/不合格
+_QUALITY_STATUS_ZH = {
+    "qualified": "质量放行",
+    "pending_qc": "待检",
+    "quarantine": "隔离",
+    "unqualified": "不合格未处置",
+}
+
+# 不合格品处理方式（DefectRecord.disposition）中文，与质量管理处置文案一致
+_DISPOSITION_ZH = {
+    "return": "退货",
+    "accept": "让步接收",
+    "quarantine": "隔离",
+    "rework": "返工",
+    "scrap": "报废",
+    "downgrade": "降级回用",
+    "other": "其他",
+}
+
+# 上料绑定类型（MaterialBinding.binding_type）中文，与图谱边标签一致
+_BINDING_TYPE_ZH = {
+    "feeding": "投料",
+    "discharging": "产出",
+}
+
+# 单据关联方式（DocumentRelation.relation_mode）中文
+_RELATION_MODE_ZH = {
+    "push": "下推",
+    "pull": "取单",
+    "manual": "手工关联",
+}
+
+_STATUS_PREFIX_RE = re.compile(r"^(?:status|状态)[:：]\s*(.+)$", re.IGNORECASE)
+
+
+def _zh_or_blank(mapping: dict, value: Optional[str]) -> str:
+    """编码有现成中文则返回中文；已是中文原样保留；无现成中文留空，不露编码。"""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    zh = mapping.get(text)
+    if zh:
+        return zh
+    return "" if text.isascii() else text
+
+
+def _status_zh(value: Optional[str]) -> str:
+    """当前状态/工单阶段：先在库状态，再工单阶段，最后原样判断。"""
+    zh = _zh_or_blank(_STOCK_STATUS_ZH, value)
+    if zh:
+        return zh
+    return _zh_or_blank(_WORK_ORDER_STATUS_ZH, value)
+
+
+def _edge_label_zh(label: Optional[str]) -> str:
+    if not label:
+        return ""
+    return _zh_or_blank(_RELATION_MODE_ZH, label)
+
+
+def _quality_or_remark_zh(quality_status: Optional[str], remark: Optional[str], document_type: str) -> str:
+    quality = _zh_or_blank(_QUALITY_STATUS_ZH, quality_status)
+    if quality:
+        return quality
+    raw = (remark or "").strip()
+    if not raw:
+        return ""
+    status_match = _STATUS_PREFIX_RE.match(raw)
+    if status_match:
+        zh = _status_zh(status_match.group(1))
+        return f"状态：{zh}" if zh else ""
+    if document_type == "defect_record":
+        return _zh_or_blank(_DISPOSITION_ZH, raw)
+    if document_type == "material_binding":
+        head, sep, tail = raw.rpartition(" / ")
+        if sep and tail.strip() in _BINDING_TYPE_ZH:
+            bound = _BINDING_TYPE_ZH[tail.strip()]
+            return f"{head.strip()} / {bound}" if head.strip() else bound
+    return raw if not raw.isascii() else ""
+
 
 class TraceReportService:
     @staticmethod
@@ -74,23 +177,24 @@ class TraceReportService:
             event_rows += f"""
             <tr>
               <td>{html.escape(TraceReportService._format_dt(ev.event_time))}</td>
-              <td>{html.escape(_BIZ_STEP_ZH.get(ev.biz_step.value, ev.biz_step.value))}</td>
-              <td>{html.escape(_DOC_TYPE_ZH.get(ev.document_type, ev.document_type))}</td>
+              <td>{html.escape(_BIZ_STEP_ZH.get(ev.biz_step.value, ""))}</td>
+              <td>{html.escape(_DOC_TYPE_ZH.get(ev.document_type, ""))}</td>
               <td>{html.escape(ev.document_code or '-')}</td>
               <td>{html.escape(ev.material_code or '-')}</td>
               <td>{html.escape(ev.material_name or '-')}</td>
               <td>{html.escape(str(ev.quantity) if ev.quantity is not None else '-')}</td>
               <td>{html.escape(ev.operator or '-')}</td>
-              <td>{html.escape(ev.quality_status or ev.remark or '-')}</td>
+              <td>{html.escape(_quality_or_remark_zh(ev.quality_status, ev.remark, ev.document_type) or '-')}</td>
             </tr>"""
 
+        node_labels = {n.id: n.label for n in profile.nodes}
         edge_rows = ""
         for edge in profile.edges:
             edge_rows += f"""
             <tr>
-              <td>{html.escape(edge.source)}</td>
-              <td>{html.escape(edge.label or '-')}</td>
-              <td>{html.escape(edge.target)}</td>
+              <td>{html.escape(node_labels.get(edge.source, ""))}</td>
+              <td>{html.escape(_edge_label_zh(edge.label) or '-')}</td>
+              <td>{html.escape(node_labels.get(edge.target, ""))}</td>
             </tr>"""
 
         production_events = [
@@ -126,11 +230,11 @@ class TraceReportService:
             for ev in events:
                 rows += f"""<tr>
                   <td>{html.escape(TraceReportService._format_dt(ev.event_time))}</td>
-                  <td>{html.escape(_DOC_TYPE_ZH.get(ev.document_type, ev.document_type))}</td>
+                  <td>{html.escape(_DOC_TYPE_ZH.get(ev.document_type, ""))}</td>
                   <td>{html.escape(ev.document_code)}</td>
                   <td>{html.escape(ev.material_name or '-')}</td>
                   <td>{html.escape(str(ev.quantity) if ev.quantity is not None else '-')}</td>
-                  <td>{html.escape(ev.quality_status or ev.remark or '-')}</td>
+                  <td>{html.escape(_quality_or_remark_zh(ev.quality_status, ev.remark, ev.document_type) or '-')}</td>
                 </tr>"""
             return f"""
             <h2>{html.escape(title)}</h2>
@@ -167,12 +271,12 @@ class TraceReportService:
       <tr><td class="label">企业名称</td><td>{html.escape(company_name)}</td>
           <td class="label">报告编号</td><td>{html.escape(report_no)}</td></tr>
       <tr><td class="label">追溯码</td><td>{html.escape(anchor.code)}</td>
-          <td class="label">追溯类型</td><td>{html.escape(anchor.identifier_type.value)}</td></tr>
+          <td class="label">追溯类型</td><td>{html.escape(_DOC_TYPE_ZH.get(anchor.identifier_type.value, ""))}</td></tr>
       <tr><td class="label">物料编码</td><td>{html.escape(anchor.material_code or '-')}</td>
           <td class="label">物料名称</td><td>{html.escape(anchor.material_name or '-')}</td></tr>
       <tr><td class="label">物料型号</td><td>{html.escape(anchor.material_model or '-')}</td>
           <td class="label">入库日期</td><td>{html.escape(str(anchor.inbound_date) if anchor.inbound_date else '-')}</td></tr>
-      <tr><td class="label">当前状态</td><td>{html.escape(anchor.status or '-')}</td>
+      <tr><td class="label">当前状态</td><td>{html.escape(_status_zh(anchor.status) or '-')}</td></tr>
           <td class="label">追溯方向</td><td>{html.escape(direction_zh)}</td></tr>
       <tr><td class="label">生成时间</td><td>{html.escape(generated_at)}</td>
           <td class="label">生成人</td><td>{html.escape(generated_by or '-')}</td></tr>
@@ -187,7 +291,7 @@ class TraceReportService:
   <h2>2. 追溯单元</h2>
   <p>追溯码 <strong>{html.escape(anchor.code)}</strong>，
   物料 {html.escape(anchor.material_code or '-')} / {html.escape(anchor.material_name or '-')}，
-  状态 {html.escape(anchor.status or '-')}。</p>
+  状态 {html.escape(_status_zh(anchor.status) or '-')}。</p>
 
   <h2>3. 事件时间线</h2>
   <table>

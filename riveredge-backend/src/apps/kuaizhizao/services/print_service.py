@@ -2476,6 +2476,9 @@ class DocumentPrintService:
             "status": status_label,
             "status_code": order.status,
             "created_at": to_api_isoformat(order.created_at) if order.created_at else None,
+            # 表头备注：底部「备注」区与自定义模板 notes/remarks 绑定都吃这个字段
+            "notes": str(getattr(order, "notes", None) or "").strip(),
+            "remarks": str(getattr(order, "notes", None) or "").strip(),
             "items": items_data,
         }
         if fee_rows:

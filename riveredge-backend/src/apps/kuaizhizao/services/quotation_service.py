@@ -346,7 +346,13 @@ class QuotationService:
         if not is_gift:
             if unit_pr <= Decimal("0"):
                 raise ValidationError("非赠品明细单价须大于0")
-            amt = line_inclusive_fn(qty, unit_pr, tax_r, price_type)
+            # 录入了价税合计则以录入值为准；数量/单价/税率变更时前端会重算后再传，
+            # 此处仅在未传金额时按单价正算（与销售订单 item_amount 同口径）
+            amt = (
+                item_data.total_amount
+                if item_data.total_amount is not None
+                else line_inclusive_fn(qty, unit_pr, tax_r, price_type)
+            )
         QuotationService._validate_quotation_item_non_negative(
             quote_quantity=qty,
             unit_price=unit_pr,

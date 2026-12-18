@@ -123,6 +123,74 @@ def _http_error(
     )
 
 
+# ==================== 物料字段管理（租户级布局配置） ====================
+
+
+class MaterialFieldLayoutBody(BaseModel):
+    """字段管理保存体：可配置字段在「直接显示 / 查看更多」两组内的顺序，及扩展字段显示名。"""
+
+    ext_names: Optional[Dict[str, str]] = Field(
+        None, alias="extNames", description="扩展字段显示名（按固定编码 ext_field1..5）"
+    )
+    direct: List[str] = Field(..., description="直接显示组内字段编码顺序")
+    more: List[str] = Field(..., description="查看更多组内字段编码顺序")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class MaterialFieldLayoutResponse(BaseModel):
+    ext_names: Dict[str, str] = Field(..., alias="extNames")
+    direct: List[str]
+    more: List[str]
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+@router.get(
+    "/field-layout",
+    response_model=MaterialFieldLayoutResponse,
+    summary="Get material field layout",
+)
+async def get_material_field_layout(
+    tenant_id: Annotated[int, Depends(get_current_tenant)],
+    _: Annotated[User, Depends(get_current_user)],
+):
+    """读取物料字段管理配置（未配置时返回默认布局）。"""
+    from apps.master_data.services.material_field_layout_service import (
+        MaterialFieldLayoutService,
+    )
+
+    return await MaterialFieldLayoutService.get_layout(tenant_id)
+
+
+@router.put(
+    "/field-layout",
+    response_model=MaterialFieldLayoutResponse,
+    summary="Save material field layout",
+)
+async def save_material_field_layout(
+    body: MaterialFieldLayoutBody,
+    tenant_id: Annotated[int, Depends(get_current_tenant)],
+    _: Annotated[User, Depends(get_current_user)],
+):
+    """保存扩展字段显示名与「直接显示 / 查看更多」两组排序（物料 update 权限）。"""
+    from apps.master_data.services.material_field_layout_service import (
+        MaterialFieldLayoutService,
+    )
+
+    try:
+        return await MaterialFieldLayoutService.save_layout(
+            tenant_id,
+            ext_names=body.ext_names,
+            direct=body.direct,
+            more=body.more,
+        )
+    except ValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)
+        )
+
+
 # ==================== 物料分组相关接口 ====================
 
 @router.post("/groups", response_model=MaterialGroupResponse, summary="Create material group")

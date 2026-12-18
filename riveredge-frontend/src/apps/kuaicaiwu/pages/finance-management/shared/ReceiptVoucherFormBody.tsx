@@ -21,6 +21,7 @@ import DocumentAttachmentsField from '../../../../kuaizhizao/components/Document
 import type { BankAccount } from '../../../services/finance/bank-account';
 import { financeAmountDigitFieldProps } from '../../../utils/financeFormLayout';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
+import { normalizeFormListItems } from '../../../../../utils/formListItems';
 import { ReceiptCounterpartyPayerFormSection } from './ReceiptCounterpartyPayerFormSection';
 import { pullLinesCompatibleWithSettlementType } from './useReceiptVoucherFormLinePull';
 
@@ -95,13 +96,18 @@ export function ReceiptVoucherFormBody({
             />
           </Col>
           <Col span={8}>
-            <ProFormDigit
-              name="total_amount"
-              label={t(`${R}.col.amount`)}
-              min={0.01}
-              rules={[{ required: true, message: t(`${R}.col.amount`) }]}
-              fieldProps={financeAmountDigitFieldProps}
-            />
+            <ProFormDependency name={['pull_lines']}>
+              {({ pull_lines: pullLineRows }) => (
+                <ProFormDigit
+                  name="total_amount"
+                  label={t(`${R}.col.amount`)}
+                  min={0.01}
+                  rules={[{ required: true, message: t(`${R}.col.amount`) }]}
+                  readonly={normalizeFormListItems(pullLineRows).length > 0}
+                  fieldProps={financeAmountDigitFieldProps}
+                />
+              )}
+            </ProFormDependency>
           </Col>
         </Row>
       ) : (
@@ -166,13 +172,18 @@ export function ReceiptVoucherFormBody({
       ) : (
         <Row gutter={16}>
           <Col span={8}>
-            <ProFormDigit
-              name="total_amount"
-              label={t(`${R}.col.amount`)}
-              min={0.01}
-              rules={[{ required: true }]}
-              fieldProps={financeAmountDigitFieldProps}
-            />
+            <ProFormDependency name={['pull_lines']}>
+              {({ pull_lines: pullLineRows }) => (
+                <ProFormDigit
+                  name="total_amount"
+                  label={t(`${R}.col.amount`)}
+                  min={0.01}
+                  rules={[{ required: true }]}
+                  readonly={normalizeFormListItems(pullLineRows).length > 0}
+                  fieldProps={financeAmountDigitFieldProps}
+                />
+              )}
+            </ProFormDependency>
           </Col>
           {fixedSettlementType === 'prepayment' ? (
             <>

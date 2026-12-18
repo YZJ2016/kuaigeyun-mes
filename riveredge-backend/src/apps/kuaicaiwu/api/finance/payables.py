@@ -17,7 +17,10 @@ from apps.kuaicaiwu.schemas.finance import (
     MergePurchaseInvoiceCreate,
     MergeFinanceVoucherResponse,
 )
-from apps.kuaicaiwu.services.finance_service import PayableService
+from apps.kuaicaiwu.services.finance_service import (
+    PayableService,
+    enrich_arap_delete_capability,
+)
 from apps.kuaicaiwu.services.merge_settlement_service import MergeSettlementService
 from apps.kuaicaiwu.services.payable_pull_service import PayablePullService
 from apps.kuaizhizao.api.pull_query_params import PullQueryDateFrom, PullQueryDateTo
@@ -203,6 +206,7 @@ async def list_payables(
         viewer_id=current_user.id,
     )
     enriched = await payable_pull_service.enrich_push_capabilities(tenant_id, payables)
+    enriched = await enrich_arap_delete_capability(tenant_id, enriched, target_type="payable")
     payloads = [PayableResponse.model_validate(row).model_dump() for row in enriched]
     masked_payloads = await PermissionPolicyService.apply_field_masks_to_list(
         tenant_id=tenant_id,

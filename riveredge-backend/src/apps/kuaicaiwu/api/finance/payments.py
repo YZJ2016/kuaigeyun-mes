@@ -880,33 +880,35 @@ async def delete_payment(
     from infra.exceptions.exceptions import ValidationError
 
     payment = await _get_or_404(tenant_id, id)
-    try:
-        assert_voucher_correction_allowed(payment, action="delete")
-        if str(payment.status or "") == "Draft":
-            from apps.kuaicaiwu.services.payment_audit_service import (
-                assert_payment_review_editable,
-            )
+    from apps.kuaizhizao.models.document_relation import DocumentRelation
+    from tortoise.transactions import in_transaction
 
-            assert_payment_review_editable(payment)
-        if str(payment.status or "") == "Confirmed":
-            await apply_confirmed_voucher_unpost(
-                tenant_id,
-                voucher_type="payment",
-                voucher_id=id,
-                operator_id=current_user.id,
-            )
+    try:
+        async with in_transaction():
+            assert_voucher_correction_allowed(payment, action="delete")
+            if str(payment.status or "") == "Draft":
+                from apps.kuaicaiwu.services.payment_audit_service import (
+                    assert_payment_review_editable,
+                )
+
+                assert_payment_review_editable(payment)
+            if str(payment.status or "") == "Confirmed":
+                await apply_confirmed_voucher_unpost(
+                    tenant_id,
+                    voucher_type="payment",
+                    voucher_id=id,
+                    operator_id=current_user.id,
+                )
+            await DocumentRelation.filter(
+                tenant_id=tenant_id,
+                target_type="payment",
+                target_id=id,
+            ).delete()
+            await DocumentRelation.filter(
+                tenant_id=tenant_id,
+                source_type="payment",
+                source_id=id,
+            ).delete()
+            await Payment.filter(tenant_id=tenant_id, id=id).delete()
     except (BusinessLogicError, ValidationError) as exc:
         raise _http_exception_with_trace(400, str(exc), "/payments/{id}", tenant_id) from exc
-    from apps.kuaizhizao.models.document_relation import DocumentRelation
-
-    await DocumentRelation.filter(
-        tenant_id=tenant_id,
-        target_type="payment",
-        target_id=id,
-    ).delete()
-    await DocumentRelation.filter(
-        tenant_id=tenant_id,
-        source_type="payment",
-        source_id=id,
-    ).delete()
-    await Payment.filter(tenant_id=tenant_id, id=id).delete()

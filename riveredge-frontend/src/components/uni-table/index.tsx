@@ -1199,6 +1199,12 @@ export interface UniTableProps<T extends Record<string, any> = Record<string, an
    */
   defaultViewType?: 'table' | 'detailTable' | 'help' | 'card' | 'kanban' | 'stats' | 'touch' | 'gantt' | (string & {})
   /**
+   * 是否持久化视图类型（默认 true）。
+   * false 时每次进入都回到 defaultViewType，本次停留内仍可手动切换，
+   * 不写 localStorage 与服务端用户偏好。
+   */
+  persistViewType?: boolean
+  /**
    * 视图切换回调
    */
   onViewTypeChange?: (viewType: string) => void
@@ -1528,6 +1534,7 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
   showQuickJumper = true,
   viewTypes = ['table', 'help'],
   defaultViewType = 'table',
+  persistViewType = true,
   onViewTypeChange,
   tableViewTypes,
   detailTableColumns,
@@ -1656,7 +1663,7 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
 
   // 视图类型状态（支持内置类型及 customViews 的 key）；恢复用户上次非 help 视图
   const [currentViewType, setCurrentViewType] = useState<string>(() => {
-    if (!viewTypePersistenceId) return defaultViewType
+    if (!persistViewType || !viewTypePersistenceId) return defaultViewType
     return readAccountViewTypeWithMigration(
       viewTypePersistenceId,
       defaultViewType,
@@ -3312,7 +3319,7 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
     if (onViewTypeChange) {
       onViewTypeChange(viewType)
     }
-    if (!viewTypePersistenceId || viewType === UNI_TABLE_VIEW_TYPE_HELP) return
+    if (!persistViewType || !viewTypePersistenceId || viewType === UNI_TABLE_VIEW_TYPE_HELP) return
     writePersistedUniTableViewType(viewTypePersistenceId, viewType)
     pendingViewTypeSyncRef.current = { tableId: viewTypePersistenceId, viewType }
     if (viewTypeSyncDebounceRef.current) clearTimeout(viewTypeSyncDebounceRef.current)

@@ -5315,6 +5315,10 @@ class WorkOrderService(AppBaseService[WorkOrder]):
         """
         async with in_transaction():
             work_order = await self.get_by_id(tenant_id, work_order_id, raise_if_not_found=True)
+            if (work_order.status or "") == "released":
+                # 已下达的工单再次下达：刷新返回已下达，不要求先撤回；
+                # 不重复缺料检查与库存分摊，也不再产生第二张工单或重复节点时间
+                return await self.get_work_order_by_id(tenant_id, work_order_id)
             audit_required = await BusinessConfigService().check_audit_required(
                 tenant_id, "work_order"
             )

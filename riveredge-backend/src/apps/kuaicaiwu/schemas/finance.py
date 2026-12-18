@@ -514,10 +514,21 @@ class ReceiptPullLineCreate(BaseSchema):
     source_type: str = Field(..., max_length=50, description="receivable|sales_order")
     source_id: int = Field(..., gt=0, description="来源单据ID")
     source_code: Optional[str] = Field(None, max_length=50, description="来源单号")
+    source_line_id: Optional[int] = Field(None, description="来源物料行ID（行级拉单）")
     amount: Decimal = Field(..., gt=0, description="本次收款金额")
 
 
-class ReceiptPullLineResponse(BaseSchema):
+class PullLineMaterialSnapshotMixin(BaseSchema):
+    """加载明细物料快照读侧字段（来源行已保存值，不回写物料主档）"""
+
+    source_line_id: Optional[int] = Field(None, description="来源物料行ID")
+    material_name: Optional[str] = Field(None, description="物料名称快照")
+    material_spec: Optional[str] = Field(None, description="规格快照")
+    quantity: Optional[Decimal] = Field(None, description="数量快照")
+    material_unit: Optional[str] = Field(None, description="单位快照")
+
+
+class ReceiptPullLineResponse(PullLineMaterialSnapshotMixin):
     """收款单加载明细行（读）"""
 
     line_no: int
@@ -534,10 +545,11 @@ class PaymentPullLineCreate(BaseSchema):
     source_type: str = Field(..., max_length=50, description="payable|payment_application")
     source_id: int = Field(..., gt=0, description="来源单据ID")
     source_code: Optional[str] = Field(None, max_length=50, description="来源单号")
+    source_line_id: Optional[int] = Field(None, description="来源物料行ID（行级拉单）")
     amount: Decimal = Field(..., gt=0, description="本次付款金额")
 
 
-class PaymentPullLineResponse(BaseSchema):
+class PaymentPullLineResponse(PullLineMaterialSnapshotMixin):
     """付款单加载明细行（读）"""
 
     line_no: int

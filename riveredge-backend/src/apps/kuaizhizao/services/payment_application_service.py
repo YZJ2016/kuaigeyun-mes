@@ -521,6 +521,11 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
                     paid_amount=Decimal("0"),
                     max_request_amount=max_amt,
                     tax_rate=payment_application_line_tax_percent(item.tax_rate),
+                    material_name=item.material_name,
+                    material_spec=item.material_spec,
+                    quantity=item.quantity,
+                    material_unit=item.material_unit,
+                    source_line_id=item.source_line_id,
                     notes=item.notes,
                 )
             app_id = app.id
@@ -722,6 +727,11 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
                         paid_amount=Decimal("0"),
                         max_request_amount=max_amt,
                         tax_rate=payment_application_line_tax_percent(item.get("tax_rate")),
+                        material_name=item.get("material_name") or item.get("materialName"),
+                        material_spec=item.get("material_spec") or item.get("materialSpec"),
+                        quantity=item.get("quantity"),
+                        material_unit=item.get("material_unit") or item.get("materialUnit"),
+                        source_line_id=item.get("source_line_id") or item.get("sourceLineId"),
                         notes=item.get("notes"),
                     )
                 dump["total_request_amount"] = total

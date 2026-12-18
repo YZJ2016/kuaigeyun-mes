@@ -1006,6 +1006,11 @@ class PaymentApplicationPullService:
         allowed = str(app.status) in ("已批准", "部分付款") and remaining > 0
         code = str(app.application_code or application_id)
         pushable = float(remaining)
+        from apps.kuaicaiwu.services.pull_line_material_snapshot import (
+            payment_application_snapshot,
+        )
+
+        material_snap = await payment_application_snapshot(tenant_id, application_id)
         return {
             "target_type": "payment",
             "source_type": "payment_application",
@@ -1024,6 +1029,7 @@ class PaymentApplicationPullService:
                     "source_code": code,
                     "supplier_name": str(getattr(app, "supplier_name", "") or ""),
                     "max_push_quantity": pushable,
+                    **material_snap,
                 }
             ],
             "has_blocking_issues": not allowed,

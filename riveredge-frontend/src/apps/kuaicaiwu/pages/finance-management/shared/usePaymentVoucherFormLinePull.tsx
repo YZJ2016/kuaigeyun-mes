@@ -196,10 +196,12 @@ export function handlePaymentVoucherFormValuesChange(
 export function readPaymentPullLineFormFields(row: Record<string, unknown>) {
   const paymentAmount = Number(row.paymentAmount ?? row.amount ?? 0);
   const purchaseOrderId = Number(row.purchaseOrderId ?? row.purchase_order_id ?? 0);
+  const sourceLineId = Number(row.sourceLineId ?? row.source_line_id ?? 0);
   return {
     sourceType: String(row.sourceType ?? row.source_type ?? '').trim(),
     sourceId: Number(row.sourceId ?? row.source_id ?? 0),
     sourceCode: String(row.sourceCode ?? row.source_code ?? '').trim(),
+    sourceLineId: Number.isFinite(sourceLineId) && sourceLineId > 0 ? sourceLineId : 0,
     paymentAmount: Number.isFinite(paymentAmount) ? paymentAmount : 0,
     purchaseOrderId: Number.isFinite(purchaseOrderId) && purchaseOrderId > 0 ? purchaseOrderId : 0,
     purchaseOrderCode: String(row.purchaseOrderCode ?? row.purchase_order_code ?? '').trim(),
@@ -218,6 +220,7 @@ export function mapFormPullLinesToApi(items: unknown):
       source_type: string;
       source_id: number;
       source_code?: string;
+      source_line_id?: number;
       amount: number;
     }>
   | undefined {
@@ -229,6 +232,7 @@ export function mapFormPullLinesToApi(items: unknown):
       source_type: f.sourceType,
       source_id: f.sourceId,
       source_code: f.sourceCode || undefined,
+      source_line_id: f.sourceLineId || undefined,
       amount: f.paymentAmount,
     };
   });
@@ -571,6 +575,13 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
             paymentAmount: maxAmount,
             purchaseOrderId: Number(item.purchase_order_id ?? 0) || undefined,
             purchaseOrderCode: String(item.purchase_order_code ?? '').trim() || undefined,
+            materialName: item.material_name ?? item.materialName,
+            materialSpec: item.material_spec ?? item.materialSpec,
+            quantity:
+              item.quantity != null && item.quantity !== ''
+                ? Number(item.quantity)
+                : undefined,
+            materialUnit: item.material_unit ?? item.materialUnit,
           });
         }
         if (!newLines.length) {
@@ -657,6 +668,8 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
           messageApi.warning(t(`${P}.pullLines.noNewLines`));
           return;
         }
+        const appPreviewItem =
+          ((preview.items ?? [])[0] as Record<string, unknown> | undefined) ?? {};
         mergePullLines(
           [
             {
@@ -665,6 +678,13 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
               sourceCode: String(preview.source_code ?? selected.id),
               maxAmount,
               paymentAmount: maxAmount,
+              materialName: appPreviewItem.material_name ?? appPreviewItem.materialName,
+              materialSpec: appPreviewItem.material_spec ?? appPreviewItem.materialSpec,
+              quantity:
+                appPreviewItem.quantity != null && appPreviewItem.quantity !== ''
+                  ? Number(appPreviewItem.quantity)
+                  : undefined,
+              materialUnit: appPreviewItem.material_unit ?? appPreviewItem.materialUnit,
             },
           ],
           true,
@@ -1015,15 +1035,17 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
             <Form.Item name={[field.name, 'materialSpec']} hidden>
               <Input />
             </Form.Item>
-            <Form.Item name={[field.name, 'lineKind']} hidden>
+            <Form.Item name={[field.name, 'quantity']} hidden>
               <Input />
             </Form.Item>
-            <Form.Item
-              name={[field.name, 'paymentAmount']}
-              hidden
-              rules={[{ required: true, message: t(`${P}.amountMustPositive`) }]}
-            >
-              <InputNumber min={0.01} {...financeAmountDigitFieldProps} />
+            <Form.Item name={[field.name, 'materialUnit']} hidden>
+              <Input />
+            </Form.Item>
+            <Form.Item name={[field.name, 'sourceLineId']} hidden>
+              <Input />
+            </Form.Item>
+            <Form.Item name={[field.name, 'lineKind']} hidden>
+              <Input />
             </Form.Item>
             <Form.Item shouldUpdate style={{ margin: 0 }}>
               {() =>
@@ -1084,6 +1106,33 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
         ),
       },
       {
+        title: t(`${P}.pullLines.col.quantity`),
+        dataIndex: 'quantity',
+        width: 110,
+        align: 'right' as const,
+        render: (_: unknown, field: FormListFieldData) => (
+          <Form.Item shouldUpdate style={{ margin: 0 }}>
+            {() => {
+              const qty = formRef.current?.getFieldValue([
+                'pull_lines',
+                field.name,
+                'quantity',
+              ]);
+              if (qty == null || qty === '') return '—';
+              const unit = String(
+                formRef.current?.getFieldValue(['pull_lines', field.name, 'materialUnit']) ||
+                  '',
+              ).trim();
+              const qtyText = Number(qty);
+              const shown = Number.isFinite(qtyText)
+                ? formatCurrencyAmount(qtyText)
+                : String(qty);
+              return unit ? `${shown} ${unit}` : shown;
+            }}
+          </Form.Item>
+        ),
+      },
+      {
         title: t(`${P}.pullLines.col.maxAmount`),
         dataIndex: 'maxAmount',
         width: 120,
@@ -1096,6 +1145,21 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
               );
               return maxAmt > 0 ? formatCurrencyAmount(maxAmt) : '—';
             }}
+          </Form.Item>
+        ),
+      },
+      {
+        title: t(`${P}.pullLines.col.paymentAmount`),
+        dataIndex: 'paymentAmount',
+        width: 150,
+        align: 'right' as const,
+        render: (_: unknown, field: FormListFieldData) => (
+          <Form.Item
+            name={[field.name, 'paymentAmount']}
+            style={{ margin: 0 }}
+            rules={[{ required: true, message: t(`${P}.amountMustPositive`) }]}
+          >
+            <InputNumber min={0.01} style={{ width: '100%' }} {...financeAmountDigitFieldProps} />
           </Form.Item>
         ),
       },

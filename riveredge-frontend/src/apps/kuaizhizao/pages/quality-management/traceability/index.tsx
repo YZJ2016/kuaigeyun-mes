@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Input,
   Space,
@@ -43,10 +43,50 @@ import { renderQualityQualityStatusTag } from '../components/qualityMeta';
 import TraceSankeyChart from '../components/TraceSankeyChart';
 import { dropDirectedSankeyCycles } from '../components/traceToSankey';
 import { traceabilityApi, type TraceDirection, type TraceProfile } from '../../../services/traceability';
+import { canOpenLinkedDocumentDetail } from '../../../utils/linkedDocumentDetail';
+import { useOptionalLinkedDocumentDetail } from '../../../../../components/linked-document-detail';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { formatDateTimeBySiteSetting } from '../../../../../utils/format';
 
 const TRACE_RESOURCE = 'kuaizhizao:quality-management-traceability';
+
+/** 最近查询仅存本次浏览器会话（sessionStorage），不写服务端 */
+const TRACE_RECENT_QUERIES_KEY = 'kuaizhizao.traceability.recentQueries';
+const TRACE_RECENT_QUERIES_MAX = 10;
+const TRACE_DIRECTIONS: TraceDirection[] = ['forward', 'backward', 'both'];
+
+type TraceRecentQuery = { code: string; direction: TraceDirection };
+
+function loadTraceRecentQueries(): TraceRecentQuery[] {
+  try {
+    const raw = sessionStorage.getItem(TRACE_RECENT_QUERIES_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => {
+        const code = String((item as TraceRecentQuery)?.code ?? '').trim();
+        const direction = (item as TraceRecentQuery)?.direction;
+        if (!code || !TRACE_DIRECTIONS.includes(direction)) return null;
+        return { code, direction };
+      })
+      .filter((item): item is TraceRecentQuery => item !== null);
+  } catch {
+    return [];
+  }
+}
+
+function pushTraceRecentQuery(entry: TraceRecentQuery): TraceRecentQuery[] {
+  const next = [entry, ...loadTraceRecentQueries().filter((q) => q.code !== entry.code)].slice(
+    0,
+    TRACE_RECENT_QUERIES_MAX,
+  );
+  try {
+    sessionStorage.setItem(TRACE_RECENT_QUERIES_KEY, JSON.stringify(next));
+  } catch {
+    /* 隐私模式写失败时仅不落记忆 */
+  }
+  return next;
+}
 
 export type TraceabilityPageProps = {
   /** 权限资源前缀；默认质量追溯，快报表物料生命周期可覆盖 */
@@ -87,13 +127,15 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const tracePerms = useResourcePermissions(permissionResource);
+  const linkedDocDetail = useOptionalLinkedDocumentDetail();
 
   const [direction, setDirection] = useState<TraceDirection>('both');
   const [searchCode, setSearchCode] = useState('');
+  const [recentQueries, setRecentQueries] = useState<TraceRecentQuery[]>([]);
   const [detailVisible, setDetailVisible] = useState(false);
   const [selectedNode, setSelectedNode] = useState<TraceProfile['nodes'][0] | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [graphView, setGraphView] = useState<TraceGraphViewMode>('sankey');
+  const [graphView, setGraphView] = useState<TraceGraphViewMode>('flow');
   const [graphViewportReady, setGraphViewportReady] = useState(false);
   const graphRef = useRef<Graph | null>(null);
   const viewportFitKeyRef = useRef('');
@@ -103,6 +145,12 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
     async (code: string, dir: TraceDirection) => traceabilityApi.getProfile(code, dir),
     {
       manual: true,
+      onSuccess: (_data, params) => {
+        const [code, dir] = params;
+        if (code) {
+          setRecentQueries(pushTraceRecentQuery({ code, direction: dir }));
+        }
+      },
       onError: (err) => {
         message.error(
           t('app.kuaizhizao.quality.traceability.messages.loadFailed', {
@@ -113,14 +161,35 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
     },
   );
 
+  const runSearch = useCallback(
+    (code: string, dir: TraceDirection) => {
+      const trimmed = code.trim();
+      if (!trimmed) return;
+      viewportFitKeyRef.current = '';
+      setGraphViewportReady(false);
+      setDirection(dir);
+      setSearchCode(trimmed);
+      run(trimmed, dir);
+    },
+    [run],
+  );
+
   const handleSearch = (value: string) => {
-    const code = value.trim();
-    if (!code) return;
-    viewportFitKeyRef.current = '';
-    setGraphViewportReady(false);
-    setSearchCode(code);
-    run(code, direction);
+    runSearch(value, direction);
   };
+
+  // 本次浏览器最近一次查询：返回页面时按该条件重查，不冻结旧结果
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const recent = loadTraceRecentQueries();
+    setRecentQueries(recent);
+    const last = recent[0];
+    if (last) {
+      runSearch(last.code, last.direction);
+    }
+  }, [runSearch]);
 
   const handleExport = async () => {
     if (!searchCode) return;
@@ -255,6 +324,68 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
 
     return { flowKey, config };
   }, [data, direction, searchCode, handleNodeClick, t]);
+
+  const openTimelineDocument = useCallback(
+    (ev: TraceProfile['events'][number]) => {
+      const docId = Number(ev.documentId);
+      const docType = String(ev.documentType || '');
+      if (
+        Number.isFinite(docId) &&
+        docId > 0 &&
+        linkedDocDetail &&
+        canOpenLinkedDocumentDetail(docType) &&
+        linkedDocDetail.openLinkedDocumentDetail(docType, docId)
+      ) {
+        return;
+      }
+      const path = buildTraceabilityNodePath({
+        type: docType,
+        data: {
+          document_type: docType,
+          document_code: ev.documentCode,
+          document_id: ev.documentId,
+          inspection_id: docType.includes('inspection') ? ev.documentId : undefined,
+          defect_id: docType === 'defect_record' ? ev.documentId : undefined,
+          work_order_id: docType === 'work_order' ? ev.documentId : undefined,
+          work_order_code: docType === 'work_order' ? ev.documentCode : undefined,
+        },
+      });
+      if (path) {
+        navigate(path);
+      } else {
+        message.info(t('app.kuaizhizao.quality.traceability.messages.noDetailPage'));
+      }
+    },
+    [linkedDocDetail, navigate, t],
+  );
+
+  const canOpenTimelineDocument = useCallback(
+    (ev: TraceProfile['events'][number]) => {
+      const docId = Number(ev.documentId);
+      const docType = String(ev.documentType || '');
+      if (
+        Number.isFinite(docId) &&
+        docId > 0 &&
+        linkedDocDetail &&
+        canOpenLinkedDocumentDetail(docType)
+      ) {
+        return true;
+      }
+      return (
+        buildTraceabilityNodePath({
+          type: docType,
+          data: {
+            document_type: docType,
+            document_id: ev.documentId,
+            inspection_id: docType.includes('inspection') ? ev.documentId : undefined,
+            defect_id: docType === 'defect_record' ? ev.documentId : undefined,
+            work_order_id: docType === 'work_order' ? ev.documentId : undefined,
+          },
+        }) !== null
+      );
+    },
+    [linkedDocDetail],
+  );
 
   const timelineEvents = useMemo(() => {
     if (!data?.events) return [];
@@ -411,6 +542,8 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
             <Input.Search
               placeholder={t('app.kuaizhizao.quality.traceability.searchPlaceholder')}
               enterButton
+              value={searchCode}
+              onChange={(e) => setSearchCode(e.target.value)}
               onSearch={handleSearch}
               style={{ width: 400 }}
               allowClear
@@ -425,6 +558,18 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
                 { value: 'both', label: t('app.kuaizhizao.quality.traceability.both') },
               ]}
             />
+            {recentQueries.length > 0 && (
+              <Select
+                placeholder={t('app.kuaizhizao.quality.traceability.recentQueries')}
+                style={{ width: 220 }}
+                value={null}
+                options={recentQueries.map((q) => ({ value: q.code, label: q.code }))}
+                onChange={(code) => {
+                  const hit = recentQueries.find((q) => q.code === code);
+                  runSearch(String(code), hit?.direction ?? direction);
+                }}
+              />
+            )}
             {(tracePerms.canPrint || tracePerms.canExport) && (
               <Button
                 icon={<FilePdfOutlined />}
@@ -582,9 +727,17 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
                   title: t('app.kuaizhizao.quality.traceability.documentCode'),
                   dataIndex: 'documentCode',
                   ellipsis: true,
-                  render: (v) =>
+                  render: (v, record) =>
                     v ? (
-                      <Typography.Text copyable={{ text: String(v) }}>{String(v)}</Typography.Text>
+                      <Typography.Text copyable={{ text: String(v) }}>
+                        {canOpenTimelineDocument(record) ? (
+                          <Typography.Link onClick={() => openTimelineDocument(record)}>
+                            {String(v)}
+                          </Typography.Link>
+                        ) : (
+                          String(v)
+                        )}
+                      </Typography.Text>
                     ) : (
                       '-'
                     ),
@@ -593,6 +746,46 @@ const TraceabilityPage: React.FC<TraceabilityPageProps> = ({
                   title: t('app.kuaizhizao.quality.traceability.materialName'),
                   dataIndex: 'materialName',
                   ellipsis: true,
+                },
+                {
+                  title: t('app.kuaizhizao.quality.traceability.materialModel'),
+                  dataIndex: 'materialModel',
+                  width: 110,
+                  ellipsis: true,
+                  render: (v) => v || '-',
+                },
+                {
+                  title: t('app.kuaizhizao.quality.traceability.materialSpec'),
+                  dataIndex: 'materialSpec',
+                  width: 120,
+                  ellipsis: true,
+                  render: (v) => v || '-',
+                },
+                {
+                  title: t('app.kuaizhizao.quality.traceability.quantity'),
+                  dataIndex: 'quantity',
+                  width: 90,
+                  render: (v) => (v != null && v !== '' ? String(v) : '-'),
+                },
+                {
+                  title: t('app.kuaizhizao.quality.traceability.materialUnit'),
+                  dataIndex: 'materialUnit',
+                  width: 80,
+                  render: (v) => v || '-',
+                },
+                {
+                  title: t('app.kuaizhizao.quality.traceability.warehouseName'),
+                  dataIndex: 'warehouseName',
+                  width: 110,
+                  ellipsis: true,
+                  render: (v) => v || '-',
+                },
+                {
+                  title: t('app.kuaizhizao.quality.traceability.locationCode'),
+                  dataIndex: 'locationCode',
+                  width: 100,
+                  ellipsis: true,
+                  render: (v) => v || '-',
                 },
                 {
                   title: t('app.kuaizhizao.quality.traceability.qualityStatus'),

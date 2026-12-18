@@ -51,6 +51,13 @@ import { warehouseApi, storageLocationApi, storageAreaApi } from '../services/wa
 import { processRouteApi, operationApi } from '../services/process';
 import { materialCodeMappingApi, bomApi } from '../services/material';
 import { materialMarketPriceApi } from '../services/material-market-price';
+import {
+  DEFAULT_MATERIAL_FIELD_LAYOUT,
+  extFieldDisplayName,
+  getMaterialFieldLayout,
+  type MaterialFieldLayout,
+  type MaterialFieldStorageCode,
+} from '../services/materialFieldLayout';
 import { todaySiteDateString } from '../../../utils/format';
 import { pruneMaterialScenarioUnits } from '../../../utils/materialScenarioUnit';
 import type { Warehouse, StorageLocation, StorageArea } from '../types/warehouse';
@@ -286,6 +293,21 @@ export const MaterialForm: React.FC<MaterialFormProps> = ({
   const engineeringBomPerms = useResourcePermissions('master-data:process:engineering-bom');
 
   const sourceTypeOptions = useMemo(() => buildMaterialSourceTypeOptions(t), [t]);
+  const [fieldLayout, setFieldLayout] = useState<MaterialFieldLayout>(DEFAULT_MATERIAL_FIELD_LAYOUT);
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    getMaterialFieldLayout()
+      .then((layout) => {
+        if (!cancelled) setFieldLayout(layout);
+      })
+      .catch(() => {
+        // 字段配置读取失败时按默认布局渲染
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
   const [activeTab, setActiveTab] = useState<string>('basic');
   const [variantManaged, setVariantManaged] = useState<boolean>(false);
   const [pendingVariantRows, setPendingVariantRows] = useState<PendingVariantCombination[]>([]);
@@ -1457,6 +1479,11 @@ export const MaterialForm: React.FC<MaterialFormProps> = ({
         reference_cost: restValues.referenceCost ?? undefined,
         country_of_origin: restValues.countryOfOrigin?.trim() || undefined,
         customs_code: restValues.customsCode?.trim() || undefined,
+        ext_field1: restValues.extField1?.trim() || null,
+        ext_field2: restValues.extField2?.trim() || null,
+        ext_field3: restValues.extField3?.trim() || null,
+        ext_field4: restValues.extField4?.trim() || null,
+        ext_field5: restValues.extField5?.trim() || null,
         is_active: restValues.isActive,
         images: imageUuids.length > 0 ? imageUuids : null,
         // 部门编号（用 ref 快照，避免 ProForm onFinish 闭包读到被 effect 冲掉的旧 state）
@@ -1814,6 +1841,7 @@ export const MaterialForm: React.FC<MaterialFormProps> = ({
                   suspendedModalReturnPath={pageSuspendPath}
                   customFields={customFields}
                   customFieldValues={customFieldValues}
+                  fieldLayout={fieldLayout}
                   variantManaged={variantManaged}
                   onVariantManagedChange={handleVariantManagedChange}
                   onQuickAddMaterialGroup={() => setGroupFormModalOpen(true)}
@@ -2196,6 +2224,8 @@ interface BasicInfoTabProps {
   onQuickAddMaterialGroup?: () => void;
   /** 宿主物料弹窗之上的嵌套快速新建 zIndex */
   nestedModalZIndex?: number;
+  /** 字段管理布局（仅 part=1 使用；未传走默认布局） */
+  fieldLayout?: MaterialFieldLayout;
 }
 
 const MaterialInspectionTab: React.FC<MaterialInspectionTabProps> = ({
@@ -2649,6 +2679,7 @@ const BasicInfoTab: React.FC<BasicInfoTabProps> = ({
   onVariantManagedChange,
   onQuickAddMaterialGroup,
   nestedModalZIndex,
+  fieldLayout = DEFAULT_MATERIAL_FIELD_LAYOUT,
 }) => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
@@ -2682,6 +2713,83 @@ const BasicInfoTab: React.FC<BasicInfoTabProps> = ({
   const shelfLifeManaged = ProForm.useWatch('shelfLifeManaged');
 
   if (part === 1) {
+    /** 字段管理可配置字段（规格/型号/品牌/重量/条码/扩展字段1-5）按布局顺序渲染 */
+    const renderConfigurableField = (code: MaterialFieldStorageCode) => {
+      switch (code) {
+        case 'specification':
+          return (
+            <ProFormText
+              name="specification"
+              label={t('app.master-data.materialForm.specification')}
+              placeholder={t('app.master-data.materialForm.specificationPlaceholder')}
+              rules={[{ max: 500, message: t('app.master-data.materialForm.specificationMax') }]}
+            />
+          );
+        case 'model':
+          return (
+            <ProFormText
+              name="model"
+              label={t('app.master-data.materialForm.model')}
+              placeholder={t('app.master-data.materialForm.modelPlaceholder')}
+              rules={[{ max: 100, message: t('app.master-data.materialForm.modelMax') }]}
+            />
+          );
+        case 'brand':
+          return (
+            <ProFormText
+              name="brand"
+              label={t('app.master-data.materialForm.brand')}
+              placeholder={t('app.master-data.materialForm.brandPlaceholder')}
+              rules={[{ max: 100, message: t('app.master-data.materialForm.brandMax') }]}
+            />
+          );
+        case 'weight':
+          return (
+            <ProFormDigit
+              name="weight"
+              label={t('app.master-data.materialForm.weight')}
+              placeholder={t('app.master-data.materialForm.weightPlaceholder')}
+              min={0}
+              fieldProps={{ precision: 4 }}
+            />
+          );
+        case 'barcode':
+          return (
+            <ProFormText
+              name="barcode"
+              label={t('app.master-data.materialForm.barcode')}
+              placeholder={t('app.master-data.materialForm.barcodePlaceholder')}
+              rules={[{ max: 100, message: t('app.master-data.materialForm.barcodeMax') }]}
+            />
+          );
+        default: {
+          const fieldName =
+            code === 'ext_field1'
+              ? 'extField1'
+              : code === 'ext_field2'
+                ? 'extField2'
+                : code === 'ext_field3'
+                  ? 'extField3'
+                  : code === 'ext_field4'
+                    ? 'extField4'
+                    : 'extField5';
+          return (
+            <ProFormText
+              name={fieldName}
+              label={extFieldDisplayName(fieldLayout, code as 'ext_field1')}
+              rules={[{ max: 500, message: t('app.master-data.materialForm.specificationMax') }]}
+            />
+          );
+        }
+      }
+    };
+    const renderConfigurableCells = (codes: MaterialFieldStorageCode[]) =>
+      codes.map((code) => (
+        <div key={code} className="material-form-basic-grid__cell">
+          {renderConfigurableField(code)}
+        </div>
+      ));
+
     const moreFieldsPanel = (
       <Panel
         key="extended"
@@ -2695,15 +2803,7 @@ const BasicInfoTab: React.FC<BasicInfoTabProps> = ({
         }
       >
         <div className="material-form-basic-grid">
-          <div className="material-form-basic-grid__cell">
-            <ProFormDigit
-              name="weight"
-              label={t('app.master-data.materialForm.weight')}
-              placeholder={t('app.master-data.materialForm.weightPlaceholder')}
-              min={0}
-              fieldProps={{ precision: 4 }}
-            />
-          </div>
+          {renderConfigurableCells(fieldLayout.more)}
           <div className="material-form-basic-grid__cell">
             <ProFormDigit
               name="volume"
@@ -2711,14 +2811,6 @@ const BasicInfoTab: React.FC<BasicInfoTabProps> = ({
               placeholder={t('app.master-data.materialForm.volumePlaceholder')}
               min={0}
               fieldProps={{ precision: 4 }}
-            />
-          </div>
-          <div className="material-form-basic-grid__cell">
-            <ProFormText
-              name="barcode"
-              label={t('app.master-data.materialForm.barcode')}
-              placeholder={t('app.master-data.materialForm.barcodePlaceholder')}
-              rules={[{ max: 100, message: t('app.master-data.materialForm.barcodeMax') }]}
             />
           </div>
           <div className="material-form-basic-grid__cell">
@@ -2835,30 +2927,7 @@ const BasicInfoTab: React.FC<BasicInfoTabProps> = ({
             />
           </ProFormItem>
         </div>
-        <div className="material-form-basic-grid__cell">
-          <ProFormText
-            name="specification"
-            label={t('app.master-data.materialForm.specification')}
-            placeholder={t('app.master-data.materialForm.specificationPlaceholder')}
-            rules={[{ max: 500, message: t('app.master-data.materialForm.specificationMax') }]}
-          />
-        </div>
-        <div className="material-form-basic-grid__cell">
-          <ProFormText
-            name="model"
-            label={t('app.master-data.materialForm.model')}
-            placeholder={t('app.master-data.materialForm.modelPlaceholder')}
-            rules={[{ max: 100, message: t('app.master-data.materialForm.modelMax') }]}
-          />
-        </div>
-        <div className="material-form-basic-grid__cell">
-          <ProFormText
-            name="brand"
-            label={t('app.master-data.materialForm.brand')}
-            placeholder={t('app.master-data.materialForm.brandPlaceholder')}
-            rules={[{ max: 100, message: t('app.master-data.materialForm.brandMax') }]}
-          />
-        </div>
+        {renderConfigurableCells(fieldLayout.direct)}
         <div className="material-form-basic-grid__cell">
           <ProFormSelect
             name="inventoryCategory"

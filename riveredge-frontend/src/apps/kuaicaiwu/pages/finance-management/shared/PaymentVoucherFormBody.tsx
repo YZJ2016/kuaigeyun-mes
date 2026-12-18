@@ -32,6 +32,7 @@ import {
 import { PaymentAdvancePayeeField } from './PaymentAdvancePayeeField';
 import { PaymentCounterpartyFormSection } from './PaymentCounterpartyFormSection';
 import { UniTableDetail } from '../../../../../components/uni-table-detail';
+import { normalizeFormListItems } from '../../../../../utils/formListItems';
 import { pullLinesCompatibleWithSettlementType } from './usePaymentVoucherFormLinePull';
 
 const P = 'app.kuaicaiwu.payment';
@@ -151,9 +152,10 @@ export function PaymentVoucherFormBody({
     ) : null;
 
   const paymentAmountField = (
-    <ProFormDependency name={['payment_method']}>
-      {({ payment_method: payMethod }) => {
+    <ProFormDependency name={['payment_method', 'pull_lines']}>
+      {({ payment_method: payMethod, pull_lines: pullLineRows }) => {
         const offsetMode = isPrepaymentOffsetPaymentMethod(payMethod);
+        const amountLocked = normalizeFormListItems(pullLineRows).length > 0;
         return (
           <Col span={8}>
             <ProFormDigit
@@ -163,6 +165,7 @@ export function PaymentVoucherFormBody({
               }
               min={0.01}
               rules={[{ required: true }]}
+              readonly={amountLocked}
               fieldProps={financeAmountDigitFieldProps}
             />
           </Col>

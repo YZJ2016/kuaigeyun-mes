@@ -169,7 +169,7 @@ export function UniPullQueryModal<T extends object>({
     [dataSource],
   );
   const selectedCount = selectedRowKeys.length;
-  const resolveLabel = getRowLabel ?? ((record: T) => defaultPullRowLabel(record));
+  const resolveLabel = getRowLabel ?? ((record: T) => defaultPullRowLabel(record, t));
 
   useEffect(() => {
     if (!open) {

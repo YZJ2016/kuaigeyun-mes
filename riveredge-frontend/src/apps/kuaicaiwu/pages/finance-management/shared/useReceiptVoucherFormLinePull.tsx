@@ -97,10 +97,12 @@ export function handleReceiptVoucherFormValuesChange(
 
 export function readReceiptPullLineFormFields(row: Record<string, unknown>) {
   const receiptAmount = Number(row.receiptAmount ?? row.amount ?? 0);
+  const sourceLineId = Number(row.sourceLineId ?? row.source_line_id ?? 0);
   return {
     sourceType: String(row.sourceType ?? row.source_type ?? '').trim(),
     sourceId: Number(row.sourceId ?? row.source_id ?? 0),
     sourceCode: String(row.sourceCode ?? row.source_code ?? '').trim(),
+    sourceLineId: Number.isFinite(sourceLineId) && sourceLineId > 0 ? sourceLineId : 0,
     receiptAmount: Number.isFinite(receiptAmount) ? receiptAmount : 0,
   };
 }
@@ -117,6 +119,7 @@ export function mapFormPullLinesToApi(items: unknown):
       source_type: string;
       source_id: number;
       source_code?: string;
+      source_line_id?: number;
       amount: number;
     }>
   | undefined {
@@ -128,6 +131,7 @@ export function mapFormPullLinesToApi(items: unknown):
       source_type: f.sourceType,
       source_id: f.sourceId,
       source_code: f.sourceCode || undefined,
+      source_line_id: f.sourceLineId || undefined,
       amount: f.receiptAmount,
     };
   });
@@ -331,7 +335,16 @@ export function useReceiptVoucherFormLinePull({ formRef }: Props) {
         const usedIds = new Set(existing.map((r) => Number(r.sourceId)).filter((id) => id > 0));
         const newLines: Record<string, unknown>[] = [];
         for (const item of preview.items ?? []) {
-          const raw = item as { item_id?: number; receivable_id?: number; max_push_quantity?: number; source_code?: string };
+          const raw = item as {
+            item_id?: number;
+            receivable_id?: number;
+            max_push_quantity?: number;
+            source_code?: string;
+            material_name?: string;
+            material_spec?: string;
+            quantity?: number | string | null;
+            material_unit?: string;
+          };
           const sourceId = Number(raw.item_id ?? raw.receivable_id ?? 0);
           if (!sourceId || usedIds.has(sourceId)) continue;
           const maxAmount = Number(raw.max_push_quantity ?? 0);
@@ -343,6 +356,11 @@ export function useReceiptVoucherFormLinePull({ formRef }: Props) {
             sourceCode: String(raw.source_code ?? sourceId),
             maxAmount,
             receiptAmount: maxAmount,
+            materialName: raw.material_name,
+            materialSpec: raw.material_spec,
+            quantity:
+              raw.quantity != null && raw.quantity !== '' ? Number(raw.quantity) : undefined,
+            materialUnit: raw.material_unit,
           });
         }
         if (!newLines.length) {
@@ -619,8 +637,14 @@ export function useReceiptVoucherFormLinePull({ formRef }: Props) {
             <Form.Item name={[field.name, 'materialSpec']} hidden>
               <Input />
             </Form.Item>
-            <Form.Item name={[field.name, 'receiptAmount']} hidden>
-              <InputNumber min={0.01} {...financeAmountDigitFieldProps} />
+            <Form.Item name={[field.name, 'quantity']} hidden>
+              <Input />
+            </Form.Item>
+            <Form.Item name={[field.name, 'materialUnit']} hidden>
+              <Input />
+            </Form.Item>
+            <Form.Item name={[field.name, 'sourceLineId']} hidden>
+              <Input />
             </Form.Item>
             <Form.Item shouldUpdate style={{ margin: 0 }}>
               {() =>
@@ -665,6 +689,33 @@ export function useReceiptVoucherFormLinePull({ formRef }: Props) {
         ),
       },
       {
+        title: t(`${R}.pullLines.col.quantity`),
+        dataIndex: 'quantity',
+        width: 110,
+        align: 'right' as const,
+        render: (_: unknown, field: FormListFieldData) => (
+          <Form.Item shouldUpdate style={{ margin: 0 }}>
+            {() => {
+              const qty = formRef.current?.getFieldValue([
+                'pull_lines',
+                field.name,
+                'quantity',
+              ]);
+              if (qty == null || qty === '') return '—';
+              const unit = String(
+                formRef.current?.getFieldValue(['pull_lines', field.name, 'materialUnit']) ||
+                  '',
+              ).trim();
+              const qtyText = Number(qty);
+              const shown = Number.isFinite(qtyText)
+                ? formatCurrencyAmount(qtyText)
+                : String(qty);
+              return unit ? `${shown} ${unit}` : shown;
+            }}
+          </Form.Item>
+        ),
+      },
+      {
         title: t(`${R}.pullLines.col.maxAmount`),
         dataIndex: 'maxAmount',
         width: 120,
@@ -677,6 +728,21 @@ export function useReceiptVoucherFormLinePull({ formRef }: Props) {
               );
               return maxAmt > 0 ? formatCurrencyAmount(maxAmt) : '—';
             }}
+          </Form.Item>
+        ),
+      },
+      {
+        title: t(`${R}.pullLines.col.receiptAmount`),
+        dataIndex: 'receiptAmount',
+        width: 150,
+        align: 'right' as const,
+        render: (_: unknown, field: FormListFieldData) => (
+          <Form.Item
+            name={[field.name, 'receiptAmount']}
+            style={{ margin: 0 }}
+            rules={[{ required: true, message: t(`${R}.amountRequired`) }]}
+          >
+            <InputNumber min={0.01} style={{ width: '100%' }} {...financeAmountDigitFieldProps} />
           </Form.Item>
         ),
       },

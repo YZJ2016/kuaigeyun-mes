@@ -101,6 +101,7 @@ class TraceEventCollector:
             document_id=anchor.work_order_id,
             material_code=anchor.material_code,
             material_name=anchor.material_name,
+            material_model=anchor.material_model,
             quantity=None,
             operator=None,
             remark=f"status:{anchor.status}" if anchor.status else None,
@@ -149,6 +150,11 @@ class TraceEventCollector:
         source_table: str,
         quality_status: Optional[str] = None,
         related_batch_no: Optional[str] = None,
+        material_model: Optional[str] = None,
+        material_spec: Optional[str] = None,
+        material_unit: Optional[str] = None,
+        warehouse_name: Optional[str] = None,
+        location_code: Optional[str] = None,
     ) -> None:
         if event_id in self._seen:
             return
@@ -163,6 +169,11 @@ class TraceEventCollector:
                 document_id=document_id,
                 material_code=material_code,
                 material_name=material_name,
+                material_model=material_model,
+                material_spec=material_spec,
+                material_unit=material_unit,
+                warehouse_name=warehouse_name,
+                location_code=location_code,
                 quantity=quantity,
                 location=None,
                 operator=operator,
@@ -233,6 +244,9 @@ class TraceEventCollector:
             operator=None,
             remark=f"status:{getattr(wo, 'status', '')}" if getattr(wo, "status", None) else None,
             source_table="apps_kuaizhizao_work_orders",
+            material_model=getattr(wo, "product_model", None),
+            material_spec=getattr(wo, "product_spec", None),
+            warehouse_name=getattr(wo, "warehouse_name", None),
         )
         await self._collect_finished_goods_receipts(anchor.tenant_id, work_order_id=wo.id)
         await self._collect_semi_finished_receipts(anchor.tenant_id, work_order_id=wo.id)
@@ -278,6 +292,11 @@ class TraceEventCollector:
                 remark=None,
                 source_table="apps_kuaizhizao_purchase_receipt_items",
                 related_batch_no=item_batch,
+                material_model=getattr(item, "material_model", None),
+                material_spec=getattr(item, "material_spec", None),
+                material_unit=getattr(item, "material_unit", None),
+                warehouse_name=getattr(item, "warehouse_name", None),
+                location_code=getattr(item, "location_code", None),
             )
             await self._collect_incoming_for_purchase(tenant_id, int(item.receipt_id), getattr(item, "material_id", None))
 
@@ -304,6 +323,9 @@ class TraceEventCollector:
                 remark=getattr(insp, "inspection_result", None),
                 source_table="apps_kuaizhizao_incoming_inspections",
                 quality_status=getattr(insp, "quality_status", None),
+                material_model=getattr(insp, "material_model", None),
+                material_spec=getattr(insp, "material_spec", None),
+                material_unit=getattr(insp, "material_unit", None),
             )
 
     async def _collect_customer_material(
@@ -349,6 +371,11 @@ class TraceEventCollector:
                 remark=None,
                 source_table="apps_kuaizhizao_customer_material_registration_items",
                 related_batch_no=item_batch,
+                material_model=getattr(item, "material_model", None),
+                material_spec=getattr(item, "material_spec", None),
+                material_unit=getattr(item, "material_unit", None),
+                warehouse_name=getattr(item, "warehouse_name", None),
+                location_code=getattr(item, "location_code", None),
             )
             await self._collect_incoming_for_customer_material(tenant_id, reg.id, getattr(item, "material_id", None))
 
@@ -377,6 +404,9 @@ class TraceEventCollector:
                 remark=getattr(insp, "inspection_result", None),
                 source_table="apps_kuaizhizao_incoming_inspections",
                 quality_status=getattr(insp, "quality_status", None),
+                material_model=getattr(insp, "material_model", None),
+                material_spec=getattr(insp, "material_spec", None),
+                material_unit=getattr(insp, "material_unit", None),
             )
 
     async def _collect_finished_goods_receipts(
@@ -432,6 +462,11 @@ class TraceEventCollector:
                 operator=getattr(hdr, "receiver_name", None) if hdr else None,
                 remark=None,
                 source_table="apps_kuaizhizao_finished_goods_receipt_items",
+                material_model=getattr(item, "material_model", None),
+                material_spec=getattr(item, "material_spec", None),
+                material_unit=getattr(item, "material_unit", None),
+                warehouse_name=getattr(item, "warehouse_name", None),
+                location_code=getattr(item, "location_code", None),
             )
 
     async def _collect_semi_finished_receipts(
@@ -487,6 +522,11 @@ class TraceEventCollector:
                 operator=getattr(hdr, "receiver_name", None) if hdr else None,
                 remark=None,
                 source_table="apps_kuaizhizao_semi_finished_goods_receipt_items",
+                material_model=getattr(item, "material_model", None),
+                material_spec=getattr(item, "material_spec", None),
+                material_unit=getattr(item, "material_unit", None),
+                warehouse_name=getattr(item, "warehouse_name", None),
+                location_code=getattr(item, "location_code", None),
             )
 
     async def _collect_sales_delivery(
@@ -527,6 +567,11 @@ class TraceEventCollector:
                 operator=getattr(hdr, "deliverer_name", None) if hdr else None,
                 remark=None,
                 source_table="apps_kuaizhizao_sales_delivery_items",
+                material_model=getattr(item, "material_model", None),
+                material_spec=getattr(item, "material_spec", None),
+                material_unit=getattr(item, "material_unit", None),
+                warehouse_name=getattr(item, "warehouse_name", None),
+                location_code=getattr(item, "location_code", None),
             )
 
     async def _collect_sales_return(
@@ -567,6 +612,11 @@ class TraceEventCollector:
                 operator=getattr(hdr, "returner_name", None) if hdr else None,
                 remark=None,
                 source_table="apps_kuaizhizao_sales_return_items",
+                material_model=getattr(item, "material_model", None),
+                material_spec=getattr(item, "material_spec", None),
+                material_unit=getattr(item, "material_unit", None),
+                warehouse_name=getattr(item, "warehouse_name", None),
+                location_code=getattr(item, "location_code", None),
             )
 
     async def _collect_production_pickings(
@@ -640,6 +690,11 @@ class TraceEventCollector:
                 remark=getattr(item, "warehouse_name", None),
                 source_table="apps_kuaizhizao_production_picking_items",
                 related_batch_no=item_batch,
+                material_model=getattr(item, "material_model", None),
+                material_spec=getattr(item, "material_spec", None),
+                material_unit=getattr(item, "material_unit", None),
+                warehouse_name=getattr(item, "warehouse_name", None),
+                location_code=getattr(item, "location_code", None),
             )
 
     async def _collect_upstream_materials(self, tenant_id: int) -> None:
@@ -715,6 +770,8 @@ class TraceEventCollector:
                     operator=getattr(b, "bound_by_name", None),
                     remark=f"{getattr(b, 'operation_name', '')} / {b.binding_type}",
                     source_table="apps_kuaizhizao_material_bindings",
+                    warehouse_name=getattr(b, "warehouse_name", None),
+                    location_code=getattr(b, "location_code", None),
                 )
 
     async def _collect_work_order_context(self, tenant_id: int) -> None:
@@ -735,6 +792,9 @@ class TraceEventCollector:
                 operator=None,
                 remark=f"status:{getattr(wo, 'status', '')}" if getattr(wo, "status", None) else None,
                 source_table="apps_kuaizhizao_work_orders",
+                material_model=getattr(wo, "product_model", None),
+                material_spec=getattr(wo, "product_spec", None),
+                warehouse_name=getattr(wo, "warehouse_name", None),
             )
 
     async def _collect_inspections(self, tenant_id: int) -> None:
@@ -758,6 +818,9 @@ class TraceEventCollector:
                 remark=getattr(insp, "operation_name", None),
                 source_table="apps_kuaizhizao_process_inspections",
                 quality_status=getattr(insp, "quality_status", None),
+                material_model=getattr(insp, "material_model", None),
+                material_spec=getattr(insp, "material_spec", None),
+                material_unit=getattr(insp, "material_unit", None),
             )
 
         for insp in await FinishedGoodsInspection.filter(**base).all():
@@ -775,6 +838,9 @@ class TraceEventCollector:
                 remark=None,
                 source_table="apps_kuaizhizao_finished_goods_inspections",
                 quality_status=getattr(insp, "quality_status", None),
+                material_model=getattr(insp, "material_model", None),
+                material_spec=getattr(insp, "material_spec", None),
+                material_unit=getattr(insp, "material_unit", None),
             )
 
         for defect in await DefectRecord.filter(**base).all():
@@ -824,6 +890,9 @@ class TraceEventCollector:
                     remark=None,
                     source_table="apps_kuaizhizao_oqc_inspections",
                     quality_status=getattr(oqc, "quality_status", None),
+                    material_model=getattr(oqc, "material_model", None),
+                    material_spec=getattr(oqc, "material_spec", None),
+                    material_unit=getattr(oqc, "material_unit", None),
                 )
 
     async def _collect_reporting(self, tenant_id: int) -> None:
@@ -845,6 +914,9 @@ class TraceEventCollector:
                 material_code=None,
                 material_name=None,
                 quantity=getattr(rec, "qualified_quantity", None) or getattr(rec, "reported_quantity", None),
+                material_model=getattr(rec, "product_model", None),
+                material_spec=getattr(rec, "product_spec", None),
+                material_unit=getattr(rec, "product_unit", None),
                 operator=getattr(rec, "worker_name", None),
                 remark=getattr(rec, "operation_name", None),
                 source_table="apps_kuaizhizao_reporting_records",

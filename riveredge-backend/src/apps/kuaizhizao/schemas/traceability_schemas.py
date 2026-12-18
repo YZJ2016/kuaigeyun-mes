@@ -59,6 +59,11 @@ class TraceEventResponse(BaseModel):
     document_id: Optional[int] = Field(None, alias="documentId")
     material_code: Optional[str] = Field(None, alias="materialCode")
     material_name: Optional[str] = Field(None, alias="materialName")
+    material_model: Optional[str] = Field(None, alias="materialModel")
+    material_spec: Optional[str] = Field(None, alias="materialSpec")
+    material_unit: Optional[str] = Field(None, alias="materialUnit")
+    warehouse_name: Optional[str] = Field(None, alias="warehouseName")
+    location_code: Optional[str] = Field(None, alias="locationCode")
     quantity: Optional[Decimal] = None
     location: Optional[str] = None
     operator: Optional[str] = None

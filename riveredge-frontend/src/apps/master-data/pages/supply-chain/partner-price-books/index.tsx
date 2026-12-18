@@ -24,6 +24,7 @@ import {
 import {
   CheckCircleOutlined,
   FileAddOutlined,
+  FolderOpenOutlined,
   PlusOutlined,
   StopOutlined,
 } from '@ant-design/icons';
@@ -81,11 +82,77 @@ import {
   resolvePartnerPriceBookListParams,
 } from '../../../utils/supplyChainListCore';
 import { PartnerPriceBookBatchRegisterModal } from './PartnerPriceBookBatchRegisterModal';
+import { MaterialAttachmentsPickerModal } from '../../../../kuaizhizao/components/MaterialAttachmentsPickerModal';
+import { DocumentAttachmentsReadonly } from '../../../../kuaizhizao/components/DocumentAttachmentsReadonly';
+import {
+  mapAttachmentsToUploadList,
+  mergeMaterialSourcesIntoLineAttachments,
+  normalizeDocumentAttachments,
+  type DocumentAttachmentFile,
+} from '../../../../kuaizhizao/utils/documentAttachments';
 import {
   buildPartnerPriceBookImportTemplate,
   commitPartnerPriceBookImport,
 } from '../../../utils/partnerPriceBookImport';
 import type { UniImportCommitContext } from '../../../../../components/uni-import';
+
+const PRICE_BOOK_ATTACHMENT_CATEGORY = 'partner_price_book_attachments';
+const PRICE_BOOK_MAX_ATTACHMENTS = 5;
+
+/**
+ * 价格本附件：新上传 + 从物料已有图片/图纸勾选（引用，不复制），合计最多 5 个。
+ * 作为 Form.Item 受控组件（value/onChange）。
+ */
+const PriceBookAttachmentsControl: React.FC<{
+  value?: DocumentAttachmentFile[] | null;
+  onChange?: (next: DocumentAttachmentFile[]) => void;
+  materialId?: number;
+}> = ({ value, onChange, materialId }) => {
+  const { t } = useTranslation();
+  const { message } = App.useApp();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const count = (value ?? []).length;
+
+  const applyCapped = (next: DocumentAttachmentFile[]) => {
+    if (next.length > PRICE_BOOK_MAX_ATTACHMENTS) {
+      message.warning(
+        t('app.master-data.priceBook.attachmentsMax', { max: PRICE_BOOK_MAX_ATTACHMENTS }),
+      );
+      onChange?.(next.slice(0, PRICE_BOOK_MAX_ATTACHMENTS));
+      return;
+    }
+    onChange?.(next);
+  };
+
+  return (
+    <>
+      <Button
+        type="link"
+        size="small"
+        icon={<FolderOpenOutlined />}
+        style={{ paddingInline: 0 }}
+        onClick={() => setPickerOpen(true)}
+      >
+        {t('app.master-data.priceBook.attachmentsPick', { count })}
+      </Button>
+      {count > 0 ? (
+        <DocumentAttachmentsReadonly attachments={value} variant="list" />
+      ) : null}
+      <MaterialAttachmentsPickerModal
+        open={pickerOpen}
+        materialId={materialId}
+        lineAttachments={value}
+        onLineAttachmentsChange={applyCapped}
+        uploadCategory={PRICE_BOOK_ATTACHMENT_CATEGORY}
+        maxUploadCount={PRICE_BOOK_MAX_ATTACHMENTS}
+        onClose={() => setPickerOpen(false)}
+        onConfirm={(picked) =>
+          applyCapped(mergeMaterialSourcesIntoLineAttachments(value, picked))
+        }
+      />
+    </>
+  );
+};
 
 function getMaterialAllowedUnits(material?: Material | null): string[] {
   if (!material) return [];
@@ -175,6 +242,7 @@ const PartnerPriceBooksPage: React.FC<PartnerPriceBooksPageProps> = ({ partnerTy
   const [editUuid, setEditUuid] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm();
+  const watchedMaterialId = Form.useWatch('materialId', form);
   const [aliasPreview, setAliasPreview] = useState<{ code?: string; name?: string }>({});
   const [aliasLocked, setAliasLocked] = useState(false);
   const [partnerOptions, setPartnerOptions] = useState<{ label: string; value: number }[]>([]);
@@ -327,6 +395,7 @@ const PartnerPriceBooksPage: React.FC<PartnerPriceBooksPageProps> = ({ partnerTy
       _masterMaterialUuid: undefined,
       materialSpecification: undefined,
       materialModel: undefined,
+      attachments: [],
     });
     setAliasPreview({});
     setAliasLocked(false);
@@ -363,6 +432,9 @@ const PartnerPriceBooksPage: React.FC<PartnerPriceBooksPageProps> = ({ partnerTy
       isActive: record.isActive,
       materialSpecification: record.materialSpec?.trim() || undefined,
       materialModel: record.materialModel?.trim() || undefined,
+      attachments: mapAttachmentsToUploadList(
+        (record.attachments ?? []) as DocumentAttachmentFile[],
+      ),
     });
     setAliasPreview({
       code: record.partnerMaterialCode,
@@ -465,6 +537,9 @@ const PartnerPriceBooksPage: React.FC<PartnerPriceBooksPageProps> = ({ partnerTy
           ? formatDateTime(values.effectiveTo, 'YYYY-MM-DD')
           : null,
         remark: values.remark,
+        attachments: normalizeDocumentAttachments(
+          values.attachments as DocumentAttachmentFile[] | undefined,
+        ),
         isActive: values.isActive ?? true,
       };
       if (!aliasLocked) {
@@ -1296,6 +1371,12 @@ const PartnerPriceBooksPage: React.FC<PartnerPriceBooksPageProps> = ({ partnerTy
               </Form.Item>
             </Col>
           </Row>
+          <Form.Item
+            name="attachments"
+            label={t('components.documentAttachments.label', '附件')}
+          >
+            <PriceBookAttachmentsControl materialId={watchedMaterialId} />
+          </Form.Item>
           <Form.Item name="remark" label={t('common.remark', '备注')}>
             <Input.TextArea rows={2} />
           </Form.Item>

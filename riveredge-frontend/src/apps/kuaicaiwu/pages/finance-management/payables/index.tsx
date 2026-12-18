@@ -410,6 +410,13 @@ const PayableList: React.FC = () => {
                 availableAmount: available,
             });
         }
+        if (mode === 'merge_payment') {
+            // 合并付款改用付款单明细页按行填写本次金额
+            navigate('/apps/kuaicaiwu/finance-management/payments', {
+                state: { pullPayableIds: sources.map((s) => s.id) },
+            });
+            return;
+        }
         setMergeMode(mode);
         setMergeSources(sources);
         setMergeModalOpen(true);
@@ -1379,7 +1386,7 @@ const PayableList: React.FC = () => {
             key: 'action',
             fixed: 'right',
             hideInSearch: true,
-            uniActionRenderOptions: { directMax: 2, minPrimaryVisible: 1 },
+            uniActionRenderOptions: { directMax: 5, minPrimaryVisible: 4 },
             render: (_, record) => {
                 const acts: React.ReactNode[] = [
                     <Button
@@ -1813,7 +1820,9 @@ const PayableList: React.FC = () => {
                 ]}
                 enableRowSelection
                 rowSelectionGetCheckboxProps={(record) => ({
-                    disabled: isPurchaseReturnOffsetPayable(record),
+                    disabled:
+                        isPurchaseReturnOffsetPayable(record) ||
+                        record.capabilities?.delete?.allowed === false,
                 })}
                 selectedRowKeys={selectedRowKeys}
                 onRowSelectionChange={setSelectedRowKeys}

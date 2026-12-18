@@ -376,10 +376,11 @@ async def unwind_voucher_settlements(
         return
 
     voucher = await Payment.get_or_none(
-        tenant_id=tenant_id, id=voucher_id, deleted_at__isnull=True
+        tenant_id=tenant_id, id=voucher_id
     )
     if not voucher:
         raise ValidationError(f"付款单不存在: {voucher_id}")
+    voucher_deleted = getattr(voucher, "deleted_at", None) is not None
 
     from apps.kuaicaiwu.constants.payment_method import (
         is_prepayment_offset_payment_method,
@@ -409,13 +410,14 @@ async def unwind_voucher_settlements(
             user_name=user_name,
         )
 
-    total = quantize_money(voucher.total_amount)
-    await Payment.filter(tenant_id=tenant_id, id=voucher_id).update(
-        settled_amount=Decimal("0.00"),
-        unsettled_amount=total,
-        updated_by=operator_id,
-        updated_by_name=user_name or None,
-    )
+    if not voucher_deleted:
+        total = quantize_money(voucher.total_amount)
+        await Payment.filter(tenant_id=tenant_id, id=voucher_id).update(
+            settled_amount=Decimal("0.00"),
+            unsettled_amount=total,
+            updated_by=operator_id,
+            updated_by_name=user_name or None,
+        )
 
 
 async def reverse_voucher_bank_if_needed(

@@ -7364,7 +7364,10 @@ const WorkOrdersPage: React.FC = () => {
    */
   const handleRelease = async (record: WorkOrder) => {
     if (!record.id) return
+    // 已下达的工单再次点下达：后端刷新为已下达，不要求先撤回
+    const isAlreadyReleased = ['released', '已下达'].includes(record.status || '')
     const releaseBlocked =
+      !isAlreadyReleased &&
       record.capabilities?.release?.allowed !== true &&
       !isWorkOrderPendingReleaseDisplay(record)
     if (releaseBlocked) {
@@ -7380,7 +7383,8 @@ const WorkOrdersPage: React.FC = () => {
     try {
       let shortageLines: string[] = []
       let missingCount = 0
-      try {
+      // 已下达的工单是幂等刷新，不跑缺料确认
+      if (!isAlreadyReleased) try {
         const materialCheck = await workOrderApi.checkShortage(String(record.id))
         const missing = materialCheck.missing_materials || []
         if (!materialCheck.available && missing.length) {
@@ -12504,11 +12508,13 @@ const WorkOrdersPage: React.FC = () => {
                 {
                   key: 'release',
                   visible:
-                    ['draft', '草稿'].includes(workOrderDetail.status || '') &&
                     !workOrderDetail.is_frozen &&
                     (workOrderPerms.canAction?.('submit') ?? false) &&
-                    (workOrderDetail.capabilities?.release?.allowed === true ||
-                      isWorkOrderPendingReleaseDisplay(workOrderDetail)),
+                    ((['draft', '草稿'].includes(workOrderDetail.status || '') &&
+                      (workOrderDetail.capabilities?.release?.allowed === true ||
+                        isWorkOrderPendingReleaseDisplay(workOrderDetail))) ||
+                      // 已下达再点下达：刷新为已下达，不要求先撤回
+                      ['released', '已下达'].includes(workOrderDetail.status || '')),
                   render: () => (
                     <Button type="primary" onClick={() => handleRelease(workOrderDetail)}>
                       {t('app.kuaizhizao.workOrder.actionRelease')}

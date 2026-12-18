@@ -148,6 +148,14 @@ import SafeProFormSelect from '../../../../components/safe-pro-form-select'
 import { UniTable, type UniTableRequestMeta} from '../../../../components/uni-table'
 import { useUniTableListReturnState } from '../../../../components/uni-table/useUniTableListReturnState'
 import { UniImportMenuButton } from '../../../../components/uni-import/UniImportMenuButton'
+import MaterialFieldSettingsModal from '../../components/MaterialFieldSettingsModal'
+import {
+  DEFAULT_MATERIAL_FIELD_LAYOUT,
+  extFieldDisplayName,
+  getMaterialFieldLayout,
+  MATERIAL_EXT_FIELD_CODES,
+  type MaterialFieldLayout,
+} from '../../services/materialFieldLayout'
 import type { ImportPrecheckResult } from '../../../../components/uni-import/uni-import-preview-modal'
 import { usePagePermissionResource } from '../../../../hooks/usePagePermissionResource'
 import { useResourcePermissions } from '../../../../hooks/useResourcePermissions'
@@ -646,6 +654,11 @@ function buildMaterialEditFormValues(material: Material): Record<string, unknown
     referenceCost: material.referenceCost ?? (material as any).reference_cost,
     countryOfOrigin: material.countryOfOrigin ?? (material as any).country_of_origin,
     customsCode: material.customsCode ?? (material as any).customs_code,
+    extField1: material.extField1 ?? (material as any).ext_field1,
+    extField2: material.extField2 ?? (material as any).ext_field2,
+    extField3: material.extField3 ?? (material as any).ext_field3,
+    extField4: material.extField4 ?? (material as any).ext_field4,
+    extField5: material.extField5 ?? (material as any).ext_field5,
     isGiftable: material.isGiftable ?? (material as any).is_giftable ?? false,
     isActive: material.isActive ?? (material as any).is_active,
     inspectionMode:
@@ -745,7 +758,7 @@ const MaterialsManagementPage: React.FC = () => {
   })
   const [formPageError, setFormPageError] = useState<string | null>(null)
   const pagePermissionResource = usePagePermissionResource(location.pathname)
-  const { canImport, canCreate } = useResourcePermissions(pagePermissionResource)
+  const { canImport, canCreate, canUpdate } = useResourcePermissions(pagePermissionResource)
   const toolbarSyncPush = useToolbarSyncPushFlags('master-data:material')
   const drawingPerms = useResourcePermissions('master-data:process:drawing')
   const processRoutePerms = useResourcePermissions('master-data:process:route')
@@ -917,6 +930,22 @@ const MaterialsManagementPage: React.FC = () => {
   const [standardPresetGroupUuid, setStandardPresetGroupUuid] = useState<string>('')
   const [standardPresetParentGroupUuid, setStandardPresetParentGroupUuid] = useState<string>('')
   const [standardPresetCodeMode, setStandardPresetCodeMode] = useState<'auto' | 'gb'>('auto')
+
+  // 字段管理：扩展字段显示名 + 显隐/排序（租户级）；新建/编辑表单与导入模板共用
+  const [fieldSettingsOpen, setFieldSettingsOpen] = useState(false)
+  const [materialFieldLayout, setMaterialFieldLayout] = useState<MaterialFieldLayout>(
+    DEFAULT_MATERIAL_FIELD_LAYOUT,
+  )
+  const loadMaterialFieldLayout = useCallback(async () => {
+    try {
+      setMaterialFieldLayout(await getMaterialFieldLayout())
+    } catch {
+      // 读取失败时按默认布局渲染
+    }
+  }, [])
+  useEffect(() => {
+    void loadMaterialFieldLayout()
+  }, [loadMaterialFieldLayout])
 
   const {
     customFields,
@@ -2476,8 +2505,8 @@ const MaterialsManagementPage: React.FC = () => {
   )
 
   const materialImportTemplate = useMemo(
-    () =>
-      buildFactoryImportTemplate(
+    () => {
+      const template = buildFactoryImportTemplate(
         t,
         [
           { field: 'mainCode', labelKey: 'app.master-data.materials.materialCode', aliases: ['物料编号', '编号'] },
@@ -2544,8 +2573,25 @@ const MaterialsManagementPage: React.FC = () => {
           '否',
           '否',
         ],
-      ),
-    [t, i18n.language, baseUnitOptions, materialSourceTypeImportOptions, materialGroupImportOptions],
+      )
+      // 扩展字段1-5：表头用字段管理当前显示名，值按固定编码 extFieldN 写回
+      MATERIAL_EXT_FIELD_CODES.forEach((code, i) => {
+        const header = extFieldDisplayName(materialFieldLayout, code)
+        template.importHeaders.push(header)
+        template.importHeaderMap[header] = `extField${i + 1}`
+        template.importExampleRow.push('')
+        template.importColumnOptions.push(undefined)
+      })
+      return template
+    },
+    [
+      t,
+      i18n.language,
+      baseUnitOptions,
+      materialSourceTypeImportOptions,
+      materialGroupImportOptions,
+      materialFieldLayout,
+    ],
   )
 
   const materialSkuImportTemplate = useMemo(
@@ -4806,6 +4852,16 @@ const MaterialsManagementPage: React.FC = () => {
                           icon: <SafetyCertificateOutlined />,
                           onClick: () => handleOpenBatchInspection(),
                         },
+                        ...(canUpdate
+                          ? [
+                              {
+                                key: 'fieldSettings',
+                                label: t('app.master-data.materials.fieldSettings.action'),
+                                icon: <SettingOutlined />,
+                                onClick: () => setFieldSettingsOpen(true),
+                              },
+                            ]
+                          : []),
                         {
                           key: 'batchVariant',
                           label: t('app.master-data.materials.batchVariantToolbar'),
@@ -6026,6 +6082,15 @@ const MaterialsManagementPage: React.FC = () => {
         open={batchManageSyncModalVisible}
         onClose={() => setBatchManageSyncModalVisible(false)}
         onComplete={handleBatchManageSyncComplete}
+      />
+
+      <MaterialFieldSettingsModal
+        open={fieldSettingsOpen}
+        onClose={() => setFieldSettingsOpen(false)}
+        onSaved={(layout) => {
+          setMaterialFieldLayout(layout)
+          setFieldSettingsOpen(false)
+        }}
       />
 
     </>

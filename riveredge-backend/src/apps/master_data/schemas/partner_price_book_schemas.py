@@ -56,6 +56,9 @@ class PartnerPriceBookBase(BaseModel):
         None, alias="effectiveTo", description="生效截止日（空=一直生效）"
     )
     remark: Optional[str] = Field(None, description="备注")
+    attachments: Optional[List[Dict[str, Any]]] = Field(
+        None, description="附件列表（上传文件或物料图片/图纸引用），最多5个"
+    )
     is_active: Optional[bool] = Field(True, alias="isActive", description="是否启用")
     partner_material_code: Optional[str] = Field(
         None, alias="partnerMaterialCode", description="伙伴料号（无映射时可写入物料编号映射）"
@@ -117,6 +120,9 @@ class PartnerPriceBookUpdate(BaseModel):
     effective_from: Optional[date] = Field(None, alias="effectiveFrom")
     effective_to: Optional[date] = Field(None, alias="effectiveTo")
     remark: Optional[str] = Field(None)
+    attachments: Optional[List[Dict[str, Any]]] = Field(
+        None, description="附件列表（上传文件或物料图片/图纸引用），最多5个"
+    )
     is_active: Optional[bool] = Field(None, alias="isActive")
     partner_material_code: Optional[str] = Field(None, alias="partnerMaterialCode")
     partner_material_name: Optional[str] = Field(None, alias="partnerMaterialName")
@@ -179,6 +185,7 @@ class PartnerPriceBookResponse(BaseModel):
     effective_from: Optional[date] = Field(None, alias="effectiveFrom")
     effective_to: Optional[date] = Field(None, alias="effectiveTo")
     remark: Optional[str] = None
+    attachments: Optional[List[Dict[str, Any]]] = None
     is_active: bool = Field(True, alias="isActive")
     created_at: datetime = Field(..., alias="createdAt")
     updated_at: datetime = Field(..., alias="updatedAt")

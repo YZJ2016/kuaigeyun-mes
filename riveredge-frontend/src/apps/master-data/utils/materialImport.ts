@@ -28,6 +28,11 @@ export interface MaterialImportColumnIndex {
   isActive: number;
   batchManaged: number;
   serialManaged: number;
+  extField1: number;
+  extField2: number;
+  extField3: number;
+  extField4: number;
+  extField5: number;
 }
 
 /** 旧模板遗留列名：物料导入不再支持，检测到时明确报错 */
@@ -69,6 +74,11 @@ export function buildMaterialImportColumnIndex(
     isActive: idx('isActive'),
     batchManaged: idx('batchManaged'),
     serialManaged: idx('serialManaged'),
+    extField1: idx('extField1'),
+    extField2: idx('extField2'),
+    extField3: idx('extField3'),
+    extField4: idx('extField4'),
+    extField5: idx('extField5'),
   };
 }
 
@@ -175,6 +185,12 @@ export function parseMaterialImportRows(
         isActive,
         batchManaged,
         serialManaged,
+        // 扩展字段列名按租户字段管理配置；值仍按固定编码 extField1..5 写回
+        extField1: cell(row, idx.extField1) || undefined,
+        extField2: cell(row, idx.extField2) || undefined,
+        extField3: cell(row, idx.extField3) || undefined,
+        extField4: cell(row, idx.extField4) || undefined,
+        extField5: cell(row, idx.extField5) || undefined,
       },
     });
   });

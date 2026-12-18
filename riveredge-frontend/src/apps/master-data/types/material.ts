@@ -162,6 +162,12 @@ export interface Material {
   country_of_origin?: string;
   customsCode?: string;
   customs_code?: string;
+  /** 预置扩展字段1-5（固定编码；显示名按租户字段管理配置） */
+  extField1?: string;
+  extField2?: string;
+  extField3?: string;
+  extField4?: string;
+  extField5?: string;
   isActive: boolean;
   defaults?: MaterialDefaults; // 默认值设置
   codeAliases?: MaterialCodeAlias[]; // 编号别名列表
@@ -311,6 +317,11 @@ export interface MaterialCreate {
   model?: string;
   texture?: string;
   inventoryCategory?: string;
+  extField1?: string;
+  extField2?: string;
+  extField3?: string;
+  extField4?: string;
+  extField5?: string;
   isActive?: boolean;
   // 编号映射
   departmentCodes?: DepartmentCodeMapping[]; // 部门编号列表
@@ -346,6 +357,11 @@ export interface MaterialUpdate {
   model?: string;
   texture?: string;
   inventoryCategory?: string;
+  extField1?: string;
+  extField2?: string;
+  extField3?: string;
+  extField4?: string;
+  extField5?: string;
   isActive?: boolean;
   // 编号映射
   departmentCodes?: DepartmentCodeMapping[]; // 部门编号列表

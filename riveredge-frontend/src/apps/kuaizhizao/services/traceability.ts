@@ -45,6 +45,11 @@ export interface TraceEvent {
   documentId?: number;
   materialCode?: string;
   materialName?: string;
+  materialModel?: string;
+  materialSpec?: string;
+  materialUnit?: string;
+  warehouseName?: string;
+  locationCode?: string;
   quantity?: number | string;
   location?: string;
   operator?: string;
