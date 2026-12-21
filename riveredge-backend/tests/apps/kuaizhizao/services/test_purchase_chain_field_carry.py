@@ -1221,6 +1221,9 @@ async def test_change_create_from_order_keeps_line_no_and_line_tax():
         stack.enter_context(patch.object(svc, "get_user_info", AsyncMock(return_value={"name": "张三"})))
         stack.enter_context(patch.object(PurchaseOrderChangeOrder, "create", capture_header_create))
         stack.enter_context(patch.object(PurchaseOrderChangeItem, "create", capture_item_create))
+        stack.enter_context(
+            patch.object(svc.business_config_service, "get_amount_decimal_places", AsyncMock(return_value=2))
+        )
         stack.enter_context(patch.object(svc, "_to_detail", AsyncMock(return_value="detail")))
         await svc.create_from_order(1, 501, 7)
 
@@ -1256,6 +1259,9 @@ async def test_change_add_line_uses_line_tax_and_carries_quality_and_attachments
     with ExitStack() as stack:
         stack.enter_context(patch.object(PurchaseOrderItem, "filter", lambda **kw: _query([])))
         stack.enter_context(patch.object(Material, "get_or_none", AsyncMock(return_value=material)))
+        stack.enter_context(
+            patch.object(svc.business_config_service, "get_amount_decimal_places", AsyncMock(return_value=2))
+        )
         rows, *_totals = await svc._build_items_from_payload(1, _po_order(), [payload])
 
     row = rows[0]
@@ -1283,7 +1289,11 @@ async def test_change_add_line_without_tax_takes_order_header_tax_at_build_time(
         after_quantity=Decimal("10"),
         after_unit_price=Decimal("22.6"),
     )
-    with patch.object(PurchaseOrderItem, "filter", lambda **kw: _query([])):
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(PurchaseOrderItem, "filter", lambda **kw: _query([])))
+        stack.enter_context(
+            patch.object(svc.business_config_service, "get_amount_decimal_places", AsyncMock(return_value=2))
+        )
         rows, *_totals = await svc._build_items_from_payload(1, _po_order(), [payload])
     # 没填税率：建单那一刻取表头税率落变更行，生效时不再回查表头
     assert rows[0]["after_tax_rate"] == Decimal("13.00")
@@ -1304,7 +1314,11 @@ async def test_change_modified_line_keeps_source_tax_unless_changed():
         after_quantity=Decimal("80"),
         tax_rate=Decimal("13"),
     )
-    with patch.object(PurchaseOrderItem, "filter", lambda **kw: _query([src])):
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(PurchaseOrderItem, "filter", lambda **kw: _query([src])))
+        stack.enter_context(
+            patch.object(svc.business_config_service, "get_amount_decimal_places", AsyncMock(return_value=2))
+        )
         keep_rows, *_ = await svc._build_items_from_payload(1, _po_order(), [keep])
         change_rows, *_ = await svc._build_items_from_payload(1, _po_order(), [change_tax])
     assert (keep_rows[0]["before_tax_rate"], keep_rows[0]["after_tax_rate"]) == (
@@ -1443,7 +1457,13 @@ def _apply_patches(stack: ExitStack, svc: PurchaseOrderChangeService, doc, chang
     )
     stack.enter_context(patch.object(PurchaseOrderChange, "create", AsyncMock(return_value=None)))
     stack.enter_context(
-        patch("apps.kuaizhizao.services.purchase_order_change_service.assert_purchase_order_change_capability", lambda d, action: None)
+        patch(
+            "apps.kuaizhizao.services.warehouse_service.purchase_order_ids_with_confirmed_receipt",
+            AsyncMock(return_value=set()),
+        )
+    )
+    stack.enter_context(
+        patch("apps.kuaizhizao.services.purchase_order_change_service.assert_purchase_order_change_capability", lambda *a, **k: None)
     )
     stack.enter_context(
         patch(
@@ -1979,6 +1999,9 @@ async def test_receipt_notice_create_keeps_payload_currency_and_line_attachments
 def _notify_patches(stack: ExitStack, svc: ReceiptNoticeService, notice, lines, po_items) -> _Q:
     notice_q = _query([notice])
     _FakeReceiptService.captured = []
+    stack.enter_context(
+        patch("apps.kuaizhizao.services.receipt_notice_service.in_transaction", lambda: _FakeTx())
+    )
     stack.enter_context(patch.object(ReceiptNotice, "get_or_none", AsyncMock(return_value=notice)))
     stack.enter_context(patch.object(ReceiptNoticeItem, "filter", lambda **kw: _query(lines)))
     stack.enter_context(patch.object(ReceiptNotice, "filter", lambda **kw: notice_q))
