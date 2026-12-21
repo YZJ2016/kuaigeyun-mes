@@ -27,11 +27,16 @@ async def authorize_administrator_management(
         target_roles = await UserPermissionService.get_user_roles(target_user.id, tenant_id)
         sensitive = sensitive or bool(target_user.is_tenant_admin or target_user.is_infra_admin)
         sensitive = sensitive or any(_administrator_role(role) for role in target_roles)
+    # 请求本身是否在授予管理员：打开组织管理员 或 分配系统管理员角色
+    grant_attempt = desired_admin is True
     if getattr(data, "role_uuids", None):
         roles = await Role.filter(
             tenant_id=tenant_id, uuid__in=data.role_uuids, deleted_at__isnull=True,
         ).all()
         sensitive = sensitive or any(_administrator_role(role) for role in roles)
+        grant_attempt = grant_attempt or any(
+            _administrator_role(role) for role in roles
+        )
     if not sensitive:
         return
 
@@ -43,6 +48,14 @@ async def authorize_administrator_management(
         )
     if actor is None or actor.id != current_user_id or not actor.is_active:
         raise AuthorizationError("仅管理员可以维护管理员账号或授予管理员身份")
+    # 体验账户即使带组织管理员标志，也不能授予管理员身份或系统管理员角色
+    if grant_attempt:
+        from infra.domain.security.reserved_username import (
+            is_system_managed_tenant_username,
+        )
+
+        if is_system_managed_tenant_username(getattr(actor, "username", "") or ""):
+            raise AuthorizationError("体验账户不能授予组织管理员身份或系统管理员角色")
     if actor.tenant_id is None and actor.is_infra_admin:
         return
     if actor.tenant_id == tenant_id:

@@ -21,7 +21,8 @@ import { plantApi } from '../../../services/factory';
 import {
   buildMasterCrudActiveValueEnum,
   buildMasterCrudActiveStatusColumn,
-  masterCrudCreatedUpdatedColumns,
+  masterAuditExportCells,
+
   MASTER_CRUD_PINNED_ACTIVE_FIELD,
   MASTER_DATA_LIST_FIELD_RANK,
   normalizeMasterListResponse,
@@ -47,7 +48,7 @@ import {
 } from '../../../hooks/useMasterDataBatchSetActive';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 /**
  * 厂区管理列表页面组件
@@ -449,17 +450,19 @@ const PlantsPage: React.FC = () => {
       }
 
       // 构建 CSV 内容
-      const headers = [t('app.master-data.plants.code'), t('app.master-data.plants.name'), t('app.master-data.plants.address'), t('common.remark'), t('common.status'), t('common.createdAt')];
+      const headers = [t('app.master-data.plants.code'), t('app.master-data.plants.name'), t('app.master-data.plants.address'), t('common.remark'), t('common.status'), t('common.updatedBy'), t('common.updatedAt')];
       const csvRows: string[] = [headers.join(',')];
 
       exportData.forEach((item) => {
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
         const row = [
           item.code || '',
           item.name || '',
           item.address || '',
           item.description || '',
           item.isActive ? t('common.enabled') : t('common.disabled'),
-          item.createdAt ? formatDateTimeBySiteSetting(item.createdAt) : '',
+          audit.operator,
+          audit.time,
         ];
         // 处理包含逗号、引号或换行符的字段
         csvRows.push(row.map(cell => {

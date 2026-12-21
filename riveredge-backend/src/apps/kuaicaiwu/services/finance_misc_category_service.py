@@ -37,12 +37,12 @@ DEFAULT_MISC_EXPENSE_CATEGORIES: tuple[dict[str, Any], ...] = (
 
 
 class ActiveMiscCategory:
-    """单据校验用的类别快照。字典项没有默认科目列，不从旧类别表回读。"""
+    """单据校验用的类别快照。默认科目存于字典项 extra.gl_account_code。"""
 
-    def __init__(self, code: str, name: str):
+    def __init__(self, code: str, name: str, default_gl_account_code: Optional[str] = None):
         self.code = code
         self.name = name
-        self.default_gl_account_code = None
+        self.default_gl_account_code = default_gl_account_code
 
 
 class FinanceMiscCategoryService:
@@ -65,19 +65,25 @@ class FinanceMiscCategoryService:
             raise ValidationError(f"数据字典 {code} 不存在")
         return dictionary
 
+    @staticmethod
+    def _gl_account_code(item: DictionaryItem) -> Optional[str]:
+        extra = item.extra if isinstance(item.extra, dict) else None
+        raw = (extra or {}).get("gl_account_code")
+        code = str(raw or "").strip()
+        return code or None
+
     def _to_row(self, item: DictionaryItem) -> Dict[str, Any]:
         return {
             "id": item.id,
             "code": item.value,
             "name": item.label,
             "is_active": item.is_active,
-            "default_gl_account_code": None,
+            "default_gl_account_code": self._gl_account_code(item),
             "sort_order": item.sort_order,
         }
 
     async def ensure_default_categories(self, tenant_id: int, kind: Kind, user: Any = None) -> int:
         """该方向字典尚无项时写入预置；已有项不改。"""
-        del user
         dictionary = await self._dictionary(tenant_id, kind)
         exists = await DictionaryItem.filter(
             tenant_id=tenant_id,
@@ -88,7 +94,7 @@ class FinanceMiscCategoryService:
             return 0
         created = 0
         for item in self._default_catalog(kind):
-            await self.create_category(tenant_id, kind, dict(item), user=None)
+            await self.create_category(tenant_id, kind, dict(item), user=user)
             created += 1
         return created
 
@@ -145,7 +151,7 @@ class FinanceMiscCategoryService:
         )
         if not row:
             raise ValidationError(f"类别 {code} 不存在或已停用")
-        return ActiveMiscCategory(code=row.value, name=row.label)
+        return ActiveMiscCategory(code=row.value, name=row.label, default_gl_account_code=self._gl_account_code(row))
 
     async def _item_in_kind(self, tenant_id: int, kind: Kind, category_id: int) -> DictionaryItem:
         dictionary = await self._dictionary(tenant_id, kind)
@@ -162,7 +168,6 @@ class FinanceMiscCategoryService:
     async def create_category(
         self, tenant_id: int, kind: Kind, payload: Dict[str, Any], user: Any = None
     ) -> Dict[str, Any]:
-        del user
         name = str(payload.get("name") or "").strip()
         if not name:
             raise ValidationError("名称必填")
@@ -172,6 +177,7 @@ class FinanceMiscCategoryService:
         code = str(payload.get("code") or "").strip()
         if not code:
             code = await self._allocate_category_code(tenant_id, kind)
+        gl_code = str(payload.get("default_gl_account_code") or "").strip()
         item = await DataDictionaryService.create_item(
             tenant_id,
             DictionaryItemCreate(
@@ -180,7 +186,9 @@ class FinanceMiscCategoryService:
                 value=code,
                 sort_order=int(payload.get("sort_order") or 0),
                 is_active=bool(payload.get("is_active", True)),
+                extra={"gl_account_code": gl_code} if gl_code else None,
             ),
+            user=user,
         )
         await DataDictionaryService._clear_dictionary_cache(
             tenant_id,
@@ -197,7 +205,6 @@ class FinanceMiscCategoryService:
         payload: Dict[str, Any],
         user: Any = None,
     ) -> Dict[str, Any]:
-        del user
         row = await self._item_in_kind(tenant_id, kind, category_id)
         data: Dict[str, Any] = {}
         if payload.get("name") is not None:
@@ -213,11 +220,20 @@ class FinanceMiscCategoryService:
             data["is_active"] = bool(payload["is_active"])
         if payload.get("sort_order") is not None:
             data["sort_order"] = int(payload["sort_order"])
+        if "default_gl_account_code" in payload:
+            gl_code = str(payload.get("default_gl_account_code") or "").strip()
+            extra = dict(row.extra) if isinstance(row.extra, dict) else {}
+            if gl_code:
+                extra["gl_account_code"] = gl_code
+            else:
+                extra.pop("gl_account_code", None)
+            data["extra"] = extra or None
         if data:
             row = await DataDictionaryService.update_item(
                 tenant_id,
                 str(row.uuid),
                 DictionaryItemUpdate(**data),
+                user=user,
             )
             await row.fetch_related("dictionary")
             await DataDictionaryService._clear_dictionary_cache(

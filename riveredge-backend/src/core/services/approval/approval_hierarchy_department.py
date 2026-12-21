@@ -31,6 +31,51 @@ def graph_requires_hierarchy_department(raw_nodes: Any) -> bool:
     return False
 
 
+async def resolve_hierarchy_anchor_user_id(
+    tenant_id: int,
+    entity_type: str,
+    entity_id: Optional[int],
+    fallback_user_id: int,
+) -> int:
+    """
+    审批部门锚点用户：采购申请按申请人；其余单据按制单人；
+    都读不到时回落点击提交人。
+    """
+    et = str(entity_type or "").strip()
+    try:
+        eid = int(entity_id) if entity_id is not None else 0
+    except (TypeError, ValueError):
+        eid = 0
+    plain: Any = None
+    if et and eid > 0:
+        try:
+            from core.services.approval.approval_document_view import (
+                DOCUMENT_LOADERS,
+                _to_plain,
+            )
+
+            loader = DOCUMENT_LOADERS.get(et)
+            if loader:
+                plain = _to_plain(await loader(tenant_id, eid))
+        except Exception:
+            plain = None
+    if isinstance(plain, dict):
+        keys = (
+            ("applicant_id", "created_by")
+            if et == "purchase_request"
+            else ("created_by", "applicant_id")
+        )
+        for key in keys:
+            raw = plain.get(key)
+            try:
+                uid = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if uid > 0:
+                return uid
+    return int(fallback_user_id)
+
+
 async def _document_department_id(
     tenant_id: int,
     entity_type: str,
@@ -160,12 +205,12 @@ async def resolve_chosen_hierarchy_department(
             raise ValidationError("提交审批须选择审批部门")
         dept = by_uuid.get(chosen)
         if dept is None:
-            raise ValidationError("所选审批部门不属于制单人任职范围")
+            raise ValidationError("所选审批部门不在任职部门范围内")
         return dept
     if hierarchy_department_uuid:
         dept = by_uuid.get(hierarchy_department_uuid.strip())
         if dept is None:
-            raise ValidationError("所选审批部门不属于制单人任职范围")
+            raise ValidationError("所选审批部门不在任职部门范围内")
         return dept
     return memberships[0]
 

@@ -67,7 +67,7 @@ export const UniTableDetailColumnSetting: React.FC<UniTableDetailColumnSettingPr
             <Button
               type="link"
               size="small"
-              className="uni-table-column-setting-reset"
+              className="uni-table-column-setting-reset uni-detail-column-setting-reset"
               onClick={onResetAll}
             >
               {t('common.reset', '重置')}

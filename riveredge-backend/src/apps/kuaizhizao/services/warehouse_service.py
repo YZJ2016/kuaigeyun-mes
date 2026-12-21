@@ -10166,12 +10166,72 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
 
         rows = await Receivable.filter(
             tenant_id=tenant_id,
-            source_type=RECEIVABLE_SOURCE_SALES_DELIVERY,
+            source_type__in=[RECEIVABLE_SOURCE_SALES_DELIVERY, "sales_delivery"],
             source_id=int(delivery_id),
+            deleted_at__isnull=True,
         ).all()
         svc = ReceivableService()
         for row in rows:
             await svc.delete_receivable(tenant_id, int(row.id))
+
+    async def _cleanup_sales_delivery_auto_receivables_on_delete(
+        self,
+        tenant_id: int,
+        delivery_id: int,
+    ) -> None:
+        """删除销售出库时清理其自动生成且未收款、未开票的应收。
+
+        - 仅清理自动生成的应收（无 relation_mode=pull 的源单加载关系）；手工/加载
+          创建的应收不在本次删除里清掉。
+        - 任一本张出库的应收已收款、已退款、已开票或不在草稿/已驳回状态时，
+          拒绝删除出库并说明原因。
+        调用方须已处于事务中，保证出库与应收同生共死。
+        """
+        from apps.kuaicaiwu.constants.finance_source_types import (
+            RECEIVABLE_SOURCE_SALES_DELIVERY,
+        )
+        from apps.kuaicaiwu.models.receivable import Receivable
+        from apps.kuaicaiwu.services.finance_service import (
+            ReceivableService,
+            _arap_pull_relation_ids,
+        )
+
+        rows = await Receivable.filter(
+            tenant_id=tenant_id,
+            source_type__in=[RECEIVABLE_SOURCE_SALES_DELIVERY, "sales_delivery"],
+            source_id=int(delivery_id),
+            deleted_at__isnull=True,
+        ).all()
+        if not rows:
+            return
+        svc = ReceivableService()
+        for row in rows:
+            if svc._money(row.received_amount or 0) > Decimal("0.00"):
+                raise BusinessLogicError(
+                    f"销售出库生成的应收单 {row.receivable_code} 已有收款记录，无法删除销售出库单"
+                )
+            if svc._money(getattr(row, "refunded_amount", 0) or 0) > Decimal("0.00"):
+                raise BusinessLogicError(
+                    f"销售出库生成的应收单 {row.receivable_code} 已有退款记录，无法删除销售出库单"
+                )
+            if getattr(row, "invoice_issued", False):
+                raise BusinessLogicError(
+                    f"销售出库生成的应收单 {row.receivable_code} 已开具发票，无法删除销售出库单"
+                )
+            svc._assert_receivable_review_editable(row)
+        auto_ids = [int(r.id) for r in rows]
+        pull_linked = await _arap_pull_relation_ids(tenant_id, "receivable", auto_ids)
+        delete_ids = [rid for rid in auto_ids if rid not in pull_linked]
+        if not delete_ids:
+            return
+        from apps.kuaizhizao.models.document_relation import DocumentRelation
+
+        await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            target_type="receivable",
+            target_id__in=delete_ids,
+        ).delete()
+        await Receivable.filter(tenant_id=tenant_id, id__in=delete_ids).delete()
 
     async def _discard_sales_delivery_after_failed_auto_confirm(
         self,
@@ -10805,6 +10865,11 @@ class SalesDeliveryService(AppBaseService[SalesDelivery]):
                 deleted_at__isnull=True,
             ).exclude(status__in=["待退货", "draft", "草稿", "已取消", "cancelled"]).exists():
                 raise BusinessLogicError("存在已确认的销售退货单，无法删除销售出库单")
+
+            # spec 407：随出库删除清理未收款、未开票的自动应收；已收款/已开票则拒绝删除出库。
+            await self._cleanup_sales_delivery_auto_receivables_on_delete(
+                tenant_id, delivery_id
+            )
 
             now = resolve_business_datetime()
             # 关联发货通知须一并软删：仅重置为「待发货」时通知行仍占用可下推量，会导致销售订单无法再次下推出库。
@@ -14225,6 +14290,17 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
 
                     _raw_currency = (await read_tenant_base_currency(tenant_id)).strip().upper()
             receipt_dict["currency"] = _raw_currency
+            # 部门须落在入库人任职部门（主部门或兼职）范围内
+            from core.services.user.user_department_assignment_service import (
+                UserDepartmentAssignmentService,
+            )
+
+            await UserDepartmentAssignmentService.assert_user_department_membership(
+                tenant_id,
+                receipt_dict.get("buyer_id"),
+                receipt_dict.get("department_id"),
+                person_label="入库人",
+            )
             receipt = await PurchaseReceipt.create(**receipt_dict)
             
             # 创建入库单明细
@@ -15617,6 +15693,18 @@ class PurchaseReceiptService(AppBaseService[PurchaseReceipt]):
             if receipt_dict.get("receipt_time") is not None:
                 receipt_dict["receipt_time"] = resolve_business_datetime(
                     receipt_dict["receipt_time"]
+                )
+            # 入库人或部门被显式更新时，部门须在入库人任职部门范围内
+            if "buyer_id" in receipt_dict or "department_id" in receipt_dict:
+                from core.services.user.user_department_assignment_service import (
+                    UserDepartmentAssignmentService,
+                )
+
+                await UserDepartmentAssignmentService.assert_user_department_membership(
+                    tenant_id,
+                    receipt_dict.get("buyer_id", receipt.buyer_id),
+                    receipt_dict.get("department_id", receipt.department_id),
+                    person_label="入库人",
                 )
             receipt_dict["updated_by"] = updated_by
             receipt_dict["updated_by_name"] = user_info.get("name", "")

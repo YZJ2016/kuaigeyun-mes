@@ -113,6 +113,41 @@ function getPushDocTypeLabel(t: TFunction, type?: string): string {
   return map[type || ''] || type || '-'
 }
 
+/** 重算历史触发/结果码 -> 中文；未收录的码一律显示为空，不回显原始码 */
+function getRecalcTriggerLabel(t: TFunction, code?: string): string {
+  const map: Record<string, string> = {
+    manual: t('app.kuaizhizao.demandComputation.recalcTriggerManual'),
+    event_replan: t('app.kuaizhizao.demandComputation.recalcTriggerEventReplan'),
+  }
+  return (code && map[code]) || ''
+}
+
+function getRecalcResultLabel(t: TFunction, code?: string): string {
+  const map: Record<string, string> = {
+    success: t('app.kuaizhizao.demandComputation.recalcResultSuccess'),
+    failed: t('app.kuaizhizao.demandComputation.recalcResultFailed'),
+  }
+  return (code && map[code]) || ''
+}
+
+function getSnapshotSummaryLabel(t: TFunction, key: string): string {
+  const map: Record<string, string> = {
+    shortage_count: t('app.kuaizhizao.demandComputation.snapshotSummaryShortageCount'),
+    risk_count: t('app.kuaizhizao.demandComputation.snapshotSummaryRiskCount'),
+    item_count: t('app.kuaizhizao.demandComputation.snapshotSummaryItemCount'),
+    firm_material_count: t('app.kuaizhizao.demandComputation.snapshotSummaryFirmMaterialCount'),
+  }
+  // 未收录的键一律留空：不露出英文编码，也不编造译文
+  return map[key] || ''
+}
+
+type SnapshotItemRow = {
+  material_code?: string | null
+  material_name?: string | null
+  suggested_work_order_quantity?: string | number | null
+  suggested_purchase_order_quantity?: string | number | null
+}
+
 const ComputationHistoryPane: React.FC<{
   computationId: number
   refreshKey: number
@@ -233,8 +268,18 @@ const ComputationHistoryPane: React.FC<{
               width: 180,
               render: (recalcAt: string) => (recalcAt ? formatDateTimeBySiteSetting(recalcAt) : '-'),
             },
-            { title: t('app.kuaizhizao.demandComputation.colTrigger'), dataIndex: 'trigger', width: 120 },
-            { title: t('app.kuaizhizao.demandComputation.colResult'), dataIndex: 'result', width: 80 },
+            {
+              title: t('app.kuaizhizao.demandComputation.colTrigger'),
+              dataIndex: 'trigger',
+              width: 120,
+              render: (code: string) => getRecalcTriggerLabel(t, code),
+            },
+            {
+              title: t('app.kuaizhizao.demandComputation.colResult'),
+              dataIndex: 'result',
+              width: 80,
+              render: (code: string) => getRecalcResultLabel(t, code),
+            },
             {
               title: t('app.kuaizhizao.demandComputation.colSnapshot'),
               key: 'snapshot',
@@ -275,45 +320,78 @@ const ComputationHistoryPane: React.FC<{
                 {t('app.kuaizhizao.demandComputation.snapshotAt', {
                   time: formatDateTimeBySiteSetting(snapshotData.snapshot_at),
                 })}
-                {snapshotData.trigger
-                  ? t('app.kuaizhizao.demandComputation.snapshotTrigger', { trigger: snapshotData.trigger })
+                {getRecalcTriggerLabel(t, snapshotData.trigger)
+                  ? t('app.kuaizhizao.demandComputation.snapshotTrigger', {
+                      trigger: getRecalcTriggerLabel(t, snapshotData.trigger),
+                    })
                   : null}
               </Typography.Paragraph>
             ) : null}
             {snapshotData.computation_summary_snapshot ? (
               <div style={{ marginBottom: 16 }}>
                 <Typography.Text strong>{t('app.kuaizhizao.demandComputation.snapshotSummary')}</Typography.Text>
-                <pre
-                  style={{
-                    margin: '8px 0 0',
-                    padding: 12,
-                    fontSize: 12,
-                    background: 'var(--ant-color-fill-quaternary)',
-                    borderRadius: 8,
-                    overflow: 'auto',
-                    maxHeight: 320,
-                  }}
-                >
-                  {JSON.stringify(snapshotData.computation_summary_snapshot, null, 2)}
-                </pre>
+                <Table
+                  size="small"
+                  style={{ marginTop: 8 }}
+                  pagination={false}
+                  dataSource={Object.entries(snapshotData.computation_summary_snapshot).map(
+                    ([key, value]) => ({ key, value }),
+                  )}
+                  rowKey="key"
+                  columns={[
+                    {
+                      title: t('app.kuaizhizao.demandComputation.snapshotMetric'),
+                      dataIndex: 'key',
+                      width: 200,
+                      render: (key: string) => getSnapshotSummaryLabel(t, key),
+                    },
+                    {
+                      title: t('app.kuaizhizao.demandComputation.snapshotValue'),
+                      dataIndex: 'value',
+                      render: (value: unknown) =>
+                        value == null || typeof value === 'object' ? '' : String(value),
+                    },
+                  ]}
+                />
               </div>
             ) : null}
             {snapshotData.items_snapshot && snapshotData.items_snapshot.length > 0 ? (
               <div>
                 <Typography.Text strong>{t('app.kuaizhizao.demandComputation.snapshotItems')}</Typography.Text>
-                <pre
-                  style={{
-                    margin: '8px 0 0',
-                    padding: 12,
-                    fontSize: 12,
-                    background: 'var(--ant-color-fill-quaternary)',
-                    borderRadius: 8,
-                    overflow: 'auto',
-                    maxHeight: 320,
-                  }}
-                >
-                  {JSON.stringify(snapshotData.items_snapshot, null, 2)}
-                </pre>
+                <Table<SnapshotItemRow>
+                  size="small"
+                  style={{ marginTop: 8 }}
+                  pagination={false}
+                  scroll={{ x: 'max-content' }}
+                  dataSource={snapshotData.items_snapshot as SnapshotItemRow[]}
+                  rowKey={(_, index) => String(index)}
+                  columns={[
+                    {
+                      title: t('app.kuaizhizao.demandComputation.colMaterialCode'),
+                      dataIndex: 'material_code',
+                      width: 160,
+                      ellipsis: true,
+                    },
+                    {
+                      title: t('app.kuaizhizao.demandComputation.colMaterialName'),
+                      dataIndex: 'material_name',
+                      width: 220,
+                      ellipsis: true,
+                    },
+                    {
+                      title: t('app.kuaizhizao.demandComputation.colSuggestedWorkOrderQty'),
+                      dataIndex: 'suggested_work_order_quantity',
+                      width: 140,
+                      align: 'right',
+                    },
+                    {
+                      title: t('app.kuaizhizao.demandComputation.colSuggestedPurchaseQty'),
+                      dataIndex: 'suggested_purchase_order_quantity',
+                      width: 140,
+                      align: 'right',
+                    },
+                  ]}
+                />
               </div>
             ) : null}
             {!snapshotData.computation_summary_snapshot &&
@@ -960,9 +1038,23 @@ export const DemandComputationDetailDrawer: React.FC<DemandComputationDetailDraw
                                 <div>
                                   <p>{t('app.kuaizhizao.demandComputation.traceContent')}</p>
                                   <ul style={{ maxHeight: 300, overflow: 'auto' }}>
-                                    {ids.map((id: number, idx: number) => (
-                                      <li key={idx}>{t('app.kuaizhizao.demandComputation.traceItemId', { id })}</li>
-                                    ))}
+                                    {ids.map((id: number, idx: number) => {
+                                      const ref = record.demand_item_traces?.find(
+                                        (r) => r.demand_item_id === id
+                                      )
+                                      const code = String(ref?.doc_code || '').trim()
+                                      const lineNo = ref?.line_no
+                                      // 无来源单号时留 '-'，界面不再显示明细 ID
+                                      const label = code
+                                        ? lineNo != null
+                                          ? t('app.kuaizhizao.demandComputation.traceDocLine', {
+                                              code,
+                                              line: lineNo,
+                                            })
+                                          : code
+                                        : '-'
+                                      return <li key={idx}>{label}</li>
+                                    })}
                                   </ul>
                                   <p style={{ color: '#999', fontSize: 12 }}>
                                     {t('app.kuaizhizao.demandComputation.traceHint')}

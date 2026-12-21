@@ -85,6 +85,12 @@ export interface DemandComputationItem {
   suggested_work_order_quantity?: number;
   suggested_purchase_order_quantity?: number;
   demand_item_ids?: number[];
+  /** 追溯：与 demand_item_ids 对应的来源单据编号与行号 */
+  demand_item_traces?: Array<{
+    demand_item_id: number;
+    doc_code?: string | null;
+    line_no?: number | null;
+  }>;
   detail_results?: Record<string, any>;
   notes?: string;
   // 物料来源信息（核心功能，新增）
@@ -418,10 +424,15 @@ export async function executeDemandComputation(
 
 /**
  * 重新计算（仅适用于已完成或失败的计算）
+ * @param computationParams 可选临时覆盖参数（重新计算先开参数窗，仅本次执行生效）
  */
-export async function recomputeDemandComputation(id: number): Promise<DemandComputation> {
+export async function recomputeDemandComputation(
+  id: number,
+  computationParams?: Record<string, any>
+): Promise<DemandComputation> {
   return apiRequest<DemandComputation>(`/apps/kuaizhizao/demand-computations/${id}/recompute`, {
     method: 'POST',
+    data: computationParams ? { computation_params: computationParams } : undefined,
   });
 }
 

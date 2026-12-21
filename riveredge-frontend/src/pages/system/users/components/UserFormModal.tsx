@@ -35,6 +35,7 @@ import { FILE_IMAGE_SIZE_MEDIUM, getFilePreview, uploadFile } from '../../../../
 import {
   getUserFormCoreReferenceOptions,
   getUserFormPartnerOptions,
+  isAdministratorRoleMeta,
   roleUuidsNeedPartnerDimension,
   type UserFormSelectOption,
   type UserFormRoleMeta,
@@ -311,6 +312,8 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   const isSystemManagedUsernameEdit =
     isEdit && isSystemManagedTenantUsername(String(formInitialValues?.username ?? ''));
   const onRoleDraftChange = useMemo(() => (uuids: string[]) => setRoleUuidsDraft(uuids), []);
+  // 体验账户：界面不提供组织管理员开关与系统管理员角色
+  const isGuestOperator = isSystemManagedTenantUsername(currentUser?.username ?? '');
   const canCreateDepartment = hasPermission(currentUser, PERM_DEPARTMENT_CREATE);
   const canCreatePosition = hasPermission(currentUser, PERM_POSITION_CREATE);
   const canCreateRole = hasPermission(currentUser, PERM_ROLE_CREATE);
@@ -890,7 +893,11 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         name="role_uuids"
         label={t('field.user.roles')}
         placeholder={t('field.user.rolesPlaceholder')}
-        options={roleOptions}
+        options={
+          isGuestOperator
+            ? roleOptions.filter((opt) => !isAdministratorRoleMeta(roleMetaByUuid[opt.value]))
+            : roleOptions
+        }
         fieldProps={{
           mode: 'multiple',
           showSearch: true,
@@ -1025,11 +1032,13 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           );
         }}
       </ProFormDependency>
+      {!isGuestOperator && (
       <ProFormSwitch
         name="is_tenant_admin"
         label={t('field.user.isTenantAdminLabel')}
         colProps={{ span: 8 }}
       />
+      )}
       <ProFormSwitch
         name="is_active"
         label={t('common.enabled')}

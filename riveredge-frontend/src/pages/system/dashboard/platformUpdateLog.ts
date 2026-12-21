@@ -44,6 +44,41 @@ export const PLATFORM_UPDATE_TYPE_ORDER: PlatformUpdateType[] = [
  */
 export const PLATFORM_UPDATE_LOG_GENERAL: PlatformUpdateLogEntry[] = [
   {
+    id: 'outbound-entry-draft-handoff',
+    date: '2026-12-21',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.outbound-entry-draft-handoff.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.outbound-entry-draft-handoff.description',
+  },
+  {
+    id: 'misc-category-gl-account-r01',
+    date: '2026-12-21',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.misc-category-gl-account-r01.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.misc-category-gl-account-r01.description',
+  },
+  {
+    id: 'payment-merge-applications',
+    date: '2026-12-21',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.payment-merge-applications.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.payment-merge-applications.description',
+  },
+  {
+    id: 'outsource-invoice-pages',
+    date: '2026-12-21',
+    type: 'feature',
+    titleKey: 'pages.dashboard.updateLog.entries.outsource-invoice-pages.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.outsource-invoice-pages.description',
+  },
+  {
+    id: 'document-header-five-columns',
+    date: '2026-12-21',
+    type: 'improvement',
+    titleKey: 'pages.dashboard.updateLog.entries.document-header-five-columns.title',
+    descriptionKey: 'pages.dashboard.updateLog.entries.document-header-five-columns.description',
+  },
+  {
     id: 'master-record-as-page-tabs',
     date: '2026-12-21',
     type: 'improvement',

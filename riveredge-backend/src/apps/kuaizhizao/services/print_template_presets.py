@@ -545,6 +545,8 @@ _PO_PRINT_HEADER_FIELDS: tuple[tuple[str, str], ...] = (
     ("department_name", "申请部门"),
     ("settlement_terms", "供应商结算方式"),
     ("payment_cycle", "付款周期"),
+    ("payment_method", "付款方式"),
+    ("payable_recognition", "立账策略"),
 )
 
 
@@ -1484,6 +1486,39 @@ def patch_payment_application_print_line_items(schema: dict) -> bool:
     return True
 
 
+def patch_payment_application_print_material_column(schema: dict) -> bool:
+    """已有付款申请明细表补「明细」列（material_name，幂等）。"""
+    blocks = schema.get("blocks")
+    if not isinstance(blocks, list):
+        return False
+    for block in blocks:
+        if not (
+            isinstance(block, dict)
+            and block.get("type") == "detail_table"
+            and str(block.get("collection") or "") == "items"
+        ):
+            continue
+        columns = block.get("columns")
+        if not isinstance(columns, list):
+            return False
+        if any(
+            isinstance(col, dict) and str(col.get("key") or "") == "material_name"
+            for col in columns
+        ):
+            return False
+        insert_at = len(columns)
+        for i, col in enumerate(columns):
+            if isinstance(col, dict) and str(col.get("key") or "") == "payable_code":
+                insert_at = i + 1
+                break
+        columns.insert(
+            insert_at,
+            {"key": "material_name", "label": "明细", "type": "text"},
+        )
+        return True
+    return False
+
+
 def patch_payment_application_print_po_detail(schema: dict) -> bool:
     """付款申请可视化模板补采购订单明细表与合计行（幂等）。"""
     from apps.kuaizhizao.print.designer_presets import (
@@ -1635,12 +1670,14 @@ async def upgrade_payment_application_print_template(tenant_id: int) -> int:
         schema_copy = copy.deepcopy(schema)
         layout_changed = patch_document_header_site_name_layout(schema_copy)
         line_changed = patch_payment_application_print_line_items(schema_copy)
+        material_col_changed = patch_payment_application_print_material_column(schema_copy)
         po_changed = patch_payment_application_print_po_detail(schema_copy)
         dept_changed = patch_payment_application_print_department_field(schema_copy)
         count_changed = patch_print_count_header(schema_copy)
         if (
             not layout_changed
             and not line_changed
+            and not material_col_changed
             and not po_changed
             and not dept_changed
             and not count_changed

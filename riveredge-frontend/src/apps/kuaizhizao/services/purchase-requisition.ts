@@ -80,6 +80,7 @@ export interface PurchaseRequisition {
   attachments?: unknown;
   attachments_count?: number;
   header_attachments_count?: number;
+  line_attachments_count?: number;
   items_count?: number;
   total_quantity?: number;
   total_amount?: number;

@@ -1411,7 +1411,16 @@ const FundTransfersPage: React.FC = () => {
                 : '—'}
             </Descriptions.Item>
             <Descriptions.Item label={t('common.status')}>
-              {renderDocumentStatusTag(detailRecord.status, detailRecord.status)}
+              {renderDocumentStatusTag(
+                getFinanceVoucherLifecycle(
+                  detailRecord as Record<string, unknown>,
+                  t,
+                ).stageName,
+                getFinanceVoucherLifecycle(
+                  detailRecord as Record<string, unknown>,
+                  t,
+                ).stageName,
+              )}
             </Descriptions.Item>
             <Descriptions.Item label={t(`${P}.col.transferType`)}>
               {transferTypeLabel(detailRecord.transfer_type, t)}

@@ -1028,6 +1028,180 @@ class MaterialProductProcessService:
         return None
 
     @staticmethod
+    async def resolve_process_routes_for_materials(
+        tenant_id: int,
+        material_ids: List[int],
+        *,
+        active_only: bool = True,
+        materials: Optional[Dict[int, "Material"]] = None,
+    ) -> Dict[int, Optional[ProcessRoute]]:
+        """
+        resolve_process_route_for_material 的批量版：同一层物料的
+        产品工艺、分组产品工艺、分组与工艺路线各一次取回，再按原优先级内存解析。
+        """
+        ids = [int(m) for m in dict.fromkeys(int(x) for x in material_ids if x)]
+        result: Dict[int, Optional[ProcessRoute]] = {mid: None for mid in ids}
+        if not ids:
+            return result
+
+        material_by_id: Dict[int, Material] = dict(materials or {})
+        missing = [mid for mid in ids if mid not in material_by_id]
+        if missing:
+            rows = await Material.filter(
+                tenant_id=tenant_id, id__in=missing, deleted_at__isnull=True
+            ).all()
+            for m in rows:
+                material_by_id[int(m.id)] = m
+
+        records = await MaterialProductProcess.filter(
+            tenant_id=tenant_id, material_id__in=ids, deleted_at__isnull=True
+        ).all()
+        record_by_material = {int(r.material_id): r for r in records}
+
+        group_ids = {
+            int(m.group_id)
+            for m in material_by_id.values()
+            if m is not None and getattr(m, "group_id", None)
+        }
+        gpp_by_group: Dict[int, MaterialGroupProductProcess] = {}
+        group_by_id: Dict[int, MaterialGroup] = {}
+        if group_ids:
+            gpp_rows = await MaterialGroupProductProcess.filter(
+                tenant_id=tenant_id,
+                material_group_id__in=list(group_ids),
+                deleted_at__isnull=True,
+            ).all()
+            gpp_by_group = {int(g.material_group_id): g for g in gpp_rows}
+            groups = await MaterialGroup.filter(
+                tenant_id=tenant_id, id__in=list(group_ids), deleted_at__isnull=True
+            ).all()
+            group_by_id = {int(g.id): g for g in groups}
+
+        # 收集所有候选路线（id / uuid），一次取回
+        def _defaults_route_keys(material: Material) -> Tuple[Optional[int], Optional[str]]:
+            raw = getattr(material, "defaults", None)
+            if isinstance(raw, str):
+                try:
+                    import json as _json
+
+                    raw = _json.loads(raw.strip() or "null")
+                except Exception:
+                    raw = None
+            if not isinstance(raw, dict):
+                return None, None
+            rid = raw.get("defaultProcessRoute") or raw.get("default_process_route")
+            try:
+                rid = int(rid) if rid is not None else None
+            except (TypeError, ValueError):
+                rid = None
+            u = raw.get("defaultProcessRouteUuid") or raw.get("default_process_route_uuid")
+            return rid, (str(u) if u else None)
+
+        route_id_candidates: set[int] = set()
+        route_uuid_candidates: set[str] = set()
+        for mid in ids:
+            rec = record_by_material.get(mid)
+            if rec and rec.process_route_id:
+                route_id_candidates.add(int(rec.process_route_id))
+            material = material_by_id.get(mid)
+            if not material:
+                continue
+            if material.process_route_id:
+                route_id_candidates.add(int(material.process_route_id))
+            rid, ru = _defaults_route_keys(material)
+            if rid is not None:
+                route_id_candidates.add(rid)
+            if ru:
+                route_uuid_candidates.add(ru)
+            gid = getattr(material, "group_id", None)
+            if gid:
+                gpp = gpp_by_group.get(int(gid))
+                if gpp and gpp.process_route_id:
+                    route_id_candidates.add(int(gpp.process_route_id))
+                group = group_by_id.get(int(gid))
+                if group and group.process_route_id:
+                    route_id_candidates.add(int(group.process_route_id))
+            source_config = material.source_config or {}
+            sc_pr_id = source_config.get("process_route_id") if isinstance(source_config, dict) else None
+            if sc_pr_id:
+                try:
+                    route_id_candidates.add(int(sc_pr_id))
+                except (TypeError, ValueError):
+                    pass
+
+        route_by_id: Dict[int, ProcessRoute] = {}
+        route_by_uuid: Dict[str, ProcessRoute] = {}
+        if route_id_candidates or route_uuid_candidates:
+            query = ProcessRoute.filter(
+                tenant_id=tenant_id,
+                deleted_at__isnull=True,
+            )
+            if active_only:
+                query = query.filter(is_active=True)
+            routes = await query.all()
+            for r in routes:
+                route_by_id[int(r.id)] = r
+                route_by_uuid[str(r.uuid)] = r
+            if route_id_candidates:
+                route_by_id = {k: v for k, v in route_by_id.items() if k in route_id_candidates}
+            else:
+                route_by_id = {}
+            if route_uuid_candidates:
+                route_by_uuid = {
+                    k: v for k, v in route_by_uuid.items() if k in route_uuid_candidates
+                }
+            else:
+                route_by_uuid = {}
+
+        for mid in ids:
+            material = material_by_id.get(mid)
+            if not material:
+                continue
+            rec = record_by_material.get(mid)
+            if rec and rec.process_route_id:
+                route = route_by_id.get(int(rec.process_route_id))
+                if route:
+                    result[mid] = route
+                    continue
+            if material.process_route_id:
+                route = route_by_id.get(int(material.process_route_id))
+                if route:
+                    result[mid] = route
+                    continue
+            rid, ru = _defaults_route_keys(material)
+            route = route_by_id.get(rid) if rid is not None else None
+            if route is None and ru:
+                route = route_by_uuid.get(ru)
+            if route:
+                result[mid] = route
+                continue
+            gid = getattr(material, "group_id", None)
+            if gid:
+                gpp = gpp_by_group.get(int(gid))
+                if gpp and gpp.process_route_id:
+                    route = route_by_id.get(int(gpp.process_route_id))
+                    if route:
+                        result[mid] = route
+                        continue
+                group = group_by_id.get(int(gid))
+                if group and group.process_route_id:
+                    route = route_by_id.get(int(group.process_route_id))
+                    if route:
+                        result[mid] = route
+                        continue
+            source_config = material.source_config or {}
+            sc_pr_id = source_config.get("process_route_id") if isinstance(source_config, dict) else None
+            if sc_pr_id:
+                try:
+                    route = route_by_id.get(int(sc_pr_id))
+                except (TypeError, ValueError):
+                    route = None
+                if route:
+                    result[mid] = route
+                    continue
+        return result
+
+    @staticmethod
     async def resolve_sequence_for_material(
         tenant_id: int,
         material_id: int,

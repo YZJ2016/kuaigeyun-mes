@@ -19,6 +19,17 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+@pytest.fixture(autouse=True)
+def _no_department_membership_check():
+    """单测无 DB：跳过「部门须在人员任职范围内」的服务端校验。"""
+    with patch(
+        "core.services.user.user_department_assignment_service."
+        "UserDepartmentAssignmentService.assert_user_department_membership",
+        new=AsyncMock(return_value=None),
+    ):
+        yield
+
+
 from apps.kuaizhizao.models.purchase_inquiry import (
     PurchaseInquiry,
     PurchaseInquiryItem,
@@ -1669,6 +1680,9 @@ class _FakeToleranceResolver:
     async def resolve_over_receipt_pct(self, _material_id: int) -> Decimal:
         return Decimal("0")
 
+    async def preload_materials(self, _material_ids) -> None:
+        return None
+
 
 class _FakeReceiptService:
     """notify_warehouse 与订单下推生成的采购入库草稿载荷拦截点。"""
@@ -1992,6 +2006,12 @@ def _notify_patches(stack: ExitStack, svc: ReceiptNoticeService, notice, lines, 
     stack.enter_context(patch("apps.kuaizhizao.services.warehouse_service.PurchaseReceiptService", _FakeReceiptService))
     stack.enter_context(patch.object(svc, "get_user_info", AsyncMock(return_value={"name": "张三"})))
     stack.enter_context(patch.object(svc, "_enrich_notice_response", AsyncMock(return_value="resp")))
+    stack.enter_context(
+        patch("apps.kuaizhizao.services.receipt_notice_service.cache.add", AsyncMock(return_value=True))
+    )
+    stack.enter_context(
+        patch("apps.kuaizhizao.services.receipt_notice_service.cache.delete", AsyncMock(return_value=True))
+    )
     return notice_q
 
 

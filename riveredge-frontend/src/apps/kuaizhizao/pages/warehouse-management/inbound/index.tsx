@@ -214,6 +214,7 @@ import {
   resolveDefaultInboundQuickPullKey,
   isProductionInboundHubScope,
   resolveInboundDocumentPushMode,
+  INBOUND_OUTSOURCE_NO_AUDIT_TYPES,
 } from './inboundHubTypes';
 import { formDateRangeFormItemProps, toApiBusinessDocumentDateTime } from '../../../../../utils/formDate';
 import {
@@ -661,6 +662,9 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
   );
   const quantityDecimals = useNumericPrecisionPlaces('quantity');
   const trackingFlags = useWarehouseTrackingFlags();
+  const showInboundAuditColumn = !(
+    fixedReceiptType && INBOUND_OUTSOURCE_NO_AUDIT_TYPES.has(fixedReceiptType)
+  );
   const inboundAuditColumn = useMemo(
     () => createListAuditPhaseColumn<InboundOrder>({ t }),
     [t],
@@ -2239,7 +2243,7 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
       ...col,
       hideInSearch: true,
     })),
-    inboundAuditColumn,
+    ...(showInboundAuditColumn ? [inboundAuditColumn] : []),
     {
       title: t('app.kuaizhizao.warehouseInbound.col.lifecycle'),
       dataIndex: 'lifecycle_stage',
@@ -2380,6 +2384,7 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
     navigate,
     inboundHubCustomFieldColumns,
     inboundAuditColumn,
+    showInboundAuditColumn,
     inboundPerms,
     packingBindingPerms.canRead,
     showAmount,

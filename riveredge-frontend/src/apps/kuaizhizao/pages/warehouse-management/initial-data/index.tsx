@@ -44,6 +44,7 @@ import {
   patchWizardCountdown,
   createOrUpdateCountdown,
   listInitialDocuments,
+  repostInitialInventoryDocument,
   type InitialDocumentStage,
   type InitialDocumentItem,
   type InitialInventoryImportResponse,
@@ -116,6 +117,33 @@ const InitialDataImportPage: React.FC = () => {
   const [errorDrawerOpen, setErrorDrawerOpen] = useState(false);
   const [lastErrors, setLastErrors] = useState<ImportErr[]>([]);
   const [lastImportLabel, setLastImportLabel] = useState('');
+  const [repostingId, setRepostingId] = useState<number | null>(null);
+
+  /** 期初库存「重新过账」：只补未记入即时库存的行，已记行不重复加量 */
+  const handleRepostInventory = useCallback(
+    async (receiptId: number) => {
+      setRepostingId(receiptId);
+      try {
+        const res = await repostInitialInventoryDocument(receiptId);
+        if ((res?.posted_count ?? 0) > 0) {
+          messageApi.success(
+            t('app.kuaizhizao.initialData.repostSuccess', { count: res.posted_count }),
+          );
+        } else {
+          messageApi.info(t('app.kuaizhizao.initialData.repostNoop'));
+        }
+        invActionRef.current?.reload?.();
+      } catch (error: unknown) {
+        const err = error as { response?: { data?: { detail?: string } }; message?: string };
+        messageApi.error(
+          err?.response?.data?.detail || err?.message || t('app.kuaizhizao.initialData.repostFailed'),
+        );
+      } finally {
+        setRepostingId(null);
+      }
+    },
+    [messageApi, t],
+  );
 
   const invActionRef = useRef<any>(null);
   const wipActionRef = useRef<any>(null);
@@ -436,14 +464,24 @@ const InitialDataImportPage: React.FC = () => {
               {t('app.kuaizhizao.initialData.stockPosted')}
             </MarkerTag>
           ) : (
-            <Tooltip title={t('app.kuaizhizao.initialData.stockPendingHint')}>
-              <MarkerTag color="warning">
-                {t('app.kuaizhizao.initialData.stockPending', {
-                  posted: row.posted_count ?? 0,
-                  total: row.item_count ?? 0,
-                })}
-              </MarkerTag>
-            </Tooltip>
+            <Space size={8}>
+              <Tooltip title={t('app.kuaizhizao.initialData.stockPendingHint')}>
+                <MarkerTag color="warning">
+                  {t('app.kuaizhizao.initialData.stockPending', {
+                    posted: row.posted_count ?? 0,
+                    total: row.item_count ?? 0,
+                  })}
+                </MarkerTag>
+              </Tooltip>
+              <Button
+                type="link"
+                size="small"
+                loading={repostingId === Number(row.id)}
+                onClick={() => void handleRepostInventory(Number(row.id))}
+              >
+                {t('app.kuaizhizao.initialData.repostAction')}
+              </Button>
+            </Space>
           ),
       },
       {
@@ -453,7 +491,7 @@ const InitialDataImportPage: React.FC = () => {
         search: false,
       },
     ],
-    [t],
+    [handleRepostInventory, repostingId, t],
   );
 
   const wipColumns = useMemo<ProColumns<InitialDocumentItem>[]>(

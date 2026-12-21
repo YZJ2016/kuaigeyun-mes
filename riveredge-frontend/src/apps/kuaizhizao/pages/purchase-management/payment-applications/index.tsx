@@ -179,9 +179,14 @@ import {
 import { getPurchaseOrder } from '../../../services/purchase';
 import {
   PurchaseDepartmentFormField,
+  filterPurchaseDepartmentOptionsByMembershipUuids,
+  resolveDepartmentOnPersonChange,
   resolvePurchaseDepartmentPayload,
   usePurchaseDepartmentOptions,
 } from '../shared/PurchaseDepartmentFormField';
+import { EquipmentPersonSelect } from '../../../components/EquipmentPersonSelect';
+import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
+import { resolveUserDisplay } from '../../../../../services/user';
 import { resolvePaymentApplicationSettlementDisplay } from './paymentApplicationListStatus';
 import {
   fetchPayableLineMaterialPreviewItems,
@@ -716,6 +721,9 @@ const PaymentApplicationsPage: React.FC = () => {
     loading: departmentOptionsLoading,
     resolveName: resolveDepartmentName,
   } = usePurchaseDepartmentOptions();
+  /** 申请人任职部门 uuid 集：null=不限定（未选人/未知任职） */
+  const [applicantDeptMembershipUuids, setApplicantDeptMembershipUuids] = useState<string[] | null>(null);
+  const currentUser = useCurrentUser();
   const paymentApplicationApprovalPhaseEnum = useMemo(
     () =>
       ({
@@ -1126,9 +1134,12 @@ const PaymentApplicationsPage: React.FC = () => {
           full.items ?? [],
         );
         formRef.current?.resetFields();
+        setApplicantDeptMembershipUuids(null);
         formRef.current?.setFieldsValue({
           supplierId: full.supplierId,
           department_id: full.departmentId,
+          applicantId: full.applicantId ?? undefined,
+          applicantName: full.applicantName ?? undefined,
           applicationDate: coerceFormDate(full.applicationDate) ?? dayjs(),
           expectedPaymentDate: coerceFormDate(full.expectedPaymentDate),
           paymentMethod: full.paymentMethod || BANK_TRANSFER_PAYMENT_METHOD,
@@ -1154,6 +1165,25 @@ const PaymentApplicationsPage: React.FC = () => {
           items: formItems,
         });
         await onSupplierChange(Number(full.supplierId), { silentEmpty: true });
+        // 申请人回显：id 解析 uuid 与任职部门，限定部门候选
+        if (Number(full.applicantId) > 0) {
+          try {
+            const resolved = await resolveUserDisplay({ user_ids: [Number(full.applicantId)] });
+            const applicant = resolved[0];
+            if (applicant) {
+              const memberships = applicant.membership_departments ?? [];
+              setApplicantDeptMembershipUuids(memberships.map((m) => m.uuid));
+              formRef.current?.setFieldsValue({
+                applicantUuid: applicant.uuid,
+                applicantId: applicant.id,
+                applicantName:
+                  applicant.full_name || applicant.label || full.applicantName,
+              });
+            }
+          } catch {
+            /* 申请人回显失败不阻塞编辑 */
+          }
+        }
       } catch (error: unknown) {
         messageApi.error(getApiErrorMessage(error, t('common.loadFailed')));
         leavePaymentApplicationFormPage();
@@ -1201,6 +1231,7 @@ const PaymentApplicationsPage: React.FC = () => {
         return 'goods';
       }
     })();
+    setApplicantDeptMembershipUuids(null);
     formRef.current?.setFieldsValue({
       applicationDate: dayjs(),
       paymentMethod: BANK_TRANSFER_PAYMENT_METHOD,
@@ -1210,7 +1241,32 @@ const PaymentApplicationsPage: React.FC = () => {
       attachments: [],
       items: [],
     });
-  }, [onSupplierChange]);
+    // 默认申请人为当前用户：解析 uuid 与任职部门，带出部门并限定候选
+    const uid = Number(currentUser?.id);
+    if (Number.isFinite(uid) && uid > 0) {
+      try {
+        const resolved = await resolveUserDisplay({ user_ids: [uid] });
+        const applicant = resolved[0];
+        if (applicant) {
+          const memberships = applicant.membership_departments ?? [];
+          setApplicantDeptMembershipUuids(memberships.map((m) => m.uuid));
+          const dept = resolveDepartmentOnPersonChange(
+            { membership_departments: memberships },
+            departmentOptions,
+          );
+          formRef.current?.setFieldsValue({
+            applicantUuid: applicant.uuid,
+            applicantId: applicant.id,
+            applicantName: applicant.full_name || applicant.label,
+            department_id: dept.department_id,
+            department_name: dept.department_name,
+          });
+        }
+      } catch {
+        /* 默认申请人失败不阻塞新建 */
+      }
+    }
+  }, [currentUser, departmentOptions, onSupplierChange]);
 
   useEffect(() => {
     if (!isFormPage) {
@@ -1411,10 +1467,8 @@ const PaymentApplicationsPage: React.FC = () => {
             render: (_, r) =>
               renderDocumentLineMaterialsPreview(
                 (r.items ?? []).map((line) => {
-                  const materialName =
-                    String(line.materialName ?? '').trim()
-                    || String(line.sourceCode ?? '').trim()
-                    || String(line.payableCode ?? '').trim();
+                  // 明细列只显示物品名称（行无品名时后端已按来源物料回填）
+                  const materialName = String(line.materialName ?? '').trim();
                   if (!materialName) return null;
                   return {
                     material_name: materialName,
@@ -1581,6 +1635,8 @@ const PaymentApplicationsPage: React.FC = () => {
     const payload = {
       supplierId: values.supplierId,
       supplierName: supplier?.name ?? values.supplierName,
+      applicantId: values.applicantId ?? undefined,
+      applicantName: (values.applicantName as string | undefined) ?? undefined,
       departmentId: deptPayload.department_id,
       departmentName: deptPayload.department_name,
       applicationKind,
@@ -1912,18 +1968,49 @@ const PaymentApplicationsPage: React.FC = () => {
             />
           </Col>
           <Col {...paymentApplicationFifthCol(3)}>
-            <PurchaseDepartmentFormField
-              required
-              options={departmentOptions}
-              loading={departmentOptionsLoading}
-            />
-          </Col>
-          <Col {...paymentApplicationFifthCol(4)}>
             <ProFormSelect
               name="paymentMethod"
               label={t('app.kuaizhizao.paymentApplication.paymentMethod')}
               rules={[{ required: true }]}
               options={paymentMethodOptions}
+            />
+          </Col>
+        </Row>
+        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+          <Col {...paymentApplicationFifthCol(0)}>
+            <EquipmentPersonSelect
+              uuidFieldName="applicantUuid"
+              idFieldName="applicantId"
+              nameFieldName="applicantName"
+              label={t('app.kuaizhizao.paymentApplication.applicantName')}
+              formRef={formRef}
+              onUserChange={(user) => {
+                const picked = Array.isArray(user) ? user[0] : user;
+                const memberships = picked?.membership_departments;
+                if (Array.isArray(memberships)) {
+                  setApplicantDeptMembershipUuids(memberships.map((m) => m.uuid));
+                  const resolved = resolveDepartmentOnPersonChange(
+                    { membership_departments: memberships },
+                    departmentOptions,
+                  );
+                  formRef.current?.setFieldsValue({
+                    department_id: resolved.department_id ?? undefined,
+                    department_name: resolved.department_name ?? undefined,
+                  });
+                } else {
+                  setApplicantDeptMembershipUuids(null);
+                }
+              }}
+            />
+          </Col>
+          <Col {...paymentApplicationFifthCol(1)}>
+            <PurchaseDepartmentFormField
+              required
+              options={filterPurchaseDepartmentOptionsByMembershipUuids(
+                applicantDeptMembershipUuids,
+                departmentOptions,
+              )}
+              loading={departmentOptionsLoading}
             />
           </Col>
         </Row>

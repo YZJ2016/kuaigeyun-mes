@@ -39,6 +39,7 @@ import {
   buildMasterCrudActiveValueEnum,
   buildMasterCrudActiveStatusColumn,
   MASTER_CRUD_PINNED_ACTIVE_FIELD,
+  masterAuditExportCells,
   masterCrudCodeNameSearchColumns,
   masterCrudCreatedUpdatedColumns,
   GLOBAL_DOC_LIST_FIELD_RANK,
@@ -107,7 +108,7 @@ import {
 } from '../../../../../components/custom-fields';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 /** 客户列表页签路径（新建/编辑/详情为其子路由，独立页签打开，spec 390） */
 const CUSTOMER_LIST_PATH = '/apps/master-data/supply-chain/customers';
@@ -766,11 +767,13 @@ const CustomersPage: React.FC = () => {
         t('field.partner.deliveryAddress'),
         t('field.customer.salesman'),
         t('common.status'),
-        t('common.createdAt'),
+        t('common.updatedBy'),
+        t('common.updatedAt'),
       ];
       const csvRows: string[] = [headers.join(',')];
 
       exportData.forEach((item) => {
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
         const row = [
           item.code || '',
           item.name || '',
@@ -787,7 +790,8 @@ const CustomersPage: React.FC = () => {
           item.deliveryAddress || '',
           item.salesmanName || '',
           (item.isActive ?? (item as any)?.is_active) ? t('common.enabled') : t('common.disabled'),
-          item.createdAt ? formatDateTimeBySiteSetting(item.createdAt) : '',
+          audit.operator,
+          audit.time,
         ];
         csvRows.push(row.map(cell => {
           const cellStr = String(cell || '');

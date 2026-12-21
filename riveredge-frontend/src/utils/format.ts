@@ -156,6 +156,11 @@ export function formatDateTimeBySiteSetting(
   fallback: string = EMPTY_VALUE_PLACEHOLDER
 ): string {
   if (date == null || date === '') return fallback;
+  // 字段精度只到天（值本身没有时分秒）时按日期展示，不拼当天 00:00:00；
+  // 真正记了零点的日期时间值带时分秒段，仍走下面到秒的格式。
+  if (typeof date === 'string' && DATE_ONLY_PATTERN.test(date.trim())) {
+    return formatDateBySiteSetting(date, fallback);
+  }
   const tz = getTimezoneFromSiteSetting();
   const d = parseBySiteTimezone(date, tz);
   if (!d.isValid()) return fallback;
@@ -179,13 +184,34 @@ export function getDatetimeFormatString(): string {
  * @param format - 格式化模板（默认使用站点设置）
  * @returns 格式化后的日期字符串
  */
+/**
+ * 去掉格式串里的时分秒 token，得到同一份格式中的纯日期段；
+ * 无时间 token 时返回 undefined（格式本身已只到天）。
+ */
+function stripTimeTokensFromFormat(format: string): string | undefined {
+  const noLiterals = format.replace(/\[[^\]]*]/g, '');
+  const idx = noLiterals.search(/[Hhms]/);
+  if (idx < 0) return undefined;
+  const datePart = noLiterals.slice(0, idx).trimEnd();
+  return datePart || getDateFormatFromSiteSetting();
+}
+
 export function formatDateTime(
   date: string | Date | number | Dayjs | null | undefined,
   format?: string
 ): string {
   if (!date) return EMPTY_VALUE_PLACEHOLDER;
   const tz = getTimezoneFromSiteSetting();
-  return parseBySiteTimezone(date, tz).format(format ?? getDatetimeFormatFromSiteSetting());
+  const resolvedFormat = format ?? getDatetimeFormatFromSiteSetting();
+  // 字段精度只到天（YYYY-MM-DD，无时分秒段）：不显示补出来的零点，
+  // 按格式中的日期段展示；真记了零点的值带时分秒段，不受影响。
+  if (typeof date === 'string' && DATE_ONLY_PATTERN.test(date.trim())) {
+    const dateOnlyFormat = stripTimeTokensFromFormat(resolvedFormat);
+    if (dateOnlyFormat) {
+      return parseBySiteTimezone(date, tz).format(dateOnlyFormat);
+    }
+  }
+  return parseBySiteTimezone(date, tz).format(resolvedFormat);
 }
 
 /**

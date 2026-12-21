@@ -30,7 +30,8 @@ import {
 import {
   buildMasterCrudActiveValueEnum,
   buildMasterCrudActiveStatusColumn,
-  MASTER_CRUD_PINNED_ACTIVE_FIELD,
+  masterAuditExportCells,
+
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
   masterCrudCreatedUpdatedColumns,
@@ -68,7 +69,7 @@ import {
 } from '../../../hooks/useMasterDataBatchSetActive';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 /**
  * 仓库管理列表页面组件
@@ -523,11 +524,14 @@ const WarehousesPage: React.FC = () => {
         t('app.master-data.warehouses.code'),
         t('app.master-data.warehouses.name'),
         t('field.warehouse.warehouseType'),
+        t('app.master-data.warehouses.storageAreaCount'),
+        t('app.master-data.warehouses.storageLocationCount'),
         t('field.warehouse.workshopName'),
         t('field.warehouse.workCenterName'),
         t('common.remark'),
         t('common.status'),
-        t('common.createdAt'),
+        t('common.updatedBy'),
+        t('common.updatedAt'),
       ];
       const warehouseTypeLabels: Record<string, string> = {
         normal: t('warehouse.type.normal'),
@@ -541,16 +545,22 @@ const WarehousesPage: React.FC = () => {
         quarantine: t('warehouse.type.quarantine'),
         gift: t('warehouse.type.gift'),
       };
-      const rows = exportData.map((item) => [
-        item.code || '',
-        item.name || '',
-        warehouseTypeLabels[item.warehouseType || 'normal'] || item.warehouseType || '',
-        item.workshopName || '',
-        item.workCenterName || '',
-        item.description || '',
-        item.isActive ? t('common.enabled') : t('common.disabled'),
-        item.createdAt ? formatDateTimeBySiteSetting(item.createdAt) : '',
-      ]);
+      const rows = exportData.map((item) => {
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
+        return [
+          item.code || '',
+          item.name || '',
+          warehouseTypeLabels[item.warehouseType || 'normal'] || item.warehouseType || '',
+          item.storageAreaCount ?? 0,
+          item.storageLocationCount ?? 0,
+          item.workshopName || '',
+          item.workCenterName || '',
+          item.description || '',
+          item.isActive ? t('common.enabled') : t('common.disabled'),
+          audit.operator,
+          audit.time,
+        ];
+      });
 
       // 生成 CSV 内容
       const csvContent = [

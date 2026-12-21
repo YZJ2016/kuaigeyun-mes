@@ -9,6 +9,7 @@ import { parseSalesReportDateRange } from '../../kuaizhizao/services/reports';
 import {
   buildMasterCrudActiveValueEnum,
   formatMasterDateTimeCell,
+  masterAuditExportCells,
   MASTER_CRUD_PINNED_ACTIVE_FIELD,
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
@@ -20,6 +21,7 @@ import { masterCrudCreatedUpdatedSnakeColumns } from './materialListCore';
 export {
   buildMasterCrudActiveValueEnum,
   formatMasterDateTimeCell,
+  masterAuditExportCells,
   MASTER_CRUD_PINNED_ACTIVE_FIELD,
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,

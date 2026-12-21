@@ -214,6 +214,7 @@ _PAYMENT_APPLICATION_PRINT_STUB = {
             "<th style=\"width:90px\">来源类型</th>"
             "<th>来源单号</th>"
             "<th>应付单号</th>"
+            "<th>明细</th>"
             "<th style=\"width:100px\">申请金额</th>"
             "<th>备注</th>"
         ),
@@ -222,6 +223,7 @@ _PAYMENT_APPLICATION_PRINT_STUB = {
             "<td>{{ item.source_type or \"—\" }}</td>"
             "<td>{{ item.source_code or \"—\" }}</td>"
             "<td>{{ item.payable_code or \"—\" }}</td>"
+            "<td>{{ item.material_name or \"—\" }}</td>"
             "<td>{{ item.request_amount or \"—\" }}</td>"
             "<td>{{ item.notes or \"—\" }}</td>"
         ),

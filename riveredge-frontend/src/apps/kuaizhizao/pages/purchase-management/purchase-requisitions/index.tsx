@@ -238,6 +238,9 @@ import {
 } from '../../../../../utils/documentFormDraftCache';
 import {
   PurchaseDepartmentFormField,
+  filterPurchaseDepartmentOptionsByMembershipUuids,
+  resolveAutoPurchaseDepartmentFromMembership,
+  resolveDepartmentOnPersonChange,
   resolvePurchaseDepartmentFromApplicant,
   resolvePurchaseDepartmentPayload,
   usePurchaseDepartmentOptions,
@@ -771,6 +774,10 @@ const PurchaseRequisitionsPage: React.FC = () => {
   const prFormHydratingRef = useRef(false);
   /** 申请人部门 uuid：部门树晚于选人加载时，用于回填 department_id */
   const applicantDepartmentUuidRef = useRef<string | undefined>(undefined);
+  /** 申请人任职部门 uuid 集：null=不限定（未选人/未知任职），[]=该人员无任职 */
+  const [applicantDeptMembershipUuids, setApplicantDeptMembershipUuids] = useState<string[] | null>(null);
+  /** 选人时记下的任职列表，部门树就绪后回填自动带出 */
+  const applicantMembershipsRef = useRef<{ uuid: string; is_primary?: boolean }[] | null>(null);
 
   const applyHeaderDeliveryToItemLines = useCallback((delivery: unknown) => {
     const coerced = coerceFormDate(delivery);
@@ -1091,7 +1098,31 @@ const PurchaseRequisitionsPage: React.FC = () => {
   const applyDepartmentFromApplicantUser = useCallback(
     (user: User | User[] | undefined) => {
       const picked = Array.isArray(user) ? user[0] : user;
+      const memberships = picked?.membership_departments;
+      applicantMembershipsRef.current = Array.isArray(memberships) ? memberships : null;
       const deptUuid = picked?.department_uuid || picked?.department?.uuid;
+      const resolved = resolveDepartmentOnPersonChange(picked, departmentOptions);
+      setApplicantDeptMembershipUuids(resolved.membershipUuids);
+      if (Array.isArray(memberships)) {
+        // 任职语义：唯一任职或有主部门自动带出；多个任职不默认，无任职清空
+        applicantDepartmentUuidRef.current = memberships.length
+          ? memberships.find((m) => m.is_primary)?.uuid ??
+            (memberships.length === 1 ? memberships[0].uuid : undefined)
+          : undefined;
+        if (resolved.department_id == null) {
+          createFormRef.current?.setFieldsValue({
+            department_id: undefined,
+            department_name: undefined,
+          });
+          return;
+        }
+        createFormRef.current?.setFieldsValue({
+          department_id: resolved.department_id,
+          department_name: resolved.department_name,
+        });
+        return;
+      }
+      // 无任职信息（旧数据）：沿用主部门 uuid 带出
       if (!deptUuid) {
         applicantDepartmentUuidRef.current = undefined;
         createFormRef.current?.setFieldsValue({
@@ -1101,8 +1132,7 @@ const PurchaseRequisitionsPage: React.FC = () => {
         return;
       }
       applicantDepartmentUuidRef.current = deptUuid;
-      const payload = resolvePurchaseDepartmentFromApplicant(deptUuid, departmentOptions);
-      if (payload.department_id == null) {
+      if (resolved.department_id == null) {
         // 部门树尚未就绪或用户部门不在选项中：清空旧部门，等 options 就绪后再回填
         createFormRef.current?.setFieldsValue({
           department_id: undefined,
@@ -1110,7 +1140,10 @@ const PurchaseRequisitionsPage: React.FC = () => {
         });
         return;
       }
-      createFormRef.current?.setFieldsValue(payload);
+      createFormRef.current?.setFieldsValue({
+        department_id: resolved.department_id,
+        department_name: resolved.department_name,
+      });
     },
     [departmentOptions],
   );
@@ -1119,6 +1152,8 @@ const PurchaseRequisitionsPage: React.FC = () => {
     if (!currentUser) return {};
     const deptUuid = currentUser.department?.uuid;
     applicantDepartmentUuidRef.current = deptUuid;
+    applicantMembershipsRef.current = null;
+    setApplicantDeptMembershipUuids(null);
     const deptPayload = resolvePurchaseDepartmentFromApplicant(deptUuid, departmentOptions);
     return {
       applicant_uuid: currentUser.uuid,
@@ -1130,12 +1165,19 @@ const PurchaseRequisitionsPage: React.FC = () => {
 
   useEffect(() => {
     if (!departmentOptions.length) return;
-    const pendingUuid = String(applicantDepartmentUuidRef.current ?? '').trim();
-    if (!pendingUuid) return;
     const form = createFormRef.current;
     if (!form) return;
     const existing = form.getFieldValue('department_id');
     if (existing != null && existing !== '') return;
+    const memberships = applicantMembershipsRef.current;
+    if (memberships) {
+      const auto = resolveAutoPurchaseDepartmentFromMembership(memberships, departmentOptions);
+      if (auto.department_id == null) return;
+      form.setFieldsValue(auto);
+      return;
+    }
+    const pendingUuid = String(applicantDepartmentUuidRef.current ?? '').trim();
+    if (!pendingUuid) return;
     const payload = resolvePurchaseDepartmentFromApplicant(pendingUuid, departmentOptions);
     if (payload.department_id == null) return;
     form.setFieldsValue(payload);
@@ -2670,6 +2712,36 @@ const PurchaseRequisitionsPage: React.FC = () => {
       },
     },
     {
+      title: t('app.kuaizhizao.purchaseRequisition.col.department'),
+      dataIndex: 'department_name',
+      key: 'department_name',
+      width: 140,
+      minWidth: 140,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: false,
+      render: (_, record) => {
+        const name = String(record.department_name ?? '').trim();
+        return name || '-';
+      },
+    },
+    {
+      title: t('app.kuaizhizao.purchaseRequisition.col.applicant'),
+      dataIndex: 'applicant_name',
+      key: 'applicant_name',
+      width: 96,
+      minWidth: 96,
+      uniTableKeepWidth: true,
+      resizable: false,
+      ellipsis: true,
+      hideInSearch: false,
+      render: (_, record) => {
+        const name = String(record.applicant_name ?? '').trim();
+        return name || '-';
+      },
+    },
+    {
       title: t('app.kuaizhizao.purchaseRequisition.col.sourceType'),
       dataIndex: 'source_type',
       ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
@@ -2765,36 +2837,6 @@ const PurchaseRequisitionsPage: React.FC = () => {
       hideInSearch: true,
       render: (_, record) =>
         renderDocumentAmountDisplay(record.total_amount, PR_FIELD, 'total_amount', record.currency_code),
-    },
-    {
-      title: t('app.kuaizhizao.purchaseRequisition.col.applicant'),
-      dataIndex: 'applicant_name',
-      key: 'applicant_name',
-      width: 96,
-      minWidth: 96,
-      uniTableKeepWidth: true,
-      resizable: false,
-      ellipsis: true,
-      hideInSearch: false,
-      render: (_, record) => {
-        const name = String(record.applicant_name ?? '').trim();
-        return name || '-';
-      },
-    },
-    {
-      title: t('app.kuaizhizao.purchaseRequisition.col.department'),
-      dataIndex: 'department_name',
-      key: 'department_name',
-      width: 140,
-      minWidth: 140,
-      uniTableKeepWidth: true,
-      resizable: false,
-      ellipsis: true,
-      hideInSearch: false,
-      render: (_, record) => {
-        const name = String(record.department_name ?? '').trim();
-        return name || '-';
-      },
     },
     ...buildDocumentAuditColumns<PurchaseRequisition>(t),
     {
@@ -3143,7 +3185,10 @@ const PurchaseRequisitionsPage: React.FC = () => {
               </Col>
               <Col {...purchaseRequisitionFifthCol(3)}>
                 <PurchaseDepartmentFormField
-                  options={departmentOptions}
+                  options={filterPurchaseDepartmentOptionsByMembershipUuids(
+                    applicantDeptMembershipUuids,
+                    departmentOptions,
+                  )}
                   loading={departmentOptionsLoading}
                 />
               </Col>

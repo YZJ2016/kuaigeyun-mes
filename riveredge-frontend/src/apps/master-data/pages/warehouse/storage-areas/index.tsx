@@ -21,7 +21,8 @@ import { storageAreaApi, warehouseApi } from '../../../services/warehouse';
 import {
   buildMasterCrudActiveValueEnum,
   buildMasterCrudActiveStatusColumn,
-  MASTER_CRUD_PINNED_ACTIVE_FIELD,
+  masterAuditExportCells,
+
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
   masterCrudCreatedUpdatedColumns,
@@ -49,7 +50,7 @@ import {
 } from '../../../hooks/useMasterDataBatchSetActive';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 /**
  * 库区管理列表页面组件
@@ -486,16 +487,17 @@ const StorageAreasPage: React.FC = () => {
       }
 
       // 构建 CSV 内容
-      const headers = [t('app.master-data.storageAreas.code'), t('app.master-data.storageAreas.name'), t('app.master-data.storageAreas.warehouse'), t('common.remark'), t('common.status'), t('common.createdAt')];
+      const headers = [t('app.master-data.storageAreas.code'), t('app.master-data.storageAreas.name'), t('app.master-data.storageAreas.warehouse'), t('common.remark'), t('common.status'), t('common.updatedBy'), t('common.updatedAt')];
       const rows = exportData.map(item => {
-        const warehouse = warehouses.find(w => w.id === item.warehouseId);
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
         return [
           item.code || '',
           item.name || '',
-          warehouse ? `${warehouse.code}(${warehouse.name})` : '',
+          formatWarehouseDisplay(item),
           item.description || '',
           item.isActive ? t('common.enabled') : t('common.disabled'),
-          item.createdAt ? formatDateTimeBySiteSetting(item.createdAt) : '',
+          audit.operator,
+          audit.time,
         ];
       });
 

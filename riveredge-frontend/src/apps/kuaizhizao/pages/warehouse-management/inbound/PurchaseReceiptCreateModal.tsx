@@ -138,6 +138,8 @@ import { resolvePartnerAdvancePayeeName } from '../../../components/PartnerPayme
 import { PaymentMethodWithMixFormItems } from '../../../components/PaymentMethodWithMixFormItems';
 import {
   PurchaseDepartmentFormField,
+  filterPurchaseDepartmentOptionsByMembershipUuids,
+  resolveDepartmentOnPersonChange,
   resolvePurchaseDepartmentPayload,
   usePurchaseDepartmentOptions,
 } from '../../purchase-management/shared/PurchaseDepartmentFormField';
@@ -461,6 +463,7 @@ function UserPickField({
   userList,
   loading,
   operatorNumberField,
+  onPickUser,
 }: {
   name: string;
   nameField: string;
@@ -470,6 +473,8 @@ function UserPickField({
   userList: User[];
   loading: boolean;
   operatorNumberField?: string;
+  /** 选人后回调完整 User（联动部门等字段） */
+  onPickUser?: (user: User | undefined) => void;
 }) {
   const { t } = useTranslation();
   const form = AntForm.useFormInstance();
@@ -515,13 +520,18 @@ function UserPickField({
             const patch: Record<string, unknown> = {
               [nameField]: typeof opt?.label === 'string' ? opt.label : undefined,
             };
+            const uidForPick =
+              val != null && val !== '' && Number.isFinite(Number(val)) ? Number(val) : NaN;
+            const pickedUser = Number.isFinite(uidForPick)
+              ? userList.find((u) => Number(u.id) === uidForPick)
+              : undefined;
             if (operatorNumberField) {
-              const uid = val != null && val !== '' && Number.isFinite(Number(val)) ? Number(val) : NaN;
-              const picked = Number.isFinite(uid) ? userList.find((u) => Number(u.id) === uid) : undefined;
               // 换人必须同步工号；无工号则清空，禁止沿用上一任隐藏字段
-              patch[operatorNumberField] = String(picked?.employee_number ?? '').trim() || undefined;
+              patch[operatorNumberField] =
+                String(pickedUser?.employee_number ?? '').trim() || undefined;
             }
             form.setFieldsValue(patch);
+            onPickUser?.(pickedUser);
           }}
         />
       </ProFormItem>
@@ -579,6 +589,8 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
     loading: departmentOptionsLoading,
     resolveName: resolveDepartmentName,
   } = usePurchaseDepartmentOptions();
+  /** 入库人任职部门 uuid 集：null=不限定（未选人/未知任职） */
+  const [buyerDeptMembershipUuids, setBuyerDeptMembershipUuids] = useState<string[] | null>(null);
   const quantityDecimals = useNumericPrecisionPlaces('quantity');
   const priceDecimals = useNumericPrecisionPlaces('price');
   const amountDecimals = useNumericPrecisionPlaces('amount');
@@ -2416,8 +2428,33 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             userList={users}
             loading={usersLoading}
             operatorNumberField="buyer_operator_number"
+            onPickUser={(picked) => {
+              const memberships = picked?.membership_departments;
+              if (Array.isArray(memberships)) {
+                setBuyerDeptMembershipUuids(memberships.map((m) => m.uuid));
+                const resolved = resolveDepartmentOnPersonChange(
+                  { membership_departments: memberships },
+                  departmentOptions,
+                );
+                formRef.current?.setFieldsValue({
+                  department_id: resolved.department_id ?? undefined,
+                  department_name: resolved.department_name ?? undefined,
+                });
+              } else {
+                setBuyerDeptMembershipUuids(null);
+              }
+            }}
           />
           <ProFormText name="buyer_operator_number" hidden />
+        </Col>
+        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <PurchaseDepartmentFormField
+            options={filterPurchaseDepartmentOptionsByMembershipUuids(
+              buyerDeptMembershipUuids,
+              departmentOptions,
+            )}
+            loading={departmentOptionsLoading}
+          />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
           <ProFormDatePicker
@@ -2485,12 +2522,6 @@ export const PurchaseReceiptCreateModal: React.FC = () => {
             initialValue={1}
             min={0.000001}
             fieldProps={{ precision: 6, style: { width: '100%' } }}
-          />
-        </Col>
-        <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <PurchaseDepartmentFormField
-            options={departmentOptions}
-            loading={departmentOptionsLoading}
           />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>

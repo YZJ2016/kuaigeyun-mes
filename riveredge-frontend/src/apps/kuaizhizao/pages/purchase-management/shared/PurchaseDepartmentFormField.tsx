@@ -13,6 +13,9 @@ import {
 
 export type PurchaseDepartmentOption = Pick<DepartmentPickerOption, 'label' | 'value' | 'uuid'>;
 
+/** 放宽的部门候选项：warehouseDepartmentOptions 等来源 uuid 可选，helper 只用 uuid 做匹配。 */
+export type DepartmentOptionLike = { label: string; value: number; uuid?: string | null };
+
 export function usePurchaseDepartmentOptions(enabled = true): {
   options: PurchaseDepartmentOption[];
   loading: boolean;
@@ -62,7 +65,7 @@ export function usePurchaseDepartmentOptions(enabled = true): {
 /** 按申请人所在部门 uuid 映射采购表头 department_id/name（选项未就绪时返回空）。 */
 export function resolvePurchaseDepartmentFromApplicant(
   departmentUuid: string | null | undefined,
-  options: PurchaseDepartmentOption[],
+  options: DepartmentOptionLike[],
 ): { department_id?: number; department_name?: string } {
   const uuid = String(departmentUuid ?? '').trim();
   if (!uuid || !options.length) {
@@ -73,6 +76,64 @@ export function resolvePurchaseDepartmentFromApplicant(
     return { department_id: undefined, department_name: undefined };
   }
   return { department_id: hit.value, department_name: hit.label };
+}
+
+/** 人员任职部门（主部门在前）。 */
+export type PersonMembershipDepartment = {
+  uuid: string;
+  name?: string;
+  is_primary?: boolean;
+};
+
+/** 任职部门 uuid 限定候选；null/undefined 表示不限定（未选人或未知任职）。 */
+export function filterPurchaseDepartmentOptionsByMembershipUuids(
+  membershipUuids: readonly string[] | null | undefined,
+  options: DepartmentOptionLike[],
+): DepartmentOptionLike[] {
+  if (membershipUuids == null) return options;
+  const uuids = new Set(membershipUuids.map((u) => String(u)));
+  return options.filter((o) => o.uuid != null && uuids.has(String(o.uuid)));
+}
+
+/** 任职自动带出：唯一任职或有主部门时给出部门，多个任职无主部门不默认第一项。 */
+export function resolveAutoPurchaseDepartmentFromMembership(
+  memberships: readonly PersonMembershipDepartment[] | null | undefined,
+  options: DepartmentOptionLike[],
+): { department_id?: number; department_name?: string } {
+  const list = memberships ?? [];
+  const target =
+    list.find((m) => m.is_primary) ?? (list.length === 1 ? list[0] : undefined);
+  if (!target) {
+    return { department_id: undefined, department_name: undefined };
+  }
+  return resolvePurchaseDepartmentFromApplicant(target.uuid, options);
+}
+
+/** 人员变化统一入口：返回任职限定 uuid 集与应写入表单的部门（无任职/多任职无默认 → null）。 */
+export function resolveDepartmentOnPersonChange(
+  user: { department_uuid?: string | null; membership_departments?: PersonMembershipDepartment[] | null } | null | undefined,
+  options: DepartmentOptionLike[],
+): {
+  membershipUuids: string[] | null;
+  department_id?: number;
+  department_name?: string;
+} {
+  const memberships = user?.membership_departments;
+  if (Array.isArray(memberships)) {
+    const auto = resolveAutoPurchaseDepartmentFromMembership(memberships, options);
+    return {
+      membershipUuids: memberships.map((m) => m.uuid),
+      department_id: auto.department_id,
+      department_name: auto.department_name,
+    };
+  }
+  // 旧数据形态：无任职信息时按人员主部门 uuid 带出，候选不限定
+  const legacy = resolvePurchaseDepartmentFromApplicant(user?.department_uuid, options);
+  return {
+    membershipUuids: null,
+    department_id: legacy.department_id,
+    department_name: legacy.department_name,
+  };
 }
 
 export function resolvePurchaseDepartmentPayload(

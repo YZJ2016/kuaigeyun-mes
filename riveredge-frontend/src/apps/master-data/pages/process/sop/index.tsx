@@ -50,6 +50,7 @@ const SOP_CUSTOM_FIELD_TABLE = 'master_data_sops';
 import { sopApi, operationApi, processRouteApi, unwrapProcessPagedList } from '../../../services/process';
 import {
   buildMasterCrudActiveValueEnum,
+  masterAuditExportCells,
   MASTER_CRUD_PINNED_ACTIVE_FIELD,
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
@@ -75,7 +76,7 @@ import {
 import { generateCode, testGenerateCode, getCodeRulePageConfig } from '../../../../../services/codeRule';
 import { isAutoGenerateEnabled, getPageRuleCode } from '../../../../../utils/codeRulePage';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 const SOP_PAGE_CODE = 'master-data-process-sop';
 
@@ -717,22 +718,56 @@ const SOPPage: React.FC<SOPPageProps> = ({ fixedSopDomain = 'pe' }) => {
       }
       const enabledLabel = t('common.enabled');
       const disabledLabel = t('common.disabled');
+      const carrierLabels: Record<string, string> = {
+        electronic: t('app.master-data.sop.carrier.electronic'),
+        paper: t('app.master-data.sop.carrier.paper'),
+        hybrid: t('app.master-data.sop.carrier.hybrid'),
+      };
       const headers = [
         t('app.master-data.sop.codeLabel'),
         t('app.master-data.sop.nameLabel'),
+        t('app.master-data.sop.operationLabel'),
+        t('app.master-data.sop.bindingLoad'),
         t('app.master-data.sop.versionLabel'),
+        t('app.master-data.sop.carrier'),
+        t('app.master-data.sop.issuedCopyCount'),
+        t('common.remark'),
         t('app.master-data.sop.status'),
-        t('common.createdAt'),
+        t('common.updatedBy'),
+        t('common.updatedAt'),
+        t('app.master-data.sop.controlStatus'),
       ];
       const csvRows = [headers.join(',')];
       toExport.forEach((r) => {
+        const audit = masterAuditExportCells(r as unknown as Record<string, unknown>);
         const isActive = r?.isActive ?? (r as any)?.is_active;
+        const ma = (r as any).material_uuids ?? (r as any).materialUuids ?? [];
+        const mg = (r as any).material_group_uuids ?? (r as any).materialGroupUuids ?? [];
+        const rt = (r as any).route_uuids ?? (r as any).routeUuids ?? [];
+        const bindingParts: string[] = [];
+        if (ma?.length) bindingParts.push(t('app.master-data.sop.bindingMaterialCount', { count: ma.length }));
+        if (mg?.length) bindingParts.push(t('app.master-data.sop.bindingMaterialGroupCount', { count: mg.length }));
+        if (rt?.length) bindingParts.push(t('app.master-data.sop.bindingRouteCount', { count: rt.length }));
+        const issued = r.issuedCopyCount ?? 0;
+        const pending = r.pendingRetrieveCopyCount ?? 0;
+        const controlStatus = resolveSopControlStatus(r);
+        const controlLabel =
+          controlStatus === 'draft' || controlStatus === 'in_review' || controlStatus === 'effective' || controlStatus === 'obsolete'
+            ? t(`app.master-data.sop.controlStatus.${controlStatus}`)
+            : controlStatus;
         csvRows.push([
           r.code || '',
           r.name || '',
-          r.version || '',
+          getOperationName(r.operationId ?? (r as any)?.operation_id),
+          bindingParts.join(' '),
+          (r as any).currentRevision ?? r.version ?? '',
+          carrierLabels[r.carrier || 'electronic'] ?? (r.carrier || ''),
+          pending > 0 ? t('app.master-data.sop.issuedPendingRetrieve', { issued, pending }) : String(issued),
+          r.content || '',
           isActive ? enabledLabel : disabledLabel,
-          r.createdAt ? formatDateTimeBySiteSetting(r.createdAt) : (r as any).created_at ? formatDateTimeBySiteSetting((r as any).created_at) : '',
+          audit.operator,
+          audit.time,
+          controlLabel,
         ].map((c) => {
           const s = String(c ?? '');
           return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;

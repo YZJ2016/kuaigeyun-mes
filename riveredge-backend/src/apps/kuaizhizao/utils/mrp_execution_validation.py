@@ -86,16 +86,27 @@ async def validate_mrp_scope_materials(
     material_ids: List[int],
     params: Dict[str, Any],
     seed_id_set: Set[int],
+    *,
+    cache: Optional["MrpBomLayerCache"] = None,
 ) -> Dict[str, Any]:
     """校验 BOM 展开范围内物料来源配置；返回 blocking / warning 结构化结果。"""
+    from apps.kuaizhizao.utils.bom_helper import MrpBomLayerCache
+
+    if cache is None:
+        cache = MrpBomLayerCache(tenant_id)
     bom_map = await MaterialService.batch_check_has_bom(tenant_id, material_ids)
+    # 本层物料行与工艺路线各一次批量取回
+    await cache.load_materials(material_ids)
+    await cache.preload_process_routes(material_ids)
     blocking_raw: List[Dict[str, Any]] = []
     warnings_raw: List[Dict[str, Any]] = []
     blocking_seen: Set[Tuple[int, str]] = set()
     warning_seen: Set[Tuple[int, str]] = set()
 
     for mid in material_ids:
-        material = await Material.get_or_none(tenant_id=tenant_id, id=mid, deleted_at__isnull=True)
+        material = await cache.get_material(mid)
+        if material is not None and material.deleted_at is not None:
+            material = None
         if not material:
             _append_scope_issue(
                 blocking_raw,
@@ -120,6 +131,7 @@ async def validate_mrp_scope_materials(
             tenant_id=tenant_id,
             material_id=mid,
             source_type=source_type,
+            cache=cache,
         )
         if not passed:
             for msg in errors:
@@ -151,13 +163,7 @@ async def validate_mrp_scope_materials(
             and manufacturing_mode == MANUFACTURING_MODE_ASSEMBLY
             and bom_ok
         ):
-            from apps.master_data.services.material_product_process_service import (
-                MaterialProductProcessService,
-            )
-
-            effective_route = await MaterialProductProcessService.resolve_process_route_for_material(
-                tenant_id, mid
-            )
+            effective_route = await cache.resolve_process_route(mid)
             if not effective_route:
                 msg = f"组合型自制件建议配置工艺路线（装配工序），物料: {material.main_code} ({material.name})"
                 _append_scope_issue(

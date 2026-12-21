@@ -41,11 +41,6 @@ export const CORE_NOTIFICATION_DOCUMENT_OPTIONS = [
     fallback: '模具供应商回签',
   },
   {
-    value: 'supplier_env_document',
-    labelKey: 'pages.system.configCenter.notification.document.supplier_env_document',
-    fallback: '供应商环保资料',
-  },
-  {
     value: 'inventory_alert',
     labelKey: 'pages.system.configCenter.notification.document.inventory_alert',
     fallback: '库存预警',
@@ -215,18 +210,6 @@ export const CORE_NOTIFICATION_ACTION_OPTIONS: Record<
       fallback: '过期未执行',
     },
   ],
-  supplier_env_document: [
-    {
-      value: 'due_soon',
-      labelKey: 'pages.system.configCenter.notification.action.supplier_env_document.due_soon',
-      fallback: '到期前提醒',
-    },
-    {
-      value: 'due_overdue',
-      labelKey: 'pages.system.configCenter.notification.action.supplier_env_document.due_overdue',
-      fallback: '过期提醒',
-    },
-  ],
   inventory_alert: [
     {
       value: 'triggered',
@@ -302,8 +285,6 @@ export const CORE_RECOMMENDED_NOTIFICATION_ACTIONS: ReadonlySet<string> = new Se
   'equipment_calibration:due_overdue',
   'mold_signback:due_soon',
   'mold_signback:due_overdue',
-  'supplier_env_document:due_soon',
-  'supplier_env_document:due_overdue',
   'inventory_alert:triggered',
   'shipment_notice:confirmed',
 ]);

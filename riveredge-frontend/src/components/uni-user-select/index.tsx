@@ -89,6 +89,7 @@ function displayItemToUser(item: UserDisplayItem): User {
     created_at: '',
     updated_at: '',
     department_uuid: item.department_uuid ?? undefined,
+    membership_departments: item.membership_departments ?? [],
     department: departmentName
       ? {
           uuid: item.department_uuid || '',

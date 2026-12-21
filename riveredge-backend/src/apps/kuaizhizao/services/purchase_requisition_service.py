@@ -539,6 +539,17 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 applicant_name = user_info["name"]
             else:
                 applicant_name = (await self.get_user_info(applicant_id))["name"]
+            # 申请部门须落在申请人任职部门（主部门或兼职）范围内
+            from core.services.user.user_department_assignment_service import (
+                UserDepartmentAssignmentService,
+            )
+
+            await UserDepartmentAssignmentService.assert_user_department_membership(
+                tenant_id,
+                applicant_id,
+                getattr(data, "department_id", None),
+                person_label="申请人",
+            )
             custom_name = (data.requisition_name or "").strip()
             req = await PurchaseRequisition.create(
                 tenant_id=tenant_id,
@@ -1155,8 +1166,9 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
 
         req_ids = [req.id for req in reqs if req.id is not None]
 
-        items_by_req: Dict[int, List[PurchaseRequisitionItemResponse]] = {}
-        if include_items and req_ids:
+        # 明细行始终要取：列表附件数与预览合并头表与明细行附件
+        all_items: List[PurchaseRequisitionItem] = []
+        if req_ids:
             all_items = (
                 await PurchaseRequisitionItem.filter(
                     tenant_id=tenant_id, requisition_id__in=req_ids
@@ -1164,6 +1176,9 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 .order_by("requisition_id", "id")
                 .all()
             )
+
+        items_by_req: Dict[int, List[PurchaseRequisitionItemResponse]] = {}
+        if include_items and all_items:
             item_dicts = [
                 {k: getattr(it, k) for k in it._meta.fields_map if hasattr(it, k)}
                 for it in all_items
@@ -1199,13 +1214,47 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
         result = []
         from apps.kuaizhizao.utils.document_attachment_count import count_document_attachments
 
+        # 明细行附件并入列表附件数与预览；同一文件（uuid/url）不重复计数
+        line_attachments_by_req: Dict[int, List[Any]] = {}
+        for it in all_items:
+            atts = getattr(it, "attachments", None)
+            if isinstance(atts, list) and atts:
+                line_attachments_by_req.setdefault(int(it.requisition_id), []).extend(atts)
+
+        def _attachment_key(att: Any) -> Any:
+            if isinstance(att, dict):
+                return (
+                    att.get("uuid")
+                    or att.get("file_uuid")
+                    or att.get("url")
+                    or att.get("name")
+                )
+            return att
+
         for req in reqs:
             req_dict = {k: getattr(req, k) for k in req._meta.fields_map if hasattr(req, k)}
             req_dict.pop("items", None)
             resp = PurchaseRequisitionListResponse.model_construct(**req_dict)
+            header_atts = (
+                req.attachments if isinstance(req.attachments, list) else []
+            )
+            merged_atts: List[Any] = list(header_atts)
+            seen_keys = {
+                _attachment_key(a) for a in header_atts if _attachment_key(a) is not None
+            }
+            for att in line_attachments_by_req.get(int(req.id), []):
+                key = _attachment_key(att)
+                if key is not None and key in seen_keys:
+                    continue
+                if key is not None:
+                    seen_keys.add(key)
+                merged_atts.append(att)
+            resp.attachments = merged_atts or getattr(req, "attachments", None)
             header_att_count = count_document_attachments(getattr(req, "attachments", None))
             resp.header_attachments_count = header_att_count
-            resp.attachments_count = header_att_count
+            merged_att_count = count_document_attachments(merged_atts)
+            resp.line_attachments_count = max(0, merged_att_count - header_att_count)
+            resp.attachments_count = merged_att_count
             resp.items_count = items_count_map.get(req.id, 0)
             totals = item_totals_map.get(req.id, None)
             if totals:
@@ -1219,12 +1268,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 req, milestones=None, audit_required=audit_required
             )
             if include_items:
-                line_items = items_by_req.get(int(req.id), [])
-                resp.items = line_items
-                line_att_total = sum(
-                    count_document_attachments(getattr(it, "attachments", None)) for it in line_items
-                )
-                resp.attachments_count = header_att_count + line_att_total
+                resp.items = items_by_req.get(int(req.id), [])
             result.append(resp)
 
         enriched = await enrich_purchase_requisition_list_capabilities(tenant_id, reqs, result)
@@ -1487,6 +1531,18 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             document_label="采购申请",
         )
         if update_data:
+            # 申请人或申请部门被显式更新时，部门须在申请人任职部门范围内
+            if "applicant_id" in update_data or "department_id" in update_data:
+                from core.services.user.user_department_assignment_service import (
+                    UserDepartmentAssignmentService,
+                )
+
+                await UserDepartmentAssignmentService.assert_user_department_membership(
+                    tenant_id,
+                    update_data.get("applicant_id", req.applicant_id),
+                    update_data.get("department_id", req.department_id),
+                    person_label="申请人",
+                )
             from core.services.document_code_service import pop_and_apply_code_change_from_update_dict
 
             await pop_and_apply_code_change_from_update_dict(
@@ -3094,8 +3150,6 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 status=DocumentStatus.DRAFT.value,
                 source_type="purchase_requisition",
                 source_id=primary.id,
-                department_id=getattr(primary, "department_id", None),
-                department_name=getattr(primary, "department_name", None),
                 notes=f"由采购申请{source_codes}转单生成",
                 attachments=header_attachments,
                 items=group_po_items,

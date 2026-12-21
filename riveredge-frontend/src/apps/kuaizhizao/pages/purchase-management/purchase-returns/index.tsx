@@ -3702,73 +3702,74 @@ const PurchaseReturnsPage: React.FC = () => {
               rules={[{ required: true, message: t('app.kuaizhizao.purchaseReturn.replenishRequired') }]}
             />
           </Col>
+          {/* 币种与汇率合占一格 */}
           <Col {...purchaseReturnFifthCol(3)}>
-            <ProFormSelect
-              name="currency"
-              label={t('app.kuaizhizao.purchaseOrder.form.currency')}
-              placeholder={t('app.kuaizhizao.purchaseOrder.form.currencyPlaceholder')}
-              initialValue="CNY"
-              options={currencyOptions}
-              fieldProps={{
-                showSearch: true,
-                loading: dictOptionsLoading,
-                optionFilterProp: 'label',
-                onChange: (value) => {
-                  if (String(value ?? '').trim().toUpperCase() === 'CNY') {
-                    formRef.current?.setFieldValue('exchange_rate', 1);
-                  }
-                },
-              }}
-            />
+            <Row gutter={8} wrap={false}>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormSelect
+                  name="currency"
+                  label={t('app.kuaizhizao.purchaseOrder.form.currency')}
+                  placeholder={t('app.kuaizhizao.purchaseOrder.form.currencyPlaceholder')}
+                  initialValue="CNY"
+                  options={currencyOptions}
+                  fieldProps={{
+                    showSearch: true,
+                    loading: dictOptionsLoading,
+                    optionFilterProp: 'label',
+                    onChange: (value) => {
+                      if (String(value ?? '').trim().toUpperCase() === 'CNY') {
+                        formRef.current?.setFieldValue('exchange_rate', 1);
+                      }
+                    },
+                  }}
+                />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormDependency name={['currency']}>
+                  {({ currency }) => {
+                    const isBaseCurrency = String(currency ?? 'CNY').trim().toUpperCase() === 'CNY';
+                    return (
+                      <ProFormDigit
+                        name="exchange_rate"
+                        label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}
+                        tooltip={t('app.kuaizhizao.purchaseOrder.form.exchangeRateHint')}
+                        initialValue={1}
+                        min={0.000001}
+                        max={9999.999999}
+                        fieldProps={{ precision: 6, disabled: isBaseCurrency, style: { width: '100%' } }}
+                        rules={
+                          isBaseCurrency
+                            ? []
+                            : [{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.exchangeRateRequired') }]
+                        }
+                      />
+                    );
+                  }}
+                </ProFormDependency>
+              </Col>
+            </Row>
           </Col>
           <Col {...purchaseReturnFifthCol(4)}>
-            <ProFormDependency name={['currency']}>
-              {({ currency }) => {
-                const isBaseCurrency = String(currency ?? 'CNY').trim().toUpperCase() === 'CNY';
-                return (
-                  <ProFormDigit
-                    name="exchange_rate"
-                    label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}
-                    tooltip={t('app.kuaizhizao.purchaseOrder.form.exchangeRateHint')}
-                    initialValue={1}
-                    min={0.000001}
-                    max={9999.999999}
-                    fieldProps={{ precision: 6, disabled: isBaseCurrency, style: { width: '100%' } }}
-                    rules={
-                      isBaseCurrency
-                        ? []
-                        : [{ required: true, message: t('app.kuaizhizao.purchaseOrder.form.exchangeRateRequired') }]
-                    }
-                  />
-                );
-              }}
-            </ProFormDependency>
-          </Col>
-        </Row>
-        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
-          <Col {...purchaseReturnFifthCol(0)}>
             <ProFormText
               name="supplier_contact"
               label={t('field.supplier.contactPerson')}
             />
           </Col>
-          <Col {...purchaseReturnFifthCol(1)}>
+        </Row>
+        <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+          <Col {...purchaseReturnFifthCol(0)}>
             <ProFormText
               name="supplier_phone"
               label={t('field.supplier.phone')}
             />
           </Col>
-          <Col {...purchaseReturnFifthCol(2)}>
+          <Col {...purchaseReturnFifthCol(1)}>
             <ProFormText
               name="tracking_number"
               label={t('app.kuaizhizao.purchaseReturn.trackingNumber')}
             />
           </Col>
-          <Col
-            span={
-              PURCHASE_RETURN_FORM_FIFTH_SPANS[3] + PURCHASE_RETURN_FORM_FIFTH_SPANS[4]
-            }
-          >
+          <Col {...purchaseReturnFifthCol(2)}>
             <ProFormText
               name="shipping_address"
               label={t('app.kuaizhizao.purchaseReturn.shippingAddress')}

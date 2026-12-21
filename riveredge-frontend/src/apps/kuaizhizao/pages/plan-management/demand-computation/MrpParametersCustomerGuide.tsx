@@ -13,7 +13,6 @@ const PARAM_ROW_KEYS = [
   { paramKey: 'mrpParamSafetyStock', problemKey: 'mrpParamSafetyStockProblem' },
   { paramKey: 'mrpParamInTransit', problemKey: 'mrpParamInTransitProblem' },
   { paramKey: 'mrpParamReserved', problemKey: 'mrpParamReservedProblem' },
-  { paramKey: 'mrpParamReorderPoint', problemKey: 'mrpParamReorderPointProblem' },
   { paramKey: 'mrpParamWarehouses', problemKey: 'mrpParamWarehousesProblem' },
   { paramKey: 'mrpParamPlanningHorizon', problemKey: 'mrpParamPlanningHorizonProblem' },
   { paramKey: 'mrpParamBomVersion', problemKey: 'mrpParamBomVersionProblem' },

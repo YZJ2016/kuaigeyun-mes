@@ -1025,8 +1025,6 @@ class PaymentPullService(AppBaseService[Payment]):
                 raise BusinessLogicError("预付抵扣仅可加载应付明细")
         if normalized_type not in ("payable", "payment_application", "purchase_order"):
             raise BusinessLogicError(f"不支持的加载源单类型: {normalized_type}")
-        if normalized_type == "payment_application" and len(pull_lines) > 1:
-            raise BusinessLogicError("付款申请须单独加载，不可与其它来源合并")
         settlement = str(settlement_type or "normal").strip() or "normal"
         if normalized_type == "purchase_order" and settlement != "prepayment":
             raise BusinessLogicError("采购订单加载明细仅用于预付款付款单")
@@ -1036,19 +1034,33 @@ class PaymentPullService(AppBaseService[Payment]):
         line_total = Decimal("0")
         first_preview: Optional[Dict[str, Any]] = None
         if normalized_type == "payment_application":
+            # 同一付款单可合并同一供应商的多张付款申请；每张申请一行明细
             from apps.kuaizhizao.models.payment_application import PaymentApplication
 
-            app_id = int(pull_line_field(pull_lines[0], "source_id", 0) or 0)
-            app = await PaymentApplication.get_or_none(
-                tenant_id=tenant_id, id=app_id, deleted_at__isnull=True
-            )
-            if not app:
-                raise BusinessLogicError("付款申请单不存在")
-            app_kind = str(app.application_kind or "goods").strip()
-            if settlement == "prepayment" and app_kind != "prepayment":
-                raise BusinessLogicError("预付款付款单仅可加载预付款类付款申请")
-            if settlement == "normal" and app_kind == "prepayment":
-                raise BusinessLogicError("普通付款单不可加载预付款类付款申请")
+            seen_app_ids: set[int] = set()
+            app_supplier_id: Optional[int] = None
+            for line in pull_lines:
+                app_id = int(pull_line_field(line, "source_id", 0) or 0)
+                if app_id <= 0:
+                    raise BusinessLogicError("付款申请加载明细缺少来源单")
+                if app_id in seen_app_ids:
+                    raise BusinessLogicError("同一付款申请不可重复加载")
+                seen_app_ids.add(app_id)
+                app = await PaymentApplication.get_or_none(
+                    tenant_id=tenant_id, id=app_id, deleted_at__isnull=True
+                )
+                if not app:
+                    raise BusinessLogicError("付款申请单不存在")
+                app_kind = str(app.application_kind or "goods").strip()
+                if settlement == "prepayment" and app_kind != "prepayment":
+                    raise BusinessLogicError("预付款付款单仅可加载预付款类付款申请")
+                if settlement == "normal" and app_kind == "prepayment":
+                    raise BusinessLogicError("普通付款单不可加载预付款类付款申请")
+                supplier_id = int(app.supplier_id or 0)
+                if app_supplier_id is None:
+                    app_supplier_id = supplier_id
+                elif supplier_id != app_supplier_id:
+                    raise BusinessLogicError("仅可合并同一供应商的付款申请")
         if normalized_type == "purchase_order":
             by_po: Dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
             for line in pull_lines:

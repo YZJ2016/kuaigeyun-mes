@@ -170,13 +170,26 @@ class DemandService(AppBaseService[Demand]):
             create_data['updated_by_name'] = user_info['name']
             # 需求部门：传了部门名称取部门主数据，没传取制单人所在部门（与销售链来源单据同一口径）
             create_data.pop('department_name', None)
+            explicit_department_id = create_data.pop('department_id', None)
             create_data.update(
                 await resolve_department_snapshot(
-                    department_id=create_data.pop('department_id', None),
+                    department_id=explicit_department_id,
                     staff_user_id=None,
                     fallback_user_id=created_by,
                 )
             )
+            # 显式传部门时，部门须落在业务员（无业务员取制单人）任职部门范围内
+            if int(explicit_department_id or 0) > 0:
+                from core.services.user.user_department_assignment_service import (
+                    UserDepartmentAssignmentService,
+                )
+
+                await UserDepartmentAssignmentService.assert_user_department_membership(
+                    tenant_id,
+                    getattr(demand_data, "salesman_id", None) or created_by,
+                    explicit_department_id,
+                    person_label="业务员",
+                )
             # 保存只落草稿；提交 / 提交审核另走 commit 与 for_review
             if demand_data.demand_type == "demand_plan":
                 create_data['status'] = DemandStatus.DRAFT
@@ -581,9 +594,25 @@ class DemandService(AppBaseService[Demand]):
             # 需求部门：请求体带了部门时名称取部门主数据快照（传空即清空）
             if "department_id" in update_data or "department_name" in update_data:
                 update_data.pop("department_name", None)
+                explicit_department_id = update_data.pop("department_id", None)
                 update_data.update(
-                    await snapshot_department_field(update_data.pop("department_id", None))
+                    await snapshot_department_field(explicit_department_id)
                 )
+                # 显式传部门时，部门须在业务员（无业务员取制单人）任职部门范围内
+                if int(explicit_department_id or 0) > 0:
+                    from core.services.user.user_department_assignment_service import (
+                        UserDepartmentAssignmentService,
+                    )
+
+                    effective_salesman = update_data.get(
+                        "salesman_id", getattr(demand, "salesman_id", None)
+                    ) or getattr(demand, "created_by", None)
+                    await UserDepartmentAssignmentService.assert_user_department_membership(
+                        tenant_id,
+                        effective_salesman,
+                        explicit_department_id,
+                        person_label="业务员",
+                    )
             
             # 更新需求
             if update_data:
@@ -2230,7 +2259,6 @@ class DemandService(AppBaseService[Demand]):
             "include_safety_stock": True,
             "include_in_transit": True,
             "include_reserved": True,
-            "include_reorder_point": False,
             "mrp_suggestion_basis": "net",
             "bom_expand_level": 10,
             "consider_capacity": True,

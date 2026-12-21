@@ -157,6 +157,13 @@ export const INBOUND_RECEIPT_TYPES: InboundReceiptType[] = [
   'material_return',
 ];
 
+/** 委外三类入库单没有审核流程，列表不显示审核状态列 */
+export const INBOUND_OUTSOURCE_NO_AUDIT_TYPES: ReadonlySet<InboundReceiptType> = new Set([
+  'outsource_receipt',
+  'outsource_material_return',
+  'outsource_product_return',
+]);
+
 /** 制造「生产入库」菜单：成品/半成品/生产退料，不含采购入库 */
 export function isProductionInboundHubScope(
   scoped?: readonly InboundReceiptType[],

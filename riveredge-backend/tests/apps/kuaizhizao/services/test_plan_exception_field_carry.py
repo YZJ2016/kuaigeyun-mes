@@ -13,6 +13,17 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+@pytest.fixture(autouse=True)
+def _no_department_membership_check():
+    """单测无 DB：跳过「部门须在人员任职范围内」的服务端校验。"""
+    with patch(
+        "core.services.user.user_department_assignment_service."
+        "UserDepartmentAssignmentService.assert_user_department_membership",
+        new=AsyncMock(return_value=None),
+    ):
+        yield
+
+
 from apps.kuaizhizao.schemas.demand import DemandCreate, DemandItemCreate, DemandUpdate
 from apps.kuaizhizao.schemas.rolling_schedule import RollingSchedulePlanResponse
 from apps.kuaizhizao.schemas.sales import (

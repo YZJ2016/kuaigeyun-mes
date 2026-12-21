@@ -89,13 +89,17 @@ const PurchaseInvoiceList: React.FC = () => {
     if (!pullSuiteMounted) setPullSuiteMounted(true);
   }, [pullSuiteMounted]);
   /** 首次点登记/取单时套件还在懒加载，句柄要等它挂载后由 ref 回调送达：先记下动作，挂载后补开 */
-  const pendingPullActionRef = useRef<keyof PurchaseInvoicePullHandle | null>(null);
+  const pendingPullActionRef = useRef<{
+    method: keyof PurchaseInvoicePullHandle;
+    copySourceId?: number;
+  } | null>(null);
   const runPendingPullAction = useCallback(() => {
-    const method = pendingPullActionRef.current;
+    const pending = pendingPullActionRef.current;
     const handle = pullHandleRef.current;
-    if (!method || !handle) return;
+    if (!pending || !handle) return;
     pendingPullActionRef.current = null;
-    handle[method]();
+    if (pending.method === 'openCreate') handle.openCreate(pending.copySourceId);
+    else handle[pending.method]();
   }, []);
   const setPullSuiteHandle = useCallback((handle: PurchaseInvoicePullHandle | null) => {
     pullHandleRef.current = handle;
@@ -612,8 +616,8 @@ const PurchaseInvoiceList: React.FC = () => {
     [messageApi, t],
   );
 
-  const openPull = useCallback((method: keyof PurchaseInvoicePullHandle) => {
-    pendingPullActionRef.current = method;
+  const openPull = useCallback((method: keyof PurchaseInvoicePullHandle, copySourceId?: number) => {
+    pendingPullActionRef.current = { method, copySourceId };
     ensurePullSuite();
     queueMicrotask(runPendingPullAction);
   }, [ensurePullSuite, runPendingPullAction]);
@@ -679,7 +683,8 @@ const PurchaseInvoiceList: React.FC = () => {
             createIcon={<PlusOutlined />}
             createLabel={t(`${P}.createButton`)}
             onCreate={() => openPull('openCreate')}
-            menuItems={buildKuaicaiwuPullCreateMenuItems([
+            menuItems={[
+              ...buildKuaicaiwuPullCreateMenuItems([
               {
                 key: 'pull-from-po',
                 actionKey: 'purchase_invoice.pull_from_purchase_order',
@@ -700,7 +705,20 @@ const PurchaseInvoiceList: React.FC = () => {
                 actionKey: 'purchase_invoice.pull_from_partner_statement',
                 onClick: () => openPull('openFromPartnerStatement'),
               },
-            ])}
+            ]),
+            { key: 'copy-divider', type: 'divider' },
+            {
+              key: 'copy-selected',
+              label: t(`${P}.copySelectedCreate`),
+              disabled: selectedRowKeys.length !== 1,
+              onClick: () => {
+                const row = tableRows.find((item) => selectedRowKeys.includes(item.id));
+                if (!row) return;
+                // 复制新建带 copy=<源票 id>：新建页签按 id 取源票回填，出来的是新草稿
+                openPull('openCreate', row.id);
+              },
+            },
+          ]}
           />,
         ]}
       />

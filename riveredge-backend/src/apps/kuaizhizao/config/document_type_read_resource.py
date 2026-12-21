@@ -28,7 +28,7 @@ DOCUMENT_TYPE_READ_RESOURCE: dict[str, str] = {
     "finished_goods_inspection": "kuaizhizao:quality-management-finished-goods-inspection",
     "oqc_inspection": "kuaizhizao:quality-management-oqc-inspection",
     "production_picking": "kuaizhizao:outbound",
-    "production_return": "kuaizhizao:inbound",
+    "production_return": "kuaizhizao:production-return",
     "sales_delivery": "kuaizhizao:outbound",
     "finished_goods_receipt": "kuaizhizao:finished-goods-receipt",
     "semi_finished_goods_receipt": "kuaizhizao:finished-goods-receipt",

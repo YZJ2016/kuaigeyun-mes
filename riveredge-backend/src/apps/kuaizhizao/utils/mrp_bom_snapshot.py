@@ -89,6 +89,7 @@ async def build_bom_snapshot_from_params(
     material_id: int,
     *,
     seed_material_ids: Optional[Set[int]] = None,
+    cache: Optional["MrpBomLayerCache"] = None,
 ) -> Dict[str, Any]:
     """从 bom_version / material_bom_versions 解析工单 BOM 快照（MRP 或销售直推）。"""
     params = bom_params or {}
@@ -101,14 +102,23 @@ async def build_bom_snapshot_from_params(
         params, material_id, seed_material_ids=seed_material_ids
     )
 
-    bom = await get_bom_by_material_id(
-        tenant_id=tenant_id,
-        material_id=material_id,
-        only_approved=True,
-        version=version,
-        use_default=use_default if not version else False,
-        strict_version=True,
-    )
+    if cache is not None:
+        bom = await cache.resolve_bom_for_helper(
+            material_id,
+            only_approved=True,
+            version=version,
+            use_default=use_default if not version else False,
+            strict_version=True,
+        )
+    else:
+        bom = await get_bom_by_material_id(
+            tenant_id=tenant_id,
+            material_id=material_id,
+            only_approved=True,
+            version=version,
+            use_default=use_default if not version else False,
+            strict_version=True,
+        )
     snapshot: Dict[str, Any] = {}
     if global_v:
         snapshot["bom_version"] = str(global_v).strip()
@@ -126,18 +136,26 @@ async def build_mrp_bom_snapshot_for_material(
     material_id: int,
     *,
     seed_material_ids: Optional[Set[int]] = None,
+    cache: Optional["MrpBomLayerCache"] = None,
 ) -> Dict[str, Any]:
     """
     下推工单时写入的快照：global bom_version、按物料版本表、以及本成品解析后的 bom_id。
     """
     bom_params = computation_params_to_bom_params(computation.computation_params)
     if not bom_params:
-        bom = await get_bom_by_material_id(
-            tenant_id=tenant_id,
-            material_id=material_id,
-            only_approved=True,
-            use_default=True,
-        )
+        if cache is not None:
+            bom = await cache.resolve_bom_for_helper(
+                material_id,
+                only_approved=True,
+                use_default=True,
+            )
+        else:
+            bom = await get_bom_by_material_id(
+                tenant_id=tenant_id,
+                material_id=material_id,
+                only_approved=True,
+                use_default=True,
+            )
         if not bom:
             return {}
         return {"bom_id": int(bom.id), "product_bom_version": str(bom.version or "")}
@@ -150,6 +168,7 @@ async def build_mrp_bom_snapshot_for_material(
         bom_params,
         material_id,
         seed_material_ids=seed_material_ids,
+        cache=cache,
     )
 
 
@@ -183,9 +202,10 @@ async def resolve_mrp_item_bom_fields(
     material_id: int,
     *,
     seed_material_ids: Optional[Set[int]] = None,
+    cache: Optional["MrpBomLayerCache"] = None,
 ) -> tuple[Optional[int], Optional[str]]:
     snap = await build_mrp_bom_snapshot_for_material(
-        tenant_id, computation, material_id, seed_material_ids=seed_material_ids
+        tenant_id, computation, material_id, seed_material_ids=seed_material_ids, cache=cache
     )
     if not snap:
         return None, None

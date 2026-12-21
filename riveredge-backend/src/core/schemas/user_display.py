@@ -14,6 +14,14 @@ class UserDisplayRoleItem(BaseModel):
     functional_domain: Optional[str] = None
 
 
+class UserDisplayDepartmentItem(BaseModel):
+    """用户任职部门（主部门 + 兼职，主部门在前）。"""
+
+    uuid: str
+    name: str
+    is_primary: bool = False
+
+
 class UserDisplayItem(BaseModel):
     id: int
     uuid: str
@@ -24,6 +32,10 @@ class UserDisplayItem(BaseModel):
     avatar: Optional[str] = Field(None, description="头像文件 UUID（文件管理），无则空")
     department_uuid: Optional[str] = None
     department_name: Optional[str] = Field(None, description="所属部门名称（展示用）")
+    membership_departments: list[UserDisplayDepartmentItem] = Field(
+        default_factory=list,
+        description="任职部门（主部门在前），无任职行为空",
+    )
     roles: list[UserDisplayRoleItem] = Field(default_factory=list, description="用户角色（展示用）")
 
 

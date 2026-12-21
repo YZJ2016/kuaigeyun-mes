@@ -171,3 +171,38 @@ def settlement_terms_label_zh(value: Optional[str]) -> str:
         return _SETTLEMENT_TERMS_LABELS_ZH.get(code, code)
     raw = str(value or "").strip()
     return raw
+
+
+_PAYMENT_METHOD_LABELS_ZH: dict[str, str] = {
+    "cash": "现金",
+    "bank_transfer": "电汇",
+    "bank_acceptance": "银行承兑",
+    "bank_transfer_and_acceptance": "电汇+银行承兑",
+    "commercial_acceptance": "商业承兑",
+    "employee_advance": "员工垫付",
+    "other": "其他",
+}
+
+
+def payment_method_label_zh(value: Optional[str]) -> str:
+    """付款方式码 → 中文标签（打印/回显）；无法识别时原样返回。"""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    return _PAYMENT_METHOD_LABELS_ZH.get(raw, raw)
+
+
+_PAYABLE_RECOGNITION_LABELS_ZH: dict[str, str] = {
+    "on_receipt": "以采购入库确认为准",
+    "on_purchase_invoice": "以采购发票为准",
+    "on_partner_statement": "以按月结对账单为准",
+    "manual": "手工立账（不自动生成）",
+}
+
+
+def payable_recognition_label_zh(value: Optional[str]) -> str:
+    """应付立账策略码 → 中文标签（打印/回显）；无法识别时原样返回。"""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    return _PAYABLE_RECOGNITION_LABELS_ZH.get(raw, raw)

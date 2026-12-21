@@ -29,7 +29,8 @@ import { StorageLocationSyncFromSourceModal } from '../../../components/StorageL
 import {
   buildMasterCrudActiveValueEnum,
   buildMasterCrudActiveStatusColumn,
-  MASTER_CRUD_PINNED_ACTIVE_FIELD,
+  masterAuditExportCells,
+
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
   masterCrudCreatedUpdatedColumns,
@@ -58,7 +59,7 @@ import {
 import { IMPORT_YES_NO_OPTIONS } from '../../../../../utils/loadImportDictionaryValues';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 /**
  * 库位管理列表页面组件
@@ -501,16 +502,20 @@ const StorageLocationsPage: React.FC = () => {
       }
 
       // 构建 CSV 内容
-      const headers = [t('app.master-data.storageLocations.code'), t('app.master-data.storageLocations.name'), t('app.master-data.storageLocations.storageArea'), t('common.remark'), t('common.status'), t('common.createdAt')];
+      const headers = [t('app.master-data.storageLocations.code'), t('app.master-data.storageLocations.name'), t('app.master-data.storageLocations.warehouse'), t('app.master-data.storageLocations.storageArea'), t('common.remark'), t('common.status'), t('common.updatedBy'), t('common.updatedAt')];
       const rows = exportData.map(item => {
-        const storageArea = storageAreas.find(s => s.id === item.storageAreaId);
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
+        const whCode = item.warehouseCode ?? (item as { warehouse_code?: string }).warehouse_code;
+        const whName = item.warehouseName ?? (item as { warehouse_name?: string }).warehouse_name;
         return [
           item.code || '',
           item.name || '',
-          storageArea ? `${storageArea.code}(${storageArea.name})` : '',
+          whCode || whName ? [whCode, whName].filter(Boolean).join(' - ') : '',
+          formatStorageAreaDisplay(item),
           item.description || '',
           (item.isActive ?? (item as any).is_active) ? t('common.enabled') : t('common.disabled'),
-          item.createdAt ? formatDateTimeBySiteSetting(item.createdAt) : '',
+          audit.operator,
+          audit.time,
         ];
       });
 

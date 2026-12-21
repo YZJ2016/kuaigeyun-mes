@@ -236,6 +236,8 @@ export function displayItemsToUsers(items: UserDisplayItem[]): User[] {
           code: undefined,
         }
       : undefined,
+    department_uuid: u.department_uuid ?? undefined,
+    membership_departments: u.membership_departments ?? [],
     is_active: true,
     is_tenant_admin: false,
     tenant_id: 0,

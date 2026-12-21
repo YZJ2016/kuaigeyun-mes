@@ -30,6 +30,7 @@ import {
   buildMasterCrudActiveValueEnum,
   buildMasterCrudActiveStatusColumn,
   formatMasterDateTimeCell,
+  masterAuditExportCells,
   MASTER_CRUD_PINNED_ACTIVE_FIELD,
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
@@ -56,7 +57,7 @@ import {
 } from '../../../hooks/useMasterDataBatchSetActive';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 /**
  * 车间管理列表页面组件
@@ -539,18 +540,19 @@ const WorkshopsPage: React.FC = () => {
       }
 
       // 构建 CSV 内容
-      const headers = [t('app.master-data.workshops.code'), t('app.master-data.workshops.name'), t('app.master-data.workshops.plantName'), t('common.remark'), t('common.status'), t('common.createdAt')];
+      const headers = [t('app.master-data.workshops.code'), t('app.master-data.workshops.name'), t('app.master-data.workshops.plantName'), t('common.remark'), t('common.status'), t('common.updatedBy'), t('common.updatedAt')];
       const csvRows: string[] = [headers.join(',')];
 
       exportData.forEach((item) => {
-        const plant = plants.find(p => p.id === item.plantId);
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
         const row = [
           item.code || '',
           item.name || '',
-          plant ? plant.name : '',
+          formatPlantDisplay(item),
           item.description || '',
           (item.isActive ?? (item as any).is_active) ? t('common.enabled') : t('common.disabled'),
-          item.createdAt ? formatDateTimeBySiteSetting(item.createdAt) : '',
+          audit.operator,
+          audit.time,
         ];
         // 处理包含逗号、引号或换行符的字段
         csvRows.push(row.map(cell => {

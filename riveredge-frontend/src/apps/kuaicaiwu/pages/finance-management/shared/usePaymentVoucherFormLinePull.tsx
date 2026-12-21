@@ -461,10 +461,6 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
         messageApi.warning(t(`${P}.pullLines.mixedSourceForbidden`));
         return false;
       }
-      if (nextType === 'payment_application' && existing.length > 0) {
-        messageApi.warning(t(`${P}.pullLines.singleApplicationOnly`));
-        return false;
-      }
       return true;
     },
     [formRef, messageApi, t],
@@ -634,8 +630,7 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
     onConfirm: async (keys, rows) => {
       if (!assertNoMixedSource('payment_application')) return;
       const selectedRows = rows.filter((x) => keys.some((k) => String(k) === String(x.id)));
-      const selected = selectedRows[0];
-      if (!selected?.id) {
+      if (!selectedRows.length) {
         messageApi.warning(t(`${P}.selectSource`, { label: pullFromAppAction.sourceLabel }));
         return;
       }
@@ -644,62 +639,106 @@ export function usePaymentVoucherFormLinePull({ formRef }: Props) {
       const paymentMethod = String(formRef.current?.getFieldValue('payment_method') || '');
       const expectPrepaymentApp =
         settlementType === 'prepayment' && !isPrepaymentOffsetPaymentMethod(paymentMethod);
-      const selectedKind = String(
-        (selected as PaymentPullCandidate & { application_kind?: string }).application_kind || '',
-      ).trim();
-      if (expectPrepaymentApp && selectedKind && selectedKind !== 'prepayment') {
-        messageApi.warning(t(`${P}.pullLines.prepaymentApplicationKindOnly`));
+      if (expectPrepaymentApp) {
+        const hasNonPrepay = selectedRows.some(
+          (row) =>
+            String(
+              (row as PaymentPullCandidate & { application_kind?: string }).application_kind ||
+                '',
+            ).trim() !== 'prepayment',
+        );
+        if (hasNonPrepay) {
+          messageApi.warning(t(`${P}.pullLines.prepaymentApplicationKindOnly`));
+          return;
+        }
+      }
+      const supplierIds = new Set(
+        selectedRows.map((r) => Number(r.supplier_id ?? 0)).filter((id) => id > 0),
+      );
+      if (supplierIds.size > 1) {
+        messageApi.warning(t(`${P}.sameSupplierRequired`));
         return;
       }
       try {
-        const preview = await paymentService.previewPullFromPaymentApplication(selected.id);
-        if (preview.has_blocking_issues) {
-          messageApi.warning(t(`${P}.loadSourceFailed`));
-          return;
-        }
-        const maxAmount = Number(
-          preview.max_push_total ??
-            (preview.items ?? []).reduce(
-              (sum, row) => sum + Number(row.max_push_quantity ?? 0),
-              0,
-            ),
+        const existing = normalizeFormListItems<Record<string, unknown>>(
+          formRef.current?.getFieldValue('pull_lines'),
         );
-        if (!(maxAmount > 0)) {
+        const usedIds = new Set(
+          existing
+            .filter((r) => String(r.sourceType || '').trim() === 'payment_application')
+            .map((r) => Number(r.sourceId))
+            .filter((id) => id > 0),
+        );
+        const newLines: Record<string, unknown>[] = [];
+        let firstPreview: Record<string, unknown> | null = null;
+        let skipped = 0;
+        for (const selected of selectedRows) {
+          const appId = Number(selected.id);
+          if (!appId || usedIds.has(appId)) continue;
+          const preview = await paymentService.previewPullFromPaymentApplication(appId);
+          if (preview.has_blocking_issues) {
+            skipped += 1;
+            continue;
+          }
+          const maxAmount = Number(
+            preview.max_push_total ??
+              (preview.items ?? []).reduce(
+                (sum, row) => sum + Number(row.max_push_quantity ?? 0),
+                0,
+              ),
+          );
+          if (!(maxAmount > 0)) {
+            skipped += 1;
+            continue;
+          }
+          usedIds.add(appId);
+          if (!firstPreview) {
+            firstPreview = preview as unknown as Record<string, unknown>;
+          }
+          const appPreviewItem =
+            ((preview.items ?? [])[0] as Record<string, unknown> | undefined) ?? {};
+          newLines.push({
+            sourceType: 'payment_application',
+            sourceId: appId,
+            sourceCode: String(preview.source_code ?? appId),
+            maxAmount,
+            paymentAmount: maxAmount,
+            materialName: appPreviewItem.material_name ?? appPreviewItem.materialName,
+            materialSpec: appPreviewItem.material_spec ?? appPreviewItem.materialSpec,
+            quantity:
+              appPreviewItem.quantity != null && appPreviewItem.quantity !== ''
+                ? Number(appPreviewItem.quantity)
+                : undefined,
+            materialUnit: appPreviewItem.material_unit ?? appPreviewItem.materialUnit,
+          });
+        }
+        if (!newLines.length) {
           messageApi.warning(t(`${P}.pullLines.noNewLines`));
           return;
         }
-        const appPreviewItem =
-          ((preview.items ?? [])[0] as Record<string, unknown> | undefined) ?? {};
-        mergePullLines(
-          [
-            {
-              sourceType: 'payment_application',
-              sourceId: selected.id,
-              sourceCode: String(preview.source_code ?? selected.id),
-              maxAmount,
-              paymentAmount: maxAmount,
-              materialName: appPreviewItem.material_name ?? appPreviewItem.materialName,
-              materialSpec: appPreviewItem.material_spec ?? appPreviewItem.materialSpec,
-              quantity:
-                appPreviewItem.quantity != null && appPreviewItem.quantity !== ''
-                  ? Number(appPreviewItem.quantity)
-                  : undefined,
-              materialUnit: appPreviewItem.material_unit ?? appPreviewItem.materialUnit,
-            },
-          ],
-          true,
-        );
-        formRef.current?.setFieldsValue({
-          counterparty_account_name: preview.counterparty_account_name ?? undefined,
-          counterparty_bank_name: preview.counterparty_bank_name ?? undefined,
-          counterparty_bank_account: preview.counterparty_bank_account ?? undefined,
-          payment_method: preview.payment_method ?? formRef.current?.getFieldValue('payment_method'),
-          advance_payee_id: preview.advance_payee_id ?? undefined,
-          advance_payee_name: preview.advance_payee_name ?? undefined,
-        });
+        mergePullLines(newLines, false);
+        if (firstPreview) {
+          const pv = firstPreview as {
+            counterparty_account_name?: string;
+            counterparty_bank_name?: string;
+            counterparty_bank_account?: string;
+            payment_method?: string;
+            advance_payee_id?: number;
+            advance_payee_name?: string;
+          };
+          formRef.current?.setFieldsValue({
+            counterparty_account_name: pv.counterparty_account_name ?? undefined,
+            counterparty_bank_name: pv.counterparty_bank_name ?? undefined,
+            counterparty_bank_account: pv.counterparty_bank_account ?? undefined,
+            payment_method:
+              pv.payment_method ?? formRef.current?.getFieldValue('payment_method'),
+            advance_payee_id: pv.advance_payee_id ?? undefined,
+            advance_payee_name: pv.advance_payee_name ?? undefined,
+          });
+        }
         closeAppRef.current?.();
-        if (selectedRows.length > 1) {
-          messageApi.info(t('components.uniPullQuery.multiSelectedFirstOnly'));
+        if (skipped > 0) {
+          messageApi.warning(t(`${P}.pullLines.appPartialSkip`, { count: skipped }));
         }
         messageApi.success(t(`${P}.pullLines.applicationMerged`));
       } catch (e) {

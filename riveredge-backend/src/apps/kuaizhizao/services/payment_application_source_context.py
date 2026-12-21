@@ -18,9 +18,13 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from apps.kuaicaiwu.constants.finance_source_types import (
     PAYABLE_SOURCE_ORDER_MILESTONE,
+    PAYABLE_SOURCE_PARTNER_STATEMENT,
+    PAYABLE_SOURCE_PURCHASE_INVOICE,
     PAYABLE_SOURCE_PURCHASE_RECEIPT,
 )
+from apps.kuaicaiwu.models.partner_statement import PartnerStatement
 from apps.kuaicaiwu.models.payable import Payable
+from apps.kuaicaiwu.models.purchase_invoice import PurchaseInvoice
 from apps.kuaizhizao.models.purchase_order import PurchaseOrder
 from apps.kuaizhizao.models.purchase_order_milestone import PurchaseOrderMilestone
 from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
@@ -70,6 +74,8 @@ class PaymentApplicationSourceContext:
 
     receipts: List[PurchaseReceipt] = field(default_factory=list)
     orders: List[PurchaseOrder] = field(default_factory=list)
+    statements: List[PartnerStatement] = field(default_factory=list)
+    invoices: List[PurchaseInvoice] = field(default_factory=list)
     payables: Dict[int, Payable] = field(default_factory=dict)
 
     def currency_and_rate(self) -> Optional[Tuple[str, Decimal]]:
@@ -99,7 +105,7 @@ class PaymentApplicationSourceContext:
 
     def first_department(self) -> Optional[Dict[str, Any]]:
         """申请部门：取第一个登记了部门的来源。"""
-        for rows in (self.receipts, self.orders):
+        for rows in (self.receipts, self.orders, self.statements, self.invoices):
             for row in rows:
                 department_id = _positive_int(getattr(row, "department_id", None))
                 department_name = str(getattr(row, "department_name", None) or "").strip()
@@ -135,6 +141,8 @@ async def load_payment_application_source_context(
     context = PaymentApplicationSourceContext()
     order_ids: set[int] = set()
     receipt_ids: set[int] = set()
+    statement_ids: set[int] = set()
+    invoice_ids: set[int] = set()
     payable_ids: set[int] = set()
     for item in items:
         source_id = _positive_int(_line_value(item, "source_id"))
@@ -165,6 +173,10 @@ async def load_payment_application_source_context(
                 milestone_ids.add(source_id)
             elif is_purchase_receipt_source_type(source_type):
                 receipt_ids.add(source_id)
+            elif str(source_type or "").strip() == PAYABLE_SOURCE_PARTNER_STATEMENT:
+                statement_ids.add(source_id)
+            elif str(source_type or "").strip() == PAYABLE_SOURCE_PURCHASE_INVOICE:
+                invoice_ids.add(source_id)
         if milestone_ids:
             # 里程碑模型没有软删列，不按 deleted_at 过滤
             milestones = await PurchaseOrderMilestone.filter(
@@ -196,4 +208,16 @@ async def load_payment_application_source_context(
             tenant_id=tenant_id, id__in=sorted(order_ids), deleted_at__isnull=True
         )
         context.orders = sorted(orders, key=lambda row: int(row.id))
+
+    if statement_ids:
+        statements = await PartnerStatement.filter(
+            tenant_id=tenant_id, id__in=sorted(statement_ids), deleted_at__isnull=True
+        )
+        context.statements = sorted(statements, key=lambda row: int(row.id))
+
+    if invoice_ids:
+        invoices = await PurchaseInvoice.filter(
+            tenant_id=tenant_id, id__in=sorted(invoice_ids), deleted_at__isnull=True
+        )
+        context.invoices = sorted(invoices, key=lambda row: int(row.id))
     return context

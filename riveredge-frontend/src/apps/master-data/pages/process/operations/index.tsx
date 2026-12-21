@@ -41,6 +41,7 @@ import { qrcodeApi } from '../../../../../services/qrcode';
 import type { Operation, DefectTypeMinimal } from '../../../types/process';
 import {
   buildMasterCrudActiveValueEnum,
+  masterAuditExportCells,
   MASTER_CRUD_PINNED_ACTIVE_FIELD,
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
@@ -68,6 +69,9 @@ import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 import {
   buildOperationReportingTypeValueEnum,
+  getOperationOverReportModeText,
+  getOperationReportingTypeText,
+  normalizeOperationOverReportMode,
   renderOperationActiveStatusTag,
   renderOperationDefectTypeMarkers,
   renderOperationInspectionPlanMarkers,
@@ -536,13 +540,40 @@ const OperationsPage: React.FC = () => {
           t('field.operation.code'),
           t('field.operation.name'),
           t('common.remark'),
+          t('field.operation.reportingType'),
+          t('field.operation.overReportMode'),
+          t('field.operation.defaultInspectionPlan'),
+          t('field.operation.defectTypeUuids'),
+          t('field.operation.defaultPersonnelConfigs'),
           t('app.master-data.operations.isActive'),
-          t('app.master-data.operations.defectTypes'),
+          t('common.updatedBy'),
+          t('common.updatedAt'),
         ].join(','),
         ...list.map((r) => {
+          const audit = masterAuditExportCells(r as unknown as Record<string, unknown>);
           const dts = r.defectTypes ?? r.defect_types ?? [];
-          const defectStr = Array.isArray(dts) ? dts.map((d: DefectTypeMinimal) => d.name ?? d.code).filter(Boolean).join(',') : '';
-          return [r.code, r.name, r.description ?? '', r.isActive ? enabledLabel : disabledLabel, defectStr].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',');
+          const defectStr = Array.isArray(dts) ? dts.map((d: DefectTypeMinimal) => d.name ?? d.code).filter(Boolean).join('、') : '';
+          const overMode = normalizeOperationOverReportMode(r.overReportMode ?? (r as { over_report_mode?: string }).over_report_mode);
+          const overValue = Number(r.overReportValue ?? (r as { over_report_value?: number | string }).over_report_value ?? 0) || 0;
+          const overBase = getOperationOverReportModeText(t, overMode);
+          const overStr = overMode === 'none' || overValue <= 0
+            ? overBase
+            : overMode === 'fixed'
+              ? `${overBase} +${overValue}`
+              : `${overBase} ${overValue}%`;
+          return [
+            r.code,
+            resolvePresetOperationNameByName(r.name, t),
+            r.description ?? '',
+            getOperationReportingTypeText(t, r.reportingType ?? (r as { reporting_type?: string }).reporting_type),
+            overStr,
+            resolveOperationInspectionPlanLabels(r).join('、'),
+            defectStr,
+            resolveOperationDefaultPersonnelLabels(r).join('、'),
+            r.isActive ? enabledLabel : disabledLabel,
+            audit.operator,
+            audit.time,
+          ].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',');
         }),
       ].join('\n');
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });

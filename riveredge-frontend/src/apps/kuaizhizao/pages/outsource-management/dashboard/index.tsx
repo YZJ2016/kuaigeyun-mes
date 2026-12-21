@@ -529,7 +529,7 @@ const OutsourceDashboard: React.FC = () => {
     <ModuleCenterLayout
       loading={(woLoading || orderLoading) && workOrders.length === 0 && processOrders.length === 0}
       kpiRow={<ModuleKpiRow items={kpis} />}
-      shortcutRow={<ModuleShortcutGrid items={shortcuts} />}
+      shortcutRow={<ModuleShortcutGrid items={shortcuts} singleRow />}
       actionRow={
         <ModuleActionMasonry>
           {showMasonryCard(woLoading, overdueWorkOrders.length > 0, masonryEmptyFallback) ? (

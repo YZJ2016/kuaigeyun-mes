@@ -5,7 +5,7 @@
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, Field, ConfigDict
 
@@ -23,6 +23,7 @@ class DictionaryItemBase(BaseModel):
     icon: Optional[str] = Field(None, max_length=50, description="图标（可选）")
     sort_order: int = Field(default=0, description="排序顺序")
     is_active: bool = Field(default=True, description="是否启用")
+    extra: Optional[Dict[str, Any]] = Field(None, description="业务扩展数据")
 
 
 class DictionaryItemCreate(DictionaryItemBase):
@@ -47,6 +48,7 @@ class DictionaryItemUpdate(BaseModel):
     icon: Optional[str] = Field(None, max_length=50, description="图标")
     sort_order: Optional[int] = Field(None, description="排序顺序")
     is_active: Optional[bool] = Field(None, description="是否启用")
+    extra: Optional[Dict[str, Any]] = Field(None, description="业务扩展数据")
 
 
 class DictionaryItemResponse(DictionaryItemBase):

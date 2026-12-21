@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from tortoise.transactions import in_transaction
 
@@ -245,20 +245,45 @@ class PaymentApplicationPushService:
             remaining -= take
         return line_payments
 
-    async def _resolve_application_id_for_payment(
+    async def _resolve_application_ids_for_payment(
         self, tenant_id: int, payment_id: int
-    ) -> Optional[int]:
+    ) -> List[int]:
+        """付款单关联的全部付款申请（合并付款可对应多张申请）。"""
         from apps.kuaizhizao.models.document_relation import DocumentRelation
 
-        rel = await DocumentRelation.filter(
+        rels = await DocumentRelation.filter(
             tenant_id=tenant_id,
             source_type="payment_application",
             target_type="payment",
             target_id=payment_id,
-        ).first()
-        if not rel or not rel.source_id:
-            return None
-        return int(rel.source_id)
+        ).all()
+        app_ids: List[int] = []
+        for rel in rels:
+            if rel.source_id and int(rel.source_id) not in app_ids:
+                app_ids.append(int(rel.source_id))
+        return app_ids
+
+    async def _pull_amounts_by_application(
+        self, tenant_id: int, payment_id: int
+    ) -> Dict[int, Decimal]:
+        """取加载明细里每张付款申请的本次付款金额（合并付款逐张回写依据）。"""
+        from apps.kuaicaiwu.models.payment_pull_line import PaymentPullLine
+
+        rows = await PaymentPullLine.filter(
+            tenant_id=tenant_id,
+            payment_id=payment_id,
+            source_type="payment_application",
+            deleted_at__isnull=True,
+        ).all()
+        amounts: Dict[int, Decimal] = {}
+        for row in rows:
+            app_id = int(row.source_id or 0)
+            if app_id <= 0:
+                continue
+            amounts[app_id] = amounts.get(app_id, Decimal("0")) + Decimal(
+                str(row.amount or 0)
+            )
+        return amounts
 
     async def apply_payment_confirmed(
         self,
@@ -268,57 +293,77 @@ class PaymentApplicationPushService:
     ) -> None:
         from apps.kuaizhizao.models.document_relation import DocumentRelation
 
-        app_id = await self._resolve_application_id_for_payment(tenant_id, payment_id)
-        if not app_id:
+        app_ids = await self._resolve_application_ids_for_payment(tenant_id, payment_id)
+        if not app_ids:
             return
-        lines = await PaymentApplicationLine.filter(
-            tenant_id=tenant_id, application_id=app_id
-        ).all()
         payment = await Payment.get_or_none(tenant_id=tenant_id, id=payment_id)
         if not payment:
             return
-        pay_total = Decimal(str(payment.total_amount or 0))
-        line_payments: List[tuple[int, Decimal]] = []
-        remaining = pay_total
-        if str(payment.settlement_type) == "prepayment":
-            for line in lines:
-                if remaining <= 0:
-                    break
-                if str(line.line_kind) != "prepayment":
-                    continue
-                open_amt = Decimal(str(line.request_amount or 0)) - Decimal(
-                    str(line.paid_amount or 0)
+        pull_amounts = await self._pull_amounts_by_application(tenant_id, payment_id)
+        for app_id in app_ids:
+            # 有加载明细时按该申请的明细金额回写；下推创建（无明细）用整单金额
+            if pull_amounts:
+                remaining = pull_amounts.get(app_id, Decimal("0"))
+            else:
+                remaining = Decimal(str(payment.total_amount or 0))
+            if remaining <= 0:
+                continue
+            lines = await PaymentApplicationLine.filter(
+                tenant_id=tenant_id, application_id=app_id
+            ).all()
+            line_payments: List[tuple[int, Decimal]] = []
+            if str(payment.settlement_type) == "prepayment":
+                for line in lines:
+                    if remaining <= 0:
+                        break
+                    if str(line.line_kind) != "prepayment":
+                        continue
+                    open_amt = Decimal(str(line.request_amount or 0)) - Decimal(
+                        str(line.paid_amount or 0)
+                    )
+                    if open_amt > 0:
+                        amt = min(open_amt, remaining)
+                        line_payments.append((int(line.id), amt))
+                        remaining -= amt
+            else:
+                # 下推创建登记 payable→payment 关联；取单创建的付款单按核销记录识别应付行
+                pushed_payable_ids = set(
+                    await DocumentRelation.filter(
+                        tenant_id=tenant_id,
+                        source_type="payable",
+                        target_type="payment",
+                        target_id=payment_id,
+                    ).values_list("source_id", flat=True)
                 )
-                if open_amt > 0:
-                    amt = min(open_amt, remaining)
-                    line_payments.append((int(line.id), amt))
-                    remaining -= amt
-        else:
-            pushed_payable_ids = set(
-                await DocumentRelation.filter(
-                    tenant_id=tenant_id,
-                    source_type="payable",
-                    target_type="payment",
-                    target_id=payment_id,
-                ).values_list("source_id", flat=True)
-            )
-            for line in lines:
-                if remaining <= 0:
-                    break
-                if (
-                    not line.payable_id
-                    or int(line.payable_id) not in pushed_payable_ids
-                ):
-                    continue
-                open_amt = Decimal(str(line.request_amount or 0)) - Decimal(
-                    str(line.paid_amount or 0)
-                )
-                if open_amt > 0:
-                    amt = min(open_amt, remaining)
-                    line_payments.append((int(line.id), amt))
-                    remaining -= amt
-        if line_payments:
-            await self._app_svc.record_line_paid(tenant_id, app_id, line_payments)
+                if not pushed_payable_ids:
+                    from apps.kuaicaiwu.models.settlement import SettlementRecord
+
+                    pushed_payable_ids = set(
+                        await SettlementRecord.filter(
+                            tenant_id=tenant_id,
+                            credit_doc_type="Payment",
+                            credit_doc_id=payment_id,
+                            debit_doc_type="Payable",
+                            is_active=True,
+                        ).values_list("debit_doc_id", flat=True)
+                    )
+                for line in lines:
+                    if remaining <= 0:
+                        break
+                    if (
+                        not line.payable_id
+                        or int(line.payable_id) not in pushed_payable_ids
+                    ):
+                        continue
+                    open_amt = Decimal(str(line.request_amount or 0)) - Decimal(
+                        str(line.paid_amount or 0)
+                    )
+                    if open_amt > 0:
+                        amt = min(open_amt, remaining)
+                        line_payments.append((int(line.id), amt))
+                        remaining -= amt
+            if line_payments:
+                await self._app_svc.record_line_paid(tenant_id, app_id, line_payments)
 
     async def apply_payment_unconfirmed(
         self,
@@ -327,12 +372,11 @@ class PaymentApplicationPushService:
         operator_id: int,
     ) -> None:
         """付款单撤回确认/作废/删除前：按剩余已确认付款单重算申请已付。"""
-        app_id = await self._resolve_application_id_for_payment(tenant_id, payment_id)
-        if not app_id:
-            return
-        # 当前单仍为 Confirmed，重算时必须排除，否则冲不掉
-        await self._app_svc.repair_paid_from_confirmed_payments(
-            tenant_id,
-            app_id,
-            exclude_payment_ids={int(payment_id)},
-        )
+        app_ids = await self._resolve_application_ids_for_payment(tenant_id, payment_id)
+        for app_id in app_ids:
+            # 当前单仍为 Confirmed，重算时必须排除，否则冲不掉
+            await self._app_svc.repair_paid_from_confirmed_payments(
+                tenant_id,
+                app_id,
+                exclude_payment_ids={int(payment_id)},
+            )

@@ -25,9 +25,11 @@ def compute_po_item_received_outstanding(
     confirmed_receipt_qty: Decimal,
     confirmed_return_qty: Decimal,
 ) -> tuple[Decimal, Decimal]:
-    """按已确认入库减已确认退货，计算采购订单行已到货/未到货。"""
-    net_received = max(Decimal("0"), confirmed_receipt_qty - confirmed_return_qty)
-    received = min(net_received, ordered) if ordered > 0 else net_received
+    """按已确认入库减已确认退货，计算采购订单行已到货/未到货。
+
+    已到货不按订购数截断：超收时如实反映净入库；未到货下限为 0。
+    """
+    received = max(Decimal("0"), confirmed_receipt_qty - confirmed_return_qty)
     outstanding = max(ordered - received, Decimal("0"))
     return received, outstanding
 

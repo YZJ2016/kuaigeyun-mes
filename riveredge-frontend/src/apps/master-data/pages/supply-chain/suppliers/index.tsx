@@ -35,6 +35,7 @@ import {
   buildMasterCrudActiveValueEnum,
   buildMasterCrudActiveStatusColumn,
   MASTER_CRUD_PINNED_ACTIVE_FIELD,
+  masterAuditExportCells,
   masterCrudCodeNameSearchColumns,
   masterCrudCreatedUpdatedColumns,
   GLOBAL_DOC_LIST_FIELD_RANK,
@@ -102,7 +103,7 @@ import {
 } from '../../../../../components/custom-fields';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
 /** 供应商列表页签路径（新建/编辑/详情为其子路由，独立页签打开，spec 390） */
@@ -715,11 +716,23 @@ const SuppliersPage: React.FC = () => {
         t('field.supplier.address'),
         t('field.supplier.buyer'),
         t('common.status'),
-        t('common.createdAt'),
+        t('field.supplier.qualificationStatus'),
+        t('field.supplier.ratingGrade'),
+        t('common.updatedBy'),
+        t('common.updatedAt'),
       ];
       const csvRows: string[] = [headers.join(',')];
 
+      const qualificationStatusLabels: Record<string, string> = {
+        potential: t('field.supplier.qualification.potential'),
+        qualifying: t('field.supplier.qualification.qualifying'),
+        approved: t('field.supplier.qualification.approved'),
+        suspended: t('field.supplier.qualification.suspended'),
+        eliminated: t('field.supplier.qualification.eliminated'),
+      };
       exportData.forEach((item) => {
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
+        const qualificationStatus = item.qualificationStatus || 'approved';
         const row = [
           item.code || '',
           item.name || '',
@@ -736,7 +749,10 @@ const SuppliersPage: React.FC = () => {
           item.address || '',
           item.buyerName || '',
           item.isActive ? t('common.enabled') : t('common.disabled'),
-          item.createdAt ? formatDateTimeBySiteSetting(item.createdAt) : '',
+          qualificationStatusLabels[qualificationStatus] || qualificationStatus,
+          item.ratingGrade || '',
+          audit.operator,
+          audit.time,
         ];
         csvRows.push(row.map(cell => {
           const cellStr = String(cell || '');

@@ -149,6 +149,15 @@ const KuaicaiwuApp: React.FC = () => {
       <Route path="finance-management/purchase-detail-invoices/:id/edit" element={withPageSuspense(PurchaseDetailInvoiceFormPage)} />
       <Route path="finance-management/purchase-detail-invoices" element={withPageSuspense(PurchaseDetailInvoiceListPage)} />
       <Route path="finance-management/purchase-detail-invoices/:id" element={withPageSuspense(PurchaseInvoiceDetailPage)} />
+      {/* 委外汇总 / 明细发票：与采购发票同组件、同 API，仅挂委外入口路径（spec 399） */}
+      <Route path="finance-management/outsource-invoices/new" element={withPageSuspense(PurchaseInvoiceFormPage)} />
+      <Route path="finance-management/outsource-invoices/:id/edit" element={withPageSuspense(PurchaseInvoiceFormPage)} />
+      <Route path="finance-management/outsource-invoices" element={withPageSuspense(PurchaseInvoiceListPage)} />
+      <Route path="finance-management/outsource-invoices/:id" element={withPageSuspense(PurchaseInvoiceDetailPage)} />
+      <Route path="finance-management/outsource-detail-invoices/new" element={withPageSuspense(PurchaseDetailInvoiceFormPage)} />
+      <Route path="finance-management/outsource-detail-invoices/:id/edit" element={withPageSuspense(PurchaseDetailInvoiceFormPage)} />
+      <Route path="finance-management/outsource-detail-invoices" element={withPageSuspense(PurchaseDetailInvoiceListPage)} />
+      <Route path="finance-management/outsource-detail-invoices/:id" element={withPageSuspense(PurchaseInvoiceDetailPage)} />
       <Route path="finance-management/sales-invoices/new" element={withPageSuspense(SalesInvoiceFormPage)} />
       <Route path="finance-management/sales-invoices/:id/edit" element={withPageSuspense(SalesInvoiceFormPage)} />
       <Route path="finance-management/sales-invoices" element={withPageSuspense(SalesInvoicesPage)} />

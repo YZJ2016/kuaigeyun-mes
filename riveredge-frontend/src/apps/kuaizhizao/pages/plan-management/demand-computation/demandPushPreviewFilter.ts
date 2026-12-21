@@ -4,12 +4,15 @@ export type DemandPushPreviewFilters = {
   materialName: string;
   materialGroupName: string;
   materialSpec: string;
+  /** 目标单据筛选：'' 表示不筛选 */
+  targetDocument: string;
 };
 
 export const EMPTY_DEMAND_PUSH_PREVIEW_FILTERS: DemandPushPreviewFilters = {
   materialName: '',
   materialGroupName: '',
   materialSpec: '',
+  targetDocument: '',
 };
 
 /** Table 行身份（可重复 item_id 时仍唯一）；勾选状态真源仍是 item_id（下推 API 契约） */
@@ -24,10 +27,14 @@ export function filterDemandPushPreviewItems(
   const nameQ = filters.materialName.trim().toLowerCase();
   const groupQ = filters.materialGroupName.trim().toLowerCase();
   const specQ = filters.materialSpec.trim().toLowerCase();
-  if (!nameQ && !groupQ && !specQ) {
+  const targetQ = filters.targetDocument.trim();
+  if (!nameQ && !groupQ && !specQ && !targetQ) {
     return items;
   }
   return items.filter((row) => {
+    if (targetQ && row.target_document !== targetQ) {
+      return false;
+    }
     if (nameQ) {
       const hay = `${row.material_code ?? ''} ${row.material_name ?? ''}`.toLowerCase();
       if (!hay.includes(nameQ)) {

@@ -136,12 +136,6 @@ export const outsourceSettlementApi = {
     apiRequest<OutsourceSettlement>(BASE, { method: 'POST', body: payload }),
   update: (id: number, payload: Partial<OutsourceSettlementPayload>) =>
     apiRequest<OutsourceSettlement>(`${BASE}/${id}`, { method: 'PUT', body: payload }),
-  submit: (id: number) => apiRequest<OutsourceSettlement>(`${BASE}/${id}/submit`, { method: 'POST' }),
-  audit: (id: number, body?: { review_remarks?: string }) =>
-    apiRequest<OutsourceSettlement>(`${BASE}/${id}/audit`, { method: 'POST', body: body ?? {} }),
-  reject: (id: number, body: { review_remarks: string }) =>
-    apiRequest<OutsourceSettlement>(`${BASE}/${id}/reject`, { method: 'POST', body }),
-  revoke: (id: number) => apiRequest<OutsourceSettlement>(`${BASE}/${id}/revoke`, { method: 'POST' }),
   delete: (id: number) => apiRequest<void>(`${BASE}/${id}`, { method: 'DELETE' }),
   listSettleableReceipts: (supplierId: number, excludeSettlementId?: number) =>
     apiRequest<OutsourceSettleableReceipt[]>(

@@ -250,6 +250,11 @@ export type SalesDeliveryCreateDraft = {
   paymentWirePercent?: number;
   paymentAcceptancePercent?: number;
   priceType?: string;
+  deliveryTime?: string;
+  delivererId?: number;
+  delivererName?: string;
+  notes?: string;
+  attachments?: unknown[];
   items: Array<Record<string, unknown>>;
 };
 
@@ -867,6 +872,19 @@ export const SalesDeliveryCreateModal: React.FC = () => {
       payment_wire_percent: initialDraft.paymentWirePercent,
       payment_acceptance_percent: initialDraft.paymentAcceptancePercent,
       price_type: initialDraft.priceType ?? DEFAULT_SALES_PRICE_TYPE,
+      delivery_time:
+        initialDraft.deliveryTime != null && String(initialDraft.deliveryTime).trim()
+          ? dayjs(String(initialDraft.deliveryTime))
+          : blankCreateSeed.delivery_time,
+      deliverer_id: initialDraft.delivererId ?? blankCreateSeed.deliverer_id,
+      deliverer_name:
+        initialDraft.delivererName != null && String(initialDraft.delivererName).trim()
+          ? String(initialDraft.delivererName).trim()
+          : blankCreateSeed.deliverer_name,
+      notes: initialDraft.notes ?? undefined,
+      attachments: Array.isArray(initialDraft.attachments)
+        ? initialDraft.attachments
+        : undefined,
       items,
     };
   }, [blankCreateSeed, initialDraft, isEdit]);
@@ -1989,6 +2007,7 @@ export const SalesDeliveryCreateModal: React.FC = () => {
               );
             const lineWhId = Number(it.warehouse_id) || 0;
             const allocs = lineBatchAllocations(it, qty);
+            const soItemId = Number(it.sales_order_item_id) || 0;
             const base = {
               sales_order_item_id: soItemId > 0 ? soItemId : null,
               customer_order_no:

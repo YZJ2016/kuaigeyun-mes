@@ -284,6 +284,12 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
         lines = await PaymentApplicationLine.filter(
             tenant_id=app.tenant_id, application_id=app.id
         ).order_by("line_no")
+        # 行无品名时按来源入库/订单/对账单/发票已保存物料回填（仅展示，不落库）
+        from apps.kuaizhizao.services.payment_application_line_materials import (
+            fill_lines_source_materials,
+        )
+
+        await fill_lines_source_materials(app.tenant_id, lines)
         from apps.kuaizhizao.models.document_relation import DocumentRelation
 
         payment_rels = await DocumentRelation.filter(
@@ -464,6 +470,17 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
         total = await self._validate_lines(tenant_id, data.supplier_id, data.items)
         dept_id, dept_name = _assert_payment_application_department(
             data.department_id, data.department_name
+        )
+        # 部门须落在申请人任职部门（主部门或兼职）范围内
+        from core.services.user.user_department_assignment_service import (
+            UserDepartmentAssignmentService,
+        )
+
+        await UserDepartmentAssignmentService.assert_user_department_membership(
+            tenant_id,
+            data.applicant_id or created_by,
+            dept_id,
+            person_label="申请人",
         )
         # 收款账户没填时取供应商默认结算账户；币种 / 汇率 / 采购员 / 付款条件 / 付款账户没传时随来源带入
         source_ctx = await load_payment_application_source_context(tenant_id, data.items)
@@ -772,6 +789,18 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
         )
         dump["department_id"] = dept_id
         dump["department_name"] = dept_name
+        # 申请人或部门被显式更新时，部门须在申请人任职部门范围内
+        if "applicant_id" in dump or "department_id" in dump:
+            from core.services.user.user_department_assignment_service import (
+                UserDepartmentAssignmentService,
+            )
+
+            await UserDepartmentAssignmentService.assert_user_department_membership(
+                tenant_id,
+                dump["applicant_id"] if "applicant_id" in dump else getattr(app, "applicant_id", None),
+                dept_id,
+                person_label="申请人",
+            )
         user = await self.get_user_info(updated_by)
         dump["updated_by"] = updated_by
         dump["updated_by_name"] = user["name"]
@@ -1194,8 +1223,31 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
         ).order_by("line_no")
         paid_by_line: Dict[int, Decimal] = {int(l.id): Decimal("0") for l in lines}
 
+        # 合并付款（多张申请合成一张付款单）时，各申请只按自己的加载明细金额回写
+        from apps.kuaicaiwu.models.payment_pull_line import PaymentPullLine
+
+        pull_amount_by_payment: Dict[int, Dict[int, Decimal]] = {}
+        if payment_ids:
+            pull_rows = await PaymentPullLine.filter(
+                tenant_id=tenant_id,
+                payment_id__in=payment_ids,
+                source_type="payment_application",
+                deleted_at__isnull=True,
+            ).all()
+            for row in pull_rows:
+                pid = int(row.payment_id)
+                sid = int(row.source_id or 0)
+                pull_amount_by_payment.setdefault(pid, {})[sid] = (
+                    pull_amount_by_payment.get(pid, {}).get(sid, Decimal("0"))
+                    + Decimal(str(row.amount or 0))
+                )
+
         for pay in payments:
-            remaining = Decimal(str(pay.total_amount or 0))
+            pull_amounts = pull_amount_by_payment.get(int(pay.id), {})
+            if pull_amounts:
+                remaining = pull_amounts.get(int(application_id), Decimal("0"))
+            else:
+                remaining = Decimal(str(pay.total_amount or 0))
             if remaining <= 0:
                 continue
             if str(pay.settlement_type or "") == "prepayment":
@@ -1212,6 +1264,18 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
                         target_id=int(pay.id),
                     ).values_list("source_id", flat=True)
                 )
+                if not eligible:
+                    from apps.kuaicaiwu.models.settlement import SettlementRecord
+
+                    eligible = set(
+                        await SettlementRecord.filter(
+                            tenant_id=tenant_id,
+                            credit_doc_type="Payment",
+                            credit_doc_id=int(pay.id),
+                            debit_doc_type="Payable",
+                            is_active=True,
+                        ).values_list("debit_doc_id", flat=True)
+                    )
             for line in lines:
                 if remaining <= 0:
                     break

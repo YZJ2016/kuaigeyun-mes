@@ -646,7 +646,7 @@ _WAREHOUSE_EXECUTION_PATH_MODULES: tuple[tuple[str, str], ...] = (
     ("/packing-bindings", "production-execution-packing-binding"),
     ("/packing-binding", "production-execution-packing-binding"),
     ("/production-pickings", "inbound"),
-    ("/production-returns", "inbound"),
+    ("/production-returns", "production-return"),
     ("/other-inbounds", "other-inbound"),
     ("/other-outbounds", "other-outbound"),
     ("/material-borrows", "material-borrow"),
@@ -678,6 +678,7 @@ _INBOUND_HUB_CONFIRM_ACCEPT_INBOUND_EXECUTE = frozenset({
     "other-inbound",
     "sales-return",
     "material-return",
+    "production-return",
 })
 
 

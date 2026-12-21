@@ -2268,6 +2268,17 @@ class SalesOrderService:
                     fallback_user_id=created_by,
                 )
             )
+            # 部门须落在业务员任职部门（主部门或兼职）范围内
+            from core.services.user.user_department_assignment_service import (
+                UserDepartmentAssignmentService,
+            )
+
+            await UserDepartmentAssignmentService.assert_user_department_membership(
+                tenant_id,
+                order_dict.get("salesman_id"),
+                order_dict.get("department_id"),
+                person_label="业务员",
+            )
 
             from apps.kuaizhizao.services.document_recognition import ensure_revenue_recognition_on_create
 
@@ -3570,6 +3581,18 @@ class SalesOrderService:
             if "department_id" in upd:
                 # 部门名称以部门主数据为准重新快照；显式传空表示清掉部门
                 upd.update(await snapshot_department_field(upd.get("department_id")))
+            # 业务员或部门被显式更新时，部门须在业务员任职部门范围内
+            if "salesman_id" in upd or "department_id" in upd:
+                from core.services.user.user_department_assignment_service import (
+                    UserDepartmentAssignmentService,
+                )
+
+                await UserDepartmentAssignmentService.assert_user_department_membership(
+                    tenant_id,
+                    upd.get("salesman_id", order.salesman_id),
+                    upd.get("department_id", order.department_id),
+                    person_label="业务员",
+                )
             if "customer_order_no" in upd:
                 upd["customer_order_no"] = _normalize_customer_order_no(upd.get("customer_order_no"))
             effective_currency = (

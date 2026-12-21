@@ -28,6 +28,21 @@ def normalize_dictionary_item_token(value: Any) -> str:
     return str(value or "").strip()
 
 
+def dictionary_item_audit_fields(user: Any, *, created: bool) -> Dict[str, Any]:
+    """创建/更新字典项时的审计人字段。user 为空（系统同步等）时不写。"""
+    if user is None:
+        return {}
+    user_id = getattr(user, "id", None)
+    if user_id is None:
+        return {}
+    name = getattr(user, "full_name", None) or getattr(user, "username", None) or str(user_id)
+    fields: Dict[str, Any] = {"updated_by": user_id, "updated_by_name": name}
+    if created:
+        fields["created_by"] = user_id
+        fields["created_by_name"] = name
+    return fields
+
+
 def dictionary_item_ids_outside_exact_preset(
     items: List[Tuple[int, str]],
     preset_values: Set[str],
@@ -483,6 +498,7 @@ class DataDictionaryService:
                 "icon": item.icon,
                 "sort_order": item.sort_order,
                 "is_active": item.is_active,
+                "extra": item.extra,
                 "is_system_managed": DataDictionaryService.is_system_managed_item(dictionary, item),
                 "created_at": item.created_at,
                 "updated_at": item.updated_at,
@@ -541,7 +557,8 @@ class DataDictionaryService:
     @staticmethod
     async def create_item(
         tenant_id: int,
-        data: DictionaryItemCreate
+        data: DictionaryItemCreate,
+        user: Any = None,
     ) -> DictionaryItem:
         """
         创建字典项
@@ -580,7 +597,8 @@ class DataDictionaryService:
             item = await DictionaryItem.create(
                 tenant_id=tenant_id,
                 dictionary_id=dictionary.id,
-                **payload
+                **payload,
+                **dictionary_item_audit_fields(user, created=True),
             )
             return item
         except IntegrityError:
@@ -654,7 +672,8 @@ class DataDictionaryService:
     async def update_item(
         tenant_id: int,
         uuid: str,
-        data: DictionaryItemUpdate
+        data: DictionaryItemUpdate,
+        user: Any = None,
     ) -> DictionaryItem:
         """
         更新字典项
@@ -676,6 +695,7 @@ class DataDictionaryService:
         update_data = DataDictionaryService._normalize_item_update_payload(
             data.model_dump(exclude_unset=True)
         )
+        update_data.update(dictionary_item_audit_fields(user, created=False))
         if update_data:
             try:
                 await item.update_from_dict(update_data)

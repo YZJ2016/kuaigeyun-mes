@@ -963,6 +963,11 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
                 </Form.Item>
               </Col>
             </Row>
+            {/* 价格口径：币种 / 汇率（价类开关在明细表标题左侧）；下推销售订单沿用 */}
+            <Form.Item name="price_type" hidden>
+              <Input />
+            </Form.Item>
+            {/* 17-49：付款周期、收货地址、发货方式、币种汇率、紧急程度同一行；有关联报价时币种汇率排第五格，紧急程度 / 风险等级顺延下一行 */}
             <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
               <Col {...salesReviewFifthCol(0)}>
                 <Form.Item
@@ -978,8 +983,27 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
                   />
                 </Form.Item>
               </Col>
+              {/* 交付：送货地点 / 运输方式随报价带来，下推销售订单落到收货地址 / 发货方式 */}
+              <Col {...salesReviewFifthCol(1)}>
+                <Form.Item
+                  name="delivery_location"
+                  label={t('app.kuaizhizao.salesOrder.shippingAddress')}
+                >
+                  <Input maxLength={200} />
+                </Form.Item>
+              </Col>
+              <Col {...salesReviewFifthCol(2)}>
+                <DictionarySelect
+                  dictionaryCode="SHIPPING_METHOD"
+                  name="transport_method"
+                  label={t('app.kuaizhizao.salesOrder.shippingMethod')}
+                  placeholder={t('app.kuaizhizao.salesOrder.selectShippingMethod')}
+                  formRef={formRef}
+                  valueEqualsLabel={false}
+                />
+              </Col>
               {editing?.quotation_code ? (
-                <Col {...salesReviewFifthCol(1)}>
+                <Col {...salesReviewFifthCol(3)}>
                   <Form.Item label={t('app.kuaizhizao.customerFollowUp.fieldLinkedQuotation')}>
                     {editing.quotation_id ? (
                       <Typography.Link
@@ -993,57 +1017,40 @@ export const SalesReviewFormModal: React.FC<SalesReviewFormModalProps> = ({
                   </Form.Item>
                 </Col>
               ) : null}
-              <SalesReviewUrgencyCol
-                t={t}
-                slotIndex={editing?.quotation_code ? 2 : 1}
-              />
-              <SalesReviewRiskCol
-                t={t}
-                slotIndex={editing?.quotation_code ? 3 : 2}
-              />
+              {/* 币种与汇率合占一格 */}
+              <Col {...salesReviewFifthCol(editing?.quotation_code ? 4 : 3)}>
+                <Row gutter={8} wrap={false}>
+                  <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                    <DictionarySelect
+                      dictionaryCode="CURRENCY"
+                      name="currency_code"
+                      label={t('app.kuaizhizao.quotation.form.currency')}
+                      placeholder={t('app.kuaizhizao.quotation.form.selectCurrency')}
+                      formRef={formRef}
+                      valueEqualsLabel={false}
+                      onChange={(value) => {
+                        void applyReviewExchangeRate(value);
+                      }}
+                    />
+                  </Col>
+                  <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                    <SalesDocumentExchangeRateField baseCurrency={reviewBaseCurrency} />
+                  </Col>
+                </Row>
+              </Col>
+              {editing?.quotation_code ? null : (
+                <SalesReviewUrgencyCol t={t} slotIndex={4} />
+              )}
             </Row>
-            {/* 交付：送货地点 / 运输方式随报价带来，下推销售订单落到收货地址 / 发货方式 */}
             <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
-              <Col {...salesReviewFifthCol(0)}>
-                <Form.Item
-                  name="delivery_location"
-                  label={t('app.kuaizhizao.salesOrder.shippingAddress')}
-                >
-                  <Input maxLength={200} />
-                </Form.Item>
-              </Col>
-              <Col {...salesReviewFifthCol(1)}>
-                <DictionarySelect
-                  dictionaryCode="SHIPPING_METHOD"
-                  name="transport_method"
-                  label={t('app.kuaizhizao.salesOrder.shippingMethod')}
-                  placeholder={t('app.kuaizhizao.salesOrder.selectShippingMethod')}
-                  formRef={formRef}
-                  valueEqualsLabel={false}
-                />
-              </Col>
-            </Row>
-            {/* 价格口径：币种 / 汇率（价类开关在明细表标题左侧）；下推销售订单沿用 */}
-            <Form.Item name="price_type" hidden>
-              <Input />
-            </Form.Item>
-            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
-              <Col {...salesReviewFifthCol(0)}>
-                <DictionarySelect
-                  dictionaryCode="CURRENCY"
-                  name="currency_code"
-                  label={t('app.kuaizhizao.quotation.form.currency')}
-                  placeholder={t('app.kuaizhizao.quotation.form.selectCurrency')}
-                  formRef={formRef}
-                  valueEqualsLabel={false}
-                  onChange={(value) => {
-                    void applyReviewExchangeRate(value);
-                  }}
-                />
-              </Col>
-              <Col {...salesReviewFifthCol(1)}>
-                <SalesDocumentExchangeRateField baseCurrency={reviewBaseCurrency} />
-              </Col>
+              {editing?.quotation_code ? (
+                <>
+                  <SalesReviewUrgencyCol t={t} slotIndex={0} />
+                  <SalesReviewRiskCol t={t} slotIndex={1} />
+                </>
+              ) : (
+                <SalesReviewRiskCol t={t} slotIndex={0} />
+              )}
             </Row>
           </div>
           <div className="document-form-untitled-group">

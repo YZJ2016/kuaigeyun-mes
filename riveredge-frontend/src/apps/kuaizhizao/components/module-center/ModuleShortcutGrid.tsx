@@ -16,7 +16,14 @@ function normalizeShortcutIcon(icon: React.ReactNode, colorPrimary: string): Rea
 }
 
 /** 模块中心工作台快捷入口：图标与底纹统一主题色，不用 QuickEntry 多色芯片（右侧/顶部快捷入口不受影响） */
-export function ModuleShortcutGrid({ items }: { items: ModuleShortcutDef[] }) {
+export function ModuleShortcutGrid({
+  items,
+  singleRow = false,
+}: {
+  items: ModuleShortcutDef[];
+  /** 收成一行不换行；放不下横向滚动，不删入口也不压缩文字 */
+  singleRow?: boolean;
+}) {
   const navigate = useNavigate();
   const { token } = theme.useToken();
   const themeStyle = useThemeStore((s) => s.resolved.themeStyle);
@@ -32,7 +39,8 @@ export function ModuleShortcutGrid({ items }: { items: ModuleShortcutDef[] }) {
         boxShadow: '0 1px 2px 0 rgba(0, 0, 0, 0.03)',
         padding: 8,
         display: 'flex',
-        flexWrap: 'wrap',
+        flexWrap: singleRow ? 'nowrap' : 'wrap',
+        overflowX: singleRow ? 'auto' : undefined,
         justifyContent: 'flex-start',
         alignItems: 'stretch',
         gap: 8,
@@ -56,7 +64,7 @@ export function ModuleShortcutGrid({ items }: { items: ModuleShortcutDef[] }) {
             alignItems: 'center',
             justifyContent: 'flex-start',
             gap: 8,
-            flex: '1 1 0',
+            flex: singleRow ? '0 0 auto' : '1 1 0',
             minWidth: 128,
             minHeight: 44,
             padding: '10px 12px',

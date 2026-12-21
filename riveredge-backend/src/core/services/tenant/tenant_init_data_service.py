@@ -344,17 +344,22 @@ class TenantInitDataService:
                         oa_rules.get("templates_created") or 0
                     )
             if "haoligo" in installed:
-                from apps.haoligo.services.haoligo_message_template_registry import (
-                    load_haoligo_message_template_presets,
-                )
+                from apps.common.app_orm import app_available
 
-                count += await load_haoligo_message_template_presets(tenant_id)
-                from apps.haoligo.services.haoligo_notification_rule_presets import (
-                    load_haoligo_notification_rule_presets,
-                )
+                # 定制应用可能只有前端/宿主包，后端 apps.haoligo 不在仓内：
+                # 包缺失时跳过其预设（仍计入可写部分），不能让这一步整体报错。
+                if app_available("haoligo"):
+                    from apps.haoligo.services.haoligo_message_template_registry import (
+                        load_haoligo_message_template_presets,
+                    )
 
-                preset_rules = await load_haoligo_notification_rule_presets(tenant_id)
-                count += int(preset_rules.get("created") or 0)
+                    count += await load_haoligo_message_template_presets(tenant_id)
+                    from apps.haoligo.services.haoligo_notification_rule_presets import (
+                        load_haoligo_notification_rule_presets,
+                    )
+
+                    preset_rules = await load_haoligo_notification_rule_presets(tenant_id)
+                    count += int(preset_rules.get("created") or 0)
             return count
 
         if key == "print_template_preset":

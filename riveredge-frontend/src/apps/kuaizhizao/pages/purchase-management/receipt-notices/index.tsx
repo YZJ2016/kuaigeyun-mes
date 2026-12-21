@@ -2121,27 +2121,30 @@ const ReceiptNoticesPage: React.FC = () => {
               loading={departmentOptionsLoading}
             />
           </Col>
+          {/* 币种与汇率合占一格（随来源采购订单，不可改） */}
+          <Col {...receiptNoticeFifthCol(4)}>
+            <Row gutter={8} wrap={false}>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormText
+                  name="currency"
+                  label={t('app.kuaizhizao.purchaseOrder.form.currency')}
+                  placeholder={t('app.kuaizhizao.receiptNotice.currencyFollowOrderPlaceholder')}
+                  disabled
+                />
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProFormDigit
+                  name="exchange_rate"
+                  label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}
+                  tooltip={t('app.kuaizhizao.purchaseOrder.form.exchangeRateHint')}
+                  fieldProps={{ precision: 6, style: { width: '100%' } }}
+                  disabled
+                />
+              </Col>
+            </Row>
+          </Col>
         </Row>
       </PurchaseSupplierPartnerDetailBridge>
-      <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
-        <Col {...receiptNoticeFifthCol(0)}>
-          <ProFormText
-            name="currency"
-            label={t('app.kuaizhizao.purchaseOrder.form.currency')}
-            placeholder={t('app.kuaizhizao.receiptNotice.currencyFollowOrderPlaceholder')}
-            disabled
-          />
-        </Col>
-        <Col {...receiptNoticeFifthCol(1)}>
-          <ProFormDigit
-            name="exchange_rate"
-            label={t('app.kuaizhizao.purchaseOrder.form.exchangeRate')}
-            tooltip={t('app.kuaizhizao.purchaseOrder.form.exchangeRateHint')}
-            fieldProps={{ precision: 6, style: { width: '100%' } }}
-            disabled
-          />
-        </Col>
-      </Row>
       <ProFormText name="warehouse_name" hidden />
         </div>
       </div>

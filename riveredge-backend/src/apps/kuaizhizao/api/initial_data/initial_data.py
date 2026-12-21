@@ -93,6 +93,37 @@ async def import_initial_inventory(
         )
 
 
+@router.post("/inventory/documents/{receipt_id}/repost", summary="Repost opening inventory document")
+async def repost_initial_inventory_document(
+    receipt_id: int,
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """期初库存重新过账：只补未记入即时库存的行，已记行跳过。"""
+    try:
+        return await initial_data_service.repost_initial_inventory_document(
+            tenant_id=tenant_id,
+            receipt_id=receipt_id,
+            operator_id=current_user.id,
+        )
+    except NotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e)
+        )
+    except ValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(f"期初库存重新过账失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"重新过账失败: {str(e)}"
+        )
+
+
 @router.post("/wip/import", summary="Import opening WIP")
 async def import_initial_wip(
     payload: InitialImportRequest,

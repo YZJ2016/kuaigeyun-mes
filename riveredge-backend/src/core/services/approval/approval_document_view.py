@@ -267,6 +267,8 @@ _FIELD_LABELS: Dict[str, str] = {
     "receipt_date": "收款日期",
     "paid_amount": "已付金额",
     "transfer_type": "调拨类型",
+    "from_account_name": "调出账户",
+    "to_account_name": "调入账户",
     "external_account_name": "外部户名",
     "external_bank_name": "外部开户行",
     "external_account_number": "外部账号",
@@ -388,6 +390,8 @@ _HEADER_ORDER = (
     "closing_balance",
     "ledger_posting_mode",
     "transfer_type",
+    "from_account_name",
+    "to_account_name",
     "external_account_name",
     "external_bank_name",
     "external_account_number",
@@ -1588,15 +1592,40 @@ async def _load_receipt_refund(tenant_id: int, entity_id: int) -> Any:
 
 async def _load_fund_transfer(tenant_id: int, entity_id: int) -> Any:
     from apps.common.app_orm import require_finance_orm
+    from apps.kuaicaiwu.models.bank_account import BankAccount
     from apps.kuaicaiwu.models.fund_transfer import FundTransfer
 
     require_finance_orm()
-    return await _document_payload_from_orm(
+    payload = await _document_payload_from_orm(
         tenant_id,
         entity_id,
         FundTransfer,
         not_found_message="资金调拨单不存在: {entity_id}",
     )
+    # 抬头显示单据上已保存的调出/调入账户名称（无账户名留空，不编造）
+    account_ids = {
+        int(v)
+        for v in (
+            payload.get("from_bank_account_id"),
+            payload.get("to_bank_account_id"),
+        )
+        if v
+    }
+    if account_ids:
+        accounts = await BankAccount.filter(
+            tenant_id=tenant_id, id__in=list(account_ids), deleted_at__isnull=True
+        )
+        by_id = {int(a.id): a for a in accounts}
+        for id_key, name_key in (
+            ("from_bank_account_id", "from_account_name"),
+            ("to_bank_account_id", "to_account_name"),
+        ):
+            acc = by_id.get(int(payload.get(id_key) or 0))
+            if acc is not None:
+                payload[name_key] = str(
+                    getattr(acc, "account_name", None) or ""
+                ).strip()
+    return payload
 
 
 async def _load_sales_invoice(tenant_id: int, entity_id: int) -> Any:

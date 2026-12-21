@@ -9,6 +9,9 @@ export const SALES_INBOUND_LIST_PATH = '/apps/kuaizhizao/sales-management/inboun
 /** 生产执行生产入库列表（与仓储入库 Hub 同壳，菜单 path 不同） */
 export const PRODUCTION_INBOUND_LIST_PATH = '/apps/kuaizhizao/production-execution/inbound';
 
+/** 生产执行生产退料列表（与仓储入库 Hub 同壳，菜单 path 不同） */
+export const PRODUCTION_RETURN_LIST_PATH = '/apps/kuaizhizao/production-execution/production-returns';
+
 /** 委外收货/退料/退货 Hub（与仓储入库同壳，菜单 path 不同） */
 export const OUTSOURCE_RECEIPT_LIST_PATH = '/apps/kuaizhizao/outsource-management/outsource-receipt';
 export const OUTSOURCE_MATERIAL_RETURN_LIST_PATH =
@@ -25,6 +28,9 @@ export function resolveInboundListPath(pathname: string): string {
   }
   if (pathname.includes('/purchase-management/')) {
     return PURCHASE_INBOUND_LIST_PATH;
+  }
+  if (pathname.includes('/production-execution/production-returns')) {
+    return PRODUCTION_RETURN_LIST_PATH;
   }
   if (pathname.includes('/production-execution/inbound')) {
     return PRODUCTION_INBOUND_LIST_PATH;
@@ -151,8 +157,11 @@ export const inboundReceiptNoticeEntryPath = (noticeId: number) =>
 export const inboundWorkOrderEntryPath = (woId: number) =>
   `${INBOUND_LIST_PATH}/entry/work-order/${woId}`;
 
-export const inboundProductionReturnEntryPath = (workOrderId: number) =>
-  `${INBOUND_LIST_PATH}/entry/production-return/${workOrderId}`;
+export const inboundProductionReturnEntryPath = (
+  workOrderId: number,
+  listPath: string = INBOUND_LIST_PATH,
+) =>
+  `${INBOUND_LIST_PATH}/entry/production-return/${workOrderId}?listPath=${encodeURIComponent(listPath)}`;
 
 export function inboundSalesReturnEntryPath(
   salesOrderId: number,

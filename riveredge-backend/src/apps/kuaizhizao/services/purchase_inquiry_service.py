@@ -622,6 +622,17 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
 
                 buyer_user = await InfraUser.get_or_none(id=buyer_id)
                 buyer_phone = getattr(buyer_user, "phone", None) if buyer_user else None
+            # 部门须落在询价人任职部门（主部门或兼职）范围内
+            from core.services.user.user_department_assignment_service import (
+                UserDepartmentAssignmentService,
+            )
+
+            await UserDepartmentAssignmentService.assert_user_department_membership(
+                tenant_id,
+                buyer_id,
+                getattr(data, "department_id", None),
+                person_label="询价人",
+            )
             total_qty = sum((i.quantity for i in data.items), Decimal(0))
             inquiry = await PurchaseInquiry.create(
                 tenant_id=tenant_id,
@@ -890,6 +901,18 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                         status=PurchaseInquiryVendorStatus.INVITED.value,
                         notes=vendor.notes,
                     )
+            # 询价人或部门被显式更新时，部门须在询价人任职部门范围内
+            if "buyer_id" in update_fields or "department_id" in update_fields:
+                from core.services.user.user_department_assignment_service import (
+                    UserDepartmentAssignmentService,
+                )
+
+                await UserDepartmentAssignmentService.assert_user_department_membership(
+                    tenant_id,
+                    update_fields.get("buyer_id", inquiry.buyer_id),
+                    update_fields.get("department_id", inquiry.department_id),
+                    person_label="询价人",
+                )
             # 未改 attachments 时先去掉旧系统条目，避免与重生成重复
             if "attachments" not in update_fields:
                 update_fields["attachments"] = keep_manual_attachments(inquiry.attachments)
@@ -997,8 +1020,6 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
             source_type="PurchaseRequisition",
             source_id=primary.id,
             source_code=primary.requisition_code,
-            department_id=getattr(primary, "department_id", None),
-            department_name=getattr(primary, "department_name", None),
             notes=notes,
             items=[
                 PurchaseInquiryItemCreate(
@@ -2262,8 +2283,6 @@ class PurchaseInquiryService(AppBaseService[PurchaseInquiry]):
                 exchange_rate=exchange_rate,
                 source_type="PurchaseInquiry",
                 source_id=primary.id,
-                department_id=getattr(primary, "department_id", None),
-                department_name=getattr(primary, "department_name", None),
                 notes=f"由询价单{source_codes}转单生成",
                 items=group_po_items,
                 **supplier_header_contact_fields(supplier),

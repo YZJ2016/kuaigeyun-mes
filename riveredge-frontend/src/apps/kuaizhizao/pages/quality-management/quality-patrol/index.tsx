@@ -15,7 +15,7 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Col, Form, Row, Space, Spin, Typography } from 'antd';
+import { App, Button, Col, Form, Space, Spin, Typography } from 'antd';
 import { ArrowLeftOutlined, EyeOutlined, RollbackOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -74,8 +74,10 @@ import {
 import { renderQualityInspectionPlanSummary } from '../components/QualityInspectionDetailSupplement';
 import {
   InspectionConductQuantityFields,
+  InspectionNonconformanceReasonField,
   normalizeInspectionConductPayload,
 } from '../../../../../components/quantity-with-unit/inspectionConductQuantities';
+import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
@@ -106,6 +108,45 @@ import {
 type QualityPatrolRow = Record<string, any>;
 
 type DropdownOption = { label: string; value: number; meta?: Record<string, unknown> };
+
+type PatrolConductMode = 'pending' | 'direct';
+
+/**
+ * 新建页「直接检验」区块：方案项目 + 合格/不合格数量 + 检验人员。
+ * 数量随表单内 material_id / material_unit / inspection_quantity 联动。
+ */
+const PatrolCreateDirectConductFields: React.FC<{
+  inspection: Record<string, unknown> | null;
+}> = ({ inspection }) => {
+  const { t } = useTranslation();
+  const materialId = Form.useWatch('material_id');
+  const materialUnit = Form.useWatch('material_unit');
+  const inspectionQuantity = Form.useWatch('inspection_quantity');
+  const inspectionWithQty = useMemo(
+    () =>
+      inspection
+        ? { ...inspection, inspection_quantity: Number(inspectionQuantity || 0) }
+        : inspection,
+    [inspection, inspectionQuantity],
+  );
+  return (
+    <>
+      <InspectionTemplateConductFields
+        inspection={inspectionWithQty}
+        photoCategory="quality_patrol_attachments"
+      />
+      <InspectionConductQuantityFields
+        t={t}
+        scenario="production"
+        materialId={materialId}
+        materialUnit={materialUnit}
+        inspectionQuantity={Number(inspectionQuantity || 0)}
+        inspection={inspectionWithQty}
+      />
+      <InspectionNonconformanceReasonField t={t} />
+    </>
+  );
+};
 
 const RESOURCE = 'kuaizhizao:quality-management-quality-patrol';
 
@@ -150,6 +191,13 @@ const QualityPatrolPage: React.FC = () => {
   const [operationOptions, setOperationOptions] = useState<DropdownOption[]>([]);
   const [workOrderOptions, setWorkOrderOptions] = useState<DropdownOption[]>([]);
   const [quickPlanModalOpen, setQuickPlanModalOpen] = useState(false);
+  /** 新建页检验方式：pending=先建单后检验，direct=直接检验（随单提交检验结果） */
+  const [conductMode, setConductMode] = useState<PatrolConductMode>('pending');
+  /** 直接检验时按所选质检方案构造的伪检验单（仅承载 other_checks 方案项目快照） */
+  const [directPlanInspection, setDirectPlanInspection] = useState<Record<
+    string,
+    unknown
+  > | null>(null);
 
   const patrolPerms = useResourcePermissions(RESOURCE);
   const { canRead, canCreate, canDelete, canUpdate } = patrolPerms;
@@ -543,12 +591,54 @@ const QualityPatrolPage: React.FC = () => {
     refreshDetailIfOpen,
   ]);
 
+  /** 直接检验：按选中的质检方案拉取步骤，构造供方案项目渲染的快照 */
+  const loadDirectPlanInspection = useCallback(async (planId?: number | null) => {
+    const id = Number(planId);
+    if (!Number.isFinite(id) || id <= 0) {
+      setDirectPlanInspection(null);
+      return;
+    }
+    try {
+      const plan = (await inspectionPlanApi.get(String(id))) as Record<string, any>;
+      const inspection: Record<string, unknown> = {
+        other_checks: {
+          plan_id: Number(plan?.id ?? id),
+          plan_code: plan?.plan_code,
+          plan_name: plan?.plan_name,
+          plan_version: plan?.version,
+          items: Array.isArray(plan?.steps) ? plan.steps : [],
+        },
+      };
+      setDirectPlanInspection(inspection);
+      createFormRef.current?.setFieldsValue({
+        conduct_step_results: buildConductStepResultDefaults(inspection),
+      });
+    } catch {
+      setDirectPlanInspection(null);
+    }
+  }, []);
+
+  const handleConductModeChange = useCallback(
+    (mode: PatrolConductMode) => {
+      setConductMode(mode);
+      if (mode !== 'direct') return;
+      createFormRef.current?.setFieldsValue({
+        qualified_quantity: createFormRef.current?.getFieldValue('inspection_quantity') || 0,
+        unqualified_quantity: 0,
+      });
+      void loadDirectPlanInspection(
+        Number(createFormRef.current?.getFieldValue('inspection_plan_id')) || null,
+      );
+    },
+    [loadDirectPlanInspection],
+  );
+
   const handleCreate = useCallback(
     async (values: Record<string, any>) => {
       setCreateSubmitting(true);
       try {
         const planId = values.inspection_plan_id != null ? Number(values.inspection_plan_id) : undefined;
-        await qualityApi.qualityPatrol.create({
+        const saved = (await qualityApi.qualityPatrol.create({
           material_id: Number(values.material_id),
           material_code: values.material_code,
           material_name: values.material_name,
@@ -568,9 +658,46 @@ const QualityPatrolPage: React.FC = () => {
           work_order_id: values.work_order_id != null ? Number(values.work_order_id) : undefined,
           work_order_code: values.work_order_code || undefined,
           notes: values.notes || undefined,
-        });
+        })) as QualityPatrolRow | undefined;
+        // 直接检验：建单成功后立即按当前表单提交检验结果（沿用现有 conduct 接口，不新增 URL）
+        if (conductMode === 'direct') {
+          const newId = Number(saved?.id);
+          if (!Number.isFinite(newId) || newId <= 0) {
+            throw new Error(t('app.kuaizhizao.quality.common.messages.inspectFailed'));
+          }
+          const normalized = await normalizeInspectionConductPayload(values, {
+            materialId: values.material_id,
+            materialUnit: values.material_unit,
+            scenario: 'production',
+          });
+          const extras = pickInspectionConductExtras(values);
+          const unqualifiedQty = Number(normalized.unqualified_quantity ?? 0);
+          const { quality_status, inspection_result } = resolveInspectionConductStatuses(
+            values,
+            unqualifiedQty,
+          );
+          try {
+            await qualityApi.qualityPatrol.conduct(newId, {
+              ...normalized,
+              ...extras,
+              inspection_result,
+              quality_status,
+            });
+          } catch (conductError: unknown) {
+            // 主单已落库不回滚：提示巡检单已建、检验结果未提交
+            const cerr = conductError as { message?: string; response?: { data?: { detail?: unknown } } };
+            message.error(
+              formatApiErrorDetail(cerr?.response?.data?.detail) ||
+                cerr?.message ||
+                t('app.kuaizhizao.quality.common.messages.inspectFailed'),
+            );
+            throw conductError;
+          }
+        }
         message.success(t('common.createSuccess'));
         createFormRef.current?.resetFields();
+        setConductMode('pending');
+        setDirectPlanInspection(null);
         reload();
         leaveQualityPatrolFormPage();
       } catch (error: unknown) {
@@ -583,7 +710,7 @@ const QualityPatrolPage: React.FC = () => {
         setCreateSubmitting(false);
       }
     },
-    [leaveQualityPatrolFormPage, message, reload, t],
+    [conductMode, leaveQualityPatrolFormPage, message, reload, t],
   );
 
   const handleConductSubmit = useCallback(
@@ -641,8 +768,11 @@ const QualityPatrolPage: React.FC = () => {
       createFormRef.current?.setFieldsValue({ inspection_plan_id: newId });
       setQuickPlanModalOpen(false);
       void reloadPatrolPlanOptions().catch(() => undefined);
+      if (conductMode === 'direct') {
+        void loadDirectPlanInspection(newId);
+      }
     },
-    [reloadPatrolPlanOptions],
+    [conductMode, loadDirectPlanInspection, reloadPatrolPlanOptions],
   );
 
   const createLabel = t('app.kuaizhizao.quality.patrol.createButton', {
@@ -651,7 +781,7 @@ const QualityPatrolPage: React.FC = () => {
   const nestedModalZIndex = 1000 + MODAL_NESTED_ABOVE_PARENT_OFFSET;
 
   const renderPatrolCreateFormFields = () => (
-    <Row gutter={16}>
+    <>
       <Col span={12}>
         <UniMaterialSelect
           name="material_id"
@@ -690,10 +820,40 @@ const QualityPatrolPage: React.FC = () => {
             placeholder={t('app.kuaizhizao.quality.incoming.form.selectInspectionPlan')}
             options={patrolPlanOptions}
             optionFilterProp="label"
+            onChange={(value: number | undefined) => {
+              if (conductMode === 'direct') {
+                void loadDirectPlanInspection(value ?? null);
+              }
+            }}
             quickCreate={{
               label: t('field.operation.quickAddInspectionPlan'),
               onClick: () => setQuickPlanModalOpen(true),
             }}
+          />
+        </Form.Item>
+      </Col>
+      <Col span={24}>
+        <Form.Item
+          name="conduct_mode"
+          label={t('app.kuaizhizao.quality.patrol.form.conductMode', {
+            defaultValue: '检验方式',
+          })}
+        >
+          <ThemedSegmented
+            options={[
+              {
+                label: t('app.kuaizhizao.quality.patrol.form.conductModeLater', {
+                  defaultValue: '先建单',
+                }),
+                value: 'pending',
+              },
+              {
+                label: t('app.kuaizhizao.quality.patrol.form.conductModeDirect', {
+                  defaultValue: '直接检验',
+                }),
+                value: 'direct',
+              },
+            ]}
           />
         </Form.Item>
       </Col>
@@ -759,6 +919,9 @@ const QualityPatrolPage: React.FC = () => {
         </Form.Item>
         <Form.Item name="work_order_code" hidden />
       </Col>
+      {conductMode === 'direct' ? (
+        <PatrolCreateDirectConductFields inspection={directPlanInspection} />
+      ) : null}
       <Col span={24}>
         <ProFormTextArea
           name="notes"
@@ -766,7 +929,7 @@ const QualityPatrolPage: React.FC = () => {
           fieldProps={{ rows: 2 }}
         />
       </Col>
-    </Row>
+    </>
   );
 
   const patrolCreateFormPageHeader = (
@@ -863,8 +1026,18 @@ const QualityPatrolPage: React.FC = () => {
           <div className="form-modal-content-inner">
             <ProForm
               formRef={createFormRef}
+              grid
+              rowProps={{ gutter: 16 }}
               layout="vertical"
               submitter={false}
+              initialValues={{ conduct_mode: 'pending' }}
+              onValuesChange={(changed: Record<string, unknown>) => {
+                if ('conduct_mode' in changed) {
+                  handleConductModeChange(
+                    changed.conduct_mode === 'direct' ? 'direct' : 'pending',
+                  );
+                }
+              }}
               onFinish={handleCreate}
               onFinishFailed={({ errorFields }) => {
                 const first = errorFields?.[0];

@@ -349,6 +349,7 @@ export function mapOutsourceIssueToOutbound(item: Record<string, unknown>): Outb
     outbound_type: 'outsource_issue',
     issue_code: code,
     picking_code: code,
+    delivery_code: code,
     work_order_code: String(item.outsource_work_order_code ?? item.outsourceWorkOrderCode ?? ''),
     warehouse_id: item.warehouse_id as number | undefined,
     warehouse_name: String(item.warehouse_name ?? item.warehouseName ?? ''),

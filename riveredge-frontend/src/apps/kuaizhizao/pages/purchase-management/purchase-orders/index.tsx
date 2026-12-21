@@ -244,8 +244,12 @@ import {
 import { inboundPoEntryPath } from '../../warehouse-management/inbound/inboundPaths';
 import {
   PurchaseDepartmentFormField,
+  filterPurchaseDepartmentOptionsByMembershipUuids,
+  resolveDepartmentOnPersonChange,
   resolvePurchaseDepartmentPayload,
   usePurchaseDepartmentOptions,
+  type PersonMembershipDepartment,
+  type PurchaseDepartmentOption,
 } from '../shared/PurchaseDepartmentFormField';
 import {
   listPurchaseInquiries,
@@ -392,7 +396,10 @@ const PO_WORKFLOW_REJECTED_STATUSES = [
 ];
 
 /** 归属采购员：每次远端 20 条；已选名称用单据上保存的姓名。 */
-const PurchaseOrderBuyerField: React.FC = () => {
+const PurchaseOrderBuyerField: React.FC<{
+  departmentOptions: PurchaseDepartmentOption[];
+  onMembershipChange: (membershipUuids: string[] | null) => void;
+}> = ({ departmentOptions, onMembershipChange }) => {
   const { t } = useTranslation();
   const form = AntForm.useFormInstance();
   const buyerId = AntForm.useWatch('buyer_id', form);
@@ -402,6 +409,8 @@ const PurchaseOrderBuyerField: React.FC = () => {
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const buyerIdRef = useRef(buyerId);
   const buyerNameRef = useRef(buyerName);
+  /** user id → 任职部门（searchUserDisplay / resolveUserDisplay 带出） */
+  const membershipsByIdRef = useRef<Map<number, PersonMembershipDepartment[]>>(new Map());
   buyerIdRef.current = buyerId;
   buyerNameRef.current = buyerName;
 
@@ -413,6 +422,12 @@ const PurchaseOrderBuyerField: React.FC = () => {
         page_size: 20,
         is_active: true,
         keyword: keyword.trim() || undefined,
+      });
+      (res.items || []).forEach((user) => {
+        membershipsByIdRef.current.set(
+          Number(user.id),
+          user.membership_departments ?? [],
+        );
       });
       const next = (res.items || []).map((user) => ({
         value: Number(user.id),
@@ -427,6 +442,12 @@ const PurchaseOrderBuyerField: React.FC = () => {
           else next.unshift({ value: bid, label: snapshot });
         } else if (!existing) {
           const resolved = await resolveUserDisplay({ user_ids: [bid] });
+          if (resolved[0]) {
+            membershipsByIdRef.current.set(
+              bid,
+              resolved[0].membership_departments ?? [],
+            );
+          }
           const label = normalizeUserDisplayName(
             resolved[0]?.full_name || resolved[0]?.label || resolved[0]?.username,
           );
@@ -470,6 +491,29 @@ const PurchaseOrderBuyerField: React.FC = () => {
           }}
           onChange={(_val, opt: { label?: string }) => {
             form.setFieldsValue({ buyer_name: opt?.label });
+            const uid = Number(_val);
+            const memberships =
+              Number.isFinite(uid) && uid > 0
+                ? membershipsByIdRef.current.get(uid)
+                : undefined;
+            if (Array.isArray(memberships)) {
+              // 任职限定候选：唯一任职或有主部门自动带出，无任职/多任职不默认
+              onMembershipChange(memberships.map((m) => m.uuid));
+              const resolved = resolveDepartmentOnPersonChange(
+                { membership_departments: memberships },
+                departmentOptions,
+              );
+              form.setFieldsValue({
+                department_id: resolved.department_id ?? undefined,
+                department_name: resolved.department_name ?? undefined,
+              });
+            } else if (uid > 0) {
+              // 任职未知：不限定候选，不自动带出
+              onMembershipChange(null);
+            } else {
+              // 清空采购员：解除任职限定，保留已选部门可自由改选
+              onMembershipChange(null);
+            }
           }}
         />
       </ProForm.Item>
@@ -1023,6 +1067,8 @@ const PurchaseOrdersPage: React.FC = () => {
     loading: departmentOptionsLoading,
     resolveName: resolveDepartmentName,
   } = usePurchaseDepartmentOptions();
+  /** 采购员任职部门 uuid 集：null=不限定（未选人/未知任职） */
+  const [buyerDeptMembershipUuids, setBuyerDeptMembershipUuids] = useState<string[] | null>(null);
   const [usersLoading, setUsersLoading] = useState(false);
 
   const [syncModalVisible, setSyncModalVisible] = useState(false);
@@ -4690,11 +4736,17 @@ const PurchaseOrdersPage: React.FC = () => {
           />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <PurchaseOrderBuyerField />
+          <PurchaseOrderBuyerField
+            departmentOptions={departmentOptions}
+            onMembershipChange={setBuyerDeptMembershipUuids}
+          />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
           <PurchaseDepartmentFormField
-            options={departmentOptions}
+            options={filterPurchaseDepartmentOptionsByMembershipUuids(
+              buyerDeptMembershipUuids,
+              departmentOptions,
+            )}
             loading={departmentOptionsLoading}
             required
             requiredMessage={t('app.kuaizhizao.purchaseOrder.form.departmentRequired')}

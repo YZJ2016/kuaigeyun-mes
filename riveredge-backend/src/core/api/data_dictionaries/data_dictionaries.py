@@ -19,7 +19,8 @@ from core.schemas.dictionary_item import (
     DictionaryItemResponse,
 )
 from core.services.data.data_dictionary_service import DataDictionaryService
-from core.api.deps.deps import get_current_tenant
+from core.api.deps.deps import get_current_tenant, get_current_user
+from infra.models.user import User
 from core.api.deps.data_dictionary_reference_access import require_data_dictionary_reference_access
 from core.api.deps.system_module_access import (
     require_data_dictionary_create,
@@ -298,6 +299,7 @@ async def create_item(
     dictionary_uuid: str,
     data: DictionaryItemCreate,
     tenant_id: int = Depends(get_current_tenant),
+    current_user: User = Depends(get_current_user),
     _auth: object = Depends(require_data_dictionary_update),
 ):
     """
@@ -322,7 +324,8 @@ async def create_item(
     try:
         item = await DataDictionaryService.create_item(
             tenant_id=tenant_id,
-            data=data
+            data=data,
+            user=current_user,
         )
         
         dictionary = await DataDictionaryService.get_dictionary_by_uuid(
@@ -393,6 +396,7 @@ async def update_item(
     uuid: str,
     data: DictionaryItemUpdate,
     tenant_id: int = Depends(get_current_tenant),
+    current_user: User = Depends(get_current_user),
     _auth: object = Depends(require_data_dictionary_update),
 ):
     """
@@ -415,7 +419,8 @@ async def update_item(
         item = await DataDictionaryService.update_item(
             tenant_id=tenant_id,
             uuid=uuid,
-            data=data
+            data=data,
+            user=current_user,
         )
         
         dictionary = await DataDictionaryService.get_dictionary_for_item(tenant_id, item)

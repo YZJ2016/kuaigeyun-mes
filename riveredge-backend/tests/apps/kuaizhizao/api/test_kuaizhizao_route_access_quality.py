@@ -17,7 +17,7 @@ from apps.kuaizhizao.api._kuaizhizao_route_access import (
         ("/api/v1/apps/kuaizhizao/incoming-inspections", "quality-management-incoming-inspection"),
         ("/api/v1/apps/kuaizhizao/finished-goods-inspections", "quality-management-finished-goods-inspection"),
         ("/api/v1/apps/kuaizhizao/purchase-receipts", "inbound"),
-        ("/api/v1/apps/kuaizhizao/production-returns/1/print", "inbound"),
+        ("/api/v1/apps/kuaizhizao/production-returns/1/print", "production-return"),
     ],
 )
 def test_quality_and_warehouse_execution_path_modules(path: str, module: str) -> None:

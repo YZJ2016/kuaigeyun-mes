@@ -32,6 +32,7 @@ from apps.master_data.constants.material_source_type import (
     require_canonical_material_source_type,
 )
 from apps.kuaizhizao.utils.bom_helper import (
+    MrpBomLayerCache,
     _select_alternatives,
     _select_configurable,
     _bom_effective_filter,
@@ -88,7 +89,20 @@ async def _get_bom_for_material(
     apply_global_version: bool = True,
     version_context: bool = False,
     bom_id: Optional[int] = None,
+    cache: Optional["MrpBomLayerCache"] = None,
 ) -> Optional[BOM]:
+    if cache is not None:
+        return await cache.resolve_bom_for_mrp(
+            material_id,
+            only_approved=only_approved,
+            bom_version=bom_version,
+            use_default_bom=use_default_bom,
+            material_bom_versions=material_bom_versions,
+            as_of_date=as_of_date,
+            apply_global_version=apply_global_version,
+            version_context=version_context,
+            bom_id=bom_id,
+        )
     """根据版本参数获取物料的 BOM（统一解析契约）。
 
     - ``bom_id``（工单快照锚点）在 ``apply_global_version`` 为真（顶层/seed 物料）时优先生效，
@@ -306,45 +320,42 @@ async def validate_material_source_config(
     source_type: str,
     *,
     relax_bom_requirements: bool = False,
+    cache: Optional[MrpBomLayerCache] = None,
 ) -> Tuple[bool, List[str]]:
     """
     验证物料来源配置的完整性
-    
+
     Args:
         tenant_id: 租户ID
         material_id: 物料ID
         source_type: 物料来源类型
-        
+        cache: 按层批量取数缓存（可选）；缺省为逐条查库，语义不变
+
     Returns:
         Tuple[bool, List[str]]: (是否通过验证, 错误信息列表)
     """
+    if cache is None:
+        cache = MrpBomLayerCache(tenant_id)
+
+    async def _approved_bom_rows(mid: int) -> List[BOM]:
+        rows = await cache.bom_rows(mid)
+        return [r for r in rows if r.approval_status == "approved"]
+
     errors = []
-    material = await Material.get_or_none(tenant_id=tenant_id, id=material_id)
+    material = await cache.get_material(material_id)
     if not material:
         errors.append(f"物料不存在: {material_id}")
         return False, errors
-    
+
     source_config = material.source_config or {}
-    
+
     if source_type == SOURCE_TYPE_MAKE:
         # 自制件根据制造模式区分校验：工艺型工艺路线必填、BOM可选；组合型BOM必填、工艺路线建议；
         # 未设制造模式时 BOM 与工艺路线均必填（与 MRP 执行前 scope 校验一致）。
-        from apps.master_data.models.material import BOM
         manufacturing_mode = source_config.get("manufacturing_mode")
-        bom_count = await BOM.filter(
-            tenant_id=tenant_id,
-            material_id=material_id,
-            approval_status="approved",
-            deleted_at__isnull=True
-        ).count()
+        bom_count = len(await _approved_bom_rows(material_id))
         # 与工单一致：产品工艺 > 物料默认 > 分组默认（勿只看 material.process_route_id）
-        from apps.master_data.services.material_product_process_service import (
-            MaterialProductProcessService,
-        )
-
-        effective_route = await MaterialProductProcessService.resolve_process_route_for_material(
-            tenant_id, material_id
-        )
+        effective_route = await cache.resolve_process_route(material_id)
         has_process_route = effective_route is not None
 
         if manufacturing_mode == MANUFACTURING_MODE_FABRICATION:
@@ -365,37 +376,24 @@ async def validate_material_source_config(
             
     elif source_type == SOURCE_TYPE_PHANTOM:
         # 虚拟件必须有完整的BOM结构（下层物料必须可展开）
-        from apps.master_data.models.material import BOM
-        bom_count = await BOM.filter(
-            tenant_id=tenant_id,
-            material_id=material_id,
-            approval_status="approved",
-            deleted_at__isnull=True
-        ).count()
-        
-        if bom_count == 0:
+        bom_items = await _approved_bom_rows(material_id)
+
+        if not bom_items:
             errors.append(f"虚拟件必须有完整的BOM结构，物料: {material.main_code} ({material.name})")
-            
+
         # 检查下层物料是否可展开
-        bom_items = await BOM.filter(
-            tenant_id=tenant_id,
-            material_id=material_id,
-            approval_status="approved",
-            deleted_at__isnull=True
-        ).prefetch_related("component").all()
-        
         if bom_items:
+            # 下层物料 BOM 行同层一次批量取回
+            child_ids = [
+                int(bi.component_id) for bi in bom_items if getattr(bi, "component_id", None)
+            ]
+            await cache.load_bom_rows(child_ids)
+            await cache.load_materials(child_ids)
             for bom_item in bom_items:
-                component = await bom_item.component
+                component = await cache.get_component(bom_item)
                 if component:
                     # 递归检查下层物料
-                    child_bom_count = await BOM.filter(
-                        tenant_id=tenant_id,
-                        material_id=component.id,
-                        approval_status="approved",
-                        deleted_at__isnull=True
-                    ).count()
-                    
+                    child_bom_count = len(await _approved_bom_rows(component.id))
                     if child_bom_count == 0 and component.source_type == SOURCE_TYPE_PHANTOM:
                         errors.append(f"虚拟件的下层物料必须是虚拟件或可展开的物料，子物料: {component.main_code} ({component.name})")
                         
@@ -761,6 +759,7 @@ async def explode_bom_one_level_for_mrp(
     as_of_date: Optional[datetime] = None,
     max_phantom_depth: int = 10,
     apply_global_version: bool = True,
+    cache: Optional[MrpBomLayerCache] = None,
 ) -> List[Dict[str, Any]]:
     """
     LLC/时间分桶 MRP：按父件「计划订单量」只展开一层实件。
@@ -771,7 +770,9 @@ async def explode_bom_one_level_for_mrp(
     if planned_quantity <= 0:
         return []
 
-    material = await Material.get_or_none(tenant_id=tenant_id, id=material_id)
+    if cache is None:
+        cache = MrpBomLayerCache(tenant_id)
+    material = await cache.get_material(material_id)
     if not material:
         return []
 
@@ -797,17 +798,17 @@ async def explode_bom_one_level_for_mrp(
         as_of_date=as_of_date,
         apply_global_version=apply_global_version,
         version_context=bool(bom_version or material_bom_versions),
+        cache=cache,
     )
     if not target_bom:
         return []
 
-    bom_items_query = BOM.filter(**bom_component_lines_filter(target_bom, material_id))
-    eff_filter = _bom_effective_filter(as_of_date)
-    if eff_filter:
-        bom_items_query = bom_items_query.filter(eff_filter)
-    if only_approved:
-        bom_items_query = bom_items_query.filter(approval_status="approved")
-    bom_items = await bom_items_query.prefetch_related("component").order_by("priority", "id").all()
+    bom_items = await cache.component_lines(
+        target_bom,
+        material_id,
+        only_approved=only_approved,
+        as_of_date=as_of_date,
+    )
     bom_items = _select_alternatives(bom_items)
     bom_items = _select_configurable(bom_items, material_id, configurable_selections)
 
@@ -841,6 +842,7 @@ async def explode_bom_one_level_for_mrp(
                 as_of_date=as_of_date,
                 max_phantom_depth=max_phantom_depth,
                 apply_global_version=False,
+                cache=cache,
             )
             for row in nested:
                 row["phantom_material_id"] = component.id
@@ -861,6 +863,7 @@ async def explode_bom_one_level_for_mrp(
                 as_of_date=as_of_date,
                 max_phantom_depth=max_phantom_depth,
                 apply_global_version=False,
+                cache=cache,
             )
             if nested:
                 for row in nested:
@@ -878,7 +881,7 @@ async def explode_bom_one_level_for_mrp(
         )
 
     for bom_item in bom_items:
-        component = await bom_item.component
+        component = await cache.get_component(bom_item)
         if not component:
             continue
         component_qty = _bom_component_qty(bom_item, planned_quantity)

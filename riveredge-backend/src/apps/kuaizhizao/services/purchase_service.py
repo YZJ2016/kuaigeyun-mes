@@ -527,6 +527,18 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
 
             await self._resolve_buyer_fields(order_dict)
 
+            # 部门须落在采购员任职部门（主部门或兼职）范围内
+            from core.services.user.user_department_assignment_service import (
+                UserDepartmentAssignmentService,
+            )
+
+            await UserDepartmentAssignmentService.assert_user_department_membership(
+                tenant_id,
+                order_dict.get("buyer_id"),
+                order_dict.get("department_id"),
+                person_label="采购员",
+            )
+
             _provided_pay_rec = str(order_dict.get("payable_recognition") or "").strip()
             if _provided_pay_rec in ("on_receipt", "on_purchase_invoice", "manual"):
                 order_dict["payable_recognition"] = _provided_pay_rec
@@ -2126,6 +2138,18 @@ class PurchaseService(AppBaseService[PurchaseOrder]):
                 )
                 update_dict["department_id"] = dept_id
                 update_dict["department_name"] = dept_name
+            # 采购员或部门被显式更新时，部门须在采购员任职部门范围内
+            if "buyer_id" in update_dict or "department_id" in update_dict:
+                from core.services.user.user_department_assignment_service import (
+                    UserDepartmentAssignmentService,
+                )
+
+                await UserDepartmentAssignmentService.assert_user_department_membership(
+                    tenant_id,
+                    update_dict.get("buyer_id", order.buyer_id),
+                    update_dict.get("department_id", order.department_id),
+                    person_label="采购员",
+                )
             if int(next_supplier_id or 0) > 0 and next_status != DocumentStatus.DRAFT.value:
                 supplier = await Supplier.get_or_none(tenant_id=tenant_id, id=int(next_supplier_id))
                 if not supplier:

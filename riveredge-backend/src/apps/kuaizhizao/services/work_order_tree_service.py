@@ -514,6 +514,7 @@ class WorkOrderTreeService:
                 apply_depth(child, depth + 1)
 
         group_nodes: List[WorkOrderListResponse] = []
+        peer_member_rows: List[WorkOrderListResponse] = []
         for group_id, members in grouped.items():
             row_by_id = {
                 int(member.id): member.model_copy(update={"children": None})
@@ -548,6 +549,13 @@ class WorkOrderTreeService:
                 m for m in members if (m.row_kind or "work_order") == "work_order"
             ]
             is_peer = root_member is None and len(work_order_members) > 1
+            if is_peer:
+                # 平级组不生成组节点：组内工单平铺为主列表行，
+                # 行上仍带 work_order_group_id / group_code，供列展示与组操作。
+                for root in roots:
+                    apply_depth(root, 0)
+                peer_member_rows.extend(roots)
+                continue
             if group_name:
                 display_name = group_name
             elif root_member is not None:
@@ -591,4 +599,10 @@ class WorkOrderTreeService:
         ]
         for root in ungrouped_roots:
             apply_depth(root, 0)
-        return [*group_nodes, *ungrouped_roots]
+        # 平级组成员作为普通顶层行，与未编组工单一起保持列表原有排序（默认 -created_at）
+        top_level_rank = {int(row.id): idx for idx, row in enumerate(rows)}
+        standalone_roots = [*peer_member_rows, *ungrouped_roots]
+        standalone_roots.sort(
+            key=lambda item: top_level_rank.get(int(item.id), len(rows))
+        )
+        return [*group_nodes, *standalone_roots]

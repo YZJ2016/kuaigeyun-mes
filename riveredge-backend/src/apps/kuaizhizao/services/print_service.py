@@ -2459,6 +2459,32 @@ class DocumentPrintService:
                 ).strip()
         status_label = self._resolve_print_document_status(i18n, order.status)
         fee_rows = await self._purchase_order_fee_print_rows(order, fmt_amount)
+        from apps.master_data.config.partner_settlement_codes import (
+            payable_recognition_label_zh,
+            payment_method_label_zh,
+            settlement_terms_label_zh,
+        )
+        from apps.master_data.config.payment_method_mix import (
+            PARTNER_MIXED_PAYMENT_METHOD,
+            format_payment_method_mix_label_zh,
+        )
+
+        payment_method_code = str(
+            getattr(order, "payment_method_code", None) or ""
+        ).strip()
+        payment_method_label = payment_method_label_zh(payment_method_code)
+        payment_method_mix = ""
+        if payment_method_code == PARTNER_MIXED_PAYMENT_METHOD:
+            payment_method_mix = str(
+                format_payment_method_mix_label_zh(
+                    getattr(order, "payment_wire_percent", None),
+                    getattr(order, "payment_acceptance_percent", None),
+                )
+                or ""
+            )
+            if payment_method_mix:
+                payment_method_label = f"{payment_method_label}（{payment_method_mix}）"
+        payment_terms_days = getattr(order, "payment_terms_days", None)
         payload: Dict[str, Any] = {
             "document_type": "purchase_order",
             "code": order.order_code,
@@ -2475,6 +2501,23 @@ class DocumentPrintService:
             "tax_inclusive_amount": fmt_amount(order.net_amount),
             "status": status_label,
             "status_code": order.status,
+            "payment_method": payment_method_label,
+            "payment_method_mix": payment_method_mix,
+            "payment_wire_percent": str(
+                getattr(order, "payment_wire_percent", None) or ""
+            ),
+            "payment_acceptance_percent": str(
+                getattr(order, "payment_acceptance_percent", None) or ""
+            ),
+            "settlement_terms": settlement_terms_label_zh(
+                getattr(order, "settlement_terms_code", None)
+            ),
+            "payment_cycle": f"{int(payment_terms_days)}天"
+            if payment_terms_days
+            else "",
+            "payable_recognition": payable_recognition_label_zh(
+                getattr(order, "payable_recognition", None)
+            ),
             "created_at": to_api_isoformat(order.created_at) if order.created_at else None,
             # 表头备注：底部「备注」区与自定义模板 notes/remarks 绑定都吃这个字段
             "notes": str(getattr(order, "notes", None) or "").strip(),
@@ -2668,12 +2711,22 @@ class DocumentPrintService:
             .order_by("line_no")
             .all()
         )
+        # 行无品名时按来源单据已保存物料回填（与列表/详情口径一致）
+        from apps.kuaizhizao.services.payment_application_line_materials import (
+            fill_lines_source_materials,
+        )
+
+        await fill_lines_source_materials(application.tenant_id, lines)
         items_data = [
             {
                 "line_no": line.line_no,
                 "source_type": self._resolve_payment_application_source_type_label(line.source_type),
                 "source_code": line.source_code or "",
                 "payable_code": line.payable_code or "",
+                "material_name": str(getattr(line, "material_name", None) or ""),
+                "material_spec": str(getattr(line, "material_spec", None) or ""),
+                "quantity": line.quantity if getattr(line, "quantity", None) is not None else "",
+                "material_unit": str(getattr(line, "material_unit", None) or ""),
                 "line_kind": self._resolve_payment_application_kind_label(line.line_kind),
                 "request_amount": _amount(line.request_amount),
                 "paid_amount": _amount(line.paid_amount),

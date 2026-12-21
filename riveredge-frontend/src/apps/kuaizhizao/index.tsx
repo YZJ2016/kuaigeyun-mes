@@ -61,6 +61,7 @@ const WorkOrdersPage = lazy(() => import('./pages/production-execution/work-orde
 const WorkOrderFormPage = lazy(() => import('./pages/production-execution/work-orders/WorkOrderFormPage'));
 const ProductionOutboundPage = lazy(() => import('./pages/production-execution/outbound'));
 const ProductionInboundPage = lazy(() => import('./pages/production-execution/inbound'));
+const ProductionReturnsPage = lazy(() => import('./pages/production-execution/production-returns'));
 // 生产终端路由已下线，页面保留：./pages/production-execution/work-orders/kiosk.tsx
 // const WorkOrdersTerminalPage = lazy(() => import('./pages/production-execution/work-orders/kiosk'));
 const StationEntryPage = lazy(() => import('./station/entry'));
@@ -77,10 +78,9 @@ const DrawingViewerKioskPage = lazy(() => import('./pages/production-execution/d
 const ProgramViewerKioskPage = lazy(() => import('./pages/production-execution/program-viewer/kiosk'));
 const ReworkOrdersPage = lazy(() => import('./pages/production-execution/rework-orders'));
 const ReworkOrderFormPage = lazy(() => import('./pages/production-execution/rework-orders/ReworkOrderFormPage'));
-const ReworkOrderWorkbenchPage = lazy(
-  () => import('./pages/production-execution/rework-orders/workbench'),
-);
-const ReworkPositionPlanTemplatesPage = lazy(
+const ReworkOrderLegacyWorkbenchEntryPage = lazy(
+  () => import('./pages/production-execution/rework-orders'),
+);const ReworkPositionPlanTemplatesPage = lazy(
   () => import('./pages/production-execution/rework-position-plan-templates'),
 );
 const OutsourceWorkOrdersPage = lazy(() => import('./pages/outsource-management/outsource-work-orders'));
@@ -734,6 +734,10 @@ const KuaizhizaoApp: React.FC = () => {
         element={withPageSuspense(FinishedGoodsReceiptFormPage)}
       />
       <Route path="production-execution/inbound" element={withPageSuspense(ProductionInboundPage)} />
+      <Route
+        path="production-execution/production-returns"
+        element={withPageSuspense(ProductionReturnsPage)}
+      />
       {/* 生产终端路由已下线：/apps/kuaizhizao/production-execution/terminal */}
       <Route
         path="production-execution/production-inbound-notices/new"
@@ -769,7 +773,7 @@ const KuaizhizaoApp: React.FC = () => {
       <Route path="production-execution/rework-orders" element={withPageSuspense(ReworkOrdersPage)} />
       <Route
         path="production-execution/rework-orders/:id/workbench"
-        element={withPageSuspense(ReworkOrderWorkbenchPage)}
+        element={withPageSuspense(ReworkOrderLegacyWorkbenchEntryPage)}
       />
       <Route
         path="production-execution/rework-position-plan-templates"

@@ -353,7 +353,7 @@ const FinanceCenterDashboard: React.FC = () => {
     <ModuleCenterLayout
       loading={loading}
       kpiRow={<ModuleKpiRow items={kpisRow} />}
-      shortcutRow={<ModuleShortcutGrid items={shortcuts} />}
+      shortcutRow={<ModuleShortcutGrid items={shortcuts} singleRow />}
       actionRow={
         <ModuleActionMasonry>
           {showMasonryCard(loading, pendingReceiptTodos.length > 0, masonryEmptyFallback) ? (

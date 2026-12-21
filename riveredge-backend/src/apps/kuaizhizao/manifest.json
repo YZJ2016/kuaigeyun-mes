@@ -515,10 +515,16 @@
             "permission": "kuaizhizao:inbound:read"
           },
           {
+            "title": "app.kuaizhizao.menu.production-execution.production-returns",
+            "path": "/apps/kuaizhizao/production-execution/production-returns",
+            "permission": "kuaizhizao:production-return:read",
+            "sort_order": 3
+          },
+          {
             "title": "app.kuaizhizao.menu.production-execution.reporting",
             "path": "/apps/kuaizhizao/production-execution/reporting",
             "icon": "clipboardList",
-            "sort_order": 3,
+            "sort_order": 4,
             "meta": {
               "module": "production"
             },
@@ -527,7 +533,7 @@
           {
             "title": "app.kuaizhizao.menu.production-execution.production-inbound-notices",
             "path": "/apps/kuaizhizao/production-execution/production-inbound-notices",
-            "sort_order": 4,
+            "sort_order": 5,
             "meta": {
               "module": "production",
               "node": "production_inbound_notice"
@@ -537,7 +543,7 @@
           {
             "title": "app.kuaizhizao.menu.production-execution.inbound",
             "path": "/apps/kuaizhizao/production-execution/inbound",
-            "sort_order": 5,
+            "sort_order": 6,
             "meta": {
               "module": "production",
               "node": "finished_goods_receipt"
@@ -547,7 +553,7 @@
           {
             "title": "app.kuaizhizao.menu.production-execution.rework-orders",
             "path": "/apps/kuaizhizao/production-execution/rework-orders",
-            "sort_order": 6,
+            "sort_order": 7,
             "meta": {
               "module": "production",
               "node": "rework_order"
@@ -557,7 +563,7 @@
           {
             "title": "app.kuaizhizao.menu.production-execution.packing-binding",
             "path": "/apps/kuaizhizao/production-execution/packing-binding",
-            "sort_order": 7,
+            "sort_order": 8,
             "meta": {
               "module": "production",
               "node": "work_order"
@@ -568,7 +574,7 @@
             "title": "app.kuaizhizao.menu.production-execution.reporting.statistics",
             "path": "/apps/kuaizhizao/production-execution/reporting/statistics",
             "icon": "chartBar",
-            "sort_order": 9,
+            "sort_order": 10,
             "meta": {
               "module": "production"
             },
@@ -577,7 +583,7 @@
           {
             "title": "app.kuaizhizao.menu.production-execution.exception-management",
             "icon": "alert-circle",
-            "sort_order": 10,
+            "sort_order": 11,
             "meta": {
               "module": "production"
             },
@@ -637,7 +643,7 @@
           {
             "title": "app.kuaizhizao.menu.production-execution.reports",
             "icon": "fileText",
-            "sort_order": 11,
+            "sort_order": 12,
             "children": [
               {
                 "title": "app.kuaizhizao.menu.reports.work-order-query",
@@ -1531,7 +1537,7 @@
       "data_scope_key": "kuaizhizao:inbound"
     },
     "production-return": {
-      "permission_prefix": "kuaizhizao:inbound",
+      "permission_prefix": "kuaizhizao:production-return",
       "display_fields": [
         "id",
         "uuid",
@@ -1539,7 +1545,7 @@
         "name",
         "label"
       ],
-      "data_scope_key": "kuaizhizao:inbound"
+      "data_scope_key": "kuaizhizao:production-return"
     },
     "other-inbound": {
       "permission_prefix": "kuaizhizao:other-inbound",
@@ -2638,6 +2644,19 @@
     "kuaizhizao:inbound:print",
     "kuaizhizao:inbound:execute",
     "kuaizhizao:inbound:push",
+    "kuaizhizao:production-return:read",
+    "kuaizhizao:production-return:create",
+    "kuaizhizao:production-return:delete",
+    "kuaizhizao:production-return:update",
+    "kuaizhizao:production-return:import",
+    "kuaizhizao:production-return:export",
+    "kuaizhizao:production-return:submit",
+    "kuaizhizao:production-return:revoke",
+    "kuaizhizao:production-return:approve",
+    "kuaizhizao:production-return:audit",
+    "kuaizhizao:production-return:reject",
+    "kuaizhizao:production-return:print",
+    "kuaizhizao:production-return:execute",
     "kuaizhizao:inventory:read",
     "kuaizhizao:inventory:create",
     "kuaizhizao:inventory:delete",
@@ -3014,11 +3033,6 @@
     "kuaizhizao:outsource-settlement:update",
     "kuaizhizao:outsource-settlement:import",
     "kuaizhizao:outsource-settlement:export",
-    "kuaizhizao:outsource-settlement:submit",
-    "kuaizhizao:outsource-settlement:revoke",
-    "kuaizhizao:outsource-settlement:approve",
-    "kuaizhizao:outsource-settlement:audit",
-    "kuaizhizao:outsource-settlement:reject",
     "kuaizhizao:outsource-settlement:print",
     "kuaizhizao:outsource-work-order:read",
     "kuaizhizao:outsource-work-order:create",

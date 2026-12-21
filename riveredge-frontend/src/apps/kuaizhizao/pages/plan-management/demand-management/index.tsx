@@ -40,6 +40,12 @@ import {
   resolveWarehouseDepartmentName,
   useWarehouseDepartmentOptions,
 } from '../../warehouse-management/shared/warehouseDepartmentOptions';
+import {
+  filterPurchaseDepartmentOptionsByMembershipUuids,
+  resolveDepartmentOnPersonChange,
+} from '../../purchase-management/shared/PurchaseDepartmentFormField';
+import { EquipmentPersonSelect } from '../../../components/EquipmentPersonSelect';
+import { resolveUserDisplay } from '../../../../../services/user';
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
 import {
   listDemands,
@@ -295,6 +301,8 @@ const DemandManagementPage: React.FC = () => {
   );
   // 需求部门下拉（部门树扁平化）；仅在表单页取
   const { options: departmentOptions, loading: departmentLoading } = useWarehouseDepartmentOptions(isFormPage);
+  /** 业务员任职部门 uuid 集：null=不限定（未选人/未知任职） */
+  const [salesmanDeptMembershipUuids, setSalesmanDeptMembershipUuids] = useState<string[] | null>(null);
 
   useNewShortcut(() => {
     navigate(DEMAND_PLAN_CREATE_PATH);
@@ -415,6 +423,7 @@ const DemandManagementPage: React.FC = () => {
   const initDemandPlanCreateForm = useCallback(() => {
     const copySeed = (location.state as DemandPlanCreateLocationState | null)?.demandPlanCopySeed;
     resetDemandFormFieldValues();
+    setSalesmanDeptMembershipUuids(null);
     if (copySeed) {
       demandPlanFormRef.current?.setFieldsValue(copySeed);
       return;
@@ -470,6 +479,27 @@ const DemandManagementPage: React.FC = () => {
         });
         const fieldFormValues = await loadDemandFormFieldValues(editRouteId);
         demandPlanFormRef.current?.setFieldsValue(fieldFormValues);
+        // 业务员回显：id 解析 uuid 与任职部门，限定部门候选
+        const sid = Number(data.salesman_id);
+        setSalesmanDeptMembershipUuids(null);
+        if (Number.isFinite(sid) && sid > 0) {
+          try {
+            const resolved = await resolveUserDisplay({ user_ids: [sid] });
+            const salesman = resolved[0];
+            if (salesman) {
+              const memberships = salesman.membership_departments ?? [];
+              setSalesmanDeptMembershipUuids(memberships.map((m) => m.uuid));
+              demandPlanFormRef.current?.setFieldsValue({
+                salesman_uuid: salesman.uuid,
+                salesman_id: salesman.id,
+                salesman_name:
+                  salesman.full_name || salesman.label || data.salesman_name,
+              });
+            }
+          } catch {
+            /* 业务员回显失败不阻塞编辑 */
+          }
+        }
       } catch (error: unknown) {
         messageApi.error(getApiErrorMessage(error, t('app.kuaizhizao.demandManagement.detailFailed')));
       } finally {
@@ -1371,13 +1401,42 @@ const DemandManagementPage: React.FC = () => {
             {showFullDemandPlanForm ? (
               <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
                 <Col span={8}>
+                  <EquipmentPersonSelect
+                    uuidFieldName="salesman_uuid"
+                    idFieldName="salesman_id"
+                    nameFieldName="salesman_name"
+                    label={t('field.customer.salesman')}
+                    formRef={demandPlanFormRef}
+                    onUserChange={(user) => {
+                      const picked = Array.isArray(user) ? user[0] : user;
+                      const memberships = picked?.membership_departments;
+                      if (Array.isArray(memberships)) {
+                        setSalesmanDeptMembershipUuids(memberships.map((m) => m.uuid));
+                        const resolved = resolveDepartmentOnPersonChange(
+                          { membership_departments: memberships },
+                          departmentOptions,
+                        );
+                        demandPlanFormRef.current?.setFieldsValue({
+                          department_id: resolved.department_id ?? undefined,
+                          department_name: resolved.department_name ?? undefined,
+                        });
+                      } else {
+                        setSalesmanDeptMembershipUuids(null);
+                      }
+                    }}
+                  />
+                </Col>
+                <Col span={8}>
                   <ProFormItem
                     name="department_id"
                     label={t('app.kuaizhizao.demandManagement.department')}
                   >
                     <UniDropdown
                       placeholder={t('app.kuaizhizao.demandManagement.selectDepartment')}
-                      options={departmentOptions}
+                      options={filterPurchaseDepartmentOptionsByMembershipUuids(
+                        salesmanDeptMembershipUuids,
+                        departmentOptions,
+                      )}
                       loading={departmentLoading}
                       showSearch
                       optionFilterProp="label"

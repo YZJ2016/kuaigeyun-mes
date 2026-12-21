@@ -88,7 +88,7 @@ const FALLBACK_STATUS_DISPLAY: Record<string, { text: string; color: string }> =
   [DocumentStatus.PENDING_REVIEW]: { text: '待审核', color: 'warning' },
   [DocumentStatus.AUDITED]: { text: '已审核', color: 'success' },
   [DocumentStatus.REJECTED]: { text: '已驳回', color: 'error' },
-  [DocumentStatus.CONFIRMED]: { text: '已确认', color: 'success' },
+  [DocumentStatus.CONFIRMED]: { text: '已确认', color: 'magenta' },
   [DocumentStatus.CANCELLED]: { text: '已取消', color: 'error' },
   [DocumentStatus.CLOSED]: { text: '已关闭', color: 'default' },
   [DocumentStatus.RELEASED]: { text: '已下达', color: 'processing' },

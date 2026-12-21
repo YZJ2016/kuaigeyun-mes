@@ -214,6 +214,7 @@ import {
 import { fetchAllListItems } from '../../../../utils/fetchAllListPages';
 import { alignProColumns } from '../../../kuaizhizao/pages/sales-management/shared/documentFieldAlignment'
 import { MASTER_DATA_LIST_FIELD_RANK } from '../../utils/masterListCore'
+import { UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS } from '../../../../utils/uniTableLayoutColumns'
 import {
   renderMasterActiveTag,
   renderMasterYesNoTag,
@@ -419,7 +420,7 @@ import {
 import { inspectionPlanApi, unwrapInspectionPlanList } from '../../../kuaizhizao/services/quality-execution'
 import { buildFactoryImportTemplate } from '../../utils/factoryImportTemplate'
 import { downloadFile } from '../../../../utils'
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../utils/format'
+import { todaySiteDateString } from '../../../../utils/format'
 import { formDateRangeFormItemProps } from '../../../../utils/formDate'
 import { useNewShortcut } from '../../../../hooks/useNewShortcut'
 import {
@@ -4053,28 +4054,54 @@ const MaterialsManagementPage: React.FC = () => {
         t('app.master-data.materials.materialCode'),
         t('app.master-data.materials.materialName'),
         t('app.master-data.materials.specification'),
-        t('app.master-data.materials.model'),
-        t('app.master-data.materials.baseUnit'),
+        t('app.master-data.materials.materialGroup'),
         t('app.master-data.materials.sourceType'),
+        t('app.master-data.materials.processRoute'),
+        t('app.master-data.materials.baseUnit'),
+        t('app.master-data.materials.batchManaged'),
+        t('app.master-data.materials.variantManaged'),
+        t('app.master-data.materials.brand'),
+        t('app.master-data.materials.model'),
         t('common.status'),
-        t('common.createdAt'),
+        t('common.updatedBy'),
+        t('common.updatedAt'),
       ]
       const csvRows = [headers.join(',')]
       toExport.forEach((r) => {
-        const code = (r as any).mainCode || (r as any).code || ''
+        const code = (r as any).mainCode || (r as any).main_code || (r as any).code || ''
         const name = r.name || ''
         const spec = (r as any).specification || ''
+        const group = getMaterialGroupName(r.groupId)
+        const unitOption = baseUnitOptions.find((opt) => opt.value === (r as any).baseUnit)
+        const unit = unitOption ? unitOption.label : ((r as any).baseUnit || '')
+        const matType = getMaterialSourceTypeLabel(r, sourceTypeOptions)
+        const route = getMaterialProcessRouteName(r)
+        const batchManaged = (r as any).batchManaged ?? (r as any).batch_managed
+        const variantManaged = (r as any).variantManaged ?? (r as any).variant_managed
+        const brand = (r as any).brand || ''
         const model = r.model || ''
-        const unit = (r as any).baseUnit || ''
-        const matType = (r as any).sourceType ?? (r as any).source_type ?? ''
         const isActive = r?.isActive ?? (r as any)?.is_active
         const status = isActive ? t('common.enabled') : t('common.disabled')
-        const createdAt = formatDateTimeBySiteSetting(
-          r.createdAt ?? (r as any).created_at,
-          '',
-        )
+        const audit = resolveMaterialAuditDisplay(r as unknown as Record<string, unknown>)
+        const updatedBy = audit.operator === '-' ? '' : audit.operator
+        const updatedAt = audit.time === '-' ? '' : audit.time
         csvRows.push(
-          [code, name, spec, model, unit, matType, status, createdAt]
+          [
+            code,
+            name,
+            spec,
+            group === '-' ? '' : group,
+            matType === '-' ? '' : matType,
+            route === '-' ? '' : route,
+            unit,
+            batchManaged ? t('common.yes') : t('common.no'),
+            variantManaged ? t('common.yes') : t('common.no'),
+            brand,
+            model,
+            status,
+            updatedBy,
+            updatedAt,
+          ]
             .map((c) => {
               const s = String(c ?? '')
               return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s
@@ -4317,12 +4344,14 @@ const MaterialsManagementPage: React.FC = () => {
       {
         title: t('app.master-data.materials.batchManaged'),
         dataIndex: 'batchManaged',
+        ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
         render: (_, record) =>
           renderMasterYesNoTag(t, record.batchManaged, 'common.yes', 'common.no'),
       },
       {
         title: t('app.master-data.materials.variantManaged'),
         dataIndex: 'variantManaged',
+        ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
         render: (_, record) =>
           renderMasterYesNoTag(t, record.variantManaged, 'common.yes', 'common.no'),
       },
@@ -4333,6 +4362,7 @@ const MaterialsManagementPage: React.FC = () => {
       {
         title: t('app.master-data.materials.enabledStatusLabel'),
         dataIndex: 'isActive',
+        ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
         render: (_, record) =>
           renderMasterActiveTag(
             t,

@@ -824,6 +824,17 @@
   }
 }
 
+/*
+ * 明细表列展示面板：无自定义区，extra（列宽帮助 + 重置）不被上方 order:-1 规则挤成整行，
+ * 留在「列展示」标题行并靠右。
+ */
+.ant-pro-table-column-setting-title > .ant-space:has(.uni-detail-column-setting-reset) {
+  order: 0;
+  flex: 0 0 auto;
+  width: auto;
+  margin-inline-start: auto;
+}
+
 .uni-table-column-setting-custom {
   display: flex;
   flex-direction: column;

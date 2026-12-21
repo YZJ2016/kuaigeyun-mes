@@ -1141,7 +1141,7 @@ async def list_production_return_picking_item_pull_lines(
 @router.post(
     "/production-returns/pull-from-picking-items",
     summary="Create production returns from picking lines",
-    dependencies=[Depends(require_permission_codes("kuaizhizao:inbound:create"))],
+    dependencies=[Depends(require_permission_codes("kuaizhizao:production-return:create"))],
 )
 async def pull_production_returns_from_picking_items(
     request: Dict[str, Any] = Body(...),
@@ -1316,7 +1316,7 @@ async def withdraw_production_return(
 @router.get(
     "/production-returns/{return_id}/print",
     summary="Print production return",
-    dependencies=[Depends(require_permission_codes("kuaizhizao:inbound:print"))],
+    dependencies=[Depends(require_permission_codes("kuaizhizao:production-return:print"))],
 )
 async def print_production_return(
     return_id: int,

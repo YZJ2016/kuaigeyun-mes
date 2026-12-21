@@ -134,6 +134,8 @@ class PaymentApplicationUpdate(BaseModel):
     application_kind: Optional[str] = Field(None, alias="applicationKind")
     application_date: Optional[date] = Field(None, alias="applicationDate")
     expected_payment_date: Optional[date] = Field(None, alias="expectedPaymentDate")
+    applicant_id: Optional[int] = Field(None, alias="applicantId")
+    applicant_name: Optional[str] = Field(None, max_length=100, alias="applicantName")
     department_id: Optional[int] = Field(None, alias="departmentId")
     department_name: Optional[str] = Field(None, max_length=200, alias="departmentName")
     buyer_id: Optional[int] = Field(None, alias="buyerId")

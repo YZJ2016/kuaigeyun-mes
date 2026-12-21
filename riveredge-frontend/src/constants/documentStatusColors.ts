@@ -239,6 +239,22 @@ const STATUS_SEMANTIC_ALIASES: Record<string, DocumentStatusSemantic> = {
   待机: 'pending',
 };
 
+/**
+ * 阶段分色：个别执行状态不与语义档同色，按阶段取 Ant 预设色（来自主题色板，不写死色值）。
+ * 已生效=青、可发货=紫、已确认=洋红；执行中仍走 active(processing) 蓝，
+ * 已审核/已通过/已完成仍走 success 绿。
+ */
+const STATUS_STAGE_TAG_COLOR_OVERRIDES: Record<string, DocumentStatusTagColor> = {
+  已生效: 'cyan',
+  EFFECTIVE: 'cyan',
+  effective: 'cyan',
+  可发货: 'purple',
+  READY_TO_SHIP: 'purple',
+  已确认: 'magenta',
+  CONFIRMED: 'magenta',
+  confirmed: 'magenta',
+};
+
 /** 审核相位 → 语义（与待审核 / 已通过 / 已驳回同色） */
 const AUDIT_PHASE_SEMANTIC: Record<string, DocumentStatusSemantic> = {
   draft: 'draft',
@@ -271,10 +287,18 @@ export function resolveDocumentStatusSemantic(
   return null;
 }
 
-/** 解析为 Ant Tag color（含草稿占位符）；未知 → muted */
+/** 解析为 Ant Tag color（含草稿占位符）；阶段分色覆盖优先，未知 → muted */
 export function resolveDocumentStatusTagColor(
   stageNameOrCode: string | null | undefined,
 ): DocumentStatusTagColor {
+  const raw = normalizeStatusKey(stageNameOrCode ?? '');
+  if (raw) {
+    const stageOverride =
+      STATUS_STAGE_TAG_COLOR_OVERRIDES[raw] ??
+      STATUS_STAGE_TAG_COLOR_OVERRIDES[raw.toUpperCase().replace(/[\s-]+/g, '_')] ??
+      STATUS_STAGE_TAG_COLOR_OVERRIDES[raw.toLowerCase().replace(/[\s-]+/g, '_')];
+    if (stageOverride) return stageOverride;
+  }
   const semantic = resolveDocumentStatusSemantic(stageNameOrCode) ?? 'muted';
   return DOCUMENT_STATUS_SEMANTIC_COLOR[semantic];
 }

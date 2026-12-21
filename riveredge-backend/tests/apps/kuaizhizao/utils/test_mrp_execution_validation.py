@@ -55,11 +55,38 @@ def _route(route_id: int = 99):
     return SimpleNamespace(id=route_id)
 
 
+def _bom_query(rows):
+    """BOM.filter 的链式 mock：兼容 order_by().all() 批量取数与旧 count() 路径。"""
+    q = MagicMock()
+    q.count = AsyncMock(return_value=len(rows))
+    q.order_by = MagicMock(return_value=q)
+    q.all = AsyncMock(return_value=list(rows))
+    return q
+
+
+def _approved_bom_row(material_id: int = 1):
+    return SimpleNamespace(
+        approval_status="approved", component_id=None, material_id=material_id
+    )
+
+
+def _material_query(rows):
+    """Material.filter 的 mock：批量取数走 .all()。"""
+    q = MagicMock()
+    q.all = AsyncMock(return_value=list(rows))
+    return q
+
+
+_RESOLVE_BATCH_PATH = (
+    "apps.master_data.services.material_product_process_service."
+    "MaterialProductProcessService.resolve_process_routes_for_materials"
+)
+
+
 @pytest.mark.asyncio
 async def test_make_unset_no_bom_no_route_blocking():
     material = _make_material()
-    mock_bom_q = MagicMock()
-    mock_bom_q.count = AsyncMock(return_value=0)
+    mock_bom_q = _bom_query([])
     with patch(
         "apps.kuaizhizao.utils.material_source_helper.Material.get_or_none",
         new_callable=AsyncMock,
@@ -82,8 +109,7 @@ async def test_make_unset_no_bom_no_route_blocking():
 @pytest.mark.asyncio
 async def test_make_unset_only_route_no_bom_blocking():
     material = _make_material(process_route_id=99)
-    mock_bom_q = MagicMock()
-    mock_bom_q.count = AsyncMock(return_value=0)
+    mock_bom_q = _bom_query([])
     with patch(
         "apps.kuaizhizao.utils.material_source_helper.Material.get_or_none",
         new_callable=AsyncMock,
@@ -108,8 +134,7 @@ async def test_fabrication_route_no_bom_passes():
         process_route_id=10,
         manufacturing_mode=MANUFACTURING_MODE_FABRICATION,
     )
-    mock_bom_q = MagicMock()
-    mock_bom_q.count = AsyncMock(return_value=0)
+    mock_bom_q = _bom_query([])
     with patch(
         "apps.kuaizhizao.utils.material_source_helper.Material.get_or_none",
         new_callable=AsyncMock,
@@ -134,8 +159,7 @@ async def test_fabrication_product_process_route_without_material_fk_passes():
         process_route_id=None,
         manufacturing_mode=MANUFACTURING_MODE_FABRICATION,
     )
-    mock_bom_q = MagicMock()
-    mock_bom_q.count = AsyncMock(return_value=0)
+    mock_bom_q = _bom_query([])
     with patch(
         "apps.kuaizhizao.utils.material_source_helper.Material.get_or_none",
         new_callable=AsyncMock,
@@ -156,8 +180,7 @@ async def test_fabrication_product_process_route_without_material_fk_passes():
 @pytest.mark.asyncio
 async def test_assembly_bom_no_route_passes():
     material = _make_material(manufacturing_mode=MANUFACTURING_MODE_ASSEMBLY)
-    mock_bom_q = MagicMock()
-    mock_bom_q.count = AsyncMock(return_value=1)
+    mock_bom_q = _bom_query([_approved_bom_row()])
     with patch(
         "apps.kuaizhizao.utils.material_source_helper.Material.get_or_none",
         new_callable=AsyncMock,
@@ -190,6 +213,13 @@ async def test_validate_mrp_scope_materials_blocking_for_unset_make():
         "apps.kuaizhizao.utils.mrp_execution_validation.validate_material_source_config",
         new_callable=AsyncMock,
         return_value=(False, ["自制件必须有BOM配置，物料: SUB01 (Part)"]),
+    ), patch(
+        "apps.master_data.models.material.Material.filter",
+        return_value=_material_query([material]),
+    ), patch(
+        _RESOLVE_BATCH_PATH,
+        new_callable=AsyncMock,
+        return_value={10: None},
     ):
         result = await validate_mrp_scope_materials(1, [10], {}, set())
     assert result["blocking_count"] == 1
@@ -216,6 +246,13 @@ async def test_assembly_warning_uses_resolved_route():
         "apps.kuaizhizao.utils.mrp_execution_validation.validate_material_source_config",
         new_callable=AsyncMock,
         return_value=(True, []),
+    ), patch(
+        "apps.master_data.models.material.Material.filter",
+        return_value=_material_query([material]),
+    ), patch(
+        _RESOLVE_BATCH_PATH,
+        new_callable=AsyncMock,
+        return_value={10: _route(55)},
     ), patch(
         _RESOLVE_PATH,
         new_callable=AsyncMock,

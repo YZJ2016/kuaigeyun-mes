@@ -214,6 +214,9 @@ class WorkOrderCreate(WorkOrderBase):
     batch_rule_id: Optional[int] = Field(None, description="批号规则ID（覆盖物料默认）")
     serial_rule_id: Optional[int] = Field(None, description="序列号规则ID（覆盖物料默认）")
     bom_lines: Optional[List[WorkOrderBomLineCreate]] = Field(None, description="BOM子件明细")
+    production_plan_item_id: Optional[int] = Field(
+        None, description="来源生产计划明细 ID（从已审核生产计划带入时写入）"
+    )
 
 
 class WorkOrderBatchUpdateDatesItem(BaseModel):

@@ -1803,6 +1803,19 @@ class OutsourceService(AppBaseService[OutsourceOrder]):
                 raise BusinessLogicError(
                     f"累计接收数量（{new_recv}）不能超过委外数量（{out_qty}）"
                 )
+            # spec 425：收货上限为已发数量（产品口径）减已收数量；未发料不能收货
+            from apps.kuaizhizao.services.outsource_order_batch_quantity import (
+                compute_issued_batch_quantity,
+            )
+
+            issued_qty = await compute_issued_batch_quantity(tenant_id, row)
+            if issued_qty <= 0:
+                raise BusinessLogicError("尚未工序发料，请先工序发料后再登记收货")
+            if new_recv > issued_qty:
+                raise BusinessLogicError(
+                    f"累计接收数量（{new_recv}）不能超过已发数量（{issued_qty}），"
+                    f"剩余可收 {max(Decimal('0'), issued_qty - Decimal(str(row.received_quantity or 0)))}"
+                )
             await self._assert_outsource_receipt_within_incoming(
                 tenant_id,
                 row,

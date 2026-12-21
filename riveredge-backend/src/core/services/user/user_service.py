@@ -1023,6 +1023,20 @@ class UserService:
         from core.utils.model_audit import load_audit_fields_for_create
 
         create_audit = await load_audit_fields_for_create(tenant_id, current_user_id)
+
+        # 体验账户导入不能分配系统管理员角色
+        from infra.domain.security.reserved_username import (
+            is_system_managed_tenant_username,
+        )
+        from core.services.user.user_administrator_guard import _administrator_role
+
+        import_actor = await User.get_or_none(
+            id=current_user_id, tenant_id=tenant_id, deleted_at__isnull=True
+        )
+        is_guest_operator = bool(
+            import_actor
+            and is_system_managed_tenant_username(import_actor.username or "")
+        )
         
         for row, row_idx in non_empty_rows:
             try:
@@ -1170,6 +1184,21 @@ class UserService:
                     },
                 )
                 password_changed_at = resolve_business_datetime()
+
+                # 体验账户导入不能分配系统管理员角色
+                if role_ids and is_guest_operator:
+                    imported_roles = await Role.filter(
+                        id__in=role_ids,
+                        tenant_id=tenant_id,
+                        deleted_at__isnull=True,
+                    ).all()
+                    if any(_administrator_role(r) for r in imported_roles):
+                        errors.append({
+                            "row": row_idx,
+                            "error": "体验账户不能分配系统管理员角色",
+                        })
+                        failure_count += 1
+                        continue
 
                 # 角色类型纯度：station 不得与 internal/external 混挂
                 if role_ids:

@@ -37,10 +37,7 @@ import {
   WAREHOUSE_DETAIL_TABLE_STYLES,
 } from '../../../../../components/layout-templates';
 import { warehouseApi as masterWarehouseApi } from '../../../../master-data/services/warehouse';
-import { getSalesOrder, previewPushSalesOrderToDelivery, pushSalesOrderToDelivery, type SalesOrderItem } from '../../../services/sales-order';
-import { warehouseApi } from '../../../services/warehouse-execution';
-import { normalizeDocumentAttachments } from '../../../utils/documentAttachments';
-import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
+import { getSalesOrder, previewPushSalesOrderToDelivery, type SalesOrderItem } from '../../../services/sales-order';
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../../utils/customPageTitle';
 import {
   OutboundEntryAttachmentsSection,
@@ -51,7 +48,12 @@ import {
   useOutboundOperatorSelect,
 } from './outboundEntryShared';
 import { getOutboundIssueTypeLabel } from './outboundHubTypes';
-import { outboundSalesOrderEntryPath, resolveOutboundListPath } from './outboundPaths';
+import {
+  outboundSalesOrderEntryPath,
+  resolveOutboundListPath,
+  salesDeliveryCreatePath,
+} from './outboundPaths';
+import type { SalesDeliveryCreateDraft } from './SalesDeliveryCreateModal';
 import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
 import { toApiBusinessDocumentDateTime } from '../../../../../utils/formDate';
 import { useQuery } from '@tanstack/react-query';
@@ -116,7 +118,6 @@ const OutboundSalesOrderPullEntryPage: React.FC = () => {
   );
   const operatorHook = useOutboundOperatorSelect();
   const trackingFlags = useWarehouseTrackingFlags();
-  const invalidateMenuBadgeCounts = useInvalidateMenuBadgeCounts();
   const initRef = useRef(false);
   const [lineMaterialMeta, setLineMaterialMeta] = useState<Record<number, ConfirmPreviewMaterialMeta>>({});
   const [lineTracking, setLineTracking] = useState<Record<number, SoLineTracking>>({});
@@ -558,7 +559,7 @@ const OutboundSalesOrderPullEntryPage: React.FC = () => {
     })();
   }, [salesOrderId, leavePage, messageApi, t, applyDraftOnce, operatorHook.restoreReceiver]);
 
-  const submit = async (mode: 'draft' | 'confirm') => {
+  const submit = async () => {
     if (!warehouseOptions.length) {
       messageApi.error(t('app.kuaizhizao.salesOrder.pushShipmentNoWarehouse'));
       return;
@@ -650,29 +651,11 @@ const OutboundSalesOrderPullEntryPage: React.FC = () => {
 
     setSubmitting(true);
     try {
-      const created = await pushSalesOrderToDelivery(salesOrderId, {
-        delivery_quantities: deliveryQuantities,
-        line_warehouses: lineWarehouses,
-        notes: notes.trim() || undefined,
-      });
-      if (created?.delivery_id == null) {
-        messageApi.error(t('app.kuaizhizao.warehouseOutbound.entry.noDeliveryId'));
-        return;
-      }
-      const headerWhId = lineWarehouses[Number(Object.keys(lineWarehouses)[0])];
-      const whOpt = warehouseOptions.find((o) => o.value === headerWhId);
-      const detail = (await warehouseApi.salesDelivery.get(String(created.delivery_id))) as {
-        items?: Array<Record<string, unknown>>;
-      };
-      const detailItems = Array.isArray(detail.items) ? detail.items : [];
-      const updateItems = detailItems
-        .map((row) => {
-          const soItemId = Number(row.sales_order_item_id ?? 0);
-          if (!(soItemId > 0) || !(deliveryQuantities[soItemId] > 0)) return null;
-          const wh = lineWarehouses[soItemId];
-          const whName = warehouseOptions.find((o) => o.value === wh)?.name ?? '';
+      const draftItems: Array<Record<string, unknown>> = items
+        .filter((it) => it.id != null && Number(deliveryQuantities[it.id] ?? 0) > 0)
+        .map((it) => {
+          const soItemId = it.id!;
           const tr = lineTracking[soItemId] ?? {};
-          const serials = (tr.serial_numbers ?? []).map((s) => String(s).trim()).filter(Boolean);
           const lineQty = Number(deliveryQuantities[soItemId] ?? 0);
           const allocs = lineBatchAllocationsFromRow(
             {
@@ -681,64 +664,81 @@ const OutboundSalesOrderPullEntryPage: React.FC = () => {
             },
             lineQty,
           );
-          const payload: Record<string, unknown> = {
-            id: Number(row.id),
-            warehouse_id: wh,
-            warehouse_name: whName,
-            location_id: tr.location_id != null && tr.location_id > 0 ? tr.location_id : undefined,
+          const serials = (tr.serial_numbers ?? [])
+            .map((s) => String(s).trim())
+            .filter(Boolean);
+          return {
+            sales_order_item_id: soItemId,
+            material_id: it.material_id,
+            material_code: it.material_code,
+            material_name: it.material_name,
+            material_spec: it.material_spec,
+            material_model: it.material_model,
+            partner_material_code: it.partner_material_code ?? '',
+            partner_material_name: it.partner_material_name ?? '',
+            material_unit: it.material_unit,
+            delivery_quantity: lineQty,
+            unit_price: Number(it.unit_price ?? 0),
+            tax_rate: Number(it.tax_rate ?? 0),
+            is_gift: it.is_gift ?? undefined,
+            gift_ref_unit_price: it.gift_ref_unit_price ?? undefined,
+            variant_attributes: it.variant_attributes ?? undefined,
+            customer_order_no: it.customer_order_no ?? undefined,
+            notes: it.notes ?? undefined,
+            warehouse_id: lineWarehouses[soItemId],
+            warehouse_name: warehouseOptions.find((o) => o.value === lineWarehouses[soItemId])?.name,
+            location_id:
+              tr.location_id != null && Number(tr.location_id) > 0
+                ? Number(tr.location_id)
+                : undefined,
             location_code: String(tr.location_code ?? '').trim() || undefined,
+            batch_allocations: allocs,
+            batch_number: allocs.length === 1 ? allocs[0].batchNo : undefined,
             serial_numbers: serials.length ? serials : undefined,
           };
-          if (allocs.length) {
-            payload.batch_allocations = allocs.map((a) => ({
-              batch_number: a.batchNo,
-              quantity: a.quantity,
-            }));
-            if (allocs.length === 1) payload.batch_number = allocs[0].batchNo;
-          }
-          return payload;
-        })
-        .filter(Boolean);
-
-      await warehouseApi.salesDelivery.update(String(created.delivery_id), {
-        customer_id: Number(order?.customer_id ?? 0),
-        customer_name: String(order?.customer_name ?? ''),
-        warehouse_id: headerWhId,
-        warehouse_name: whOpt?.name,
-        ...(deliveryTime?.isValid()
-          ? { delivery_time: toApiBusinessDocumentDateTime(deliveryTime) }
-          : {}),
-        deliverer_id: operatorHook.receiverId,
-        deliverer_name: operatorHook.receiverName.trim() || undefined,
-        attachments: normalizeDocumentAttachments(attachments),
-        items: updateItems,
-      });
-      invalidateMenuBadgeCounts();
+        });
+      const draft: SalesDeliveryCreateDraft = {
+        salesOrderId,
+        salesOrderCode: orderCode,
+        customerOrderNo: String(order?.customer_order_no ?? '').trim() || undefined,
+        customerId: Number(order?.customer_id ?? 0) || undefined,
+        customerName: String(order?.customer_name ?? ''),
+        customerContact: String(order?.customer_contact ?? '').trim() || undefined,
+        customerPhone: String(order?.customer_phone ?? '').trim() || undefined,
+        revenueRecognition: String(order?.revenue_recognition ?? '').trim() || undefined,
+        currencyCode: String(order?.currency_code ?? '').trim() || undefined,
+        exchangeRate:
+          order?.exchange_rate != null && Number.isFinite(Number(order.exchange_rate))
+            ? Number(order.exchange_rate)
+            : undefined,
+        shippingAddress: String(order?.shipping_address ?? '').trim() || undefined,
+        shippingMethod: String(order?.shipping_method ?? '').trim() || undefined,
+        paymentMethodCode: String(order?.payment_method_code ?? '').trim() || undefined,
+        paymentWirePercent:
+          order?.payment_wire_percent != null && Number.isFinite(Number(order.payment_wire_percent))
+            ? Number(order.payment_wire_percent)
+            : undefined,
+        paymentAcceptancePercent:
+          order?.payment_acceptance_percent != null &&
+          Number.isFinite(Number(order.payment_acceptance_percent))
+            ? Number(order.payment_acceptance_percent)
+            : undefined,
+        priceType: String(order?.price_type ?? '').trim() || undefined,
+        deliveryTime:
+          deliveryTime?.isValid() ? toApiBusinessDocumentDateTime(deliveryTime) : undefined,
+        delivererId: operatorHook.receiverId ?? undefined,
+        delivererName: operatorHook.receiverName.trim() || undefined,
+        notes: notes.trim() || undefined,
+        attachments: attachments.length ? attachments : undefined,
+        items: draftItems,
+      };
       clearDraft();
-      if (mode === 'confirm') {
-        navigateLeavingPullEntry(
-          navigate,
-          listPath,
-          pullEntryTabKey(location.pathname, location.search),
-          {
-            outboundDirectConfirm: {
-              id: Number(created.delivery_id),
-              outbound_type: 'sales_delivery',
-            },
-          },
-        );
-      } else {
-        messageApi.success(
-          created.message ||
-            t('app.kuaizhizao.warehouseOutbound.entry.draftDeliveryCreated', {
-              code: created.delivery_code ? `：${created.delivery_code}` : '',
-            }),
-        );
-        leavePage();
-      }
-    } catch (e: unknown) {
-      const err = e as { message?: string; response?: { data?: { detail?: string } } };
-      messageApi.error(err?.message || err?.response?.data?.detail || t('common.saveFailed'));
+      navigateLeavingPullEntry(
+        navigate,
+        salesDeliveryCreatePath(listPath),
+        pullEntryTabKey(location.pathname, location.search),
+        { salesDeliveryCreateDraft: draft },
+      );
     } finally {
       setSubmitting(false);
     }
@@ -758,11 +758,8 @@ const OutboundSalesOrderPullEntryPage: React.FC = () => {
             <Button disabled={submitting || loading} onClick={leavePage}>
               {t('common.cancel')}
             </Button>
-            <Button loading={submitting} disabled={loading} onClick={() => void submit('draft')}>
+            <Button type="primary" loading={submitting} disabled={loading} onClick={() => void submit()}>
               {t('app.kuaizhizao.warehouseOutbound.action.generateDraft')}
-            </Button>
-            <Button type="primary" loading={submitting} disabled={loading} onClick={() => void submit('confirm')}>
-              {t('app.kuaizhizao.warehouseOutbound.action.confirmOutbound')}
             </Button>
           </Space>
         </>

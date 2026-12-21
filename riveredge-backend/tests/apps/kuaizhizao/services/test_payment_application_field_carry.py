@@ -17,6 +17,17 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+@pytest.fixture(autouse=True)
+def _no_department_membership_check():
+    """单测无 DB：跳过「部门须在人员任职范围内」的服务端校验。"""
+    with patch(
+        "core.services.user.user_department_assignment_service."
+        "UserDepartmentAssignmentService.assert_user_department_membership",
+        new=AsyncMock(return_value=None),
+    ):
+        yield
+
+
 from apps.kuaizhizao.schemas.payment_application import (
     PaymentApplicationCreate,
     PaymentApplicationLineResponse,

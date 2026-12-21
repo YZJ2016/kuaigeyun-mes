@@ -9,7 +9,7 @@
  */
 
 import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
-import { rowActionKind, rowActionOpenWorkbench } from '../../../../../components/uni-action';
+import { rowActionKind } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -1121,19 +1121,6 @@ const ReworkOrdersPage: React.FC = () => {
             {t('app.kuaizhizao.reworkOrder.actionSubmit')}
           </Button>
         ) : null,
-        ['multi_signoff', 'inventory_verify'].includes(String(record.business_type || '')) &&
-        !['draft', '草稿', 'DRAFT'].includes(String(record.status || '')) ? (
-          <Button
-            key="workbench"
-            {...rowActionOpenWorkbench()}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (record.id != null) {
-                navigate(`/apps/kuaizhizao/production-execution/rework-orders/${record.id}/workbench`);
-              }
-            }}
-          />
-        ) : null,
         reworkCapabilityAllowed(record, 'release') ? (
           <Button
             key="release"
@@ -1281,6 +1268,24 @@ const ReworkOrdersPage: React.FC = () => {
       messageApi.error(t('app.kuaizhizao.reworkOrder.loadDetailFailed'));
     }
   };
+
+  /** 旧会签工作台地址 /rework-orders/:id/workbench：不再进工作台，改开对应返工单详情 */
+  const workbenchRouteMatch = location.pathname.match(/\/rework-orders\/(\d+)\/workbench$/);
+  const workbenchRouteId = workbenchRouteMatch ? Number(workbenchRouteMatch[1]) : null;
+  const legacyWorkbenchHandledRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      workbenchRouteId == null ||
+      !Number.isFinite(workbenchRouteId) ||
+      workbenchRouteId <= 0 ||
+      legacyWorkbenchHandledRef.current === workbenchRouteId
+    ) {
+      return;
+    }
+    legacyWorkbenchHandledRef.current = workbenchRouteId;
+    void handleDetail({ id: workbenchRouteId } as ReworkOrder);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workbenchRouteId]);
 
   const loadReworkIntoForm = async (record: ReworkOrder) => {
     setFormPageLoading(true);

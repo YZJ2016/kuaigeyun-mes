@@ -20,7 +20,8 @@ import { workGroupApi } from '../../../services/factory';
 import {
   buildMasterCrudActiveValueEnum,
   buildMasterCrudActiveStatusColumn,
-  MASTER_CRUD_PINNED_ACTIVE_FIELD,
+  masterAuditExportCells,
+
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
   masterCrudCreatedUpdatedColumns,
@@ -46,7 +47,7 @@ import {
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { importInChunksViaPerItemCreate } from '../../../../../utils/chunkedBulkImport';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 const WorkGroupsPage: React.FC = () => {
   const { t, i18n } = useTranslation();
@@ -413,18 +414,21 @@ const WorkGroupsPage: React.FC = () => {
         t('common.remark'),
         t('field.workGroup.members'),
         t('common.status'),
-        t('common.createdAt'),
+        t('common.updatedBy'),
+        t('common.updatedAt'),
       ];
       const csvRows: string[] = [headers.join(',')];
 
       exportData.forEach((item) => {
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
         const row = [
           item.code || '',
           item.name || '',
           item.description || '',
           formatMembersSummary(item),
           item.isActive ? t('common.enabled') : t('common.disabled'),
-          item.createdAt ? formatDateTimeBySiteSetting(item.createdAt) : '',
+          audit.operator,
+          audit.time,
         ];
         csvRows.push(
           row.map((cell) => {

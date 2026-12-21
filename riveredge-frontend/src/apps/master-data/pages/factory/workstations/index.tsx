@@ -25,7 +25,8 @@ import {
 import {
   buildMasterCrudActiveValueEnum,
   buildMasterCrudActiveStatusColumn,
-  MASTER_CRUD_PINNED_ACTIVE_FIELD,
+  masterAuditExportCells,
+
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
   masterCrudCreatedUpdatedColumns,
@@ -53,7 +54,7 @@ import {
 } from '../../../hooks/useMasterDataBatchSetActive';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 /**
  * 工位管理列表页面组件
@@ -499,22 +500,17 @@ const WorkstationsPage: React.FC = () => {
       }
 
       // 构建 CSV 内容
-      const headers = [t('app.master-data.workstations.code'), t('app.master-data.workstations.name'), t('app.master-data.workstations.productionLineName'), t('common.remark'), t('common.status'), t('common.createdAt')];
+      const headers = [t('app.master-data.workstations.code'), t('app.master-data.workstations.name'), t('app.master-data.workstations.productionLineName'), t('common.remark'), t('common.status'), t('common.updatedBy'), t('common.updatedAt')];
       const rows = exportData.map(item => {
-        const productionLine = productionLines.find(p => p.id === item.productionLineId);
-        const plLabel =
-          item.productionLineCode != null && item.productionLineName != null
-            ? `${item.productionLineCode}(${item.productionLineName})`
-            : productionLine
-              ? `${productionLine.code}(${productionLine.name})`
-              : '';
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
         return [
           item.code || '',
           item.name || '',
-          plLabel,
+          formatProductionLineDisplay(item),
           item.description || '',
           item.isActive ? t('common.enabled') : t('common.disabled'),
-          item.createdAt ? formatDateTimeBySiteSetting(item.createdAt) : '',
+          audit.operator,
+          audit.time,
         ];
       });
 

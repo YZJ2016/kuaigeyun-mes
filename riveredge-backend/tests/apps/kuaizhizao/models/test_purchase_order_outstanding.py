@@ -41,14 +41,26 @@ def test_compute_po_item_received_outstanding_subtracts_confirmed_returns():
     assert outstanding == Decimal("1")
 
 
-def test_compute_po_item_received_outstanding_caps_received_by_ordered():
+def test_compute_po_item_received_outstanding_over_receipt_not_capped():
+    # 超收时已到货如实反映净入库，不按订购数截断
     received, outstanding = compute_po_item_received_outstanding(
         Decimal("5"),
         Decimal("8"),
         Decimal("0"),
     )
-    assert received == Decimal("5")
+    assert received == Decimal("8")
     assert outstanding == Decimal("0")
+
+
+def test_compute_po_item_received_outstanding_negative_net_floors_at_zero():
+    # 净入库为负（退货多于入库）时已到货为 0，未到货仍按订购数
+    received, outstanding = compute_po_item_received_outstanding(
+        Decimal("5"),
+        Decimal("2"),
+        Decimal("4"),
+    )
+    assert received == Decimal("0")
+    assert outstanding == Decimal("5")
 
 
 def test_validate_purchase_receipt_tolerance_reports_confirmed_and_pending_parts():

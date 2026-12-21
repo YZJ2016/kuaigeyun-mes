@@ -66,6 +66,11 @@ import {
 import { downloadRecordsAsXlsx } from '../../../../utils/exportRecordsXlsx';
 import { todaySiteDateString } from '../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../components/page-help-wiki';
+const GL_ACCOUNT_DICTIONARY_CODES = new Set([
+  'FINANCE_MISC_INCOME_CATEGORY',
+  'FINANCE_MISC_EXPENSE_CATEGORY',
+]);
+
 const DataDictionaryListPage: React.FC = () => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
@@ -135,6 +140,7 @@ const DataDictionaryListPage: React.FC = () => {
   const [isEditItem, setIsEditItem] = useState(false);
   const [currentItemUuid, setCurrentItemUuid] = useState<string | null>(null);
   const [itemFormLoading, setItemFormLoading] = useState(false);
+  const currentItemExtraRef = useRef<Record<string, unknown> | null>(null);
 
   const handleCreate = () => {
     setCurrentDictionaryUuid(null);
@@ -243,6 +249,7 @@ const DataDictionaryListPage: React.FC = () => {
     setIsEditItem(false);
     setCurrentItemUuid(null);
     setItemModalVisible(true);
+    currentItemExtraRef.current = null;
     itemFormRef.current?.resetFields();
     itemFormRef.current?.setFieldsValue({
       sort_order: 0,
@@ -259,6 +266,9 @@ const DataDictionaryListPage: React.FC = () => {
       setCurrentItemUuid(record.uuid);
       setItemModalVisible(true);
       
+      const existingExtra =
+        record.extra && typeof record.extra === 'object' ? { ...record.extra } : null;
+      currentItemExtraRef.current = existingExtra;
       itemFormRef.current?.setFieldsValue({
         label: record.label,
         value: record.value,
@@ -267,6 +277,7 @@ const DataDictionaryListPage: React.FC = () => {
         icon: record.icon,
         sort_order: record.sort_order,
         is_active: record.is_active,
+        gl_account_code: existingExtra?.gl_account_code,
       });
     } catch (error: any) {
       messageApi.error(error.message || t('common.loadFailed'));
@@ -336,6 +347,16 @@ const DataDictionaryListPage: React.FC = () => {
       setItemFormLoading(true);
       const values = await itemFormRef.current?.validateFields();
       const payload = normalizeDictionaryItemFormValues(values);
+      if (GL_ACCOUNT_DICTIONARY_CODES.has(currentDictionaryForItems.code)) {
+        const gl = String(values?.gl_account_code || '').trim();
+        const mergedExtra: Record<string, unknown> = { ...(currentItemExtraRef.current || {}) };
+        if (gl) {
+          mergedExtra.gl_account_code = gl;
+        } else {
+          delete mergedExtra.gl_account_code;
+        }
+        payload.extra = Object.keys(mergedExtra).length > 0 ? mergedExtra : null;
+      }
       if (isEditItem && currentItemUuid) {
         await updateDictionaryItem(currentItemUuid, payload);
         messageApi.success(t('common.updateSuccess'));
@@ -764,6 +785,14 @@ const DataDictionaryListPage: React.FC = () => {
             label={t('field.dataDictionary.itemIcon')}
             placeholder={t('field.dataDictionary.itemIconPlaceholder')}
           />
+          {currentDictionaryForItems && GL_ACCOUNT_DICTIONARY_CODES.has(currentDictionaryForItems.code) ? (
+            <ProFormText
+              name="gl_account_code"
+              label={t('field.dataDictionary.itemGlAccountCode')}
+              placeholder={t('field.dataDictionary.itemGlAccountCodePlaceholder')}
+              fieldProps={{ maxLength: 20 }}
+            />
+          ) : null}
           <ProFormDigit
             name="sort_order"
             label={t('field.department.sortOrder')}

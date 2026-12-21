@@ -99,6 +99,45 @@ class UserDepartmentAssignmentService:
         return [by_id[i] for i in ids if i in by_id]
 
     @staticmethod
+    async def assert_user_department_membership(
+        tenant_id: int,
+        user_id: Optional[int],
+        department_id: Optional[int],
+        *,
+        person_label: str,
+        department_label: str = "部门",
+    ) -> None:
+        """部门有值且人员有效时，部门须在该用户任职（主部门或兼职）范围内。"""
+        if not department_id or int(department_id) <= 0:
+            return
+        if not user_id or int(user_id) <= 0:
+            return
+        membership_ids = await UserDepartmentAssignmentService.list_membership_department_ids(
+            tenant_id, int(user_id)
+        )
+        if int(department_id) in membership_ids:
+            return
+        dept = await Department.filter(
+            tenant_id=tenant_id,
+            id=int(department_id),
+            deleted_at__isnull=True,
+        ).first()
+        user = await User.filter(
+            id=int(user_id),
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        ).first()
+        dept_name = (dept.name or str(department_id)) if dept else str(department_id)
+        user_name = (
+            (user.full_name or user.username)
+            if user
+            else str(user_id)
+        )
+        raise ValidationError(
+            f"{department_label}「{dept_name}」不在{person_label}「{user_name}」的任职部门范围内"
+        )
+
+    @staticmethod
     async def list_users_in_departments(tenant_id: int, department_ids: List[int]) -> List[int]:
         """任职表或主 FK 归属上述任一部门的有效用户 id（未删除且启用）。"""
         dept_ids = [int(d) for d in department_ids if d is not None and int(d) > 0]

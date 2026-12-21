@@ -151,6 +151,297 @@ def _bom_effective_filter(as_of_date: Optional[datetime]):
     )
 
 
+def _dt_naive(v: Any) -> Any:
+    """比较前去掉 tzinfo：与 DB 存储/业务时间一致按本地墙钟比较。"""
+    if v is None:
+        return None
+    if getattr(v, "tzinfo", None) is not None:
+        return v.replace(tzinfo=None)
+    return v
+
+
+def _bom_row_effective_on(row: BOM, as_of_date: Optional[datetime]) -> bool:
+    """_bom_effective_filter 的内存等价判断（用于已批量取出的 BOM 行）。"""
+    if not as_of_date:
+        return True
+    as_of = _dt_naive(as_of_date)
+    eff = _dt_naive(getattr(row, "effective_date", None))
+    exp = _dt_naive(getattr(row, "expiry_date", None))
+    if eff is not None and eff > as_of:
+        return False
+    if exp is not None and exp < as_of:
+        return False
+    return True
+
+
+def _bom_row_matches_header(row: BOM, header: BOM, material_id: int) -> bool:
+    """bom_component_lines_filter 的内存等价判断。"""
+    if int(row.material_id) != int(material_id):
+        return False
+    if header.bom_code:
+        if (row.bom_code or None) != header.bom_code:
+            return False
+        if header.version:
+            return (row.version or None) == header.version
+        return True
+    return (row.version or None) == header.version
+
+
+class MrpBomLayerCache:
+    """
+    需求计算按层批量取数缓存。
+
+    物料行、BOM 行、工艺路线按「层」一次批量取回后复用；
+    未预取的键回落到与原先一致的单条查询，保证语义不变。
+    """
+
+    def __init__(self, tenant_id: int):
+        self.tenant_id = tenant_id
+        # 物料行：与 explode/get_material_source_type 一致，不按 deleted_at 过滤
+        self._materials: Dict[int, Optional["Material"]] = {}
+        # 每个父件的全部未删除 BOM 行（含各版本明细行），按 id 排序
+        self._bom_rows: Dict[int, List[BOM]] = {}
+        # 批量解析后的生效工艺路线（None=未批量解析）
+        self._route_by_material: Optional[Dict[int, Any]] = None
+
+    def seed_materials(self, materials: Any) -> None:
+        for m in materials or []:
+            if m is not None and getattr(m, "id", None) is not None:
+                self._materials[int(m.id)] = m
+
+    async def get_material(self, material_id: int) -> Optional["Material"]:
+        mid = int(material_id)
+        if mid not in self._materials:
+            from apps.master_data.models.material import Material
+
+            self._materials[mid] = await Material.get_or_none(
+                tenant_id=self.tenant_id, id=mid
+            )
+        return self._materials[mid]
+
+    async def load_materials(self, material_ids: Any) -> None:
+        missing = [
+            int(m) for m in dict.fromkeys(int(x) for x in material_ids if x is not None)
+            if int(m) not in self._materials
+        ]
+        if not missing:
+            return
+        from apps.master_data.models.material import Material
+
+        rows = await Material.filter(tenant_id=self.tenant_id, id__in=missing).all()
+        for m in rows:
+            self._materials[int(m.id)] = m
+        for mid in missing:
+            self._materials.setdefault(mid, None)
+
+    async def load_bom_rows(self, material_ids: Any) -> None:
+        missing = [
+            int(m) for m in dict.fromkeys(int(x) for x in material_ids if x is not None)
+            if int(m) not in self._bom_rows
+        ]
+        if not missing:
+            return
+        rows = await BOM.filter(
+            tenant_id=self.tenant_id,
+            material_id__in=missing,
+            deleted_at__isnull=True,
+        ).order_by("id").all()
+        for r in rows:
+            self._bom_rows.setdefault(int(r.material_id), []).append(r)
+        for mid in missing:
+            self._bom_rows.setdefault(mid, [])
+
+    async def bom_rows(self, material_id: int) -> List[BOM]:
+        mid = int(material_id)
+        if mid not in self._bom_rows:
+            await self.load_bom_rows([mid])
+        return self._bom_rows[mid]
+
+    async def load_level(self, material_ids: Any) -> None:
+        """同层一次取回：本层物料行 + 本层 BOM 行 + 子件物料行。"""
+        ids = [int(m) for m in dict.fromkeys(int(x) for x in material_ids if x is not None)]
+        if not ids:
+            return
+        await self.load_materials(ids)
+        await self.load_bom_rows(ids)
+        component_ids = {
+            int(r.component_id)
+            for rows in self._bom_rows.values()
+            for r in rows
+            if getattr(r, "component_id", None)
+        }
+        await self.load_materials(component_ids)
+
+    async def get_component(self, bom_item: BOM) -> Optional["Material"]:
+        cid = getattr(bom_item, "component_id", None)
+        if not cid:
+            return None
+        if int(cid) in self._materials:
+            return self._materials[int(cid)]
+        # 未预取（例如穿透到更深层）时沿用 FK 懒加载语义
+        try:
+            return await bom_item.component
+        except Exception:
+            return None
+
+    async def resolve_bom_for_mrp(
+        self,
+        material_id: int,
+        *,
+        only_approved: bool,
+        bom_version: Optional[str],
+        use_default_bom: bool,
+        material_bom_versions: Optional[Dict[int, str]],
+        as_of_date: Optional[datetime],
+        apply_global_version: bool = True,
+        version_context: bool = False,
+        bom_id: Optional[int] = None,
+    ) -> Optional[BOM]:
+        """material_source_helper._get_bom_for_material 的批量等价实现。"""
+        mid = int(material_id)
+        versions = material_bom_versions or {}
+        version = versions.get(mid) or versions.get(str(mid))
+        if not version and apply_global_version:
+            version = bom_version
+
+        if bom_id and apply_global_version:
+            anchored = await BOM.get_or_none(
+                id=bom_id,
+                tenant_id=self.tenant_id,
+                material_id=mid,
+                deleted_at__isnull=True,
+            )
+            if anchored is None:
+                raise NotFoundError(
+                    f"快照 BOM 不存在或已删除: bom_id={bom_id}, material_id={mid}"
+                )
+            return anchored
+
+        rows = [r for r in await self.bom_rows(mid) if _bom_row_effective_on(r, as_of_date)]
+        if only_approved:
+            rows = [r for r in rows if r.approval_status == "approved"]
+
+        if version:
+            hit = next((r for r in rows if (r.version or None) == version), None)
+            if hit is None:
+                raise NotFoundError(
+                    f"物料 {mid} 指定 BOM 版本 \"{version}\" 不存在或未审核"
+                )
+            return hit
+        if use_default_bom or version_context:
+            hit = next((r for r in rows if r.is_default), None)
+            if hit is not None:
+                return hit
+            return max(
+                rows,
+                key=lambda r: (_dt_naive(r.created_at) or datetime.min, r.id),
+                default=None,
+            )
+        return max(
+            rows,
+            key=lambda r: (r.version or "", _dt_naive(r.created_at) or datetime.min, r.id),
+            default=None,
+        )
+
+    async def resolve_bom_for_helper(
+        self,
+        material_id: int,
+        *,
+        only_approved: bool = True,
+        version: Optional[str] = None,
+        use_default: bool = False,
+        as_of_date: Optional[datetime] = None,
+        strict_version: bool = False,
+        bom_id: Optional[int] = None,
+    ) -> Optional[BOM]:
+        """get_bom_by_material_id 的批量等价实现。"""
+        mid = int(material_id)
+        if bom_id:
+            anchored = await BOM.get_or_none(
+                id=bom_id,
+                tenant_id=self.tenant_id,
+                material_id=mid,
+                deleted_at__isnull=True,
+            )
+            if anchored is None:
+                raise NotFoundError(
+                    f"快照 BOM 不存在或已删除: bom_id={bom_id}, material_id={mid}"
+                )
+            return anchored
+
+        rows = [r for r in await self.bom_rows(mid) if _bom_row_effective_on(r, as_of_date)]
+        if only_approved:
+            rows = [r for r in rows if r.approval_status == "approved"]
+
+        def _default_or_latest() -> Optional[BOM]:
+            hit = next((r for r in rows if r.is_default), None)
+            if hit is not None:
+                return hit
+            return max(
+                rows,
+                key=lambda r: (_dt_naive(r.created_at) or datetime.min, r.id),
+                default=None,
+            )
+
+        if version:
+            hit = next((r for r in rows if (r.version or None) == version), None)
+            if not hit and strict_version:
+                raise ValidationError(
+                    f"物料 {mid} 指定 BOM 版本 \"{version}\" 不存在或未审核"
+                )
+            if not hit and use_default is False:
+                hit = _default_or_latest()
+            return hit
+        if use_default:
+            return _default_or_latest()
+        return max(
+            rows,
+            key=lambda r: (r.version or "", _dt_naive(r.created_at) or datetime.min, r.id),
+            default=None,
+        )
+
+    async def component_lines(
+        self,
+        header: BOM,
+        material_id: int,
+        *,
+        only_approved: bool,
+        as_of_date: Optional[datetime] = None,
+    ) -> List[BOM]:
+        """指定版本下的子件行（与 bom_component_lines_filter + 排序一致）。"""
+        rows = await self.bom_rows(material_id)
+        out = [r for r in rows if _bom_row_matches_header(r, header, material_id)]
+        out = [r for r in out if _bom_row_effective_on(r, as_of_date)]
+        if only_approved:
+            out = [r for r in out if r.approval_status == "approved"]
+        out.sort(key=lambda r: ((r.priority or 0), r.id))
+        return out
+
+    async def preload_process_routes(self, material_ids: Any) -> None:
+        from apps.master_data.services.material_product_process_service import (
+            MaterialProductProcessService,
+        )
+
+        self._route_by_material = (
+            await MaterialProductProcessService.resolve_process_routes_for_materials(
+                self.tenant_id,
+                [int(m) for m in dict.fromkeys(int(x) for x in material_ids if x is not None)],
+            )
+        )
+
+    async def resolve_process_route(self, material_id: int) -> Any:
+        from apps.master_data.services.material_product_process_service import (
+            MaterialProductProcessService,
+        )
+
+        mid = int(material_id)
+        if self._route_by_material is not None and mid in self._route_by_material:
+            return self._route_by_material[mid]
+        return await MaterialProductProcessService.resolve_process_route_for_material(
+            self.tenant_id, mid
+        )
+
+
 async def get_bom_by_material_id(
     tenant_id: int,
     material_id: int,

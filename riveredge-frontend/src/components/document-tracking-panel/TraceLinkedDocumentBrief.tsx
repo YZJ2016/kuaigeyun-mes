@@ -52,6 +52,10 @@ async function loadWorkOrderApi() {
   const { workOrderApi } = await import('../../apps/kuaizhizao/services/production');
   return workOrderApi;
 }
+async function loadOutsourceOrderApi() {
+  const { outsourceOrderApi } = await import('../../apps/kuaizhizao/services/production');
+  return outsourceOrderApi;
+}
 async function loadPurchaseOrder(
   ...args: Parameters<typeof import('../../apps/kuaizhizao/services/purchase').getPurchaseOrder>
 ) {
@@ -386,6 +390,33 @@ async function loadBrief(documentType: string, documentId: number, t: TFunction)
         },
       ];
       return { basics, columns, rows };
+    }
+    case 'outsource_order': {
+      // 工序委外单：工序 / 产品 / 供应商 / 委外数量 / 已发数量 / 已收数量，全部读已保存字段
+      const o = (await (await loadOutsourceOrderApi()).get(String(documentId))) as Record<string, unknown>;
+      const basics: BriefModel['basics'] = [
+        { key: 'code', label: '委外单号', value: dash(o.code) },
+        { key: 'status', label: '状态', value: briefDocStatus(o.status) },
+        { key: 'operation', label: '工序', value: dash(o.operation_name ?? o.operation_code) },
+        { key: 'product', label: '产品', value: dash(o.product_name ?? o.product_code) },
+        { key: 'supplier', label: '供应商', value: dash(o.supplier_name ?? o.supplier_code) },
+        {
+          key: 'outsource_qty',
+          label: '委外数量',
+          value: o.outsource_quantity != null ? formatQuantity(o.outsource_quantity) : '—',
+        },
+        {
+          key: 'issued_qty',
+          label: '已发数量',
+          value: o.issued_batch_quantity != null ? formatQuantity(o.issued_batch_quantity) : '—',
+        },
+        {
+          key: 'received_qty',
+          label: '已收数量',
+          value: o.received_quantity != null ? formatQuantity(o.received_quantity) : '—',
+        },
+      ];
+      return { basics, columns: [], rows: [] };
     }
     case 'purchase_order': {
       const p = await loadPurchaseOrder(documentId);

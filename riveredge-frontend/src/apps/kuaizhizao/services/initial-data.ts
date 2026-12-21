@@ -150,6 +150,30 @@ export async function listInitialDocuments(
 }
 
 /**
+ * 期初库存重新过账响应
+ */
+export interface InitialInventoryRepostResponse {
+  receipt_id: number;
+  posted_count: number;
+  skipped_count: number;
+  stock_posted: boolean;
+}
+
+/**
+ * 期初库存重新过账：只补未记入即时库存的行，已记行跳过
+ */
+export async function repostInitialInventoryDocument(
+  receiptId: number
+): Promise<InitialInventoryRepostResponse> {
+  return apiRequest<InitialInventoryRepostResponse>(
+    `/apps/kuaizhizao/initial-data/inventory/documents/${receiptId}/repost`,
+    {
+      method: 'POST',
+    }
+  );
+}
+
+/**
  * 上线倒计时
  */
 export interface LaunchCountdown {

@@ -287,6 +287,10 @@ import {
   type DemandPlanWorkOrderPullLine,
 } from '../../../services/demand'
 import {
+  listProductionPlanWorkOrderPullLines,
+  type ProductionPlanWorkOrderPullLine,
+} from '../../../services/production'
+import {
   listWorkOrderPullComputations,
   getPushPreview,
   generateOrdersFromComputation,
@@ -340,7 +344,11 @@ import {
   completeDeliveryNodeDocumentLinkIfPending,
   isDeliveryCreateQuery,
 } from '../../delivery-project/shared/deliveryNodeDocumentLink'
-import { inboundProductionReturnEntryPath, inboundWorkOrderEntryPath } from '../../warehouse-management/inbound/inboundPaths'
+import {
+  inboundProductionReturnEntryPath,
+  inboundWorkOrderEntryPath,
+  PRODUCTION_RETURN_LIST_PATH,
+} from '../../warehouse-management/inbound/inboundPaths'
 import { outboundWorkOrderEntryPath } from '../../warehouse-management/outbound/outboundPaths'
 import { navigateToOutboundHubAfterBatchPicking } from '../../warehouse-management/outbound/outboundHubNavigation'
 import { WorkOrderBatchPickingModal } from './WorkOrderBatchPickingModal'
@@ -2186,6 +2194,7 @@ const WorkOrdersPage: React.FC = () => {
   const pullFromSalesOrderAction = resolveKuaizhizaoDocumentAction(t, 'work_order.pull_from_sales_order')
   const pullFromSalesForecastAction = resolveKuaizhizaoDocumentAction(t, 'work_order.pull_from_sales_forecast')
   const pullFromDemandPlanAction = resolveKuaizhizaoDocumentAction(t, 'work_order.pull_from_demand_plan')
+  const pullFromProductionPlanAction = resolveKuaizhizaoDocumentAction(t, 'work_order.pull_from_production_plan')
   const [searchParams, setSearchParams] = useSearchParams()
   const soPullFromSalesOrderDeepLinkRef = useRef<string | null>(null)
   const forecastPullDeepLinkRef = useRef<string | null>(null)
@@ -2470,19 +2479,7 @@ const WorkOrdersPage: React.FC = () => {
         if (!row?.children?.length) continue
         const kind = row.row_kind || 'work_order'
         if (kind === WORK_ORDER_GROUP_ROW_KIND && !isBomTreeWorkOrderGroup(row)) continue
-        // 拆分行 / 带更深子树的主工单：保留用户展开，避免二次拆分后孙单被收起
-        if (kind === 'split') {
-          next.add(sk)
-          continue
-        }
-        if (kind === 'work_order') {
-          const onlySplitReworkOutsource = row.children.every((c) => {
-            const ck = c.row_kind || 'work_order'
-            return ck === 'split' || ck === 'rework' || ck === 'outsource'
-          })
-          const hasDeeperTree = row.children.some((c) => (c.children?.length ?? 0) > 0)
-          if (onlySplitReworkOutsource && !hasDeeperTree) continue
-        }
+        // 拆分行 / 已拆分子行的主工单：保留用户展开，刷新（含开工后）不收起
         next.add(sk)
       }
       return [...next]
@@ -2923,6 +2920,8 @@ const WorkOrdersPage: React.FC = () => {
     /** 从销售订单加载时写入，提交时带出 MTO 与销售订单快照 */
     salesOrderRef?: { id: number; code?: string; name?: string }
     demandItemId?: number
+    /** 从生产计划带入时写入，提交时回写计划明细来源 */
+    productionPlanItemId?: number
     forecastRef?: {
       sales_forecast_id?: number
       sales_forecast_item_id?: number
@@ -3222,6 +3221,9 @@ const WorkOrdersPage: React.FC = () => {
       quantity: first.quantity,
       ...(productSourceData.demandItemId
         ? { demand_item_id: productSourceData.demandItemId }
+        : {}),
+      ...(productSourceData.productionPlanItemId
+        ? { production_plan_item_id: productSourceData.productionPlanItemId }
         : {}),
       variant_attributes: first.variant_attributes != null
         ? (typeof first.variant_attributes === 'string'
@@ -4583,6 +4585,87 @@ const WorkOrdersPage: React.FC = () => {
   const openCreateFromDemandPlan = useCallback(() => {
     pullFromDemandPlanQuery.openModal()
   }, [pullFromDemandPlanQuery])
+
+  const isPullProductionPlanWorkOrderLineSelectable = useCallback(
+    (record: ProductionPlanWorkOrderPullLine) => Number(record.remaining_quantity ?? 0) > 0,
+    [],
+  )
+
+  const fillWorkOrderFromProductionPlanLine = useCallback(
+    async (line: ProductionPlanWorkOrderPullLine) => {
+      const materialId = Number(line.material_id)
+      if (!Number.isFinite(materialId) || materialId <= 0) {
+        messageApi.warning(
+          t('app.kuaizhizao.demandComputation.selectSource', {
+            source: pullFromProductionPlanAction.sourceLabel,
+          }),
+        )
+        return
+      }
+      const qty = Number(line.remaining_quantity ?? 0)
+      if (qty <= 0) {
+        messageApi.warning(t('app.kuaizhizao.workOrder.pull.computationUnavailable'))
+        return
+      }
+      handleCreate()
+      const mats = await resolveMaterialFormReference(KUAIZHIZAO_DOC_HOST.workOrder, [materialId])
+      if (mats.length) mergeProductCache(mats)
+      const planItemId = Number(line.production_plan_item_id ?? line.id)
+      const deliveryRaw = line.required_date ?? line.plan_date
+      const deliveryDate = deliveryRaw ? String(deliveryRaw).slice(0, 10) : undefined
+      setProductSourceData({
+        type: 'production_plan',
+        materials: mats,
+        items: [{ productId: materialId, quantity: qty, deliveryDate }],
+        productionPlanItemId: planItemId > 0 ? planItemId : undefined,
+      })
+    },
+    [handleCreate, mergeProductCache, messageApi, pullFromProductionPlanAction.sourceLabel, t],
+  )
+
+  const pullFromProductionPlanQuery = useUniPullQuery<ProductionPlanWorkOrderPullLine>({
+    rowKey: 'id',
+    selectionType: 'radio',
+    scopeOptions: pullFromWorkOrderScopeOptions,
+    defaultScope: 'pushable',
+    loadData: async (params) => {
+      try {
+        const { scope } = params
+        const listRes = await listProductionPlanWorkOrderPullLines({
+          ...toUniPullQueryHttpParams(params),
+          pullable_only: isPullableScope(scope),
+        })
+        return { data: listRes?.data ?? [], total: listRes?.total ?? 0 }
+      } catch (error: unknown) {
+        messageApi.error(
+          getApiErrorMessage(error, t('app.kuaizhizao.workOrder.pull.demandPlanLinesLoadFailed')),
+        )
+        return { data: [], total: 0 }
+      }
+    },
+    isRowDisabled: (record) => !isPullProductionPlanWorkOrderLineSelectable(record),
+    onConfirm: async (keys, rows) => {
+      const selected = rows.find(
+        (row) =>
+          keys.some((k) => String(k) === String(row.id)) &&
+          isPullProductionPlanWorkOrderLineSelectable(row),
+      )
+      if (!selected) {
+        messageApi.warning(
+          t('app.kuaizhizao.demandComputation.selectSource', {
+            source: pullFromProductionPlanAction.sourceLabel,
+          }),
+        )
+        return
+      }
+      pullFromProductionPlanQuery.closeModal()
+      await fillWorkOrderFromProductionPlanLine(selected)
+    },
+  })
+
+  const openCreateFromProductionPlan = useCallback(() => {
+    pullFromProductionPlanQuery.openModal()
+  }, [pullFromProductionPlanQuery])
 
   const pullFromSalesForecastQuery = useUniPullQuery<PullSalesForecastWorkOrderLine>({
     rowKey: 'id',
@@ -7856,7 +7939,7 @@ const WorkOrdersPage: React.FC = () => {
         messageApi.warning(t('app.kuaizhizao.warehouseInbound.pull.productionReturn.selectLinesFirst'))
         return
       }
-      const entryPath = inboundProductionReturnEntryPath(toolbarPushPreviewWorkOrderId)
+      const entryPath = inboundProductionReturnEntryPath(toolbarPushPreviewWorkOrderId, PRODUCTION_RETURN_LIST_PATH)
       const draftKey = buildDocumentCreateDraftKey('kuaizhizao:inbound-production-return-pull', entryPath, '')
       setDocumentFormDraft(draftKey, {
         pickingId: toolbarPushReturnPickingId,
@@ -11122,6 +11205,11 @@ const WorkOrdersPage: React.FC = () => {
                     actionKey: 'work_order.pull_from_demand_plan',
                     onClick: openCreateFromDemandPlan,
                   },
+                  {
+                    key: 'pull-from-production-plan',
+                    actionKey: 'work_order.pull_from_production_plan',
+                    onClick: openCreateFromProductionPlan,
+                  },
                 ]),
                 { type: 'divider', key: 'copy-selected-divider' },
                 {
@@ -11467,6 +11555,65 @@ const WorkOrdersPage: React.FC = () => {
         scopeOptions={pullFromDemandPlanQuery.scopeOptions}
         scope={pullFromDemandPlanQuery.scope}
         onScopeChange={pullFromDemandPlanQuery.handleScopeChange}
+        okText={t('app.kuaizhizao.workOrder.pull.okCreateWorkOrder')}
+      />
+
+      <UniPullQueryModal<ProductionPlanWorkOrderPullLine>
+        open={pullFromProductionPlanQuery.open}
+        title={pullFromProductionPlanAction.label}
+        onCancel={pullFromProductionPlanQuery.closeModal}
+        onOk={pullFromProductionPlanQuery.handleConfirm}
+        rowKey="id"
+        width={MODAL_CONFIG.PULL_QUERY_WIDTH}
+        columns={[
+          {
+            title: t('app.kuaizhizao.demandComputation.pull.colPlanDate'),
+            dataIndex: 'plan_date',
+            width: 112,
+            render: (v) => (v ? formatBusinessDateOnly(String(v)) : '-'),
+          },
+          { title: t('app.kuaizhizao.planReports.colPlanCode'), dataIndex: 'plan_code', width: 148, ellipsis: true },
+          { title: t('app.kuaizhizao.workOrder.colPlanName'), dataIndex: 'plan_name', width: 160, ellipsis: true },
+          buildPullQueryMaterialIdentityColumn<ProductionPlanWorkOrderPullLine>(t),
+          {
+            title: t('app.kuaizhizao.warehouseOutbound.pull.colOrderQty'),
+            dataIndex: 'quantity',
+            width: 100,
+            align: 'right' as const,
+            render: formatQuantity,
+          },
+          {
+            title: t('app.kuaizhizao.demandComputation.pull.colTransferredQty'),
+            dataIndex: 'transferred_quantity',
+            width: 112,
+            align: 'right' as const,
+            render: formatQuantity,
+          },
+        ]}
+        dataSource={pullFromProductionPlanQuery.dataSource}
+        loading={pullFromProductionPlanQuery.loading}
+        confirmLoading={pullFromProductionPlanQuery.confirmLoading}
+        selectionType={pullFromProductionPlanQuery.selectionType}
+        selectedRowKeys={pullFromProductionPlanQuery.selectedRowKeys}
+        selectedRows={pullFromProductionPlanQuery.selectedRows}
+        onSelectedRowKeysChange={pullFromProductionPlanQuery.handleSelectedRowKeysChange}
+        isRowDisabled={pullFromProductionPlanQuery.isRowDisabled}
+        searchDraft={pullFromProductionPlanQuery.searchDraft}
+        onSearchDraftChange={pullFromProductionPlanQuery.setSearchDraft}
+        onSearchApply={pullFromProductionPlanQuery.handleSearchApply}
+        onSearchClear={pullFromProductionPlanQuery.handleSearchClear}
+        appliedKeyword={pullFromProductionPlanQuery.appliedKeyword}
+        searchPlaceholder={t('app.kuaizhizao.demandComputation.searchDemandPlaceholder')}
+        getRowLabel={(row) =>
+          [row.plan_code, row.material_code, row.material_name].filter(Boolean).join(' ')
+        }
+        page={pullFromProductionPlanQuery.page}
+        pageSize={pullFromProductionPlanQuery.pageSize}
+        total={pullFromProductionPlanQuery.total}
+        onPageChange={pullFromProductionPlanQuery.handlePageChange}
+        scopeOptions={pullFromProductionPlanQuery.scopeOptions}
+        scope={pullFromProductionPlanQuery.scope}
+        onScopeChange={pullFromProductionPlanQuery.handleScopeChange}
         okText={t('app.kuaizhizao.workOrder.pull.okCreateWorkOrder')}
       />
 

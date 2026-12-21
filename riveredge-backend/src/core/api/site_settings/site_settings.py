@@ -437,6 +437,18 @@ async def create_subtenant_from_site_settings(
     if not bool(getattr(current_user, "is_tenant_admin", False)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅组织管理员可创建分支组织")
 
+    # 体验账户创建分支组织不得带出管理员账号
+    from infra.domain.security.reserved_username import is_system_managed_tenant_username
+
+    is_guest_operator = is_system_managed_tenant_username(
+        getattr(current_user, "username", "") or ""
+    )
+    if is_guest_operator and data.admin_account is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="体验账户创建分支组织不能指定管理员账号",
+        )
+
     current_tenant = await Tenant.get_or_none(id=tenant_id)
     if not current_tenant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="当前组织不存在")
@@ -480,7 +492,10 @@ async def create_subtenant_from_site_settings(
     from infra.domain.tenant_context import with_tenant
 
     try:
-        if data.admin_account is not None:
+        if is_guest_operator:
+            # 体验账户创建的分支组织不带出管理员账号
+            pass
+        elif data.admin_account is not None:
             admin = data.admin_account
             async with with_tenant(tenant.id, reason="创建分支组织管理员账号"):
                 await user_service.create_user(

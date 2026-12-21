@@ -391,6 +391,14 @@ import {
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
 /** 用户列表：对接系统管理-用户管理-帐户管理（/core/users） */
 import { resolveUserDisplay, searchUserDisplay, type User } from '../../../../../services/user';
+import {
+  PurchaseDepartmentFormField,
+  filterPurchaseDepartmentOptionsByMembershipUuids,
+  resolveDepartmentOnPersonChange,
+  usePurchaseDepartmentOptions,
+  type PersonMembershipDepartment,
+  type PurchaseDepartmentOption,
+} from '../../purchase-management/shared/PurchaseDepartmentFormField';
 import { useGlobalStore } from '../../../../../stores';
 import { displayItemsToUsers, normalizeUserDisplayName } from '../../../../../utils/userDisplay';
 import {
@@ -613,7 +621,10 @@ const SALES_CONTRACT_RESOURCE = 'kuaizhizao:sales-contract';
 const SALES_ORDER_CREATE_PATH = `${SALES_ORDER_LIST_PATH}/new`;
 
 /** 归属业务员：每次远端 20 条；已选名称用单据上保存的姓名，不改成目录里的新姓名。 */
-const SalesOrderSalesmanField: React.FC = () => {
+const SalesOrderSalesmanField: React.FC<{
+  departmentOptions: PurchaseDepartmentOption[];
+  onMembershipChange: (membershipUuids: string[] | null) => void;
+}> = ({ departmentOptions, onMembershipChange }) => {
   const { t } = useTranslation();
   const form = AntForm.useFormInstance();
   const salesmanId = AntForm.useWatch('salesman_id', form);
@@ -623,6 +634,8 @@ const SalesOrderSalesmanField: React.FC = () => {
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const salesmanIdRef = useRef(salesmanId);
   const salesmanNameRef = useRef(salesmanName);
+  /** user id → 任职部门（searchUserDisplay / resolveUserDisplay 带出） */
+  const membershipsByIdRef = useRef<Map<number, PersonMembershipDepartment[]>>(new Map());
   salesmanIdRef.current = salesmanId;
   salesmanNameRef.current = salesmanName;
 
@@ -634,6 +647,12 @@ const SalesOrderSalesmanField: React.FC = () => {
         page_size: 20,
         is_active: true,
         keyword: keyword.trim() || undefined,
+      });
+      (res.items || []).forEach((user) => {
+        membershipsByIdRef.current.set(
+          Number(user.id),
+          user.membership_departments ?? [],
+        );
       });
       const next = (res.items || []).map((user) => ({
         value: Number(user.id),
@@ -648,6 +667,12 @@ const SalesOrderSalesmanField: React.FC = () => {
           else next.unshift({ value: sid, label: snapshot });
         } else if (!existing) {
           const resolved = await resolveUserDisplay({ user_ids: [sid] });
+          if (resolved[0]) {
+            membershipsByIdRef.current.set(
+              sid,
+              resolved[0].membership_departments ?? [],
+            );
+          }
           const label = normalizeUserDisplayName(
             resolved[0]?.full_name || resolved[0]?.label || resolved[0]?.username,
           );
@@ -691,6 +716,26 @@ const SalesOrderSalesmanField: React.FC = () => {
           }}
           onChange={(_val, opt: { label?: string }) => {
             form.setFieldsValue({ salesman_name: opt?.label });
+            const uid = Number(_val);
+            const memberships =
+              Number.isFinite(uid) && uid > 0
+                ? membershipsByIdRef.current.get(uid)
+                : undefined;
+            if (Array.isArray(memberships)) {
+              // 任职限定候选：唯一任职或有主部门自动带出，无任职/多任职不默认
+              onMembershipChange(memberships.map((m) => m.uuid));
+              const resolved = resolveDepartmentOnPersonChange(
+                { membership_departments: memberships },
+                departmentOptions,
+              );
+              form.setFieldsValue({
+                department_id: resolved.department_id ?? undefined,
+                department_name: resolved.department_name ?? undefined,
+              });
+            } else {
+              // 任职未知或清空业务员：不限定候选
+              onMembershipChange(null);
+            }
           }}
         />
       </ProForm.Item>
@@ -751,6 +796,12 @@ const SalesOrdersPage: React.FC = () => {
   const pullFromSalesForecastAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_sales_forecast');
   const pullFromSalesContractAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_sales_contract');
   const pullFromSalesReviewAction = resolveKuaizhizaoDocumentAction(t, 'sales_order.pull_from_sales_review');
+  const {
+    options: salesOrderDepartmentOptions,
+    loading: salesOrderDepartmentOptionsLoading,
+  } = usePurchaseDepartmentOptions();
+  /** 业务员任职部门 uuid 集：null=不限定（未选人/未知任职） */
+  const [salesmanDeptMembershipUuids, setSalesmanDeptMembershipUuids] = useState<string[] | null>(null);
   const pullSourceQuotationIdRef = useRef<number | undefined>(undefined);
   const [pullSourceQuotationId, setPullSourceQuotationId] = useState<number | undefined>();
   const [pullSourceQuotationOptions, setPullSourceQuotationOptions] = useState<
@@ -5604,7 +5655,19 @@ const SalesOrdersPage: React.FC = () => {
           </ProForm.Item>
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
-          <SalesOrderSalesmanField />
+          <SalesOrderSalesmanField
+            departmentOptions={salesOrderDepartmentOptions}
+            onMembershipChange={setSalesmanDeptMembershipUuids}
+          />
+        </Col>
+        <Col flex="1 1 0" style={{ minWidth: 0 }}>
+          <PurchaseDepartmentFormField
+            options={filterPurchaseDepartmentOptionsByMembershipUuids(
+              salesmanDeptMembershipUuids,
+              salesOrderDepartmentOptions,
+            )}
+            loading={salesOrderDepartmentOptionsLoading}
+          />
         </Col>
         <Col flex="1 1 0" style={{ minWidth: 0 }}>
           <ProFormText

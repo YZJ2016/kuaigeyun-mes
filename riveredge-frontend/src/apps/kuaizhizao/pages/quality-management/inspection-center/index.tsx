@@ -418,7 +418,7 @@ const InspectionCenter: React.FC = () => {
     <ModuleCenterLayout
       loading={summaryLoading && !summary}
       kpiRow={<ModuleKpiRow items={kpis} />}
-      shortcutRow={<ModuleShortcutGrid items={shortcuts} />}
+      shortcutRow={<ModuleShortcutGrid items={shortcuts} singleRow />}
       actionRow={
         <ModuleActionMasonry>
           {showMasonryCard(todosLoading, qualityTodos.length > 0, masonryEmptyFallback) ? (

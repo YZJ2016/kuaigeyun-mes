@@ -1084,6 +1084,101 @@ class InitialDataService:
             return await self._list_initial_arap_documents(tenant_id, kw, skip, limit)
         raise ValidationError(f"stage 必须是之一: inventory / wip / receivables_payables")
 
+    async def repost_initial_inventory_document(
+        self,
+        tenant_id: int,
+        receipt_id: int,
+        operator_id: int = 1,
+    ) -> Dict[str, Any]:
+        """期初库存重新过账：只补未记入即时库存的行，已记行跳过（spec 424）。
+
+        幂等键与导入时一致（initial_inventory:{receipt_id}:inc:{item_id}），
+        重复调用不会重复加数量。序列号物料无序列号则整单拒绝并说明原因。
+        """
+        from apps.kuaizhizao.services.inventory_service import InventoryService
+        from apps.kuaicaiwu.services.inventory_cost_service import InventoryCostService
+
+        receipt = await PurchaseReceipt.get_or_none(
+            tenant_id=tenant_id,
+            id=int(receipt_id),
+            deleted_at__isnull=True,
+        )
+        if not receipt or str(receipt.purchase_order_code or "").strip() != "期初库存":
+            raise NotFoundError("期初库存入库单不存在")
+        items = await PurchaseReceiptItem.filter(
+            tenant_id=tenant_id, receipt_id=receipt.id
+        ).all()
+        if not items:
+            raise ValidationError("期初库存入库单没有明细，无法重新过账")
+        if not getattr(receipt, "warehouse_id", None):
+            raise ValidationError("期初库存入库单缺少仓库，无法重新过账")
+        material_ids = sorted(
+            {int(i.material_id) for i in items if getattr(i, "material_id", None)}
+        )
+        materials = await Material.filter(
+            tenant_id=tenant_id, id__in=material_ids
+        ).all() if material_ids else []
+        material_by_id = {int(m.id): m for m in materials}
+        for item in items:
+            material = material_by_id.get(int(item.material_id or 0))
+            serials = item.serial_numbers or []
+            if (
+                material is not None
+                and bool(getattr(material, "serial_managed", False))
+                and not serials
+            ):
+                label = item.material_code or item.material_name or item.material_id
+                raise ValidationError(
+                    f"物料 {label} 启用序列号管理但该入库明细未录入序列号，无法重新过账；"
+                    "请在期初库存入库单上补录序列号"
+                )
+        ledger_date = to_site_date(
+            receipt.receipt_time or resolve_business_datetime()
+        )
+        async with in_transaction():
+            newly_posted = 0
+            for item in items:
+                idem_key = f"initial_inventory:{receipt.id}:inc:{item.id}"
+                already_posted = await MaterialStockMovement.filter(
+                    tenant_id=tenant_id,
+                    idempotency_key=idem_key,
+                ).exists()
+                if already_posted:
+                    continue
+                serials = item.serial_numbers or None
+                await InventoryService.increase_stock(
+                    tenant_id=tenant_id,
+                    material_id=item.material_id,
+                    quantity=item.receipt_quantity,
+                    warehouse_id=receipt.warehouse_id,
+                    batch_no=item.batch_number or None,
+                    serial_nos=serials,
+                    source_type="initial_inventory",
+                    source_doc_id=receipt.id,
+                    source_doc_code=receipt.receipt_code,
+                    ledger_production_date=ledger_date,
+                    movement_type="purchase_receipt",
+                    to_warehouse_id=receipt.warehouse_id,
+                    to_warehouse_name=receipt.warehouse_name,
+                    remark="期初库存重新过账",
+                    idempotency_key=idem_key,
+                    location_id=getattr(item, "location_id", None),
+                    location_code=getattr(item, "location_code", None),
+                    operator_id=operator_id,
+                )
+                newly_posted += 1
+            # 期初金额记为成本（移动加权平均；重跑为不动点，不漂移）
+            if newly_posted > 0:
+                await InventoryCostService().on_purchase_receipt_confirmed(
+                    tenant_id, receipt.id
+                )
+        return {
+            "receipt_id": int(receipt.id),
+            "posted_count": newly_posted,
+            "skipped_count": len(items) - newly_posted,
+            "stock_posted": True,
+        }
+
     async def _list_initial_inventory_documents(
         self, tenant_id: int, keyword: str, skip: int, limit: int
     ) -> Dict[str, Any]:

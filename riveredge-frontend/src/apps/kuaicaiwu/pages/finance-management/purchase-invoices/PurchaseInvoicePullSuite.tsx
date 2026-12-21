@@ -137,7 +137,8 @@ export type PurchaseInvoicePullHandle = {
   openFromPurchaseReceipt: () => void;
   openFromPayable: () => void;
   openFromPartnerStatement: () => void;
-  openCreate: () => void;
+  /** 空白登记；带 copySourceId 为「复制选中单据新建」，新建页签按它取源票回填 */
+  openCreate: (copySourceId?: number) => void;
 };
 
 export type PurchaseInvoiceInboundNavState = {
@@ -219,6 +220,10 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
   const pullDraft = isPullCreateRoute
     ? readFinancePullDraft<PurchaseInvoicePullPreview>(location.state)
     : null;
+  /** 复制新建只认地址栏 copy=<源票 id>：按 id 取源票回填，不把含 dayjs 的种子塞进 location.state */
+  const copySourceId = isCreateRoute && !isPullCreateRoute
+    ? Number(new URLSearchParams(location.search).get('copy') || 0)
+    : 0;
   /** 取单填写表单在场：列表形态恒为 false（取单后跳新建页签），页签形态由是否拿到预览结果决定 */
   const pullPreviewOpen = Boolean(pullDraft);
   const leaveInvoiceFormPage = useLeaveFormTab(financeListPath(PURCHASE_INVOICE_ROUTE));
@@ -1325,6 +1330,32 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
       : [];
   }, [pullDraft, location.key]);
 
+  // 复制新建：按地址栏 copy=<源票 id> 取源票回填（每个页签只灌一次）；不带审核记录与发票号，出来的是新草稿
+  useEffect(() => {
+    const registerFormActive = isCreateRoute && !isPullCreateRoute;
+    if (!registerFormActive || !copySourceId) return;
+    if (formPageInitRef.current === location.key) return;
+    formPageInitRef.current = location.key;
+    void purchaseInvoiceService.get(copySourceId)
+      .then((source) => {
+        createForm.setFieldsValue({
+          supplier_id: source.supplier_id,
+          invoice_type: source.invoice_type,
+          tax_rate: Number(source.tax_rate ?? 13),
+          amount_input_mode: 'tax_inclusive',
+          invoice_amount: Number(source.total_amount ?? source.invoice_amount ?? 0),
+          discount_amount: Number(source.discount_amount ?? 0),
+          payment_terms_days: source.payment_terms_days ?? undefined,
+          invoice_date: dayjs(),
+          notes: source.notes ?? undefined,
+        });
+      })
+      .catch((e: unknown) => {
+        messageApi.error(resolveApiErrorMessage(e, t('common.loadFailed')));
+        leaveInvoiceFormPage();
+      });
+  }, [isCreateRoute, isPullCreateRoute, copySourceId, location.key, createForm, messageApi, t, leaveInvoiceFormPage]);
+
   useEffect(() => {
     if (!pullPreviewOpen || !pullFormInitialValues) return;
     const previewKey = `${pullPreviewKind ?? ''}:${pullPreviewSourceIds.join(',')}`;
@@ -1491,7 +1522,11 @@ function PurchaseInvoicePullSuite({ listActionRef, inboundNavState, pageMode }, 
     openFromPurchaseReceipt: () => pullFromPurchaseReceiptQuery.openModal(),
     openFromPayable: () => pullFromPayableQuery.openModal(),
     openFromPartnerStatement: () => pullFromPartnerStatementQuery.openModal(),
-    openCreate: () => navigate(financeCreatePath(PURCHASE_INVOICE_ROUTE)),
+    openCreate: (copySourceId?: number) =>
+      navigate(
+        financeCreatePath(PURCHASE_INVOICE_ROUTE)
+          + (copySourceId ? `?copy=${copySourceId}` : ''),
+      ),
   }));
 
   // 页签形态只出表单页；列表形态只出取单来源弹窗（预览成功后已跳到新建页签）

@@ -665,23 +665,32 @@ const PurchaseInvoiceList: React.FC = () => {
             createIcon={<PlusOutlined />}
             createLabel={t(`${PAGE}.createTitle`)}
             onCreate={() => openPull('openFromPurchaseReceipt')}
-            menuItems={buildKuaicaiwuPullCreateMenuItems([
+            menuItems={[
+              ...buildKuaicaiwuPullCreateMenuItems([
+                {
+                  key: 'pull-from-pr',
+                  actionKey: 'purchase_invoice.pull_from_purchase_receipt',
+                  onClick: () => openPull('openFromPurchaseReceipt'),
+                },
+                {
+                  key: 'pull-from-statement',
+                  actionKey: 'purchase_invoice.pull_from_partner_statement',
+                  onClick: () => openPull('openFromPartnerStatement'),
+                },
+                {
+                  key: 'pull-from-payable',
+                  actionKey: 'purchase_invoice.pull_from_payable',
+                  onClick: () => openPull('openFromPayable'),
+                },
+              ]),
+              { key: 'copy-divider', type: 'divider' },
               {
-                key: 'pull-from-pr',
-                actionKey: 'purchase_invoice.pull_from_purchase_receipt',
-                onClick: () => openPull('openFromPurchaseReceipt'),
+                key: 'copy-selected',
+                label: t(`${P}.copySelectedCreate`),
+                disabled: selectedRowKeys.length !== 1,
+                onClick: () => messageApi.warning(t(`${P}.detailRegisterFromSourceOnly`)),
               },
-              {
-                key: 'pull-from-statement',
-                actionKey: 'purchase_invoice.pull_from_partner_statement',
-                onClick: () => openPull('openFromPartnerStatement'),
-              },
-              {
-                key: 'pull-from-payable',
-                actionKey: 'purchase_invoice.pull_from_payable',
-                onClick: () => openPull('openFromPayable'),
-              },
-            ])}
+            ]}
           />,
         ]}
       />

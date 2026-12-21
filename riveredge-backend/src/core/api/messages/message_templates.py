@@ -396,11 +396,16 @@ async def load_preset_message_templates(
         only_codes=visible_codes,
     )
     if "haoligo" in installed_app_codes:
-        from apps.haoligo.services.haoligo_message_template_registry import (
-            load_haoligo_message_template_presets,
-        )
+        from apps.common.app_orm import app_available
 
-        count += await load_haoligo_message_template_presets(tenant_id)
+        # 定制应用可能只有前端/宿主包，后端 apps.haoligo 不在仓内：
+        # 包缺失时跳过其预设，不能让本接口整体报错。
+        if app_available("haoligo"):
+            from apps.haoligo.services.haoligo_message_template_registry import (
+                load_haoligo_message_template_presets,
+            )
+
+            count += await load_haoligo_message_template_presets(tenant_id)
     return {"created": count, "message": f"成功加载 {count} 个消息模板预设"}
 
 

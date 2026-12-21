@@ -41,6 +41,8 @@ export interface User {
     employee_number?: string | null;
   } | null;
   secondary_departments?: Array<{ uuid: string; name: string; code?: string }>;
+  /** 任职部门（主部门在前），人员显示接口带出；无任职行为空 */
+  membership_departments?: Array<{ uuid: string; name: string; is_primary?: boolean }>;
   is_active: boolean;
   is_infra_admin?: boolean;
   is_tenant_admin: boolean;
@@ -510,6 +512,12 @@ export interface UserDisplayRoleItem {
   functional_domain?: string | null;
 }
 
+export interface UserDisplayDepartmentItem {
+  uuid: string;
+  name: string;
+  is_primary?: boolean;
+}
+
 export interface UserDisplayItem {
   id: number;
   uuid: string;
@@ -522,6 +530,8 @@ export interface UserDisplayItem {
   department_uuid?: string | null;
   /** 所属部门名称（展示用） */
   department_name?: string | null;
+  /** 任职部门（主部门在前），无任职行为空 */
+  membership_departments?: UserDisplayDepartmentItem[];
   roles?: UserDisplayRoleItem[];
 }
 

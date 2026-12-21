@@ -2131,6 +2131,41 @@ async def list_work_order_outsource_options(
 
 
 @router.get(
+    "/work-orders/production-plan-pull-lines",
+    summary="Open production plan lines for work order pull",
+)
+async def list_work_order_production_plan_pull_lines(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    keyword: Optional[str] = Query(None, description="计划单号/名称/物料"),
+    production_plan_id: Optional[int] = Query(None, description="来源生产计划"),
+    pullable_only: bool = Query(True, description="仅剩余可带数量大于 0"),
+    date_from: Optional[date] = Query(None, description="计划日期起"),
+    date_to: Optional[date] = Query(None, description="计划日期止"),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+) -> Dict[str, Any]:
+    """已审核生产计划明细的工单开口行；剩余=计划数量-已关联工单计划生产数量。"""
+    from apps.kuaizhizao.services.production_plan_pull_service import (
+        list_production_plan_work_order_pull_lines,
+    )
+
+    try:
+        return await list_production_plan_work_order_pull_lines(
+            tenant_id=tenant_id,
+            skip=skip,
+            limit=limit,
+            keyword=keyword,
+            production_plan_id=production_plan_id,
+            pullable_only=pullable_only,
+            date_from=date_from,
+            date_to=date_to,
+        )
+    except BusinessLogicError as e:
+        raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.get(
     "/work-orders/outsource-operation-pull-lines",
     summary="Open work order operation lines for outsource order pull",
     dependencies=[Depends(require_read_or_display("kuaizhizao:outsource-order"))],

@@ -578,6 +578,7 @@ async def firm_planned_orders(
 )
 async def recompute_computation(
     computation_id: int = Path(..., description="计算ID"),
+    body: Optional[ExecuteComputationRequest] = Body(None, description="可选临时覆盖参数"),
     current_user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant),
 ):
@@ -585,12 +586,14 @@ async def recompute_computation(
     对已完成或失败的需求计算重新执行计算。
     会清空原计算结果明细后按原需求重新跑 MRP/LRP。
     已确认/冻结的计划订单会保留。
+    可选传入 computation_params 覆盖参数（重新计算先开参数窗后提交），仅本次执行生效。
     """
     try:
         return await computation_service.recompute_computation(
             tenant_id=tenant_id,
             computation_id=computation_id,
             operator_id=current_user.id,
+            computation_params_override=body.computation_params if body else None,
         )
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))

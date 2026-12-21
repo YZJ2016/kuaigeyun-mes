@@ -46,6 +46,8 @@ export interface DictionaryItem {
   icon?: string;
   sort_order: number;
   is_active: boolean;
+  /** 业务扩展数据（如收支类别的 gl_account_code） */
+  extra?: Record<string, unknown> | null;
   /** 系统预置项（SYSTEM_DICTIONARIES），不可删除 */
   is_system_managed?: boolean;
   tenant_id: number;
@@ -107,6 +109,7 @@ export interface CreateDictionaryItemData {
   icon?: string;
   sort_order?: number;
   is_active?: boolean;
+  extra?: Record<string, unknown> | null;
 }
 
 /**
@@ -120,6 +123,7 @@ export interface UpdateDictionaryItemData {
   icon?: string;
   sort_order?: number;
   is_active?: boolean;
+  extra?: Record<string, unknown> | null;
 }
 
 /**

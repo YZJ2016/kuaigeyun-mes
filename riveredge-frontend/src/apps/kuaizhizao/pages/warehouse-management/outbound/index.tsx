@@ -423,6 +423,8 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
     fixedOutboundType === 'production_picking' || productionPickingAuditEnabled;
   const trackingFlags = useWarehouseTrackingFlags();
 
+  /** 委外发料没有审核流程，列表不显示审核状态列 */
+  const showOutboundAuditColumn = fixedOutboundType !== 'outsource_issue';
   const outboundAuditColumn = useMemo(
     () => createListAuditPhaseColumn<OutboundOrder>({ t }),
     [t],
@@ -2223,7 +2225,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       render: (_, record) => resolveOutboundHubOperator(record) || '-',
     },
     ...buildDocumentAuditColumns<Record<string, unknown>>(t),
-    outboundAuditColumn,
+    ...(showOutboundAuditColumn ? [outboundAuditColumn] : []),
     {
       title: t('app.kuaizhizao.warehouseOutbound.col.lifecycle'),
       dataIndex: 'lifecycle_stage',
@@ -2396,6 +2398,7 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
       currentUser,
       outboundHubCustomFieldColumns,
       outboundAuditColumn,
+      showOutboundAuditColumn,
       showProductionPickingAuditActions,
       salesDeliveryAuditEnabled,
       handleProductionPickingAuditSuccess,

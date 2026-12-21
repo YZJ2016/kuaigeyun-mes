@@ -33,6 +33,7 @@ class DocumentReconciliationService:
     SALES_CHAIN_STEPS = [
         ("sales_order", "销售订单"),
         ("sales_delivery", "销售出库"),
+        ("sales_return", "销售退货"),
         ("receivable", "应收单"),
         ("sales_invoice", "销售发票"),
         ("receipt", "收款单"),
@@ -41,6 +42,7 @@ class DocumentReconciliationService:
     PURCHASE_CHAIN_STEPS = [
         ("purchase_order", "采购订单"),
         ("purchase_receipt", "采购入库"),
+        ("purchase_return", "采购退货"),
         ("payable", "应付单"),
         ("purchase_invoice", "采购发票"),
         ("payment", "付款单"),
@@ -272,6 +274,7 @@ class DocumentReconciliationService:
                 })
 
         linked_count = sum(1 for s in steps if s["status"] == "linked")
+        await self._attach_step_quantities(tenant_id, steps)
         steps = await self._aggregation.enrich_chain_steps(tenant_id, steps)
         return {
             "flow_type": flow,
@@ -282,6 +285,71 @@ class DocumentReconciliationService:
             "completion_rate": round(linked_count / len(steps_def), 4) if steps_def else 0,
             "trace": trace,
         }
+
+    async def _attach_step_quantities(
+        self,
+        tenant_id: int,
+        steps: List[Dict[str, Any]],
+    ) -> None:
+        """为链条业务节点补充单据数量，并按订单口径标记超收/超发（只读）。
+
+        超收口径与采购订单「已到货」一致：已确认入库减去已确认退货，超出订单数量才标记；
+        销售侧对称按已出库减去已退货标记超发。退货节点数量单独展示，不并进入出库节点。
+        """
+        from apps.kuaizhizao.models.purchase_order import PurchaseOrder
+        from apps.kuaizhizao.models.purchase_receipt import PurchaseReceipt
+        from apps.kuaizhizao.models.purchase_return import PurchaseReturn
+        from apps.kuaizhizao.models.sales_delivery import SalesDelivery
+        from apps.kuaizhizao.models.sales_order import SalesOrder
+        from apps.kuaizhizao.models.sales_return import SalesReturn
+
+        model_by_type = {
+            "sales_order": SalesOrder,
+            "sales_delivery": SalesDelivery,
+            "sales_return": SalesReturn,
+            "purchase_order": PurchaseOrder,
+            "purchase_receipt": PurchaseReceipt,
+            "purchase_return": PurchaseReturn,
+        }
+        ids_by_type: Dict[str, set] = {}
+        for step in steps:
+            if step.get("status") != "linked" or not step.get("document_id"):
+                continue
+            step_type = self._normalize_doc_type(step.get("step_type") or "")
+            if step_type in model_by_type:
+                ids_by_type.setdefault(step_type, set()).add(int(step["document_id"]))
+
+        qty_by_type: Dict[str, Dict[int, Decimal]] = {}
+        for step_type, ids in ids_by_type.items():
+            rows = await model_by_type[step_type].filter(
+                tenant_id=tenant_id,
+                id__in=list(ids),
+                deleted_at__isnull=True,
+            ).values_list("id", "total_quantity")
+            qty_by_type[step_type] = {
+                int(doc_id): Decimal(str(qty or 0)) for doc_id, qty in rows
+            }
+
+        def _sum(step_type: str) -> Decimal:
+            return sum(qty_by_type.get(step_type, {}).values(), Decimal("0"))
+
+        order_qty = _sum("sales_order") or _sum("purchase_order")
+        net_outbound = _sum("sales_delivery") - _sum("sales_return")
+        net_inbound = _sum("purchase_receipt") - _sum("purchase_return")
+        over_delivered = bool(order_qty > 0 and net_outbound > order_qty)
+        over_received = bool(order_qty > 0 and net_inbound > order_qty)
+
+        for step in steps:
+            if step.get("status") != "linked" or not step.get("document_id"):
+                continue
+            step_type = self._normalize_doc_type(step.get("step_type") or "")
+            qty = qty_by_type.get(step_type, {}).get(int(step["document_id"]))
+            if qty is not None:
+                step["doc_quantity"] = float(qty)
+            if step_type == "purchase_receipt" and over_received:
+                step["over_received"] = True
+            elif step_type == "sales_delivery" and over_delivered:
+                step["over_delivered"] = True
 
     async def get_prepayment_balances(
         self,

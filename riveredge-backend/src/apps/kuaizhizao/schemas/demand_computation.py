@@ -8,11 +8,11 @@ Date: 2025-01-14
 
 computation_params（MRP）中小企业常用键白名单（JSON 存取，与前端表单一致）：
 
-- 净算与库存：include_safety_stock, include_in_transit（默认 true）, include_reserved, include_reorder_point；
-  safety_stock / reorder_point（全局覆盖物料主数据）。
+- 净算与库存：include_safety_stock, include_in_transit（默认 true）, include_reserved；
+  safety_stock（全局覆盖物料主数据）。净算不再读取再订货点。
 - 建议量依据：mrp_suggestion_basis: "net" | "gross"（默认 net）。
-  net=建议工单/采购/委外量按净需求，供需净算四项按参数参与；
-  gross=建议量按毛需求（BOM 汇总），服务端强制关闭安全库存/在途/预留/再订货点对净需求的参与，与前端隐藏供需净算一致。
+  net=建议工单/采购/委外量按净需求，供需净算按参数参与；
+  gross=建议量按毛需求（BOM 汇总），服务端强制关闭安全库存/在途/预留对净需求的参与，与前端隐藏供需净算一致。
 - 仓库范围：warehouse_ids: int[]；缺省时后端按全部启用且 warehouse_type=normal 的仓库汇总；
   显式传入时主仓批次与线边库存均严格按 warehouse_id 过滤（不含历史未归属 warehouse_id=0 的默认仓认领）。
   空数组表示不计入任何仓库库存。
@@ -229,12 +229,23 @@ class DemandComputationUpdate(BaseModel):
     notes: Optional[str] = Field(None, description="备注")
 
 
+class DemandItemTraceRef(BaseModel):
+    """追溯用：单条 DemandItem 对应的来源单据编号与行号"""
+
+    demand_item_id: int
+    doc_code: Optional[str] = Field(None, description="来源单据编号（销售订单/销售预测/需求计划）")
+    line_no: Optional[int] = Field(None, description="需求明细行号")
+
+
 class DemandComputationItemResponse(DemandComputationItemBase):
     """需求计算明细响应Schema"""
     id: int
     computation_id: int
     demand_item_ids: Optional[List[int]] = Field(
         None, description="该计算行由哪些 DemandItem 汇总而来，用于追溯"
+    )
+    demand_item_traces: Optional[List[DemandItemTraceRef]] = Field(
+        None, description="追溯信息：与 demand_item_ids 对应的单据编号与行号"
     )
 
     # 计划员赋能增强字段 (Computed)

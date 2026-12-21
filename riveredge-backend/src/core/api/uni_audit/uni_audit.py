@@ -11,7 +11,7 @@ submit/approve/reject/revoke/withdraw 统一从此执行。
 
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Request
+from fastapi import APIRouter, Body, Depends, Query, Request
 
 from core.api.deps.access import AuthContext, ensure_permission_codes, get_auth_context
 from core.api.deps.deps import get_current_tenant
@@ -40,10 +40,11 @@ def _uni_audit_required_permission_codes(resource: str, permission_action: str) 
 @router.get("/{entity_type}/submit-initiator-nodes")
 async def get_submit_initiator_nodes(
     entity_type: str,
+    entity_id: Optional[int] = Query(default=None),
     auth: AuthContext = Depends(get_auth_context),
     tenant_id: int = Depends(get_current_tenant),
 ):
-    """提交前查询流程中需发起人自选的审批节点（含是否必选）。"""
+    """提交前查询流程中需发起人自选的审批节点（含是否必选）与审批部门候选。"""
     entry = entry_by_entity_type(entity_type)
     if entry is None:
         raise ValidationError(f"实体 {entity_type} 未在任何 manifest.audit 中声明为可审核")
@@ -63,7 +64,40 @@ async def get_submit_initiator_nodes(
         entity_type,
         node_key=entry.node_key,
     )
-    return {"entity_type": entity_type, "nodes": nodes, "branch_conditions": branch_conditions}
+    hierarchy = {
+        "hierarchy_department_required": False,
+        "hierarchy_department_options": [],
+        "default_hierarchy_department_uuid": None,
+    }
+    if entity_id and int(entity_id) > 0:
+        from core.services.approval.approval_hierarchy_department import (
+            build_hierarchy_department_submit_hints,
+            graph_requires_hierarchy_department,
+            resolve_hierarchy_anchor_user_id,
+        )
+        from core.services.approval.audit_binding_service import AuditBindingService
+
+        resolved_key = (entry.node_key or entity_type or "").strip()
+        process = await AuditBindingService.resolve_process_for_node(
+            tenant_id, resolved_key
+        )
+        if process and process.nodes and graph_requires_hierarchy_department(process.nodes):
+            anchor_user_id = await resolve_hierarchy_anchor_user_id(
+                tenant_id, entity_type, int(entity_id), auth.user_id
+            )
+            hierarchy = await build_hierarchy_department_submit_hints(
+                tenant_id,
+                entity_type,
+                int(entity_id),
+                owner_user_id=anchor_user_id,
+                process_nodes=process.nodes,
+            )
+    return {
+        "entity_type": entity_type,
+        "nodes": nodes,
+        "branch_conditions": branch_conditions,
+        **hierarchy,
+    }
 
 
 @router.post("/{entity_type}/{entity_id}/{action}")

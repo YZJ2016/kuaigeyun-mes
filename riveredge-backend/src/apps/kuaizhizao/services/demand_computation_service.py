@@ -26,6 +26,7 @@ from apps.kuaizhizao.constants.demand_computation_status import (
     DEMAND_COMPUTATION_STATUS_FAILED,
     DEMAND_COMPUTATION_STATUS_PENDING,
     EXECUTABLE_COMPUTATION_STATUSES,
+    REPLAN_RUNNABLE_COMPUTATION_STATUSES,
     INTERRUPTED_COMPUTATION_ERROR_MESSAGE,
 )
 from apps.kuaizhizao.models.demand import Demand
@@ -260,17 +261,16 @@ def _safe_float(v: Any, default: float = 0.0) -> float:
         return default
 
 
-async def _get_material_safety_reorder(
+async def _get_material_safety_stock(
     material: Any,
     computation_params: Dict[str, Any],
-) -> tuple[float, float]:
+) -> float:
     """
-    从物料主数据与本次计算的 computation_params 获取安全库存、再订货点。
+    从物料主数据与本次计算的 computation_params 获取安全库存。
     优先级：computation_params > material.defaults.safetyStock（唯一数量真源）> 0
-    MRP 不读取库存预警规则（规则仅覆盖执行域预警）。
+    MRP 不读取库存预警规则（规则仅覆盖执行域预警），也不再读取再订货点。
     """
     safety = 0.0
-    reorder = 0.0
 
     from apps.kuaizhizao.services.inventory_threshold_resolver import material_stock_thresholds
 
@@ -278,18 +278,10 @@ async def _get_material_safety_reorder(
     if safety_dec is not None:
         safety = float(safety_dec)
 
-    if material and isinstance(getattr(material, "defaults", None), dict):
-        inv = material.defaults.get("inventory") if isinstance(material.defaults.get("inventory"), dict) else material.defaults
-        if isinstance(inv, dict) and inv.get("reorder_point") is not None:
-            reorder = _safe_float(inv.get("reorder_point"))
+    if computation_params and "safety_stock" in computation_params:
+        safety = _safe_float(computation_params.get("safety_stock"), safety)
 
-    if computation_params:
-        if "safety_stock" in computation_params:
-            safety = _safe_float(computation_params.get("safety_stock"), safety)
-        if "reorder_point" in computation_params:
-            reorder = _safe_float(computation_params.get("reorder_point"), reorder)
-
-    return safety, reorder
+    return safety
 
 
 async def _resolve_mrp_warehouse_ids(tenant_id: int, computation_params: Dict[str, Any]) -> List[int]:
@@ -375,7 +367,6 @@ def _netting_params_for_mrp_supply(computation_params: Dict[str, Any]) -> Dict[s
         "include_safety_stock": False,
         "include_in_transit": False,
         "include_reserved": False,
-        "include_reorder_point": False,
     }
 
 
@@ -608,13 +599,6 @@ def _collect_material_mrp_gaps(material: Any, source_type: Optional[str]) -> Lis
                     cur_safety = inv.get("safety_stock")
             add_gap("defaults.safetyStock", "安全库存", cur_safety, 0, "number")
 
-        inv = defaults.get("inventory") if isinstance(defaults.get("inventory"), dict) else defaults
-        reorder_cur = inv.get("reorder_point") if isinstance(inv, dict) else None
-        if reorder_cur is None and isinstance(defaults, dict):
-            reorder_cur = defaults.get("reorder_point")
-        if reorder_cur is None or (isinstance(reorder_cur, str) and not str(reorder_cur).strip()):
-            add_gap("defaults.reorder_point", "再订货点", reorder_cur, 0, "number")
-
     return gaps
 
 
@@ -771,7 +755,6 @@ def _dedupe_readiness_gaps(gaps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def _compute_supply_and_net(
     inventory_info: Dict[str, Any],
     safety_stock: float,
-    reorder_point: float,
     gross_requirement: float,
     computation_params: Dict[str, Any],
 ) -> tuple[float, float, Dict[str, Any]]:
@@ -779,12 +762,10 @@ def _compute_supply_and_net(
     按可配置参数计算可供应量与净需求。
     公式：可供应量 = 可用库存 + [在途] - [安全库存]
     净需求 = max(0, 毛需求 - 可供应量)
-    若 include_reorder_point：当可供应量 < 再订货点时，净需求至少补足到再订货点
     """
     include_safety = computation_params.get("include_safety_stock", True)
     include_in_transit = computation_params.get("include_in_transit", True)
     include_reserved = computation_params.get("include_reserved", True)
-    include_reorder = computation_params.get("include_reorder_point", False)
 
     # available = 在库 - 预留；include_reserved 为 true 时用 available（考虑预留），否则用 on_hand（在库）
     if include_reserved:
@@ -803,12 +784,7 @@ def _compute_supply_and_net(
     if include_safety:
         supply = mrp_qty_float(mrp_qty(supply) - mrp_qty(safety_stock))
 
-    net_base = mrp_net_requirement(gross_requirement, supply)
-    if include_reorder and reorder_point > 0 and mrp_qty(supply) < mrp_qty(reorder_point):
-        net_reorder = mrp_net_requirement(reorder_point, supply)
-        net_requirement = max(net_base, net_reorder)
-    else:
-        net_requirement = net_base
+    net_requirement = mrp_net_requirement(gross_requirement, supply)
 
     def _fmt(n: Any) -> str:
         s = f"{mrp_qty_float(n):.2f}".rstrip("0").rstrip(".")
@@ -831,22 +807,16 @@ def _compute_supply_and_net(
     lines_zh.append(
         f"净需求 = max(0, 毛需求({_fmt(gross_requirement)}) − 可供应量)；当前结果 = {_fmt(net_requirement)}"
     )
-    if include_reorder and reorder_point > 0:
-        lines_zh.append(
-            f"已启用再订货点：当可供应 < 再订货点({_fmt(float(reorder_point))}) 时，净需求会与「补足到再订货点」取较大值"
-        )
 
     calc_detail: Dict[str, Any] = {
         "include_reserved": include_reserved,
         "include_in_transit": include_in_transit,
         "include_safety_stock": include_safety,
-        "include_reorder_point": include_reorder,
         "on_hand": on_hand,
         "available_quantity_column": avail_col,
         "base_for_supply": available,
         "in_transit_quantity": in_transit,
         "safety_stock": float(safety_stock),
-        "reorder_point": float(reorder_point),
         "supply": mrp_qty_float(supply),
         "gross_requirement": mrp_qty_float(gross_requirement),
         "net_requirement": mrp_qty_float(net_requirement),
@@ -1493,9 +1463,61 @@ class DemandComputationService(AppBaseService):
         from apps.kuaizhizao.services.document_lifecycle_service import get_demand_computation_lifecycle
 
         today = date.today()
+
+        # 追溯：批量解析 demand_item_ids -> 来源单据编号 + 行号（避免逐行查询）
+        from apps.kuaizhizao.models.demand_item import DemandItem
+
+        all_demand_item_ids: Set[int] = set()
+        for item in items:
+            for raw in getattr(item, "demand_item_ids", None) or []:
+                try:
+                    all_demand_item_ids.add(int(raw))
+                except (TypeError, ValueError):
+                    continue
+        trace_by_demand_item_id: Dict[int, Dict[str, Any]] = {}
+        if all_demand_item_ids:
+            demand_items = await DemandItem.filter(
+                tenant_id=computation.tenant_id,
+                id__in=list(all_demand_item_ids),
+            ).only("id", "demand_id", "line_no").all()
+            trace_demand_ids = {int(di.demand_id) for di in demand_items}
+            trace_demands = (
+                await Demand.filter(
+                    tenant_id=computation.tenant_id,
+                    id__in=list(trace_demand_ids),
+                    deleted_at__isnull=True,
+                ).only("id", "demand_code", "source_code").all()
+                if trace_demand_ids
+                else []
+            )
+            trace_demand_by_id = {int(d.id): d for d in trace_demands}
+            for di in demand_items:
+                demand = trace_demand_by_id.get(int(di.demand_id))
+                doc_code = ""
+                if demand:
+                    doc_code = (
+                        str(getattr(demand, "source_code", "") or "").strip()
+                        or str(getattr(demand, "demand_code", "") or "").strip()
+                    )
+                trace_by_demand_item_id[int(di.id)] = {
+                    "demand_item_id": int(di.id),
+                    "doc_code": doc_code or None,
+                    "line_no": di.line_no,
+                }
+
         item_responses = []
         for item in items:
             resp = DemandComputationItemResponse.model_validate(item)
+
+            trace_refs = []
+            for raw in getattr(item, "demand_item_ids", None) or []:
+                try:
+                    ref = trace_by_demand_item_id.get(int(raw))
+                except (TypeError, ValueError):
+                    ref = None
+                if ref:
+                    trace_refs.append(ref)
+            resp.demand_item_traces = trace_refs or None
             
             # 1. 计算就绪度 (Readiness)
             req_qty = float(item.gross_requirement or item.required_quantity or 0)
@@ -1812,8 +1834,7 @@ class DemandComputationService(AppBaseService):
     ) -> tuple[List[int], set[int]]:
         """收集计算将覆盖的物料（需求明细 + BOM 展开子件），并返回种子物料 ID 集合。"""
         from apps.kuaizhizao.models.demand_item import DemandItem
-        from apps.master_data.models.material import Material
-        from apps.kuaizhizao.utils.bom_helper import get_bom_items_by_material_id
+        from apps.kuaizhizao.utils.bom_helper import MrpBomLayerCache, _select_alternatives
 
         demand_id_list = computation.demand_ids if computation.demand_ids else [computation.demand_id]
         seed_ids: List[int] = []
@@ -1832,40 +1853,54 @@ class DemandComputationService(AppBaseService):
         seen: set[int] = set()
         queue: List[tuple[int, int]] = [(mid, 0) for mid in seed_ids]
         ordered: List[int] = []
+        bom_as_of = _mrp_bom_as_of_datetime(None)
+        cache = MrpBomLayerCache(tenant_id)
 
         while queue:
-            mid, level = queue.pop(0)
-            if mid in seen:
-                continue
-            seen.add(mid)
-            ordered.append(mid)
-            if level >= max_level:
-                continue
-            material = await Material.get_or_none(tenant_id=tenant_id, id=mid, deleted_at__isnull=True)
-            if not material:
-                continue
-            st = await get_material_source_type(tenant_id, mid)
-            if st not in (SOURCE_TYPE_MAKE, SOURCE_TYPE_PHANTOM, SOURCE_TYPE_OUTSOURCE, SOURCE_TYPE_CONFIGURE):
-                continue
-            version = material_bom_versions.get(mid) or material_bom_versions.get(str(mid))
-            if not version and mid in seed_id_set and global_bom_version:
-                version = global_bom_version
-            try:
-                bom_items = await get_bom_items_by_material_id(
-                    tenant_id=tenant_id,
-                    material_id=mid,
-                    only_approved=True,
-                    version=version,
-                    use_default=not bool(version),
-                    as_of_date=_mrp_bom_as_of_datetime(None),
-                )
-            except Exception as e:
-                logger.warning(f"readiness BOM 展开失败 material_id={mid}: {e}")
-                continue
-            for bi in bom_items:
-                cid = getattr(bi, "component_id", None)
-                if cid and int(cid) not in seen:
-                    queue.append((int(cid), level + 1))
+            # 按层批量取数：本层物料行 + BOM 行 + 子件物料一次取回，不逐条查库
+            current_level = queue[0][1]
+            frontier: List[tuple[int, int]] = []
+            while queue and queue[0][1] == current_level:
+                frontier.append(queue.pop(0))
+            await cache.load_level([m for m, _ in frontier])
+            for mid, level in frontier:
+                if mid in seen:
+                    continue
+                seen.add(mid)
+                ordered.append(mid)
+                if level >= max_level:
+                    continue
+                material = await cache.get_material(mid)
+                if not material or material.deleted_at is not None:
+                    continue
+                st = material.source_type
+                if st not in (SOURCE_TYPE_MAKE, SOURCE_TYPE_PHANTOM, SOURCE_TYPE_OUTSOURCE, SOURCE_TYPE_CONFIGURE):
+                    continue
+                version = material_bom_versions.get(mid) or material_bom_versions.get(str(mid))
+                if not version and mid in seed_id_set and global_bom_version:
+                    version = global_bom_version
+                try:
+                    header = await cache.resolve_bom_for_helper(
+                        mid,
+                        only_approved=True,
+                        version=version,
+                        use_default=not bool(version),
+                        as_of_date=bom_as_of,
+                    )
+                    bom_items = []
+                    if header:
+                        bom_items = _select_alternatives(
+                            await cache.component_lines(
+                                header, mid, only_approved=True, as_of_date=bom_as_of
+                            )
+                        )
+                except Exception as e:
+                    logger.warning(f"readiness BOM 展开失败 material_id={mid}: {e}")
+                    continue
+                for bi in bom_items:
+                    cid = getattr(bi, "component_id", None)
+                    if cid and int(cid) not in seen:
+                        queue.append((int(cid), level + 1))
         return ordered, seed_id_set
 
     async def validate_mrp_execution_scope(
@@ -1902,7 +1937,6 @@ class DemandComputationService(AppBaseService):
         computation_params_override: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """执行前检查结构性缺失（来源类型、BOM 等阻断项）；未维护的提前期/批量/安全库存等不再弹出补齐。"""
-        from apps.master_data.models.material import Material
         from apps.master_data.services.material_service import MaterialService
 
         computation = await DemandComputation.get_or_none(tenant_id=tenant_id, id=computation_id)
@@ -1915,19 +1949,20 @@ class DemandComputationService(AppBaseService):
         )
         bom_map = await MaterialService.batch_check_has_bom(tenant_id, material_ids)
         gaps: List[Dict[str, Any]] = []
-        from apps.master_data.services.material_product_process_service import (
-            MaterialProductProcessService,
-        )
+        from apps.kuaizhizao.utils.bom_helper import MrpBomLayerCache
+
+        # 本层物料行与工艺路线各一次批量取回，不按物料逐条查库
+        cache = MrpBomLayerCache(tenant_id)
+        await cache.load_materials(material_ids)
+        await cache.preload_process_routes(material_ids)
 
         for mid in material_ids:
-            material = await Material.get_or_none(tenant_id=tenant_id, id=mid, deleted_at__isnull=True)
-            if not material:
+            material = await cache.get_material(mid)
+            if not material or material.deleted_at is not None:
                 continue
-            source_type = await get_material_source_type(tenant_id, mid)
+            source_type = material.source_type
             bom_overridden = _material_bom_overridden(mid, params, is_seed=mid in seed_id_set)
-            effective_route = await MaterialProductProcessService.resolve_process_route_for_material(
-                tenant_id, mid
-            )
+            effective_route = await cache.resolve_process_route(mid)
             gaps.extend(
                 _collect_material_structure_gaps(
                     material,
@@ -1946,12 +1981,12 @@ class DemandComputationService(AppBaseService):
         )
 
         scope_result = await validate_mrp_scope_materials(
-            tenant_id, material_ids, params, seed_id_set
+            tenant_id, material_ids, params, seed_id_set, cache=cache
         )
         material_by_id: Dict[int, Any] = {}
         for mid in material_ids:
-            mat = await Material.get_or_none(tenant_id=tenant_id, id=mid, deleted_at__isnull=True)
-            if mat:
+            mat = await cache.get_material(mid)
+            if mat and mat.deleted_at is None:
                 material_by_id[mid] = mat
         gaps.extend(scope_blocking_to_readiness_gaps(scope_result, material_by_id=material_by_id))
         gaps = _dedupe_readiness_gaps(gaps)
@@ -2055,11 +2090,6 @@ class DemandComputationService(AppBaseService):
                         if value is None or value == "":
                             raise ValidationError(f"物料 {material.main_code} 的安全库存不能为空")
                         defaults["safetyStock"] = float(value)
-                        def_changed = True
-                    elif field == "defaults.reorder_point":
-                        if value is None or value == "":
-                            raise ValidationError(f"物料 {material.main_code} 的再订货点不能为空")
-                        defaults["reorder_point"] = float(value)
                         def_changed = True
                     elif field.startswith("defaults."):
                         path = field[len("defaults.") :].split(".")
@@ -2619,9 +2649,10 @@ class DemandComputationService(AppBaseService):
         computation = await DemandComputation.get_or_none(tenant_id=tenant_id, id=computation_id)
         if not computation:
             raise NotFoundError(f"需求计算不存在: {computation_id}")
-        if computation.computation_status not in EXECUTABLE_COMPUTATION_STATUSES:
+        # 待执行/失败=执行预览；完成=重算预览（与重新计算共用参数窗与过程/结果窗）
+        if computation.computation_status not in REPLAN_RUNNABLE_COMPUTATION_STATUSES:
             raise BusinessLogicError(
-                f"只能预览待执行或失败状态的计算，当前状态: {computation.computation_status}"
+                f"只能预览待执行、失败或已完成状态的计算，当前状态: {computation.computation_status}"
             )
 
         params, multi_version = await _mrp_execution_params(tenant_id, computation, computation_params_override)
@@ -2630,7 +2661,7 @@ class DemandComputationService(AppBaseService):
 
         try:
             async with in_transaction():
-                if computation.computation_status == "失败":
+                if computation.computation_status != DEMAND_COMPUTATION_STATUS_PENDING:
                     await DemandComputationItem.filter(
                         tenant_id=tenant_id,
                         computation_id=computation_id
@@ -2738,10 +2769,12 @@ class DemandComputationService(AppBaseService):
         operator_id: Optional[int] = None,
         trigger: str = "manual",
         trigger_message: Optional[str] = None,
+        computation_params_override: Optional[Dict[str, Any]] = None,
     ) -> DemandComputationResponse:
         """
         重新计算：仅允许对「完成」或「失败」的计算重新执行。
         重算前写入需求计算快照与重算历史；再删除原明细、重置状态并执行计算。
+        computation_params_override 为参数窗改后的本次参数，合并后落库并参与运算。
         """
         computation = await DemandComputation.get_or_none(tenant_id=tenant_id, id=computation_id)
         if not computation:
@@ -2758,9 +2791,15 @@ class DemandComputationService(AppBaseService):
                 f"只能对已完成或失败的计算执行重新计算，当前状态: {computation.computation_status}"
             )
 
+        # 已下推工单/采购/委外单据的计算禁止直接重算，须先删除这些下游单据
+        if await self._has_existing_downstream_documents(tenant_id, computation_id):
+            raise BusinessLogicError(
+                "该需求计算已下推工单、采购或委外单据，请先删除这些下游单据后再重新计算"
+            )
+
         await self._sync_demands_for_computation(tenant_id, computation, operator_id)
 
-        params, _ = await _mrp_execution_params(tenant_id, computation)
+        params, _ = await _mrp_execution_params(tenant_id, computation, computation_params_override)
         await self._assert_mrp_execution_scope_or_raise(tenant_id, computation, params)
 
         snapshot_id_saved: Optional[int] = None
@@ -2816,6 +2855,7 @@ class DemandComputationService(AppBaseService):
             result = await self.execute_computation(
                 tenant_id=tenant_id,
                 computation_id=computation_id,
+                computation_params_override=computation_params_override,
                 operator_id=operator_id,
                 firmed_planned_orders=firmed_planned_orders,
             )
@@ -2850,6 +2890,65 @@ class DemandComputationService(AppBaseService):
                 message=str(e)[:500],
             )
             raise
+
+    async def _has_existing_downstream_documents(
+        self,
+        tenant_id: int,
+        computation_id: int,
+    ) -> bool:
+        """
+        需求计算是否已有仍存在的下游单据（工单/委外/采购订单/采购申请）。
+        与 _get_already_pushed_exclusions 同口径：软删除与已取消不算下游。
+        """
+        from apps.kuaizhizao.models.document_relation import DocumentRelation
+        from apps.kuaizhizao.models.work_order import WorkOrder
+        from apps.kuaizhizao.models.purchase_order import PurchaseOrder
+        from apps.kuaizhizao.models.purchase_requisition import PurchaseRequisition
+        from apps.kuaizhizao.models.outsource_work_order import OutsourceWorkOrder
+
+        rels = await DocumentRelation.filter(
+            tenant_id=tenant_id,
+            source_type="demand_computation",
+            source_id=computation_id,
+        ).all()
+        for rel in rels:
+            tt, tid = rel.target_type, rel.target_id
+            if tt == "work_order":
+                if await WorkOrder.filter(
+                    tenant_id=tenant_id, id=tid, deleted_at__isnull=True
+                ).exists():
+                    return True
+            elif tt == "outsource_work_order":
+                if await OutsourceWorkOrder.filter(
+                    tenant_id=tenant_id, id=tid, deleted_at__isnull=True
+                ).exists():
+                    return True
+            elif tt == "purchase_order":
+                if await PurchaseOrder.filter(
+                    tenant_id=tenant_id, id=tid, deleted_at__isnull=True
+                ).exclude(status=DocumentStatus.CANCELLED.value).exists():
+                    return True
+            elif tt == "purchase_requisition":
+                if await PurchaseRequisition.filter(
+                    tenant_id=tenant_id, id=tid, deleted_at__isnull=True
+                ).exclude(status=DocumentStatus.CANCELLED.value).exists():
+                    return True
+
+        # 兼容旧数据：仅按来源字段标记的采购订单（未写 DocumentRelation）
+        linked_po_ids = {rel.target_id for rel in rels if rel.target_type == "purchase_order"}
+        source_pos = await PurchaseOrder.filter(
+            tenant_id=tenant_id,
+            source_type="demand_computation",
+            source_id=computation_id,
+            deleted_at__isnull=True,
+        ).only("id", "status").all()
+        for po in source_pos:
+            if po.id in linked_po_ids:
+                continue
+            if po.status == DocumentStatus.CANCELLED.value:
+                continue
+            return True
+        return False
 
     async def list_computation_recalc_history(
         self, tenant_id: int, computation_id: int, limit: int = 50
@@ -3108,8 +3207,29 @@ class DemandComputationService(AppBaseService):
             holiday_span_for_mrp,
             load_holiday_dates,
         )
+        from apps.kuaizhizao.utils.bom_helper import MrpBomLayerCache
+        from apps.master_data.services.sync_association_service import (
+            cell_str as _unit_cell_str,
+            load_material_unit_lookup,
+            resolve_material_base_unit_from_lookup,
+        )
 
         logger.info(f"执行需求计算(LLC): {computation.computation_code}")
+
+        # 按层批量取数缓存（物料行 / BOM 行 / 工艺路线）+ 单位目录一次加载
+        mrp_cache = MrpBomLayerCache(tenant_id)
+        unit_by_code, unit_by_name = await load_material_unit_lookup(tenant_id)
+
+        def _unit_name_from_lookup(raw: Any, default: str = "") -> str:
+            text = _unit_cell_str(raw)
+            if not text:
+                return default
+            try:
+                return resolve_material_base_unit_from_lookup(
+                    unit_by_code, unit_by_name, unit_code=text, unit_name=text
+                )
+            except ValidationError:
+                return text
         firmed_map = firmed_planned_orders or {}
 
         demand_id_list = computation.demand_ids if computation.demand_ids else [computation.demand_id]
@@ -3227,6 +3347,10 @@ class DemandComputationService(AppBaseService):
             merge_demand_meta(_meta(mid), **meta_kw)
 
         # 1) 顶层需求 → 分日毛需求（SO / 预测分开累计）
+        # 种子层物料一次批量取回，不逐行查库
+        await mrp_cache.load_materials(
+            [int(di.material_id) for di in demand_items if getattr(di, "material_id", None)]
+        )
         for demand_item in demand_items:
             material_id = demand_item.material_id
             demand_hdr = demand_by_id.get(int(demand_item.demand_id))
@@ -3244,7 +3368,7 @@ class DemandComputationService(AppBaseService):
                 dd = delivery_date.date() if hasattr(delivery_date, "date") else delivery_date
                 if isinstance(dd, date) and dd > planning_cutoff:
                     continue
-            material = await Material.get_or_none(tenant_id=tenant_id, id=material_id)
+            material = await mrp_cache.get_material(material_id)
             if not material:
                 logger.warning(f"物料不存在，物料ID: {material_id}")
                 continue
@@ -3255,14 +3379,11 @@ class DemandComputationService(AppBaseService):
                 due = schedule_today
             seed_ids.append(int(material_id))
             mid = int(material_id)
-            from apps.master_data.services.sync_association_service import (
-                material_snapshot_unit_name,
-            )
 
             merge_demand_meta(
                 _meta(mid),
                 demand_item_id=demand_item.id,
-                unit=await material_snapshot_unit_name(tenant_id, material, default=""),
+                unit=_unit_name_from_lookup(material.base_unit, default=""),
                 material_code=material.main_code or material.code,
                 material_name=material.name,
             )
@@ -3306,9 +3427,11 @@ class DemandComputationService(AppBaseService):
             logger.warning(f"无有效需求行，计算ID: {computation.id}")
             return
 
-        # 虚拟件顶层：先穿透到实件，不参与库存净算
+        # 虚拟件顶层：先穿透到实件，不参与库存净算（本层物料/BOM 一次批量取回）
+        await mrp_cache.load_level(list(gross_by_material.keys()))
         for mid in list(gross_by_material.keys()):
-            st = await get_material_source_type(tenant_id, mid)
+            _st_material = await mrp_cache.get_material(mid)
+            st = _st_material.source_type if _st_material else None
             if st != SOURCE_TYPE_PHANTOM:
                 continue
             buckets = dict(gross_by_material[mid])
@@ -3323,6 +3446,7 @@ class DemandComputationService(AppBaseService):
                     use_default_bom=use_default_bom,
                     material_bom_versions=material_bom_versions,
                     as_of_date=_mrp_bom_as_of_datetime(due),
+                    cache=mrp_cache,
                 )
                 for child in children:
                     cid = int(child["material_id"])
@@ -3341,43 +3465,48 @@ class DemandComputationService(AppBaseService):
             del gross_by_material[mid]
             meta_by_material.pop(mid, None)
 
-        # 2) 发现 BOM 边并计算 LLC（结构展开，数量=1）
+        # 2) 发现 BOM 边并计算 LLC（结构展开，数量=1）；同层物料/BOM 一次批量取回
         edges: List[Tuple[int, int]] = []
         seen_materials = set(gross_by_material.keys())
-        queue = list(seen_materials)
-        while queue:
-            parent_id = queue.pop(0)
-            st = await get_material_source_type(tenant_id, parent_id)
-            if st in (
-                SOURCE_TYPE_BUY,
-                SOURCE_TYPE_CUSTOMER_PROVIDED,
-                SOURCE_TYPE_GIFT,
-                SOURCE_TYPE_SERVICE,
-                None,
-            ):
-                continue
-            if st == SOURCE_TYPE_PHANTOM:
-                continue
-            try:
-                kids = await explode_bom_one_level_for_mrp(
-                    tenant_id=tenant_id,
-                    material_id=parent_id,
-                    planned_quantity=1.0,
-                    only_approved=True,
-                    bom_version=bom_version,
-                    use_default_bom=use_default_bom,
-                    material_bom_versions=material_bom_versions,
-                    as_of_date=_mrp_bom_as_of_datetime(schedule_today),
-                )
-            except Exception as e:
-                logger.warning(f"LLC 结构展开失败 material_id={parent_id}: {e}")
-                continue
-            for child in kids:
-                cid = int(child["material_id"])
-                edges.append((parent_id, cid))
-                if cid not in seen_materials:
-                    seen_materials.add(cid)
-                    queue.append(cid)
+        frontier = list(seen_materials)
+        while frontier:
+            await mrp_cache.load_level(frontier)
+            next_frontier: List[int] = []
+            for parent_id in frontier:
+                _st_material = await mrp_cache.get_material(parent_id)
+                st = _st_material.source_type if _st_material else None
+                if st in (
+                    SOURCE_TYPE_BUY,
+                    SOURCE_TYPE_CUSTOMER_PROVIDED,
+                    SOURCE_TYPE_GIFT,
+                    SOURCE_TYPE_SERVICE,
+                    None,
+                ):
+                    continue
+                if st == SOURCE_TYPE_PHANTOM:
+                    continue
+                try:
+                    kids = await explode_bom_one_level_for_mrp(
+                        tenant_id=tenant_id,
+                        material_id=parent_id,
+                        planned_quantity=1.0,
+                        only_approved=True,
+                        bom_version=bom_version,
+                        use_default_bom=use_default_bom,
+                        material_bom_versions=material_bom_versions,
+                        as_of_date=_mrp_bom_as_of_datetime(schedule_today),
+                        cache=mrp_cache,
+                    )
+                except Exception as e:
+                    logger.warning(f"LLC 结构展开失败 material_id={parent_id}: {e}")
+                    continue
+                for child in kids:
+                    cid = int(child["material_id"])
+                    edges.append((parent_id, cid))
+                    if cid not in seen_materials:
+                        seen_materials.add(cid)
+                        next_frontier.append(cid)
+            frontier = next_frontier
 
         llc: Dict[int, int] = {mid: 0 for mid in gross_by_material.keys()}
         for mid in seen_materials:
@@ -3427,13 +3556,16 @@ class DemandComputationService(AppBaseService):
                 extra = await batch_list_open_supply_receipts_by_date(tenant_id, missing_supply)
                 supply_receipts.update(extra)
 
-            # 本层物料 / 来源 / 库存一次批量加载（禁止层内 per-material 库存查询）
+            # 本层物料 / 来源 / 库存 / BOM / 工艺一次批量加载（禁止层内 per-material 查询）
             level_materials = await Material.filter(
                 tenant_id=tenant_id,
                 id__in=level_mids,
                 deleted_at__isnull=True,
             ).all()
             material_by_id = {int(m.id): m for m in level_materials}
+            mrp_cache.seed_materials(level_materials)
+            await mrp_cache.load_level(level_mids)
+            await mrp_cache.preload_process_routes(level_mids)
             inventory_by_id = await batch_get_material_inventory(
                 tenant_id,
                 level_mids,
@@ -3451,6 +3583,7 @@ class DemandComputationService(AppBaseService):
                     tenant_id=tenant_id,
                     material_id=material_id,
                     source_type=material.source_type or "Make",
+                    cache=mrp_cache,
                 )
                 resolved_source_config = resolve_computation_item_source_config(source_config)
 
@@ -3469,10 +3602,12 @@ class DemandComputationService(AppBaseService):
                         inventory_info.get("on_hand", inventory_info.get("available_quantity"))
                     )
 
-                safety_stock, reorder_point = await _get_material_safety_reorder(
+                safety_stock = await _get_material_safety_stock(
                     material=material,
                     computation_params=computation_params,
                 )
+                # 再订货点已从净算移除：固定 0，仅保留明细字段兼容
+                reorder_point = 0.0
 
                 receipt_rows = supply_receipts.get(material_id) or []
                 if netting_params_for_supply.get("include_in_transit", True):
@@ -3517,9 +3652,7 @@ class DemandComputationService(AppBaseService):
                     include_safety_stock=bool(
                         netting_params_for_supply.get("include_safety_stock", True)
                     ),
-                    include_reorder_point=bool(
-                        netting_params_for_supply.get("include_reorder_point", False)
-                    ),
+                    include_reorder_point=False,
                     apply_lot_fn=_lot,
                     suggestion_basis=mrp_basis,
                     today=schedule_today,
@@ -3574,18 +3707,12 @@ class DemandComputationService(AppBaseService):
                     production_completion_date = receipt_date
 
                 meta = _meta(material_id)
-                from apps.master_data.services.sync_association_service import (
-                    canonicalize_business_unit_name,
-                    material_snapshot_unit_name,
-                )
 
-                material_unit = meta.get("unit") or await material_snapshot_unit_name(
-                    tenant_id, material, default=""
+                material_unit = meta.get("unit") or _unit_name_from_lookup(
+                    material.base_unit, default=""
                 )
                 if material_unit:
-                    material_unit = await canonicalize_business_unit_name(
-                        tenant_id, material_unit, default=""
-                    )
+                    material_unit = _unit_name_from_lookup(material_unit, default="")
                 results_by_material[material_id] = {
                     "material_id": material_id,
                     "material_code": meta.get("material_code") or material.main_code or material.code,
@@ -3654,6 +3781,7 @@ class DemandComputationService(AppBaseService):
                                 use_default_bom=use_default_bom,
                                 material_bom_versions=material_bom_versions,
                                 as_of_date=_mrp_bom_as_of_datetime(child_due),
+                                cache=mrp_cache,
                             )
                         except Exception as e:
                             logger.warning(
@@ -3715,6 +3843,9 @@ class DemandComputationService(AppBaseService):
         }
         from apps.kuaizhizao.utils.mrp_bom_snapshot import resolve_mrp_item_bom_fields
 
+        # 落库前将本批结果物料的 BOM 行一次取回（快照版本解析不逐条查库）
+        await mrp_cache.load_bom_rows(list(results_by_material.keys()))
+
         for material_id, pending in results_by_material.items():
             peg = pegging_rows.get(material_id) or {}
             production_start_date = peg.get("production_start_date", pending["production_start_date"])
@@ -3747,6 +3878,7 @@ class DemandComputationService(AppBaseService):
                 computation,
                 int(material_id),
                 seed_material_ids=seed_material_ids,
+                cache=mrp_cache,
             )
 
             create_kwargs: Dict[str, Any] = {
@@ -3844,7 +3976,7 @@ class DemandComputationService(AppBaseService):
                 dd = delivery_date.date() if hasattr(delivery_date, "date") else delivery_date
                 if isinstance(dd, date) and dd > planning_cutoff:
                     continue
-            material = await Material.get_or_none(tenant_id=tenant_id, id=material_id)
+            material = await mrp_cache.get_material(material_id)
             if not material:
                 continue
             source_type = resolve_mrp_supply_source_type(material)
@@ -3855,9 +3987,6 @@ class DemandComputationService(AppBaseService):
                 if v:
                     top_version = v
                     top_use_default = False
-            from apps.master_data.services.sync_association_service import (
-                material_snapshot_unit_name,
-            )
 
             tree = await build_production_tree_for_demand_item(
                 tenant_id=tenant_id,
@@ -3867,7 +3996,7 @@ class DemandComputationService(AppBaseService):
                 material_code=material.main_code or material.code,
                 material_name=material.name,
                 source_type=source_type,
-                unit=await material_snapshot_unit_name(tenant_id, material, default=""),
+                unit=_unit_name_from_lookup(material.base_unit, default=""),
                 bom_version=top_version,
                 use_default_bom=top_use_default,
                 material_bom_versions=material_bom_versions,

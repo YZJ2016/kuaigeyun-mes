@@ -63,6 +63,9 @@ type ChainStep = {
   quantity?: number;
   pushed_quantity?: number;
   max_push_quantity?: number;
+  doc_quantity?: number;
+  over_received?: boolean;
+  over_delivered?: boolean;
 };
 
 const D = 'app.kuaicaiwu.documentReconciliation';
@@ -673,10 +676,23 @@ const DocumentReconciliationPage: React.FC = () => {
       <Steps
         orientation="vertical"
         items={chainSteps.map((step) => ({
-          title: step.step_label,
+          title: (
+            <Space size={8}>
+              <span>{step.step_label}</span>
+              {step.over_received ? <MarkerTag color="warning">{t(`${D}.chain.overReceived`)}</MarkerTag> : null}
+              {step.over_delivered ? <MarkerTag color="warning">{t(`${D}.chain.overDelivered`)}</MarkerTag> : null}
+            </Space>
+          ),
           description: (
             <Space orientation="vertical" size={0}>
               <span>{step.document_code || '—'}</span>
+              {step.doc_quantity != null ? (
+                <span>
+                  {t(`${D}.chain.quantity`)}
+                  {' '}
+                  {formatAmount(step.doc_quantity)}
+                </span>
+              ) : null}
               {step.quantity != null ? (
                 <span>
                   {t(`${S}.preview.col.docAmount`)}

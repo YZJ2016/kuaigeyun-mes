@@ -608,9 +608,14 @@ class PrintTemplateService:
 
             count += await load_kuaizhizao_print_template_presets(tenant_id)
         if "haoligo" in installed:
-            from apps.haoligo.services.print_template_presets import load_haoligo_print_template_presets
+            from apps.common.app_orm import app_available
 
-            count += await load_haoligo_print_template_presets(tenant_id)
+            # 定制应用可能只有前端/宿主包，后端 apps.haoligo 不在仓内：
+            # 包缺失时跳过其预设，不能让这一步整体报错。
+            if app_available("haoligo"):
+                from apps.haoligo.services.print_template_presets import load_haoligo_print_template_presets
+
+                count += await load_haoligo_print_template_presets(tenant_id)
         await CollabFunctionCategoryService().backfill_resource_categories(
             tenant_id,
             RESOURCE_TYPE_PRINT_TEMPLATE,

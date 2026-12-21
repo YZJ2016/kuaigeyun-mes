@@ -212,6 +212,7 @@ class PurchaseRequisitionListResponse(PurchaseRequisitionResponse):
     total_amount: Optional[Decimal] = None
     attachments_count: Optional[int] = Field(None, description="附件数量（头表+明细行）")
     header_attachments_count: Optional[int] = Field(None, description="头表附件数量（列表展示）")
+    line_attachments_count: Optional[int] = Field(None, description="明细行附件数量（列表展示）")
 
 
 class ConvertToPurchaseOrderRequest(BaseModel):

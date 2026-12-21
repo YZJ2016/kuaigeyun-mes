@@ -38,7 +38,7 @@ import {
 import { CustomerSelectDropdown } from '../../../../master-data/components/CustomerSelectDropdown';
 import { SupplierSelectDropdown } from '../../../../master-data/components/SupplierSelectDropdown';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
-import { useAuditRequiredMap } from '../../../../../hooks/useAuditRequired';
+
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
 import { downloadRecordsAsXlsx, type ExportXlsxColumn } from '../../../../../utils/exportRecordsXlsx';
@@ -87,14 +87,6 @@ const BUSINESS_TYPES: QualityComplaintBusinessType[] = [
   'customer',
 ];
 
-const QUALITY_COMPLAINT_AUDIT_NODE: Record<QualityComplaintBusinessType, string> = {
-  iqc_incoming: 'quality_complaint_iqc_incoming',
-  line_incoming: 'quality_complaint_line_incoming',
-  pqc: 'quality_complaint_pqc',
-  oqc: 'quality_complaint_oqc',
-  customer: 'quality_complaint_customer',
-};
-
 const DEFECT_CATEGORIES = ['performance', 'structure', 'appearance', 'other'] as const;
 
 const STATUS_KEYS: QualityComplaintStatus[] = [
@@ -138,7 +130,7 @@ const QualityComplaintsPage: React.FC = () => {
   const [formSubmitting, setFormSubmitting] = useState(false);
   const { message: messageApi } = App.useApp();
   const perms = useResourcePermissions(RESOURCE);
-  const { data: auditRequiredMap } = useAuditRequiredMap();
+
   const { canCreate: canCreateCa } = useResourcePermissions(CA_RESOURCE);
   const actionRef = useRef<ActionType>();
   const formRef = useRef<ProFormInstance>();
@@ -391,48 +383,6 @@ const QualityComplaintsPage: React.FC = () => {
                   {t('app.kuaizhizao.qualityComplaint.actionSubmit')}
                 </Button>
               ) : null,
-              record.status === 'pending' &&
-              auditRequiredMap?.[
-                QUALITY_COMPLAINT_AUDIT_NODE[record.business_type || 'iqc_incoming']
-              ] !== true ? (
-                <Button
-                  key="approve"
-                  {...rowActionKind('approve')}
-                  disabled={!perms.canAction('approve')}
-                  onClick={async () => {
-                    try {
-                      await qualityComplaintApi.approve(String(record.id));
-                      messageApi.success(t('common.approveSuccess'));
-                      actionRef.current?.reload();
-                    } catch (e) {
-                      messageApi.error(getApiErrorMessage(e));
-                    }
-                  }}
-                >
-                  {t('common.audit')}
-                </Button>
-              ) : null,
-              record.status === 'pending' &&
-              auditRequiredMap?.[
-                QUALITY_COMPLAINT_AUDIT_NODE[record.business_type || 'iqc_incoming']
-              ] !== true ? (
-                <Button
-                  key="reject"
-                  {...rowActionKind('reject')}
-                  disabled={!perms.canAction('reject')}
-                  onClick={async () => {
-                    try {
-                      await qualityComplaintApi.reject(String(record.id));
-                      messageApi.success(t('common.rejectSuccess'));
-                      actionRef.current?.reload();
-                    } catch (e) {
-                      messageApi.error(getApiErrorMessage(e));
-                    }
-                  }}
-                >
-                  {t('common.reject')}
-                </Button>
-              ) : null,
               canCreateCa &&
               record.status !== 'closed' &&
               record.status !== 'revoked' ? (
@@ -494,7 +444,7 @@ const QualityComplaintsPage: React.FC = () => {
         ],
         GLOBAL_DOC_LIST_FIELD_RANK,
       ),
-    [t, typeOptions, defectOptions, statusEnum, perms, canCreateCa, messageApi, auditRequiredMap],
+    [t, typeOptions, defectOptions, statusEnum, perms, canCreateCa, messageApi],
   );
 
   const detailColumns: ProDescriptionsItemProps<QualityComplaint>[] = useMemo(

@@ -301,6 +301,21 @@ export function buildMasterCrudActiveStatusColumn<T extends Record<string, unkno
   ];
 }
 
+/**
+ * 主数据列表导出审计单元格：与列表「更新人/更新时间」同口径
+ * （更新缺失时回退创建人/创建时间），空值导出为空串。
+ */
+export function masterAuditExportCells(record: Record<string, unknown>): {
+  operator: string;
+  time: string;
+} {
+  const preferred = resolveMasterPreferredAudit(record);
+  return {
+    operator: preferred.operator === '-' ? '' : preferred.operator,
+    time: preferred.time === '-' ? '' : preferred.time,
+  };
+}
+
 export function formatMasterDateTimeCell(value: unknown): string {
   if (!value) return '-';
   return formatDateTime(value as string | Date, 'YYYY-MM-DD HH:mm');

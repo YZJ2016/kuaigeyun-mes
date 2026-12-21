@@ -16,7 +16,20 @@ export type UserFormSelectOption = { label: string; value: string };
 export type UserFormRoleMeta = {
   role_type?: string;
   external_partner_type?: string;
+  code?: string;
+  name?: string;
+  is_system?: boolean;
 };
+
+/** 系统管理员角色判定（与后端 ADMIN_ROLE_CODES / ADMIN_ROLE_NAME 对齐） */
+export const ADMIN_ROLE_CODES = new Set(['ADMIN', 'SYSTEM_ADMIN', 'SUPER_ADMIN']);
+export const ADMIN_ROLE_NAME = '系统管理员';
+
+export function isAdministratorRoleMeta(meta: UserFormRoleMeta | undefined): boolean {
+  if (!meta) return false;
+  const code = (meta.code ?? '').trim().toUpperCase();
+  return ADMIN_ROLE_CODES.has(code) || (meta.name ?? '').trim() === ADMIN_ROLE_NAME;
+}
 
 export type UserFormCoreReferenceOptions = {
   departmentOptions: UserFormSelectOption[];
@@ -69,6 +82,9 @@ async function fetchCoreReferenceOptions(t: TFunction): Promise<UserFormCoreRefe
       acc[role.uuid] = {
         role_type: role.role_type,
         external_partner_type: role.external_partner_type,
+        code: role.code,
+        name: role.name,
+        is_system: role.is_system,
       };
       return acc;
     }, {} as Record<string, UserFormRoleMeta>),

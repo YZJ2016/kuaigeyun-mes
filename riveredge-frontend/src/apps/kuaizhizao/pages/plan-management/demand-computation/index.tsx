@@ -33,6 +33,8 @@ import {
   Table,
   type TableColumnsType,
   Switch,
+  Collapse,
+  Spin,
   Checkbox,
   Input,
   Select,
@@ -97,6 +99,7 @@ import {
   type DemandComputationReadinessGap,
   getPushOptions,
   getPushPreview,
+  getPushRecords,
   pushAll,
   getDemandComputationStatistics,
   type PushOptions,
@@ -134,7 +137,10 @@ import {
 import { MrpParametersCustomerGuideTrigger } from './MrpParametersCustomerGuide'
 import { readinessFieldHelpI18nKey } from './readinessFieldHelp'
 import { buildDemandPushPreviewSummary } from './pushPreviewSummary'
-import { renderPushPreviewTargetBadge } from './pushPreviewTargetBadge'
+import {
+  getPushPreviewTargetLabel,
+  renderPushPreviewTargetBadge,
+} from './pushPreviewTargetBadge'
 import { demandPushPreviewRowKey } from './demandPushPreviewFilter'
 import {
   EMPTY_DEMAND_PUSH_PREVIEW_FILTERS,
@@ -325,7 +331,6 @@ const PARAM_DEFAULTS: Record<string, any> = {
   include_safety_stock: true,
   include_in_transit: true,
   include_reserved: true,
-  include_reorder_point: false,
   /** 建议工单/采购/委外量：net=净需求 gross=毛需求 */
   mrp_suggestion_basis: 'net' as 'net' | 'gross',
   apply_lot_sizing: true,
@@ -347,7 +352,6 @@ const PUSH_DEMAND_COMPUTATION_PARAMS: Record<string, unknown> = {
   include_safety_stock: true,
   include_in_transit: true,
   include_reserved: true,
-  include_reorder_point: false,
   mrp_suggestion_basis: 'net',
   bom_expand_level: 10,
   consider_capacity: true,
@@ -387,23 +391,21 @@ function demandPushPreviewNeedsLineSelection(pushConfig: {
 /** 净需求模式下的供需净算默认（与 PARAM_DEFAULTS 一致） */
 const NETTING_DEFAULTS_FOR_NET: Pick<
   Record<string, any>,
-  'include_safety_stock' | 'include_in_transit' | 'include_reserved' | 'include_reorder_point'
+  'include_safety_stock' | 'include_in_transit' | 'include_reserved'
 > = {
   include_safety_stock: true,
   include_in_transit: true,
   include_reserved: true,
-  include_reorder_point: false,
 }
 
-/** 毛需求模式：建议量不按净缺口，供需净算四项关闭（与隐藏 UI 一致） */
+/** 毛需求模式：建议量不按净缺口，供需净算三项关闭（与隐藏 UI 一致） */
 const NETTING_WHEN_GROSS: Pick<
   Record<string, any>,
-  'include_safety_stock' | 'include_in_transit' | 'include_reserved' | 'include_reorder_point'
+  'include_safety_stock' | 'include_in_transit' | 'include_reserved'
 > = {
   include_safety_stock: false,
   include_in_transit: false,
   include_reserved: false,
-  include_reorder_point: false,
 }
 
 function mergeComputationParamsForSuggestionBasis(
@@ -489,12 +491,24 @@ const InventoryParamsForm: React.FC<{
 
   const bomByMaterialTable = bomMultiVersionAllowed && materials.length > 0 && (
     <>
-      <Typography.Title level={5} style={{ marginTop: token.marginMD, marginBottom: token.marginSM }}>
-        {t('app.kuaizhizao.demandComputation.paramsBomByMaterial')}
-      </Typography.Title>
-      <Typography.Text type="secondary" style={{ display: 'block', marginBottom: token.marginSM, fontSize: token.fontSizeSM }}>
-        {t('app.kuaizhizao.demandComputation.paramsBomByMaterialHint')}
-      </Typography.Text>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          justifyContent: 'space-between',
+          gap: token.marginSM,
+          flexWrap: 'wrap',
+          marginTop: token.marginMD,
+          marginBottom: token.marginSM,
+        }}
+      >
+        <Typography.Title level={5} style={{ margin: 0 }}>
+          {t('app.kuaizhizao.demandComputation.paramsBomByMaterial')}
+        </Typography.Title>
+        <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+          {t('app.kuaizhizao.demandComputation.paramsBomByMaterialHint')}
+        </Typography.Text>
+      </div>
       <div style={{ overflowX: 'auto' }}>
         <Table
           size="small"
@@ -558,109 +572,105 @@ const InventoryParamsForm: React.FC<{
     <div>
       <Row gutter={[16, 16]} align="stretch">
         <Col xs={24} md={12}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: token.marginMD }}>
-            <div style={sectionBox}>
-              <Typography.Title level={5} style={{ marginTop: 0, marginBottom: token.marginSM }}>
-                {useGrossSuggestion ? t('app.kuaizhizao.demandComputation.paramsSuggestionRules') : t('app.kuaizhizao.demandComputation.paramsSupplyNetting')}
-              </Typography.Title>
-              {!useGrossSuggestion ? (
-                <div style={{ display: 'grid', gap: token.marginXS }}>
-                  {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeSafetyStock'), 'include_safety_stock', params.include_safety_stock !== false)}
-                  {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeInTransit'), 'include_in_transit', params.include_in_transit === true)}
-                  {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeReserved'), 'include_reserved', params.include_reserved === true)}
-                  {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeReorderPoint'), 'include_reorder_point', params.include_reorder_point === true)}
-                </div>
-              ) : (
-                <Typography.Paragraph
-                  type="secondary"
-                  style={{ marginBottom: token.marginSM, marginTop: 0, fontSize: token.fontSizeSM }}
-                >
-                  {t('app.kuaizhizao.demandComputation.paramsGrossHint')}
-                </Typography.Paragraph>
-              )}
+          <div style={sectionBox}>
+            <Typography.Title level={5} style={{ marginTop: 0, marginBottom: token.marginSM }}>
+              {useGrossSuggestion ? t('app.kuaizhizao.demandComputation.paramsSuggestionRules') : t('app.kuaizhizao.demandComputation.paramsSupplyNetting')}
+            </Typography.Title>
+            {!useGrossSuggestion ? (
               <div style={{ display: 'grid', gap: token.marginXS }}>
-                {switchRow(t('app.kuaizhizao.demandComputation.paramsApplyLotSizing'), 'apply_lot_sizing', params.apply_lot_sizing !== false)}
+                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeSafetyStock'), 'include_safety_stock', params.include_safety_stock !== false)}
+                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeInTransit'), 'include_in_transit', params.include_in_transit === true)}
+                {switchRow(t('app.kuaizhizao.demandComputation.paramsIncludeReserved'), 'include_reserved', params.include_reserved === true)}
               </div>
-            </div>
-            <div style={sectionBox}>
-              <Typography.Title level={5} style={{ marginTop: 0, marginBottom: token.marginSM }}>
-                {t('app.kuaizhizao.demandComputation.paramsTimeWindow')}
-              </Typography.Title>
-              <Row gutter={[16, 16]}>
-                <Col xs={24} sm={12}>
-                  {fieldLabel(t('app.kuaizhizao.demandComputation.paramsPlanningHorizon'))}
-                  <InputNumber
-                    min={1}
-                    max={3650}
-                    style={{ width: '100%' }}
-                    placeholder={t('app.kuaizhizao.demandComputation.placeholderPlanningHorizon')}
-                    value={params.planning_horizon}
-                    onChange={v => handleChange('planning_horizon', v === null ? undefined : v)}
-                  />
-                </Col>
-                <Col xs={24} sm={12}>
-                  {fieldLabel(t('app.kuaizhizao.demandComputation.paramsScheduleBufferDays'))}
-                  <InputNumber
-                    min={0}
-                    max={365}
-                    style={{ width: '100%' }}
-                    placeholder={t('app.kuaizhizao.demandComputation.placeholderScheduleBuffer')}
-                    value={params.schedule_buffer_days ?? 0}
-                    onChange={v => handleChange('schedule_buffer_days', v === null ? 0 : v)}
-                  />
-                </Col>
-                <Col xs={24} sm={12}>
-                  {fieldLabel(t('app.kuaizhizao.demandComputation.paramsPlanningFenceDays'))}
-                  <InputNumber
-                    min={0}
-                    max={365}
-                    style={{ width: '100%' }}
-                    placeholder={t('app.kuaizhizao.demandComputation.placeholderPlanningFenceDays')}
-                    value={params.planning_fence_days ?? 7}
-                    onChange={v => handleChange('planning_fence_days', v === null ? 7 : v)}
-                  />
-                </Col>
-                <Col xs={24}>
-                  {fieldLabel(t('app.kuaizhizao.demandComputation.paramsScheduleDirection'))}
-                  <ThemedSegmented
-                    block
-                    value={params.schedule_direction === 'forward' ? 'forward' : 'backward'}
-                    options={getScheduleDirectionSegmentedOptions(t)}
-                    onChange={v =>
-                      handleChange('schedule_direction', v === 'forward' ? 'forward' : 'backward')
-                    }
-                  />
-                  <Typography.Text
-                    type="secondary"
-                    style={{ display: 'block', marginTop: token.marginXXS, fontSize: token.fontSizeSM }}
-                  >
-                    {params.schedule_direction === 'forward'
-                      ? t('app.kuaizhizao.demandComputation.scheduleDirectionForwardHint')
-                      : t('app.kuaizhizao.demandComputation.scheduleDirectionBackwardHint')}
-                  </Typography.Text>
-                </Col>
-              </Row>
+            ) : (
+              <Typography.Paragraph
+                type="secondary"
+                style={{ marginBottom: token.marginSM, marginTop: 0, fontSize: token.fontSizeSM }}
+              >
+                {t('app.kuaizhizao.demandComputation.paramsGrossHint')}
+              </Typography.Paragraph>
+            )}
+            <div style={{ display: 'grid', gap: token.marginXS }}>
+              {switchRow(t('app.kuaizhizao.demandComputation.paramsApplyLotSizing'), 'apply_lot_sizing', params.apply_lot_sizing !== false)}
             </div>
           </div>
         </Col>
         <Col xs={24} md={12}>
           <div style={sectionBox}>
             <Typography.Title level={5} style={{ marginTop: 0, marginBottom: token.marginSM }}>
-              {t('app.kuaizhizao.demandComputation.paramsWarehouseBom')}
+              {t('app.kuaizhizao.demandComputation.paramsTimeWindow')}
+            </Typography.Title>
+            <Row gutter={[16, 16]}>
+              <Col xs={24} sm={8}>
+                {fieldLabel(t('app.kuaizhizao.demandComputation.paramsPlanningHorizon'))}
+                <InputNumber
+                  min={1}
+                  max={3650}
+                  style={{ width: '100%' }}
+                  placeholder={t('app.kuaizhizao.demandComputation.placeholderPlanningHorizon')}
+                  value={params.planning_horizon}
+                  onChange={v => handleChange('planning_horizon', v === null ? undefined : v)}
+                />
+              </Col>
+              <Col xs={24} sm={8}>
+                {fieldLabel(t('app.kuaizhizao.demandComputation.paramsScheduleBufferDays'))}
+                <InputNumber
+                  min={0}
+                  max={365}
+                  style={{ width: '100%' }}
+                  placeholder={t('app.kuaizhizao.demandComputation.placeholderScheduleBuffer')}
+                  value={params.schedule_buffer_days ?? 0}
+                  onChange={v => handleChange('schedule_buffer_days', v === null ? 0 : v)}
+                />
+              </Col>
+              <Col xs={24} sm={8}>
+                {fieldLabel(t('app.kuaizhizao.demandComputation.paramsPlanningFenceDays'))}
+                <InputNumber
+                  min={0}
+                  max={365}
+                  style={{ width: '100%' }}
+                  placeholder={t('app.kuaizhizao.demandComputation.placeholderPlanningFenceDays')}
+                  value={params.planning_fence_days ?? 7}
+                  onChange={v => handleChange('planning_fence_days', v === null ? 7 : v)}
+                />
+              </Col>
+              <Col xs={24}>
+                {fieldLabel(t('app.kuaizhizao.demandComputation.paramsScheduleDirection'))}
+                <ThemedSegmented
+                  block
+                  value={params.schedule_direction === 'forward' ? 'forward' : 'backward'}
+                  options={getScheduleDirectionSegmentedOptions(t)}
+                  onChange={v =>
+                    handleChange('schedule_direction', v === 'forward' ? 'forward' : 'backward')
+                  }
+                />
+                <Typography.Text
+                  type="secondary"
+                  style={{ display: 'block', marginTop: token.marginXXS, fontSize: token.fontSizeSM }}
+                >
+                  {params.schedule_direction === 'forward'
+                    ? t('app.kuaizhizao.demandComputation.scheduleDirectionForwardHint')
+                    : t('app.kuaizhizao.demandComputation.scheduleDirectionBackwardHint')}
+                </Typography.Text>
+              </Col>
+            </Row>
+          </div>
+        </Col>
+        <Col xs={24}>
+          <div style={sectionBox}>
+            <Typography.Title level={5} style={{ marginTop: 0, marginBottom: token.marginSM }}>
+              {t('app.kuaizhizao.demandComputation.paramsWarehouses')}
             </Typography.Title>
             <div style={{ display: 'flex', flexDirection: 'column', gap: token.marginSM }}>
-              <div>
-                {fieldLabel(t('app.kuaizhizao.demandComputation.paramsWarehouses'))}
-                <Select
-                  mode="multiple"
-                  allowClear
-                  placeholder={t('app.kuaizhizao.demandComputation.placeholderWarehouses')}
-                  style={{ width: '100%' }}
-                  options={warehouseOptions}
-                  value={whValue}
-                  onChange={ids => handleChange('warehouse_ids', Array.isArray(ids) ? ids : [])}
-                />
-              </div>
+              <Select
+                mode="multiple"
+                allowClear
+                placeholder={t('app.kuaizhizao.demandComputation.placeholderWarehouses')}
+                style={{ width: '100%' }}
+                options={warehouseOptions}
+                value={whValue}
+                onChange={ids => handleChange('warehouse_ids', Array.isArray(ids) ? ids : [])}
+              />
               {bomMultiVersionAllowed && materials.length === 0 && (
                 <div>
                   {fieldLabel(t('app.kuaizhizao.demandComputation.paramsGlobalBomVersion'))}
@@ -789,6 +799,8 @@ const DemandComputationPage: React.FC = () => {
 
   // 执行计算 Modal 相关状态
   const [executeModalVisible, setExecuteModalVisible] = useState(false)
+  /** execute=行内执行；recompute=结果分析里的重新计算（共用参数窗与过程/结果窗） */
+  const [executeMode, setExecuteMode] = useState<'execute' | 'recompute'>('execute')
   const [executeRecord, setExecuteRecord] = useState<DemandComputation | null>(null)
   const [executeParams, setExecuteParams] = useState<Record<string, any>>({})
   const [executeLoading, setExecuteLoading] = useState(false)
@@ -796,6 +808,10 @@ const DemandComputationPage: React.FC = () => {
   /** execute=执行前补齐；analysis=计算结果分析（结果+补齐+重算） */
   const [readinessContext, setReadinessContext] = useState<'execute' | 'analysis'>('execute')
   const [analysisRecord, setAnalysisRecord] = useState<DemandComputation | null>(null)
+  /** 基础资料页签后台加载状态：加载中/失败只在 masterData 页签内展示，不关闭结果窗口 */
+  const [analysisReadinessLoading, setAnalysisReadinessLoading] = useState(false)
+  const [analysisReadinessError, setAnalysisReadinessError] = useState<string | null>(null)
+  const analysisReadinessTargetRef = useRef<number | null>(null)
   const [analysisMainTab, setAnalysisMainTab] = useState<'results' | 'masterData'>('results')
   const [analysisSourceTab, setAnalysisSourceTab] = useState<string>(PREVIEW_SOURCE_TAB_ALL)
   const [analysisTablePage, setAnalysisTablePage] = useState(1)
@@ -845,6 +861,110 @@ const DemandComputationPage: React.FC = () => {
     )
   }, [previewData, previewSourceTab])
 
+  /**
+   * 计算过程的分日净算：只保留毛需求、计划入库、在途在制或预计库存有变化的日期
+   */
+  const filterChangedTimeBuckets = useCallback(
+    (detail: Record<string, unknown> | undefined) => {
+      const buckets = (detail?.time_buckets as Array<Record<string, unknown>> | undefined) || []
+      const supply = detail?.supply_calculation as Record<string, unknown> | undefined
+      let prev = Number(supply?.beginning_inventory ?? supply?.supply)
+      if (!Number.isFinite(prev)) prev = NaN
+      const kept: Array<Record<string, unknown>> = []
+      for (const b of buckets) {
+        const gross = Number(b.gross) || 0
+        const receipts = Number(b.scheduled_receipts) || 0
+        const planned = Number(b.planned_order_receipt) || 0
+        const projected = Number(b.projected_on_hand)
+        if (gross !== 0 || receipts !== 0 || planned !== 0 || projected !== prev) {
+          kept.push(b)
+        }
+        prev = projected
+      }
+      return kept
+    },
+    [],
+  )
+
+  /** 单个物料的计算过程：毛需求、库存冲抵、分日净算（过程窗与行展开共用） */
+  const renderItemProcessDetail = (item: NonNullable<typeof previewData>['items'][number]) => {
+    const detail = (item.detail_results || {}) as Record<string, unknown>
+    const supply = (detail.supply_calculation || {}) as Record<string, unknown>
+    const lines = Array.isArray(supply.lines_zh) ? (supply.lines_zh as string[]) : []
+    const gross = Number(supply.gross_requirement ?? item.required_quantity) || 0
+    const buckets = filterChangedTimeBuckets(detail)
+    return (
+      <div style={{ display: 'grid', gap: token.marginSM }}>
+        <div>
+          <Typography.Text strong>{t('app.kuaizhizao.demandComputation.processGross')}</Typography.Text>
+          <div style={{ marginTop: token.marginXXS }}>{formatQuantity(gross)}</div>
+        </div>
+        <div>
+          <Typography.Text strong>{t('app.kuaizhizao.demandComputation.processInventoryOffset')}</Typography.Text>
+          {lines.length ? (
+            <ul style={{ margin: `${token.marginXXS}px 0 0`, paddingLeft: 18 }}>
+              {lines.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          ) : (
+            <div style={{ marginTop: token.marginXXS }}>
+              <Typography.Text type="secondary">{t('app.kuaizhizao.demandComputation.processEmpty')}</Typography.Text>
+            </div>
+          )}
+        </div>
+        <div>
+          <Typography.Text strong>{t('app.kuaizhizao.demandComputation.processDailyNetting')}</Typography.Text>
+          {buckets.length ? (
+            <Table
+              size="small"
+              style={{ marginTop: token.marginXXS }}
+              dataSource={buckets}
+              rowKey={(r) => String(r.date)}
+              pagination={false}
+              columns={[
+                {
+                  title: t('app.kuaizhizao.demandComputation.processColDate'),
+                  dataIndex: 'date',
+                  width: 110,
+                  render: (v: string) => formatDateBySiteSetting(v),
+                },
+                {
+                  title: t('app.kuaizhizao.demandComputation.processColGross'),
+                  dataIndex: 'gross',
+                  align: 'right' as const,
+                  render: (v: number) => formatQuantity(v),
+                },
+                {
+                  title: t('app.kuaizhizao.demandComputation.processColInTransit'),
+                  dataIndex: 'scheduled_receipts',
+                  align: 'right' as const,
+                  render: (v: number) => formatQuantity(v),
+                },
+                {
+                  title: t('app.kuaizhizao.demandComputation.processColPlannedReceipt'),
+                  dataIndex: 'planned_order_receipt',
+                  align: 'right' as const,
+                  render: (v: number) => formatQuantity(v),
+                },
+                {
+                  title: t('app.kuaizhizao.demandComputation.processColProjected'),
+                  dataIndex: 'projected_on_hand',
+                  align: 'right' as const,
+                  render: (v: number) => formatQuantity(v),
+                },
+              ]}
+            />
+          ) : (
+            <div style={{ marginTop: token.marginXXS }}>
+              <Typography.Text type="secondary">{t('app.kuaizhizao.demandComputation.processEmpty')}</Typography.Text>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   // Drawer 相关状态（详情查看）
   const [drawerVisible, setDrawerVisible] = useState(false)
   const [focusPlanItemId, setFocusPlanItemId] = useState<number | null>(null)
@@ -883,6 +1003,20 @@ const DemandComputationPage: React.FC = () => {
     () => filterDemandPushPreviewItems(pushPreviewData?.items ?? [], pushPreviewFilters),
     [pushPreviewData?.items, pushPreviewFilters],
   )
+  /** 目标单据筛选项：只出现预览里实际存在的目标类型（无权/不可下推的类型不出现在选项里） */
+  const pushPreviewTargetOptions = useMemo(() => {
+    const seen = new Set<string>()
+    for (const row of pushPreviewData?.items ?? []) {
+      if (row.target_document) seen.add(row.target_document)
+    }
+    return Array.from(seen).map((value) => ({
+      value,
+      label: getPushPreviewTargetLabel(
+        value as ComputationPushPreviewItem['target_document'],
+        t,
+      ),
+    }))
+  }, [pushPreviewData?.items, t])
   const pushPreviewMergedSummary = useMemo(
     () => (pushPreviewData ? buildDemandPushPreviewSummary(pushPreviewData, t) : null),
     [pushPreviewData, t],
@@ -1401,9 +1535,10 @@ const DemandComputationPage: React.FC = () => {
   }
 
   /**
-   * 处理执行计算：打开计算参数 Modal
+   * 打开计算参数 Modal（执行计算 / 重新计算共用）
    */
-  const handleExecute = async (record: DemandComputation) => {
+  const openComputationParamsModal = async (record: DemandComputation, mode: 'execute' | 'recompute') => {
+    setExecuteMode(mode)
     setExecuteRecord(record)
     const defaults = {
       ...PARAM_DEFAULTS,
@@ -1481,6 +1616,9 @@ const DemandComputationPage: React.FC = () => {
     }
   }
 
+  /** 行内「执行计算」入口 */
+  const handleExecute = (record: DemandComputation) => openComputationParamsModal(record, 'execute')
+
   /** 过滤并准备执行参数（过滤 material_bom_versions 空值） */
   const getFilteredExecuteParams = () => {
     const materialBomVersions = executeParams.material_bom_versions || {}
@@ -1488,6 +1626,8 @@ const DemandComputationPage: React.FC = () => {
       Object.entries(materialBomVersions).filter(([, v]) => v != null && String(v).trim() !== '')
     )
     const params = { ...executeParams }
+    // 再订货点已从净算移除：历史保存参数里残留的键不再下发
+    delete params.include_reorder_point
     if (Object.keys(filtered).length > 0) {
       params.material_bom_versions = filtered
     } else {
@@ -1511,10 +1651,10 @@ const DemandComputationPage: React.FC = () => {
   const readinessRowKey = (gap: DemandComputationReadinessGap) =>
     `${gap.material_id}::${gap.field}`
 
-  /** 安全库存 / 再订货点无建议值时默认 0，便于直接回写 */
+  /** 安全库存无建议值时默认 0，便于直接回写 */
   const readinessSuggestedValue = (gap: DemandComputationReadinessGap): unknown => {
     if (gap.suggested !== null && gap.suggested !== undefined) return gap.suggested
-    if (gap.field === 'defaults.safetyStock' || gap.field === 'defaults.reorder_point') return 0
+    if (gap.field === 'defaults.safetyStock') return 0
     return null
   }
 
@@ -1746,22 +1886,35 @@ const DemandComputationPage: React.FC = () => {
   const openPreviewFromExecute = async () => {
     if (!executeRecord?.id) return
     const params = getFilteredExecuteParams()
-    const preview = await previewExecuteDemandComputation(executeRecord.id, params)
-    setPreviewTablePage(1)
-    setPreviewTablePageSize(10)
-    setPreviewSourceTab(PREVIEW_SOURCE_TAB_ALL)
-    setPreviewData(preview)
-    setExecuteModalVisible(false)
-    setReadinessModalVisible(false)
-    setPreviewModalVisible(true)
+    try {
+      const preview = await previewExecuteDemandComputation(executeRecord.id, params)
+      setPreviewTablePage(1)
+      setPreviewTablePageSize(10)
+      setPreviewSourceTab(PREVIEW_SOURCE_TAB_ALL)
+      setPreviewData(preview)
+      setExecuteModalVisible(false)
+      setReadinessModalVisible(false)
+      setPreviewModalVisible(true)
+    } catch (error) {
+      // 失败时不能停留在空计算窗：关过程窗，由调用方决定回到参数窗或就绪窗
+      setPreviewModalVisible(false)
+      throw error
+    }
   }
 
   /**
-   * 第一步：从参数 Modal 点击执行计算 -> 就绪检查 -> 预览
+   * 第一步：从参数 Modal 点击执行计算 -> 立即打开计算过程窗 -> 就绪检查 -> 过程与结果一起出现
    */
   const handleExecuteSubmit = async () => {
     if (!executeRecord?.id) return
     setExecuteLoading(true)
+    // 点击后立刻离开参数窗按钮并打开计算窗；服务端算完前只显示「计算中」，不逐句播放
+    setExecuteModalVisible(false)
+    setPreviewData(null)
+    setPreviewTablePage(1)
+    setPreviewTablePageSize(10)
+    setPreviewSourceTab(PREVIEW_SOURCE_TAB_ALL)
+    setPreviewModalVisible(true)
     try {
       const params = getFilteredExecuteParams()
       const readiness = await getDemandComputationReadiness(executeRecord.id, params)
@@ -1771,6 +1924,7 @@ const DemandComputationPage: React.FC = () => {
           values[readinessRowKey(gap)] = readinessSuggestedValue(gap)
         }
         setReadinessContext('execute')
+        analysisReadinessTargetRef.current = null
         setReadinessGaps(readiness.gaps)
         setReadinessValues(values)
         setReadinessActiveFieldTab(readiness.gaps[0]?.field ?? '')
@@ -1780,6 +1934,8 @@ const DemandComputationPage: React.FC = () => {
       await openPreviewFromExecute()
     } catch (error: any) {
       messageApi.error(error?.response?.data?.detail || t('app.kuaizhizao.demandComputation.previewFailed'))
+      setPreviewModalVisible(false)
+      setExecuteModalVisible(true)
     } finally {
       setExecuteLoading(false)
     }
@@ -1908,29 +2064,6 @@ const DemandComputationPage: React.FC = () => {
     }
   }
 
-  const executeAnalysisRecompute = async () => {
-    setReadinessSubmitting(true)
-        try {
-          await recomputeDemandComputation(analysisRecord.id!)
-          messageApi.success(t('app.kuaizhizao.demandComputation.recomputeSubmitted'))
-          setReadinessModalVisible(false)
-          setAnalysisRecord(null)
-          invalidateStatistics()
-          actionRef.current?.reload()
-          if (drawerVisible && currentComputation?.id === analysisRecord.id) {
-            void getDemandComputation(analysisRecord.id!, true)
-              .then(setCurrentComputation)
-              .catch(() => {})
-          }
-        } catch (error: any) {
-          messageApi.error(
-            error?.response?.data?.detail || t('app.kuaizhizao.demandComputation.recomputeFailed'),
-          )
-        } finally {
-          setReadinessSubmitting(false)
-        }
-  };
-
   const analysisItems = analysisRecord?.items || []
   const analysisSourceTabItems = useMemo(
     () => (analysisItems.length ? buildPreviewSourceTabItems(analysisItems, t) : []),
@@ -1963,17 +2096,35 @@ const DemandComputationPage: React.FC = () => {
     }
     setReadinessSubmitting(true)
     try {
-      const [detail, readiness] = await Promise.all([
-        getDemandComputation(target.id, true),
-        getDemandComputationReadiness(target.id, target.computation_params || undefined),
-      ])
+      // 先取已保存结果并立即打开窗口；基础资料检查随后后台加载
+      const detail = await getDemandComputation(target.id, true)
       setAnalysisRecord(detail)
       setAnalysisMainTab('results')
       setAnalysisSourceTab(PREVIEW_SOURCE_TAB_ALL)
       setAnalysisTablePage(1)
       setReadinessContext('analysis')
-      applyReadinessGapsToState(readiness.gaps || [], false)
+      applyReadinessGapsToState([], false)
+      setAnalysisReadinessError(null)
+      setAnalysisReadinessLoading(true)
+      analysisReadinessTargetRef.current = target.id
       setReadinessModalVisible(true)
+      getDemandComputationReadiness(target.id, target.computation_params || undefined)
+        .then((readiness) => {
+          if (analysisReadinessTargetRef.current !== target.id) return
+          applyReadinessGapsToState(readiness.gaps || [], false)
+        })
+        .catch((error: any) => {
+          if (analysisReadinessTargetRef.current !== target.id) return
+          setAnalysisReadinessError(
+            error?.response?.data?.detail ||
+              t('app.kuaizhizao.demandComputation.analysisMasterDataFailed'),
+          )
+        })
+        .finally(() => {
+          if (analysisReadinessTargetRef.current === target.id) {
+            setAnalysisReadinessLoading(false)
+          }
+        })
     } catch (error: any) {
       messageApi.error(
         error?.response?.data?.detail || t('app.kuaizhizao.demandComputation.analysisLoadFailed'),
@@ -1984,15 +2135,20 @@ const DemandComputationPage: React.FC = () => {
   }
 
   /**
-   * 第二步：从预览 Modal 点击确认执行 -> 真正执行计算
+   * 第二步：从计算窗点击确认执行 -> 真正执行/重新计算
    */
   const handleConfirmExecute = async () => {
     if (!executeRecord?.id) return
     setExecuteLoading(true)
     try {
       const params = getFilteredExecuteParams()
-      await executeDemandComputation(executeRecord.id, params)
-      messageApi.success(t('app.kuaizhizao.demandComputation.executeSuccess'))
+      if (executeMode === 'recompute') {
+        await recomputeDemandComputation(executeRecord.id, params)
+        messageApi.success(t('app.kuaizhizao.demandComputation.recomputeSubmitted'))
+      } else {
+        await executeDemandComputation(executeRecord.id, params)
+        messageApi.success(t('app.kuaizhizao.demandComputation.executeSuccess'))
+      }
       setPreviewModalVisible(false)
       setPreviewData(null)
       setPreviewTablePage(1)
@@ -3406,6 +3562,21 @@ const DemandComputationPage: React.FC = () => {
                           }))
                         }
                       />
+                      <Select
+                        allowClear
+                        style={{ flex: '1 1 160px', minWidth: 140 }}
+                        placeholder={t(
+                          'app.kuaizhizao.demandComputation.pushPreviewFilterTarget',
+                        )}
+                        options={pushPreviewTargetOptions}
+                        value={pushPreviewFilters.targetDocument || undefined}
+                        onChange={(value) =>
+                          setPushPreviewFilters((current) => ({
+                            ...current,
+                            targetDocument: (value as string | undefined) ?? '',
+                          }))
+                        }
+                      />
                     </div>
                     <Table
                     size="small"
@@ -3537,7 +3708,15 @@ const DemandComputationPage: React.FC = () => {
         destroyOnHidden
         onCancel={() => {
           setReadinessModalVisible(false)
-          if (readinessContext === 'analysis') setAnalysisRecord(null)
+          if (readinessContext === 'analysis') {
+            setAnalysisRecord(null)
+            analysisReadinessTargetRef.current = null
+            setAnalysisReadinessLoading(false)
+          } else if (!previewData) {
+            // 执行流取消就绪检查：关闭等待中的计算窗并回到参数窗
+            setPreviewModalVisible(false)
+            setExecuteModalVisible(true)
+          }
         }}
         title={
           readinessContext === 'analysis'
@@ -3561,6 +3740,8 @@ const DemandComputationPage: React.FC = () => {
                   onClick={() => {
                     setReadinessModalVisible(false)
                     setAnalysisRecord(null)
+                    analysisReadinessTargetRef.current = null
+                    setAnalysisReadinessLoading(false)
                   }}
                 >
                   {t('common.close')}
@@ -3573,23 +3754,47 @@ const DemandComputationPage: React.FC = () => {
                 >
                   {t('app.kuaizhizao.demandComputation.analysisBackfill')}
                 </Button>,
-                <ActionConfirmPopconfirm title={t('app.kuaizhizao.demandComputation.recomputeTitle')} description={t('app.kuaizhizao.demandComputation.recomputeConfirm', {
-        code: analysisRecord?.computation_code || '',
-      })} onConfirm={() => executeAnalysisRecompute()} disabled={!analysisRecord?.id}>
-              <Button
+                <Button
                   key="recompute"
                   type="primary"
                   icon={<ReloadOutlined />}
                   loading={readinessSubmitting}
-                  disabled={!computationPerms.canUpdate}
-                  onClick={(e) => e.stopPropagation()}
+                  disabled={!computationPerms.canUpdate || !analysisRecord?.id}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    // 重新计算先打开参数窗，改完供需、仓库和时间窗后再执行
+                    if (!analysisRecord) return
+                    void (async () => {
+                      // 已下推下游单据的计算禁止重算（后端同口径兜底拒绝）
+                      try {
+                        const res = await getPushRecords(analysisRecord.id)
+                        if ((res.records || []).some((r) => r.target_exists)) {
+                          messageApi.error(
+                            t('app.kuaizhizao.demandComputation.recomputeBlockedPushedDocs')
+                          )
+                          return
+                        }
+                      } catch {
+                        // 下推记录获取失败时仍允许进入参数窗，由后端重算接口最终校验
+                      }
+                      void openComputationParamsModal(analysisRecord, 'recompute')
+                    })()
+                  }}
                 >
                   {t('app.kuaizhizao.demandComputation.actionRecompute')}
-                </Button>
-            </ActionConfirmPopconfirm>,
+                </Button>,
               ]
             : [
-                <Button key="cancel" onClick={() => setReadinessModalVisible(false)}>
+                <Button
+                  key="cancel"
+                  onClick={() => {
+                    setReadinessModalVisible(false)
+                    if (!previewData) {
+                      setPreviewModalVisible(false)
+                      setExecuteModalVisible(true)
+                    }
+                  }}
+                >
                   {t('common.cancel')}
                 </Button>,
                 ...(hasBlockingReadinessGaps
@@ -3777,7 +3982,26 @@ const DemandComputationPage: React.FC = () => {
                 label: t('app.kuaizhizao.demandComputation.analysisTabMasterData', {
                   count: readinessGaps.length,
                 }),
-                children: (
+                children: analysisReadinessLoading ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'center',
+                      padding: `${token.paddingLG * 2}px 0`,
+                    }}
+                  >
+                    <Spin tip={t('app.kuaizhizao.demandComputation.analysisMasterDataLoading')}>
+                      <div style={{ width: 320, height: 48 }} />
+                    </Spin>
+                  </div>
+                ) : analysisReadinessError ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    style={{ marginBottom: token.marginMD }}
+                    title={analysisReadinessError}
+                  />
+                ) : (
                   <>
                     <Alert
                       type="info"
@@ -3909,15 +4133,17 @@ const DemandComputationPage: React.FC = () => {
           setExecuteModalVisible(false)
           setExecuteRecord(null)
         }}
-        title={t('app.kuaizhizao.demandComputation.executeTitle')}
+        title={
+          executeMode === 'recompute'
+            ? t('app.kuaizhizao.demandComputation.actionRecompute')
+            : t('app.kuaizhizao.demandComputation.executeTitle')
+        }
         width={MODAL_CONFIG.LARGE_WIDTH}
         okText={t('app.kuaizhizao.demandComputation.actionExecute')}
         confirmLoading={executeLoading}
         onOk={handleExecuteSubmit}
         styles={{
           body: {
-            maxHeight: MODAL_CONFIG.BODY_MAX_HEIGHT,
-            overflowY: 'auto',
             paddingTop: token.paddingMD,
             paddingBottom: token.paddingSM,
           },
@@ -4012,13 +4238,44 @@ const DemandComputationPage: React.FC = () => {
         okText={t('app.kuaizhizao.demandComputation.confirmExecute')}
         cancelText={t('common.cancel')}
         confirmLoading={executeLoading}
+        okButtonProps={{ disabled: !previewData }}
         onOk={handleConfirmExecute}
       >
-        {previewData && (
+        {!previewData ? (
+          <div style={{ display: 'flex', justifyContent: 'center', padding: `${token.paddingLG * 2}px 0` }}>
+            <Spin tip={t('app.kuaizhizao.demandComputation.processLoading')}>
+              <div style={{ width: 320, height: 48 }} />
+            </Spin>
+          </div>
+        ) : (
           <>
             <p style={{ marginBottom: 12 }}>
               {t('app.kuaizhizao.demandComputation.previewItemCount', { count: previewData.item_count })}
             </p>
+            <Collapse
+              defaultActiveKey={['process']}
+              style={{ marginBottom: token.marginSM }}
+              items={[
+                {
+                  key: 'process',
+                  label: t('app.kuaizhizao.demandComputation.processTitle', {
+                    count: filteredPreviewItems.length,
+                  }),
+                  children: (
+                    <div style={{ display: 'grid', gap: token.marginMD }}>
+                      {filteredPreviewItems.map((item, idx) => (
+                        <div key={`${item.material_code}-${idx}`}>
+                          <Typography.Text strong style={{ display: 'block', marginBottom: token.marginXXS }}>
+                            {`${item.material_code || ''} ${item.material_name || ''}`.trim()}
+                          </Typography.Text>
+                          {renderItemProcessDetail(item)}
+                        </div>
+                      ))}
+                    </div>
+                  ),
+                },
+              ]}
+            />
             {previewSourceTabItems.length > 1 ? (
               <Tabs
                 activeKey={previewSourceTab}
@@ -4034,6 +4291,9 @@ const DemandComputationPage: React.FC = () => {
               size="small"
               dataSource={filteredPreviewItems}
               rowKey={(r, i) => `${r.material_code}-${previewSourceTab}-${i}`}
+              expandable={{
+                expandedRowRender: (r) => renderItemProcessDetail(r),
+              }}
               pagination={{
                 current: previewTablePage,
                 pageSize: previewTablePageSize,

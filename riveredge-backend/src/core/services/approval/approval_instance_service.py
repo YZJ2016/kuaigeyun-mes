@@ -465,9 +465,14 @@ class ApprovalInstanceService:
                 data.data["created_by"] = int(owner_id)
         from core.services.approval.approval_hierarchy_department import (
             apply_hierarchy_department_on_start,
+            resolve_hierarchy_anchor_user_id,
         )
         from core.services.approval.audit_submit_context import get_hierarchy_department_uuid
 
+        # 审批部门锚点：采购申请按申请人任职，其余单据按制单人
+        hierarchy_anchor_id = await resolve_hierarchy_anchor_user_id(
+            tenant_id, entity_type, entity_id, org_owner_id
+        )
         hierarchy_uuid = get_hierarchy_department_uuid()
         if not hierarchy_uuid:
             raw_hier = data.data.get("hierarchy_department_uuid")
@@ -476,7 +481,7 @@ class ApprovalInstanceService:
         await apply_hierarchy_department_on_start(
             tenant_id,
             process_nodes=process.nodes,
-            owner_user_id=org_owner_id,
+            owner_user_id=hierarchy_anchor_id,
             payload=data.data,
             hierarchy_department_uuid=hierarchy_uuid,
         )
@@ -4621,6 +4626,18 @@ class ApprovalInstanceService:
             instance
         )
         instance_data = instance.data if isinstance(instance.data, dict) else {}
+        # 审批部门锚点：采购申请按申请人任职，其余单据按制单人
+        if str(instance_data.get("entity_type") or "").strip() == "purchase_request":
+            from core.services.approval.approval_hierarchy_department import (
+                resolve_hierarchy_anchor_user_id,
+            )
+
+            hierarchy_subject_id = await resolve_hierarchy_anchor_user_id(
+                tenant_id,
+                instance_data.get("entity_type"),
+                instance_data.get("entity_id"),
+                hierarchy_subject_id,
+            )
         start_dept_id = await ApprovalInstanceService._resolve_hierarchy_start_department_id(
             tenant_id, hierarchy_subject_id, instance_data
         )

@@ -27,6 +27,7 @@ import { isAutoGenerateEnabled, getPageRuleCode } from '../../../../../utils/cod
 import { importInChunksViaPerItemCreate } from '../../../../../utils/chunkedBulkImport';
 import {
   buildMasterCrudActiveValueEnum,
+  masterAuditExportCells,
   MASTER_CRUD_PINNED_ACTIVE_FIELD,
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
@@ -433,8 +434,27 @@ const DefectTypesPage: React.FC = () => {
         messageApi.warning(t('app.master-data.noExportData'));
         return;
       }
+      const rows = exportData.map((item) => {
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
+        return {
+          code: item.code || '',
+          name: item.name || '',
+          description: item.description || '',
+          status: item.isActive ? t('common.enabled') : t('common.disabled'),
+          updatedBy: audit.operator,
+          updatedAt: audit.time,
+        };
+      });
       await downloadRecordsAsXlsx(
-        exportData as Array<Record<string, unknown>>,
+        rows,
+        [
+          { key: 'code', title: t('app.master-data.defectTypes.code') },
+          { key: 'name', title: t('app.master-data.defectTypes.name') },
+          { key: 'description', title: t('common.remark') },
+          { key: 'status', title: t('app.master-data.defectTypes.status') },
+          { key: 'updatedBy', title: t('common.updatedBy') },
+          { key: 'updatedAt', title: t('common.updatedAt') },
+        ],
         `${t('app.master-data.defectTypes.exportFilename', { date: todaySiteDateString() })}.xlsx`,
       );
       messageApi.success(t('common.exportSuccess', { count: exportData.length }));

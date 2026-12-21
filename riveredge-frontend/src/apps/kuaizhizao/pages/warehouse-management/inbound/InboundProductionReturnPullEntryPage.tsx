@@ -274,10 +274,15 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
     'kuaizhizao:inbound-production-return-pull',
   );
 
+  const returnListPath = useMemo(() => {
+    const listPath = new URLSearchParams(location.search).get('listPath');
+    return listPath ? decodeURIComponent(listPath) : INBOUND_LIST_PATH;
+  }, [location.search]);
+
   const pagePath =
     Number.isFinite(workOrderId) && workOrderId > 0
-      ? inboundProductionReturnEntryPath(workOrderId)
-      : INBOUND_LIST_PATH;
+      ? inboundProductionReturnEntryPath(workOrderId, returnListPath)
+      : returnListPath;
   const woCode = String(workOrder?.code || workOrderId || '');
   const pageTitle = woCode
     ? `${pullFromProductionReturnAction.label} — ${woCode}`
@@ -301,10 +306,10 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
     clearDraft();
     navigateLeavingPullEntry(
       navigate,
-      INBOUND_LIST_PATH,
+      returnListPath,
       pullEntryTabKey(location.pathname, location.search),
     );
-  }, [clearDraft, navigate, location.pathname, location.search]);
+  }, [clearDraft, navigate, returnListPath, location.pathname, location.search]);
 
   const applyLineWarehouse = useCallback(
     (lineKeys: number[], warehouseId: number, warehouseName?: string) => {
@@ -734,7 +739,7 @@ const InboundProductionReturnPullEntryPage: React.FC = () => {
       if (mode === 'confirm') {
         navigateLeavingPullEntry(
           navigate,
-          INBOUND_LIST_PATH,
+          returnListPath,
           pullEntryTabKey(location.pathname, location.search),
           {
             inboundDirectConfirm: {

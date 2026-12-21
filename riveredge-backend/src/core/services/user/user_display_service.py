@@ -9,8 +9,13 @@ from tortoise.expressions import Q
 from core.models.department import Department
 from core.models.position import Position
 from core.models.role import Role
+from core.models.user_department_assignment import UserDepartmentAssignment
 from core.models.user_role import UserRole
-from core.schemas.user_display import UserDisplayItem, UserDisplayRoleItem
+from core.schemas.user_display import (
+    UserDisplayDepartmentItem,
+    UserDisplayItem,
+    UserDisplayRoleItem,
+)
 from core.utils.search_utils import is_pinyin_keyword, page_queryset_by_keyword
 from infra.models.user import User
 
@@ -49,6 +54,55 @@ class UserDisplayService:
         return {d.id: (d.uuid, d.name or "") for d in rows}
 
     @staticmethod
+    async def _membership_departments_map(
+        tenant_id: int, users: list[User]
+    ) -> dict[int, list[UserDisplayDepartmentItem]]:
+        """user_id → 任职部门（主部门在前）；无任职行时回退 User.department_id。"""
+        user_ids = [int(u.id) for u in users if getattr(u, "id", None)]
+        if not user_ids:
+            return {}
+        assigns = await UserDepartmentAssignment.filter(
+            tenant_id=tenant_id,
+            user_id__in=user_ids,
+        ).all()
+        by_user: dict[int, list[UserDepartmentAssignment]] = {}
+        for row in assigns:
+            by_user.setdefault(int(row.user_id), []).append(row)
+        dept_ids = {int(r.department_id) for r in assigns if r.department_id}
+        dept_ids.update(int(u.department_id) for u in users if u.department_id)
+        dept_by_id = await UserDisplayService._department_display_map(tenant_id, dept_ids)
+
+        out: dict[int, list[UserDisplayDepartmentItem]] = {}
+        for user in users:
+            uid = int(user.id)
+            rows = by_user.get(uid)
+            items: list[UserDisplayDepartmentItem] = []
+            if rows:
+                primary = [r for r in rows if r.is_primary]
+                secondary = [r for r in rows if not r.is_primary]
+                for r in primary + secondary:
+                    mapped = dept_by_id.get(int(r.department_id))
+                    if not mapped:
+                        continue
+                    uuid, name = mapped
+                    items.append(
+                        UserDisplayDepartmentItem(
+                            uuid=uuid,
+                            name=name,
+                            is_primary=bool(r.is_primary),
+                        )
+                    )
+            elif user.department_id:
+                mapped = dept_by_id.get(int(user.department_id))
+                if mapped:
+                    uuid, name = mapped
+                    items.append(
+                        UserDisplayDepartmentItem(uuid=uuid, name=name, is_primary=True)
+                    )
+            out[uid] = items
+        return out
+
+    @staticmethod
     def _roles_data(user: User) -> list[UserDisplayRoleItem]:
         roles_rel = getattr(user, "roles", None)
         if not roles_rel:
@@ -69,7 +123,11 @@ class UserDisplayService:
         return out
 
     @staticmethod
-    def _to_item(user: User, dept_by_id: dict[int, tuple[str, str]]) -> UserDisplayItem:
+    def _to_item(
+        user: User,
+        dept_by_id: dict[int, tuple[str, str]],
+        memberships_by_user: Optional[dict[int, list[UserDisplayDepartmentItem]]] = None,
+    ) -> UserDisplayItem:
         dept_uuid = None
         dept_name = None
         if user.department_id:
@@ -92,6 +150,11 @@ class UserDisplayService:
             avatar=user.avatar,
             department_uuid=dept_uuid,
             department_name=dept_name,
+            membership_departments=(
+                memberships_by_user.get(int(user.id), [])
+                if memberships_by_user
+                else []
+            ),
             roles=UserDisplayService._roles_data(user),
         )
 
@@ -180,7 +243,12 @@ class UserDisplayService:
             )
         dept_ids = {u.department_id for u in users if u.department_id}
         dept_by_id = await UserDisplayService._department_display_map(tenant_id, dept_ids)
-        items = [UserDisplayService._to_item(u, dept_by_id) for u in users]
+        memberships_by_user = await UserDisplayService._membership_departments_map(
+            tenant_id, list(users)
+        )
+        items = [
+            UserDisplayService._to_item(u, dept_by_id, memberships_by_user) for u in users
+        ]
         return {
             "items": items,
             "total": total,
@@ -211,7 +279,12 @@ class UserDisplayService:
         users = await User.filter(cond).prefetch_related("roles").all()
         dept_ids = {u.department_id for u in users if u.department_id}
         dept_by_id = await UserDisplayService._department_display_map(tenant_id, dept_ids)
-        return [UserDisplayService._to_item(u, dept_by_id) for u in users]
+        memberships_by_user = await UserDisplayService._membership_departments_map(
+            tenant_id, list(users)
+        )
+        return [
+            UserDisplayService._to_item(u, dept_by_id, memberships_by_user) for u in users
+        ]
 
     @staticmethod
     async def build_label_map(*, tenant_id: int, user_ids: set[int] | list[int]) -> dict[int, str]:

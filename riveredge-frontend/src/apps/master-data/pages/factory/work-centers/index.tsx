@@ -26,7 +26,8 @@ import {
 import {
   buildMasterCrudActiveValueEnum,
   buildMasterCrudActiveStatusColumn,
-  MASTER_CRUD_PINNED_ACTIVE_FIELD,
+  masterAuditExportCells,
+
   MASTER_DATA_LIST_FIELD_RANK,
   masterCrudCodeNameSearchColumns,
   masterCrudCreatedUpdatedColumns,
@@ -53,7 +54,7 @@ import {
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { importInChunksViaPerItemCreate } from '../../../../../utils/chunkedBulkImport';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 /**
  * 工作中心列表页面组件
@@ -419,16 +420,18 @@ const WorkCentersPage: React.FC = () => {
         return;
       }
 
-      const headers = [t('field.workCenter.code'), t('field.workCenter.name'), t('common.remark'), t('common.status'), t('common.createdAt')];
+      const headers = [t('field.workCenter.code'), t('field.workCenter.name'), t('common.remark'), t('common.status'), t('common.updatedBy'), t('common.updatedAt')];
       const csvRows: string[] = [headers.join(',')];
 
       exportData.forEach((item) => {
+        const audit = masterAuditExportCells(item as unknown as Record<string, unknown>);
         const row = [
           item.code || '',
           item.name || '',
           item.description || '',
           item.isActive ? t('common.enabled') : t('common.disabled'),
-          item.createdAt ? formatDateTimeBySiteSetting(item.createdAt) : '',
+          audit.operator,
+          audit.time,
         ];
         csvRows.push(row.map(cell => {
           const cellStr = String(cell || '');

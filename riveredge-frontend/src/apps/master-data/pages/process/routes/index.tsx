@@ -27,6 +27,7 @@ import type { ProcessRoute } from '../../../types/process';
 import {
   MASTER_DATA_LIST_FIELD_RANK,
   buildMasterCrudActiveValueEnum,
+  masterAuditExportCells,
   masterCrudCodeNameSearchColumns,
   masterCrudCreatedUpdatedSnakeColumns,
   PROCESS_ROUTE_PINNED_ACTIVE_FIELD,
@@ -47,7 +48,7 @@ import { alignProColumns } from '../../../../kuaizhizao/pages/sales-management/s
 import { renderMasterActiveTag } from '../../../utils/masterListPresentation';
 import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
-import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
+import { todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 /**
  * 工艺路线管理列表页面组件
@@ -458,17 +459,20 @@ const ProcessRoutesPage: React.FC = () => {
         t('field.route.name'),
         t('common.remark'),
         t('app.master-data.routes.status'),
-        t('common.createdAt'),
+        t('common.updatedBy'),
+        t('common.updatedAt'),
       ];
       const csvRows = [headers.join(',')];
       toExport.forEach((r) => {
+        const audit = masterAuditExportCells(r as unknown as Record<string, unknown>);
         const isActive = r?.is_active ?? (r as any)?.isActive;
         csvRows.push([
           r.code || '',
           r.name || '',
           (r as any).description || '',
           isActive ? enabledLabel : disabledLabel,
-          r.created_at ? formatDateTimeBySiteSetting(r.created_at) : '',
+          audit.operator,
+          audit.time,
         ].map((c) => {
           const s = String(c ?? '');
           return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;

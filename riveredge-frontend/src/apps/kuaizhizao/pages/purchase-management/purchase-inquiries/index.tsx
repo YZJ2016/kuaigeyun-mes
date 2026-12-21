@@ -16,7 +16,7 @@ import {
   getChineseInvoiceTypeOptions,
   getPaymentMethodOptions,
 } from '../../../../kuaicaiwu/utils/financeSharedOptions';
-import { searchUserDisplay, type User } from '../../../../../services/user';
+import { resolveUserDisplay, searchUserDisplay, type User } from '../../../../../services/user';
 import { displayItemsToUsers, normalizeUserDisplayName } from '../../../../../utils/userDisplay';
 import { listPurchaseDemandParties } from '../../../services/purchase-demand-party';
 import { PurchaseDemandPartiesPanel } from '../purchase-demand-parties';
@@ -70,6 +70,8 @@ import {
 import { buildKuaizhizaoPullCreateMenuItems, resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
 import {
   PurchaseDepartmentFormField,
+  filterPurchaseDepartmentOptionsByMembershipUuids,
+  resolveDepartmentOnPersonChange,
   resolvePurchaseDepartmentPayload,
   usePurchaseDepartmentOptions,
 } from '../shared/PurchaseDepartmentFormField';
@@ -268,6 +270,8 @@ const PurchaseInquiriesPage: React.FC = () => {
     loading: departmentOptionsLoading,
     resolveName: resolveDepartmentName,
   } = usePurchaseDepartmentOptions();
+  /** 询价人任职部门 uuid 集：null=不限定（未选人/未知任职） */
+  const [buyerDeptMembershipUuids, setBuyerDeptMembershipUuids] = useState<string[] | null>(null);
   const actionRef = useRef<ActionType>();
   const documentFlowSubmitExtrasRef = useRef<Record<string, unknown> | null>(null);
   const handoffFlowConsumedRef = useRef<string | null>(null);
@@ -498,6 +502,19 @@ const PurchaseInquiriesPage: React.FC = () => {
       setEditingId(full.id!);
       setEditingReviewStatus(full.review_status ?? null);
       setEditVendors(full.vendors ?? []);
+      setBuyerDeptMembershipUuids(null);
+      // 询价人任职限定部门候选：id 解析任职（异步，失败不阻塞）
+      const bid = Number(full.buyer_id);
+      if (Number.isFinite(bid) && bid > 0) {
+        void resolveUserDisplay({ user_ids: [bid] })
+          .then((resolved) => {
+            const memberships = resolved[0]?.membership_departments;
+            if (Array.isArray(memberships)) {
+              setBuyerDeptMembershipUuids(memberships.map((m) => m.uuid));
+            }
+          })
+          .catch(() => {});
+      }
       const taxRatePercent =
         full.tax_rate != null && full.tax_rate !== undefined
           ? Number(full.tax_rate) * 100
@@ -2398,6 +2415,11 @@ const PurchaseInquiriesPage: React.FC = () => {
           </Form.Item>
         </Col>
         <Col {...purchaseInquiryFifthCol(4)}>
+          <ProFormText name="buyer_phone" label={t('app.kuaizhizao.purchaseInquiry.buyerPhone')} />
+        </Col>
+      </Row>
+      <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+        <Col {...purchaseInquiryFifthCol(0)}>
           <Form.Item name="buyer_id" label={t('app.kuaizhizao.purchaseInquiry.buyer')}>
             <UniDropdown
               showSearch
@@ -2412,11 +2434,28 @@ const PurchaseInquiriesPage: React.FC = () => {
               onChange={(val, opt: { label?: string }) => {
                 const uid = val != null && Number.isFinite(Number(val)) ? Number(val) : undefined;
                 const user = userList.find((u) => Number(u.id) === uid);
-                editForm.setFieldsValue({
-                  buyer_id: uid,
-                  buyer_name: opt?.label,
-                  buyer_phone: user?.phone || undefined,
-                });
+                const memberships = user?.membership_departments;
+                if (Array.isArray(memberships)) {
+                  setBuyerDeptMembershipUuids(memberships.map((m) => m.uuid));
+                  const resolved = resolveDepartmentOnPersonChange(
+                    { membership_departments: memberships },
+                    departmentOptions,
+                  );
+                  editForm.setFieldsValue({
+                    buyer_id: uid,
+                    buyer_name: opt?.label,
+                    buyer_phone: user?.phone || undefined,
+                    department_id: resolved.department_id ?? undefined,
+                    department_name: resolved.department_name ?? undefined,
+                  });
+                } else {
+                  setBuyerDeptMembershipUuids(null);
+                  editForm.setFieldsValue({
+                    buyer_id: uid,
+                    buyer_name: opt?.label,
+                    buyer_phone: user?.phone || undefined,
+                  });
+                }
               }}
             />
           </Form.Item>
@@ -2424,14 +2463,12 @@ const PurchaseInquiriesPage: React.FC = () => {
             <Input />
           </Form.Item>
         </Col>
-      </Row>
-      <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
-        <Col {...purchaseInquiryFifthCol(0)}>
-          <ProFormText name="buyer_phone" label={t('app.kuaizhizao.purchaseInquiry.buyerPhone')} />
-        </Col>
         <Col {...purchaseInquiryFifthCol(1)}>
           <PurchaseDepartmentFormField
-            options={departmentOptions}
+            options={filterPurchaseDepartmentOptionsByMembershipUuids(
+              buyerDeptMembershipUuids,
+              departmentOptions,
+            )}
             loading={departmentOptionsLoading}
           />
         </Col>

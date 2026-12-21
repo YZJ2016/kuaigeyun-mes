@@ -1831,6 +1831,21 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                     [(int(forecast_item_id), work_order_data.quantity)],
                     "work_order",
                 )
+            # spec 428：从已审核生产计划带入时，先校验计划已审核且剩余数量够
+            production_plan_item_id = getattr(
+                work_order_data, "production_plan_item_id", None
+            )
+            production_plan_link = None
+            if production_plan_item_id:
+                from apps.kuaizhizao.services.production_plan_pull_service import (
+                    assert_production_plan_item_pushable,
+                )
+
+                production_plan_link = await assert_production_plan_item_pushable(
+                    tenant_id,
+                    int(production_plan_item_id),
+                    work_order_data.quantity,
+                )
             # 处理工单编码
             # 1. 如果提供了 code，验证唯一性并使用（手工填写）
             # 2. 如果未提供 code 但提供了 code_rule，使用编码规则生成
@@ -2139,6 +2154,21 @@ class WorkOrderService(AppBaseService[WorkOrder]):
                 created_by_name=user_info["name"],
                 **tracking_kwargs,
             )
+
+            # spec 428：回写生产计划明细关联并登记来源关系（同事务，失败整单回滚）
+            if production_plan_link:
+                from apps.kuaizhizao.services.production_plan_pull_service import (
+                    link_production_plan_item_to_work_order,
+                )
+
+                _plan, _plan_item = production_plan_link
+                await link_production_plan_item_to_work_order(
+                    tenant_id,
+                    plan=_plan,
+                    item=_plan_item,
+                    work_order=work_order,
+                    created_by=created_by,
+                )
 
             # 记录"创建"节点开始时间（必须在同一事务内，失败时需抛出以触发回滚）
             try:

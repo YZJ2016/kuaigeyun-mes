@@ -868,3 +868,41 @@ export const visualSchedulingApi = {
     });
   },
 };
+
+/** 生产计划 -> 工单开口行（已审核计划，按明细剩余数量带入） */
+export type ProductionPlanWorkOrderPullLine = {
+  id: number;
+  line_id?: number;
+  production_plan_item_id: number;
+  production_plan_id: number;
+  plan_code?: string;
+  plan_name?: string;
+  plan_date?: string | null;
+  material_id?: number | null;
+  material_code?: string;
+  material_name?: string;
+  material_spec?: string | null;
+  unit?: string | null;
+  quantity?: number;
+  transferred_quantity?: number;
+  remaining_quantity?: number;
+  required_date?: string | null;
+  line_notes?: string | null;
+  work_order_id?: number | null;
+  current_stock?: number;
+};
+
+export async function listProductionPlanWorkOrderPullLines(params?: {
+  skip?: number;
+  limit?: number;
+  keyword?: string;
+  production_plan_id?: number;
+  pullable_only?: boolean;
+  date_from?: string;
+  date_to?: string;
+}): Promise<{ data: ProductionPlanWorkOrderPullLine[]; total: number }> {
+  return apiRequest<{ data: ProductionPlanWorkOrderPullLine[]; total: number }>(
+    '/apps/kuaizhizao/work-orders/production-plan-pull-lines',
+    { method: 'GET', params },
+  );
+}
