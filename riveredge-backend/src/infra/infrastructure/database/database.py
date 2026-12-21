@@ -443,6 +443,7 @@ TORTOISE_ORM = {
                 "apps.kuaizhizao.models.inspection_plan",  # 质检方案模型
                 "apps.kuaizhizao.models.inventory_alert",  # 库存预警模型
                 "apps.kuaizhizao.models.inventory_transfer",  # 库存调拨模型
+                "apps.kuaizhizao.models.inventory_transfer_sync_binding",  # 库存调拨出站绑定
                 "apps.kuaizhizao.models.launch_countdown",  # 上线倒计时模型
                 "apps.kuaizhizao.models.line_side_inventory",  # 线边仓库存模型
                 "apps.kuaizhizao.models.maintenance_plan",  # 维护计划模型

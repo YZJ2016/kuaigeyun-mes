@@ -116,6 +116,9 @@ class Customer(BaseModel):
     invoice_bank_account = fields.CharField(max_length=64, null=True, description="开票银行账号")
     invoice_type_code = fields.CharField(max_length=50, null=True, description="发票类型偏好编码")
     taxpayer_type_code = fields.CharField(max_length=50, null=True, description="纳税人类型编码")
+    invoice_tax_rate = fields.DecimalField(
+        max_digits=6, decimal_places=4, null=True, description="开票税率（0–1 小数）"
+    )
 
     # 商事主体与结算、联系人扩展
     legal_representative = fields.CharField(max_length=100, null=True, description="法定代表人")

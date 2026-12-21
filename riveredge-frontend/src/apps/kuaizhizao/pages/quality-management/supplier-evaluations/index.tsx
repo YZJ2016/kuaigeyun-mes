@@ -82,8 +82,6 @@ import { uniTabKey, navigateClosingTab } from '../../../../../components/uni-tab
 import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import {
   parseSupplierEvalFormRoute,
-  supplierEvalEnvCreatePath,
-  supplierEvalEnvEditPath,
   supplierEvalListPathWithTab,
   supplierEvalPlanCreatePath,
   supplierEvalPlanEditPath,
@@ -136,11 +134,8 @@ import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 
 import { SupplierSelectDropdown } from '../../../../master-data/components/SupplierSelectDropdown';
 
-import { UniMaterialSelect } from '../../../../../components/uni-material-select';
-
 import { EQUIPMENT_DATE_FIELD_PROPS } from '../../../utils/equipmentFormFieldProps';
 import {
-  resolveSupplierEvalEnvListParams,
   resolveSupplierEvalPlanListParams,
   resolveSupplierEvaluationListParams,
   resolveSupplierEvalTemplateListParams,
@@ -149,12 +144,10 @@ import {
 import {
 
   DEFAULT_GRADE_BANDS,
-  supplierEvalEnvDocumentApi,
   supplierEvalPlanApi,
   supplierEvalSummaryApi,
   supplierEvalTemplateApi,
   supplierEvaluationApi,
-  type SupplierEvalEnvDocument,
   type SupplierEvalPlan,
   type SupplierEvalPlanLine,
   type SupplierEvalPlanStatus,
@@ -187,8 +180,6 @@ const RECT_STATUS_KEYS = ['none', 'open', 'closed'] as const;
 const PERIOD_TYPES = ['annual', 'quarterly'] as const;
 
 const AUDIT_MODES = ['document', 'onsite'] as const;
-
-const ENV_DOC_TYPES = ['rohs', 'reach', 'conflict_minerals', 'msds', 'other'] as const;
 
 const SUPPLIER_EVAL_REMINDER_LEAD_DAYS = [5, 7, 10, 14, 30] as const;
 
@@ -296,36 +287,29 @@ const SupplierEvaluationsPage: React.FC = () => {
   const showAuditPlanGuide = Boolean(auditPlanGuide?.enabled);
 
   const evalActionRef = useRef<ActionType>();
-  const envActionRef = useRef<ActionType>();
   const templateActionRef = useRef<ActionType>();
   const planActionRef = useRef<ActionType>();
   const evalFormRef = useRef<ProFormInstance>();
   const templateFormRef = useRef<ProFormInstance>();
   const planFormRef = useRef<ProFormInstance>();
-  const envFormRef = useRef<ProFormInstance>();
   useSubmitShortcut(() => {
     const ref =
       formKind === 'plan'
         ? planFormRef
         : formKind === 'eval'
           ? evalFormRef
-          : formKind === 'template'
-            ? templateFormRef
-            : envFormRef;
+          : templateFormRef;
     void ref.current?.submit?.();
   }, isFormPage);
   const evalRowsRef = useRef<SupplierEvaluation[]>([]);
-  const envRowsRef = useRef<SupplierEvalEnvDocument[]>([]);
   const templateRowsRef = useRef<SupplierEvalTemplate[]>([]);
   const planRowsRef = useRef<SupplierEvalPlan[]>([]);
   const [activeTabKey, setActiveTabKey] = useState('plan');
   const [evalSelectedKeys, setEvalSelectedKeys] = useState<React.Key[]>([]);
-  const [envSelectedKeys, setEnvSelectedKeys] = useState<React.Key[]>([]);
   const [templateSelectedKeys, setTemplateSelectedKeys] = useState<React.Key[]>([]);
   const [planSelectedKeys, setPlanSelectedKeys] = useState<React.Key[]>([]);
   const [auditPlanGuideOpen, setAuditPlanGuideOpen] = useState(false);
   const [editingEval, setEditingEval] = useState<SupplierEvaluation | null>(null);
-  const [editingEnv, setEditingEnv] = useState<SupplierEvalEnvDocument | null>(null);
   const [editingTemplate, setEditingTemplate] = useState<SupplierEvalTemplate | null>(null);
   const [editingPlan, setEditingPlan] = useState<SupplierEvalPlan | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
@@ -406,22 +390,6 @@ const SupplierEvaluationsPage: React.FC = () => {
 
   );
 
-  const envDocTypeOptions = useMemo(
-
-    () =>
-
-      ENV_DOC_TYPES.map((value) => ({
-
-        value,
-
-        label: t(`${P}.envDocType.${value}`),
-
-      })),
-
-    [t],
-
-  );
-
   const quarterOptions = useMemo(
 
     () =>
@@ -489,10 +457,6 @@ const SupplierEvaluationsPage: React.FC = () => {
     evalActionRef.current?.reload();
   }, []);
 
-  const reloadEnv = useCallback(() => {
-    envActionRef.current?.reload();
-  }, []);
-
   const reloadTemplate = useCallback(() => {
     templateActionRef.current?.reload();
   }, []);
@@ -524,7 +488,7 @@ const SupplierEvaluationsPage: React.FC = () => {
   useEffect(() => {
     if (isFormPage) return;
     const tab = urlSearchParams.get('tab');
-    if (tab && ['plan', 'eval', 'env', 'template', 'summary'].includes(tab)) {
+    if (tab && ['plan', 'eval', 'template', 'summary'].includes(tab)) {
       setActiveTabKey(tab);
     }
   }, [isFormPage, urlSearchParams]);
@@ -537,10 +501,6 @@ const SupplierEvaluationsPage: React.FC = () => {
 
   const openEvalCreate = useCallback(() => {
     navigate(supplierEvalRecordCreatePath());
-  }, [navigate]);
-
-  const openEnvCreate = useCallback(() => {
-    navigate(supplierEvalEnvCreatePath());
   }, [navigate]);
 
   const openTemplateCreate = useCallback(() => {
@@ -559,8 +519,6 @@ const SupplierEvaluationsPage: React.FC = () => {
             openPlanCreate();
           } else if (activeTabKey === 'eval' && perms.canCreate) {
             openEvalCreate();
-          } else if (activeTabKey === 'env' && perms.canCreate) {
-            openEnvCreate();
           } else if (activeTabKey === 'template' && perms.canCreate) {
             openTemplateCreate();
           }
@@ -1428,124 +1386,6 @@ const SupplierEvaluationsPage: React.FC = () => {
     [t, periodOptions, perms.canUpdate],
   );
 
-  const envColumns: ProColumns<SupplierEvalEnvDocument>[] = useMemo(
-    () =>
-      alignProColumns(
-        [
-          {
-            title: t(`${P}.colEnvTitle`),
-            dataIndex: 'title',
-            key: 'title',
-            minWidth: 200,
-            uniTableRemainderFlex: true,
-            resizable: false,
-            ellipsis: true,
-            render: (_, record) => String(record.title ?? '').trim() || null,
-          },
-          {
-            title: t(`${P}.colSupplierCode`),
-            dataIndex: 'supplier_code',
-            key: 'supplier_eval_supplier_code',
-            width: 140,
-            minWidth: 140,
-            uniTableKeepWidth: true,
-            resizable: false,
-            ellipsis: true,
-            render: (_, record) => String(record.supplier_code ?? '').trim() || null,
-          },
-          {
-            title: t(`${P}.colSupplier`),
-            dataIndex: 'supplier_name',
-            key: 'supplier_name',
-            width: 160,
-            minWidth: 160,
-            uniTableKeepWidth: true,
-            resizable: false,
-            ellipsis: true,
-            render: (_, record) => String(record.supplier_name ?? '').trim() || null,
-          },
-          {
-            title: t(`${P}.colMaterial`),
-            dataIndex: 'material_code',
-            key: 'supplier_eval_env_material',
-            hideInSearch: true,
-            width: 160,
-            minWidth: 160,
-            uniTableKeepWidth: true,
-            resizable: false,
-            ellipsis: true,
-            render: (_, record) =>
-              [record.material_code, record.material_name].filter(Boolean).join(' ') || '-',
-          },
-          {
-            title: t(`${P}.colMaterialDescription`),
-            dataIndex: 'material_description',
-            key: 'supplier_eval_env_material_desc',
-            hideInSearch: true,
-            width: 160,
-            minWidth: 160,
-            uniTableKeepWidth: true,
-            resizable: false,
-            ellipsis: true,
-          },
-          {
-            title: t(`${P}.colEnvDocType`),
-            dataIndex: 'doc_type',
-            key: 'supplier_eval_env_doc_type',
-            valueType: 'select',
-            fieldProps: { options: envDocTypeOptions },
-            ...UNI_TABLE_MARKER_BADGE_COLUMN_DEFAULTS,
-            render: (_, record) => (
-              <MarkerTag color="cyan">
-                {t(`${P}.envDocType.${record.doc_type || 'other'}`)}
-              </MarkerTag>
-            ),
-          },
-          {
-            title: t(`${P}.colIssuedAt`),
-            dataIndex: 'issued_at',
-            hideInSearch: true,
-            width: 120,
-            minWidth: 120,
-            uniTableKeepWidth: true,
-            resizable: false,
-            render: (v) => formatBusinessDateOnly(v),
-          },
-          {
-            title: t(`${P}.colExpiresAt`),
-            dataIndex: 'expires_at',
-            hideInSearch: true,
-            width: 120,
-            minWidth: 120,
-            uniTableKeepWidth: true,
-            resizable: false,
-            render: (v) => formatBusinessDateOnly(v),
-          },
-          ...buildDocumentAuditColumns<SupplierEvalEnvDocument>(t),
-          {
-            title: t('common.actions'),
-            key: 'option',
-            fixed: 'right',
-            hideInSearch: true,
-            render: (_, row) => [
-              <Button
-              key="edit"
-              {...rowActionKind('update')}
-              disabled={!perms.canUpdate}
-              onClick={() => {
-              if (row.id) navigate(supplierEvalEnvEditPath(row.id));
-              }}
-              >
-              {t('common.edit')}
-              </Button>,
-            ],
-          },
-        ],
-        GLOBAL_DOC_LIST_FIELD_RANK,
-      ),
-    [t, envDocTypeOptions, perms.canUpdate],
-  );
-
   const detailColumns: ProDescriptionsItemProps<SupplierEvaluation>[] = useMemo(
 
     () =>
@@ -1960,15 +1800,12 @@ const SupplierEvaluationsPage: React.FC = () => {
       setEditingPlan(null);
       setEditingEval(null);
       setEditingTemplate(null);
-      setEditingEnv(null);
       const ref =
         formKind === 'plan'
           ? planFormRef
           : formKind === 'eval'
             ? evalFormRef
-            : formKind === 'template'
-              ? templateFormRef
-              : envFormRef;
+            : templateFormRef;
       ref.current?.resetFields();
       if (formKind === 'plan') {
         ref.current?.setFieldsValue({
@@ -1996,8 +1833,6 @@ const SupplierEvaluationsPage: React.FC = () => {
           is_active: true,
           clauses: [],
         });
-      } else {
-        ref.current?.setFieldsValue({ doc_type: 'other' });
       }
       return;
     }
@@ -2013,9 +1848,7 @@ const SupplierEvaluationsPage: React.FC = () => {
             ? planFormRef
             : formKind === 'eval'
               ? evalFormRef
-              : formKind === 'template'
-                ? templateFormRef
-                : envFormRef;
+              : templateFormRef;
         if (formKind === 'plan') {
           const full = await supplierEvalPlanApi.get(editRouteId);
           setEditingPlan(full);
@@ -2059,11 +1892,6 @@ const SupplierEvaluationsPage: React.FC = () => {
               line_no: c.line_no ?? idx + 1,
             })),
           });
-        } else {
-          const full = await supplierEvalEnvDocumentApi.get(editRouteId);
-          setEditingEnv(full);
-          ref.current?.resetFields();
-          ref.current?.setFieldsValue(full);
         }
       } catch (e) {
         messageApi.error(getApiErrorMessage(e));
@@ -2239,43 +2067,6 @@ try {
     }
   };
 
-  const handleEnvFormFinish = async (values: Record<string, unknown>) => {
-    setFormSubmitting(true);
-    try {
-try {
-
-            if (editingEnv?.id) {
-
-              await supplierEvalEnvDocumentApi.update(editingEnv.id, values);
-
-              messageApi.success(t('common.updateSuccess'));
-
-            } else {
-
-              await supplierEvalEnvDocumentApi.create(values);
-
-              messageApi.success(t('common.createSuccess'));
-
-            }
-            reloadEnv();
-
-          } catch (e) {
-
-            messageApi.error(getApiErrorMessage(e));
-
-            throw e;
-
-          }
-      leaveSupplierEvalFormPage('env');
-    } catch (e) {
-      messageApi.error(getApiErrorMessage(e));
-      throw e;
-    } finally {
-      setFormSubmitting(false);
-    }
-  };
-
-
   const supplierEvalFormTitle = useMemo(() => {
     if (!formKind) return '';
     if (formKind === 'plan') {
@@ -2284,10 +2075,7 @@ try {
     if (formKind === 'eval') {
       return isCreatePage ? t(`${P}.createEval`) : t(`${P}.editEval`);
     }
-    if (formKind === 'template') {
-      return isCreatePage ? t(`${P}.createTemplate`) : t(`${P}.editTemplate`);
-    }
-    return isCreatePage ? t(`${P}.createEnv`) : t(`${P}.editEnv`);
+    return isCreatePage ? t(`${P}.createTemplate`) : t(`${P}.editTemplate`);
   }, [formKind, isCreatePage, t]);
 
   const supplierEvalFormPageHeader = formKind ? (
@@ -2311,9 +2099,7 @@ try {
               ? planFormRef
               : formKind === 'eval'
                 ? evalFormRef
-                : formKind === 'template'
-                  ? templateFormRef
-                  : envFormRef;
+                : templateFormRef;
           void ref.current?.submit?.();
         }}
         onPrimarySubmit={() => {
@@ -2322,9 +2108,7 @@ try {
               ? planFormRef
               : formKind === 'eval'
                 ? evalFormRef
-                : formKind === 'template'
-                  ? templateFormRef
-                  : envFormRef;
+                : templateFormRef;
           void ref.current?.submit?.();
         }}
         isCreatePage={isCreatePage}
@@ -2892,186 +2676,31 @@ try {
     </>
   );
 
-  const envFormFields = (
-    <>
-        <Row gutter={16}>
-
-          <Col span={12}>
-
-            <ProFormItem
-
-              name="supplier_id"
-
-              label={t(`${P}.colSupplier`)}
-
-              rules={[{ required: true, message: t(`${P}.supplierRequired`) }]}
-
-            >
-
-              <SupplierSelectDropdown hostResource={RESOURCE} style={{ width: '100%' }} />
-
-            </ProFormItem>
-
-          </Col>
-
-          <Col span={12}>
-
-            <ProFormSelect
-
-              name="doc_type"
-
-              label={t(`${P}.colEnvDocType`)}
-
-              options={envDocTypeOptions}
-
-              rules={[{ required: true }]}
-
-            />
-
-          </Col>
-
-        </Row>
-
-        <Row gutter={16}>
-
-          <Col span={12}>
-
-            <UniMaterialSelect
-
-              name="material_id"
-
-              label={t(`${P}.colMaterial`)}
-
-              required
-
-              placeholder={t('common.selectMaterial')}
-
-              fallbackOption={
-
-                editingEnv?.material_id
-
-                  ? {
-
-                      value: editingEnv.material_id,
-
-                      label: [editingEnv.material_code, editingEnv.material_name]
-
-                        .filter(Boolean)
-
-                        .join(' '),
-
-                    }
-
-                  : undefined
-
-              }
-
-            />
-
-          </Col>
-
-          <Col span={12}>
-
-            <ProFormText
-
-              name="material_description"
-
-              label={t(`${P}.colMaterialDescription`)}
-
-              rules={[{ required: true, message: t(`${P}.materialDescriptionRequired`) }]}
-
-            />
-
-          </Col>
-
-        </Row>
-
-        <Row gutter={16}>
-
-          <Col span={24}>
-
-            <ProFormText
-
-              name="title"
-
-              label={t(`${P}.colEnvTitle`)}
-
-              rules={[{ required: true }]}
-
-            />
-
-          </Col>
-
-        </Row>
-
-        <Row gutter={16}>
-
-          <Col span={12}>
-
-            <ProFormDatePicker
-
-              name="issued_at"
-
-              label={t(`${P}.colIssuedAt`)}
-
-              fieldProps={EQUIPMENT_DATE_FIELD_PROPS}
-
-            />
-
-          </Col>
-
-          <Col span={12}>
-
-            <ProFormDatePicker
-
-              name="expires_at"
-
-              label={t(`${P}.colExpiresAt`)}
-
-              fieldProps={EQUIPMENT_DATE_FIELD_PROPS}
-
-            />
-
-          </Col>
-
-        </Row>
-
-        <ProFormTextArea name="remarks" label={t('common.remark')} />
-    </>
-  );
-
-
   if (isFormPage && formKind) {
     const activeFormRef =
       formKind === 'plan'
         ? planFormRef
         : formKind === 'eval'
           ? evalFormRef
-          : formKind === 'template'
-            ? templateFormRef
-            : envFormRef;
+          : templateFormRef;
     const onFinish =
       formKind === 'plan'
         ? handlePlanFormFinish
         : formKind === 'eval'
           ? handleEvalFormFinish
-          : formKind === 'template'
-            ? handleTemplateFormFinish
-            : handleEnvFormFinish;
+          : handleTemplateFormFinish;
     const fields =
       formKind === 'plan'
         ? planFormFields
         : formKind === 'eval'
           ? evalFormFields
-          : formKind === 'template'
-            ? templateFormFields
-            : envFormFields;
+          : templateFormFields;
   return (
       <DocumentFormPageLayout header={supplierEvalFormPageHeader}>
         <Spin spinning={formPageLoading || formSubmitting}>
           <div className="form-modal-content-inner">
             <ProForm
-              key={formKind === 'plan' ? (editingPlan?.id ?? 'plan-create') : formKind === 'eval' ? (editingEval?.id ?? 'eval-create') : formKind === 'template' ? (editingTemplate?.id ?? 'template-create') : (editingEnv?.id ?? 'env-create')}
+              key={formKind === 'plan' ? (editingPlan?.id ?? 'plan-create') : formKind === 'eval' ? (editingEval?.id ?? 'eval-create') : (editingTemplate?.id ?? 'template-create')}
               formRef={activeFormRef}
               grid={false}
               layout="vertical"
@@ -3546,79 +3175,6 @@ try {
 
           },
 
-          {
-
-            key: 'env',
-
-            label: t(`${P}.tabEnv`),
-
-            children: (
-
-              <UniTable<SupplierEvalEnvDocument>
-
-                columnPersistenceId="apps.kuaizhizao.pages.quality-management.supplier-evaluations-env-width-v5"
-
-                headerTitle={t(`${P}.tabEnv`)}
-
-                permissionResource={RESOURCE}
-
-                actionRef={envActionRef}
-
-                columns={envColumns}
-
-                rowKey="id"
-
-                enableRowSelection
-
-                selectedRowKeys={envSelectedKeys}
-
-                onRowSelectionChange={setEnvSelectedKeys}
-
-                onTableDataChange={(rows) => {
-
-                  envRowsRef.current = rows;
-
-                }}
-
-                showCreateButton={perms.canCreate}
-
-                createButtonText={t(`${P}.createEnv`)}
-
-                onCreate={openEnvCreate}
-
-                showDeleteButton={perms.canDelete}
-
-                onDelete={async (keys) => {
-
-                  for (const key of keys) {
-
-                    await supplierEvalEnvDocumentApi.delete(String(key));
-
-                  }
-
-                  messageApi.success(t('common.deleteSuccess'));
-
-                  setEnvSelectedKeys([]);
-
-                  reloadEnv();
-
-                }}
-
-                request={async (params, _sort, _filter, searchFormValues) => {
-
-                  const res = await supplierEvalEnvDocumentApi.list(
-                    resolveSupplierEvalEnvListParams(searchFormValues, params),
-                  );
-
-                  return { data: res.data || [], success: true, total: res.total || 0 };
-
-                }}
-
-              />
-
-            ),
-
-          },
 
           {
 

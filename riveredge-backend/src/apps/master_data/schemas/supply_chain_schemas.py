@@ -245,6 +245,9 @@ class CustomerCreate(PartnerInvoiceAndExtendedMixin):
     required_capacity_text: Optional[str] = Field(
         None, max_length=200, description="所需生产能力", alias="requiredCapacityText"
     )
+    invoice_tax_rate: Optional[Decimal] = Field(
+        None, ge=0, le=1, description="开票税率（0–1 小数）", alias="invoiceTaxRate"
+    )
     follow_status: Optional[str] = Field(
         None, max_length=20, description="跟进状态：pending/followed", alias="followStatus"
     )
@@ -390,6 +393,9 @@ class CustomerBase(PartnerInvoiceAndExtendedMixin):
         description="应收确认策略覆盖：空=跟随组织；on_shipment / on_invoice / manual",
         alias="revenueRecognitionOverride",
     )
+    invoice_tax_rate: Optional[Decimal] = Field(
+        None, ge=0, le=1, description="开票税率（0–1 小数）", alias="invoiceTaxRate"
+    )
     is_active: bool = Field(True, alias="isActive", description="是否启用")
 
     model_config = ConfigDict(populate_by_name=True)
@@ -447,6 +453,9 @@ class CustomerUpdate(PartnerInvoiceAndExtendedMixin):
         max_length=32,
         description="应收确认策略覆盖",
         alias="revenueRecognitionOverride",
+    )
+    invoice_tax_rate: Optional[Decimal] = Field(
+        None, ge=0, le=1, description="开票税率（0–1 小数）", alias="invoiceTaxRate"
     )
     is_active: Optional[bool] = Field(None, alias="isActive", description="是否启用")
 

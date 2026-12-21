@@ -2543,12 +2543,13 @@ export function buildThemeLayoutStyles(ctx: BasicLayoutStyleContext): string {
           display: inline-flex !important;
           align-items: center !important;
         }
-        /* 面包屑分隔符防止换行 */
+        /* 面包屑分隔符防止换行；左右间距统一 2px */
         .ant-pro-layout-container .ant-layout-header .ant-breadcrumb .ant-breadcrumb-separator {
           white-space: nowrap !important;
           flex-shrink: 0 !important;
           display: inline-flex !important;
           align-items: center !important;
+          margin-inline: 2px !important;
         }
         /* 面包屑内部文本防止换行 */
         .ant-pro-layout-container .ant-layout-header .ant-breadcrumb span,
@@ -2568,8 +2569,8 @@ export function buildThemeLayoutStyles(ctx: BasicLayoutStyleContext): string {
         .ant-pro-layout-container .ant-layout-header .ant-breadcrumb .ant-breadcrumb-link {
           display: inline-flex !important;
           align-items: center !important;
-          padding: 4px 8px !important;
-          margin: -4px -4px !important;
+          padding: 4px 2px !important;
+          margin: -4px -2px !important;
           border-radius: 4px !important;
         }
         /* 带下拉的项：hover 只落在 overlay-link（含文字+箭头），内层 link 不再单独铺底，避免双背景 */
@@ -2578,9 +2579,13 @@ export function buildThemeLayoutStyles(ctx: BasicLayoutStyleContext): string {
           align-items: center !important;
           height: auto !important;
           line-height: 1.5 !important;
-          padding: 4px 8px !important;
-          margin: -4px -4px !important;
+          padding: 4px 2px !important;
+          margin: -4px -2px !important;
           border-radius: 4px !important;
+        }
+        /* 下拉箭头左右间距统一 2px */
+        .ant-pro-layout-container .ant-layout-header .ant-breadcrumb .ant-breadcrumb-overlay-link .anticon {
+          margin-inline: 2px !important;
         }
         .ant-pro-layout-container .ant-layout-header .ant-breadcrumb .ant-breadcrumb-overlay-link .ant-breadcrumb-link,
         .ant-pro-layout-container .ant-layout-header .ant-breadcrumb .ant-breadcrumb-overlay-link > a {

@@ -1,19 +1,17 @@
 export const SUPPLIER_EVAL_LIST_PATH =
   '/apps/kuaizhizao/quality-management/supplier-evaluations';
 
-export type SupplierEvalFormKind = 'plan' | 'eval' | 'env' | 'template';
+export type SupplierEvalFormKind = 'plan' | 'eval' | 'template';
 
 export const SUPPLIER_EVAL_TAB_BY_KIND: Record<SupplierEvalFormKind, string> = {
   plan: 'plan',
   eval: 'eval',
-  env: 'env',
   template: 'template',
 };
 
 const SEGMENT_BY_KIND: Record<SupplierEvalFormKind, string> = {
   plan: 'evaluation-plans',
   eval: 'evaluations',
-  env: 'env-documents',
   template: 'templates',
 };
 
@@ -28,12 +26,6 @@ export const supplierEvalRecordCreatePath = () =>
 
 export const supplierEvalRecordEditPath = (id: number) =>
   `${SUPPLIER_EVAL_LIST_PATH}/${SEGMENT_BY_KIND.eval}/${Number(id)}/edit`;
-
-export const supplierEvalEnvCreatePath = () =>
-  `${SUPPLIER_EVAL_LIST_PATH}/${SEGMENT_BY_KIND.env}/new`;
-
-export const supplierEvalEnvEditPath = (id: number) =>
-  `${SUPPLIER_EVAL_LIST_PATH}/${SEGMENT_BY_KIND.env}/${Number(id)}/edit`;
 
 export const supplierEvalTemplateCreatePath = () =>
   `${SUPPLIER_EVAL_LIST_PATH}/${SEGMENT_BY_KIND.template}/new`;
@@ -51,7 +43,7 @@ export type SupplierEvalFormRoute = {
 
 export function parseSupplierEvalFormRoute(pathname: string): SupplierEvalFormRoute {
   const base = SUPPLIER_EVAL_LIST_PATH;
-  for (const kind of ['plan', 'eval', 'env', 'template'] as SupplierEvalFormKind[]) {
+  for (const kind of ['plan', 'eval', 'template'] as SupplierEvalFormKind[]) {
     const seg = SEGMENT_BY_KIND[kind];
     if (pathname === `${base}/${seg}/new`) {
       return {

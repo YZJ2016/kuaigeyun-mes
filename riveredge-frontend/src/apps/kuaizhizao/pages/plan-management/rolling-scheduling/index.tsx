@@ -461,8 +461,10 @@ const RollingSchedulingPage: React.FC = () => {
   );
 
   return (
-    <ListPageTemplate toolbarExtra={toolbar}>
-      <Row gutter={16}>
+    <ListPageTemplate>
+      <Card size="small">
+        <div style={{ marginBottom: 16 }}>{toolbar}</div>
+        <Row gutter={16}>
         <Col xs={24} lg={7}>
           <Card
             title={t('app.kuaizhizao.rollingScheduling.closeSummaryTitle', { date: formatDate(baseDate) })}
@@ -530,19 +532,26 @@ const RollingSchedulingPage: React.FC = () => {
               ) : null
             }
           >
-            <Table<RollingScheduleLine>
-              rowKey="work_order_id"
-              size="small"
-              pagination={false}
-              dataSource={lines}
-              columns={columns}
-              locale={{
-                emptyText: targetPlan
-                  ? t('app.kuaizhizao.rollingScheduling.emptyGenerated')
-                  : t('app.kuaizhizao.rollingScheduling.emptyGenerateFirst'),
+            <div
+              style={{
+                border: '1px solid var(--ant-color-border-secondary, var(--river-divider-color, #f0f0f0))',
+                borderRadius: 'var(--ant-border-radius, 6px)',
               }}
-              scroll={{ x: 'max-content', y: 420 }}
-            />
+            >
+              <Table<RollingScheduleLine>
+                rowKey="work_order_id"
+                size="small"
+                pagination={false}
+                dataSource={lines}
+                columns={columns}
+                locale={{
+                  emptyText: targetPlan
+                    ? t('app.kuaizhizao.rollingScheduling.emptyGenerated')
+                    : t('app.kuaizhizao.rollingScheduling.emptyGenerateFirst'),
+                }}
+                scroll={{ x: 'max-content', y: 420 }}
+              />
+            </div>
             {targetPlan && lines.length === 0 ? (
               <Alert
                 type="info"
@@ -592,7 +601,8 @@ const RollingSchedulingPage: React.FC = () => {
             </Button>
           </Card>
         </Col>
-      </Row>
+        </Row>
+      </Card>
     </ListPageTemplate>
   );
 };

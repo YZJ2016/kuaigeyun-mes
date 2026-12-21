@@ -6877,17 +6877,11 @@ class FlowDataGenerateService:
         )
         from apps.kuaizhizao.schemas.outsource_work_order import (
             OutsourceMaterialIssueBatchCreate,
-            OutsourceMaterialIssueLineCreate,
-        )
-        from apps.kuaizhizao.schemas.warehouse import (
-            OtherInboundCreate,
-            OtherInboundItemCreate,
         )
         from apps.kuaizhizao.services.outsource_order_issue_bridge import (
             OutsourceOrderIssueBridge,
         )
         from apps.kuaizhizao.services.outsource_service import OutsourceService
-        from apps.kuaizhizao.services.warehouse_service import OtherInboundService
         from apps.master_data.models.supplier import Supplier
 
         wo_id = int(getattr(work_order, "id", 0) or 0)
@@ -6908,7 +6902,6 @@ class FlowDataGenerateService:
 
         oo_svc = OutsourceService()
         bridge = OutsourceOrderIssueBridge()
-        inbound_svc = OtherInboundService()
         op_name = str(getattr(wo_op, "operation_name", None) or f"工序#{wo_op_id}")
 
         if not orders:
@@ -6949,72 +6942,11 @@ class FlowDataGenerateService:
                 await oo.refresh_from_db()
                 st = str(oo.status or "").strip()
 
-            if st == "released" and warehouse:
+            if st == "released":
                 try:
                     preview = await bridge.get_issue_preview(tenant_id, oo_id)
-                    shortage_items: list[OtherInboundItemCreate] = []
-                    batch_lines: list[OutsourceMaterialIssueLineCreate] = []
-                    for line in preview.lines or []:
-                        pending = Decimal(str(line.pending_quantity or 0))
-                        if pending <= 0:
-                            continue
-                        available = Decimal(str(line.available_quantity or 0))
-                        need = pending - available
-                        if need > 0:
-                            shortage_items.append(
-                                OtherInboundItemCreate(
-                                    material_id=int(line.material_id),
-                                    material_code=str(line.material_code or "") or None,
-                                    material_name=str(line.material_name or "") or None,
-                                    material_unit=str(line.unit or "个") or "个",
-                                    inbound_quantity=float(need),
-                                    warehouse_id=warehouse["id"],
-                                    warehouse_name=warehouse["name"],
-                                )
-                            )
-                        batch_lines.append(
-                            OutsourceMaterialIssueLineCreate(
-                                material_id=int(line.material_id),
-                                material_code=str(line.material_code or ""),
-                                material_name=str(line.material_name or ""),
-                                quantity=pending,
-                                unit=str(line.unit or "个"),
-                                warehouse_id=warehouse["id"],
-                                warehouse_name=warehouse["name"],
-                            )
-                        )
-                    if shortage_items:
-                        inbound = await inbound_svc.create_other_inbound(
-                            tenant_id=tenant_id,
-                            inbound_data=OtherInboundCreate(
-                                reason_type="其他",
-                                warehouse_id=warehouse["id"],
-                                warehouse_name=warehouse["name"],
-                                items=shortage_items,
-                            ),
-                            created_by=operator_id,
-                        )
-                        await inbound_svc.confirm_inbound(
-                            tenant_id=tenant_id,
-                            inbound_id=int(inbound.id),
-                            confirmed_by=operator_id,
-                        )
-                        topup_at = planner.next("process_outsource")
-                        await self._record_step(
-                            tenant_id=tenant_id,
-                            operator_id=operator_id,
-                            run_id=run_id,
-                            step_key="process_outsource",
-                            doc_type="other_inbound",
-                            doc_id=int(inbound.id),
-                            doc_code=str(getattr(inbound, "inbound_code", None) or inbound.id),
-                            label=f"工序委外补库-{oo_code}",
-                            issued_at=topup_at,
-                            timeline=timeline,
-                            step_results=step_results,
-                            work_order_id=wo_id,
-                        )
-                    if batch_lines:
+                    pending_qty = Decimal(str(preview.pending_batch_quantity or 0))
+                    if pending_qty > 0:
                         issue_at = planner.next("process_outsource")
                         batch = await bridge.create_issues_batch(
                             tenant_id,
@@ -7022,29 +6954,28 @@ class FlowDataGenerateService:
                             OutsourceMaterialIssueBatchCreate(
                                 outsource_order_id=oo_id,
                                 outsource_order_code=oo_code,
-                                warehouse_id=warehouse["id"],
-                                warehouse_name=warehouse["name"],
+                                quantity=pending_qty,
                                 issued_at=issue_at,
                                 issued_by=operator_id,
-                                lines=batch_lines,
                             ),
                             operator_id,
                         )
-                        for issue in batch.issues or []:
-                            await self._record_step(
-                                tenant_id=tenant_id,
-                                operator_id=operator_id,
-                                run_id=run_id,
-                                step_key="process_outsource",
-                                doc_type="outsource_material_issue",
-                                doc_id=int(issue.id),
-                                doc_code=str(issue.code or issue.id),
-                                label=f"工序委外发料-{oo_code}",
-                                issued_at=issue_at,
-                                timeline=timeline,
-                                step_results=step_results,
-                                work_order_id=wo_id,
-                            )
+                        issue_doc = (batch.issues or [None])[0]
+                        await self._record_step(
+                            tenant_id=tenant_id,
+                            operator_id=operator_id,
+                            run_id=run_id,
+                            step_key="process_outsource",
+                            doc_type="outsource_material_issue",
+                            doc_id=int(getattr(issue_doc, "id", 0) or 0),
+                            doc_code=str(getattr(issue_doc, "code", "") or ""),
+                            label=f"工序委外发料-{oo_code}",
+                            issued_at=issue_at,
+                            timeline=timeline,
+                            step_results=step_results,
+                            work_order_id=wo_id,
+                        )
+                    await oo.refresh_from_db()
                 except Exception as exc:
                     logger.info("process outsource issue skip {}: {}", oo_code, exc)
 

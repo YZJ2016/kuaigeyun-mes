@@ -8,7 +8,7 @@ Date: 2025-02-01
 """
 
 from datetime import datetime, date, time
-from typing import List, Optional, Dict, Any, Tuple, NamedTuple
+from typing import Iterable, List, Optional, Dict, Any, Tuple, NamedTuple
 
 from tortoise.expressions import Q
 from decimal import Decimal
@@ -261,6 +261,43 @@ def _assert_requisition_lines_open_for_purchase_order_finalize(
 def _default_requisition_name(requisition_code: str) -> str:
     code = (requisition_code or "").strip()
     return f"采购申请-{code}" if code else "采购申请"
+
+
+async def _assert_requisition_materials_belong_to_tenant(
+    tenant_id: int,
+    items: Iterable[Any],
+) -> None:
+    """明细物料必须属于当前组织（未删除的 Material 行）。
+
+    前端切换组织时已清缓存，但接口不能把其他组织的物料 id 存进当前组织；
+    落库前拒绝并列出冒用物料，不产生采购申请。
+    """
+    ids = sorted(
+        {int(getattr(it, "material_id", None) or 0) for it in items if it is not None}
+    )
+    ids = [mid for mid in ids if mid > 0]
+    if not ids:
+        return
+    found_ids = await Material.filter(
+        tenant_id=tenant_id, id__in=ids, deleted_at__isnull=True
+    ).values_list("id", flat=True)
+    missing = set(ids) - {int(mid) for mid in found_ids}
+    if not missing:
+        return
+    hints: List[str] = []
+    for it in items:
+        if int(getattr(it, "material_id", None) or 0) not in missing:
+            continue
+        identity = (
+            f"{str(getattr(it, 'material_code', None) or '').strip()}"
+            f" {str(getattr(it, 'material_name', None) or '').strip()}"
+        ).strip()
+        hints.append(identity or f"物料ID {int(it.material_id)}")
+    detail = "；".join(hints[:5])
+    tail = f"；另有 {len(hints) - 5} 行未列出" if len(hints) > 5 else ""
+    raise BusinessLogicError(
+        f"采购申请明细包含不属于当前组织的物料：{detail}{tail}，请移除后重试"
+    )
 
 
 def _resolve_requisition_line_supplier_id(
@@ -606,6 +643,7 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
             raise BusinessLogicError("采购申请模块未启用，无法创建")
         if not data.items:
             raise BusinessLogicError("采购申请须包含至少一条明细")
+        await _assert_requisition_materials_belong_to_tenant(tenant_id, data.items)
 
         from apps.kuaizhizao.constants.purchase_order_type import (
             load_and_assert_purchase_order_type_materials,
@@ -1434,6 +1472,14 @@ class PurchaseRequisitionService(AppBaseService[PurchaseRequisition]):
                 tenant_id=tenant_id, requisition_id=requisition_id
             ).values_list("material_id", flat=True)
         )
+        # 明细物料必须属于当前组织：前端切组织已清缓存，接口仍拒绝跨组织物料 id
+        if data.items is not None:
+            await _assert_requisition_materials_belong_to_tenant(tenant_id, data.items)
+        else:
+            existing_items = await PurchaseRequisitionItem.filter(
+                tenant_id=tenant_id, requisition_id=requisition_id
+            ).all()
+            await _assert_requisition_materials_belong_to_tenant(tenant_id, existing_items)
         await load_and_assert_purchase_order_type_materials(
             tenant_id,
             effective_order_type,

@@ -294,13 +294,6 @@ export interface MrpExceptionInboxResponse {
   items: MrpExceptionInboxItem[];
 }
 
-export interface ComputationMonitorSummary {
-  computation_id: number;
-  has_upstream_change: boolean;
-  has_downstream_risk: boolean;
-  alert_count: number;
-}
-
 /** 聚合已完成计算的 MRP 例外（计划员收件箱） */
 export async function getMrpExceptionInbox(params?: {
   computation_id?: number;
@@ -315,22 +308,6 @@ export async function getMrpExceptionInbox(params?: {
     method: 'GET',
     params,
   });
-}
-
-/** 批量获取计算动态监控摘要（列表角标） */
-export async function getMonitorSummariesBatch(computationIds: number[]): Promise<{
-  summaries: Record<string, ComputationMonitorSummary>;
-}> {
-  if (!computationIds.length) {
-    return { summaries: {} };
-  }
-  return apiRequest<{ summaries: Record<string, ComputationMonitorSummary> }>(
-    '/apps/kuaizhizao/demand-computations/monitor-summaries',
-    {
-      method: 'GET',
-      params: { computation_ids: computationIds },
-    },
-  );
 }
 
 /** 需求计算执行前：物料主数据缺失项 */

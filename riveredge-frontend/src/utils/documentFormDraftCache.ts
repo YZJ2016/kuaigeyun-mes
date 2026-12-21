@@ -122,3 +122,8 @@ export function clearDocumentFormDraft(key: string): void {
   if (!key) return;
   inMemoryDraftStore.delete(key);
 }
+
+/** 切换组织时清空全部未保存新建/下推草稿（键不带组织身份，防止串组织带出）。 */
+export function clearAllDocumentFormDrafts(): void {
+  inMemoryDraftStore.clear();
+}

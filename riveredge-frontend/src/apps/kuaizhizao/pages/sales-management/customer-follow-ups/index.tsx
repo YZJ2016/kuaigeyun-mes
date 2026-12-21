@@ -8,7 +8,7 @@
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { ActionType, ProColumns, ProDescriptionsItemProps } from '@ant-design/pro-components';
-import { App, Button, Modal, Space, Descriptions, Typography, Table, Empty, Spin } from 'antd';
+import { App, Button, Modal, Space, Descriptions, Tooltip, Typography, Table, Empty, Spin } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -31,7 +31,6 @@ import { useResourcePermissions } from '../../../../../hooks/useResourcePermissi
 import { rowActionKind, rowActionAddFollowUpFromDocument } from '../../../../../components/uni-action';
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { NEW_SHORTCUT_HINT } from '../../../../../utils/globalNewShortcut';
 
 import { customerFollowUpApi, type CustomerFollowUp } from '../../../services/customer-follow-up';
 import {
@@ -726,15 +725,16 @@ const CustomerFollowUpsPage: React.FC = () => {
             />
           }
           toolBarRender={() => [
-            <Button
-              {...rowActionKind('create')}
-              key="new"
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={openCreate}
-            >
-              {t('app.kuaizhizao.customerFollowUp.new') + NEW_SHORTCUT_HINT}
-            </Button>,
+            <Tooltip key="new" title={t('common.shortcutNewHover')}>
+              <Button
+                {...rowActionKind('create')}
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={openCreate}
+              >
+                {t('app.kuaizhizao.customerFollowUp.new')}
+              </Button>
+            </Tooltip>,
           ]}
           showDeleteButton
           deleteButtonText={t('common.delete')}

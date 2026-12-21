@@ -11,9 +11,8 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { Button, Tooltip } from 'antd';
 import { FormOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
 import { getSuspendedModal } from '../utils/suspendedModal';
-import { getPlatformSettingsPublic } from '../../../services/platformSettings';
+import { useConfigStore } from '../../../stores/configStore';
 import styles from './SuspendedModalFloatingButton.module.css';
 
 const SuspendedModalFloatingButton: React.FC = () => {
@@ -23,12 +22,7 @@ const SuspendedModalFloatingButton: React.FC = () => {
   const [visible, setVisible] = useState(false);
   const [returnPath, setReturnPath] = useState<string | null>(null);
 
-  const { data: settings } = useQuery({
-    queryKey: ['platformSettingsPublic'],
-    queryFn: getPlatformSettingsPublic,
-    staleTime: 0,
-  });
-  const iterationButtonEnabled = settings?.float_button_enabled === true;
+  const iterationButtonEnabled = useConfigStore((s) => s.configs?.float_button_enabled === true);
 
   useEffect(() => {
     const state = getSuspendedModal();

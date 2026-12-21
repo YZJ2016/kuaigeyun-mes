@@ -6,7 +6,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProColumns, ProDescriptionsItemProps } from '@ant-design/pro-components';
-import { App, Button, Descriptions, Segmented, Tag } from 'antd';
+import { App, Button, Descriptions, Tag } from 'antd';
+import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import { useTranslation } from 'react-i18next';
 import { warehouseApi } from '../../../services/production';
 import { UniTable } from '../../../../../components/uni-table';
@@ -268,7 +269,8 @@ const BackflushRecordsPage: React.FC = () => {
 
   const viewScopeSegment = useMemo(
     () => (
-      <Segmented<BackflushViewScope>
+      <ThemedSegmented<BackflushViewScope>
+        surfaceBackground
         value={viewScope}
         options={[
           { label: t('app.kuaizhizao.backflushRecords.viewAll'), value: 'all' },

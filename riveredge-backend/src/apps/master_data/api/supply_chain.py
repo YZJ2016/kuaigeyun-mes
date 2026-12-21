@@ -286,6 +286,28 @@ async def get_customer(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
+@router.get(
+    "/customers/{customer_uuid}/relations",
+    summary="Get customer relations",
+    dependencies=[Depends(require_master_data_module_access("supply-chain:customer"))],
+)
+async def get_customer_relations(
+    customer_uuid: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: Annotated[int, Depends(get_current_tenant)]
+):
+    """
+    客户详情往来页签汇总：按单据资源 :read 权限过滤，金额按字段权限脱敏。
+    """
+    from apps.master_data.services.partner_relations_service import PartnerRelationsService
+    try:
+        return await PartnerRelationsService.list_customer_relations(
+            tenant_id, customer_uuid, current_user
+        )
+    except NotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+
 @router.put(
     "/customers/{customer_uuid}",
     response_model=CustomerResponse,
@@ -549,6 +571,28 @@ async def get_supplier(
     """
     try:
         return await SupplyChainService.get_supplier_by_uuid(tenant_id, supplier_uuid)
+    except NotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+
+@router.get(
+    "/suppliers/{supplier_uuid}/relations",
+    summary="Get supplier relations",
+    dependencies=[Depends(require_master_data_module_access("supply-chain:supplier"))],
+)
+async def get_supplier_relations(
+    supplier_uuid: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: Annotated[int, Depends(get_current_tenant)]
+):
+    """
+    供应商详情往来页签汇总：按单据资源 :read 权限过滤，金额按字段权限脱敏。
+    """
+    from apps.master_data.services.partner_relations_service import PartnerRelationsService
+    try:
+        return await PartnerRelationsService.list_supplier_relations(
+            tenant_id, supplier_uuid, current_user
+        )
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 

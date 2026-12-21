@@ -58,6 +58,9 @@ from apps.kuaizhizao.services.kingdee_stocktaking_surplus_push_service import (
 from apps.kuaizhizao.services.kingdee_stocktaking_deficit_push_service import (
     TARGET_PROFILE as ST_DEFICIT_PROFILE,
 )
+from apps.kuaizhizao.services.kingdee_inventory_transfer_push_service import (
+    TARGET_PROFILE as IT_PROFILE,
+)
 from apps.kuaizhizao.services.kingdee_sales_order_push_service import (
     TARGET_PROFILE as SO_PROFILE,
 )
@@ -85,6 +88,7 @@ _EXPECTED_SUPPORTED_PROFILES = {
     ("production_picking", PP_PROFILE),
     ("stocktaking", ST_SURPLUS_PROFILE),
     ("stocktaking", ST_DEFICIT_PROFILE),
+    ("inventory_transfer", IT_PROFILE),
     ("material_batch", INV_PROFILE),
     ("material", MAT_PROFILE),
     ("engineering_bom", BOM_PROFILE),

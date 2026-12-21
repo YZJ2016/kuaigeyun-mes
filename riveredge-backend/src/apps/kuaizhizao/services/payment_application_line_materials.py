@@ -8,6 +8,7 @@ from typing import List, Optional
 from apps.kuaicaiwu.models.payable import Payable
 from apps.kuaicaiwu.services.purchase_settlement import (
     normalize_po_tax_rate_to_percent,
+    purchase_order_item_settlement_gross,
     resolve_purchase_line_tax_rate_percent,
 )
 from apps.kuaizhizao.models.purchase_order import PurchaseOrder
@@ -128,7 +129,15 @@ async def lines_from_purchase_order_items(
                 tax_rate=order_tax,
             )
         ]
-    amount_weights = [Decimal(str(it.total_price or 0)) for it in items]
+    # 行权重用该行自己的价税合计（spec 378）：整单取单时每行恰等于行价税合计，
+    # 税率不同的行不再按未税金额分摊整单价税。
+    from infra.services.business_config_service import BusinessConfigService
+
+    amount_places = await BusinessConfigService().get_amount_decimal_places(tenant_id)
+    amount_weights = [
+        purchase_order_item_settlement_gross(order, it, amount_places=amount_places)
+        for it in items
+    ]
     if sum(amount_weights) <= 0:
         amount_weights = [Decimal(str(it.ordered_quantity or 0)) for it in items]
     amounts = allocate_by_weights(request_amount, amount_weights)

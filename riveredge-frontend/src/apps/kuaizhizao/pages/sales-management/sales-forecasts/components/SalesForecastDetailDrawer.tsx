@@ -164,6 +164,7 @@ export const SalesForecastDetailDrawer: React.FC<SalesForecastDetailDrawerProps>
       alignDescriptionColumns<SalesForecast>([
         { title: t('app.kuaizhizao.salesForecast.forecastCode'), dataIndex: 'forecast_code' },
         { title: t('app.kuaizhizao.salesForecast.forecastName'), dataIndex: 'forecast_name' },
+        { title: t('app.kuaizhizao.salesForecast.customerName'), dataIndex: 'customer_name' },
         {
           title: t('app.kuaizhizao.salesForecast.forecastPeriod'),
           dataIndex: 'forecast_period',

@@ -34,6 +34,7 @@ PROFILE_CONNECTOR_TYPE: Dict[str, str] = {
     "kingdee_im_otheroutbill": "kingdee_cosmic",
     "kingdee_im_surplusbill": "kingdee_cosmic",
     "kingdee_im_deficitbill": "kingdee_cosmic",
+    "kingdee_im_transdirbill": "kingdee_cosmic",
     "oa_http_webhook": "Webhook",
     "feishu_im_notify": "feishu",
 }

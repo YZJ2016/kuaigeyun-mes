@@ -61,6 +61,7 @@ ORM_MODEL_MODULES: list[str] = [
     "apps.kuaizhizao.models.inventory_alert",
     "apps.kuaizhizao.models.inventory_sync_binding",
     "apps.kuaizhizao.models.inventory_transfer",
+    "apps.kuaizhizao.models.inventory_transfer_sync_binding",
     "apps.kuaizhizao.models.launch_countdown",
     "apps.kuaizhizao.models.line_side_inventory",
     "apps.kuaizhizao.models.logistics",

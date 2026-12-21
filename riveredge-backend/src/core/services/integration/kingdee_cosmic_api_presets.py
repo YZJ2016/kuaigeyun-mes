@@ -189,6 +189,17 @@ IM_DEFICITBILL_BATCH_UNAUDIT_PATH = f"kapi/v2/im/{BIZ_IM_DEFICITBILL}/batchUnaud
 IM_DEFICITBILL_BATCH_UNSUBMIT_PATH = f"kapi/v2/im/{BIZ_IM_DEFICITBILL}/batchUnSubmit"
 IM_DEFICITBILL_BATCH_DELETE_PATH = f"kapi/v2/im/{BIZ_IM_DEFICITBILL}/batchDelete"
 IM_DEFICITBILL_BATCH_UPDATE_PRESET_CODE_SUFFIX = "batch_update_im_deficitbill"
+# 库存管理：直接调拨单（一步式、组织内）
+BIZ_IM_TRANSDIRBILL = "im_transdirbill"
+IM_TRANSDIRBILL_BATCH_ADD_PATH = f"kapi/v2/im/{BIZ_IM_TRANSDIRBILL}/batchAdd"
+IM_TRANSDIRBILL_BATCH_UPDATE_PATH = f"kapi/v2/im/{BIZ_IM_TRANSDIRBILL}/batchUpdate"
+IM_TRANSDIRBILL_BATCH_SUBMIT_PATH = f"kapi/v2/im/{BIZ_IM_TRANSDIRBILL}/batchSubmit"
+IM_TRANSDIRBILL_BATCH_AUDIT_PATH = f"kapi/v2/im/{BIZ_IM_TRANSDIRBILL}/batchAudit"
+IM_TRANSDIRBILL_BATCH_UNAUDIT_PATH = f"kapi/v2/im/{BIZ_IM_TRANSDIRBILL}/batchUnaudit"
+IM_TRANSDIRBILL_BATCH_UNSUBMIT_PATH = f"kapi/v2/im/{BIZ_IM_TRANSDIRBILL}/batchUnSubmit"
+IM_TRANSDIRBILL_BATCH_DELETE_PATH = f"kapi/v2/im/{BIZ_IM_TRANSDIRBILL}/batchDelete"
+IM_TRANSDIRBILL_BATCH_ADD_PRESET_CODE_SUFFIX = "batch_add_im_transdirbill"
+IM_TRANSDIRBILL_BATCH_UPDATE_PRESET_CODE_SUFFIX = "batch_update_im_transdirbill"
 MATERIAL_INVENTORY_INFO_PRESET_CODE_SUFFIX = "query_material_inventory_info"
 
 KINGDEE_COSMIC_OUTBOUND_PRESET_CODE_SUFFIXES = frozenset(
@@ -211,6 +222,8 @@ KINGDEE_COSMIC_OUTBOUND_PRESET_CODE_SUFFIXES = frozenset(
         IM_SURPLUSBILL_BATCH_UPDATE_PRESET_CODE_SUFFIX,
         IM_DEFICITBILL_BATCH_ADD_PRESET_CODE_SUFFIX,
         IM_DEFICITBILL_BATCH_UPDATE_PRESET_CODE_SUFFIX,
+        IM_TRANSDIRBILL_BATCH_ADD_PRESET_CODE_SUFFIX,
+        IM_TRANSDIRBILL_BATCH_UPDATE_PRESET_CODE_SUFFIX,
     }
 )
 # 历史双预置遗留 code，加载常用接口时会合并为与物料一致的 batchQuery
@@ -3028,6 +3041,157 @@ def build_im_deficitbill_batch_delete_preset() -> KingdeeCosmicApiPreset:
     )
 
 
+def build_im_transdirbill_batch_add_sample_body() -> Dict[str, Any]:
+    """
+    直接调拨单批量新增最小可编辑样例（开放平台 im_transdirbill/batchAdd）。
+    请求体 data 为单据数组；头/明细必填见开放平台参数表。
+    """
+    return {
+        "data": [
+            {
+                "biztime": "2026-01-01",
+                "bookdate": "2026-01-01",
+                "org_number": "REPLACE_ORG",
+                "billtype_number": "REPLACE_BILLTYPE",
+                "biztype_number": "REPLACE_BIZTYPE",
+                "invscheme_number": "REPLACE_INVSCHEME",
+                "billno": "LOCAL-TRANSFER-SAMPLE",
+                "comment": "快格云库存调拨出站样例",
+                "billentry": [
+                    {
+                        "material_number": "REPLACE_MATERIAL",
+                        "linetype_number": "REPLACE_LINETYPE",
+                        "outinvstatus_number": "REPLACE_OUTINVSTATUS",
+                        "outinvtype_number": "REPLACE_OUTINVTYPE",
+                        "ininvstatus_number": "REPLACE_ININVSTATUS",
+                        "ininvtype_number": "REPLACE_ININVTYPE",
+                        "outownertype": "bos_org",
+                        "outkeepertype": "bos_org",
+                        "outowner_number": "REPLACE_ORG",
+                        "outkeeper_number": "REPLACE_ORG",
+                        "inownertype": "bos_org",
+                        "inkeepertype": "bos_org",
+                        "inowner_number": "REPLACE_ORG",
+                        "inkeeper_number": "REPLACE_ORG",
+                        "outwarehouse_number": "REPLACE_OUTWAREHOUSE",
+                        "inwarehouse_number": "REPLACE_INWAREHOUSE",
+                        "unit_number": "pcs",
+                        "qty": 1,
+                    }
+                ],
+            }
+        ]
+    }
+
+
+def build_im_transdirbill_batch_add_preset() -> KingdeeCosmicApiPreset:
+    return {
+        "code_suffix": IM_TRANSDIRBILL_BATCH_ADD_PRESET_CODE_SUFFIX,
+        "name": "苍穹直接调拨单批量新增",
+        "description": (
+            f"库存管理直接调拨单批量新增（API 编码 batchAdd）。"
+            f"请求地址 /v2/im/{BIZ_IM_TRANSDIRBILL}/batchAdd。"
+            "请求体 data 为单据数组；头必填含 biztime、bookdate、billtype_number、biztype_number、"
+            "invscheme_number、org_number、billentry；"
+            "明细必填 material_number、qty、outwarehouse_number、inwarehouse_number、"
+            "out/in 方向 owner/keeper 与库存状态、库存类型编码。"
+            "样例中 REPLACE_* 请改为本环境真实编码后联调；billno 可写本地调拨单号。"
+            "保存成功后按绑定走 batchSubmit / batchAudit。"
+        ),
+        "path": IM_TRANSDIRBILL_BATCH_ADD_PATH,
+        "method": "POST",
+        "sync_direction": "push",
+        "request_body": build_im_transdirbill_batch_add_sample_body(),
+    }
+
+
+def build_im_transdirbill_batch_update_preset() -> KingdeeCosmicApiPreset:
+    return {
+        "code_suffix": IM_TRANSDIRBILL_BATCH_UPDATE_PRESET_CODE_SUFFIX,
+        "name": "苍穹直接调拨单批量更新",
+        "description": (
+            f"库存管理直接调拨单批量更新（开放平台 API 编码 batchUpdate）。"
+            f"请求地址 /v2/im/{BIZ_IM_TRANSDIRBILL}/batchUpdate。"
+            "请求体 data 为单据数组；头必填 id（候选键），字段口径与 batchAdd 一致；"
+            "分录须带 billentry.id。金蝶已存在同 billno 时改绑本接口，勿再 batchAdd。"
+        ),
+        "path": IM_TRANSDIRBILL_BATCH_UPDATE_PATH,
+        "method": "POST",
+        "sync_direction": "push",
+        "request_body": _im_batch_update_sample_from_add_body(
+            build_im_transdirbill_batch_add_sample_body()
+        ),
+    }
+
+
+def build_im_transdirbill_batch_submit_preset() -> KingdeeCosmicApiPreset:
+    return _build_im_batch_operate_preset(
+        code_suffix="batch_submit_im_transdirbill",
+        name="苍穹直接调拨单批量提交",
+        description=(
+            f"库存管理直接调拨单批量提交（开放平台 API 编码 batchSubmit）。"
+            f"请求地址 /v2/im/{BIZ_IM_TRANSDIRBILL}/batchSubmit。"
+            "请求体 data 为 Map，含 id/ids/billno；外推 batchAdd 成功后自动调用，再 batchAudit。"
+        ),
+        path=IM_TRANSDIRBILL_BATCH_SUBMIT_PATH,
+        billno="LOCAL-TRANSFER-BILLNO",
+    )
+
+
+def build_im_transdirbill_batch_audit_preset() -> KingdeeCosmicApiPreset:
+    return _build_im_batch_operate_preset(
+        code_suffix="batch_audit_im_transdirbill",
+        name="苍穹直接调拨单批量审核",
+        description=(
+            f"库存管理直接调拨单批量审核（开放平台 API 编码 batchAudit）。"
+            f"请求地址 /v2/im/{BIZ_IM_TRANSDIRBILL}/batchAudit。"
+            "请求体 data 为 Map，含 id/ids/billno。"
+        ),
+        path=IM_TRANSDIRBILL_BATCH_AUDIT_PATH,
+        billno="LOCAL-TRANSFER-BILLNO",
+    )
+
+
+def build_im_transdirbill_batch_unaudit_preset() -> KingdeeCosmicApiPreset:
+    return _build_im_batch_operate_preset(
+        code_suffix="batch_unaudit_im_transdirbill",
+        name="苍穹直接调拨单批量反审核",
+        description=(
+            f"库存管理直接调拨单批量反审核（开放平台 API 编码 batchUnaudit）。"
+            f"请求地址 /v2/im/{BIZ_IM_TRANSDIRBILL}/batchUnaudit。"
+            "请求体 data 为 Map，含 id/ids/billno。"
+        ),
+        path=IM_TRANSDIRBILL_BATCH_UNAUDIT_PATH,
+        billno="LOCAL-TRANSFER-BILLNO",
+    )
+
+
+def build_im_transdirbill_batch_unsubmit_preset() -> KingdeeCosmicApiPreset:
+    return _build_im_batch_operate_preset(
+        code_suffix="batch_unsubmit_im_transdirbill",
+        name="苍穹直接调拨单批量撤销提交",
+        description=(
+            f"库存管理直接调拨单批量撤销提交（开放平台 API 编码 batchUnSubmit）。"
+            f"请求地址 /v2/im/{BIZ_IM_TRANSDIRBILL}/batchUnSubmit。"
+            "请求体 data 为 Map，含 id/ids/billno。"
+        ),
+        path=IM_TRANSDIRBILL_BATCH_UNSUBMIT_PATH,
+        billno="LOCAL-TRANSFER-BILLNO",
+    )
+
+
+def build_im_transdirbill_batch_delete_preset() -> KingdeeCosmicApiPreset:
+    return _build_im_batch_operate_preset(
+        code_suffix="batch_delete_im_transdirbill",
+        name="苍穹直接调拨单批量删除",
+        description=(
+            f"库存管理直接调拨单批量删除（开放平台 API 编码 batchDelete）。"
+            f"请求地址 /v2/im/{BIZ_IM_TRANSDIRBILL}/batchDelete。"
+            "请求体 data 为 Map，含 id/ids/billno。"
+        ),
+        path=IM_TRANSDIRBILL_BATCH_DELETE_PATH,
+        billno="LOCAL-TRANSFER-BILLNO",
+    )
 
 
 def list_kingdee_cosmic_api_presets() -> List[KingdeeCosmicApiPreset]:
@@ -3124,6 +3288,13 @@ def list_kingdee_cosmic_api_presets() -> List[KingdeeCosmicApiPreset]:
         build_im_deficitbill_batch_unaudit_preset(),
         build_im_deficitbill_batch_unsubmit_preset(),
         build_im_deficitbill_batch_delete_preset(),
+        build_im_transdirbill_batch_add_preset(),
+        build_im_transdirbill_batch_update_preset(),
+        build_im_transdirbill_batch_submit_preset(),
+        build_im_transdirbill_batch_audit_preset(),
+        build_im_transdirbill_batch_unaudit_preset(),
+        build_im_transdirbill_batch_unsubmit_preset(),
+        build_im_transdirbill_batch_delete_preset(),
         build_inventory_balance_query_preset(),
         build_inventory_detail_query_preset(),
         build_warehouse_get_list_preset(),

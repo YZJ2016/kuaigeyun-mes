@@ -1275,7 +1275,7 @@ class DemandComputationService(AppBaseService):
                 order = order_by_id.get(oid)
                 if order is None:
                     raise BusinessLogicError(f"销售订单不存在: {oid}")
-                if not SalesOrderService._is_audited(order.status):
+                if not so_svc._is_audited(order.status):
                     raise BusinessLogicError(
                         f"销售订单未审核: {order.order_code}"
                     )

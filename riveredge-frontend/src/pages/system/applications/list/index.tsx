@@ -1921,6 +1921,7 @@ const ApplicationListPage: React.FC = () => {
           toolBarRender={() => [
             <Button {...rowActionKind('read')}
               key="scan"
+              type="primary"
               icon={<Radar size={14} strokeWidth={1.75} />}
               loading={scanning}
               onClick={handleScanApplications}

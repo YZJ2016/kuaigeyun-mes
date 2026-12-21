@@ -9,8 +9,8 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Col, Empty, Form, Input, InputNumber, Row, Space, Spin, Table, Typography } from 'antd';
-import { ArrowLeftOutlined, DeleteOutlined, EyeOutlined, CheckOutlined, CloseOutlined, SendOutlined } from '@ant-design/icons';
+import { App, Button, Col, Empty, Form, Input, InputNumber, Row, Space, Spin, Table, Tooltip, Typography } from 'antd';
+import { ArrowLeftOutlined, DeleteOutlined, EyeOutlined, CheckOutlined, CloseOutlined, PlusOutlined, SendOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import CodeField from '../../../../../components/code-field';
 import { UniBatchMenuButton } from '../../../../../components/uni-batch';
@@ -36,7 +36,6 @@ import PermissionGuard from '../../../../../components/permission/PermissionGuar
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import DocumentAttachmentsField from '../../../components/DocumentAttachmentsField';
 import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../../utils/documentAttachments';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
@@ -1269,9 +1268,11 @@ const FaiOrdersPage: React.FC = () => {
           toolBarRender={() =>
             canCreate
               ? [
-                  <Button key="add" type="primary" onClick={openCreate}>
-                    {withSingleNewShortcutHint(t('app.kuaizhizao.quality.fai.createOrder'))}
-                  </Button>,
+                  <Tooltip key="add" title={t('common.shortcutNewHover')}>
+                    <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                      {t('app.kuaizhizao.quality.fai.createOrder')}
+                    </Button>
+                  </Tooltip>,
                 ]
               : []
           }

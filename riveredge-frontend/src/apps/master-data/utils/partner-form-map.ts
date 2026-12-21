@@ -236,6 +236,7 @@ export function customerDetailToFormValues(d: Customer): Record<string, unknown>
     projectDescription: d.projectDescription,
     campaignName: d.campaignName,
     requiredCapacityText: d.requiredCapacityText,
+    invoiceTaxRate: optNum(d.invoiceTaxRate as number | string | null | undefined),
     isPublic: d.poolStatus === 'pool' || !d.salesmanId,
     isActive: d.isActive ?? true,
     ...partnerFormSliceWithoutFinance(d),

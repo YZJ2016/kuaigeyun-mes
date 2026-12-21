@@ -491,6 +491,19 @@ export const materialApi = {
   },
 
   /**
+   * 批量修改物料存货类别（PUT /materials/batch-inventory-category，整批成功或整批失败）
+   */
+  batchUpdateInventoryCategory: async (
+    material_uuids: string[],
+    inventoryCategory: string,
+  ): Promise<MaterialBatchFieldUpdateResult> => {
+    return api.put('/apps/master-data/materials/batch-inventory-category', {
+      material_uuids,
+      inventoryCategory,
+    });
+  },
+
+  /**
    * 试运营模式：按所属分组编号重写物料主编码
    */
   rewriteMainCodes: async (

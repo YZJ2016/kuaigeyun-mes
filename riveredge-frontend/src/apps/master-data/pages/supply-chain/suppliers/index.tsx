@@ -7,7 +7,7 @@
 import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { rowActionKind } from '../../../../../components/uni-action';
 import { useTranslation } from 'react-i18next';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { usePagePermissionResource } from '../../../../../hooks/usePagePermissionResource';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { ActionType, ProColumns, ProDescriptionsItemProps } from '@ant-design/pro-components';
@@ -22,7 +22,8 @@ import {
 } from '../../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { buildDetailDrawerEditExtra } from '../../../../kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail';
-import { PartnerMasterDetailDrawer } from '../../shared/PartnerMasterDetailDrawer';
+import { PartnerDetailPageShell, PartnerRelationsTabs } from '../shared/PartnerDetailPage';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import {
   alignDescriptionColumns,
   MASTER_DATA_DETAIL_BASIC_FIELD_RANK,
@@ -104,6 +105,9 @@ import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
 import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
+/** 供应商列表页签路径（新建/编辑/详情为其子路由，独立页签打开，spec 390） */
+const SUPPLIER_LIST_PATH = '/apps/master-data/supply-chain/suppliers';
+
 /**
  * 供应商管理列表页面组件
  */
@@ -112,8 +116,20 @@ const SuppliersPage: React.FC = () => {
   const { basicUpdatedAtEnabled, timeFieldHidden } = useDetailDrawerFeatures();
   const { message: messageApi } = App.useApp();
   const location = useLocation();
+  const navigate = useNavigate();
   const pagePermissionResource = usePagePermissionResource(location.pathname);
   const { canCreate } = useResourcePermissions(pagePermissionResource);
+  // 子路由：/new、/:uuid/edit 为表单独立页签，/:uuid 为详情独立页签（spec 390）
+  const trimmedPath = location.pathname.replace(/\/$/, '');
+  const isCreatePage = trimmedPath.endsWith('/new');
+  const editRouteMatch = trimmedPath.match(/\/supply-chain\/suppliers\/([^/]+)\/edit$/);
+  const editRouteUuid = editRouteMatch ? decodeURIComponent(editRouteMatch[1]) : null;
+  const detailRouteMatch = trimmedPath.match(/\/supply-chain\/suppliers\/([^/]+)$/);
+  const detailRouteUuid =
+    detailRouteMatch && detailRouteMatch[1] !== 'new'
+      ? decodeURIComponent(detailRouteMatch[1])
+      : null;
+  const leaveToList = useLeaveFormTab(SUPPLIER_LIST_PATH);
   const actionRef = useRef<ActionType>(null);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -123,16 +139,12 @@ const SuppliersPage: React.FC = () => {
     [t],
   );
   
-  // Drawer 相关状态（详情查看）
-  const [drawerVisible, setDrawerVisible] = useState(false);
+  // 详情页签数据（详情改为独立页签，spec 390）
   const [detailError, setDetailError] = useState<string | null>(null);
   const detailRetryUuidRef = useRef<string | null>(null);
   const [supplierDetail, setSupplierDetail] = useState<Supplier | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   
-  // Modal 相关状态（创建/编辑供应商）
-  const [modalVisible, setModalVisible] = useState(false);
-  const [editUuid, setEditUuid] = useState<string | null>(null);
   const [syncModalVisible, setSyncModalVisible] = useState(false);
   const [syncFreshnessKey, setSyncFreshnessKey] = useState(0);
   const loadSupplierSyncBinding = useCallback(() => getSupplierSyncBinding(), []);
@@ -285,11 +297,10 @@ const SuppliersPage: React.FC = () => {
     resolveDictionaryDisplayLabel(dictLabelMaps[dictCode], value);
 
   /**
-   * 处理新建供应商
+   * 处理新建供应商（独立页签，spec 390）
    */
   const handleCreate = () => {
-    setEditUuid(null);
-    setModalVisible(true);
+    navigate(`${SUPPLIER_LIST_PATH}/new`);
   };
 
   const handleSyncComplete = useCallback(() => {
@@ -300,11 +311,10 @@ const SuppliersPage: React.FC = () => {
   useNewShortcut(handleCreate);
 
   /**
-   * 处理编辑供应商
+   * 处理编辑供应商（独立页签，spec 390）
    */
   const handleEdit = (record: Supplier) => {
-    setEditUuid(record.uuid);
-    setModalVisible(true);
+    navigate(`${SUPPLIER_LIST_PATH}/${encodeURIComponent(record.uuid)}/edit`);
   };
 
   /**
@@ -385,28 +395,19 @@ const SuppliersPage: React.FC = () => {
   };
 
   const handleOpenDetail = (record: Supplier) => {
-    detailRetryUuidRef.current = record.uuid;
-    setDrawerVisible(true);
-    setSupplierDetail(null);
-    setDetailError(null);
-    void loadDetail(record.uuid);
+    navigate(`${SUPPLIER_LIST_PATH}/${encodeURIComponent(record.uuid)}`);
   };
 
-  /**
-   * 处理关闭详情
-   */
-  const handleCloseDetail = () => {
-    setDrawerVisible(false);
+  // 详情独立页签：路由 uuid 变化时加载
+  useEffect(() => {
+    if (!detailRouteUuid) return;
+    detailRetryUuidRef.current = detailRouteUuid;
     setSupplierDetail(null);
     setDetailError(null);
     resetDetailFieldValues();
-  };
-
-  const handleModalSuccess = () => {
-    setModalVisible(false);
-    setEditUuid(null);
-    actionRef.current?.reload();
-  };
+    void loadDetail(detailRouteUuid);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadDetail 非 useCallback，仅以路由 uuid 为驱动
+  }, [detailRouteUuid]);
 
   /**
    * 处理批量导入供应商（分片 bulkCreate）
@@ -1114,6 +1115,124 @@ const SuppliersPage: React.FC = () => {
     { title: t('common.updatedAt'), dataIndex: 'updatedAt', valueType: 'dateTime' },
   ];
 
+  // 新建/编辑独立页签（spec 390）
+  if (isCreatePage || editRouteUuid) {
+    return (
+      <SupplierFormModal
+        asPage
+        open
+        editUuid={editRouteUuid}
+        onClose={leaveToList}
+        onSuccess={() => leaveToList()}
+      />
+    );
+  }
+
+  // 详情独立页签（spec 390；往来页签 spec 383）
+  if (detailRouteUuid) {
+    return (
+      <PartnerDetailPageShell
+        title={supplierDetail?.name || t('app.master-data.suppliers.detailTitle')}
+        onBack={leaveToList}
+        loading={detailLoading}
+        error={detailError}
+        onRetry={() => {
+          if (detailRouteUuid) void loadDetail(detailRouteUuid);
+        }}
+        actions={
+          supplierDetail
+            ? buildDetailDrawerEditExtra(t, true, () => handleEdit(supplierDetail))
+            : null
+        }
+        relations={
+          supplierDetail ? (
+            <PartnerRelationsTabs party="supplier" partyUuid={detailRouteUuid} />
+          ) : null
+        }
+      >
+        {supplierDetail ? (
+          <>
+            <DetailDrawerSection title={t('field.partner.tabBasic')}>
+              <Descriptions
+                column={2}
+                size="small"
+                items={detailDrawerDescriptionItems(
+                  alignDescriptionColumns(detailColumnsBasic, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
+                  supplierDetail,
+                )}
+              />
+            </DetailDrawerSection>
+            <DetailDrawerSection title={t('field.supplier.addresses')}>
+              <PartnerAddressesDetailTable rows={supplierDetail.addresses} />
+            </DetailDrawerSection>
+            <DetailDrawerSection title={t('field.supplier.paymentAccounts')}>
+              <Table
+                size="small"
+                pagination={false}
+                rowKey="key"
+                locale={{ emptyText: t('common.noData') }}
+                dataSource={(supplierDetail.settlementAccounts ?? []).map((row, index) => ({
+                  ...row,
+                  key: index,
+                }))}
+                columns={[
+                  {
+                    title: t('field.partner.settlementAccountName'),
+                    dataIndex: 'accountName',
+                  },
+                  {
+                    title: t('field.partner.settlementBankName'),
+                    dataIndex: 'bankName',
+                  },
+                  {
+                    title: t('field.partner.settlementBankAccount'),
+                    dataIndex: 'bankAccount',
+                  },
+                  {
+                    title: t('field.partner.settlementAccountDefault'),
+                    dataIndex: 'isDefault',
+                    width: 72,
+                    render: (value: boolean) => (value ? t('common.yes') : ''),
+                  },
+                ]}
+              />
+            </DetailDrawerSection>
+            <DetailDrawerSection title={t('field.partner.tabInvoice')}>
+              <Descriptions
+                column={2}
+                size="small"
+                items={detailDrawerDescriptionItems(
+                  alignDescriptionColumns(detailColumnsInvoice, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
+                  supplierDetail,
+                )}
+              />
+            </DetailDrawerSection>
+            <DetailDrawerSection title={t('field.partner.tabExtended')}>
+              <Descriptions
+                column={2}
+                size="small"
+                items={detailDrawerDescriptionItems(
+                  alignDescriptionColumns(detailColumnsExtended, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
+                  supplierDetail,
+                  {
+                    documentType: 'supplier',
+                    showUpdatedAt: basicUpdatedAtEnabled,
+                    timeFieldHidden,
+                  },
+                )}
+              />
+            </DetailDrawerSection>
+            {hasCustomFieldsDetailContent(customFields, customFieldValues) ? (
+              <DetailDrawerSection title={t('app.master-data.customFields')} marginBottom={0}>
+                <CustomFieldsDetailSection customFields={customFields} customFieldValues={customFieldValues} />
+              </DetailDrawerSection>
+            ) : null}
+          </>
+        ) : null}
+      </PartnerDetailPageShell>
+    );
+  }
+
   return (
     <>
       <ListPageTemplate>
@@ -1215,111 +1334,6 @@ const SuppliersPage: React.FC = () => {
         onExport={handleExport}
       />
       </ListPageTemplate>
-
-      {/* 详情 Drawer（uni-detail） */}
-      <PartnerMasterDetailDrawer
-        title={t('app.master-data.suppliers.detailTitle')}
-        open={drawerVisible}
-        onClose={handleCloseDetail}
-        loading={detailLoading}
-        error={detailError}
-        onRetry={() => {
-          const uuid = detailRetryUuidRef.current;
-          if (uuid) void loadDetail(uuid);
-        }}
-        extra={buildDetailDrawerEditExtra(t, Boolean(supplierDetail), () => {
-          if (!supplierDetail) return;
-          handleEdit(supplierDetail);
-        })}
-      >
-        {supplierDetail ? (
-          <>
-            <DetailDrawerSection title={t('field.partner.tabBasic')}>
-              <Descriptions
-                column={2}
-                size="small"
-                items={detailDrawerDescriptionItems(
-                  alignDescriptionColumns(detailColumnsBasic, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
-                  supplierDetail,
-                )}
-              />
-            </DetailDrawerSection>
-            <DetailDrawerSection title={t('field.supplier.addresses')}>
-              <PartnerAddressesDetailTable rows={supplierDetail.addresses} />
-            </DetailDrawerSection>
-            <DetailDrawerSection title={t('field.supplier.paymentAccounts')}>
-              <Table
-                size="small"
-                pagination={false}
-                rowKey="key"
-                locale={{ emptyText: t('common.noData') }}
-                dataSource={(supplierDetail.settlementAccounts ?? []).map((row, index) => ({
-                  ...row,
-                  key: index,
-                }))}
-                columns={[
-                  {
-                    title: t('field.partner.settlementAccountName'),
-                    dataIndex: 'accountName',
-                  },
-                  {
-                    title: t('field.partner.settlementBankName'),
-                    dataIndex: 'bankName',
-                  },
-                  {
-                    title: t('field.partner.settlementBankAccount'),
-                    dataIndex: 'bankAccount',
-                  },
-                  {
-                    title: t('field.partner.settlementAccountDefault'),
-                    dataIndex: 'isDefault',
-                    width: 72,
-                    render: (value: boolean) => (value ? t('common.yes') : ''),
-                  },
-                ]}
-              />
-            </DetailDrawerSection>
-            <DetailDrawerSection title={t('field.partner.tabInvoice')}>
-              <Descriptions
-                column={2}
-                size="small"
-                items={detailDrawerDescriptionItems(
-                  alignDescriptionColumns(detailColumnsInvoice, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
-                  supplierDetail,
-                )}
-              />
-            </DetailDrawerSection>
-            <DetailDrawerSection title={t('field.partner.tabExtended')}>
-              <Descriptions
-                column={2}
-                size="small"
-                items={detailDrawerDescriptionItems(
-                  alignDescriptionColumns(detailColumnsExtended, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
-                  supplierDetail,
-                  {
-                    documentType: 'supplier',
-                    showUpdatedAt: basicUpdatedAtEnabled,
-                    timeFieldHidden,
-                  },
-                )}
-              />
-            </DetailDrawerSection>
-            {hasCustomFieldsDetailContent(customFields, customFieldValues) ? (
-              <DetailDrawerSection title={t('app.master-data.customFields')} marginBottom={0}>
-                <CustomFieldsDetailSection customFields={customFields} customFieldValues={customFieldValues} />
-              </DetailDrawerSection>
-            ) : null}
-          </>
-        ) : null}
-      </PartnerMasterDetailDrawer>
-
-      {/* 创建/编辑供应商 Modal */}
-      <SupplierFormModal
-        open={modalVisible}
-        onClose={() => { setModalVisible(false); setEditUuid(null); }}
-        editUuid={editUuid}
-        onSuccess={handleModalSuccess}
-      />
 
       <SupplierSyncFromSourceModal
         open={syncModalVisible}

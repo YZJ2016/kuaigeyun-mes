@@ -120,6 +120,36 @@ async def sum_issued_by_material(
     return sum_lines_by_material(line for lines in grouped.values() for line in lines)
 
 
+def is_product_issue_line(line: Any, product_id: int) -> bool:
+    """工序委外产品级发料行：物料记产品本身且不选仓库（历史子件发料行一定有出库仓）。"""
+    return int(line.material_id) == int(product_id) and getattr(line, "warehouse_id", None) is None
+
+
+async def sum_issued_product_quantity_per_outsource_order(
+    tenant_id: int,
+    product_by_order: Dict[int, int],
+) -> Dict[int, Decimal]:
+    """列表批量：{工序委外单ID: 产品级已发数量}，product_by_order={工序委外单ID: 产品ID}。"""
+    order_ids = sorted({int(v) for v in product_by_order.keys() if v})
+    if not order_ids:
+        return {}
+    headers = await _header_query(
+        tenant_id, outsource_order_ids=order_ids
+    ).values("id", "outsource_order_id")
+    order_by_issue = {int(row["id"]): int(row["outsource_order_id"] or 0) for row in headers}
+    grouped = await load_lines_by_issue_ids(tenant_id, list(order_by_issue.keys()))
+    result: Dict[int, Decimal] = {}
+    for issue_id, lines in grouped.items():
+        oid = order_by_issue.get(issue_id, 0)
+        product_id = product_by_order.get(oid)
+        if not product_id:
+            continue
+        for line in lines:
+            if is_product_issue_line(line, int(product_id)):
+                result[oid] = result.get(oid, Decimal("0")) + line_quantity(line)
+    return result
+
+
 async def sum_issued_by_material_per_outsource_order(
     tenant_id: int,
     outsource_order_ids: Sequence[int],

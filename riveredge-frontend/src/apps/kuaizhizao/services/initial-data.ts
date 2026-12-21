@@ -88,6 +88,68 @@ export async function importInitialReceivablesPayables(
 }
 
 /**
+ * 期初单据页签
+ */
+export type InitialDocumentStage = 'inventory' | 'wip' | 'receivables_payables';
+
+/**
+ * 期初单据列表行（不同页签字段不同，公共字段：id/code/name/status）
+ */
+export interface InitialDocumentItem {
+  id: number | string;
+  doc_id?: number;
+  code: string;
+  name?: string | null;
+  status?: string | null;
+  /** 期初库存：即时库存是否已记满 */
+  stock_posted?: boolean;
+  item_count?: number;
+  posted_count?: number;
+  warehouse_name?: string | null;
+  total_quantity?: string;
+  total_amount?: string;
+  remaining_amount?: string;
+  receipt_time?: string | null;
+  type?: string;
+  partner_name?: string | null;
+  business_date?: string | null;
+  due_date?: string | null;
+  product_code?: string | null;
+  product_name?: string | null;
+  quantity?: string;
+  workshop_name?: string | null;
+  actual_start_date?: string | null;
+}
+
+export interface InitialDocumentListResponse {
+  items: InitialDocumentItem[];
+  total: number;
+}
+
+/**
+ * 期初数据三个页签的已导入单据列表（按单号、名称搜索）
+ */
+export async function listInitialDocuments(
+  stage: InitialDocumentStage,
+  keyword?: string,
+  current: number = 1,
+  pageSize: number = 20
+): Promise<InitialDocumentListResponse> {
+  return apiRequest<InitialDocumentListResponse>(
+    '/apps/kuaizhizao/initial-data/documents',
+    {
+      method: 'GET',
+      params: {
+        stage,
+        keyword: keyword || undefined,
+        skip: (current - 1) * pageSize,
+        limit: pageSize,
+      },
+    }
+  );
+}
+
+/**
  * 上线倒计时
  */
 export interface LaunchCountdown {

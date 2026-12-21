@@ -819,6 +819,8 @@ class SalesForecastService(AppBaseService[SalesForecast]):
             demand_type="sales_forecast",
             business_mode="MTS",
             demand_name=forecast.forecast_name or forecast.forecast_code,
+            customer_id=forecast.customer_id,
+            customer_name=forecast.customer_name,
             start_date=forecast.start_date,
             end_date=forecast.end_date,
             forecast_period=forecast.forecast_period,

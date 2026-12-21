@@ -943,7 +943,7 @@ class MessageTemplateService:
             "type": "internal",
             "description": "提醒仓库线边备料",
             "subject": "【线边备料】工单 {work_order_code}",
-            "content": "工单 {work_order_code} 需要线边备料。\n产品：{product_name}\n备料单：{batching_order_code}\n备注：{remarks}\n请到物料中心处理。",
+            "content": "工单 {work_order_code} 需要线边备料。\n产品：{product_name}\n备料单：{batching_order_code}\n备注：{remarks}\n请到「仓储管理 → 线边备料」处理。",
             "variables": {
                 "work_order_code": "工单号",
                 "product_name": "产品",

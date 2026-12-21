@@ -9,6 +9,12 @@ import { useGlobalStore } from '../stores/globalStore';
 import { useUserPreferenceStore } from '../stores/userPreferenceStore';
 import { clearAllSessionTabs } from '../stores/sessionTabsCache';
 import { clearTabsData } from '../stores/tabsStorage';
+import { clearAllDocumentFormDrafts } from './documentFormDraftCache';
+import {
+  clearAllPoHandoffDraftQueues,
+  clearDemandComputationToWorkOrderHandoff,
+} from '../apps/kuaizhizao/utils/documentFlowHandoff';
+import { clearSuspendedModal } from '../apps/master-data/utils/suspendedModal';
 import { applyAppShellFromLocalCache, abandonAppShellRefreshInFlight, refreshAppShellFromApi } from './appShellSessionInit';
 import { resolvePostLoginHomePath } from './tenantHomePath';
 import { abortAllInflightApiRequests, isRequestCancellation } from './requestCancellation';
@@ -53,6 +59,11 @@ export async function applyTenantSwitchSideEffects(
   // 标签会话/本地标签缓存按租户隔离；切换时清掉，避免上一组织打开的质检等页签残留
   clearAllSessionTabs();
   clearTabsData();
+  // 上一组织未保存的新建表单、下推交接、物料选择缓存不得带入当前组织
+  clearAllDocumentFormDrafts();
+  clearAllPoHandoffDraftQueues();
+  clearDemandComputationToWorkOrderHandoff();
+  clearSuspendedModal();
 
   for (const [queryKey, data] of preservedTenantSelectorOptions) {
     queryClient.setQueryData(queryKey, data);

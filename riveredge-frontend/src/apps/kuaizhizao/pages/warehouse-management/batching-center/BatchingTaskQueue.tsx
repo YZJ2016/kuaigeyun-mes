@@ -1041,7 +1041,8 @@ const BatchingTaskQueue: React.FC<Props> = ({
               </Button>,
             );
           }
-          if (st === 'pending') {
+          // 下推、开始备料、完成、取消沿用线边备料 execute 权限（spec 368）
+          if (st === 'pending' && canExecuteBatching) {
             actions.push(
               <Button
                 key="push-picking"
@@ -1063,7 +1064,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
               </Button>,
             );
           }
-          if (st === 'processing' || st === 'partial') {
+          if ((st === 'processing' || st === 'partial') && canExecuteBatching) {
             actions.push(
               <Button
                 key="push-picking-processing"
@@ -1085,7 +1086,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
               </Button>,
             );
           }
-          if (['pending', 'processing', 'partial', 'picking'].includes(record.status ?? '')) {
+          if (canExecuteBatching && ['pending', 'processing', 'partial', 'picking'].includes(record.status ?? '')) {
             actions.push(
               <ActionConfirmPopconfirm
                 title={t('app.kuaizhizao.batchingCenter.confirmCancelTitle')}
@@ -1535,6 +1536,7 @@ const BatchingTaskQueue: React.FC<Props> = ({
       </Modal>
 
       <UniTable<BatchingTaskRow>
+        fillViewportBody
         viewTypes={['table', 'help']}
         helpViewConfig={buildListPageHelpViewConfig('kuaizhizao.batchingCenter')}
         actionRef={actionRef}

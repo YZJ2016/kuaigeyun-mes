@@ -730,7 +730,7 @@ export const CODE_RULE_PAGES: CodeRulePageConfig[] = [
   {
     pageCode: 'kuaizhizao-warehouse-batching-order',
     pageName: '线边备料单',
-    pagePath: '/apps/kuaizhizao/warehouse-management/batching-center',
+    pagePath: '/apps/kuaizhizao/warehouse-management/line-side-prep',
     codeField: 'code',
     codeFieldLabel: '线边备料单编号',
     module: '快格轻制造',

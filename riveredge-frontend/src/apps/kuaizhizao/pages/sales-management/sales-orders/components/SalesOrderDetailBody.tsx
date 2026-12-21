@@ -602,7 +602,6 @@ export const SalesOrderDetailPeoplePane: React.FC = () => {
   ];
   return (
     <SalesOrderBasicInfoGroup
-      title={t('app.kuaizhizao.salesOrder.detailPage.groupPeople')}
       items={items}
       column={4}
     />
@@ -615,14 +614,14 @@ function SalesOrderBasicInfoGroup({
   colon = true,
   column = 3,
 }: {
-  title: string;
+  title?: string;
   items: React.ComponentProps<typeof Descriptions>['items'];
   colon?: boolean;
   column?: number;
 }) {
   return (
     <div className="sales-order-basic-group">
-      <div className="sales-order-basic-group-title">{title}</div>
+      {title ? <div className="sales-order-basic-group-title">{title}</div> : null}
       <Descriptions column={column} size="small" colon={colon} items={items} />
     </div>
   );

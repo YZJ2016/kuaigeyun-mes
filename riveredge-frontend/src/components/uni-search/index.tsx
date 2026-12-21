@@ -89,8 +89,11 @@ export interface UniSearchProps {
   /** 是否显示模糊搜索框 */
   showFuzzySearch?: boolean;
   fuzzyValue: string;
+  /** 输入变化（只更新输入框内容，不触发查询；清空时由调用方决定是否立即恢复） */
   onFuzzyChange: (value: string) => void;
   onFuzzyPressEnter?: (value: string) => void;
+  /** 失焦提交：内容变化时才由调用方发起查询 */
+  onFuzzyBlur?: (value: string) => void;
   onFuzzyFocus?: () => void;
   /**
    * 自定义高级搜索节点（少见；优先使用 advancedSearchTableProps 保持唯一实现源）
@@ -121,6 +124,7 @@ const UniSearch: React.FC<UniSearchProps> = ({
   fuzzyValue,
   onFuzzyChange,
   onFuzzyPressEnter,
+  onFuzzyBlur,
   onFuzzyFocus,
   advancedSearch,
   advancedSearchTableProps,
@@ -181,6 +185,7 @@ const UniSearch: React.FC<UniSearchProps> = ({
           value={fuzzyValue}
           onFocus={onFuzzyFocus}
           onChange={(e) => onFuzzyChange(e.target.value)}
+          onBlur={(e) => onFuzzyBlur?.(e.target.value)}
           onPressEnter={(e) =>
             onFuzzyPressEnter?.((e.target as HTMLInputElement).value)
           }

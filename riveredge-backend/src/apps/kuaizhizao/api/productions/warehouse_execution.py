@@ -4325,7 +4325,7 @@ async def list_sales_deliveries(
 )
 async def list_sales_delivery_sales_order_pull_lines(
     skip: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(20, ge=1, le=200),
     keyword: Optional[str] = Query(None, description="物料编码/名称/规格"),
     sales_order_id: Optional[int] = Query(None, description="来源销售订单"),
     pullable_only: bool = Query(True, description="仅剩余可出库量大于 0"),

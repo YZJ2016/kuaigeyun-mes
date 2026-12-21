@@ -365,6 +365,7 @@ import {
   handoffSalesContractsToSalesOrderCreate,
   continuePoHandoffQueueIfAny,
   handoffSalesOrderToPurchaseRequisitionCreate,
+  handoffSalesOrderToSalesDeliveryCreate,
   handoffSalesForecastToSalesOrderCreate,
   hydrateDocumentFlowCreateFormValues,
 } from '../../../utils/documentFlowHandoff';
@@ -2470,7 +2471,6 @@ const SalesOrdersPage: React.FC = () => {
   const [pushShipmentNoticeLineWh, setPushShipmentNoticeLineWh] = useState<Record<number, number>>({});
   const [pushReturnLineBatch, setPushReturnLineBatch] = useState<Record<number, string>>({});
   const [pushReturnLineSerial, setPushReturnLineSerial] = useState<Record<number, string[]>>({});
-  const [pushDeliveryNotes, setPushDeliveryNotes] = useState('');
   const [pushPrepaymentAmount, setPushPrepaymentAmount] = useState(0);
 
   const resolvePushPreviewModalTitle = (
@@ -2516,7 +2516,6 @@ const SalesOrdersPage: React.FC = () => {
     setPushShipmentNoticeLineWh({});
     setPushReturnLineBatch({});
     setPushReturnLineSerial({});
-    setPushDeliveryNotes('');
     setPushPrepaymentAmount(0);
     fetchPreview()
       .then((res) => {
@@ -2573,7 +2572,7 @@ const SalesOrdersPage: React.FC = () => {
                 .finally(() => setWorkOrderBomMaterialsLoading(false));
             }
           }
-          if (res.target_type === 'shipment_notice' || res.target_type === 'sales_delivery' || res.target_type === 'sales_return') {
+          if (res.target_type === 'shipment_notice' || res.target_type === 'sales_return') {
             void masterWarehouseApi.list({ is_active: true, limit: 500 }).then((whRes) => {
               const whList = Array.isArray(whRes) ? whRes : (whRes as { items?: unknown[] })?.items ?? [];
               const warehouseOptions = (Array.isArray(whList) ? whList : []).map((w) => {
@@ -2850,38 +2849,21 @@ const SalesOrdersPage: React.FC = () => {
           messageApi.warning(t('app.kuaizhizao.salesOrder.selectAtLeastOneLine'));
           return;
         }
-        const deliveryQuantities: Record<number, number> = {};
-        const lineWarehouses: Record<number, number> = {};
-        for (const id of selectedIds) {
-          const row = rowById.get(id);
-          const qty = Number(workOrderPushQuantities[id] ?? 0);
-          const maxQty = Number(row?.max_push_quantity ?? row?.quantity ?? 0);
-          if (!Number.isFinite(qty) || qty <= 0) {
-            messageApi.warning(t('app.kuaizhizao.salesOrder.pushQtyInvalid', { code: row?.material_code || id }));
-            return;
-          }
-          if (Number.isFinite(maxQty) && maxQty > 0 && qty > maxQty) {
-            messageApi.warning(t('app.kuaizhizao.salesOrder.pushQtyExceedsRemaining', { code: row?.material_code || id }));
-            return;
-          }
-          const lineWh = pushShipmentNoticeLineWh[id];
-          if (lineWh == null || !(lineWh > 0)) {
-            messageApi.warning(
-              t('app.kuaizhizao.salesOrder.pushShipmentSelectLineWarehouse', {
-                material: row?.material_code || row?.material_name || id,
-              }),
-            );
-            return;
-          }
-          deliveryQuantities[id] = qty;
-          lineWarehouses[id] = lineWh;
+        // 只勾选明细：确认后打开销售出库草稿，仓库/数量/备注在草稿里填，保存才生成出库单
+        const opened = await handoffSalesOrderToSalesDeliveryCreate(
+          navigate,
+          pushPreviewAction.orderId,
+          selectedIds,
+        );
+        if (!opened) {
+          messageApi.warning(t('app.kuaizhizao.salesOrder.pushFailed'));
+          return;
         }
-        const res = await pushPreviewAction.doPush({
-          delivery_quantities: deliveryQuantities,
-          line_warehouses: lineWarehouses,
-          notes: pushDeliveryNotes.trim() || undefined,
-        });
-        messageApi.success(res?.message || t('app.kuaizhizao.salesOrder.deliveryCreated'));
+        messageApi.success(
+          t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+            target: pushToSalesDeliveryAction.targetLabel,
+          }),
+        );
       } else if (pushPreviewData.target_type === 'sales_return') {
         const rows = (pushPreviewData.items || []).filter((row: any) => Number(row?.item_id) > 0);
         const rowById = new Map<number, any>();
@@ -7806,7 +7788,6 @@ const SalesOrdersPage: React.FC = () => {
               <Table
                 size="small"
                 dataSource={pushPreviewData.items}
-                scroll={{ x: 1180 }}
                 columns={[
                   {
                     title: t('common.select'),
@@ -7837,58 +7818,6 @@ const SalesOrdersPage: React.FC = () => {
                   { title: t('common.quantity'), dataIndex: 'quantity', key: 'quantity', width: 90, align: 'right' as const, render: formatQuantity },
                   { title: t('app.kuaizhizao.salesOrder.colPushedQty'), dataIndex: 'pushed_quantity', key: 'pushed_quantity', width: 90, align: 'right' as const, render: formatQuantity },
                   { title: t('app.kuaizhizao.salesOrder.colPushableQty'), dataIndex: 'max_push_quantity', key: 'max_push_quantity', width: 90, align: 'right' as const, render: formatQuantity },
-                  {
-                    title: (
-                      <>
-                        {t('app.kuaizhizao.salesOrder.pushShipmentLineWarehouse')}
-                        <Typography.Text type="danger"> *</Typography.Text>
-                      </>
-                    ),
-                    key: 'warehouse_id',
-                    width: 160,
-                    render: (_: unknown, row: any) => {
-                      const itemId = Number(row?.item_id);
-                      if (!Number.isFinite(itemId) || itemId <= 0) return null;
-                      const selected = workOrderSelectedItemIds.includes(itemId);
-                      return (
-                        <Select
-                          style={{ width: '100%', minWidth: 140 }}
-                          placeholder={t('app.kuaizhizao.shipmentNotice.selectOutboundWarehouse')}
-                          showSearch
-                          optionFilterProp="label"
-                          disabled={!selected}
-                          value={pushShipmentNoticeLineWh[itemId]}
-                          options={pushShipmentNoticeWarehouseOptions}
-                          onChange={(nv) => {
-                            setPushShipmentNoticeLineWh((prev) => ({ ...prev, [itemId]: Number(nv) }));
-                          }}
-                        />
-                      );
-                    },
-                  },
-                  {
-                    title: t('app.kuaizhizao.salesOrder.colPushQty'),
-                    dataIndex: 'push_quantity',
-                    key: 'push_quantity',
-                    width: 130,
-                    render: (_: unknown, row: any) => {
-                      const itemId = Number(row?.item_id);
-                      const maxQty = Number(row?.max_push_quantity ?? row?.quantity ?? 0);
-                      return (
-                        <InputNumber
-                          min={0}
-                          max={Number.isFinite(maxQty) && maxQty > 0 ? maxQty : undefined}
-                          precision={quantityDecimals}
-                          style={{ width: '100%' }}
-                          value={workOrderPushQuantities[itemId]}
-                          onChange={(val) => {
-                            const next = Number(val ?? 0);
-                            setWorkOrderPushQuantities((prev) => ({ ...prev, [itemId]: next }));
-                          }}
-                        />
-                      );
-                    },
-                  },
                   { title: t('app.kuaizhizao.salesOrder.deliveryDate'), dataIndex: 'delivery_date', key: 'delivery_date', width: 110 },
                 ]}
                 rowKey={(r: any, i) => `${r.item_id || r.material_code}-${i}`}
@@ -8143,21 +8072,6 @@ const SalesOrdersPage: React.FC = () => {
                 pagination={false}
                 style={{ marginBottom: 8 }}
               />
-            ) : null}
-            {pushPreviewData.target_type === 'sales_delivery' ? (
-              <div style={{ marginTop: 12 }}>
-                <Typography.Text strong style={{ display: 'block', marginBottom: 6 }}>
-                  {t('app.kuaizhizao.salesOrder.pushDeliveryNotes')}
-                </Typography.Text>
-                <Input.TextArea
-                  value={pushDeliveryNotes}
-                  onChange={(e) => setPushDeliveryNotes(e.target.value)}
-                  placeholder={t('app.kuaizhizao.salesOrder.pushDeliveryNotesPlaceholder')}
-                  rows={2}
-                  maxLength={500}
-                  showCount
-                />
-              </div>
             ) : null}
             {pushPreviewData.tip && (
               <p style={{ marginTop: 8, color: 'var(--ant-color-text-secondary)', fontSize: 12 }}>

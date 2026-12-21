@@ -26,7 +26,8 @@ import {
   detailDrawerDescriptionItems,
 } from '../../../../../components/layout-templates';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
-import { PartnerMasterDetailDrawer } from '../../shared/PartnerMasterDetailDrawer';
+import { PartnerDetailPageShell, PartnerRelationsTabs } from '../shared/PartnerDetailPage';
+import { useLeaveFormTab } from '../../../../../components/uni-tabs/navigateClosingTab';
 import {
   alignDescriptionColumns,
   MASTER_DATA_DETAIL_BASIC_FIELD_RANK,
@@ -108,6 +109,9 @@ import { fetchAllListItems } from '../../../../../utils/fetchAllListPages';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../../utils/format';
 import { buildListPageHelpViewConfig } from '../../../../../components/page-help-wiki';
+/** 客户列表页签路径（新建/编辑/详情为其子路由，独立页签打开，spec 390） */
+const CUSTOMER_LIST_PATH = '/apps/master-data/supply-chain/customers';
+
 /**
  * 客户管理列表页面组件
  */
@@ -119,6 +123,17 @@ const CustomersPage: React.FC = () => {
   const pagePermissionResource = usePagePermissionResource(location.pathname);
   const { canCreate } = useResourcePermissions(pagePermissionResource);
   const [searchParams, setSearchParams] = useSearchParams();
+  // 子路由：/new、/:uuid/edit 为表单独立页签，/:uuid 为详情独立页签（spec 390）
+  const trimmedPath = location.pathname.replace(/\/$/, '');
+  const isCreatePage = trimmedPath.endsWith('/new');
+  const editRouteMatch = trimmedPath.match(/\/supply-chain\/customers\/([^/]+)\/edit$/);
+  const editRouteUuid = editRouteMatch ? decodeURIComponent(editRouteMatch[1]) : null;
+  const detailRouteMatch = trimmedPath.match(/\/supply-chain\/customers\/([^/]+)$/);
+  const detailRouteUuid =
+    detailRouteMatch && detailRouteMatch[1] !== 'new'
+      ? decodeURIComponent(detailRouteMatch[1])
+      : null;
+  const leaveToList = useLeaveFormTab(CUSTOMER_LIST_PATH);
   const actionRef = useRef<ActionType>(null);
   const lastListParamsRef = useRef<Record<string, string | number | boolean | undefined>>({});
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -128,16 +143,11 @@ const CustomersPage: React.FC = () => {
     [t],
   );
   
-  // Drawer 相关状态（详情查看）
-  const [drawerVisible, setDrawerVisible] = useState(false);
+  // 详情页签数据（详情改为独立页签，spec 390）
   const [detailError, setDetailError] = useState<string | null>(null);
   const detailRetryUuidRef = useRef<string | null>(null);
   const [customerDetail, setCustomerDetail] = useState<Customer | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  
-  // Modal 相关状态（创建/编辑客户）
-  const [modalVisible, setModalVisible] = useState(false);
-  const [editUuid, setEditUuid] = useState<string | null>(null);
 
   const DICT_CODES = useMemo(
     () => ['INDUSTRY_SECTOR', 'CUSTOMER_LEVEL', 'PARTNER_SOURCE_CHANNEL', 'CUSTOMER_CATEGORY', 'CONTACT_TITLE'],
@@ -185,26 +195,26 @@ const CustomersPage: React.FC = () => {
     }
   }, [loadFieldValuesForDetail, t]);
 
-  const openDetailByUuid = useCallback(
-    (uuid: string) => {
-      detailRetryUuidRef.current = uuid;
-      setDrawerVisible(true);
-      setCustomerDetail(null);
-      setDetailError(null);
-      void loadDetail(uuid);
-    },
-    [loadDetail],
-  );
+  // 详情独立页签：路由 uuid 变化时加载
+  useEffect(() => {
+    if (!detailRouteUuid) return;
+    detailRetryUuidRef.current = detailRouteUuid;
+    setCustomerDetail(null);
+    setDetailError(null);
+    resetDetailFieldValues();
+    void loadDetail(detailRouteUuid);
+  }, [detailRouteUuid, loadDetail, resetDetailFieldValues]);
 
+  // 外部链接 ?uuid= → 详情独立页签
   useEffect(() => {
     const uuid = searchParams.get('uuid');
-    if (!uuid) return;
-    void openDetailByUuid(uuid);
+    if (!uuid || detailRouteUuid) return;
     const next = new URLSearchParams(searchParams);
     next.delete('uuid');
     setSearchParams(next, { replace: true });
+    navigate(`${CUSTOMER_LIST_PATH}/${encodeURIComponent(uuid)}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅响应 uuid 入参，避免 searchParams 对象引用变化重复 replace
-  }, [openDetailByUuid, searchParams.get('uuid')]);
+  }, [detailRouteUuid, searchParams.get('uuid')]);
 
   const customerImportTemplate = useMemo(
     () =>
@@ -228,6 +238,7 @@ const CustomersPage: React.FC = () => {
           { field: 'invoiceBankAccount', labelKey: 'field.partner.invoiceBankAccount' },
           { field: 'invoiceTypeCode', labelKey: 'field.partner.invoiceType' , options: buildPartnerInvoiceTypeImportOptions(t) },
           { field: 'taxpayerTypeCode', labelKey: 'field.partner.taxpayerType' , options: buildPartnerTaxpayerTypeImportOptions(t) },
+          { field: 'invoiceTaxRate', labelKey: 'field.partner.invoiceTaxRate' },
           { field: 'industryCode', labelKey: 'field.customer.industry' , options: importDropdownLabelsFromCodeLabelMap(dictLabelMaps.INDUSTRY_SECTOR ?? {}) },
           { field: 'customerLevelCode', labelKey: 'field.customer.level' , options: importDropdownLabelsFromCodeLabelMap(dictLabelMaps.CUSTOMER_LEVEL ?? {}) },
           { field: 'leadSourceCode', labelKey: 'field.customer.leadSource' , options: importDropdownLabelsFromCodeLabelMap(dictLabelMaps.PARTNER_SOURCE_CHANNEL ?? {}) },
@@ -355,21 +366,19 @@ const CustomersPage: React.FC = () => {
     resolveDictionaryDisplayLabel(dictLabelMaps[dictCode], value);
 
   /**
-   * 处理新建客户
+   * 处理新建客户（独立页签，spec 390）
    */
   const handleCreate = () => {
-    setEditUuid(null);
-    setModalVisible(true);
+    navigate(`${CUSTOMER_LIST_PATH}/new`);
   };
 
   useNewShortcut(handleCreate);
 
   /**
-   * 处理编辑客户
+   * 处理编辑客户（独立页签，spec 390）
    */
   const handleEdit = (record: Customer) => {
-    setEditUuid(record.uuid);
-    setModalVisible(true);
+    navigate(`${CUSTOMER_LIST_PATH}/${encodeURIComponent(record.uuid)}/edit`);
   };
 
   /**
@@ -430,28 +439,13 @@ const CustomersPage: React.FC = () => {
   };
 
   const handleOpenDetail = (record: Customer) => {
-    openDetailByUuid(record.uuid);
-  };
-
-  /**
-   * 处理关闭详情
-   */
-  const handleCloseDetail = () => {
-    setDrawerVisible(false);
-    setCustomerDetail(null);
-    setDetailError(null);
-    resetDetailFieldValues();
+    navigate(`${CUSTOMER_LIST_PATH}/${encodeURIComponent(record.uuid)}`);
   };
 
   const handleOpenFollowUp = () => {
     if (!customerDetail?.id) return;
     setFollowUpPreset({ customer_id: customerDetail.id });
     setFollowUpModalOpen(true);
-  };
-
-  const handleCloseModal = () => {
-    setModalVisible(false);
-    setEditUuid(null);
   };
 
   const handleSyncComplete = useCallback(() => {
@@ -533,6 +527,16 @@ const CustomersPage: React.FC = () => {
           const n = Number(raw);
           return Number.isFinite(n) ? n : undefined;
         };
+        /** 开票税率：接受「13%」「13」「0.13」，统一为 0–1 小数；空返回 undefined 不覆盖 */
+        const parseTaxRate = (raw: string): number | undefined => {
+          const text = String(raw ?? '').trim();
+          if (!text) return undefined;
+          const isPercent = text.endsWith('%');
+          const n = Number(isPercent ? text.slice(0, -1).trim() : text);
+          if (!Number.isFinite(n)) return undefined;
+          const rate = isPercent || n > 1 ? n / 100 : n;
+          return rate >= 0 && rate <= 1 ? rate : undefined;
+        };
         const parseActive = (raw: string): boolean => {
           if (!raw) return true;
           const v = raw.toLowerCase();
@@ -576,6 +580,7 @@ const CustomersPage: React.FC = () => {
           invoiceBankAccount: cellAt('invoiceBankAccount') || undefined,
           invoiceTypeCode: parsePartnerInvoiceTypeImport(cellAt('invoiceTypeCode'), t),
           taxpayerTypeCode: parsePartnerTaxpayerTypeImport(cellAt('taxpayerTypeCode'), t),
+          invoiceTaxRate: parseTaxRate(cellAt('invoiceTaxRate')),
           industryCode: parseImportCodedCell(cellAt('industryCode'), dictLabelMaps.INDUSTRY_SECTOR),
           customerLevelCode: parseImportCodedCell(
             cellAt('customerLevelCode'),
@@ -1045,6 +1050,16 @@ const CustomersPage: React.FC = () => {
       dataIndex: 'taxpayerTypeCode',
       render: (_, r) => partnerTaxpayerTypeLabel(t, r.taxpayerTypeCode),
     },
+    {
+      title: t('field.partner.invoiceTaxRate'),
+      dataIndex: 'invoiceTaxRate',
+      render: (_, r) => {
+        const v = r.invoiceTaxRate;
+        if (v == null || v === '') return '-';
+        const n = Number(v);
+        return Number.isFinite(n) ? `${n * 100}%` : '-';
+      },
+    },
   ];
 
   const detailColumnsExtended: ProDescriptionsItemProps<Customer>[] = [
@@ -1135,6 +1150,130 @@ const CustomersPage: React.FC = () => {
     { title: t('common.createdAt'), dataIndex: 'createdAt', valueType: 'dateTime' },
     { title: t('common.updatedAt'), dataIndex: 'updatedAt', valueType: 'dateTime' },
   ];
+
+  // 新建/编辑独立页签（spec 390）
+  if (isCreatePage || editRouteUuid) {
+    return (
+      <CustomerFormModal
+        asPage
+        open
+        editUuid={editRouteUuid}
+        onClose={leaveToList}
+        onSuccess={() => leaveToList()}
+      />
+    );
+  }
+
+  // 详情独立页签（spec 390；往来页签 spec 383）
+  if (detailRouteUuid) {
+    return (
+      <>
+        <PartnerDetailPageShell
+          title={customerDetail?.name || t('app.master-data.customers.detailTitle')}
+          onBack={leaveToList}
+          loading={detailLoading}
+          error={detailError}
+          onRetry={() => {
+            if (detailRouteUuid) void loadDetail(detailRouteUuid);
+          }}
+          actions={
+            customerDetail ? (
+              <DetailDrawerActions
+                items={[
+                  {
+                    key: 'followUp',
+                    visible: Boolean(customerDetail.id),
+                    render: (
+                      <Button onClick={handleOpenFollowUp}>
+                        {t('app.kuaizhizao.customerFollowUp.new')}
+                      </Button>
+                    ),
+                  },
+                  {
+                    key: 'pool',
+                    visible: Boolean(customerDetail.id),
+                    render: (
+                      <Button
+                        onClick={() =>
+                          navigate(
+                            `/apps/kuaizhizao/sales-management/customer-pool?customerId=${customerDetail.id}`,
+                          )
+                        }
+                      >
+                        {t('field.customer.viewInPool')}
+                      </Button>
+                    ),
+                  },
+                  {
+                    key: 'edit',
+                    render: (
+                      <Button {...rowActionKind('update')} onClick={() => handleEdit(customerDetail)}>
+                        {t('common.edit')}
+                      </Button>
+                    ),
+                  },
+                ]}
+              />
+            ) : null
+          }
+          relations={
+            customerDetail ? (
+              <PartnerRelationsTabs party="customer" partyUuid={detailRouteUuid} />
+            ) : null
+          }
+        >
+          {customerDetail ? (
+            <>
+              <DetailDrawerSection title={t('field.partner.tabBasic')}>
+                <Descriptions
+                  column={2}
+                  size="small"
+                  items={detailDrawerDescriptionItems(
+                    alignDescriptionColumns(detailColumnsBasic, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
+                    customerDetail,
+                  )}
+                />
+              </DetailDrawerSection>
+              <DetailDrawerSection title={t('field.partner.tabInvoice')}>
+                <Descriptions
+                  column={2}
+                  size="small"
+                  items={detailDrawerDescriptionItems(
+                    alignDescriptionColumns(detailColumnsInvoice, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
+                    customerDetail,
+                  )}
+                />
+              </DetailDrawerSection>
+              <DetailDrawerSection title={t('field.partner.tabExtended')}>
+                <Descriptions
+                  column={2}
+                  size="small"
+                  items={detailDrawerDescriptionItems(
+                    alignDescriptionColumns(detailColumnsExtended, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
+                    customerDetail,
+                  )}
+                />
+              </DetailDrawerSection>
+              {hasCustomFieldsDetailContent(customFields, customFieldValues) ? (
+                <DetailDrawerSection title={t('app.master-data.customFields')} marginBottom={0}>
+                  <CustomFieldsDetailSection customFields={customFields} customFieldValues={customFieldValues} />
+                </DetailDrawerSection>
+              ) : null}
+            </>
+          ) : null}
+        </PartnerDetailPageShell>
+
+        <CustomerFollowUpFormModal
+          open={followUpModalOpen}
+          preset={followUpPreset}
+          onClose={() => {
+            setFollowUpModalOpen(false);
+            setFollowUpPreset(null);
+          }}
+        />
+      </>
+    );
+  }
 
   return (
     <>
@@ -1236,107 +1375,6 @@ const CustomersPage: React.FC = () => {
         onExport={handleExport}
       />
       </ListPageTemplate>
-
-      {/* 详情 Drawer（uni-detail） */}
-      <PartnerMasterDetailDrawer
-        title={t('app.master-data.customers.detailTitle')}
-        open={drawerVisible}
-        onClose={handleCloseDetail}
-        loading={detailLoading}
-        error={detailError}
-        onRetry={() => {
-          const uuid = detailRetryUuidRef.current;
-          if (uuid) void loadDetail(uuid);
-        }}
-        extra={
-          customerDetail ? (
-            <DetailDrawerActions
-              items={[
-                {
-                  key: 'followUp',
-                  visible: Boolean(customerDetail.id),
-                  render: (
-                    <Button onClick={handleOpenFollowUp}>
-                      {t('app.kuaizhizao.customerFollowUp.new')}
-                    </Button>
-                  ),
-                },
-                {
-                  key: 'pool',
-                  visible: Boolean(customerDetail.id),
-                  render: (
-                    <Button
-                      onClick={() =>
-                        navigate(
-                          `/apps/kuaizhizao/sales-management/customer-pool?customerId=${customerDetail.id}`,
-                        )
-                      }
-                    >
-                      {t('field.customer.viewInPool')}
-                    </Button>
-                  ),
-                },
-                {
-                  key: 'edit',
-                  render: (
-                    <Button {...rowActionKind('update')} onClick={() => handleEdit(customerDetail)}>
-                      {t('common.edit')}
-                    </Button>
-                  ),
-                },
-              ]}
-            />
-          ) : null
-        }
-      >
-        {customerDetail ? (
-          <>
-            <DetailDrawerSection title={t('field.partner.tabBasic')}>
-              <Descriptions
-                column={2}
-                size="small"
-                items={detailDrawerDescriptionItems(
-                  alignDescriptionColumns(detailColumnsBasic, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
-                  customerDetail,
-                )}
-              />
-            </DetailDrawerSection>
-            <DetailDrawerSection title={t('field.partner.tabInvoice')}>
-              <Descriptions
-                column={2}
-                size="small"
-                items={detailDrawerDescriptionItems(
-                  alignDescriptionColumns(detailColumnsInvoice, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
-                  customerDetail,
-                )}
-              />
-            </DetailDrawerSection>
-            <DetailDrawerSection title={t('field.partner.tabExtended')}>
-              <Descriptions
-                column={2}
-                size="small"
-                items={detailDrawerDescriptionItems(
-                  alignDescriptionColumns(detailColumnsExtended, MASTER_DATA_DETAIL_BASIC_FIELD_RANK),
-                  customerDetail,
-                )}
-              />
-            </DetailDrawerSection>
-            {hasCustomFieldsDetailContent(customFields, customFieldValues) ? (
-              <DetailDrawerSection title={t('app.master-data.customFields')} marginBottom={0}>
-                <CustomFieldsDetailSection customFields={customFields} customFieldValues={customFieldValues} />
-              </DetailDrawerSection>
-            ) : null}
-          </>
-        ) : null}
-      </PartnerMasterDetailDrawer>
-
-      {/* 创建/编辑客户 Modal */}
-      <CustomerFormModal
-        open={modalVisible}
-        onClose={handleCloseModal}
-        editUuid={editUuid}
-        onSuccess={() => actionRef.current?.reload()}
-      />
 
       <CustomerFollowUpFormModal
         open={followUpModalOpen}

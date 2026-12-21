@@ -284,20 +284,34 @@ async def batch_mrp_consumed_by_sales_order_item(
         deleted_at__isnull=True,
     ).all()
     by_order: Dict[int, Demand] = {int(d.source_id): d for d in demands if d.source_id}
+    if not by_order:
+        return out
+
+    # 按订单和物料一次取齐：全部关联需求行、全部订单行、一次 seeds 占用扫描
+    demand_ids = [int(d.id) for d in by_order.values()]
+    all_d_items = await DemandItem.filter(
+        tenant_id=tenant_id, demand_id__in=demand_ids
+    ).all()
+    d_items_by_demand: Dict[int, List[Any]] = defaultdict(list)
+    for di in all_d_items:
+        d_items_by_demand[int(di.demand_id)].append(di)
+    seed_consumed = await batch_mrp_seeds_consumed_by_demand_item(
+        tenant_id, [int(x.id) for x in all_d_items]
+    )
+    all_so_items = await SalesOrderItem.filter(
+        tenant_id=tenant_id, sales_order_id__in=list(by_order.keys())
+    ).order_by("id").all()
+    so_items_by_order: Dict[int, List[Any]] = defaultdict(list)
+    for so_it in all_so_items:
+        so_items_by_order[int(so_it.sales_order_id)].append(so_it)
+
     for oid in order_ids:
         demand = by_order.get(int(oid))
         if not demand:
             continue
-        d_items = await DemandItem.filter(tenant_id=tenant_id, demand_id=demand.id).all()
-        so_items = await SalesOrderItem.filter(
-            tenant_id=tenant_id, sales_order_id=int(oid)
-        ).order_by("id")
         # demand item qty by material -> allocate to SO lines
         mat_qty: Dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
-        seed_consumed = await batch_mrp_seeds_consumed_by_demand_item(
-            tenant_id, [int(x.id) for x in d_items]
-        )
-        for di in d_items:
+        for di in d_items_by_demand.get(int(demand.id), []):
             mid = int(di.material_id or 0)
             qty = seed_consumed.get(int(di.id), Decimal("0"))
             if qty <= 0 and bool(getattr(demand, "pushed_to_computation", False)):
@@ -305,7 +319,7 @@ async def batch_mrp_consumed_by_sales_order_item(
             if mid > 0:
                 mat_qty[mid] += qty
         pool = dict(mat_qty)
-        for so_it in so_items:
+        for so_it in so_items_by_order.get(int(oid), []):
             lid = int(so_it.id)
             mid = int(so_it.material_id or 0)
             line_qty = _dec(so_it.order_quantity)
@@ -424,9 +438,7 @@ async def enrich_pull_lines_bom_warehouse(
         return
     from apps.master_data.models.material import BOM, Material
     from apps.master_data.models.warehouse import Warehouse
-    from apps.master_data.services.material_service import (
-        resolve_primary_default_warehouse_from_material,
-    )
+    from apps.master_data.services.material_service import _material_defaults_as_dict
     from infra.services.business_config_service import BusinessConfigService
 
     unique_mids = sorted(
@@ -458,25 +470,72 @@ async def enrich_pull_lines_bom_warehouse(
                     continue
                 default_bom[mid] = str(ver or "").strip()
             need_version = [mid for mid in has_bom_ids if mid not in default_bom]
-            for mid in need_version:
-                latest = (
-                    await bom_base.filter(material_id=mid).order_by("-id").only("version").first()
-                )
-                if latest and latest.version:
-                    default_bom[mid] = str(latest.version).strip()
+            if need_version:
+                # 无默认版本的物料一次取回全部版本行，按 id 倒序取各自最新
+                latest_rows = await bom_base.filter(
+                    material_id__in=need_version
+                ).order_by("-id").values("material_id", "version")
+                for row in latest_rows:
+                    mid = int(row.get("material_id") or 0)
+                    ver = str(row.get("version") or "").strip()
+                    if mid > 0 and ver and mid not in default_bom:
+                        default_bom[mid] = ver
 
     materials = await Material.filter(
         tenant_id=tenant_id, id__in=unique_mids, deleted_at__isnull=True
     ).all()
-    wh_by_mid: Dict[int, Tuple[int, Optional[str]]] = {}
-    for material in materials:
-        wh_pair = await resolve_primary_default_warehouse_from_material(
-            tenant_id, material=material
-        )
-        if wh_pair and wh_pair[0]:
-            wh_by_mid[int(material.id)] = (int(wh_pair[0]), wh_pair[1])
 
-    wh_name_cache: Dict[int, str] = {}
+    # 默认仓：先汇总各物料 defaults.defaultWarehouses 候选 id，一次查出启用仓库再在内存按优先级取首个
+    def _wh_priority(entry: Any) -> int:
+        try:
+            return int(entry.get("priority") or 999)
+        except (TypeError, ValueError):
+            return 999
+
+    wh_candidates_by_mid: Dict[int, List[int]] = {}
+    candidate_ids: set[int] = set()
+    for material in materials:
+        defaults = _material_defaults_as_dict(getattr(material, "defaults", None))
+        raw_list = (defaults or {}).get("defaultWarehouses") or (defaults or {}).get(
+            "default_warehouses"
+        )
+        if not isinstance(raw_list, list) or not raw_list:
+            continue
+        entries = sorted(
+            [e for e in raw_list if isinstance(e, dict)], key=_wh_priority
+        )
+        ordered_ids: List[int] = []
+        for entry in entries:
+            raw_id = entry.get("warehouseId") or entry.get("warehouse_id")
+            try:
+                wid = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            if wid > 0:
+                ordered_ids.append(wid)
+                candidate_ids.add(wid)
+        if ordered_ids:
+            wh_candidates_by_mid[int(material.id)] = ordered_ids
+
+    active_wh: Dict[int, str] = {}
+    if candidate_ids:
+        wh_rows = await Warehouse.filter(
+            tenant_id=tenant_id,
+            id__in=list(candidate_ids),
+            is_active=True,
+            deleted_at__isnull=True,
+        ).values("id", "name")
+        active_wh = {
+            int(r["id"]): str(r.get("name") or "").strip() for r in wh_rows if r.get("id")
+        }
+
+    wh_by_mid: Dict[int, Tuple[int, Optional[str]]] = {}
+    for mid, ordered_ids in wh_candidates_by_mid.items():
+        for wid in ordered_ids:
+            if wid in active_wh:
+                wh_by_mid[mid] = (wid, active_wh[wid] or None)
+                break
+
     bom_map = {mid: mid in has_bom_ids for mid in unique_mids}
 
     for row in lines:
@@ -489,15 +548,5 @@ async def enrich_pull_lines_bom_warehouse(
             row["warehouse_id"] = None
             row["warehouse_name"] = None
             continue
-        wid = int(wh_pair[0])
-        row["warehouse_id"] = wid
-        name = str(wh_pair[1] or "").strip()
-        if name:
-            row["warehouse_name"] = name
-            continue
-        if wid not in wh_name_cache:
-            wh = await Warehouse.get_or_none(
-                tenant_id=tenant_id, id=wid, deleted_at__isnull=True
-            )
-            wh_name_cache[wid] = str(wh.name).strip() if wh and wh.name else ""
-        row["warehouse_name"] = wh_name_cache[wid] or None
+        row["warehouse_id"] = int(wh_pair[0])
+        row["warehouse_name"] = str(wh_pair[1] or "").strip() or None

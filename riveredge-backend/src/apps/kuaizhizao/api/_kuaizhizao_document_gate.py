@@ -22,6 +22,7 @@ _EXTERNAL_PUSH_BY_SOURCE: dict[str, str] = {
     "other_outbound": "kuaizhizao:other-outbound:push",
     "other_inbound": "kuaizhizao:other-inbound:push",
     "stocktaking": "kuaizhizao:warehouse-management-stocktaking:push",
+    "inventory_transfer": "kuaizhizao:warehouse-management-inventory-transfer:push",
     "material_batch": "kuaizhizao:inventory:push",
     "material": "master-data:material:push",
     "engineering_bom": "master-data:process:engineering-bom:push",

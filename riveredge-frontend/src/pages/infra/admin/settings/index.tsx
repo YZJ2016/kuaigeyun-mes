@@ -198,7 +198,6 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
         icp_license_en: data.icp_license_en,
         theme_color: data.theme_color || DEFAULT_LOGIN_THEME_COLOR,
         tenant_auto_approve: data.tenant_auto_approve ?? false,
-        float_button_enabled: data.float_button_enabled === true,
         copyright_menu_enabled: data.copyright_menu_enabled ?? true,
         custom_apps_contact_qr_enabled: data.custom_apps_contact_qr_enabled ?? false,
         search_engine_indexing_enabled: data.search_engine_indexing_enabled !== false,
@@ -415,7 +414,6 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
         icp_license_en: settings.icp_license_en,
         theme_color: settings.theme_color || DEFAULT_LOGIN_THEME_COLOR,
         tenant_auto_approve: settings.tenant_auto_approve ?? false,
-        float_button_enabled: settings.float_button_enabled === true,
         copyright_menu_enabled: settings.copyright_menu_enabled ?? true,
         custom_apps_contact_qr_enabled: settings.custom_apps_contact_qr_enabled ?? false,
         search_engine_indexing_enabled: settings.search_engine_indexing_enabled !== false,
@@ -1026,16 +1024,6 @@ export default function PlatformSettingsPage({ mode = 'basic' }: PlatformSetting
                     name="tenant_auto_approve"
                     label={t('pages.infra.platform.tenantAutoApprove')}
                     tooltip={t('pages.infra.platform.tenantAutoApproveTooltip')}
-                    valuePropName="checked"
-                  >
-                    <Switch />
-                  </Form.Item>
-                </Col>
-                <Col xs={24} sm={12}>
-                  <Form.Item
-                    name="float_button_enabled"
-                    label={t('pages.infra.platform.floatButtonEnabled')}
-                    tooltip={t('pages.infra.platform.floatButtonEnabledTooltip')}
                     valuePropName="checked"
                   >
                     <Switch />

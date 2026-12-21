@@ -143,7 +143,7 @@ import { formatDateBySiteSetting, formatDateTimeBySiteSetting } from '../../util
 import { useNewShortcut } from '../../hooks/useNewShortcut'
 import { usePagePermissionResource } from '../../hooks/usePagePermissionResource'
 import { useResourcePermissions } from '../../hooks/useResourcePermissions'
-import { withSingleNewShortcutHint } from '../../utils/globalNewShortcut'
+import { stripNewShortcutHint } from '../../utils/globalNewShortcut'
 import { MaterialUnitLabel } from '../material-unit-label'
 import { DictionaryLabel } from '../dictionary-label'
 import { resolveSystemDictionaryFieldCode } from '../../utils/systemDictionaryFields'
@@ -1739,8 +1739,6 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
   const [pinnedSearchUiEpoch, setPinnedSearchUiEpoch] = useState(0)
   /** 递增以同步重置高级搜索弹窗表单，避免工具栏重置后再次打开回显旧条件 */
   const [searchResetEpoch, setSearchResetEpoch] = useState(0)
-  // 防抖定时器引用
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null)
   /** UniPush「转到」等深链：已应用的 pathname+keyword，避免重置搜索后被 URL 反复灌入 */
   const urlKeywordBootstrapKeyRef = useRef('')
   // 首帧同步灌入 keyword，避免 layout 前偶发读到空 searchParamsRef
@@ -2858,24 +2856,19 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
   }, [currentViewType, tableData.length])
 
   /**
-   * 处理模糊搜索（带防抖）
+   * 提交模糊搜索（回车 / 失焦 / 清除共用入口）
    *
-   * 根据最佳实践：
-   * 1. 使用防抖（300ms）来优化性能，避免频繁请求
-   * 2. 搜索关键词存储到 searchParamsRef 中，作为 keyword 参数传递给后端
-   * 3. 支持清除搜索，清除时重新加载数据
+   * 1. 搜索关键词存储到 searchParamsRef 中，作为 keyword 参数传递给后端
+   * 2. 内容与已生效 keyword 一致时不再重复请求（失焦幂等）
+   * 3. 回第一页并清 TanStack 缓存：仅 reload 会停在旧页导致「有数据却搜空」
    */
-  const handleFuzzySearch = (value: string) => {
-    setFuzzySearchKeyword(value)
-
-    // 清除之前的防抖定时器
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current)
-    }
-
-    // 设置防抖定时器（300ms）
-    debounceTimerRef.current = setTimeout(() => {
+  const commitFuzzySearch = useCallback(
+    (value: string) => {
       const trimmed = value.trim()
+      const appliedKeyword = String(searchParamsRef.current?.keyword ?? '').trim()
+      if (trimmed === appliedKeyword) {
+        return
+      }
       // 合并 keyword，保留钉住/高级搜索中的其它条件（如 warehouseType）
       const next: Record<string, any> = { ...(searchParamsRef.current || {}) }
       if (trimmed) {
@@ -2886,10 +2879,20 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
       // 空对象表示「已主动清空」；勿写 undefined，否则 request 会回退到 ProForm 残留值
       searchParamsRef.current = Object.keys(next).length > 0 ? next : {}
       setPinnedSearchUiEpoch((e) => e + 1)
-
-      // 必须回第一页并清 TanStack 缓存：仅 reload 会停在旧页导致「有数据却搜空」
       reloadAndRestWithTanstackCacheBust()
-    }, 300)
+    },
+    [reloadAndRestWithTanstackCacheBust],
+  )
+
+  /**
+   * 模糊搜索输入变化：只更新输入框内容，不逐字查询；
+   * 内容被清空（清除按钮或删空）时立即恢复未搜索结果。
+   */
+  const handleFuzzyInputChange = (value: string) => {
+    setFuzzySearchKeyword(value)
+    if (!value.trim()) {
+      commitFuzzySearch('')
+    }
   }
 
   /** 重置模糊关键词与表单筛选条件并刷新列表（与搜索条「重置」一致） */
@@ -2903,10 +2906,6 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
         effectiveListReturnState.reportError(error)
         return
       }
-    }
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current)
-      debounceTimerRef.current = null
     }
     setFuzzySearchKeyword('')
     const seed =
@@ -2931,9 +2930,6 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
    */
   useEffect(() => {
     return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current)
-      }
       if (loadingDelayTimerRef.current) {
         clearTimeout(loadingDelayTimerRef.current)
       }
@@ -3355,12 +3351,14 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
       actions.push(...withToolbarItemKeys(toolBarActionsBeforeCreate, 'uni-tb-before'))
     }
 
-    // 新建按钮，带 Alt+N 快捷键提示
+    // 新建按钮：加号 +「新建XXX」，Alt+N 只在悬停提示
     if (gatedShowCreateButton && onCreate) {
       actions.push(
-        <Button key="create" type="primary" icon={<PlusOutlined />} onClick={onCreate} size={toolBarButtonSize}>
-          {withSingleNewShortcutHint(createButtonText ?? t('common.create'))}
-        </Button>
+        <Tooltip key="create" title={t('common.shortcutNewHover')}>
+          <Button type="primary" icon={<PlusOutlined />} onClick={onCreate} size={toolBarButtonSize}>
+            {stripNewShortcutHint(createButtonText ?? t('common.create'))}
+          </Button>
+        </Tooltip>
       )
     }
 
@@ -3391,6 +3389,15 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
       actions.push(...withToolbarItemKeys(toolBarActions, 'uni-tb-actions'))
     }
 
+    // 提交、审核排在删除前面（对齐销售订单：新建 → 下推 → 提交 → 审核 → 删除）
+    if (toolBarActionsSubmit.length > 0) {
+      actions.push(...withToolbarItemKeys(toolBarActionsSubmit, 'uni-tb-submit'))
+    }
+
+    if (toolBarActionsAudit.length > 0) {
+      actions.push(...withToolbarItemKeys(toolBarActionsAudit, 'uni-tb-audit'))
+    }
+
     // 删除（uni-batch；工具栏文案统一「删除」，禁止「批量删除」）
     if (gatedShowDeleteButton && onDelete) {
       actions.push(
@@ -3405,14 +3412,6 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
           disabled={deleteButtonDisabled}
         />
       )
-    }
-
-    if (toolBarActionsSubmit.length > 0) {
-      actions.push(...withToolbarItemKeys(toolBarActionsSubmit, 'uni-tb-submit'))
-    }
-
-    if (toolBarActionsAudit.length > 0) {
-      actions.push(...withToolbarItemKeys(toolBarActionsAudit, 'uni-tb-audit'))
     }
 
     if (toolBarActionsAfterDelete.length > 0) {
@@ -4378,16 +4377,18 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
             <>
               {betweenFuzzyAndAdvancedButtons}
               {isMobile && gatedShowCreateButton && onCreate ? (
-                <Button
-                  key="mobile-create"
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  onClick={onCreate}
-                  size={effectiveToolbarButtonSize}
-                  style={{ flexShrink: 0 }}
-                >
-                  {withSingleNewShortcutHint(createButtonText ?? t('common.create'))}
-                </Button>
+                <Tooltip title={t('common.shortcutNewHover')}>
+                  <Button
+                    key="mobile-create"
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={onCreate}
+                    size={effectiveToolbarButtonSize}
+                    style={{ flexShrink: 0 }}
+                  >
+                    {stripNewShortcutHint(createButtonText ?? t('common.create'))}
+                  </Button>
+                </Tooltip>
               ) : null}
             </>
           ) : null
@@ -4395,8 +4396,9 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
         showFuzzySearch={showFuzzySearch}
         fuzzyPlaceholder={fuzzySearchPlaceholder}
         fuzzyValue={fuzzySearchKeyword}
-        onFuzzyChange={handleFuzzySearch}
-        onFuzzyPressEnter={(v) => handleFuzzySearch(v)}
+        onFuzzyChange={handleFuzzyInputChange}
+        onFuzzyPressEnter={(v) => commitFuzzySearch(v)}
+        onFuzzyBlur={(v) => commitFuzzySearch(v)}
         onFuzzyFocus={warmupPinyinIfNeeded}
         showAdvancedSearch={showAdvancedSearch}
         advancedSearchTableProps={{
@@ -4429,7 +4431,7 @@ function UniTableCore<T extends Record<string, any> = Record<string, any>>({
       fuzzySearchKeyword,
       fuzzySearchPlaceholder,
       gatedShowCreateButton,
-      handleFuzzySearch,
+      commitFuzzySearch,
       handleSearchReset,
       isMobile,
       listReturnInitialQuery,

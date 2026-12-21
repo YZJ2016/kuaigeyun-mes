@@ -30,6 +30,7 @@ import {
   Space,
   Spin,
   Table,
+  Tabs,
   Typography,
 } from 'antd';
 import { ArrowLeftOutlined, PlusOutlined, PrinterOutlined } from '@ant-design/icons';
@@ -577,6 +578,105 @@ function PaymentApplicationBuyerField() {
       <Form.Item name="buyerName" hidden>
         <Input />
       </Form.Item>
+    </>
+  );
+}
+
+/** 详情「来源采购订单」单张订单块：页签与直接展开共用的内容。 */
+function PaymentApplicationSourceOrderBlock({
+  po,
+  canOpen,
+  onOpen,
+}: {
+  po: PaymentApplicationPurchaseOrderSource;
+  canOpen: boolean;
+  onOpen: (id: number) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Descriptions size="small" column={3} bordered>
+        <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.col.orderCode')}>
+          {canOpen ? (
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, height: 'auto' }}
+              onClick={() => onOpen(po.id)}
+            >
+              {po.orderCode}
+            </Button>
+          ) : (
+            po.orderCode
+          )}
+        </Descriptions.Item>
+        <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.form.orderDate')}>
+          {po.orderDate ? formatDateBySiteSetting(po.orderDate) : '—'}
+        </Descriptions.Item>
+        <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.form.orderType')}>
+          {po.orderType || '—'}
+        </Descriptions.Item>
+        <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.form.buyer')}>
+          {po.buyerName || '—'}
+        </Descriptions.Item>
+        <Descriptions.Item label={t('app.kuaizhizao.salesOrder.totalAmountLabel')}>
+          {formatCurrencyAmount(po.totalAmount)}
+        </Descriptions.Item>
+      </Descriptions>
+      <Table
+        style={{ marginTop: 8 }}
+        size="small"
+        pagination={false}
+        rowKey="id"
+        dataSource={po.items}
+        columns={[
+          {
+            title: t('app.kuaizhizao.purchaseOrder.col.materialCode'),
+            dataIndex: 'materialCode',
+            width: 110,
+            ellipsis: true,
+          },
+          {
+            title: t('app.kuaizhizao.purchaseOrder.col.materialName'),
+            dataIndex: 'materialName',
+            width: 140,
+            ellipsis: true,
+          },
+          {
+            title: t('app.kuaizhizao.purchaseOrder.col.spec'),
+            dataIndex: 'materialSpec',
+            width: 100,
+            ellipsis: true,
+          },
+          {
+            title: t('common.quantity'),
+            key: 'qty',
+            width: 100,
+            align: 'right',
+            render: (_, row) =>
+              row.quantity ? `${row.quantity}${row.unit ? ` ${row.unit}` : ''}` : '—',
+          },
+          {
+            title: t('app.kuaizhizao.purchaseOrder.col.unitPrice'),
+            key: 'unitPrice',
+            width: 100,
+            align: 'right',
+            render: (_, row) => formatCurrencyAmount(row.unitPrice),
+          },
+          {
+            title: t('app.kuaizhizao.salesOrder.totalAmountLabel'),
+            dataIndex: 'totalPrice',
+            width: 110,
+            align: 'right',
+            render: (v) => formatCurrencyAmount(v),
+          },
+          {
+            title: t('common.remark'),
+            dataIndex: 'notes',
+            ellipsis: true,
+          },
+        ]}
+      />
     </>
   );
 }
@@ -2577,94 +2677,34 @@ const PaymentApplicationsPage: React.FC = () => {
                 <Typography.Text strong>
                   {t('app.kuaizhizao.paymentApplication.sourcePurchaseOrders')}
                 </Typography.Text>
-                {detail.purchaseOrderSources.map((po) => (
-                  <div key={po.id} style={{ marginTop: 12 }}>
-                    <Descriptions size="small" column={3} bordered>
-                      <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.col.orderCode')}>
-                        {canOpenLinkedDocumentDetail('purchase_order') ? (
-                          <Button
-                            type="link"
-                            size="small"
-                            style={{ padding: 0, height: 'auto' }}
-                            onClick={() =>
-                              linkedDetail?.openLinkedDocumentDetail('purchase_order', po.id)
-                            }
-                          >
-                            {po.orderCode}
-                          </Button>
-                        ) : (
-                          po.orderCode
-                        )}
-                      </Descriptions.Item>
-                      <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.form.orderDate')}>
-                        {po.orderDate ? formatDateBySiteSetting(po.orderDate) : '—'}
-                      </Descriptions.Item>
-                      <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.form.orderType')}>
-                        {po.orderType || '—'}
-                      </Descriptions.Item>
-                      <Descriptions.Item label={t('app.kuaizhizao.purchaseOrder.form.buyer')}>
-                        {po.buyerName || '—'}
-                      </Descriptions.Item>
-                      <Descriptions.Item label={t('app.kuaizhizao.salesOrder.totalAmountLabel')}>
-                        {formatCurrencyAmount(po.totalAmount)}
-                      </Descriptions.Item>
-                    </Descriptions>
-                    <Table
-                      style={{ marginTop: 8 }}
-                      size="small"
-                      pagination={false}
-                      rowKey="id"
-                      dataSource={po.items}
-                      columns={[
-                        {
-                          title: t('app.kuaizhizao.purchaseOrder.col.materialCode'),
-                          dataIndex: 'materialCode',
-                          width: 110,
-                          ellipsis: true,
-                        },
-                        {
-                          title: t('app.kuaizhizao.purchaseOrder.col.materialName'),
-                          dataIndex: 'materialName',
-                          width: 140,
-                          ellipsis: true,
-                        },
-                        {
-                          title: t('app.kuaizhizao.purchaseOrder.col.spec'),
-                          dataIndex: 'materialSpec',
-                          width: 100,
-                          ellipsis: true,
-                        },
-                        {
-                          title: t('common.quantity'),
-                          key: 'qty',
-                          width: 100,
-                          align: 'right',
-                          render: (_, row) =>
-                            row.quantity ? `${row.quantity}${row.unit ? ` ${row.unit}` : ''}` : '—',
-                        },
-                        {
-                          title: t('app.kuaizhizao.purchaseOrder.col.unitPrice'),
-                          key: 'unitPrice',
-                          width: 100,
-                          align: 'right',
-                          render: (_, row) => formatCurrencyAmount(row.unitPrice),
-                        },
-                        {
-                          title: t('app.kuaizhizao.salesOrder.totalAmountLabel'),
-                          dataIndex: 'totalPrice',
-                          width: 110,
-                          align: 'right',
-                          render: (v) => formatCurrencyAmount(v),
-                        },
-                        {
-                          title: t('common.remark'),
-                          dataIndex: 'notes',
-                          ellipsis: true,
-                        },
-                      ]}
+                {detail.purchaseOrderSources.length === 1 ? (
+                  <div style={{ marginTop: 12 }}>
+                    <PaymentApplicationSourceOrderBlock
+                      po={detail.purchaseOrderSources[0]}
+                      canOpen={canOpenLinkedDocumentDetail('purchase_order')}
+                      onOpen={(id) =>
+                        void linkedDetail?.openLinkedDocumentDetail('purchase_order', id)
+                      }
                     />
                   </div>
-                ))}
+                ) : (
+                  <Tabs
+                    style={{ marginTop: 12 }}
+                    items={detail.purchaseOrderSources.map((po) => ({
+                      key: String(po.id),
+                      label: po.orderCode || String(po.id),
+                      children: (
+                        <PaymentApplicationSourceOrderBlock
+                          po={po}
+                          canOpen={canOpenLinkedDocumentDetail('purchase_order')}
+                          onOpen={(id) =>
+                            void linkedDetail?.openLinkedDocumentDetail('purchase_order', id)
+                          }
+                        />
+                      ),
+                    }))}
+                  />
+                )}
               </div>
             ) : null}
             <DetailDrawerLinesScroll style={{ marginTop: 16 }}>

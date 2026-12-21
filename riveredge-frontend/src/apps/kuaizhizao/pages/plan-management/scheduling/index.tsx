@@ -3288,40 +3288,37 @@ const SchedulingPage: React.FC = () => {
               )}
             </SchedulingBoardDropZone>
             <div className="scheduling-pending-pool aps-pool-card-compact">
-              <div className="scheduling-pending-pool__main">
-                <span className="scheduling-pending-pool__title-wrap">
-                  <Typography.Text strong className="scheduling-pending-pool__title">
-                    {t('app.kuaizhizao.scheduling.pool.title')}
-                  </Typography.Text>
-                  <span
-                    className="scheduling-pending-pool__count"
-                    aria-label={t('app.kuaizhizao.scheduling.pool.countAriaLabel', { count: poolWorkOrders.length })}
-                  >
-                    {poolWorkOrders.length}
+              <div className="scheduling-pending-pool__head">
+                <div className="scheduling-pending-pool__main">
+                  <span className="scheduling-pending-pool__title-wrap">
+                    <Typography.Text strong className="scheduling-pending-pool__title">
+                      {t('app.kuaizhizao.scheduling.pool.title')}
+                    </Typography.Text>
+                    <span
+                      className="scheduling-pending-pool__count"
+                      aria-label={t('app.kuaizhizao.scheduling.pool.countAriaLabel', { count: poolWorkOrders.length })}
+                    >
+                      {poolWorkOrders.length}
+                    </span>
                   </span>
-                </span>
-                {canScheduleUpdate ? (
-                  <>
+                  {canScheduleUpdate ? (
                     <Typography.Text type="secondary" className="scheduling-pending-pool__hint">
                       {t('app.kuaizhizao.scheduling.pool.hint')}
                     </Typography.Text>
-                    <span className="scheduling-pending-pool__sep" aria-hidden>
-                      -
-                    </span>
-                  </>
-                ) : null}
-              </div>
-              <div className="scheduling-pending-pool__view-toggle">
-                <ThemedSegmented
-                  size="small"
-                  surfaceBackground
-                  value={poolViewMode}
-                  options={[
-                    { label: t('app.kuaizhizao.scheduling.poolView.table'), value: 'table' },
-                    { label: t('app.kuaizhizao.scheduling.poolView.card'), value: 'card' },
-                  ]}
-                  onChange={(value) => setPoolViewMode(value as 'table' | 'card')}
-                />
+                  ) : null}
+                </div>
+                <div className="scheduling-pending-pool__view-toggle">
+                  <ThemedSegmented
+                    size="small"
+                    surfaceBackground
+                    value={poolViewMode}
+                    options={[
+                      { label: t('app.kuaizhizao.scheduling.poolView.table'), value: 'table' },
+                      { label: t('app.kuaizhizao.scheduling.poolView.card'), value: 'card' },
+                    ]}
+                    onChange={(value) => setPoolViewMode(value as 'table' | 'card')}
+                  />
+                </div>
               </div>
               {poolViewMode === 'card' ? (
                 <>

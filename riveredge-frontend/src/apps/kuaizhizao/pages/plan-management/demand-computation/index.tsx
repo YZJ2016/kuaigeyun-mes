@@ -45,7 +45,6 @@ import {
   Typography,
   Descriptions,
   Tooltip,
-  Spin,
   Divider,
   theme,
   Alert,
@@ -66,7 +65,6 @@ import {
   UNI_TABLE_STACKED_BADGE_DATETIME_COLUMN_DEFAULTS,
 } from '../../../../../components/uni-table/stackedPrimaryColumn'
 import { MarkerTag } from '../../../../../constants/statusBadges'
-import { renderInlineMarkerTagGroup } from '../../../../../components/inline-marker-tag-preview'
 import { UniLifecycle } from '../../../../../components/uni-lifecycle'
 import {
   MultiTabListPageTemplate,
@@ -101,11 +99,9 @@ import {
   getPushPreview,
   pushAll,
   getDemandComputationStatistics,
-  getMonitorSummariesBatch,
   type PushOptions,
   type PushPreview,
   type ComputationPushPreviewItem,
-  type ComputationMonitorSummary,
   DemandComputation,
   DemandComputationItem,
 } from '../../../services/demand-computation'
@@ -161,7 +157,7 @@ import {
   pickSearchString,
 } from '../../../../../utils/tableQueryKey'
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate'
-import { MaterialUnitSelect, prefetchMaterialsForUnitSelect } from '../../../../../components/material-unit-select'
+import { MaterialUnitLabel } from '../../../../../components/material-unit-label'
 import {
   getMaterialSourceTypeLabel,
   getMaterialSourceTypeTagColor,
@@ -852,8 +848,6 @@ const DemandComputationPage: React.FC = () => {
   // Drawer 相关状态（详情查看）
   const [drawerVisible, setDrawerVisible] = useState(false)
   const [focusPlanItemId, setFocusPlanItemId] = useState<number | null>(null)
-  const [monitorSummaries, setMonitorSummaries] = useState<Record<string, ComputationMonitorSummary>>({})
-  const [monitorSummariesLoading, setMonitorSummariesLoading] = useState(false)
   const [currentComputation, setCurrentComputation] = useState<DemandComputation | null>(null)
   const [computationTrackingRefreshKey, setComputationTrackingRefreshKey] = useState(0)
 
@@ -1753,7 +1747,6 @@ const DemandComputationPage: React.FC = () => {
     if (!executeRecord?.id) return
     const params = getFilteredExecuteParams()
     const preview = await previewExecuteDemandComputation(executeRecord.id, params)
-    await prefetchMaterialsForUnitSelect(preview.items.map((i) => i.material_id))
     setPreviewTablePage(1)
     setPreviewTablePageSize(10)
     setPreviewSourceTab(PREVIEW_SOURCE_TAB_ALL)
@@ -1974,7 +1967,6 @@ const DemandComputationPage: React.FC = () => {
         getDemandComputation(target.id, true),
         getDemandComputationReadiness(target.id, target.computation_params || undefined),
       ])
-      await prefetchMaterialsForUnitSelect((detail.items || []).map((i) => i.material_id))
       setAnalysisRecord(detail)
       setAnalysisMainTab('results')
       setAnalysisSourceTab(PREVIEW_SOURCE_TAB_ALL)
@@ -2275,40 +2267,6 @@ const DemandComputationPage: React.FC = () => {
       hideInSearch: false,
       sorter: true,
       render: (_: unknown, record: DemandComputation) => {
-        let monitorSecondary: React.ReactNode = null
-        if (record.computation_status === '完成' && record.id) {
-          const summary = monitorSummaries[String(record.id)]
-          if (!summary) {
-            if (monitorSummariesLoading) {
-              monitorSecondary = <Spin size="small" />
-            }
-          } else if (summary.has_upstream_change || summary.has_downstream_risk) {
-            const monitorItems = [
-              ...(summary.has_upstream_change
-                ? [
-                    {
-                      key: 'upstream',
-                      label: t('app.kuaizhizao.demandComputation.monitorBadgeUpstream'),
-                      color: 'warning' as const,
-                    },
-                  ]
-                : []),
-              ...(summary.has_downstream_risk
-                ? [
-                    {
-                      key: 'downstream',
-                      label: t('app.kuaizhizao.demandComputation.monitorBadgeDownstream'),
-                      color: 'error' as const,
-                    },
-                  ]
-                : []),
-            ]
-            monitorSecondary = renderInlineMarkerTagGroup(monitorItems, {
-              wrap: false,
-              empty: null,
-            })
-          }
-        }
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 0, minWidth: 0 }}>
             <div
@@ -2333,9 +2291,6 @@ const DemandComputationPage: React.FC = () => {
                 </Tooltip>
               ) : null}
             </div>
-            {monitorSecondary ? (
-              <div style={{ marginTop: 1, display: 'flex', alignItems: 'center' }}>{monitorSecondary}</div>
-            ) : null}
           </div>
         )
       },
@@ -2513,7 +2468,7 @@ const DemandComputationPage: React.FC = () => {
       },
     },
     ], SALES_DOC_LIST_FIELD_RANK),
-    [computationPerms.canDelete, computationPerms.canUpdate, executeDelete, handleDetail, handleExecute, messageApi, demandComputationLifecycleValueEnum, monitorSummaries, monitorSummariesLoading, t],
+    [computationPerms.canDelete, computationPerms.canUpdate, executeDelete, handleDetail, handleExecute, messageApi, demandComputationLifecycleValueEnum, t],
   )
 
   const canUseToolbarPush = selectedComputationForToolbar
@@ -2662,31 +2617,6 @@ const DemandComputationPage: React.FC = () => {
       setActiveTabKey('exceptions')
     }
   }, [searchParams])
-
-  useEffect(() => {
-    const completedIds = tableComputations
-      .filter((row) => row.computation_status === '完成' && row.id)
-      .map((row) => row.id!)
-    if (!completedIds.length) {
-      setMonitorSummaries({})
-      return
-    }
-    let cancelled = false
-    setMonitorSummariesLoading(true)
-    void getMonitorSummariesBatch(completedIds)
-      .then((res) => {
-        if (!cancelled) setMonitorSummaries(res.summaries || {})
-      })
-      .catch(() => {
-        if (!cancelled) setMonitorSummaries({})
-      })
-      .finally(() => {
-        if (!cancelled) setMonitorSummariesLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [tableComputations])
 
   const listTabContent = (
       <>
@@ -3758,13 +3688,7 @@ const DemandComputationPage: React.FC = () => {
                           dataIndex: 'material_unit',
                           width: 100,
                           render: (_: unknown, r: DemandComputationItem) => (
-                            <MaterialUnitSelect
-                              materialId={r.material_id}
-                              value={r.material_unit}
-                              size="small"
-                              disabled
-                              noStyle
-                            />
+                            <MaterialUnitLabel value={r.material_unit} />
                           ),
                         },
                         {
@@ -4139,13 +4063,7 @@ const DemandComputationPage: React.FC = () => {
                   dataIndex: 'material_unit',
                   width: 100,
                   render: (_: unknown, r) => (
-                    <MaterialUnitSelect
-                      materialId={r.material_id}
-                      value={r.material_unit}
-                      size="small"
-                      disabled
-                      noStyle
-                    />
+                    <MaterialUnitLabel value={r.material_unit} />
                   ),
                 },
                 {

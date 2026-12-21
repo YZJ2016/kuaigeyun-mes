@@ -1,11 +1,15 @@
 import React, { useState, useMemo, useLayoutEffect, useRef, useCallback } from 'react';
-import { Input, Dropdown } from 'antd';
+import { App, Input, Dropdown } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import type { MenuDataItem } from '@ant-design/pro-components';
 import type { MenuProps } from 'antd';
 import { subscribeResizeBus } from '../../hooks/useResizeBus';
 import { useTranslation } from 'react-i18next';
+import { resolveDocumentByCode } from '../../services/documentTrackingResolve';
+import type { DocumentCodeResolveItem } from '../../services/documentTrackingResolve';
+import { canOpenLinkedDocumentDetail } from '../../apps/kuaizhizao/utils/linkedDocumentDetail';
+import { useOptionalLinkedDocumentDetail } from '../linked-document-detail';
 
 export interface TopBarSearchProps {
     menuData: MenuDataItem[];
@@ -39,9 +43,14 @@ const TopBarSearch: React.FC<TopBarSearchProps> = ({
     transparentBg,
 }) => {
     const { t } = useTranslation();
+    const { message } = App.useApp();
     const navigate = useNavigate();
+    const linkedDocument = useOptionalLinkedDocumentDetail();
     const [searchValue, setSearchValue] = useState('');
     const [open, setOpen] = useState(false);
+    /** 单号回车解析出的多类型候选：非空时下拉改为「先选单据类型」 */
+    const [docCandidates, setDocCandidates] = useState<DocumentCodeResolveItem[] | null>(null);
+    const [docResolving, setDocResolving] = useState(false);
     const [pinyinMatch, setPinyinMatch] = useState<((text: string, pattern: string) => any) | null>(null);
     const triggerRef = useRef<HTMLDivElement | null>(null);
     const [triggerWidth, setTriggerWidth] = useState(DEFAULT_INPUT_WIDTH);
@@ -153,6 +162,28 @@ const TopBarSearch: React.FC<TopBarSearchProps> = ({
     }, [flatMenuData, hotMenuPaths, navigate]);
 
     const items: MenuProps['items'] = useMemo(() => {
+        // 单号命中多种单据：先选类型再进入详情
+        if (docCandidates?.length) {
+            return docCandidates.map((item) => ({
+                key: `${item.document_type}:${item.document_id}`,
+                label: (
+                    <div style={{ display: 'flex', flexDirection: 'column' }}>
+                        <span style={{ fontWeight: 500 }}>
+                            {t(`components.documentTrackingPanel.docType.${item.document_type}`, {
+                                defaultValue: item.document_type,
+                            })}
+                        </span>
+                        <span style={{ fontSize: '12px', color: '#888' }}>{item.document_code}</span>
+                    </div>
+                ),
+                onClick: () => {
+                    linkedDocument?.openLinkedDocumentDetail(item.document_type, item.document_id);
+                    setDocCandidates(null);
+                    setSearchValue('');
+                    setOpen(false);
+                },
+            }));
+        }
         if (!searchValue.trim()) return hotItems;
         const lowerValue = searchValue.toLowerCase();
 
@@ -196,14 +227,55 @@ const TopBarSearch: React.FC<TopBarSearchProps> = ({
                     setSearchValue('');
                 }
             }));
-    }, [searchValue, flatMenuData, hotItems, navigate, pinyinMatch, t]);
+    }, [searchValue, flatMenuData, hotItems, navigate, pinyinMatch, t, docCandidates, linkedDocument]);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value;
         setSearchValue(value);
+        setDocCandidates(null);
         warmupPinyin();
         setOpen(true);
     };
+
+    /**
+     * 单号快速搜索（16-45 / 16-60）：输入完整单号回车，按 resolve-by-code 精确匹配。
+     * 一种可打开单据直接进入详情；多种类型先选择；查不到或无权打开时提示。
+     * 不完整关键字不会被当成单号打开（后端只做精确匹配）。
+     */
+    const handlePressEnter = useCallback(async () => {
+        const code = searchValue.trim();
+        if (!code || docResolving) return;
+        setDocResolving(true);
+        try {
+            const res = await resolveDocumentByCode(code);
+            const openable = (res.items ?? []).filter((item) =>
+                canOpenLinkedDocumentDetail(item.document_type),
+            );
+            if (openable.length === 1) {
+                const hit = openable[0];
+                const opened =
+                    linkedDocument?.openLinkedDocumentDetail(hit.document_type, hit.document_id) ??
+                    false;
+                if (opened) {
+                    setDocCandidates(null);
+                    setSearchValue('');
+                    setOpen(false);
+                } else {
+                    message.warning(t('components.topBarSearch.documentDetailUnavailable'));
+                }
+            } else if (openable.length > 1) {
+                setDocCandidates(openable);
+                setOpen(true);
+            } else {
+                setDocCandidates(null);
+                message.warning(t('components.topBarSearch.documentNotFound', { code }));
+            }
+        } catch {
+            message.error(t('components.topBarSearch.documentResolveFailed'));
+        } finally {
+            setDocResolving(false);
+        }
+    }, [searchValue, docResolving, linkedDocument, message, t]);
 
     /** 点击菜单项前先阻止输入失焦，避免下拉在 mousedown 前被关掉 */
     const dropdownRender = useCallback(
@@ -289,6 +361,7 @@ const TopBarSearch: React.FC<TopBarSearchProps> = ({
                     style={inputStyle}
                     value={searchValue}
                     onChange={handleChange}
+                    onPressEnter={handlePressEnter}
                     onFocus={() => {
                         warmupPinyin();
                         setOpen(true);

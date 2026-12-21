@@ -109,6 +109,8 @@ import {
 } from '../../../components/document-detail-table/documentDetailTable'
 import { OrderLineVariantAttributesCell } from '../../../../master-data/components/OrderLineVariantAttributesCell'
 import { parseVariantAttributesValue } from '../../../../master-data/components/VariantAttributeFields'
+import { CustomerSelectDropdown } from '../../../../master-data/components/CustomerSelectDropdown'
+import type { Customer } from '../../../../master-data/types/supply-chain'
 import { prefetchMaterialsForUnitSelect } from '../../../../../components/material-unit-select'
 import {
   alignProColumns,
@@ -302,6 +304,7 @@ export default function SalesForecastsPage() {
   const [materialPickerOpen, setMaterialPickerOpen] = useState(false)
   const [productScope, setProductScope] = useState<'make' | 'all'>('make')
   const [materialList, setMaterialList] = useState<Material[]>([])
+  const [customers, setCustomers] = useState<Customer[]>([])
   const mergeMaterialsCache = useCallback((rows: Material[]) => {
     if (!rows.length) return
     setMaterialList((prev) => {
@@ -618,6 +621,8 @@ export default function SalesForecastsPage() {
           forecast_name: copy.forecast_name,
           forecast_type: copy.forecast_type || 'MTS',
           forecast_period: copy.forecast_period || 'ONCE',
+          customer_id: copy.customer_id,
+          customer_name: copy.customer_name,
           start_date: copy.start_date ? dayjs(copy.start_date) : undefined,
           end_date: copy.end_date ? dayjs(copy.end_date) : undefined,
           notes: copy.notes,
@@ -1074,6 +1079,10 @@ export default function SalesForecastsPage() {
         forecast_name: standardValues.forecast_name ?? values.forecast_name,
         forecast_type: standardValues.forecast_type ?? values.forecast_type ?? 'MTS',
         forecast_period: standardValues.forecast_period ?? values.forecast_period,
+        customer_id: standardValues.customer_id ?? values.customer_id ?? null,
+        customer_name:
+          customers.find((c) => Number(c.id) === Number(standardValues.customer_id ?? values.customer_id))
+            ?.name ?? values.customer_name ?? null,
         start_date:
           typeof values.start_date?.format === 'function'
             ? values.start_date.format('YYYY-MM-DD')
@@ -1818,6 +1827,8 @@ export default function SalesForecastsPage() {
             forecast_name: data.forecast_name,
             forecast_type: data.forecast_type,
             forecast_period: data.forecast_period,
+            customer_id: data.customer_id,
+            customer_name: data.customer_name,
             start_date: data.start_date,
             end_date: data.end_date,
             notes: data.notes,
@@ -1979,6 +1990,19 @@ export default function SalesForecastsPage() {
                 />
               </Col>
               <Col flex="1 1 0" style={{ minWidth: 0 }}>
+                <ProForm.Item
+                  name="customer_id"
+                  label={t('app.kuaizhizao.salesForecast.customerName')}
+                >
+                  <CustomerSelectDropdown
+                    hostResource={SALES_FORECAST_RESOURCE}
+                    placeholder={t('app.kuaizhizao.salesForecast.selectCustomer')}
+                    style={{ width: '100%' }}
+                    onCustomersChange={setCustomers}
+                  />
+                </ProForm.Item>
+              </Col>
+              <Col flex="1 1 0" style={{ minWidth: 0 }}>
                 <ProFormText
                   name="forecast_name"
                   label={(
@@ -2030,7 +2054,9 @@ export default function SalesForecastsPage() {
                   fieldProps={{ style: { width: '100%' } }}
                 />
               </Col>
-              <Col flex="1 1 0" style={{ minWidth: 0 }}>
+            </Row>
+            <Row gutter={SALES_FORM_ROW_GUTTER} wrap={false}>
+              <Col flex="0 0 calc((100% - 4 * 16px) / 5)" style={{ minWidth: 0 }}>
                 <ProFormDatePicker
                   name="end_date"
                   label={t('app.kuaizhizao.salesForecast.endDate')}

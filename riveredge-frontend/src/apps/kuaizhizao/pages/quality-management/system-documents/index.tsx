@@ -11,8 +11,8 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Breadcrumb, Button, Col, Empty, Row, Space, Spin, Table, Alert, Modal, Typography } from 'antd';
-import { ArrowLeftOutlined } from '@ant-design/icons';
+import { App, Breadcrumb, Button, Col, Empty, Row, Space, Spin, Table, Alert, Modal, Tooltip, Typography } from 'antd';
+import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -38,7 +38,6 @@ import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import PermissionGuard from '../../../../../components/permission/PermissionGuard';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
 import { formatDateTimeBySiteSetting } from '../../../../../utils/format';
 import { renderDocumentStatusTag } from '../../../../../utils/documentLifecycleStatusTag';
@@ -818,9 +817,11 @@ const SystemDocumentsPage: React.FC = () => {
           toolBarRender={() =>
             canCreate
               ? [
-                  <Button key="add" type="primary" onClick={handleCreate}>
-                    {withSingleNewShortcutHint(t('app.kuaizhizao.quality.qms.createDocument'))}
-                  </Button>,
+                  <Tooltip key="add" title={t('common.shortcutNewHover')}>
+                    <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
+                      {t('app.kuaizhizao.quality.qms.createDocument')}
+                    </Button>
+                  </Tooltip>,
                 ]
               : []
           }

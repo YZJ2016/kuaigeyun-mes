@@ -12,12 +12,6 @@ export type SupplierEvalPlanStatus = 'draft' | 'released' | 'closed';
 export type SupplierEvalPeriodType = 'annual' | 'quarterly';
 export type SupplierEvalAuditMode = 'onsite' | 'document';
 export type SupplierEvalRectStatus = 'none' | 'open' | 'closed';
-export type SupplierEnvDocType =
-  | 'rohs'
-  | 'reach'
-  | 'conflict_minerals'
-  | 'msds'
-  | 'other';
 
 export interface SupplierEvalGradeBand {
   min: number;
@@ -173,28 +167,6 @@ export interface SupplierEvalSummary {
   needs_rectification: number;
 }
 
-export interface SupplierEvalEnvDocument {
-  id?: number;
-  uuid?: string;
-  supplier_id?: number;
-  supplier_code?: string | null;
-  supplier_name?: string | null;
-  material_id?: number | null;
-  material_code?: string | null;
-  material_name?: string | null;
-  material_description?: string | null;
-  doc_type?: SupplierEnvDocType | string;
-  title?: string;
-  issued_at?: string | null;
-  expires_at?: string | null;
-  attachments?: Record<string, unknown>[] | null;
-  remarks?: string | null;
-  created_by_name?: string | null;
-  updated_by_name?: string | null;
-  created_at?: string | null;
-  updated_at?: string | null;
-}
-
 const BASE = '/apps/kuaizhizao/supplier-evaluations';
 
 export const supplierEvalTemplateApi = {
@@ -278,18 +250,4 @@ export const supplierEvaluationApi = {
     }),
 };
 
-export const supplierEvalEnvDocumentApi = {
-  list: async (params?: Record<string, unknown>) =>
-    apiRequest<{ data: SupplierEvalEnvDocument[]; total: number; success: boolean }>(
-      `${BASE}/env-documents`,
-      { method: 'GET', params },
-    ),
-  get: async (id: string | number) =>
-    apiRequest<SupplierEvalEnvDocument>(`${BASE}/env-documents/${id}`, { method: 'GET' }),
-  create: async (data: Partial<SupplierEvalEnvDocument>) =>
-    apiRequest<SupplierEvalEnvDocument>(`${BASE}/env-documents`, { method: 'POST', data }),
-  update: async (id: string | number, data: Partial<SupplierEvalEnvDocument>) =>
-    apiRequest<SupplierEvalEnvDocument>(`${BASE}/env-documents/${id}`, { method: 'PUT', data }),
-  delete: async (id: string | number) =>
-    apiRequest(`${BASE}/env-documents/${id}`, { method: 'DELETE' }),
-};
+

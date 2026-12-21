@@ -11,8 +11,8 @@ from apps.kuaizhizao.models.work_order_operation import WorkOrderOperation
 from apps.kuaizhizao.services.operation_jump_rules import work_order_allows_operation_jump
 from apps.kuaizhizao.services.operation_transfer_service import resolve_operation_transfer_qualified
 from apps.kuaizhizao.services.outsource_issue_lines import (
-    sum_issued_by_material,
     sum_issued_by_material_per_outsource_order,
+    sum_issued_product_quantity_per_outsource_order,
 )
 from apps.kuaizhizao.services.outsource_material_issue_service import OutsourceMaterialIssueService
 
@@ -139,8 +139,13 @@ async def compute_issued_batch_quantity(
     work_order: Optional[WorkOrder] = None,
     issued_map: Optional[Dict[int, Decimal]] = None,
     bom_per_unit: Optional[List[Tuple[int, Decimal]]] = None,
+    issued_product_qty: Optional[Decimal] = None,
 ) -> Decimal:
-    """已累计发料套数（BOM 齐套瓶颈）。"""
+    """已累计发料数量（产品口径）。
+
+    历史子件发料仍按 BOM 齐套瓶颈折算套数，保持原值不重算；
+    新的产品级发料（发料行记产品本身且不选仓库）按各次产品数量直接累加。
+    """
     out_qty = _dec(outsource_order.outsource_quantity)
     if out_qty <= 0:
         return Decimal("0")
@@ -155,15 +160,38 @@ async def compute_issued_batch_quantity(
     if not wo or not wo.product_id:
         return Decimal("0")
 
+    pid = int(wo.product_id)
+    net: Dict[int, Decimal]
+    if issued_map is None:
+        # 明细行只查一次：同时得到按物料合计与产品级发料合计
+        from apps.kuaizhizao.services.outsource_issue_lines import (
+            is_product_issue_line,
+            line_quantity,
+            load_issue_lines,
+            sum_lines_by_material,
+        )
+
+        grouped = await load_issue_lines(tenant_id, outsource_order_id=int(outsource_order.id))
+        flat = [line for lines in grouped.values() for line in lines]
+        net = sum_lines_by_material(flat)
+        if issued_product_qty is None:
+            issued_product_qty = sum(
+                (line_quantity(l) for l in flat if is_product_issue_line(l, pid)),
+                Decimal("0"),
+            )
+    else:
+        net = dict(issued_map)
+        if issued_product_qty is None:
+            # 调用方自带按物料合计时的近似口径：产品物料的发料量按产品级计
+            issued_product_qty = net.get(pid, Decimal("0"))
+
     per_unit_rows = bom_per_unit
     if per_unit_rows is None:
-        per_unit_rows = await _load_bom_issue_per_unit(tenant_id, int(wo.product_id))
-    if not per_unit_rows:
-        return Decimal("0")
+        per_unit_rows = await _load_bom_issue_per_unit(tenant_id, pid)
 
-    net = issued_map
-    if net is None:
-        net = await _net_issued_by_material(tenant_id, int(outsource_order.id))
+    # 产品级发料行不计入 BOM 瓶颈折算，避免既按产品数量累加又当子件重复折算
+    if pid in net:
+        net[pid] = max(Decimal("0"), net[pid] - issued_product_qty)
 
     covers: List[Decimal] = []
     for mid, per_unit in per_unit_rows:
@@ -173,9 +201,8 @@ async def compute_issued_batch_quantity(
             continue
         covers.append(issued / per_unit)
 
-    if not covers:
-        return Decimal("0")
-    return min(covers)
+    legacy_batch = min(covers) if covers else Decimal("0")
+    return legacy_batch + issued_product_qty
 
 
 async def resolve_outsource_suggested_issue_batch_quantity(
@@ -235,6 +262,16 @@ async def batch_compute_issued_batch_quantities(
     order_ids = [int(o.id) for o in outsource_orders if o.id]
     # 已发数量读发料明细行（发料单是多行单据，表头物料 / 数量只是首行与合计）
     issued_by_order = await sum_issued_by_material_per_outsource_order(tenant_id, order_ids)
+    product_by_order = {
+        int(o.id): int(wo.product_id)
+        for o in outsource_orders
+        if o.id
+        for wo in [work_orders_by_id.get(int(o.work_order_id))]
+        if wo and wo.product_id
+    }
+    product_issued_by_order = await sum_issued_product_quantity_per_outsource_order(
+        tenant_id, product_by_order
+    )
 
     bom_cache: Dict[int, List[Tuple[int, Decimal]]] = {}
     result: Dict[int, Decimal] = {}
@@ -253,12 +290,7 @@ async def batch_compute_issued_batch_quantities(
             work_order=wo,
             issued_map=issued_by_order.get(oid, {}),
             bom_per_unit=bom_cache[pid],
+            issued_product_qty=product_issued_by_order.get(oid, Decimal("0")),
         )
     return result
 
-
-async def _net_issued_by_material(
-    tenant_id: int,
-    outsource_order_id: int,
-) -> Dict[int, Decimal]:
-    return await sum_issued_by_material(tenant_id, outsource_order_id=outsource_order_id)

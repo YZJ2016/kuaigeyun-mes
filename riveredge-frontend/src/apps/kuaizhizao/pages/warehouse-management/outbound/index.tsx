@@ -32,7 +32,7 @@ import {
 } from '../../sales-management/shared/documentLineMaterialsPreview';
 import { formDateRangeFormItemProps } from '../../../../../utils/formDate';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
+import { stripNewShortcutHint, withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
 import {
   CustomFieldsDetailSection,
@@ -2782,14 +2782,15 @@ const OutboundPage: React.FC<OutboundHubPageProps> = ({
             );
           } else if (blankCreateEnabled) {
             items.push(
-              <Button
-                key="outbound-blank-create-only"
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={handleCreate}
-              >
-                {createLabel}
-              </Button>,
+              <Tooltip key="outbound-blank-create-only" title={t('common.shortcutNewHover')}>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={handleCreate}
+                >
+                  {stripNewShortcutHint(createLabel)}
+                </Button>
+              </Tooltip>,
             );
           } else if (outboundPullMenuSpecs.length) {
             items.push(

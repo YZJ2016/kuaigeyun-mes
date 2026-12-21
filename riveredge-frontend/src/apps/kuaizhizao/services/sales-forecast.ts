@@ -19,6 +19,8 @@ export interface SalesForecast {
   forecast_name?: string;
   forecast_type?: string;
   forecast_period?: string;
+  customer_id?: number;
+  customer_name?: string;
   start_date?: string;
   end_date?: string;
   status?: string;

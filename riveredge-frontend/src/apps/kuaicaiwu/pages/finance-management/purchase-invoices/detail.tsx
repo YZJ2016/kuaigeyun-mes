@@ -7,7 +7,6 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { purchaseInvoiceService } from '../../../services/finance/purchase-invoice';
 import { PurchaseInvoice, PurchaseInvoiceLine } from '../../../types/finance/purchase-invoice';
-import { formatAmount } from '../../../../../utils/format';
 import { UniWorkflowActions } from '../../../../../components/uni-workflow-actions';
 import { UniLifecycle } from '../../../../../components/uni-lifecycle';
 import {
@@ -38,16 +37,12 @@ import { formatBusinessDateOnly, formatDateTimeBySiteSetting } from '../../../..
 import { formatApiErrorDetail } from '../../../../../services/api';
 import { publishCustomPageTitle } from '../../../../../utils/customPageTitle';
 import { DetailDrawerInlineFullChain } from '../../../../../components/layout-templates/DetailDrawerInlineFullChain';
+import { renderDocumentAmountDisplay } from '../../../../kuaizhizao/utils/documentFieldDisplay';
+import { KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE } from '../../../../../constants/fieldPermissionResources';
 
 const P = 'app.kuaicaiwu.purchaseInvoice';
 const LINE = 'app.kuaicaiwu.salesInvoice';
 const PURCHASE_INVOICE_RESOURCE = 'kuaicaiwu:purchase-invoice';
-
-function moneyCell(v: string | number | undefined | null) {
-  const n = Number(v ?? 0);
-  const abs = formatAmount(Math.abs(n));
-  return n < 0 ? `-${abs}` : abs;
-}
 
 function formatPurchaseInvoiceLedgerPostingMode(
   mode: string | null | undefined,
@@ -241,7 +236,10 @@ const PurchaseInvoiceDetail: React.FC = () => {
         dataIndex: 'unit_price',
         width: 110,
         align: 'right',
-        render: (v) => (v == null || v === '' ? '—' : moneyCell(v)),
+        render: (v) =>
+          v == null || v === ''
+            ? '—'
+            : renderDocumentAmountDisplay(v, KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE, 'unit_price'),
       },
       {
         title: t('app.kuaicaiwu.invoice.line.taxRate'),
@@ -259,14 +257,16 @@ const PurchaseInvoiceDetail: React.FC = () => {
         dataIndex: 'amount',
         width: 120,
         align: 'right',
-        render: (_, r) => moneyCell(r.amount),
+        render: (_, r) =>
+          renderDocumentAmountDisplay(r.amount, KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE, 'amount'),
       },
       {
         title: t('app.kuaicaiwu.invoice.line.taxAmount'),
         dataIndex: 'tax_amount',
         width: 100,
         align: 'right',
-        render: (_, r) => moneyCell(r.tax_amount),
+        render: (_, r) =>
+          renderDocumentAmountDisplay(r.tax_amount, KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE, 'tax_amount'),
       },
       {
         title: t('app.kuaicaiwu.invoice.line.sourceTrace'),
@@ -371,11 +371,17 @@ const PurchaseInvoiceDetail: React.FC = () => {
             {data.payment_due_date ? formatBusinessDateOnly(data.payment_due_date) : '—'}
           </ProDescriptions.Item>
           <ProDescriptions.Item label={t(`${P}.col.invoiceType`)}>{formatChineseInvoiceType(data.invoice_type, t)}</ProDescriptions.Item>
-          <ProDescriptions.Item label={t(`${P}.col.invoiceAmount`)}>{data.invoice_amount}</ProDescriptions.Item>
-          <ProDescriptions.Item label={t(`${P}.col.taxAmount`)}>{data.tax_amount}</ProDescriptions.Item>
-          <ProDescriptions.Item label={t(`${P}.col.totalAmount`)}>{data.total_amount}</ProDescriptions.Item>
+          <ProDescriptions.Item label={t(`${P}.col.invoiceAmount`)}>
+            {renderDocumentAmountDisplay(data.invoice_amount, KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE, 'invoice_amount')}
+          </ProDescriptions.Item>
+          <ProDescriptions.Item label={t(`${P}.col.taxAmount`)}>
+            {renderDocumentAmountDisplay(data.tax_amount, KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE, 'tax_amount')}
+          </ProDescriptions.Item>
+          <ProDescriptions.Item label={t(`${P}.col.totalAmount`)}>
+            {renderDocumentAmountDisplay(data.total_amount, KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE, 'total_amount')}
+          </ProDescriptions.Item>
           <ProDescriptions.Item label={t(`${P}.col.discountAmount`)}>
-            {data.discount_amount ?? 0}
+            {renderDocumentAmountDisplay(data.discount_amount ?? 0, KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE, 'discount_amount')}
           </ProDescriptions.Item>
           <ProDescriptions.Item label={t(`${P}.col.taxRate`)}>{data.tax_rate}%</ProDescriptions.Item>
           <ProDescriptions.Item label={t('app.kuaicaiwu.common.businessStatus')}>{data.status}</ProDescriptions.Item>

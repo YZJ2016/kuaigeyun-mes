@@ -1011,7 +1011,20 @@ class InventoryTransferService(AppBaseService[InventoryTransfer]):
 
             await transfer.save()
 
-            return self._to_transfer_response(transfer)
+        # 调拨完成与无感外推分库事务：推送失败不回滚已完成调拨（结果写在数据互通记录）
+        from core.services.integration.document_push_silent import (
+            maybe_silent_push_after_audit,
+        )
+
+        await maybe_silent_push_after_audit(
+            tenant_id=tenant_id,
+            user_id=executed_by,
+            entity_type="inventory_transfer",
+            entity_id=transfer_id,
+            action="execute",
+        )
+
+        return self._to_transfer_response(transfer)
 
     async def _update_transfer_statistics(
         self,

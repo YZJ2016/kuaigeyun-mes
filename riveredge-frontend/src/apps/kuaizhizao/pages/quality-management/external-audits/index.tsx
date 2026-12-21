@@ -9,8 +9,8 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Col, Empty, Row, Space, Spin, Typography } from 'antd';
-import { ArrowLeftOutlined } from '@ant-design/icons';
+import { App, Button, Col, Empty, Row, Space, Spin, Tooltip, Typography } from 'antd';
+import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import CodeField from '../../../../../components/code-field';
@@ -29,7 +29,6 @@ import { useSubmitShortcut } from '../../../../../hooks/useSubmitShortcut';
 import PermissionGuard from '../../../../../components/permission/PermissionGuard';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
 import { formatBusinessDateOnly } from '../../../../../utils/format';
@@ -533,9 +532,11 @@ const ExternalAuditsPage: React.FC = () => {
             toolBarRender={() =>
               canCreate
                 ? [
-                    <Button key="add" type="primary" onClick={handleCreate}>
-                      {withSingleNewShortcutHint(t('app.kuaizhizao.quality.qms.createExternalAudit'))}
-                    </Button>,
+                    <Tooltip key="add" title={t('common.shortcutNewHover')}>
+                      <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
+                        {t('app.kuaizhizao.quality.qms.createExternalAudit')}
+                      </Button>
+                    </Tooltip>,
                   ]
                 : []
             }
@@ -575,9 +576,11 @@ const ExternalAuditsPage: React.FC = () => {
             toolBarRender={() =>
               canCreate
                 ? [
-                    <Button key="add" type="primary" onClick={openCreateCert}>
-                      {withSingleNewShortcutHint(t('app.kuaizhizao.quality.qms.createCertificate'))}
-                    </Button>,
+                    <Tooltip key="add" title={t('common.shortcutNewHover')}>
+                      <Button type="primary" icon={<PlusOutlined />} onClick={openCreateCert}>
+                        {t('app.kuaizhizao.quality.qms.createCertificate')}
+                      </Button>
+                    </Tooltip>,
                   ]
                 : []
             }

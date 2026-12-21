@@ -7,7 +7,7 @@ import { formatCurrencyAmount } from '../../../../../utils/format';
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
-import { App, Alert, Button, DatePicker, Form, Modal, Select, Space, InputNumber, Typography } from 'antd';
+import { App, Button, DatePicker, Form, Modal, Select, Space, InputNumber, Typography } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
 import { useTranslation } from 'react-i18next';
@@ -567,7 +567,6 @@ const PriceSettlementPanel: React.FC<SettlementPanelProps> = ({
 
   return (
     <>
-      <Alert type="info" showIcon style={{ marginBottom: 16 }} title={queryHint} />
       <UniTable<PriceSettlementRow>
         viewTypes={['table', 'help']}
           helpViewConfig={buildDocumentListHelpViewConfig(DOCUMENT_LIST_HELP_KEYS.priceSettlement)}

@@ -24,6 +24,7 @@ from apps.kuaicaiwu.models.payable import Payable
 from apps.kuaizhizao.models.launch_countdown import LaunchCountdown
 from apps.kuaizhizao.models.finished_goods_receipt import FinishedGoodsReceipt
 from apps.kuaizhizao.models.sales_delivery import SalesDelivery
+from apps.kuaizhizao.models.material_stock_movement import MaterialStockMovement
 from apps.master_data.models.material import Material
 from apps.master_data.models.warehouse import Warehouse
 from apps.master_data.models.factory import Workshop
@@ -34,7 +35,12 @@ from apps.master_data.services.material_code_mapping_service import MaterialCode
 from apps.master_data.schemas.material_schemas import MaterialCodeConvertRequest
 from apps.common.base_service import AppBaseService
 from infra.exceptions.exceptions import NotFoundError, ValidationError
-from core.utils.timezone_utils import resolve_business_datetime, today_site_str, to_api_isoformat
+from core.utils.timezone_utils import (
+    resolve_business_datetime,
+    today_site_str,
+    to_api_isoformat,
+    to_site_date,
+)
 
 
 class InitialDataService:
@@ -206,7 +212,16 @@ class InitialDataService:
                     })
                     failure_count += 1
                     continue
-                    
+
+                # 启用序列号管理的物料不在导入范围内（序列号在入库单里录入）
+                if getattr(material, "serial_managed", False):
+                    errors.append({
+                        "row": row_idx,
+                        "error": f"物料 {material_code} 启用了序列号管理，不在期初导入范围内，请在入库单中录入序列号"
+                    })
+                    failure_count += 1
+                    continue
+
                 # 查找仓库
                 warehouse = await Warehouse.filter(
                     tenant_id=tenant_id,
@@ -270,11 +285,11 @@ class InitialDataService:
                 failure_count += 1
                 continue
             
-        # 批量创建期初库存入库单（按仓库独立事务）
+        # 批量创建期初库存入库单（按仓库独立事务），同事务写入即时库存
         for warehouse_key, receipt_data in receipts_by_warehouse.items():
             warehouse = receipt_data['warehouse']
             items = receipt_data['items']
-                
+
             try:
                 async with in_transaction():
                     snapshot_label = (
@@ -282,7 +297,8 @@ class InitialDataService:
                         if snapshot_time
                         else "未指定"
                     )
-                    # 期初幂等：同租户+仓库+快照时间+期初来源 已存在则跳过（防重跑翻倍）
+                    # 期初幂等：同租户+仓库+快照时间+期初来源 已存在则沿用原单补记，
+                    # 不重复建单；即时库存按行幂等键查重补记（防重跑翻倍）
                     existing = await PurchaseReceipt.filter(
                         tenant_id=tenant_id,
                         warehouse_id=warehouse.id,
@@ -292,85 +308,138 @@ class InitialDataService:
                         deleted_at__isnull=True,
                     ).first()
                     if existing:
+                        receipt = existing
+                        receipt_items = await PurchaseReceiptItem.filter(
+                            tenant_id=tenant_id,
+                            receipt_id=existing.id,
+                        ).all()
                         logger.info(
-                            "期初库存导入幂等跳过 tenant={} warehouse={} receipt={}",
+                            "期初库存导入沿用已有期初单补记 tenant={} warehouse={} receipt={}",
                             tenant_id,
                             warehouse.id,
                             existing.receipt_code,
                         )
-                        success_count += len(items)
-                        continue
-
-                    # 生成入库单编码
-                    today = today_site_str()
-                    from apps.common.base_service import AppBaseService
-                    base_service = AppBaseService(PurchaseReceipt)
-                    receipt_code = await base_service.generate_code(
-                        tenant_id, 
-                        "PURCHASE_RECEIPT_CODE", 
-                        prefix=f"INIT-INV{today}"
-                    )
-                    
-                    # 计算总数量和总金额（保持 Decimal，禁止 float 落库）
-                    total_quantity = sum(
-                        (item["quantity"] for item in items), Decimal("0")
-                    )
-                    total_amount = sum(
-                        (item["amount"] for item in items), Decimal("0")
-                    )
-
-                    # 创建期初库存入库单（标记为"期初库存"）
-                    receipt = await PurchaseReceipt.create(
-                        tenant_id=tenant_id,
-                        uuid=str(uuid.uuid4()),
-                        receipt_code=receipt_code,
-                        purchase_order_id=None,  # 期初库存没有关联采购订单
-                        purchase_order_code="期初库存",
-                        supplier_id=0,
-                        supplier_name="期初库存导入",
-                        warehouse_id=warehouse.id,
-                        warehouse_name=warehouse.name,
-                        receipt_time=snapshot_time or resolve_business_datetime(),
-                        status="已入库",  # 期初库存直接标记为已入库
-                        review_status="已审核",  # 期初库存直接标记为已审核
-                        total_quantity=total_quantity,
-                        total_amount=total_amount,
-                        notes=f"期初库存导入（快照时间点：{snapshot_label}）",
-                        created_by=created_by,
-                        updated_by=created_by,
-                    )
-                    
-                    # 创建入库单明细
-                    for item in items:
-                        await PurchaseReceiptItem.create(
-                            tenant_id=tenant_id,
-                            receipt_id=receipt.id,
-                            purchase_order_item_id=None,  # 期初库存没有关联采购订单明细
-                            material_id=item['material'].id,
-                            material_code=item['material'].code,
-                            material_name=item['material'].name,
-                            material_spec=getattr(item['material'], 'specification', None),
-                            material_unit=item['material'].base_unit,
-                            receipt_quantity=item['quantity'],
-                            qualified_quantity=item['quantity'],  # 期初库存默认为合格数量
-                            unqualified_quantity=Decimal('0'),
-                            unit_price=item['amount'] / item['quantity'] if item['quantity'] > 0 else Decimal('0'),
-                            total_amount=item['amount'],
-                            quality_status="合格",
-                            batch_number=item.get('batch_number'),
-                            location_code=item.get('location_code'),
-                            status="已入库",
+                    else:
+                        # 生成入库单编码
+                        today = today_site_str()
+                        from apps.common.base_service import AppBaseService
+                        base_service = AppBaseService(PurchaseReceipt)
+                        receipt_code = await base_service.generate_code(
+                            tenant_id,
+                            "PURCHASE_RECEIPT_CODE",
+                            prefix=f"INIT-INV{today}"
                         )
-                    
+
+                        # 计算总数量和总金额（保持 Decimal，禁止 float 落库）
+                        total_quantity = sum(
+                            (item["quantity"] for item in items), Decimal("0")
+                        )
+                        total_amount = sum(
+                            (item["amount"] for item in items), Decimal("0")
+                        )
+
+                        # 创建期初库存入库单（标记为"期初库存"）
+                        receipt = await PurchaseReceipt.create(
+                            tenant_id=tenant_id,
+                            uuid=str(uuid.uuid4()),
+                            receipt_code=receipt_code,
+                            purchase_order_id=None,  # 期初库存没有关联采购订单
+                            purchase_order_code="期初库存",
+                            supplier_id=0,
+                            supplier_name="期初库存导入",
+                            warehouse_id=warehouse.id,
+                            warehouse_name=warehouse.name,
+                            receipt_time=resolve_business_datetime(snapshot_time),
+                            status="已入库",  # 期初库存直接标记为已入库
+                            review_status="已审核",  # 期初库存直接标记为已审核
+                            total_quantity=total_quantity,
+                            total_amount=total_amount,
+                            notes=f"期初库存导入（快照时间点：{snapshot_label}）",
+                            created_by=created_by,
+                            updated_by=created_by,
+                        )
+
+                        # 创建入库单明细
+                        receipt_items = []
+                        for item in items:
+                            receipt_items.append(await PurchaseReceiptItem.create(
+                                tenant_id=tenant_id,
+                                receipt_id=receipt.id,
+                                purchase_order_item_id=None,  # 期初库存没有关联采购订单明细
+                                material_id=item['material'].id,
+                                material_code=item['material'].code,
+                                material_name=item['material'].name,
+                                material_spec=getattr(item['material'], 'specification', None),
+                                material_unit=item['material'].base_unit,
+                                receipt_quantity=item['quantity'],
+                                qualified_quantity=item['quantity'],  # 期初库存默认为合格数量
+                                unqualified_quantity=Decimal('0'),
+                                unit_price=item['amount'] / item['quantity'] if item['quantity'] > 0 else Decimal('0'),
+                                total_amount=item['amount'],
+                                quality_status="合格",
+                                batch_number=item.get('batch_number'),
+                                location_code=item.get('location_code'),
+                                status="已入库",
+                            ))
+
+                    # 同步记入即时库存：逐行确定性幂等键，重跑只补未记行不加量
+                    from apps.kuaizhizao.services.inventory_service import InventoryService
+                    from apps.kuaicaiwu.services.inventory_cost_service import (
+                        InventoryCostService,
+                    )
+
+                    ledger_date = to_site_date(
+                        resolve_business_datetime(snapshot_time)
+                        if snapshot_time
+                        else (receipt.receipt_time or resolve_business_datetime())
+                    )
+                    newly_posted = 0
+                    for receipt_item in receipt_items:
+                        idem_key = (
+                            f"initial_inventory:{receipt.id}:inc:{receipt_item.id}"
+                        )
+                        already_posted = await MaterialStockMovement.filter(
+                            tenant_id=tenant_id,
+                            idempotency_key=idem_key,
+                        ).exists()
+                        if already_posted:
+                            continue
+                        await InventoryService.increase_stock(
+                            tenant_id=tenant_id,
+                            material_id=receipt_item.material_id,
+                            quantity=receipt_item.receipt_quantity,
+                            warehouse_id=warehouse.id,
+                            batch_no=receipt_item.batch_number or None,
+                            source_type="initial_inventory",
+                            source_doc_id=receipt.id,
+                            source_doc_code=receipt.receipt_code,
+                            ledger_production_date=ledger_date,
+                            movement_type="purchase_receipt",
+                            to_warehouse_id=warehouse.id,
+                            to_warehouse_name=warehouse.name,
+                            remark="期初库存导入",
+                            idempotency_key=idem_key,
+                            location_id=getattr(receipt_item, "location_id", None),
+                            location_code=getattr(receipt_item, "location_code", None),
+                            operator_id=created_by,
+                        )
+                        newly_posted += 1
+
+                    # 期初金额记为成本（移动加权平均；重跑为不动点，不漂移）
+                    if newly_posted > 0:
+                        await InventoryCostService().on_purchase_receipt_confirmed(
+                            tenant_id, receipt.id
+                        )
+
                     success_count += len(items)
-                    
+
             except Exception as e:
-                logger.error(f"创建期初库存入库单失败（仓库：{warehouse.code}）: {e}")
+                logger.error(f"期初库存导入/库存补记失败（仓库：{warehouse.code}）: {e}")
                 # 记录所有相关行的错误
                 for item in items:
                     errors.append({
                         "row": item['row_idx'],
-                        "error": f"创建入库单失败: {str(e)}"
+                        "error": f"期初库存导入或即时库存补记失败: {str(e)}"
                     })
                     failure_count += 1
         
@@ -980,17 +1049,190 @@ class InitialDataService:
                             updated_by=created_by,
                         )
                         success_count += 1
-                    
+
             except Exception as e:
                 logger.error(f"处理第 {row_idx} 行数据时出错: {e}")
                 errors.append({"row": row_idx, "error": f"处理数据时出错: {str(e)}"})
                 failure_count += 1
                 continue
-        
+
         return {
             "success_count": success_count,
             "failure_count": failure_count,
             "errors": errors,
             "total": success_count + failure_count,
         }
+
+    async def list_initial_documents(
+        self,
+        tenant_id: int,
+        stage: str,
+        keyword: Optional[str] = None,
+        skip: int = 0,
+        limit: int = 20,
+    ) -> Dict[str, Any]:
+        """期初数据三个页签的已导入单据列表（按单号、名称搜索）。
+
+        stage: inventory（期初库存）/ wip（期初在制品）/ receivables_payables（期初应收应付）
+        """
+        kw = (keyword or "").strip()
+        if stage == "inventory":
+            return await self._list_initial_inventory_documents(tenant_id, kw, skip, limit)
+        if stage == "wip":
+            return await self._list_initial_wip_documents(tenant_id, kw, skip, limit)
+        if stage == "receivables_payables":
+            return await self._list_initial_arap_documents(tenant_id, kw, skip, limit)
+        raise ValidationError(f"stage 必须是之一: inventory / wip / receivables_payables")
+
+    async def _list_initial_inventory_documents(
+        self, tenant_id: int, keyword: str, skip: int, limit: int
+    ) -> Dict[str, Any]:
+        """期初库存页签：期初入库单 + 即时库存记入状态。"""
+        query = PurchaseReceipt.filter(
+            tenant_id=tenant_id,
+            purchase_order_code="期初库存",
+            supplier_name="期初库存导入",
+            deleted_at__isnull=True,
+        )
+        if keyword:
+            query = query.filter(
+                Q(receipt_code__icontains=keyword) | Q(warehouse_name__icontains=keyword)
+            )
+        total = await query.count()
+        receipts = (
+            await query.order_by("-id").offset(skip).limit(limit).all()
+        )
+        receipt_ids = [r.id for r in receipts]
+        item_counts: Dict[int, int] = {}
+        posted_counts: Dict[int, int] = {}
+        if receipt_ids:
+            items = await PurchaseReceiptItem.filter(
+                tenant_id=tenant_id, receipt_id__in=receipt_ids
+            ).values("receipt_id")
+            for row in items:
+                item_counts[row["receipt_id"]] = item_counts.get(row["receipt_id"], 0) + 1
+            movements = await MaterialStockMovement.filter(
+                tenant_id=tenant_id,
+                source_doc_type="initial_inventory",
+                source_doc_id__in=receipt_ids,
+            ).values("source_doc_id")
+            for row in movements:
+                posted_counts[row["source_doc_id"]] = (
+                    posted_counts.get(row["source_doc_id"], 0) + 1
+                )
+        out = []
+        for r in receipts:
+            item_count = item_counts.get(r.id, 0)
+            posted_count = posted_counts.get(r.id, 0)
+            out.append(
+                {
+                    "id": r.id,
+                    "code": r.receipt_code,
+                    "name": r.warehouse_name,
+                    "warehouse_name": r.warehouse_name,
+                    "total_quantity": str(r.total_quantity or 0),
+                    "total_amount": str(r.total_amount or 0),
+                    "receipt_time": to_api_isoformat(r.receipt_time),
+                    "status": r.status,
+                    "item_count": item_count,
+                    "posted_count": posted_count,
+                    # 全部明细行都写过即时库存流水才算已记满；否则标黄提示补记
+                    "stock_posted": item_count > 0 and posted_count >= item_count,
+                }
+            )
+        return {"items": out, "total": total}
+
+    async def _list_initial_wip_documents(
+        self, tenant_id: int, keyword: str, skip: int, limit: int
+    ) -> Dict[str, Any]:
+        """期初在制品页签：期初导入生成的工单。"""
+        query = WorkOrder.filter(
+            tenant_id=tenant_id,
+            deleted_at__isnull=True,
+        ).filter(
+            Q(code__startswith="INIT-WIP") | Q(remarks__contains="期初在制品导入")
+        )
+        if keyword:
+            query = query.filter(
+                Q(code__icontains=keyword)
+                | Q(name__icontains=keyword)
+                | Q(product_name__icontains=keyword)
+            )
+        total = await query.count()
+        rows = await query.order_by("-id").offset(skip).limit(limit).all()
+        out = [
+            {
+                "id": w.id,
+                "code": w.code,
+                "name": w.name or w.product_name,
+                "product_code": w.product_code,
+                "product_name": w.product_name,
+                "quantity": str(w.quantity or 0),
+                "workshop_name": w.workshop_name,
+                "status": w.status,
+                "actual_start_date": to_api_isoformat(w.actual_start_date),
+            }
+            for w in rows
+        ]
+        return {"items": out, "total": total}
+
+    async def _list_initial_arap_documents(
+        self, tenant_id: int, keyword: str, skip: int, limit: int
+    ) -> Dict[str, Any]:
+        """期初应收应付页签：应收单与应付单合并列表。"""
+        recv_query = Receivable.filter(
+            tenant_id=tenant_id,
+            receivable_code__startswith="INIT-AR",
+            deleted_at__isnull=True,
+        )
+        pay_query = Payable.filter(
+            tenant_id=tenant_id,
+            payable_code__startswith="INIT-AP",
+            deleted_at__isnull=True,
+        )
+        if keyword:
+            recv_query = recv_query.filter(
+                Q(receivable_code__icontains=keyword)
+                | Q(customer_name__icontains=keyword)
+            )
+            pay_query = pay_query.filter(
+                Q(payable_code__icontains=keyword)
+                | Q(supplier_name__icontains=keyword)
+            )
+        receivables = await recv_query.order_by("-id").all()
+        payables = await pay_query.order_by("-id").all()
+        merged = [
+            {
+                "id": f"ar-{r.id}",
+                "doc_id": r.id,
+                "code": r.receivable_code,
+                "name": r.customer_name,
+                "type": "应收",
+                "partner_name": r.customer_name,
+                "total_amount": str(r.total_amount or 0),
+                "remaining_amount": str(r.remaining_amount or 0),
+                "business_date": to_api_isoformat(r.business_date),
+                "due_date": to_api_isoformat(r.due_date),
+                "status": r.status,
+            }
+            for r in receivables
+        ] + [
+            {
+                "id": f"ap-{p.id}",
+                "doc_id": p.id,
+                "code": p.payable_code,
+                "name": p.supplier_name,
+                "type": "应付",
+                "partner_name": p.supplier_name,
+                "total_amount": str(p.total_amount or 0),
+                "remaining_amount": str(p.remaining_amount or 0),
+                "business_date": to_api_isoformat(p.business_date),
+                "due_date": to_api_isoformat(p.due_date),
+                "status": p.status,
+            }
+            for p in payables
+        ]
+        merged.sort(key=lambda row: str(row["code"] or ""), reverse=True)
+        total = len(merged)
+        return {"items": merged[skip : skip + limit], "total": total}
 

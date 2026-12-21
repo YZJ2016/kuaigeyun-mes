@@ -11,7 +11,6 @@ import {
   Button,
   DatePicker,
   Dropdown,
-  Segmented,
   Select,
   Space,
   Table,
@@ -24,6 +23,7 @@ import { DownOutlined } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import { MultiTabListPageTemplate } from '../../../../../components/layout-templates';
+import { ThemedSegmented } from '../../../../../components/themed-segmented';
 import { ShiftRosterOvertimePanel } from './ShiftRosterOvertimePanel';
 import { ShiftRosterTempAdjustmentPanel } from './ShiftRosterTempAdjustmentPanel';
 import { ShiftRosterDowntimePanel } from './ShiftRosterDowntimePanel';
@@ -690,7 +690,7 @@ const ShiftRostersPage: React.FC = () => {
   const rosterMatrix = (
     <>
         <Space wrap style={{ marginBottom: 16, flexShrink: 0 }}>
-          <Segmented<RosterScopeType>
+          <ThemedSegmented<RosterScopeType>
             value={scopeType}
             onChange={(v) => {
               setScopeType(v);

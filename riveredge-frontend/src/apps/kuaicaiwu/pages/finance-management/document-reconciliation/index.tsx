@@ -28,7 +28,24 @@ import { rowActionViewDocChain } from '../../../../../components/uni-action';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { pullPaymentApplicationFromReconciliation } from '../../../../kuaizhizao/services/payment-application';
+import { renderDocumentAmountDisplay } from '../../../../kuaizhizao/utils/documentFieldDisplay';
+import {
+  KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE,
+  KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE,
+} from '../../../../../constants/fieldPermissionResources';
 import { useNavigate } from 'react-router-dom';
+
+/** 业财链条金额：发票节点按发票字段权限展示，其余节点维持原展示 */
+const CHAIN_STEP_AMOUNT_FIELD_RESOURCE: Record<string, string> = {
+  purchase_invoice: KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE,
+  sales_invoice: KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE,
+};
+
+function renderChainStepAmount(step: ChainStep): React.ReactNode {
+  const resource = CHAIN_STEP_AMOUNT_FIELD_RESOURCE[String(step.document_type ?? '')];
+  if (!resource) return formatCurrencyAmount(step.amount);
+  return renderDocumentAmountDisplay(step.amount, resource, 'total_amount');
+}
 
 type GapRow = DocumentReconciliationGapItem;
 type GapSummary = {
@@ -41,6 +58,7 @@ type ChainStep = {
   status?: string;
   document_code?: string;
   document_id?: number;
+  document_type?: string;
   amount?: number;
   quantity?: number;
   pushed_quantity?: number;
@@ -677,7 +695,7 @@ const DocumentReconciliationPage: React.FC = () => {
                 <span>
                   {t('app.kuaicaiwu.invoice.line.amount')}
                   {' '}
-                  {formatCurrencyAmount(step.amount)}
+                  {renderChainStepAmount(step)}
                 </span>
               ) : null}
             </Space>

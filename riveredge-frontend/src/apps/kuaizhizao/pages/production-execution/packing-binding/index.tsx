@@ -39,7 +39,7 @@ import {
   theme as AntdTheme,
   Tag,
 } from 'antd';
-import { ArrowLeftOutlined, EyeOutlined, EditOutlined, DeleteOutlined, QrcodeOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, EyeOutlined, EditOutlined, DeleteOutlined, InboxOutlined, QrcodeOutlined } from '@ant-design/icons';
 import { UniTable, type UniTableRequestMeta } from '../../../../../components/uni-table';
 import { UniBatchButton } from '../../../../../components/uni-batch';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
@@ -2084,12 +2084,6 @@ const PackingBindingPage: React.FC = () => {
   return (
     <>
       <ListPageTemplate statCards={statCards}>
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 12 }}
-          title={t('app.kuaizhizao.packingBinding.scopeAlert')}
-        />
         <UniTable<PackingBinding>
           headerTitle={t('app.kuaizhizao.packingBinding.title')}
         viewTypes={['table', 'help']}
@@ -2114,7 +2108,7 @@ const PackingBindingPage: React.FC = () => {
           onDelete={handleBatchDelete}
           deleteConfirmTitle={(count) => t('app.kuaizhizao.packingBinding.confirmBatchDelete', { count })}
           toolBarActionsAfterCreate={[
-            <Button {...rowActionKind('read')} key="task-pool" onClick={() => void openTaskPool()}>
+            <Button {...rowActionKind('read')} key="task-pool" icon={<InboxOutlined />} onClick={() => void openTaskPool()}>
               {t('app.kuaizhizao.packingBinding.taskPoolButton')}
             </Button>,
           ]}

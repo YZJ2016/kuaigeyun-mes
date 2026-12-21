@@ -368,12 +368,19 @@ class OutsourceMaterialIssueLineCreate(BaseModel):
 
 
 class OutsourceMaterialIssueBatchCreate(BaseModel):
-    """委外发料批量创建：一张发料单 + 多行明细"""
+    """委外发料批量创建：一张发料单 + 多行明细
+
+    工序委外发料已改为产品级：请求带 quantity（本次产品数量），不再要求仓库 / 库位 / 批号 / 子件行；
+    委外工单发料仍走 lines 明细行。
+    """
     code: Optional[str] = Field(None, max_length=50, description="发料单编码（不传自动生成）")
     outsource_work_order_id: Optional[int] = Field(None, description="委外工单ID")
     outsource_work_order_code: Optional[str] = Field(None, description="委外工单编码")
     outsource_order_id: Optional[int] = Field(None, description="工序委外单ID")
     outsource_order_code: Optional[str] = Field(None, description="工序委外单编码")
+    quantity: Optional[Decimal] = Field(
+        None, gt=0, description="工序委外本次发料的产品数量（工序委外专用，与 lines 二选一）"
+    )
     warehouse_id: Optional[int] = Field(None, description="默认仓库ID（行上没选仓库时用）")
     warehouse_name: Optional[str] = Field(None, description="默认仓库名称")
     issued_at: Optional[datetime] = Field(None, description="发料时间/制单日期")
@@ -382,7 +389,7 @@ class OutsourceMaterialIssueBatchCreate(BaseModel):
     department_id: Optional[int] = Field(None, description="经办部门ID（名称按部门主数据落快照）")
     remarks: Optional[str] = Field(None, description="备注")
     attachments: Optional[List[dict]] = Field(None, description="附件列表")
-    lines: List[OutsourceMaterialIssueLineCreate] = Field(..., min_length=1)
+    lines: List[OutsourceMaterialIssueLineCreate] = Field(default_factory=list)
 
 
 class OutsourceMaterialIssueBatchResponse(BaseModel):

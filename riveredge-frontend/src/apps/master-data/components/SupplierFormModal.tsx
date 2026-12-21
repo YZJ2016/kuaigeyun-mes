@@ -5,10 +5,21 @@ import type { PartnerContact } from '../types/supply-chain';
 
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ProFormInstance } from '@ant-design/pro-components';
-import { App, Input, Tabs, Row, Col, Button } from 'antd';
-import { FormModalTemplate } from '../../../components/layout-templates';
-import { MODAL_CONFIG, FORM_LAYOUT, MODAL_NESTED_ABOVE_PARENT_OFFSET } from '../../../components/layout-templates/constants';
+import { ProForm, ProFormInstance } from '@ant-design/pro-components';
+import { App, Input, Space, Tabs, Row, Col, Button, Typography } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
+import {
+  DocumentFormPageLayout,
+  DocumentFormPageHeaderActions,
+  FormModalTemplate,
+} from '../../../components/layout-templates';
+import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
+  MODAL_CONFIG,
+  FORM_LAYOUT,
+  MODAL_NESTED_ABOVE_PARENT_OFFSET,
+} from '../../../components/layout-templates/constants';
+import { useSubmitShortcut } from '../../../hooks/useSubmitShortcut';
 import { supplierApi, getUserOptions, getDictionaryOptions } from '../services/supply-chain';
 import { getBusinessConfig } from '../../../services/businessConfig';
 import { testGenerateCode, generateCode, fetchEffectivePageCodeRule } from '../../../services/codeRule';
@@ -62,6 +73,8 @@ export interface SupplierFormModalProps {
   /** 保存成功回调 */
   onSuccess: (supplier: Supplier) => void;
   zIndex?: number;
+  /** 独立页签模式（spec 390）：渲染为页面而非弹窗 */
+  asPage?: boolean;
 }
 
 export const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
@@ -70,6 +83,7 @@ export const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
   editUuid,
   onSuccess,
   zIndex,
+  asPage = false,
 }) => {
   const { t } = useTranslation();
   const { message: messageApi } = App.useApp();
@@ -294,27 +308,17 @@ export const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
     }
   };
 
-  return (
+  const formTitle = isEdit ? t('field.supplier.editTitle') : t('field.supplier.createTitle');
+
+  const triggerFormSubmit = useCallback(() => {
+    formRef.current?.submit();
+  }, []);
+  useSubmitShortcut(triggerFormSubmit, Boolean(asPage && open));
+
+  const formBody = (
     <>
-      <FormModalTemplate
-        title={isEdit ? t('field.supplier.editTitle') : t('field.supplier.createTitle')}
-        open={open}
-        onClose={handleClose}
-        onFinish={handleSubmit}
-        isEdit={isEdit}
-        loading={formLoading}
-        width={MODAL_CONFIG.LARGE_WIDTH}
-        formRef={formRef as React.RefObject<ProFormInstance>}
-        initialValues={{ isActive: true, qualificationStatus: 'approved' }}
-        layout="vertical"
-        grid
-        zIndex={zIndex}
-        modalRender={(modal) => (
-          <div data-smart-suggestion-anchor="supplier-form">{modal}</div>
-        )}
-      >
-        <CompanyNameAsciiParenHint open={open} anchorSelector={SUPPLIER_FORM_SMART_ANCHOR} />
-        <Col span={24}>
+      <CompanyNameAsciiParenHint open={open} anchorSelector={SUPPLIER_FORM_SMART_ANCHOR} />
+      <Col span={24}>
           <Tabs
             destroyOnHidden={false}
             style={{ width: '100%' }}
@@ -464,8 +468,80 @@ export const SupplierFormModal: React.FC<SupplierFormModalProps> = ({
               },
             ]}
           />
-        </Col>
-      </FormModalTemplate>
+      </Col>
+    </>
+  );
+
+  return (
+    <>
+      {asPage ? (
+        <DocumentFormPageLayout
+          header={
+            <>
+              <Space align="center" size={8}>
+                <Button
+                  type="text"
+                  icon={<ArrowLeftOutlined />}
+                  aria-label={t('common.back')}
+                  onClick={handleClose}
+                />
+                <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+                  {formTitle}
+                </Typography.Title>
+              </Space>
+              <DocumentFormPageHeaderActions
+                onCancel={handleClose}
+                onSaveDraft={() => undefined}
+                onPrimarySubmit={triggerFormSubmit}
+                isCreatePage={!isEdit}
+                showSaveDraft={false}
+                canSubmitAfterSave={!isEdit}
+                primarySaveLabel={t('components.layoutTemplates.formModal.submitUpdate')}
+                primaryLoading={formLoading}
+              />
+            </>
+          }
+        >
+          <div className="form-modal-content-inner">
+            <ProForm
+              formRef={formRef as React.RefObject<ProFormInstance>}
+              layout="vertical"
+              grid
+              submitter={false}
+              scrollToFirstError
+              onFinish={handleSubmit}
+              onFinishFailed={({ errorFields }) => {
+                const first = errorFields?.[0];
+                const text = first?.errors?.filter(Boolean)[0];
+                if (text) messageApi.error(String(text));
+              }}
+              initialValues={{ isActive: true, qualificationStatus: 'approved' }}
+            >
+              {formBody}
+            </ProForm>
+          </div>
+        </DocumentFormPageLayout>
+      ) : (
+        <FormModalTemplate
+          title={formTitle}
+          open={open}
+          onClose={handleClose}
+          onFinish={handleSubmit}
+          isEdit={isEdit}
+          loading={formLoading}
+          width={MODAL_CONFIG.LARGE_WIDTH}
+          formRef={formRef as React.RefObject<ProFormInstance>}
+          initialValues={{ isActive: true, qualificationStatus: 'approved' }}
+          layout="vertical"
+          grid
+          zIndex={zIndex}
+          modalRender={(modal) => (
+            <div data-smart-suggestion-anchor="supplier-form">{modal}</div>
+          )}
+        >
+          {formBody}
+        </FormModalTemplate>
+      )}
       <QuickCreateModal
         open={!!quickCreateTarget}
         title={quickCreateTarget ? `快速新增${quickCreateTarget.label}` : '快速新增'}

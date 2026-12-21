@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Descriptions, Table, Typography } from 'antd';
+import { App, Descriptions, Table, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { ProDescriptionsItemProps } from '@ant-design/pro-components';
 import type { TFunction } from 'i18next';
@@ -28,6 +28,7 @@ import { formatDateTime, formatQuantity } from '../../../../../utils/format';
 import { renderDocumentStatusTag } from '../../../../../utils/documentLifecycleStatusTag';
 import { getBatchingOrderLifecycle, getBatchingOrderStageName } from '../../../utils/batchingOrderLifecycle';
 import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
+import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import {
   CustomFieldsDetailSection,
   hasCustomFieldsDetailContent,
@@ -515,4 +516,52 @@ export function MaterialCenterDetailDrawer({
       linesTitle={kind ? resolveLinesTitle(t, kind) : undefined}
     />
   );
+}
+
+/**
+ * 详情抽屉状态 + 加载 + 渲染，供线边备料 / 产线补料两个独立页面共用。
+ */
+export function useMaterialCenterDetailDrawer() {
+  const { t } = useTranslation();
+  const { message: messageApi } = App.useApp();
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [request, setRequest] = useState<MaterialCenterDetailRequest | null>(null);
+  const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
+
+  const openDetail = useCallback(
+    (next: MaterialCenterDetailRequest) => {
+      setRequest(next);
+      setOpen(true);
+      setLoading(true);
+      setDetail(null);
+      loadMaterialCenterDetail(next)
+        .then((data) => setDetail(data))
+        .catch((error: unknown) => {
+          messageApi.error(getApiErrorMessage(error, t('common.loadFailed')));
+          setOpen(false);
+          setRequest(null);
+        })
+        .finally(() => setLoading(false));
+    },
+    [messageApi, t],
+  );
+
+  const closeDetail = useCallback(() => {
+    setOpen(false);
+    setRequest(null);
+    setDetail(null);
+  }, []);
+
+  const drawer = (
+    <MaterialCenterDetailDrawer
+      kind={request?.kind ?? null}
+      open={open}
+      loading={loading}
+      detail={detail}
+      onClose={closeDetail}
+    />
+  );
+
+  return { openDetail, drawer };
 }

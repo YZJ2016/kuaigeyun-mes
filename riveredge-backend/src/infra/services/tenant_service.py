@@ -124,13 +124,16 @@ class TenantService:
                     max_storage = package_config["max_storage_mb"]
             
             # 创建组织（组织表本身不包含 tenant_id，所以设置为 None）
+            # 右下角悬浮按钮默认关闭（spec 380：已有组织沿用迁移时的平台开关，新建组织默认关）
+            new_settings = dict(data.settings or {})
+            new_settings.setdefault("float_button_enabled", False)
             tenant = await Tenant.create(
                 tenant_id=None,  # 组织表本身不需要 tenant_id
                 name=tenant_name,
                 domain=data.domain,
                 status=data.status,
                 plan=data.plan,
-                settings=data.settings,
+                settings=new_settings,
                 parent_tenant_id=parent_tenant_id,
                 is_subtenant=is_subtenant,
                 max_users=max_users,
@@ -740,6 +743,13 @@ class TenantService:
         old_plan = tenant.plan
         old_status = tenant.status
         
+        # settings 采用合并语义：只覆盖提交的键，未提交的键保留原值，
+        # 避免空/部分 settings 整包替换冲掉 bootstrap_completed 等初始化标记。
+        if "settings" in update_data:
+            merged_settings = dict(tenant.settings or {})
+            merged_settings.update(update_data["settings"] or {})
+            update_data["settings"] = merged_settings
+
         # 如果更新了套餐，配额与存储上限跟随新套餐（唯一真源：tenant.max_users / tenant.max_storage）
         if "plan" in update_data and update_data["plan"] != tenant.plan:
             package_config = await PackageService().get_effective_package_config_for_plan(

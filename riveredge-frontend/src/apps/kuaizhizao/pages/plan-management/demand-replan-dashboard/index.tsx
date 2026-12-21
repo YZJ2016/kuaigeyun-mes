@@ -729,35 +729,6 @@ const DemandReplanDashboardPage: React.FC = () => {
             leftContent: leftEventList,
           }}
           rightPanel={{
-            header: {
-              left: (
-                <Space>
-                  {selectedEventId ? (
-                    <>
-                      <MarkerTag color="processing">
-                        {t('app.kuaizhizao.demandReplan.currentDoc', {
-                          code: selectedEventCode || String(selectedEventId),
-                        })}
-                      </MarkerTag>
-                      <Button type="link" size="small" onClick={() => setSelectedEventId(null)}>
-                        {t('app.kuaizhizao.demandReplan.clearEventFilter')}
-                      </Button>
-                    </>
-                  ) : (
-                    <MarkerTag color="default">{t('app.kuaizhizao.demandReplan.currentDocAll')}</MarkerTag>
-                  )}
-                </Space>
-              ),
-              right: selectedEventId && !eventHasActionableTask(selectedEventId) ? (
-                <Button
-                  type="primary"
-                  loading={creatingTaskEventId === selectedEventId}
-                  onClick={() => createTaskForEvent(selectedEventId)}
-                >
-                  {t('app.kuaizhizao.demandReplan.action.createTask')}
-                </Button>
-              ) : null,
-            },
             content: (
               <UniTable<DemandReplanTaskItem>
         viewTypes={['table', 'help']}
@@ -810,6 +781,37 @@ const DemandReplanDashboardPage: React.FC = () => {
                 }}
                 params={{ refreshSeed, selectedEventId: selectedEventId ?? 0 }}
               />
+            ),
+            footer: (
+              <>
+                <Space>
+                  {selectedEventId ? (
+                    <>
+                      <MarkerTag color="processing">
+                        {t('app.kuaizhizao.demandReplan.currentDoc', {
+                          code: selectedEventCode || String(selectedEventId),
+                        })}
+                      </MarkerTag>
+                      <Button type="link" size="small" onClick={() => setSelectedEventId(null)}>
+                        {t('app.kuaizhizao.demandReplan.clearEventFilter')}
+                      </Button>
+                    </>
+                  ) : (
+                    <MarkerTag color="default">{t('app.kuaizhizao.demandReplan.currentDocAll')}</MarkerTag>
+                  )}
+                </Space>
+                {selectedEventId && !eventHasActionableTask(selectedEventId) ? (
+                  <Button
+                    type="primary"
+                    loading={creatingTaskEventId === selectedEventId}
+                    onClick={() => createTaskForEvent(selectedEventId)}
+                  >
+                    {t('app.kuaizhizao.demandReplan.action.createTask')}
+                  </Button>
+                ) : (
+                  <span />
+                )}
+              </>
             ),
             contentPadding: 16,
           }}

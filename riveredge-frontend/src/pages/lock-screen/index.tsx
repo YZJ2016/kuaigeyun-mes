@@ -185,9 +185,6 @@ export default function LockScreenPage() {
   // 获取用户显示名称
   const displayName = currentUser?.full_name || currentUser?.username || t('pages.lockScreen.defaultUser');
   
-  // 判断是否是体验用户
-  const isGuestUser = currentUser?.username === 'guest';
-
   // 日期和时间状态
   const [currentTime, setCurrentTime] = useState(new Date());
   const passwordInputRef = useRef<any>(null);
@@ -647,20 +644,9 @@ export default function LockScreenPage() {
 
           {/* 提示信息 */}
           <div style={{ marginTop: 24, textAlign: 'center' }}>
-            {isGuestUser ? (
-              <div>
-                <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
-                  {t('pages.lockScreen.guestPasswordHint')}：<Text strong style={{ color: FIXED_THEME_COLOR }}>guest123</Text>
-                </Text>
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  {t('pages.lockScreen.unlockHint')}
-                </Text>
-              </div>
-            ) : (
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                {t('pages.lockScreen.unlockHint')}
-              </Text>
-            )}
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {t('pages.lockScreen.unlockHint')}
+            </Text>
           </div>
         </div>
       </div>

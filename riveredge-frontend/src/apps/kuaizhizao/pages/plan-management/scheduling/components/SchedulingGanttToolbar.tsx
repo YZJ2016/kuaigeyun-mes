@@ -178,24 +178,10 @@ function buildSchedulingGanttToolbar({
     [schedulingWorkers, t]
   );
 
-  const mainControls = (
+  const actionControls = (
     <Space align="center" size={[6, 0]} className="scheduling-gantt-toolbar__title">
-      <ReloadOutlined onClick={onRefresh} className="scheduling-gantt-toolbar__icon-btn" />
-      <Typography.Text strong>{t('app.kuaizhizao.scheduling.ganttToolbar.title')}</Typography.Text>
-      <Tooltip title={t('app.kuaizhizao.scheduling.ganttToolbar.fullscreenTip')}>
-        <QuestionCircleOutlined className="scheduling-gantt-toolbar__help-icon" />
-      </Tooltip>
       {canUpdate ? (
         <>
-          <Tooltip title={t('app.kuaizhizao.scheduling.ganttToolbar.draftTooltip')}>
-            <DraftModeSwitch
-              t={t}
-              draftMode={draftMode}
-              draftPendingCount={draftPendingCount}
-              draftCloseConfirm={draftCloseConfirm}
-              onDraftModeChange={onDraftModeChange}
-            />
-          </Tooltip>
           {draftMode ? (
             <>
               <Tooltip
@@ -351,6 +337,11 @@ function buildSchedulingGanttToolbar({
           </Space.Compact>
         </>
       ) : null}
+    </Space>
+  );
+
+  const pinnedControls = (
+    <Space align="center" size={[8, 0]} className="scheduling-gantt-toolbar__title">
       {ganttTaskLevel === 'station' || ganttTaskLevel === 'equipment' || ganttTaskLevel === 'worker' ? (
         <>
           <Tooltip title={t('app.kuaizhizao.scheduling.ganttToolbar.pinManagerTip')}>
@@ -378,10 +369,22 @@ function buildSchedulingGanttToolbar({
           </Tooltip>
         </>
       ) : null}
+      {canUpdate ? (
+        <Tooltip title={t('app.kuaizhizao.scheduling.ganttToolbar.draftTooltip')}>
+          <DraftModeSwitch
+            t={t}
+            draftMode={draftMode}
+            draftPendingCount={draftPendingCount}
+            draftCloseConfirm={draftCloseConfirm}
+            onDraftModeChange={onDraftModeChange}
+          />
+        </Tooltip>
+      ) : null}
     </Space>
   );
 
   const filterControls = (
+    <>
     <Space align="center" size={[6, 0]} className="scheduling-gantt-toolbar__extra">
       <span className="scheduling-gantt-toolbar__label">{t('app.kuaizhizao.scheduling.ganttToolbar.boardViewLabel')}</span>
       <ThemedSegmented
@@ -440,20 +443,22 @@ function buildSchedulingGanttToolbar({
           />
         </>
       ) : null}
+    </Space>
+    <Space align="center" size={[6, 0]} className="scheduling-gantt-toolbar__extra">
       {boardMainView === 'gantt' ? (
         <>
           <span className="scheduling-gantt-toolbar__label">{t('app.kuaizhizao.scheduling.ganttToolbar.viewLabel')}</span>
-      <Space.Compact>
-        <Button type={ganttViewMode === 'day' ? 'primary' : 'default'} size="small" onClick={() => onViewModeChange('day')}>
-          {t('app.kuaizhizao.scheduling.ganttToolbar.viewDay')}
-        </Button>
-        <Button type={ganttViewMode === 'week' ? 'primary' : 'default'} size="small" onClick={() => onViewModeChange('week')}>
-          {t('app.kuaizhizao.scheduling.ganttToolbar.viewWeek')}
-        </Button>
-        <Button type={ganttViewMode === 'month' ? 'primary' : 'default'} size="small" onClick={() => onViewModeChange('month')}>
-          {t('app.kuaizhizao.scheduling.ganttToolbar.viewMonth')}
-        </Button>
-      </Space.Compact>
+          <ThemedSegmented
+            size="small"
+            surfaceBackground
+            value={ganttViewMode}
+            options={[
+              { label: t('app.kuaizhizao.scheduling.ganttToolbar.viewDay'), value: 'day' },
+              { label: t('app.kuaizhizao.scheduling.ganttToolbar.viewWeek'), value: 'week' },
+              { label: t('app.kuaizhizao.scheduling.ganttToolbar.viewMonth'), value: 'month' },
+            ]}
+            onChange={(value) => onViewModeChange(value as ViewMode)}
+          />
           <Button size="small" onClick={onScrollToToday}>
             {t('app.kuaizhizao.scheduling.ganttToolbar.today')}
           </Button>
@@ -467,6 +472,21 @@ function buildSchedulingGanttToolbar({
           <QuestionCircleOutlined className="scheduling-gantt-toolbar__help-icon" aria-label={t('app.kuaizhizao.scheduling.ganttToolbar.alertsHint')} />
         </Tooltip>
       ) : null}
+      <Tooltip title={t('common.refresh')}>
+        <Button
+          size="small"
+          icon={<ReloadOutlined />}
+          aria-label={t('common.refresh')}
+          onClick={onRefresh}
+        />
+      </Tooltip>
+      <Tooltip title={t('app.kuaizhizao.scheduling.ganttToolbar.fullscreenTip')}>
+        <Button
+          size="small"
+          icon={<QuestionCircleOutlined />}
+          aria-label={t('app.kuaizhizao.scheduling.ganttToolbar.fullscreenTip')}
+        />
+      </Tooltip>
       {canUpdate ? (
         <Tooltip title={t('app.kuaizhizao.scheduling.ganttToolbar.settings')}>
           <Button
@@ -478,11 +498,15 @@ function buildSchedulingGanttToolbar({
         </Tooltip>
       ) : null}
     </Space>
+    </>
   );
 
   const toolbar = (
     <div className="scheduling-gantt-toolbar__bar">
-      <div className="scheduling-gantt-toolbar__main">{mainControls}</div>
+      <div className="scheduling-gantt-toolbar__main">
+        {actionControls}
+        {pinnedControls}
+      </div>
       <div className="scheduling-gantt-toolbar__filters">{filterControls}</div>
     </div>
   );

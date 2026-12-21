@@ -649,6 +649,25 @@ class MaterialBatchUpdateSourceTypeRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class MaterialBatchUpdateInventoryCategoryRequest(BaseModel):
+    """批量修改物料存货类别（任一行失败则整批不改）"""
+
+    material_uuids: List[str] = Field(
+        ...,
+        min_length=1,
+        max_length=2000,
+        description="物料 UUID 列表",
+    )
+    inventory_category: str = Field(
+        ...,
+        alias="inventoryCategory",
+        max_length=50,
+        description="目标存货类别（系统预置编码 CHLB01_SYS–CHLB10_SYS）",
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
 class MaterialBulkDefaultsPatchRequest(BaseModel):
     """批量合并更新物料 defaults JSON 中的部分字段（未传字段保持原值）。"""
 

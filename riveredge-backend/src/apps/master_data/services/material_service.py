@@ -3686,6 +3686,52 @@ class MaterialService:
         )
 
     @staticmethod
+    async def bulk_update_material_inventory_category(
+        tenant_id: int,
+        data: Any,
+    ) -> MaterialBatchFieldUpdateResponse:
+        """批量修改物料存货类别（单次 UPDATE；任一行不存在则整批不改）。"""
+        from tortoise import timezone
+        from apps.master_data.constants.material_inventory_category import (
+            require_canonical_material_inventory_category_optional,
+        )
+
+        category = require_canonical_material_inventory_category_optional(
+            (data.inventory_category or "").strip()
+        )
+        if not category:
+            raise ValidationError(f"无效的存货类别: {data.inventory_category}")
+
+        uuids = list(dict.fromkeys(str(u).strip() for u in data.material_uuids if u))
+        if not uuids:
+            raise ValidationError("未选择要修改的物料")
+
+        materials = await Material.filter(
+            tenant_id=tenant_id,
+            uuid__in=uuids,
+            deleted_at__isnull=True,
+        ).all()
+        found_uuid_set = {str(m.uuid) for m in materials}
+        not_found = [u for u in uuids if u not in found_uuid_set]
+        if not_found:
+            raise ValidationError(
+                f"以下物料不存在或已删除，本次批量修改未执行: {', '.join(not_found[:10])}"
+            )
+
+        ids = [m.id for m in materials]
+        now = timezone.now()
+        await Material.filter(tenant_id=tenant_id, id__in=ids).update(
+            inventory_category=category,
+            updated_at=now,
+        )
+
+        return MaterialBatchFieldUpdateResponse(
+            updated_count=len(ids),
+            requested_count=len(uuids),
+            not_found_uuids=[],
+        )
+
+    @staticmethod
     async def bulk_patch_material_defaults(
         tenant_id: int,
         data: Any,

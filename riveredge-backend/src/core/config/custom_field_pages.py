@@ -525,7 +525,7 @@ CUSTOM_FIELD_PAGES: List[CustomFieldPageConfig] = [
     {
         "page_code": "kuaizhizao-warehouse-batching-order",
         "page_name": "配料单",
-        "page_path": "/apps/kuaizhizao/warehouse-management/batching-center",
+        "page_path": "/apps/kuaizhizao/warehouse-management/line-side-prep",
         "table_name": "apps_kuaizhizao_batching_orders",
         "table_name_label": "配料单表",
         "module": "快格轻制造",

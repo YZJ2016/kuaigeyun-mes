@@ -1443,8 +1443,8 @@ class CoordinationBoardService:
                 prod_blockers,
                 [
                     self._nav(
-                        "物料中心配料",
-                        "/apps/kuaizhizao/warehouse-management/batching-center",
+                        "线边备料",
+                        "/apps/kuaizhizao/warehouse-management/line-side-prep",
                     ),
                     self._nav(
                         "报工看板",

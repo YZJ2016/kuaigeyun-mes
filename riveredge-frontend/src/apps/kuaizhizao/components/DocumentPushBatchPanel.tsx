@@ -46,6 +46,7 @@ export const DOCUMENT_PUSH_PROFILE_LABEL_KEYS: Record<string, string> = {
   kingdee_im_otherinbill: 'app.kuaizhizao.documentPush.profile.kingdee_im_otherinbill',
   kingdee_im_surplusbill: 'app.kuaizhizao.documentPush.profile.kingdee_im_surplusbill',
   kingdee_im_deficitbill: 'app.kuaizhizao.documentPush.profile.kingdee_im_deficitbill',
+  kingdee_im_transdirbill: 'app.kuaizhizao.documentPush.profile.kingdee_im_transdirbill',
   kingdee_stk_miscellaneous: 'app.kuaizhizao.documentPush.profile.kingdee_stk_miscellaneous',
   kingdee_bd_material: 'app.kuaizhizao.documentPush.profile.kingdee_bd_material',
   kingdee_eng_bom: 'app.kuaizhizao.documentPush.profile.kingdee_eng_bom',

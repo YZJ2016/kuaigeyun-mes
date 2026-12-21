@@ -101,7 +101,40 @@ export const customerApi = {
   delete: async (uuid: string): Promise<void> => {
     return api.delete(`/apps/master-data/supply-chain/customers/${uuid}`);
   },
+
+  /**
+   * 客户详情往来页签汇总（383）
+   */
+  getRelations: async (uuid: string): Promise<PartnerRelationsResponse> => {
+    return api.get(`/apps/master-data/supply-chain/customers/${uuid}/relations`);
+  },
 };
+
+/** 往来页签：后端按权限过滤后返回的分组 */
+export interface PartnerRelationDocItem {
+  id: number;
+  code: string | null;
+  doc_date: string | null;
+  status: string | null;
+  summary: string | null;
+  amount: number | null;
+  amount_masked: boolean;
+}
+
+export interface PartnerRelationGroup {
+  doc_type: string;
+  items: PartnerRelationDocItem[];
+}
+
+export interface PartnerRelationTab {
+  key: string;
+  groups: PartnerRelationGroup[];
+}
+
+export interface PartnerRelationsResponse {
+  party_id: number;
+  tabs: PartnerRelationTab[];
+}
 
 export type MasterDataSyncBinding = {
   source_type?: 'api' | 'dataset' | null;
@@ -280,6 +313,13 @@ export const supplierApi = {
    */
   delete: async (uuid: string): Promise<void> => {
     return api.delete(`/apps/master-data/supply-chain/suppliers/${uuid}`);
+  },
+
+  /**
+   * 供应商详情往来页签汇总（383）
+   */
+  getRelations: async (uuid: string): Promise<PartnerRelationsResponse> => {
+    return api.get(`/apps/master-data/supply-chain/suppliers/${uuid}/relations`);
   },
 };
 

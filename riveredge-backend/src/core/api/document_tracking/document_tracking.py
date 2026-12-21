@@ -25,13 +25,24 @@ async def resolve_document_by_code(
 ) -> dict:
     """
     按编号在单据登记表中精确查找，返回 document_type + document_id。
-    供 IM 等场景点开详情；禁止前端按前缀猜测类型。
+    供 IM / 顶栏单号快速搜索点开详情；禁止前端按前缀猜测类型。
+    每种单据用它自己的读权限：无 :read 权限的类型不出现在结果里。
     """
-    _ = current_user
     try:
+        from apps.kuaizhizao.utils.document_chain_read_access import (
+            user_can_read_document_type,
+        )
+
         service = DocumentTrackingService()
         items = await service.resolve_documents_by_code(tenant_id=tenant_id, code=code)
-        return {"items": items, "total": len(items)}
+        readable = [
+            item
+            for item in items
+            if await user_can_read_document_type(
+                current_user, tenant_id, item["document_type"]
+            )
+        ]
+        return {"items": readable, "total": len(readable)}
     except ValidationError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

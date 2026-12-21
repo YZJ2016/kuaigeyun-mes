@@ -74,7 +74,7 @@ export const DOCUMENT_ATTACHMENT_MENU_PATHS: Record<string, string> = {
   tool_usage_attachments: '/apps/kuaizhizao/equipment-management/tool-borrows',
   tool_maintenance_attachments: '/apps/kuaizhizao/equipment-management/tool-maintenances',
   tool_calibration_attachments: '/apps/kuaizhizao/equipment-management/tool-calibrations',
-  batching_order_attachments: '/apps/kuaizhizao/warehouse-management/batching-center',
+  batching_order_attachments: '/apps/kuaizhizao/warehouse-management/line-side-prep',
   purchase_receipt_attachments: '/apps/kuaizhizao/warehouse-management/inbound',
   finished_goods_receipt_attachments: '/apps/kuaizhizao/warehouse-management/inbound',
   semi_finished_goods_receipt_attachments: '/apps/kuaizhizao/warehouse-management/inbound',

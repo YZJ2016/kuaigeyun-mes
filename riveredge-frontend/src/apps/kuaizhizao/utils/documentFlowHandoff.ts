@@ -35,6 +35,15 @@ import {
 import { draftPurchaseOrdersFromDemandComputationItems } from '../services/purchase';
 import { warehouseApi } from '../services/production';
 import {
+  warehouseApi as warehouseExecutionApi,
+  type SalesDeliveryOrderPullLine,
+} from '../services/warehouse-execution';
+import {
+  SALES_OUTBOUND_LIST_PATH,
+  salesDeliveryCreatePath,
+} from '../pages/warehouse-management/outbound/outboundPaths';
+import type { SalesDeliveryCreateDraft } from '../pages/warehouse-management/outbound/SalesDeliveryCreateModal';
+import {
   draftSalesOrderToPurchaseOrders,
   draftSalesOrderToPurchaseRequisition,
   type PushSalesOrderToPurchaseRequest,
@@ -490,6 +499,22 @@ export function getPoHandoffQueueSummary(): PoHandoffQueueSummary | null {
 
 export function clearPoHandoffDraftQueue(): void {
   stashPoHandoffDraftQueue([]);
+}
+
+/**
+ * 切换组织时清掉所有组织名下的转单草稿队列。
+ * 队列键含组织身份，而切组织时调用方已完成换票，按当前身份清不到上一家的键；
+ * 这里按前缀清，保证上一组织的待下推草稿不再残留。
+ */
+export function clearAllPoHandoffDraftQueues(): void {
+  if (typeof sessionStorage === 'undefined') return;
+  const prefix = `${PO_HANDOFF_QUEUE_KEY}:`;
+  const keys: string[] = [];
+  for (let i = 0; i < sessionStorage.length; i += 1) {
+    const key = sessionStorage.key(i);
+    if (key && key.startsWith(prefix)) keys.push(key);
+  }
+  keys.forEach((key) => sessionStorage.removeItem(key));
 }
 
 export function markPoHandoffDraftFailed(currentSearch?: string): void {
@@ -1195,6 +1220,15 @@ export function consumeDemandComputationToWorkOrderHandoff(
   }
 }
 
+/** 切换组织时清掉未消费的需求计算→工单交接（键不含组织身份）。 */
+export function clearDemandComputationToWorkOrderHandoff(): void {
+  try {
+    sessionStorage.removeItem(DC_TO_WO_HANDOFF_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 /** 需求计算下推工单：在工单列表打开「从需求计算创建」预览（复杂录入，UniTab + 下游 Modal）。 */
 export function handoffDemandComputationToWorkOrderPull(
   navigate: NavigateFunction,
@@ -1288,4 +1322,132 @@ export function handoffSalesOrderToWorkOrderPull(
 ): void {
   if (!(salesOrderId > 0)) return;
   navigate(`${WORK_ORDERS_LIST}?pullFromSalesOrderId=${salesOrderId}`);
+}
+
+/** 销售订单可出库明细接口单次上限（与后端 le=200 一致）。 */
+const SALES_ORDER_DELIVERY_PULL_PAGE_SIZE = 200;
+
+/**
+ * 销售订单→销售出库：确认后把勾选明细灌入销售出库新建草稿并打开；
+ * 仓库、数量、备注在草稿里填写，保存才生成出库单。
+ * 可出库明细超过 200 行时分页取全，单次请求仍不超过 200。
+ */
+export async function handoffSalesOrderToSalesDeliveryCreate(
+  navigate: NavigateFunction,
+  salesOrderId: number,
+  selectedItemIds: number[],
+): Promise<boolean> {
+  const wanted = new Set(
+    selectedItemIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0),
+  );
+  if (!wanted.size || !(salesOrderId > 0)) return false;
+  const rows: SalesDeliveryOrderPullLine[] = [];
+  const seen = new Set<number>();
+  let skip = 0;
+  for (;;) {
+    const res = await warehouseExecutionApi.salesDelivery.listSalesOrderPullLines({
+      skip,
+      limit: SALES_ORDER_DELIVERY_PULL_PAGE_SIZE,
+      sales_order_id: salesOrderId,
+      pullable_only: true,
+    });
+    const page = Array.isArray(res?.data) ? res.data : [];
+    for (const row of page) {
+      const id = Number(row.id);
+      if (wanted.has(id) && !seen.has(id)) {
+        seen.add(id);
+        rows.push(row);
+      }
+    }
+    if (seen.size >= wanted.size) break;
+    const total = Number(res?.total ?? 0);
+    skip += page.length;
+    if (!page.length || skip >= total) break;
+  }
+  if (!rows.length) return false;
+  const headerRow = rows[0]!;
+  const headerCustomerOrderNo = rows.reduce<string>((acc, row) => {
+    if (acc) return acc;
+    const lineNo = row.customer_order_no != null ? String(row.customer_order_no).trim() : '';
+    return lineNo || acc;
+  }, '');
+  const items: Array<Record<string, unknown>> = [];
+  for (const row of rows) {
+    const id = Number(row.id);
+    const qty = Number(row.remaining_quantity ?? 0);
+    if (!Number.isFinite(id) || id <= 0 || !(qty > 0)) continue;
+    items.push({
+      sales_order_item_id: id,
+      material_id: row.material_id,
+      material_code: row.material_code,
+      material_name: row.material_name,
+      material_spec: row.material_spec,
+      material_model:
+        row.material_model != null ? String(row.material_model).trim() || undefined : undefined,
+      partner_material_code:
+        row.partner_material_code != null ? String(row.partner_material_code).trim() || '' : '',
+      partner_material_name:
+        row.partner_material_name != null ? String(row.partner_material_name).trim() || '' : '',
+      material_unit: row.unit,
+      delivery_quantity: qty,
+      unit_price: Number(row.unit_price ?? 0),
+      tax_rate: Number(row.tax_rate ?? 0),
+      is_gift: row.is_gift ?? undefined,
+      gift_ref_unit_price: row.gift_ref_unit_price ?? undefined,
+      variant_attributes: row.variant_attributes ?? undefined,
+      warehouse_id:
+        row.warehouse_id != null && Number(row.warehouse_id) > 0
+          ? Number(row.warehouse_id)
+          : undefined,
+      warehouse_name: row.warehouse_name ?? undefined,
+      notes: row.line_notes ?? undefined,
+      customer_order_no:
+        (row.customer_order_no != null && String(row.customer_order_no).trim()) ||
+        headerCustomerOrderNo ||
+        undefined,
+    });
+  }
+  if (!items.length) return false;
+  const orderIds = [...new Set(rows.map((row) => Number(row.sales_order_id)).filter((id) => id > 0))];
+  const orderCodes = [
+    ...new Set(rows.map((row) => String(row.order_code ?? '').trim()).filter(Boolean)),
+  ];
+  const draft: SalesDeliveryCreateDraft = {
+    salesOrderId: orderIds.length === 1 ? orderIds[0] : null,
+    salesOrderCode: orderCodes.length === 1 ? orderCodes[0] : '',
+    customerOrderNo: headerCustomerOrderNo || undefined,
+    customerId: headerRow?.customer_id,
+    customerName: headerRow?.customer_name,
+    customerContact:
+      headerRow?.customer_contact != null ? String(headerRow.customer_contact) : undefined,
+    customerPhone:
+      headerRow?.customer_phone != null ? String(headerRow.customer_phone) : undefined,
+    revenueRecognition:
+      headerRow?.revenue_recognition != null ? String(headerRow.revenue_recognition) : undefined,
+    currencyCode: headerRow?.currency_code != null ? String(headerRow.currency_code) : undefined,
+    exchangeRate:
+      headerRow?.exchange_rate != null ? Number(headerRow.exchange_rate) : undefined,
+    shippingAddress:
+      headerRow?.shipping_address != null ? String(headerRow.shipping_address) : undefined,
+    shippingMethod:
+      headerRow?.shipping_method != null ? String(headerRow.shipping_method) : undefined,
+    paymentMethodCode:
+      (headerRow as Record<string, unknown> | undefined)?.payment_method_code != null
+        ? String((headerRow as Record<string, unknown>).payment_method_code)
+        : undefined,
+    paymentWirePercent:
+      (headerRow as Record<string, unknown> | undefined)?.payment_wire_percent != null
+        ? Number((headerRow as Record<string, unknown>).payment_wire_percent)
+        : undefined,
+    paymentAcceptancePercent:
+      (headerRow as Record<string, unknown> | undefined)?.payment_acceptance_percent != null
+        ? Number((headerRow as Record<string, unknown>).payment_acceptance_percent)
+        : undefined,
+    priceType: headerRow?.price_type,
+    items,
+  };
+  navigate(salesDeliveryCreatePath(SALES_OUTBOUND_LIST_PATH), {
+    state: { salesDeliveryCreateDraft: draft },
+  });
+  return true;
 }

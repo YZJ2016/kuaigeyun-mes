@@ -1035,7 +1035,6 @@ const SettlementPage: React.FC = () => {
 
   const receivableSettlement = (
     <>
-      <Alert type="info" showIcon style={{ marginBottom: 16 }} title={t(`${P}.arAlertExtended`)} />
       {focusReceiptCode ? (
         <Alert
           type="warning"
@@ -1184,7 +1183,6 @@ const SettlementPage: React.FC = () => {
 
   const payableSettlement = (
     <>
-      <Alert type="info" showIcon style={{ marginBottom: 16 }} title={t(`${P}.apAlertExtended`)} />
       {focusPaymentCode ? (
         <Alert
           type="warning"

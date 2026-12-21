@@ -71,6 +71,10 @@ from apps.kuaiconnect.services.document_push.kingdee_stocktaking_deficit_push_se
     TARGET_PROFILE as ST_DEFICIT_KD_PROFILE,
     KingdeeStocktakingDeficitPushService,
 )
+from apps.kuaiconnect.services.document_push.kingdee_inventory_transfer_push_service import (
+    TARGET_PROFILE as IT_KD_PROFILE,
+    KingdeeInventoryTransferPushService,
+)
 from apps.kuaiconnect.services.document_push.kingdee_sales_delivery_push_service import (
     TARGET_PROFILE as SD_KD_PROFILE,
     KingdeeSalesDeliveryPushService,
@@ -103,6 +107,7 @@ SUPPORTED_PROFILES: Set[Tuple[str, str]] = {
     ("production_picking", PP_KD_PROFILE),
     ("stocktaking", ST_SURPLUS_KD_PROFILE),
     ("stocktaking", ST_DEFICIT_KD_PROFILE),
+    ("inventory_transfer", IT_KD_PROFILE),
     ("material_batch", INV_KD_PROFILE),
     ("material", MAT_KD_PROFILE),
     ("engineering_bom", BOM_KD_PROFILE),
@@ -122,6 +127,7 @@ _SOURCE_CONFIG_CATEGORY: Dict[str, str] = {
     "finished_goods_receipt": "warehouse",
     "production_picking": "warehouse",
     "stocktaking": "warehouse",
+    "inventory_transfer": "warehouse",
     "material_batch": "warehouse",
     "material": "master_data",
     "engineering_bom": "master_data",
@@ -551,6 +557,34 @@ async def _handle_stocktaking_deficit_kingdee(
     return result
 
 
+async def _handle_inventory_transfer_kingdee(
+    *,
+    tenant_id: int,
+    acting_user_id: int,
+    source_id: int,
+    connection_code: Optional[str],
+    save_api_uuid: Optional[str],
+    dry_run: bool,
+    **_: Any,
+) -> Dict[str, Any]:
+    result = await KingdeeInventoryTransferPushService().push_inventory_transfer(
+        tenant_id=tenant_id,
+        transfer_id=int(source_id),
+        acting_user_id=acting_user_id,
+        connection_code=connection_code,
+        save_api_uuid=save_api_uuid,
+        dry_run=dry_run,
+    )
+    if result is None:
+        return _disabled_result(
+            source_type="inventory_transfer",
+            source_id=source_id,
+            target_profile=IT_KD_PROFILE,
+            message="金蝶直接调拨推送未启用或调拨单不存在",
+        )
+    return result
+
+
 async def _handle_material_batch_kingdee(
     *,
     tenant_id: int,
@@ -683,6 +717,7 @@ def ensure_default_push_handlers_registered() -> None:
     register_push_handler("production_picking", PP_KD_PROFILE, _handle_production_picking_kingdee)
     register_push_handler("stocktaking", ST_SURPLUS_KD_PROFILE, _handle_stocktaking_surplus_kingdee)
     register_push_handler("stocktaking", ST_DEFICIT_KD_PROFILE, _handle_stocktaking_deficit_kingdee)
+    register_push_handler("inventory_transfer", IT_KD_PROFILE, _handle_inventory_transfer_kingdee)
     register_push_handler("material_batch", INV_KD_PROFILE, _handle_material_batch_kingdee)
     register_push_handler("material", MAT_KD_PROFILE, _handle_material_kingdee)
     register_push_handler("engineering_bom", BOM_KD_PROFILE, _handle_engineering_bom_kingdee)

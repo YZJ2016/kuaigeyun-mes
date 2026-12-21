@@ -26,6 +26,10 @@ class SalesForecast(BaseModel):
     forecast_type = fields.CharField(max_length=20, default="MTS", description="预测类型")
     forecast_period = fields.CharField(max_length=20, description="预测周期")
 
+    # 客户
+    customer_id = fields.IntField(null=True, description="客户ID")
+    customer_name = fields.CharField(max_length=200, null=True, description="客户名称")
+
     # 时间范围
     start_date = fields.DateField(description="预测开始日期")
     end_date = fields.DateField(description="预测结束日期")

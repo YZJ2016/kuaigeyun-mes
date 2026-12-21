@@ -76,6 +76,24 @@ def _payee_account_missing(values: Dict[str, Any]) -> bool:
     return not any(str(values.get(key) or "").strip() for key in _PAYEE_ACCOUNT_KEYS)
 
 
+def _normalize_buyer_name_snapshot(value: Any) -> Optional[str]:
+    """采购员姓名快照：前端把选项对象序列化成 '[object Object]' 时视为未填，按采购员编号解析。"""
+    name = str(value or "").strip()
+    if not name or name.lower() == "[object object]":
+        return None
+    return name
+
+
+async def _resolve_buyer_name_by_id(tenant_id: int, buyer_id: Any) -> str:
+    """按本租户人员解析采购员姓名（full_name 优先，否则 username）。"""
+    from infra.services.user_service import UserService
+
+    user = await UserService().get_user_by_id(int(buyer_id), tenant_id=tenant_id)
+    if not user:
+        raise ValidationError(f"采购员不存在: {buyer_id}")
+    return getattr(user, "full_name", None) or user.username
+
+
 async def _supplier_default_payee_account(tenant_id: int, supplier_id: int) -> Dict[str, str]:
     """供应商主数据登记的默认结算账户，申请没填收款账户时在写路径带入；没有或三要素不齐返回空。"""
     from apps.master_data.models.supplier import Supplier
@@ -383,17 +401,12 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
         buyer_id = data.buyer_id
         if buyer_id is None and source_buyer is not None:
             buyer_id = source_buyer[0]
-        buyer_name = str(data.buyer_name or "").strip() or None
+        buyer_name = _normalize_buyer_name_snapshot(data.buyer_name)
         if buyer_id is not None and not buyer_name:
             if source_buyer is not None and source_buyer[0] == int(buyer_id):
                 buyer_name = source_buyer[1]
             if not buyer_name:
-                from infra.services.user_service import UserService
-
-                user = await UserService().get_user_by_id(int(buyer_id), tenant_id=tenant_id)
-                if not user:
-                    raise ValidationError(f"采购员不存在: {buyer_id}")
-                buyer_name = getattr(user, "full_name", None) or user.username
+                buyer_name = await _resolve_buyer_name_by_id(tenant_id, buyer_id)
 
         bank_account_id = data.bank_account_id
         if bank_account_id is None and any(
@@ -741,6 +754,17 @@ class PaymentApplicationService(AppBaseService[PaymentApplication]):
             dump["invoice_status"] = self._coerce_invoice_status(
                 dump["invoice_status"], allow_default=False
             )
+        if "buyer_name" in dump:
+            normalized_buyer_name = _normalize_buyer_name_snapshot(dump.get("buyer_name"))
+            if normalized_buyer_name is not None:
+                dump["buyer_name"] = normalized_buyer_name
+            else:
+                merged_buyer_id = dump.get("buyer_id", app.buyer_id)
+                dump["buyer_name"] = (
+                    await _resolve_buyer_name_by_id(tenant_id, merged_buyer_id)
+                    if merged_buyer_id
+                    else None
+                )
         merged_dept_id = dump.get("department_id", app.department_id)
         merged_dept_name = dump.get("department_name", app.department_name)
         dept_id, dept_name = _assert_payment_application_department(

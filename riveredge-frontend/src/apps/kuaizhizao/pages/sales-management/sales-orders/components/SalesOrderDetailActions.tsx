@@ -42,7 +42,6 @@ import {
   previewPushSalesOrderToShipmentNotice,
   previewPushSalesOrderToWorkOrder,
   pushSalesOrderToComputation,
-  pushSalesOrderToDelivery,
   pushSalesOrderToInvoice,
   pushSalesOrderToPrepayment,
   pushSalesOrderToSalesReturn,
@@ -61,6 +60,7 @@ import {
 import {
   handoffSalesOrderToPurchaseOrderCreate,
   handoffSalesOrderToPurchaseRequisitionCreate,
+  handoffSalesOrderToSalesDeliveryCreate,
 } from '../../../../utils/documentFlowHandoff';
 
 type PreviewRow = PushPreviewResponse['items'][number] & {
@@ -496,14 +496,15 @@ export function SalesOrderDetailActions({
           resolveKuaizhizaoDocumentAction(t, 'sales_delivery.pull_from_sales_order').label,
           () => previewPushSalesOrderToDelivery(orderId),
           false,
-          async (_preview, ids, quantities, previewRows) => {
-            const warehouses = lineWarehouses(ids, previewRows, 'app.kuaizhizao.salesOrder.pushShipmentSelectLineWarehouse');
-            if (!warehouses) throw new Error(t('app.kuaizhizao.salesOrder.pushFailed'));
-            await pushSalesOrderToDelivery(orderId, {
-              delivery_quantities: quantities,
-              line_warehouses: warehouses,
-            });
-            messageApi.success(t('app.kuaizhizao.salesOrder.deliveryCreated'));
+          async (_preview, ids) => {
+            // 只勾选明细：确认后打开销售出库草稿，仓库/数量/备注在草稿里填，保存才生成出库单
+            const opened = await handoffSalesOrderToSalesDeliveryCreate(navigate, orderId, ids);
+            if (!opened) throw new Error(t('app.kuaizhizao.salesOrder.pushFailed'));
+            messageApi.success(
+              t('app.kuaizhizao.documentFlow.openedDownstreamCreate', {
+                target: resolveKuaizhizaoDocumentAction(t, 'sales_delivery.pull_from_sales_order').targetLabel,
+              }),
+            );
           },
         ),
       }),

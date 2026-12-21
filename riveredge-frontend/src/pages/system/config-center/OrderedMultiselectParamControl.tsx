@@ -38,6 +38,15 @@ export const OrderedMultiselectParamControl: React.FC<OrderedMultiselectParamCon
   const optionValues = useMemo(() => options.map((o) => o.value), [options]);
   const orderedValues = useMemo(() => normalizePartnerPriceSourceFormValue(value), [value]);
 
+  // 展示顺序即优先级顺序：勾选值按 orderedValues 排，未勾选项按声明顺序追加在后。
+  const displayValues = useMemo(
+    () => [
+      ...orderedValues,
+      ...optionValues.filter((key) => !orderedValues.includes(key)),
+    ],
+    [orderedValues, optionValues],
+  );
+
   const labelByValue = useMemo(() => {
     const map = new Map<string, string>();
     for (const opt of options) {
@@ -71,7 +80,7 @@ export const OrderedMultiselectParamControl: React.FC<OrderedMultiselectParamCon
 
   return (
     <Space direction="vertical" size={4} style={{ minWidth: 200, maxWidth: 320 }}>
-      {optionValues.map((key) => {
+      {displayValues.map((key) => {
         const enabled = orderedValues.includes(key);
         const idx = orderedValues.indexOf(key);
         return (

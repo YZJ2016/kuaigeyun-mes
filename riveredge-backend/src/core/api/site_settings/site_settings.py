@@ -222,6 +222,8 @@ async def get_settings(
     if tenant:
         merged_settings["tenant_domain"] = tenant.domain
         merged_settings["show_pro_badge"] = bool(tenant.show_pro_badge)
+        # spec 380：右下角悬浮按钮开关存放在组织表 settings，经站点设置下发给当前组织成员
+        merged_settings["float_button_enabled"] = bool((tenant.settings or {}).get("float_button_enabled", False))
     merged_settings = mask_integrations_for_response(merged_settings)
     merged_settings = mask_company_seal_for_response(
         merged_settings,
@@ -260,6 +262,8 @@ async def update_settings(
     # 组织表真源字段，禁止写回 site_settings JSON
     tenant_domain = settings_payload.pop("tenant_domain", None)
     settings_payload.pop("show_pro_badge", None)
+    # 悬浮按钮开关真源是组织表 settings（编辑组织维护），禁止经站点设置写回
+    settings_payload.pop("float_button_enabled", None)
     current_tenant = await Tenant.get_or_none(id=tenant_id)
     if not current_tenant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="当前组织不存在")
@@ -327,6 +331,7 @@ async def update_settings(
     if tenant:
         merged_settings["tenant_domain"] = tenant.domain
         merged_settings["show_pro_badge"] = bool(tenant.show_pro_badge)
+        merged_settings["float_button_enabled"] = bool((tenant.settings or {}).get("float_button_enabled", False))
     merged_settings = mask_integrations_for_response(merged_settings)
     merged_settings = mask_company_seal_for_response(
         merged_settings,

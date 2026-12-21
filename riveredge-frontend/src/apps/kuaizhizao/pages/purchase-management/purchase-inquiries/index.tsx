@@ -8,7 +8,7 @@ import { rowActionKind } from '../../../../../components/uni-action';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormDatePicker, ProFormDigit, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
 import { App, Button, Checkbox, Col, DatePicker, Descriptions, Empty, Form, Input, InputNumber, Modal, Row, Select, Space, Spin, Switch, Table, Tag, Tooltip, Typography, Alert } from 'antd';
-import { ArrowLeftOutlined, CheckOutlined, EditOutlined, FormOutlined, PlusOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, ArrowLeftOutlined, CheckOutlined, EditOutlined, FormOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { DictionarySelect } from '../../../../../components/dictionary-select';
 import { UniDropdown } from '../../../../../components/uni-dropdown';
@@ -2740,7 +2740,7 @@ const PurchaseInquiriesPage: React.FC = () => {
         toolBarActionsAfterDelete={
           demandPartyPerms.canRead
             ? [
-                <Button key="purchase-demand-parties" onClick={() => setDemandPartyOpen(true)}>
+                <Button key="purchase-demand-parties" icon={<ApartmentOutlined />} onClick={() => setDemandPartyOpen(true)}>
                   {t('app.kuaizhizao.menu.purchase-management.purchase-demand-parties')}
                 </Button>,
               ]

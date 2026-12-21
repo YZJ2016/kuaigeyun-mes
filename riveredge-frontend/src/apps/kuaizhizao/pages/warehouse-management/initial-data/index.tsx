@@ -1,32 +1,35 @@
 /**
- * 期初数据导入页面（SME 向导：快照、分步门禁、错误反馈、进度持久化）
+ * 期初数据页（三个页签列表 + 顶部结算时点/计划上线日）
+ *
+ * 不再使用步骤向导：顶部统一设置库存结算时点，旁边可直接修改计划上线日（选完即保存）；
+ * 下方「期初库存 / 期初在制品 / 期初应收应付」三个页签各为一张已导入单据列表，
+ * 页签主按钮分别触发对应导入，导入后列表刷新。期初库存列表显示「已记入即时库存」，
+ * 未记满的行标黄并提示用同一个结算时点重新导入补记。
  */
 
-import React, { useState, Suspense, lazy, useCallback, useMemo } from 'react';
+import React, { useState, Suspense, lazy, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import {
   App,
-  Alert,
   Button,
   Card,
   DatePicker,
-  Divider,
   Drawer,
-  Modal,
   Space,
-  Steps,
   Table,
+  Tabs,
   Tooltip,
   Typography,
 } from 'antd';
+import type { ProColumns } from '@ant-design/pro-components';
 import { ListPageTemplate } from '../../../../../components/layout-templates';
 import { PAGE_SPACING } from '../../../../../components/layout-templates/constants';
+import { UniTable } from '../../../../../components/uni-table';
+import { MarkerTag } from '../../../../../constants/statusBadges';
+import { pickListSearchKeyword } from '../../../../../utils/tableQueryKey';
 import {
   DownloadOutlined,
   ImportOutlined,
-  CheckCircleOutlined,
-  LinkOutlined,
   QuestionCircleOutlined,
 } from '@ant-design/icons';
 
@@ -39,11 +42,14 @@ import {
   importInitialReceivablesPayables,
   getCountdown,
   patchWizardCountdown,
+  createOrUpdateCountdown,
+  listInitialDocuments,
+  type InitialDocumentStage,
+  type InitialDocumentItem,
   type InitialInventoryImportResponse,
 } from '../../../services/initial-data';
 import dayjs, { Dayjs } from 'dayjs';
 import { formatDateTime } from '../../../../../utils/format';
-import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import { importExcelMatrixInChunks } from '../../../../../utils/chunkedBulkImport';
 /** 与后端 header_map 一致的默认列（CSV 模板同步） */
 const INV_HEADER_KEYS = [
@@ -85,6 +91,7 @@ const AR_HEADER_KEYS = [
 function downloadCsvTemplate(headers: string[], filename: string) {
   const line = headers.map((h) => `"${String(h).replace(/"/g, '""')}"`).join(',');
   const blob = new Blob([`\uFEFF${line}\n`], { type: 'text/csv;charset=utf-8;' });
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -97,24 +104,22 @@ type ImportErr = { row: number; error: string };
 
 const InitialDataImportPage: React.FC = () => {
   const { t, i18n } = useTranslation();
-  const navigate = useNavigate();
   const { message: messageApi } = App.useApp();
-  const { Text, Paragraph, Title } = Typography;
+  const { Text, Paragraph } = Typography;
 
-  const [currentStep, setCurrentStep] = useState(0);
   const [snapshotTime, setSnapshotTime] = useState<Dayjs | null>(null);
   const [launchDate, setLaunchDate] = useState<Dayjs | null>(null);
+  const [activeTab, setActiveTab] = useState<InitialDocumentStage>('inventory');
   const [importVisible, setImportVisible] = useState(false);
   const [wipImportVisible, setWipImportVisible] = useState(false);
   const [receivablesPayablesImportVisible, setReceivablesPayablesImportVisible] = useState(false);
-  const [inventoryGatePassed, setInventoryGatePassed] = useState(false);
-  const [wipDone, setWipDone] = useState(false);
-  const [wipSkipped, setWipSkipped] = useState(false);
-  const [arDone, setArDone] = useState(false);
-  const [arSkipped, setArSkipped] = useState(false);
   const [errorDrawerOpen, setErrorDrawerOpen] = useState(false);
   const [lastErrors, setLastErrors] = useState<ImportErr[]>([]);
   const [lastImportLabel, setLastImportLabel] = useState('');
+
+  const invActionRef = useRef<any>(null);
+  const wipActionRef = useRef<any>(null);
+  const arActionRef = useRef<any>(null);
 
   const invHeaders = useMemo(
     () => INV_HEADER_KEYS.map((k) => t(k)).filter(Boolean),
@@ -182,46 +187,19 @@ const InitialDataImportPage: React.FC = () => {
     }
   }, []);
 
-  const hydrateFromProgress = useCallback((progress: Record<string, any> | undefined) => {
-    if (!progress) return;
-    const inv = progress.inventory;
-    const invOk = !!inv?.completed;
-    if (invOk) setInventoryGatePassed(true);
-
-    const wip = progress.wip;
-    let wipOk = false;
-    if (wip?.completed) {
-      wipOk = true;
-      if (wip.status === 'skipped') {
-        setWipSkipped(true);
-        setWipDone(false);
-      } else {
-        setWipDone(true);
-        setWipSkipped(false);
-      }
+  /** 计划上线日选择即保存；保存为所选日期当天 23:59 */
+  const persistLaunchDate = useCallback(async (d: Dayjs | null) => {
+    setLaunchDate(d);
+    if (!d) return;
+    try {
+      await createOrUpdateCountdown(
+        d.hour(23).minute(59).second(0).format('YYYY-MM-DD HH:mm:ss')
+      );
+      messageApi.success(t('app.kuaizhizao.initialData.launchDateSaved'));
+    } catch (e: any) {
+      messageApi.error(e?.message || t('app.kuaizhizao.initialData.launchDateSaveFailed'));
     }
-
-    const ar = progress.receivables_payables;
-    let arOk = false;
-    if (ar?.completed) {
-      arOk = true;
-      if (ar.status === 'skipped') {
-        setArSkipped(true);
-        setArDone(false);
-      } else {
-        setArDone(true);
-        setArSkipped(false);
-      }
-    }
-
-    const wiz = progress.wizard;
-    let s =
-      wiz && typeof wiz.current_step === 'number' ? Math.max(0, Math.min(3, wiz.current_step)) : 0;
-    if (!invOk && s > 0) s = 0;
-    if (!wipOk && s > 1) s = 1;
-    if (!arOk && s > 2) s = 2;
-    setCurrentStep(s);
-  }, []);
+  }, [messageApi, t]);
 
   const loadCountdown = useCallback(async () => {
     try {
@@ -236,11 +214,10 @@ const InitialDataImportPage: React.FC = () => {
       } else {
         setSnapshotTime(dayjs().subtract(1, 'day').hour(23).minute(59).second(0));
       }
-      hydrateFromProgress(data.progress);
     } catch (e) {
       console.error(e);
     }
-  }, [hydrateFromProgress]);
+  }, []);
 
   React.useEffect(() => {
     loadCountdown();
@@ -287,6 +264,27 @@ const InitialDataImportPage: React.FC = () => {
     }
   };
 
+  const reportImportResult = (
+    label: string,
+    okKey: string,
+    result: InitialInventoryImportResponse,
+  ): boolean => {
+    showImportErrors(label, result);
+    if (result.failure_count === 0 && result.success_count > 0) {
+      messageApi.success(t(okKey, { n: result.success_count }));
+      return true;
+    }
+    if (result.failure_count > 0) {
+      messageApi.warning(
+        t('app.kuaizhizao.initialData.importPartial', {
+          ok: result.success_count,
+          bad: result.failure_count,
+        })
+      );
+    }
+    return false;
+  };
+
   const handleImportReceivablesPayables = async (data: any[][]) => {
     const snap = snapshotIso();
     const result = await runInitialMatrixImport(
@@ -295,26 +293,15 @@ const InitialDataImportPage: React.FC = () => {
       (matrix) => importInitialReceivablesPayables(matrix, snap),
     );
     if (!result) return;
-    showImportErrors(t('app.kuaizhizao.initialData.importArTitle'), result);
-    if (result.failure_count === 0 && result.success_count > 0) {
-      messageApi.success(
-        t('app.kuaizhizao.initialData.importArOk', { n: result.success_count })
-      );
+    const ok = reportImportResult(
+      t('app.kuaizhizao.initialData.importArTitle'),
+      'app.kuaizhizao.initialData.importArOk',
+      result,
+    );
+    if (ok) {
       setReceivablesPayablesImportVisible(false);
-      setArDone(true);
-      setArSkipped(false);
-      await patchWizardCountdown({
-        stage: 'receivables_payables',
-        stage_status: 'completed',
-        wizard_step: 2,
-      });
-    } else if (result.failure_count > 0) {
-      messageApi.warning(
-        t('app.kuaizhizao.initialData.importPartial', {
-          ok: result.success_count,
-          bad: result.failure_count,
-        })
-      );
+      arActionRef.current?.reload();
+      await patchWizardCountdown({ stage: 'receivables_payables', stage_status: 'completed' });
     }
   };
 
@@ -326,22 +313,15 @@ const InitialDataImportPage: React.FC = () => {
       (matrix) => importInitialWIP(matrix, snap),
     );
     if (!result) return;
-    showImportErrors(t('app.kuaizhizao.initialData.importWipTitle'), result);
-    if (result.failure_count === 0 && result.success_count > 0) {
-      messageApi.success(
-        t('app.kuaizhizao.initialData.importWipOk', { n: result.success_count })
-      );
+    const ok = reportImportResult(
+      t('app.kuaizhizao.initialData.importWipTitle'),
+      'app.kuaizhizao.initialData.importWipOk',
+      result,
+    );
+    if (ok) {
       setWipImportVisible(false);
-      setWipDone(true);
-      setWipSkipped(false);
-      await patchWizardCountdown({ stage: 'wip', stage_status: 'completed', wizard_step: 1 });
-    } else if (result.failure_count > 0) {
-      messageApi.warning(
-        t('app.kuaizhizao.initialData.importPartial', {
-          ok: result.success_count,
-          bad: result.failure_count,
-        })
-      );
+      wipActionRef.current?.reload();
+      await patchWizardCountdown({ stage: 'wip', stage_status: 'completed' });
     }
   };
 
@@ -353,93 +333,16 @@ const InitialDataImportPage: React.FC = () => {
       (matrix) => importInitialInventory(matrix, snap),
     );
     if (!result) return;
-    showImportErrors(t('app.kuaizhizao.initialData.importInvTitle'), result);
-    if (result.failure_count === 0 && result.success_count > 0) {
-      messageApi.success(
-        t('app.kuaizhizao.initialData.importInvOk', { n: result.success_count })
-      );
+    const ok = reportImportResult(
+      t('app.kuaizhizao.initialData.importInvTitle'),
+      'app.kuaizhizao.initialData.importInvOk',
+      result,
+    );
+    if (ok) {
       setImportVisible(false);
-      setInventoryGatePassed(true);
-      await patchWizardCountdown({ stage: 'inventory', stage_status: 'completed', wizard_step: 0 });
-    } else if (result.failure_count > 0) {
-      messageApi.warning(
-        t('app.kuaizhizao.initialData.importPartial', {
-          ok: result.success_count,
-          bad: result.failure_count,
-        })
-      );
+      invActionRef.current?.reload();
+      await patchWizardCountdown({ stage: 'inventory', stage_status: 'completed' });
     }
-  };
-
-  const canGoNext = useMemo(() => {
-    if (currentStep === 0) return inventoryGatePassed;
-    if (currentStep === 1) return wipDone || wipSkipped;
-    if (currentStep === 2) return arDone || arSkipped;
-    return false;
-  }, [currentStep, inventoryGatePassed, wipDone, wipSkipped, arDone, arSkipped]);
-
-  const nextDisabledHint = useMemo(() => {
-    if (canGoNext || currentStep >= 3) return '';
-    if (currentStep === 0) return t('app.kuaizhizao.initialData.nextHintNeedInventory');
-    if (currentStep === 1) return t('app.kuaizhizao.initialData.nextHintNeedWip');
-    return t('app.kuaizhizao.initialData.nextHintNeedAr');
-  }, [canGoNext, currentStep, t]);
-
-  const snapshotAfterLaunch =
-    launchDate &&
-    snapshotTime &&
-    snapshotTime.isAfter(dayjs(launchDate).endOf('day'));
-
-  const handleNext = async () => {
-    if (!canGoNext || currentStep >= 3) return;
-    const next = currentStep + 1;
-    try {
-      await patchWizardCountdown({ wizard_step: next });
-    } catch {
-      /* ignore */
-    }
-    setCurrentStep(next);
-  };
-
-  const handlePrev = async () => {
-    if (currentStep <= 0) return;
-    const prev = currentStep - 1;
-    try {
-      await patchWizardCountdown({ wizard_step: prev });
-    } catch {
-      /* ignore */
-    }
-    setCurrentStep(prev);
-  };
-
-  const skipWip = async () => {
-    setWipSkipped(true);
-    setWipDone(false);
-    try {
-      await patchWizardCountdown({
-        stage: 'wip',
-        stage_status: 'skipped',
-        wizard_step: 1,
-      });
-    } catch {
-      /* ignore */
-    }
-    messageApi.info(t('app.kuaizhizao.initialData.skippedWip'));
-  };
-
-  const skipAr = async () => {
-    setArSkipped(true);
-    setArDone(false);
-    try {
-      await patchWizardCountdown({
-        stage: 'receivables_payables',
-        stage_status: 'skipped',
-        wizard_step: 2,
-      });
-    } catch {
-      /* ignore */
-    }
-    messageApi.info(t('app.kuaizhizao.initialData.skippedAr'));
   };
 
   const copyErrors = () => {
@@ -465,268 +368,332 @@ const InitialDataImportPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const steps = [
-    {
-      title: t('app.kuaizhizao.initialData.stepInventory'),
-      content: t('app.kuaizhizao.initialData.stepInventoryDesc'),
-    },
-    {
-      title: t('app.kuaizhizao.initialData.stepWip'),
-      content: t('app.kuaizhizao.initialData.stepWipDesc'),
-    },
-    {
-      title: t('app.kuaizhizao.initialData.stepAr'),
-      content: t('app.kuaizhizao.initialData.stepArDesc'),
-    },
-    {
-      title: t('app.kuaizhizao.initialData.stepDone'),
-      content: t('app.kuaizhizao.initialData.stepDoneDesc'),
-    },
-  ];
+  const makeListRequest = useCallback(
+    (stage: InitialDocumentStage) =>
+      async (
+        params: any,
+        _sort: any,
+        _filter: any,
+        searchFormValues?: Record<string, any>,
+      ) => {
+        try {
+          const res = await listInitialDocuments(
+            stage,
+            pickListSearchKeyword(searchFormValues),
+            params.current || 1,
+            params.pageSize || 20,
+          );
+          return { data: res.items || [], total: res.total || 0, success: true };
+        } catch (error: any) {
+          messageApi.error(error?.message || t('app.kuaizhizao.initialData.listLoadFailed'));
+          return { data: [], total: 0, success: false };
+        }
+      },
+    [messageApi, t],
+  );
 
-  const renderStepContent = () => {
-    if (currentStep === 0) {
-      return (
-        <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-          <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            {t('app.kuaizhizao.initialData.pageIntro')}
-          </Paragraph>
+  const inventoryColumns = useMemo<ProColumns<InitialDocumentItem>[]>(
+    () => [
+      {
+        title: t('app.kuaizhizao.initialData.colDocCode'),
+        dataIndex: 'code',
+        width: 200,
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colWarehouse'),
+        dataIndex: 'warehouse_name',
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colQuantity'),
+        dataIndex: 'total_quantity',
+        width: 120,
+        align: 'right',
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colAmount'),
+        dataIndex: 'total_amount',
+        width: 140,
+        align: 'right',
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colReceiptTime'),
+        dataIndex: 'receipt_time',
+        width: 170,
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colStockPosted'),
+        dataIndex: 'stock_posted',
+        width: 150,
+        search: false,
+        render: (_, row) =>
+          row.stock_posted ? (
+            <MarkerTag color="success">
+              {t('app.kuaizhizao.initialData.stockPosted')}
+            </MarkerTag>
+          ) : (
+            <Tooltip title={t('app.kuaizhizao.initialData.stockPendingHint')}>
+              <MarkerTag color="warning">
+                {t('app.kuaizhizao.initialData.stockPending', {
+                  posted: row.posted_count ?? 0,
+                  total: row.item_count ?? 0,
+                })}
+              </MarkerTag>
+            </Tooltip>
+          ),
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colStatus'),
+        dataIndex: 'status',
+        width: 90,
+        search: false,
+      },
+    ],
+    [t],
+  );
 
-          <Card size="small" styles={{ body: { padding: 16 } }}>
-            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-              <Space size={6} align="center" wrap>
-                <Title level={5} style={{ margin: 0, fontSize: 15 }}>
-                  {t('app.kuaizhizao.initialData.cardPrepTitle')}
-                </Title>
-                <Tooltip title={<span style={{ whiteSpace: 'pre-wrap' }}>{t('app.kuaizhizao.initialData.checklistHintShort')}</span>}>
-                  <QuestionCircleOutlined style={{ color: 'var(--ant-color-text-tertiary)' }} />
-                </Tooltip>
-              </Space>
-              <Paragraph type="secondary" style={{ marginBottom: 0, fontSize: 13 }}>
-                {t('app.kuaizhizao.initialData.checklistHint')}
-              </Paragraph>
-              <Space wrap size={12}>
-                <Card
-                  size="small"
-                  hoverable
-                  style={{ width: 168, maxWidth: '100%' }}
-                  styles={{ body: { padding: '10px 14px' } }}
-                  onClick={() => navigate('/apps/master-data/materials')}
-                >
-                  <Space size={8} align="center">
-                    <LinkOutlined style={{ color: 'var(--ant-color-primary)' }} />
-                    <Text>{t('app.kuaizhizao.initialData.linkMaterials')}</Text>
-                  </Space>
-                </Card>
-                <Card
-                  size="small"
-                  hoverable
-                  style={{ width: 168, maxWidth: '100%' }}
-                  styles={{ body: { padding: '10px 14px' } }}
-                  onClick={() => navigate('/apps/master-data/warehouse/warehouses')}
-                >
-                  <Space size={8} align="center">
-                    <LinkOutlined style={{ color: 'var(--ant-color-primary)' }} />
-                    <Text>{t('app.kuaizhizao.initialData.linkWarehouses')}</Text>
-                  </Space>
-                </Card>
-              </Space>
-            </Space>
-          </Card>
+  const wipColumns = useMemo<ProColumns<InitialDocumentItem>[]>(
+    () => [
+      {
+        title: t('app.kuaizhizao.initialData.colDocCode'),
+        dataIndex: 'code',
+        width: 200,
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colDocName'),
+        dataIndex: 'name',
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colQuantity'),
+        dataIndex: 'quantity',
+        width: 120,
+        align: 'right',
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colWorkshop'),
+        dataIndex: 'workshop_name',
+        width: 140,
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colStartDate'),
+        dataIndex: 'actual_start_date',
+        width: 170,
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colStatus'),
+        dataIndex: 'status',
+        width: 90,
+        search: false,
+      },
+    ],
+    [t],
+  );
 
-          {launchDate ? (
-            <Text type="secondary">
-              <Text strong>{t('app.kuaizhizao.initialData.launchDateShort')}</Text>
-              {launchDate.format('YYYY-MM-DD')}
-            </Text>
-          ) : null}
+  const arColumns = useMemo<ProColumns<InitialDocumentItem>[]>(
+    () => [
+      {
+        title: t('app.kuaizhizao.initialData.colDocCode'),
+        dataIndex: 'code',
+        width: 200,
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colArType'),
+        dataIndex: 'type',
+        width: 90,
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colPartner'),
+        dataIndex: 'partner_name',
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colAmount'),
+        dataIndex: 'total_amount',
+        width: 140,
+        align: 'right',
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colRemaining'),
+        dataIndex: 'remaining_amount',
+        width: 140,
+        align: 'right',
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colBusinessDate'),
+        dataIndex: 'business_date',
+        width: 130,
+        search: false,
+      },
+      {
+        title: t('app.kuaizhizao.initialData.colStatus'),
+        dataIndex: 'status',
+        width: 90,
+        search: false,
+      },
+    ],
+    [t],
+  );
 
-          {snapshotAfterLaunch ? (
-            <Alert type="warning" showIcon title={t('app.kuaizhizao.initialData.snapshotAfterLaunch')} />
-          ) : null}
-
-          <Card size="small" styles={{ body: { padding: 48 } }}>
-            <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-              <div>
-                <Space size={6} align="center" wrap style={{ marginBottom: 8 }}>
-                  <Title level={5} style={{ margin: 0 }}>
-                    {t('app.kuaizhizao.initialData.snapshotTitle')}
-                  </Title>
-                  <Tooltip title={<span style={{ whiteSpace: 'pre-wrap' }}>{t('app.kuaizhizao.initialData.snapshotAdvancedBody')}</span>}>
-                    <QuestionCircleOutlined style={{ color: 'var(--ant-color-text-tertiary)' }} />
-                  </Tooltip>
-                </Space>
-                <Paragraph type="secondary" style={{ marginBottom: 12 }}>
-                  {t('app.kuaizhizao.initialData.snapshotHint')}
-                </Paragraph>
-                <Space wrap align="center" size={12} style={{ width: '100%', rowGap: 12 }}>
-                  <Button onClick={() => setSnapshotTime(dayjs().subtract(1, 'day').hour(23).minute(59).second(0))}>
-                    {t('app.kuaizhizao.initialData.snapshotYesterday')}
-                  </Button>
-                  <Button onClick={() => setSnapshotTime(dayjs().endOf('month').hour(23).minute(59).second(0))}>
-                    {t('app.kuaizhizao.initialData.snapshotMonthEnd')}
-                  </Button>
-                  <Button onClick={() => setSnapshotTime(dayjs().second(0).millisecond(0))}>
-                    {t('app.kuaizhizao.initialData.snapshotNow')}
-                  </Button>
-                  <DatePicker
-                    showTime
-                    size="medium"
-                    format="YYYY-MM-DD HH:mm:ss"
-                    placeholder={t('app.kuaizhizao.initialData.snapshotPlaceholder')}
-                    value={snapshotTime}
-                    onChange={(d) => setSnapshotTime(d)}
-                    style={{ width: 280, maxWidth: '100%' }}
-                  />
-                </Space>
-              </div>
-
-              <Divider style={{ margin: 0 }} />
-
-              <div>
-                <Space size={6} align="center" wrap style={{ marginBottom: 8 }}>
-                  <Title level={5} style={{ margin: 0 }}>
-                    {t('app.kuaizhizao.initialData.importInvSection')}
-                  </Title>
-                  <Tooltip title={<span style={{ whiteSpace: 'pre-wrap' }}>{t('app.kuaizhizao.initialData.idempotencyBody')}</span>}>
-                    <QuestionCircleOutlined style={{ color: 'var(--ant-color-text-tertiary)' }} />
-                  </Tooltip>
-                </Space>
-                <Paragraph type="secondary" style={{ marginBottom: 16 }}>
-                  {t('app.kuaizhizao.initialData.importInvFields')}
-                </Paragraph>
-                <Space wrap align="center">
-                  <Button type="primary" icon={<ImportOutlined />} onClick={() => setImportVisible(true)}>
-                    {t('app.kuaizhizao.initialData.openSheet')}
-                  </Button>
-                  <Button
-                    icon={<DownloadOutlined />}
-                    onClick={() =>
-                      downloadCsvTemplate(
-                        invHeaders,
-                        t('app.kuaizhizao.initialData.inventoryTemplateFileName'),
-                      )
-                    }
-                  >
-                    {t('app.kuaizhizao.initialData.downloadTemplate')}
-                  </Button>
-                </Space>
-                {inventoryGatePassed ? (
-                  <Alert style={{ marginTop: 16 }} type="success" showIcon title={t('app.kuaizhizao.initialData.inventoryDone')} />
-                ) : null}
-              </div>
-            </Space>
-          </Card>
-        </Space>
-      );
-    }
-    if (currentStep === 1) {
-      return (
-        <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-          <Paragraph type="secondary">{t('app.kuaizhizao.initialData.wipIntro')}</Paragraph>
-          <Space wrap align="center">
-            <Button type="primary" icon={<ImportOutlined />} onClick={() => setWipImportVisible(true)}>
-              {t('app.kuaizhizao.initialData.openSheet')}
-            </Button>
-            <Button
-              icon={<DownloadOutlined />}
-              onClick={() =>
-                downloadCsvTemplate(wipHeaders, t('app.kuaizhizao.initialData.wipTemplateFileName'))
-              }
-            >
-              {t('app.kuaizhizao.initialData.downloadTemplate')}
-            </Button>
-            <ActionConfirmPopconfirm
-              title={t('app.kuaizhizao.initialData.skipWipTitle')}
-              description={t('app.kuaizhizao.initialData.skipWipBody')}
-              okText={t('app.kuaizhizao.initialData.skipConfirm')}
-              onConfirm={skipWip}
-            >
-              <Button danger type="default" onClick={(e) => e.stopPropagation()}>
-                {t('app.kuaizhizao.initialData.skipStep')}
-              </Button>
-            </ActionConfirmPopconfirm>
-          </Space>
-          {wipDone ? (
-            <Alert type="success" showIcon title={t('app.kuaizhizao.initialData.wipImported')} />
-          ) : null}
-          {wipSkipped ? (
-            <Alert type="info" showIcon title={t('app.kuaizhizao.initialData.wipSkippedBanner')} />
-          ) : null}
-        </Space>
-      );
-    }
-    if (currentStep === 2) {
-      return (
-        <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-          <Paragraph type="secondary">{t('app.kuaizhizao.initialData.arIntro')}</Paragraph>
-          <Space wrap align="center">
-            <Button type="primary" icon={<ImportOutlined />} onClick={() => setReceivablesPayablesImportVisible(true)}>
-              {t('app.kuaizhizao.initialData.openSheet')}
-            </Button>
-            <Button
-              icon={<DownloadOutlined />}
-              onClick={() =>
-                downloadCsvTemplate(arHeaders, t('app.kuaizhizao.initialData.arapTemplateFileName'))
-              }
-            >
-              {t('app.kuaizhizao.initialData.downloadTemplate')}
-            </Button>
-            <ActionConfirmPopconfirm
-              title={t('app.kuaizhizao.initialData.skipArTitle')}
-              description={t('app.kuaizhizao.initialData.skipArBody')}
-              okText={t('app.kuaizhizao.initialData.skipConfirm')}
-              onConfirm={skipAr}
-            >
-              <Button danger type="default" onClick={(e) => e.stopPropagation()}>
-                {t('app.kuaizhizao.initialData.skipStep')}
-              </Button>
-            </ActionConfirmPopconfirm>
-          </Space>
-          {arDone ? (
-            <Alert type="success" showIcon title={t('app.kuaizhizao.initialData.arImported')} />
-          ) : null}
-          {arSkipped ? (
-            <Alert type="info" showIcon title={t('app.kuaizhizao.initialData.arSkippedBanner')} />
-          ) : null}
-        </Space>
-      );
-    }
-    return (
-      <div style={{ textAlign: 'center', padding: '40px 0' }}>
-        <CheckCircleOutlined style={{ fontSize: 64, color: '#52c41a', marginBottom: 16 }} />
-        <Typography.Title level={4} style={{ marginTop: 8 }}>
-          {t('app.kuaizhizao.initialData.finishTitle')}
-        </Typography.Title>
-        <Paragraph type="secondary">{t('app.kuaizhizao.initialData.finishBody')}</Paragraph>
-        <Alert
-          style={{ maxWidth: 560, margin: '24px auto', textAlign: 'left' }}
-          type="info"
-          title={t('app.kuaizhizao.initialData.finishHint')}
-        />
-      </div>
-    );
-  };
+  const importButton = (
+    labelKey: string,
+    onClick: () => void,
+    headers: string[],
+    templateNameKey: string,
+  ) => (
+    <Space wrap>
+      <Button type="primary" icon={<ImportOutlined />} onClick={onClick}>
+        {t(labelKey)}
+      </Button>
+      <Button
+        icon={<DownloadOutlined />}
+        onClick={() => downloadCsvTemplate(headers, t(templateNameKey))}
+      >
+        {t('app.kuaizhizao.initialData.downloadTemplate')}
+      </Button>
+    </Space>
+  );
 
   return (
     <ListPageTemplate>
-      <Card style={{ marginBottom: PAGE_SPACING.CONTENT_BOTTOM }} styles={{ body: { padding: 48 } }}>
-        <Steps current={currentStep} items={steps} style={{ marginBottom: 32 }} />
-
-        <div style={{ minHeight: 400, marginBottom: 24 }}>{renderStepContent()}</div>
-
-        <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
-          {currentStep > 0 && currentStep < 3 && (
-            <Button onClick={handlePrev}>{t('common.previous')}</Button>
-          )}
-          {currentStep < 3 && (
-            <Tooltip title={nextDisabledHint || undefined}>
-              <Button type="primary" disabled={!canGoNext} onClick={handleNext}>
-                {t('common.next')}
-              </Button>
-            </Tooltip>
-          )}
+      <style>{`
+        .initial-data-row-stock-pending td.ant-table-cell {
+          background: var(--ant-color-warning-bg) !important;
+        }
+      `}</style>
+      <Card style={{ marginBottom: PAGE_SPACING.CONTENT_BOTTOM }} styles={{ body: { padding: 24 } }}>
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+          <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+            {t('app.kuaizhizao.initialData.listIntro')}
+          </Paragraph>
+          <Space wrap align="center" size={16}>
+            <Space size={8} align="center">
+              <Text strong>{t('app.kuaizhizao.initialData.snapshotTitle')}</Text>
+              <Tooltip
+                title={
+                  <span style={{ whiteSpace: 'pre-wrap' }}>
+                    {t('app.kuaizhizao.initialData.snapshotAdvancedBody')}
+                  </span>
+                }
+              >
+                <QuestionCircleOutlined style={{ color: 'var(--ant-color-text-tertiary)' }} />
+              </Tooltip>
+              <DatePicker
+                showTime
+                size="medium"
+                format="YYYY-MM-DD HH:mm:ss"
+                placeholder={t('app.kuaizhizao.initialData.snapshotPlaceholder')}
+                value={snapshotTime}
+                onChange={(d) => setSnapshotTime(d)}
+                style={{ width: 220, maxWidth: '100%' }}
+              />
+            </Space>
+            <Space size={8} align="center">
+              <Text strong>{t('app.kuaizhizao.initialData.launchDateTitle')}</Text>
+              <DatePicker
+                size="medium"
+                format="YYYY-MM-DD"
+                placeholder={t('app.kuaizhizao.initialData.launchDatePlaceholder')}
+                value={launchDate}
+                onChange={persistLaunchDate}
+                style={{ width: 160, maxWidth: '100%' }}
+              />
+            </Space>
+          </Space>
         </Space>
+      </Card>
+
+      <Card styles={{ body: { padding: '0 24px 24px' } }}>
+        <Tabs
+          activeKey={activeTab}
+          onChange={(k) => setActiveTab(k as InitialDocumentStage)}
+          items={[
+            {
+              key: 'inventory',
+              label: t('app.kuaizhizao.initialData.stepInventory'),
+              children: (
+                <UniTable<InitialDocumentItem>
+                  size="small"
+                  actionRef={invActionRef}
+                  columns={inventoryColumns}
+                  request={makeListRequest('inventory')}
+                  rowKey="id"
+                  rowClassName={(row) =>
+                    row.stock_posted ? '' : 'initial-data-row-stock-pending'
+                  }
+                  columnPersistenceId="apps.kuaizhizao.pages.warehouse-management.initial-data-inv-v1"
+                  fuzzySearchPlaceholder={t('app.kuaizhizao.initialData.searchPlaceholder')}
+                  headerActions={importButton(
+                    'app.kuaizhizao.initialData.importInvTitle',
+                    () => setImportVisible(true),
+                    invHeaders,
+                    'app.kuaizhizao.initialData.inventoryTemplateFileName',
+                  )}
+                  pagination={{ defaultPageSize: 20, showSizeChanger: true }}
+                  search={false}
+                />
+              ),
+            },
+            {
+              key: 'wip',
+              label: t('app.kuaizhizao.initialData.stepWip'),
+              children: (
+                <UniTable<InitialDocumentItem>
+                  size="small"
+                  actionRef={wipActionRef}
+                  columns={wipColumns}
+                  request={makeListRequest('wip')}
+                  rowKey="id"
+                  columnPersistenceId="apps.kuaizhizao.pages.warehouse-management.initial-data-wip-v1"
+                  fuzzySearchPlaceholder={t('app.kuaizhizao.initialData.searchPlaceholder')}
+                  headerActions={importButton(
+                    'app.kuaizhizao.initialData.importWipTitle',
+                    () => setWipImportVisible(true),
+                    wipHeaders,
+                    'app.kuaizhizao.initialData.wipTemplateFileName',
+                  )}
+                  pagination={{ defaultPageSize: 20, showSizeChanger: true }}
+                  search={false}
+                />
+              ),
+            },
+            {
+              key: 'receivables_payables',
+              label: t('app.kuaizhizao.initialData.stepAr'),
+              children: (
+                <UniTable<InitialDocumentItem>
+                  size="small"
+                  actionRef={arActionRef}
+                  columns={arColumns}
+                  request={makeListRequest('receivables_payables')}
+                  rowKey="id"
+                  columnPersistenceId="apps.kuaizhizao.pages.warehouse-management.initial-data-ar-v1"
+                  fuzzySearchPlaceholder={t('app.kuaizhizao.initialData.searchPlaceholder')}
+                  headerActions={importButton(
+                    'app.kuaizhizao.initialData.importArTitle',
+                    () => setReceivablesPayablesImportVisible(true),
+                    arHeaders,
+                    'app.kuaizhizao.initialData.arapTemplateFileName',
+                  )}
+                  pagination={{ defaultPageSize: 20, showSizeChanger: true }}
+                  search={false}
+                />
+              ),
+            },
+          ]}
+        />
       </Card>
 
       {(importVisible || wipImportVisible || receivablesPayablesImportVisible) && (

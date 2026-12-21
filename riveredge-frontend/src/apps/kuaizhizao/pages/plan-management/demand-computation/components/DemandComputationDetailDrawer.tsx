@@ -34,7 +34,7 @@ import { UniLifecycleStepper } from '../../../../../../components/uni-lifecycle'
 import { DocumentTrackingTimelineBody, useDocumentTracking } from '../../../../../../components/document-tracking-panel'
 import { DemandComputationSourceCode } from '../../../../../../components/linked-document-code/DemandComputationSourceCode'
 import { MaterialStackedCell } from '../../../../../../components/uni-table/stackedPrimaryColumn'
-import { MaterialUnitSelect, prefetchMaterialsForUnitSelect } from '../../../../../../components/material-unit-select'
+import { MaterialUnitLabel } from '../../../../../../components/material-unit-label'
 import { getDemandComputationLifecycle } from '../../../../utils/demandComputationLifecycle'
 import { getDemandBusinessModeLabel, getDemandBusinessModeTagColor } from '../../../../utils/businessMode'
 import { renderDemandTypeMarkerTag } from '../../../../utils/demandType'
@@ -411,7 +411,6 @@ export const DemandComputationDetailDrawer: React.FC<DemandComputationDetailDraw
       return
     }
     let cancelled = false
-    void prefetchMaterialsForUnitSelect((effective.items || []).map((i) => i.material_id))
     void validateMaterialSources(effective.id)
       .then((validation) => {
         if (!cancelled) setValidationResults(validation)
@@ -732,13 +731,7 @@ export const DemandComputationDetailDrawer: React.FC<DemandComputationDetailDraw
                     dataIndex: 'material_unit',
                     width: 88,
                     render: (_: unknown, record: DemandComputationItem) => (
-                      <MaterialUnitSelect
-                        materialId={record.material_id}
-                        value={record.material_unit}
-                        size="small"
-                        disabled
-                        noStyle
-                      />
+                      <MaterialUnitLabel value={record.material_unit} />
                     ),
                   },
                   {

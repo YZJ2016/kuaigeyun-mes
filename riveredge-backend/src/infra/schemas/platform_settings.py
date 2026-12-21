@@ -170,7 +170,8 @@ class PlatformSettingsUpdate(BaseSchema):
         None,
         description="平台默认登录租户 ID；传 null 清除。私有单体部署时可跳过选组织直接企微扫码",
     )
-    float_button_enabled: Optional[bool] = Field(None, description="是否显示右下角悬浮按钮")
+    # float_button_enabled 不再由平台设置编辑（spec 380：开关迁至组织表 settings.float_button_enabled，
+    # 由「编辑组织」维护；模型列与响应字段保留供迁移读取）
     copyright_menu_enabled: Optional[bool] = Field(None, description="是否显示顶栏用户菜单中的版权声明入口")
     custom_apps_contact_qr_enabled: Optional[bool] = Field(
         None, description="是否显示应用中心定制应用空态的商务咨询二维码"

@@ -10,7 +10,7 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Col, Descriptions, Empty, Row, Space, Table, Typography } from 'antd';
+import { App, Button, Col, Descriptions, Empty, Row, Space, Table, Tooltip, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { UniTable } from '../../../../../components/uni-table';
@@ -28,7 +28,6 @@ import {
 import PermissionGuard from '../../../../../components/permission/PermissionGuard';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
 import { MarkerTag } from '../../../../../constants/statusBadges';
@@ -378,9 +377,11 @@ const IsoClausesPage: React.FC = () => {
           }}
           toolBarRender={() => [
             canCreate ? (
-              <Button key="create" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-                {withSingleNewShortcutHint(t('common.create'))}
-              </Button>
+              <Tooltip key="create" title={t('common.shortcutNewHover')}>
+                <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                  {t('app.kuaizhizao.quality.clauseManagement.newClause')}
+                </Button>
+              </Tooltip>
             ) : null,
             canCreate ? (
               <Button key="preset" onClick={handleLoadPreset}>

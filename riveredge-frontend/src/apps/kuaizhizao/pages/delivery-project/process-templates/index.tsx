@@ -37,7 +37,6 @@ import { CustomFieldsFormSection } from '../../../../../components/custom-fields
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { useCustomFields } from '../../../../../hooks/useCustomFields';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
-import { NEW_SHORTCUT_HINT } from '../../../../../utils/globalNewShortcut';
 import { formatDateTimeBySiteSetting } from '../../../../../utils/format';
 import {
   DELIVERY_TASK_PARTICIPANT_MODE,
@@ -497,9 +496,11 @@ const ProcessTemplatesPage: React.FC = () => {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, padding: 8 }}>
       <Space style={{ marginBottom: 12, flexShrink: 0 }} wrap>
         {perms.canCreate ? (
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleCreateTemplate}>
-            {t(`${GT}.actions.create`) + NEW_SHORTCUT_HINT}
-          </Button>
+          <Tooltip title={t('common.shortcutNewHover')}>
+            <Button type="primary" icon={<PlusOutlined />} onClick={handleCreateTemplate}>
+              {t(`${GT}.actions.create`)}
+            </Button>
+          </Tooltip>
         ) : null}
         <Button icon={<ReloadOutlined />} onClick={() => void loadTemplates()}>
           {t('common.refresh')}

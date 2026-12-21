@@ -40,6 +40,7 @@ from .defect_record import DefectRecord
 from .material_binding import MaterialBinding
 from .stocktaking import Stocktaking, StocktakingItem
 from .inventory_transfer import InventoryTransfer, InventoryTransferItem
+from .inventory_transfer_sync_binding import InventoryTransferSyncBinding
 from .assembly_order import AssemblyOrder, AssemblyOrderItem
 from .assembly_template import AssemblyTemplate, AssemblyTemplateItem
 from .assembly_material_binding import AssemblyMaterialBinding
@@ -351,6 +352,7 @@ __all__ = [
     'StocktakingItem',
     'InventoryTransfer',
     'InventoryTransferItem',
+    'InventoryTransferSyncBinding',
     'InventoryAlertRule',
     'InventoryAlert',
     'InventorySyncBinding',

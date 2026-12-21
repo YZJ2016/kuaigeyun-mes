@@ -6,14 +6,21 @@
 
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ProFormDependency, ProFormInstance } from '@ant-design/pro-components';
-import { App, Input, Tabs, Row, Col } from 'antd';
-import { FormModalTemplate } from '../../../components/layout-templates';
+import { ProForm, ProFormDependency, ProFormInstance } from '@ant-design/pro-components';
+import { App, Button, Input, Space, Tabs, Row, Col, Typography } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import {
+  DocumentFormPageLayout,
+  DocumentFormPageHeaderActions,
+  FormModalTemplate,
+} from '../../../components/layout-templates';
+import {
+  DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   MODAL_CONFIG,
   MODAL_NESTED_ABOVE_PARENT_OFFSET,
   FORM_LAYOUT,
 } from '../../../components/layout-templates/constants';
+import { useSubmitShortcut } from '../../../hooks/useSubmitShortcut';
 import { customerApi, getUserOptions, getDictionaryOptions } from '../services/supply-chain';
 import { getDataDictionaryByCode, createDictionaryItem } from '../../../services/dataDictionary';
 import { testGenerateCode, generateCode, fetchEffectivePageCodeRule } from '../../../services/codeRule';
@@ -95,6 +102,11 @@ export interface CustomerFormModalProps {
     save: (customerId: number, userIds: number[]) => Promise<void>;
     maxCount?: number;
   };
+  /**
+   * 独立页签模式（spec 390）：渲染为页面而非弹窗，
+   * onClose/onSuccess 由宿主页面负责关闭页签。
+   */
+  asPage?: boolean;
 }
 
 const MAX_COLLABORATORS_DEFAULT = 10;
@@ -109,6 +121,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   createDefaults,
   persistApi,
   collaboratorSupport,
+  asPage = false,
 }) => {
   const { t } = useTranslation();
   const customerPersist = useMemo(
@@ -516,44 +529,36 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
   };
 
-  return (
+  const formTitle = isEdit ? t('field.customer.editTitle') : t('field.customer.createTitle');
+
+  const triggerFormSubmit = useCallback(() => {
+    formRef.current?.submit();
+  }, []);
+  useSubmitShortcut(triggerFormSubmit, Boolean(asPage && open));
+
+  const handleFormValuesChange = (changed: Record<string, unknown>, all: Record<string, unknown>) => {
+    if ('isPublic' in changed) {
+      syncSalesmanWithVisibility(changed.isPublic as boolean | undefined);
+    }
+    if ('salesmanId' in changed) {
+      const ownerId = Number(changed.salesmanId);
+      const currentIds = Array.isArray(all?.collaboratorIds) ? all.collaboratorIds : [];
+      if (Number.isFinite(ownerId) && ownerId > 0 && currentIds.some((id: unknown) => Number(id) === ownerId)) {
+        formRef.current?.setFieldsValue({
+          collaboratorIds: currentIds.filter((id: unknown) => Number(id) !== ownerId),
+        });
+      }
+    }
+  };
+
+  const formBody = (
     <>
-      <FormModalTemplate
-        title={isEdit ? t('field.customer.editTitle') : t('field.customer.createTitle')}
-        open={open}
-        onClose={handleClose}
-        onFinish={handleSubmit}
-        isEdit={isEdit}
-        loading={formLoading}
-        width={MODAL_CONFIG.LARGE_WIDTH}
-        formRef={formRef as React.RefObject<ProFormInstance>}
-        layout="vertical"
-        grid
-        zIndex={zIndex}
-        modalRender={(modal) => (
-          <div data-smart-suggestion-anchor="customer-form">{modal}</div>
-        )}
-        onValuesChange={(changed, all) => {
-          if ('isPublic' in changed) {
-            syncSalesmanWithVisibility(changed.isPublic);
-          }
-          if ('salesmanId' in changed) {
-            const ownerId = Number(changed.salesmanId);
-            const currentIds = Array.isArray(all?.collaboratorIds) ? all.collaboratorIds : [];
-            if (Number.isFinite(ownerId) && ownerId > 0 && currentIds.some((id: unknown) => Number(id) === ownerId)) {
-              formRef.current?.setFieldsValue({
-                collaboratorIds: currentIds.filter((id: unknown) => Number(id) !== ownerId),
-              });
-            }
-          }
-        }}
-      >
-        <CompanyNameAsciiParenHint open={open} anchorSelector={CUSTOMER_FORM_SMART_ANCHOR} />
-        {/*
-         * ProForm grid 只给「直接子级」包一层 Row；若唯一子节点是 Tabs，表单项的 Col 在 Tab 内，
-         * 不在这层 Row 下会导致整表挤成窄列。用 Col span=24 占满外排行，Tab 内再用 Row 承接各字段的 Col。
-         */}
-        <Col span={24}>
+      <CompanyNameAsciiParenHint open={open} anchorSelector={CUSTOMER_FORM_SMART_ANCHOR} />
+      {/*
+       * ProForm grid 只给「直接子级」包一层 Row；若唯一子节点是 Tabs，表单项的 Col 在 Tab 内，
+       * 不在这层 Row 下会导致整表挤成窄列。用 Col span=24 占满外排行，Tab 内再用 Row 承接各字段的 Col。
+       */}
+      <Col span={24}>
           <Tabs
             destroyOnHidden={false}
             style={{ width: '100%' }}
@@ -688,8 +693,80 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               },
             ]}
           />
-        </Col>
-      </FormModalTemplate>
+      </Col>
+    </>
+  );
+
+  return (
+    <>
+      {asPage ? (
+        <DocumentFormPageLayout
+          header={
+            <>
+              <Space align="center" size={8}>
+                <Button
+                  type="text"
+                  icon={<ArrowLeftOutlined />}
+                  aria-label={t('common.back')}
+                  onClick={handleClose}
+                />
+                <Typography.Title level={4} style={DOCUMENT_DETAIL_PAGE_TITLE_STYLE}>
+                  {formTitle}
+                </Typography.Title>
+              </Space>
+              <DocumentFormPageHeaderActions
+                onCancel={handleClose}
+                onSaveDraft={() => undefined}
+                onPrimarySubmit={triggerFormSubmit}
+                isCreatePage={!isEdit}
+                showSaveDraft={false}
+                canSubmitAfterSave={!isEdit}
+                primarySaveLabel={t('components.layoutTemplates.formModal.submitUpdate')}
+                primaryLoading={formLoading}
+              />
+            </>
+          }
+        >
+          <div className="form-modal-content-inner">
+            <ProForm
+              formRef={formRef as React.RefObject<ProFormInstance>}
+              layout="vertical"
+              grid
+              submitter={false}
+              scrollToFirstError
+              onFinish={handleSubmit}
+              onFinishFailed={({ errorFields }) => {
+                const first = errorFields?.[0];
+                const text = first?.errors?.filter(Boolean)[0];
+                if (text) messageApi.error(String(text));
+              }}
+              onValuesChange={handleFormValuesChange}
+            >
+              {formBody}
+            </ProForm>
+          </div>
+        </DocumentFormPageLayout>
+      ) : (
+        <FormModalTemplate
+          title={formTitle}
+          open={open}
+          onClose={handleClose}
+          onFinish={handleSubmit}
+          isEdit={isEdit}
+          loading={formLoading}
+          width={MODAL_CONFIG.LARGE_WIDTH}
+          formRef={formRef as React.RefObject<ProFormInstance>}
+          layout="vertical"
+          grid
+          zIndex={zIndex}
+          modalRender={(modal) => (
+            <div data-smart-suggestion-anchor="customer-form">{modal}</div>
+          )}
+          onValuesChange={handleFormValuesChange}
+        >
+          {formBody}
+        </FormModalTemplate>
+      )}
       <QuickCreateModal
         open={!!quickCreateTarget}
         title={quickCreateTarget ? `快速新增${quickCreateTarget.label}` : '快速新增'}

@@ -156,6 +156,10 @@ from apps.kuaizhizao.schemas.inventory_transfer import (
     InventoryTransferItemUpdate,
     InventoryTransferItemResponse,
 )
+from apps.kuaizhizao.schemas.inventory_transfer_sync import (
+    InventoryTransferPushBindingOut,
+    InventoryTransferPushBindingUpsert,
+)
 from apps.kuaizhizao.schemas.assembly_order import (
     AssemblyOrderCreate,
     AssemblyOrderUpdate,
@@ -1813,6 +1817,48 @@ async def list_bin_transfers(
         updated_start_date=updated_start_date,
         updated_end_date=updated_end_date,
     )
+
+
+# push-binding 须在 {transfer_id} 之前注册，否则 GET …/push-binding 会被当成详情 id
+@router.get(
+    "/inventory-transfers/push-binding",
+    response_model=InventoryTransferPushBindingOut,
+    summary="库存调拨单出站目标",
+)
+async def get_inventory_transfer_push_binding(
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+    _auth: object = Depends(
+        require_permission_codes("kuaizhizao:warehouse-management-inventory-transfer:read")
+    ),
+):
+    _ = current_user
+    from apps.kuaizhizao.services.inventory_transfer_sync_service import (
+        inventory_transfer_sync_service,
+    )
+
+    return await inventory_transfer_sync_service.get_push_binding(tenant_id)
+
+
+@router.put(
+    "/inventory-transfers/push-binding",
+    response_model=InventoryTransferPushBindingOut,
+    summary="保存库存调拨单出站目标",
+)
+async def put_inventory_transfer_push_binding(
+    body: InventoryTransferPushBindingUpsert,
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+    _auth: object = Depends(
+        require_permission_codes("kuaizhizao:warehouse-management-inventory-transfer:update")
+    ),
+):
+    _ = current_user
+    from apps.kuaizhizao.services.inventory_transfer_sync_service import (
+        inventory_transfer_sync_service,
+    )
+
+    return await inventory_transfer_sync_service.upsert_push_binding(tenant_id, body)
 
 
 @router.get("/inventory-transfers/{transfer_id}", response_model=InventoryTransferWithItemsResponse, summary="Get inventory transfer")

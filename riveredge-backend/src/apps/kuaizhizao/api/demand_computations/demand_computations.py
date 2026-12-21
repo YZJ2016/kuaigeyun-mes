@@ -12,7 +12,6 @@ from typing import Optional, Dict, Any, List
 from fastapi import APIRouter, Depends, Query, Path, Body, HTTPException, status
 from loguru import logger
 from tortoise.expressions import Q
-
 from core.api.deps import get_current_user, get_current_tenant
 from infra.models.user import User
 from infra.exceptions.exceptions import NotFoundError, ValidationError, BusinessLogicError
@@ -219,10 +218,10 @@ async def get_demand_computation_statistics(
         completed_count = 0
 
     try:
-        # 统计含有缺料或交期风险的计算数
-        risk_count = await base.filter(
-            Q(computation_summary__contains={"shortage_count": 0}, _negated=True) | 
-            Q(computation_summary__contains={"risk_count": 0}, _negated=True)
+        # 统计含有缺料或交期风险的计算数：排除缺料数与风险数均为 0 的计算
+        risk_count = await base.exclude(
+            Q(computation_summary__contains={"shortage_count": 0})
+            & Q(computation_summary__contains={"risk_count": 0})
         ).count()
     except Exception as e:
         logger.warning(f"demand-computation-statistics risk_count: {e}")

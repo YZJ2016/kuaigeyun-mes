@@ -105,6 +105,8 @@ export interface Customer extends PartnerInvoiceAndExtendedFields {
   countryCode?: string;
   campaignName?: string;
   requiredCapacityText?: string;
+  /** 开票税率（0–1 小数，如 0.13 表示 13%） */
+  invoiceTaxRate?: number | string | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -136,6 +138,8 @@ export interface CustomerCreate extends PartnerInvoiceAndExtendedFields {
   countryCode?: string;
   campaignName?: string;
   requiredCapacityText?: string;
+  /** 开票税率（0–1 小数，如 0.13 表示 13%） */
+  invoiceTaxRate?: number | string | null;
   isActive?: boolean;
 }
 
@@ -164,6 +168,8 @@ export interface CustomerUpdate extends PartnerInvoiceAndExtendedFields {
   countryCode?: string;
   campaignName?: string;
   requiredCapacityText?: string;
+  /** 开票税率（0–1 小数，如 0.13 表示 13%） */
+  invoiceTaxRate?: number | string | null;
   followStatus?: string;
   isActive?: boolean;
 }

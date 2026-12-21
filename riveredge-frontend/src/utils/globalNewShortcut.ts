@@ -16,6 +16,14 @@ export function withSingleNewShortcutHint(label: string): string {
   return `${base}${NEW_SHORTCUT_HINT}`;
 }
 
+/**
+ * 去掉按钮文案里的 ` (Alt+N)` 提示。
+ * Alt+N 约定改为悬停提示（`common.shortcutNewHover`），不再写在按钮文字上。
+ */
+export function stripNewShortcutHint(label: string): string {
+  return label.replace(/\s*\(Alt\+N\)/gi, '').trimEnd();
+}
+
 let currentHandler: (() => void) | null = null;
 
 export function registerNewHandler(fn: () => void): () => void {

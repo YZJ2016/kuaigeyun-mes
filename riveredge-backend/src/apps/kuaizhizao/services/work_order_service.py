@@ -8496,7 +8496,7 @@ class WorkOrderService(AppBaseService[WorkOrder]):
     ) -> dict:
         """
         提醒仓库线边备料：生成/同步线边备料草稿，并向指定用户发送站内信。
-        生产侧不跳转仓储作业页；仓库在物料中心处理备料单。
+        生产侧不跳转仓储作业页；仓库在线边备料页处理备料单。
         """
         from apps.kuaizhizao.schemas.batching_order import PullFromWorkOrderRequest
         from apps.kuaizhizao.services.batching_order_service import BatchingOrderService
@@ -8550,14 +8550,14 @@ class WorkOrderService(AppBaseService[WorkOrder]):
             content_parts.append(f"发起人：{creator_name}")
         if remarks and str(remarks).strip():
             content_parts.append(f"备注：{str(remarks).strip()}")
-        content_parts.append("请到「仓储管理 → 物料中心 → 线边备料执行」处理。")
+        content_parts.append("请到「仓储管理 → 线边备料」处理。")
         content = "\n".join(content_parts)
 
         variables = {
             "message_category": "process",
             "trigger_document": "work_order",
             "trigger_action": "remind_batching",
-            "detail_path": "/apps/kuaizhizao/warehouse-management/batching-center",
+            "detail_path": "/apps/kuaizhizao/warehouse-management/line-side-prep",
             "work_order_id": str(wo.id),
             "batching_order_id": str(order.id),
             "work_order_code": wo.code or str(wo.id),

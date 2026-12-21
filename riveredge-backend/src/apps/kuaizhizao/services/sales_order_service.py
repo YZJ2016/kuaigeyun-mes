@@ -7391,10 +7391,16 @@ class SalesOrderService:
             ),
             reverse=True,
         )
-        await enrich_pull_lines_bom_warehouse(tenant_id, lines)
-        from apps.kuaizhizao.utils.inventory_helper import paginate_pull_lines_with_stock
+        # BOM 和默认仓只补当前页
+        total = len(lines)
+        page = lines[skip : skip + limit]
+        await enrich_pull_lines_bom_warehouse(tenant_id, page)
+        from apps.kuaizhizao.utils.inventory_helper import (
+            enrich_pull_lines_with_current_stock,
+        )
 
-        return await paginate_pull_lines_with_stock(tenant_id, lines, skip, limit)
+        page = await enrich_pull_lines_with_current_stock(tenant_id, page)
+        return {"data": page, "total": total}
 
     async def list_shipment_notice_pull_lines(
         self,
@@ -7848,7 +7854,7 @@ class SalesOrderService:
             "target_type": "sales_delivery",
             "summary": f"请选择本次要下推的出库明细（{pushable_count}/{len(preview_items)} 行可下推）",
             "items": preview_items,
-            "tip": "请为每行选择出库仓库；确认后将按所选明细与数量生成销售出库单。",
+            "tip": "确认后将打开销售出库草稿，在草稿中填写出库仓库、数量与备注，保存后才生成出库单。",
             "line_warehouse_required": True,
         }
 

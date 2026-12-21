@@ -503,6 +503,7 @@ const AssemblyOrdersFormPage = lazy(
   () => import('./pages/warehouse-management/assembly-orders/AssemblyOrdersFormPage'),
 );
 const BatchingCenterPage = lazy(() => import('./pages/warehouse-management/batching-center'));
+const LineSidePrepPage = lazy(() => import('./pages/warehouse-management/line-side-prep'));
 const MaterialCallsPage = lazy(() => import('./pages/warehouse-management/material-calls'));
 const DisassemblyOrdersPage = lazy(() => import('./pages/warehouse-management/disassembly-orders'));
 const DisassemblyOrdersFormPage = lazy(
@@ -940,14 +941,6 @@ const KuaizhizaoApp: React.FC = () => {
       />
       <Route
         path="quality-management/supplier-evaluations/evaluations/:id/edit"
-        element={withPageSuspense(SupplierEvaluationFormPage)}
-      />
-      <Route
-        path="quality-management/supplier-evaluations/env-documents/new"
-        element={withPageSuspense(SupplierEvaluationFormPage)}
-      />
-      <Route
-        path="quality-management/supplier-evaluations/env-documents/:id/edit"
         element={withPageSuspense(SupplierEvaluationFormPage)}
       />
       <Route
@@ -1538,6 +1531,7 @@ const KuaizhizaoApp: React.FC = () => {
       <Route path="warehouse-management/delivery-notes/:id/edit" element={withPageSuspense(DeliveryNoteFormPage)} />
       <Route path="warehouse-management/delivery-notes" element={withPageSuspense(DeliveryNotesPage)} />
       <Route path="warehouse-management/batching-center" element={withPageSuspense(BatchingCenterPage)} />
+      <Route path="warehouse-management/line-side-prep" element={withPageSuspense(LineSidePrepPage)} />
       <Route path="warehouse-management/material-calls" element={withPageSuspense(MaterialCallsPage)} />
                   <Route
               path="warehouse-management/assembly-orders/new"

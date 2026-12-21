@@ -38,6 +38,7 @@ _ENTITY_SOURCE_TYPE: Dict[str, str] = {
     "production_picking": "production_picking",
     "other_outbound": "other_outbound",
     "other_inbound": "other_inbound",
+    "inventory_transfer": "inventory_transfer",
     "work_order": "work_order",
     "reporting_record": "reporting_record",
     "material_batch": "material_batch",
@@ -84,6 +85,12 @@ def _binding_model_class(entity_type: str) -> Optional[Any]:
         from apps.kuaizhizao.models.other_inbound_sync_binding import OtherInboundSyncBinding
 
         return OtherInboundSyncBinding
+    if source_type == "inventory_transfer":
+        from apps.kuaizhizao.models.inventory_transfer_sync_binding import (
+            InventoryTransferSyncBinding,
+        )
+
+        return InventoryTransferSyncBinding
     if source_type == "work_order":
         from apps.kuaizhizao.models.work_order_sync_binding import WorkOrderSyncBinding
 
@@ -156,6 +163,7 @@ def _normalize_push_targets_readonly(
         "production_picking",
         "other_outbound",
         "other_inbound",
+        "inventory_transfer",
     ) and isinstance(raw_targets, list):
         kept = [item for item in raw_targets if isinstance(item, dict) and item.get("user_saved") is True]
         targets = normalize_push_targets_json(kept)
@@ -257,6 +265,8 @@ async def maybe_silent_push_after_audit(
     source_type = _ENTITY_SOURCE_TYPE.get(entity_type)
     if not source_type or int(entity_id or 0) <= 0:
         return
+    if not binding_model_orm_ready(entity_type):
+        return
 
     row = await _load_binding_row(entity_type, tenant_id)
     if not row:
@@ -273,6 +283,7 @@ async def maybe_silent_push_after_audit(
         "production_picking",
         "other_outbound",
         "other_inbound",
+        "inventory_transfer",
     ) and isinstance(
         raw_targets, list
     ):
@@ -336,6 +347,15 @@ async def maybe_silent_push_after_audit(
                 )
 
                 await OtherInboundSyncBinding.filter(id=row.id).update(
+                    push_targets=kept,
+                    trigger_actions=triggers if kept else [],
+                )
+            elif entity_type == "inventory_transfer":
+                from apps.kuaizhizao.models.inventory_transfer_sync_binding import (
+                    InventoryTransferSyncBinding,
+                )
+
+                await InventoryTransferSyncBinding.filter(id=row.id).update(
                     push_targets=kept,
                     trigger_actions=triggers if kept else [],
                 )

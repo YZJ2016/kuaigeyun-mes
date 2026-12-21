@@ -2,7 +2,7 @@ import { rowActionKind, rowActionLabelKeep } from '../../../../../components/uni
 import { ActionConfirmPopconfirm } from '../../../../../components/action-confirm';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionType, ProColumns, ProForm, ProFormSelect, ProFormTextArea } from '@ant-design/pro-components';
-import { Alert, App, Button, Card, Col, Empty, Modal, Row, Space, Spin, Table, Typography } from 'antd';
+import { Alert, App, Button, Card, Col, Empty, Modal, Row, Space, Spin, Table, Tooltip, Typography } from 'antd';
 import type { ProDescriptionsItemProps } from '@ant-design/pro-components';
 import { ArrowLeftOutlined, EyeOutlined, PlusOutlined, RollbackOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -83,7 +83,7 @@ import { useQualityStageCreateEnabled } from '../components/QualityMasterDataHin
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
 import { oqcInspectionCapabilityReasonMessage, oqcInspectionRowGates } from '../../../../../hooks/useDocumentCapabilities';
 import PermissionGuard from '../../../../../components/permission/PermissionGuard';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
+import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { useTranslation } from 'react-i18next';
 import { resolveKuaizhizaoDocumentAction } from '../../../constants/documentActionRegistry';
 import { formatQuantity, todaySiteDateString } from '../../../../../utils/format';
@@ -395,6 +395,8 @@ const OQCInspectionPage: React.FC = () => {
     },
   });
   pullFromSalesDeliveryCloseRef.current = pullFromSalesDeliveryQuery.closeModal;
+
+  useNewShortcut(canCreateByConfig ? pullFromShipmentNoticeQuery.openModal : undefined);
 
   const handleConductNavigate = useCallback(
     (row: OQCInspection) => {
@@ -1024,15 +1026,16 @@ const OQCInspectionPage: React.FC = () => {
           toolBarRender={() =>
             canCreateByConfig
               ? [
-                  <Button
-                    {...rowActionKind('create')}
-                    key="from-notice"
-                    type="primary"
-                    icon={<PlusOutlined />}
-                    onClick={pullFromShipmentNoticeQuery.openModal}
-                  >
-                    {withSingleNewShortcutHint(pullFromShipmentNoticeAction.label)}
-                  </Button>,
+                  <Tooltip key="from-notice" title={t('common.shortcutNewHover')}>
+                    <Button
+                      {...rowActionKind('create')}
+                      type="primary"
+                      icon={<PlusOutlined />}
+                      onClick={pullFromShipmentNoticeQuery.openModal}
+                    >
+                      {pullFromShipmentNoticeAction.label}
+                    </Button>
+                  </Tooltip>,
                   <Button
                     {...rowActionKind('create')}
                     key="from-delivery"

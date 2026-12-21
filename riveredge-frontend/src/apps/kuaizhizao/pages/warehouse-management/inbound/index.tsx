@@ -21,7 +21,7 @@ import {
 } from '../../../../../hooks/useToolbarSyncPushFlags';
 import { useNumericPrecisionPlaces } from '../../../../../hooks/useNumericPrecision';
 import { ActionType, ProColumns, ProForm, ProFormItem, type ProFormInstance } from '@ant-design/pro-components';
-import { App, Button, Col, DatePicker, Form, Tag, Space, Modal, Row, Table, InputNumber, Input, Typography, Select, Spin, Descriptions, Empty, Upload, theme as AntdTheme } from 'antd';
+import { App, Button, Col, DatePicker, Form, Tag, Space, Modal, Row, Table, InputNumber, Input, Tooltip, Typography, Select, Spin, Descriptions, Empty, Upload, theme as AntdTheme } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import {
@@ -234,7 +234,7 @@ import { mapAttachmentsToUploadList, normalizeDocumentAttachments } from '../../
 import { useKuaizhizaoPrintModal } from '../../../hooks/useKuaizhizaoPrintModal';
 import { inboundReceiptTypeToPrintDocumentType } from '../../../utils/kuaizhizaoPrintConfig';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
+import { stripNewShortcutHint, withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import {
   WAREHOUSE_DOC_PINNED_STATUS_FIELD,
   buildInboundHubStatusValueEnum,
@@ -2889,9 +2889,11 @@ const InboundPage: React.FC<InboundHubPageProps> = ({
           }
           if (blankCreateEnabled) {
             return [
-              <Button key="inbound-blank-create-only" type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
-                {createLabel}
-              </Button>,
+              <Tooltip key="inbound-blank-create-only" title={t('common.shortcutNewHover')}>
+                <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
+                  {stripNewShortcutHint(createLabel)}
+                </Button>
+              </Tooltip>,
               ...purchaseAuditButtons,
             ];
           }

@@ -8,7 +8,7 @@ Date: 2026-01-15
 """
 
 from typing import Optional
-from fastapi import APIRouter, Depends, status, HTTPException
+from fastapi import APIRouter, Depends, Query, status, HTTPException
 from loguru import logger
 
 from core.api.deps import get_current_user, get_current_tenant
@@ -203,6 +203,40 @@ async def import_initial_receivables_payables(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"导入失败: {str(e)}"
+        )
+
+
+@router.get("/documents", summary="List imported opening documents by stage")
+async def list_initial_documents(
+    stage: str,
+    keyword: Optional[str] = None,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, le=200),
+    current_user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant),
+):
+    """期初数据三个页签的已导入单据列表（按单号、名称搜索，分页）。
+
+    stage: inventory（期初库存，含即时库存记入状态）/ wip（期初在制品）/ receivables_payables（期初应收应付）
+    """
+    try:
+        return await initial_data_service.list_initial_documents(
+            tenant_id=tenant_id,
+            stage=stage,
+            keyword=keyword,
+            skip=skip,
+            limit=limit,
+        )
+    except ValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(f"查询期初单据列表失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"查询失败: {str(e)}"
         )
 
 

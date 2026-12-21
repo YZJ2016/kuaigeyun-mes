@@ -32,6 +32,9 @@ def _iter_binding_specs() -> Sequence[Tuple[str, Type[Any], Tuple[str, ...]]]:
     from apps.kuaizhizao.models.inventory_sync_binding import InventorySyncBinding
     from apps.kuaizhizao.models.other_inbound_sync_binding import OtherInboundSyncBinding
     from apps.kuaizhizao.models.other_outbound_sync_binding import OtherOutboundSyncBinding
+    from apps.kuaizhizao.models.inventory_transfer_sync_binding import (
+        InventoryTransferSyncBinding,
+    )
     from apps.kuaizhizao.models.production_picking_sync_binding import (
         ProductionPickingSyncBinding,
     )
@@ -63,6 +66,7 @@ def _iter_binding_specs() -> Sequence[Tuple[str, Type[Any], Tuple[str, ...]]]:
         ("成品入库同步", FinishedGoodsReceiptSyncBinding, ("api_uuid",)),
         ("其他入库同步", OtherInboundSyncBinding, ("api_uuid",)),
         ("其他出库同步", OtherOutboundSyncBinding, ("api_uuid",)),
+        ("库存调拨同步", InventoryTransferSyncBinding, ("api_uuid",)),
         ("工单同步", WorkOrderSyncBinding, ("api_uuid", "push_save_api_uuid")),
         ("报工同步", ReportingSyncBinding, ("api_uuid",)),
         ("库存同步", InventorySyncBinding, ("api_uuid",)),

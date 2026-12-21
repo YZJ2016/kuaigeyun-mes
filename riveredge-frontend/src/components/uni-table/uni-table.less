@@ -1112,6 +1112,12 @@
     overflow: unset;
   }
 
+  /* 文案层单独裁剪：把手可伸出格缘，标题文字止于单元格右缘，不进固定操作列区域 */
+  .ant-table-thead > tr > th.uni-table-resizable-th > .uni-table-resizable-th-clip {
+    display: block;
+    overflow: hidden;
+  }
+
   .ant-table-thead > tr > th.uni-table-resizable-th .uni-table-resize-handle {
     position: absolute;
     top: 0;

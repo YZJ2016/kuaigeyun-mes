@@ -16,13 +16,12 @@ import {
   ProFormDatePicker,
   ProDescriptionsItemProps,
 } from '@ant-design/pro-components';
-import { App, Button, Col, Descriptions, Row, Space, Spin, Typography } from 'antd';
+import { App, Button, Col, Descriptions, Row, Space, Spin, Tooltip, Typography } from 'antd';
 import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import { EQUIPMENT_DATE_FIELD_PROPS } from '../../../utils/equipmentFormFieldProps';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { UniTable } from '../../../../../components/uni-table';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { NEW_SHORTCUT_HINT } from '../../../../../utils/globalNewShortcut';
 import {
   DOCUMENT_DETAIL_PAGE_TITLE_STYLE,
   DocumentFormPageHeaderActions,
@@ -574,9 +573,11 @@ const ToolCalibrationsPage: React.FC = () => {
           toolBarRender={() =>
             perms.canCreate
               ? [
-                  <Button key="create" type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
-                    {t(`${P}.createCalibration`) + NEW_SHORTCUT_HINT}
-                  </Button>,
+                  <Tooltip key="create" title={t('common.shortcutNewHover')}>
+                    <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
+                      {t(`${P}.createCalibration`)}
+                    </Button>
+                  </Tooltip>,
                 ]
               : []
           }

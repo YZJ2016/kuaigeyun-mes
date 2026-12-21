@@ -37,8 +37,10 @@ import { useResourcePermissions } from '../../../../../hooks/useResourcePermissi
 import { useDetailDrawerFeatures } from '../../../../../hooks/useDetailDrawerFeatures';
 import { isDetailTimeFieldHidden } from '../../../../kuaizhizao/constants/detailDrawerTimeFields';
 import { useKuaizhizaoPrintModal } from '../../../../kuaizhizao/hooks/useKuaizhizaoPrintModal';
-import { formatBusinessDateOnly, formatDateTimeBySiteSetting, formatAmount } from '../../../../../utils/format';
+import { formatBusinessDateOnly, formatDateTimeBySiteSetting } from '../../../../../utils/format';
 import { getAntdModal } from '../../../../../utils/antdAppApis';
+import { renderDocumentAmountDisplay } from '../../../../kuaizhizao/utils/documentFieldDisplay';
+import { KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE } from '../../../../../constants/fieldPermissionResources';
 const P = 'app.kuaicaiwu.salesInvoice';
 const SALES_INVOICE_RESOURCE = 'kuaicaiwu:sales-invoice';
 
@@ -120,12 +122,6 @@ const TAX_RATE_OPTIONS = [
   { label: '1%', value: 1 },
   { label: '0%', value: 0 },
 ];
-
-function moneyCell(v: string | number | undefined | null) {
-  const n = Number(v ?? 0);
-  const abs = formatAmount(Math.abs(n));
-  return n < 0 ? `-${abs}` : abs;
-}
 
 const SalesInvoiceDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -355,14 +351,18 @@ const SalesInvoiceDetailPage: React.FC = () => {
         dataIndex: 'unit_price',
         width: 110,
         align: 'right',
-        render: (v) => (v == null || v === '' ? '—' : moneyCell(v)),
+        render: (v) =>
+          v == null || v === ''
+            ? '—'
+            : renderDocumentAmountDisplay(v, KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE, 'unit_price'),
       },
       {
         title: t(`${P}.line.amountExcl`),
         dataIndex: 'amount',
         width: 120,
         align: 'right',
-        render: (_, r) => moneyCell(r.amount),
+        render: (_, r) =>
+          renderDocumentAmountDisplay(r.amount, KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE, 'amount'),
       },
       {
         title: t('app.kuaicaiwu.invoice.line.taxRate'),
@@ -380,7 +380,8 @@ const SalesInvoiceDetailPage: React.FC = () => {
         dataIndex: 'tax_amount',
         width: 100,
         align: 'right',
-        render: (_, r) => moneyCell(r.tax_amount),
+        render: (_, r) =>
+          renderDocumentAmountDisplay(r.tax_amount, KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE, 'tax_amount'),
       },
       {
         title: t('app.kuaicaiwu.invoice.line.sourceTrace'),
@@ -614,10 +615,16 @@ const SalesInvoiceDetailPage: React.FC = () => {
             )}
             <ProDescriptions.Item label={t(`${P}.col.invoiceType`)}>{formatChineseInvoiceType(data.invoice_type, t)}</ProDescriptions.Item>
             <ProDescriptions.Item label={t(`${P}.col.taxRate`)}>{data.tax_rate}%</ProDescriptions.Item>
-            <ProDescriptions.Item label={t(`${P}.col.exclTax`)}>¥{moneyCell(data.invoice_amount)}</ProDescriptions.Item>
-            <ProDescriptions.Item label={t(`${P}.col.taxAmount`)}>¥{moneyCell(data.tax_amount)}</ProDescriptions.Item>
+            <ProDescriptions.Item label={t(`${P}.col.exclTax`)}>
+              {renderDocumentAmountDisplay(data.invoice_amount, KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE, 'invoice_amount')}
+            </ProDescriptions.Item>
+            <ProDescriptions.Item label={t(`${P}.col.taxAmount`)}>
+              {renderDocumentAmountDisplay(data.tax_amount, KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE, 'tax_amount')}
+            </ProDescriptions.Item>
             <ProDescriptions.Item label={t('app.kuaicaiwu.invoice.col.totalAmount')}>
-              <Typography.Text strong>¥{moneyCell(data.total_amount)}</Typography.Text>
+              <Typography.Text strong>
+                {renderDocumentAmountDisplay(data.total_amount, KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE, 'total_amount')}
+              </Typography.Text>
             </ProDescriptions.Item>
             <ProDescriptions.Item label={t('common.remark')} span={2}>
               {data.notes || '—'}

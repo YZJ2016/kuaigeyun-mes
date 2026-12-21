@@ -8,14 +8,18 @@ Date: 2026-01-15
 """
 
 from typing import Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime
 from tortoise.transactions import in_transaction
 from loguru import logger
 
 import uuid
 from apps.kuaizhizao.models.launch_countdown import LaunchCountdown
 from apps.common.base_service import AppBaseService
-from core.utils.timezone_utils import resolve_business_datetime, to_api_isoformat
+from core.utils.timezone_utils import (
+    resolve_business_datetime,
+    to_api_isoformat,
+    to_site_timezone,
+)
 from infra.exceptions.exceptions import NotFoundError, ValidationError
 
 
@@ -49,13 +53,17 @@ class LaunchCountdownService(AppBaseService[LaunchCountdown]):
             LaunchCountdown: 上线倒计时对象
         """
         async with in_transaction():
+            # 业务时刻统一入口：naive 按站点墙钟解释后转 UTC（禁裸 naive 落库）
+            launch_date = resolve_business_datetime(launch_date)
+            if snapshot_time:
+                snapshot_time = resolve_business_datetime(snapshot_time)
             # 查找现有的倒计时（进行中或待开始）
             existing = await LaunchCountdown.filter(
                 tenant_id=tenant_id,
                 status__in=["pending", "in_progress"],
                 deleted_at__isnull=True
             ).first()
-            
+
             if existing:
                 # 更新现有倒计时
                 existing.launch_date = launch_date
@@ -148,12 +156,14 @@ class LaunchCountdownService(AppBaseService[LaunchCountdown]):
         tenant_id: int,
         created_by: int = 1,
     ) -> LaunchCountdown:
-        """无上线倒计时时创建默认上线日（30 天后），供期初向导持久化步骤。"""
+        """无上线倒计时时创建默认上线日（业务日当天 23:59，站点时区），供期初页持久化。"""
         existing = await self.get_countdown(tenant_id)
         if existing:
             return existing
-        default_launch = resolve_business_datetime() + timedelta(days=30)
-        default_launch = default_launch.replace(hour=23, minute=59, second=0, microsecond=0)
+        # 默认计划上线日 = 站点业务日当天 23:59（不再是「当天 + 30 天」）
+        default_launch = to_site_timezone(resolve_business_datetime()).replace(
+            hour=23, minute=59, second=0, microsecond=0
+        )
         return await self.create_or_update_countdown(
             tenant_id=tenant_id,
             launch_date=default_launch,
@@ -173,7 +183,7 @@ class LaunchCountdownService(AppBaseService[LaunchCountdown]):
     ) -> LaunchCountdown:
         countdown = await self.ensure_countdown_for_wizard(tenant_id, created_by)
         if snapshot_time is not None:
-            countdown.snapshot_time = snapshot_time
+            countdown.snapshot_time = resolve_business_datetime(snapshot_time)
         progress: Dict[str, Any] = dict(countdown.progress) if countdown.progress else {}
         wizard_meta: Dict[str, Any] = dict(progress.get("wizard") or {})
         if wizard_step is not None:

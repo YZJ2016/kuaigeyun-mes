@@ -1881,6 +1881,8 @@ class DemandService(AppBaseService[Demand]):
                     upd = {
                         "demand_code": forecast.forecast_code,
                         "demand_name": forecast.forecast_name or forecast.forecast_code,
+                        "customer_id": forecast.customer_id,
+                        "customer_name": forecast.customer_name,
                         "start_date": forecast.start_date,
                         "end_date": forecast.end_date,
                         "forecast_period": forecast.forecast_period,
@@ -2354,7 +2356,9 @@ class DemandService(AppBaseService[Demand]):
             demand_plan_item_fulfillment_rows,
             enrich_pull_lines_bom_warehouse,
         )
-        from apps.kuaizhizao.utils.inventory_helper import paginate_pull_lines_with_stock
+        from apps.kuaizhizao.utils.inventory_helper import (
+            enrich_pull_lines_with_current_stock,
+        )
         from apps.kuaizhizao.utils.pull_query_date_filter import apply_pull_query_document_date_filter
 
         approved_review = (
@@ -2442,8 +2446,12 @@ class DemandService(AppBaseService[Demand]):
             ),
             reverse=True,
         )
-        await enrich_pull_lines_bom_warehouse(tenant_id, lines)
-        return await paginate_pull_lines_with_stock(tenant_id, lines, skip, limit)
+        # BOM 和默认仓只补当前页
+        total = len(lines)
+        page = lines[skip : skip + limit]
+        await enrich_pull_lines_bom_warehouse(tenant_id, page)
+        page = await enrich_pull_lines_with_current_stock(tenant_id, page)
+        return {"data": page, "total": total}
 
     async def list_demand_plan_work_order_pull_lines(
         self,

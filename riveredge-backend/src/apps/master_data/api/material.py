@@ -49,6 +49,7 @@ from apps.master_data.schemas.material_schemas import (
     MaterialBatchDeleteRequest, MaterialBatchDeleteResponse,
     MaterialBatchMoveGroupRequest, MaterialBatchMoveGroupResponse,
     MaterialBatchUpdateProcessRouteRequest, MaterialBatchUpdateSourceTypeRequest,
+    MaterialBatchUpdateInventoryCategoryRequest,
     MaterialBulkDefaultsPatchRequest,
     MaterialBulkInspectionPatchRequest,
     MaterialBulkInspectionPatchResponse,
@@ -2154,6 +2155,27 @@ async def bulk_update_material_source_type(
     """
     try:
         return await MaterialService.bulk_update_material_source_type(tenant_id, data)
+    except ValidationError as e:
+        raise _http_error(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.put(
+    "/batch-inventory-category",
+    response_model=MaterialBatchFieldUpdateResponse,
+    summary="Batch update material inventory category",
+)
+async def bulk_update_material_inventory_category(
+    data: MaterialBatchUpdateInventoryCategoryRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: Annotated[int, Depends(get_current_tenant)],
+):
+    """
+    批量修改选中物料的存货类别（单次 SQL UPDATE，要求物料更新权限）。
+
+    任一 UUID 不存在或已删除则整批不改。
+    """
+    try:
+        return await MaterialService.bulk_update_material_inventory_category(tenant_id, data)
     except ValidationError as e:
         raise _http_error(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 

@@ -48,6 +48,7 @@ import {
   CheckCircleOutlined,
   CloseCircleOutlined,
   EyeOutlined,
+  FileSearchOutlined,
   PlusOutlined,
   RollbackOutlined,
 } from '@ant-design/icons';
@@ -1976,7 +1977,7 @@ const IncomingInspectionPage: React.FC = () => {
                 />,
                 <Button
                   key="posted-receipt-recheck"
-                  type="primary"
+                  icon={<FileSearchOutlined />}
                   onClick={pullFromPostedPurchaseReceiptQuery.openModal}
                 >
                   {t('app.kuaizhizao.quality.incoming.createFromPostedReceiptButton')}

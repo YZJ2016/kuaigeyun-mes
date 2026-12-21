@@ -10,6 +10,7 @@ import { renderExternalSyncPrimaryExtra } from '../../../../components/external-
 import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams, useLocation, useNavigate } from 'react-router-dom'
+import { MaterialDetailPage } from './MaterialDetailPage'
 import {
   App,
   Button,
@@ -35,7 +36,6 @@ import {
   Dropdown,
   Tooltip,
   Table,
-  Skeleton,
   Form,
   InputNumber,
   Tabs,
@@ -164,8 +164,6 @@ import { TwoColumnLayout, DocumentFormPageLayout } from '../../../../components/
 import { navigateClosingTab, uniTabKey } from '../../../../components/uni-tabs/navigateClosingTab'
 import { setCustomPageTitle, removeCustomPageTitle } from '../../../../utils/customPageTitle'
 import { getApiErrorMessage } from '../../../../utils/errorHandler'
-import { buildDetailDrawerEditExtra } from '../../../kuaizhizao/pages/equipment-management/shared/equipmentMasterDataDetail'
-import { MasterDataDetailDrawer } from '../shared/masterDataDetailDrawer'
 import {
   MODAL_CONFIG,
   MODAL_NESTED_ABOVE_PARENT_OFFSET,
@@ -191,7 +189,6 @@ import {
   stagesFromLegacy,
   type InspectionStagesValue,
 } from '../../components/InspectionStagesEditor'
-import { MaterialVariantSkusPanel } from '../../components/MaterialVariantSkusPanel'
 import {
   isVariantSkuMaterial,
   isVariantMasterMaterial,
@@ -208,7 +205,6 @@ import {
   toFabricationMaterialRef,
 } from '../../utils/fabricationRawMaterial'
 import type { FabricationMaterialRef } from '../../utils/fabricationRawMaterial'
-import { QRCodeGenerator } from '../../../../components/qrcode'
 import {
   MaterialStackedCell,
   UniTableStackedPrimaryCell,
@@ -356,6 +352,7 @@ import {
   normalizeMaterialSourceType,
   parseMaterialSourceTypeImport,
 } from '../../utils/materialSourceType';
+import { buildMaterialInventoryCategoryOptions } from '../../utils/materialInventoryCategory';
 import {
   IMPORT_YES_NO_OPTIONS,
   importDropdownLabelsFromOptions,
@@ -425,7 +422,6 @@ import { downloadFile } from '../../../../utils'
 import { formatDateTimeBySiteSetting, todaySiteDateString } from '../../../../utils/format'
 import { formDateRangeFormItemProps } from '../../../../utils/formDate'
 import { useNewShortcut } from '../../../../hooks/useNewShortcut'
-import { NEW_SHORTCUT_HINT } from '../../../../utils/globalNewShortcut'
 import {
   buildMasterCrudActiveValueEnum,
   formatMasterDateTimeCell,
@@ -726,6 +722,13 @@ const MaterialsManagementPage: React.FC = () => {
   const editRouteMatch = location.pathname.match(/\/materials\/([^/]+)\/edit$/)
   const editRouteUuid = editRouteMatch?.[1] ? decodeURIComponent(editRouteMatch[1]) : null
   const isEditPage = Boolean(editRouteUuid)
+  // 详情独立页签（spec 390）：/materials/:uuid
+  const detailRouteMatch = location.pathname.match(/\/materials\/([^/]+)$/)
+  const detailRouteUuid =
+    !isCreatePage && !editRouteUuid && detailRouteMatch?.[1]
+      ? decodeURIComponent(detailRouteMatch[1])
+      : null
+  const isDetailPage = Boolean(detailRouteUuid)
   const isFormPage = isCreatePage || isEditPage
   /** 进入新建/编辑页时的列表分组，用于保存或取消后恢复左侧树选中 */
   const formEntryGroupIdRef = useRef<MaterialListGroupFilterId | undefined>(undefined)
@@ -835,6 +838,10 @@ const MaterialsManagementPage: React.FC = () => {
   const [batchSourceTypeOpen, setBatchSourceTypeOpen] = useState(false)
   const [batchSourceTypeValue, setBatchSourceTypeValue] = useState<string | undefined>(undefined)
   const [batchSourceTypeSubmitting, setBatchSourceTypeSubmitting] = useState(false)
+  // 批量修改存货类别（spec 388）
+  const [batchInventoryCategoryOpen, setBatchInventoryCategoryOpen] = useState(false)
+  const [batchInventoryCategoryValue, setBatchInventoryCategoryValue] = useState<string | undefined>(undefined)
+  const [batchInventoryCategorySubmitting, setBatchInventoryCategorySubmitting] = useState(false)
   const [batchDefaultsOpen, setBatchDefaultsOpen] = useState(false)
   const [batchDefaultsSubmitting, setBatchDefaultsSubmitting] = useState(false)
   const [batchDefaultsApplyTax, setBatchDefaultsApplyTax] = useState(false)
@@ -884,7 +891,6 @@ const MaterialsManagementPage: React.FC = () => {
 
   const [materialRestoreInitialValues, setMaterialRestoreInitialValues] = useState<Record<string, any> | null>(null)
   const [materialFormLoading, setMaterialFormLoading] = useState(false)
-  const [materialDrawerVisible, setMaterialDrawerVisible] = useState(false)
   const [currentMaterial, setCurrentMaterial] = useState<Material | null>(null)
   const [materialDetailLoading, setMaterialDetailLoading] = useState(false)
   const [materialDetailError, setMaterialDetailError] = useState<string | null>(null)
@@ -962,12 +968,12 @@ const MaterialsManagementPage: React.FC = () => {
    * 当详情抽屉打开时，加载自定义字段值
    */
   useEffect(() => {
-    if (materialDrawerVisible && currentMaterial?.id) {
+    if (isDetailPage && currentMaterial?.id) {
       loadFieldValuesForDetail(currentMaterial.id);
-    } else if (!materialDrawerVisible) {
+    } else if (!isDetailPage) {
       resetDetailFieldValues();
     }
-  }, [materialDrawerVisible, currentMaterial?.id, loadFieldValuesForDetail, resetDetailFieldValues]);
+  }, [isDetailPage, currentMaterial?.id, loadFieldValuesForDetail, resetDetailFieldValues]);
 
   const standardPresetIndustries = useMemo(
     () => standardPresetCatalog?.industries ?? [],
@@ -1266,16 +1272,24 @@ const MaterialsManagementPage: React.FC = () => {
 
   const handleViewMaterial = useCallback(
     (record: Material) => {
-      materialRetryUuidRef.current = record.uuid
-      setMaterialDrawerVisible(true)
-      setCurrentMaterial(null)
-      setLinkedDrawings([])
-      setMaterialDetailError(null)
-      resetDetailFieldValues()
-      void loadMaterialDetail(record.uuid)
+      if (!record.uuid) return
+      navigate(`${MATERIAL_LIST_PATH}/${encodeURIComponent(record.uuid)}`, {
+        state: buildMaterialFormNavigationState(),
+      })
     },
-    [loadMaterialDetail, resetDetailFieldValues],
+    [navigate, buildMaterialFormNavigationState],
   )
+
+  // 详情独立页签：路由 uuid 变化时加载（spec 390）
+  useEffect(() => {
+    if (!detailRouteUuid) return
+    materialRetryUuidRef.current = detailRouteUuid
+    setCurrentMaterial(null)
+    setLinkedDrawings([])
+    setMaterialDetailError(null)
+    resetDetailFieldValues()
+    void loadMaterialDetail(detailRouteUuid)
+  }, [detailRouteUuid, loadMaterialDetail, resetDetailFieldValues])
 
   const handleOpenMaterialForEdit = useCallback(
     (uuid: string) => {
@@ -1509,7 +1523,7 @@ const MaterialsManagementPage: React.FC = () => {
   }, [isFormPage, location.pathname, applyMaterialGroupSelection])
 
   useEffect(() => {
-    if (!isFormPage) {
+    if (!isFormPage && !isDetailPage) {
       formEntryGroupIdRef.current = undefined
       formEntryListViewRef.current = undefined
       return
@@ -1559,7 +1573,7 @@ const MaterialsManagementPage: React.FC = () => {
       if (listReturnState.reportError(error)) return
       throw error
     }
-  }, [isFormPage, isCreatePage, location.state, searchParams, listReturnState.writeQuerySnapshot])
+  }, [isFormPage, isDetailPage, isCreatePage, location.state, searchParams, listReturnState.writeQuerySnapshot])
 
   /**
    * 加载基础单位选项（单位主数据）与属性定义
@@ -1685,10 +1699,11 @@ const MaterialsManagementPage: React.FC = () => {
     const action = searchParams.get('action')
 
     if (materialUuid && action === 'detail') {
-      // 自动打开物料详情
-      handleViewMaterial({ uuid: materialUuid } as Material)
-      // 清除URL参数
-      setSearchParams({}, { replace: true })
+      // 自动打开物料详情（独立页签）
+      navigate(`${MATERIAL_LIST_PATH}/${encodeURIComponent(materialUuid)}`, {
+        replace: true,
+        state: buildMaterialFormNavigationState(),
+      })
     }
     if (materialUuid && action === 'edit') {
       navigate(materialEditPath(materialUuid), {
@@ -2195,6 +2210,61 @@ const MaterialsManagementPage: React.FC = () => {
       setBatchSourceTypeSubmitting(false)
     }
   }, [selectedRowKeys, batchSourceTypeValue, messageApi, t])
+
+  const inventoryCategoryOptions = useMemo(
+    () => buildMaterialInventoryCategoryOptions(t),
+    [t],
+  )
+
+  const handleOpenBatchInventoryCategory = useCallback(() => {
+    if (selectedRowKeys.length === 0) {
+      messageApi.warning(t('common.selectAtLeastOne'))
+      return
+    }
+    setBatchInventoryCategoryValue(undefined)
+    setBatchInventoryCategoryOpen(true)
+  }, [selectedRowKeys, messageApi, t])
+
+  const handleConfirmBatchInventoryCategory = useCallback(async () => {
+    if (selectedRowKeys.length === 0) {
+      messageApi.warning(t('common.selectAtLeastOne'))
+      return
+    }
+    if (!batchInventoryCategoryValue) {
+      messageApi.warning(t('app.master-data.materials.batchInventoryCategorySelectRequired'))
+      return
+    }
+    setBatchInventoryCategorySubmitting(true)
+    try {
+      const uuids = selectedRowKeys.map((k) => String(k))
+      const res = await materialApi.batchUpdateInventoryCategory(
+        uuids,
+        batchInventoryCategoryValue,
+      )
+      if (res.updated_count > 0) {
+        messageApi.success(
+          t('app.master-data.materials.batchInventoryCategorySuccess', {
+            count: res.updated_count,
+          }),
+        )
+      }
+      const notFound = res.not_found_uuids?.length ?? 0
+      if (notFound > 0) {
+        messageApi.warning(
+          t('app.master-data.materials.batchInventoryCategoryNotFound', { count: notFound }),
+        )
+      }
+      setBatchInventoryCategoryOpen(false)
+      setSelectedRowKeys([])
+      actionRef.current?.reload()
+    } catch (error: any) {
+      messageApi.error(
+        error.message || t('app.master-data.materials.batchInventoryCategoryFailed'),
+      )
+    } finally {
+      setBatchInventoryCategorySubmitting(false)
+    }
+  }, [selectedRowKeys, batchInventoryCategoryValue, messageApi, t])
 
   const handleOpenBatchDefaults = useCallback(() => {
     if (selectedRowKeys.length === 0) {
@@ -4694,6 +4764,28 @@ const MaterialsManagementPage: React.FC = () => {
     )
   }
 
+  // 物料详情独立页签（spec 390；分段与页签见 spec 387）
+  if (isDetailPage && detailRouteUuid) {
+    return (
+      <MaterialDetailPage
+        material={currentMaterial}
+        loading={materialDetailLoading}
+        error={materialDetailError}
+        onRetry={() => void loadMaterialDetail(detailRouteUuid)}
+        onBack={leaveMaterialFormPage}
+        onEdit={(m) => void handleEditMaterial(m)}
+        basicColumns={materialDetailBasicColumns}
+        getMaterialGroupName={getMaterialGroupName}
+        customFields={customFields}
+        customFieldValues={customFieldValues}
+        linkedDrawings={linkedDrawings}
+        linkedDrawingsLoading={linkedDrawingsLoading}
+        canReadDrawings={drawingPerms.canRead}
+        onSkuRefresh={() => actionRef.current?.reload()}
+      />
+    )
+  }
+
   return (
     <>
       <TwoColumnLayout
@@ -4799,9 +4891,11 @@ const MaterialsManagementPage: React.FC = () => {
                 }
                 headerActions={
                   <Space>
-                    <Button type="primary" icon={<PlusOutlined />} onClick={handleCreateMaterial}>
-                      {t('app.master-data.materials.createMaterial') + NEW_SHORTCUT_HINT}
-                    </Button>
+                    <Tooltip title={t('common.shortcutNewHover')}>
+                      <Button type="primary" icon={<PlusOutlined />} onClick={handleCreateMaterial}>
+                        {t('app.master-data.materials.createMaterial')}
+                      </Button>
+                    </Tooltip>
                     {trialRunMode && (
                     <Button icon={<RedoOutlined />} onClick={handleOpenRewriteMainCodes}>
                       {t('app.master-data.materials.rewriteMainCodes')}
@@ -4839,6 +4933,12 @@ const MaterialsManagementPage: React.FC = () => {
                           label: t('app.master-data.materials.batchSourceType'),
                           icon: <PartitionOutlined />,
                           onClick: () => handleOpenBatchSourceType(),
+                        },
+                        {
+                          key: 'batchInventoryCategory',
+                          label: t('app.master-data.materials.batchInventoryCategory'),
+                          icon: <PartitionOutlined />,
+                          onClick: () => handleOpenBatchInventoryCategory(),
                         },
                         {
                           key: 'batchDefaults',
@@ -5164,6 +5264,45 @@ const MaterialsManagementPage: React.FC = () => {
               value={batchSourceTypeValue}
               onChange={(v) => setBatchSourceTypeValue(v)}
               options={sourceTypeOptions}
+              optionFilterProp="label"
+            />
+          </div>
+        </Space>
+      </Modal>
+
+      {/* 批量修改存货类别（spec 388） */}
+      <Modal
+        title={t('app.master-data.materials.batchInventoryCategoryTitle')}
+        open={batchInventoryCategoryOpen}
+        onCancel={() => {
+          if (!batchInventoryCategorySubmitting) setBatchInventoryCategoryOpen(false)
+        }}
+        onOk={handleConfirmBatchInventoryCategory}
+        confirmLoading={batchInventoryCategorySubmitting}
+        okText={t('common.confirm')}
+        cancelText={t('common.cancel')}
+        destroyOnHidden
+        width={MODAL_CONFIG.SMALL_WIDTH}
+      >
+        <Space orientation="vertical" size="medium" style={{ width: '100%' }}>
+          <Alert
+            type="info"
+            showIcon
+            title={t('app.master-data.materials.batchInventoryCategoryHint', {
+              count: selectedRowKeys.length,
+            })}
+          />
+          <div>
+            <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
+              {t('app.master-data.materials.batchInventoryCategorySelect')}
+            </Typography.Text>
+            <Select
+              showSearch
+              placeholder={t('app.master-data.materialForm.inventoryCategory.placeholder')}
+              style={{ width: '100%' }}
+              value={batchInventoryCategoryValue}
+              onChange={(v) => setBatchInventoryCategoryValue(v)}
+              options={inventoryCategoryOptions}
               optionFilterProp="label"
             />
           </div>
@@ -5867,118 +6006,7 @@ const MaterialsManagementPage: React.FC = () => {
         materialGroups={materialGroups}
       />
 
-      <MasterDataDetailDrawer
-        title={t('app.master-data.materials.materialDetail')}
-        open={materialDrawerVisible}
-        onClose={() => {
-          setMaterialDrawerVisible(false)
-          setCurrentMaterial(null)
-          setLinkedDrawings([])
-          setMaterialDetailError(null)
-        }}
-        loading={materialDetailLoading}
-        error={materialDetailError}
-        onRetry={() => {
-          const uuid = materialRetryUuidRef.current
-          if (uuid) void loadMaterialDetail(uuid)
-        }}
-        extra={
-          currentMaterial
-            ? buildDetailDrawerEditExtra(t, true, () => {
-                void handleEditMaterial(currentMaterial)
-              })
-            : null
-        }
-        detail={currentMaterial}
-        detailColumns={materialDetailBasicColumns}
-        customFields={customFields}
-        customFieldValues={customFieldValues}
-        basicExtra={
-          currentMaterial ? (
-            <QRCodeGenerator
-              qrcodeType="MAT"
-              data={{
-                material_uuid: currentMaterial.uuid,
-                material_code: currentMaterial.mainCode || currentMaterial.code || '',
-                material_name: currentMaterial.name,
-              }}
-              autoGenerate={true}
-              showCardTitle={false}
-              size={6}
-              noCard={true}
-            />
-          ) : undefined
-        }
-        lines={
-          currentMaterial &&
-          (!!currentMaterial.variantManaged ||
-            !!(currentMaterial.variantAttributes ?? (currentMaterial as any)?.variant_attributes)) ? (
-            <MaterialVariantSkusPanel
-              masterMaterial={currentMaterial}
-              onRefresh={() => actionRef.current?.reload()}
-            />
-          ) : undefined
-        }
-        linesTitle={t('app.master-data.materials.variantSkusSection', '属性 SKU（预组合）')}
-        supplementaryTitle={
-          drawingPerms.canRead ? t('app.master-data.materials.linkedDrawings') : undefined
-        }
-        supplementary={
-          currentMaterial && drawingPerms.canRead ? (
-            linkedDrawingsLoading ? (
-              <Skeleton active paragraph={{ rows: 3 }} />
-            ) : linkedDrawings.length ? (
-              <Table<EngineeringDrawing>
-                size="small"
-                rowKey="uuid"
-                pagination={false}
-                dataSource={linkedDrawings}
-                columns={[
-                  {
-                    title: t('app.master-data.drawings.code'),
-                    dataIndex: 'code',
-                    width: 120,
-                  },
-                  {
-                    title: t('app.master-data.drawings.name'),
-                    dataIndex: 'name',
-                    ellipsis: true,
-                  },
-                  {
-                    title: t('app.master-data.drawings.revision'),
-                    dataIndex: 'revision',
-                    width: 72,
-                  },
-                  {
-                    title: t('common.actions'),
-                    width: 88,
-                    render: (_, row) => (
-                      <Button
-                        type="link"
-                        size="small"
-                        {...rowActionKind('read')}
-                        onClick={() =>
-                          window.open(
-                            `/apps/master-data/process/drawings?uuid=${encodeURIComponent(row.uuid)}`,
-                            '_blank',
-                            'noopener,noreferrer',
-                          )
-                        }
-                      >
-                        {t('common.detail')}
-                      </Button>
-                    ),
-                  },
-                ]}
-              />
-            ) : (
-              <span style={{ color: token.colorTextSecondary }}>
-                {t('app.master-data.materials.noLinkedDrawings')}
-              </span>
-            )
-          ) : undefined
-        }
-      />
+
 
       {/* 分组右键菜单 */}
       {contextMenuVisible && (

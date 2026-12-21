@@ -319,6 +319,7 @@ const MENU_BADGE_PATH_KEY: Record<string, string> = {
   '/apps/kuaizhizao/warehouse-management/material-borrows': 'material_borrow',
   '/apps/kuaizhizao/warehouse-management/delivery-notes': 'delivery_notice',
   '/apps/kuaizhizao/warehouse-management/batching-center': 'batching_order',
+  '/apps/kuaizhizao/warehouse-management/line-side-prep': 'batching_order',
   '/apps/kuaizhizao/warehouse-management/material-calls': 'material_call',
   '/apps/kuaizhizao/warehouse-management/stocktaking': 'stocktaking',
   '/apps/kuaizhizao/warehouse-management/inventory-transfer': 'inventory_transfer',
@@ -2643,17 +2644,20 @@ export default function BasicLayout({ children }: { children: React.ReactNode })
   const sidebarSearchExtra = useMemo(() => {
     return (
       <div className="riveredge-sidebar-search-wrapper">
-        <TopBarSearch
-          menuData={filteredMenuData}
-          hotMenuPaths={TOPBAR_SEARCH_HOT_MENU_PATHS}
-          isLightModeLightBg={siderTextColor !== '#ffffff'}
-          token={token}
-          placeholder={t('common.searchPlaceholderShort')}
-          inputHeight={30}
-          borderRadius={15}
-          shortcutKey="/"
-          transparentBg
-        />
+        {/* 顶栏单号快速搜索需要打开单据详情抽屉；应用内 Provider 只包住路由内容，这里单独挂 */}
+        <LinkedDocumentDetailProvider>
+          <TopBarSearch
+            menuData={filteredMenuData}
+            hotMenuPaths={TOPBAR_SEARCH_HOT_MENU_PATHS}
+            isLightModeLightBg={siderTextColor !== '#ffffff'}
+            token={token}
+            placeholder={t('common.documentNumberQuickSearch')}
+            inputHeight={30}
+            borderRadius={15}
+            shortcutKey="/"
+            transparentBg
+          />
+        </LinkedDocumentDetailProvider>
       </div>
     );
   }, [filteredMenuData, siderTextColor, t, token]);

@@ -57,7 +57,8 @@ def test_other_inbound_item_create_always_passes_warehouse_id():
         and isinstance(node.func, ast.Name)
         and node.func.id == "OtherInboundItemCreate"
     ]
-    assert len(calls) >= 3
+    # 工序委外发料已改为产品级（不补库不扣库存），剩 2 处其他入库调用点
+    assert len(calls) >= 2
     for node in calls:
         kw_names = {kw.arg for kw in node.keywords if kw.arg}
         assert "warehouse_id" in kw_names, f"L{node.lineno} OtherInboundItemCreate 缺少 warehouse_id"

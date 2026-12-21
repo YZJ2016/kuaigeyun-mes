@@ -701,16 +701,8 @@ class OutsourceSettlementService:
         ).first()
         if not row:
             raise NotFoundError(f"委外结算单不存在: {settlement_id}")
-        if row.status != "草稿":
-            raise BusinessLogicError("仅草稿状态可提交审核")
-        items = await cls._load_items(tenant_id, settlement_id)
-        if not items:
-            raise ValidationError("请至少添加一条结算明细")
-        dump = {"status": "待审核"}
-        apply_update_audit(dump, current_user)
-        await OutsourceSettlement.filter(id=settlement_id, tenant_id=tenant_id).update(**dump)
-        row = await OutsourceSettlement.get(id=settlement_id, tenant_id=tenant_id)
-        return await cls._to_response(row, items)
+        # 委外结算已取消提交/审核/驳回/撤回审核：直接调用也一律拒绝，不只藏按钮
+        raise BusinessLogicError("委外结算不再走提交审核")
 
     @classmethod
     async def _apply_cost_adjustments(
@@ -765,80 +757,8 @@ class OutsourceSettlementService:
         ).first()
         if not row:
             raise NotFoundError(f"委外结算单不存在: {settlement_id}")
-        if row.status != "待审核":
-            raise BusinessLogicError("仅待审核状态可审核通过")
-        if row.business_date is None:
-            raise ValidationError("审核前须填写业务日期")
-        items = await cls._load_items(tenant_id, settlement_id)
-        if not items:
-            raise ValidationError("请至少添加一条结算明细")
-
-        async with in_transaction():
-            for item in items:
-                lt = getattr(item, "line_type", LINE_TYPE_PROCESSING)
-                if lt == LINE_TYPE_MATERIAL_DEDUCTION:
-                    continue
-                if not item.outsource_material_receipt_id:
-                    continue
-                receipt = await OutsourceMaterialReceipt.get(
-                    tenant_id=tenant_id,
-                    id=item.outsource_material_receipt_id,
-                )
-                qty = Decimal(str(item.settlement_quantity or 0))
-                if lt == LINE_TYPE_PROCESSING:
-                    settleable = await cls._resolve_settleable_qty(
-                        tenant_id, receipt, exclude_settlement_id=settlement_id
-                    )
-                    if qty > settleable:
-                        raise ValidationError(f"收货单 {receipt.code} 可结算数量不足")
-                new_settled = Decimal(str(receipt.settled_quantity or 0)) + qty
-                if new_settled < 0:
-                    raise ValidationError(f"收货单 {receipt.code} 已结算数量不足冲减")
-                await OutsourceMaterialReceipt.filter(id=receipt.id, tenant_id=tenant_id).update(
-                    settled_quantity=new_settled,
-                )
-
-            receipt_ids = [
-                int(i.outsource_material_receipt_id)
-                for i in items
-                if i.outsource_material_receipt_id
-            ]
-            provisional = await OutsourceSettlementFinanceBridge.sum_provisional_payables(
-                tenant_id, receipt_ids
-            )
-            settlement_total = Decimal(str(row.total_amount or 0))
-            diff = quantize_business_amount(settlement_total - provisional, 2)
-
-            payable_id = await OutsourceSettlementFinanceBridge.create_settlement_payable_delta(
-                tenant_id=tenant_id,
-                settlement=row,
-                receipt_ids=receipt_ids,
-                created_by=current_user.id,
-            )
-            payable_code = None
-            if payable_id:
-                from apps.kuaicaiwu.models.payable import Payable
-
-                payable = await Payable.get_or_none(tenant_id=tenant_id, id=payable_id)
-                payable_code = getattr(payable, "payable_code", None) if payable else None
-            elif OutsourceSettlementFinanceBridge.requires_payable_on_audit(row, diff):
-                raise BusinessLogicError("未能生成差额应付，请检查财务配置")
-
-            await cls._apply_cost_adjustments(tenant_id, items, reverse=False)
-
-            dump = {
-                "status": "已审核",
-                "reviewer_id": current_user.id,
-                "reviewer_name": current_user.full_name or current_user.username,
-                "reviewed_at": resolve_business_datetime(),
-                "review_remarks": (data.review_remarks or "").strip() or None,
-                "payable_id": payable_id,
-                "payable_code": payable_code,
-            }
-            apply_update_audit(dump, current_user)
-            await OutsourceSettlement.filter(id=settlement_id, tenant_id=tenant_id).update(**dump)
-            row = await OutsourceSettlement.get(id=settlement_id, tenant_id=tenant_id)
-        return await cls._to_response(row, items)
+        # 委外结算已取消提交/审核/驳回/撤回审核：直接调用也一律拒绝，不只藏按钮
+        raise BusinessLogicError("委外结算不再走提交审核")
 
     @classmethod
     async def reject(
@@ -855,19 +775,7 @@ class OutsourceSettlementService:
         ).first()
         if not row:
             raise NotFoundError(f"委外结算单不存在: {settlement_id}")
-        if row.status != "待审核":
-            raise BusinessLogicError("仅待审核状态可驳回")
-        dump = {
-            "status": "草稿",
-            "reviewer_id": current_user.id,
-            "reviewer_name": current_user.full_name or current_user.username,
-            "reviewed_at": resolve_business_datetime(),
-            "review_remarks": data.review_remarks.strip(),
-        }
-        apply_update_audit(dump, current_user)
-        await OutsourceSettlement.filter(id=settlement_id, tenant_id=tenant_id).update(**dump)
-        row = await OutsourceSettlement.get(id=settlement_id, tenant_id=tenant_id)
-        return await cls._to_response(row)
+        raise BusinessLogicError("委外结算不再走提交审核")
 
     @classmethod
     async def revoke(
@@ -883,46 +791,7 @@ class OutsourceSettlementService:
         ).first()
         if not row:
             raise NotFoundError(f"委外结算单不存在: {settlement_id}")
-        if row.status != "已审核":
-            raise BusinessLogicError("仅已审核状态可撤回审核")
-        items = await cls._load_items(tenant_id, settlement_id)
-
-        await OutsourceSettlementFinanceBridge.assert_payable_revokable(tenant_id, row.payable_id)
-
-        async with in_transaction():
-            await OutsourceSettlementFinanceBridge.soft_delete_payable(tenant_id, row.payable_id)
-            await cls._apply_cost_adjustments(tenant_id, items, reverse=True)
-
-            for item in items:
-                lt = getattr(item, "line_type", LINE_TYPE_PROCESSING)
-                if lt == LINE_TYPE_MATERIAL_DEDUCTION:
-                    continue
-                if not item.outsource_material_receipt_id:
-                    continue
-                receipt = await OutsourceMaterialReceipt.get(
-                    tenant_id=tenant_id,
-                    id=item.outsource_material_receipt_id,
-                )
-                qty = Decimal(str(item.settlement_quantity or 0))
-                new_settled = Decimal(str(receipt.settled_quantity or 0)) - qty
-                if new_settled < 0:
-                    raise BusinessLogicError(f"收货单 {receipt.code} 已结算数量异常")
-                await OutsourceMaterialReceipt.filter(id=receipt.id, tenant_id=tenant_id).update(
-                    settled_quantity=new_settled,
-                )
-            dump = {
-                "status": "草稿",
-                "payable_id": None,
-                "payable_code": None,
-                "reviewer_id": None,
-                "reviewer_name": None,
-                "reviewed_at": None,
-                "review_remarks": None,
-            }
-            apply_update_audit(dump, current_user)
-            await OutsourceSettlement.filter(id=settlement_id, tenant_id=tenant_id).update(**dump)
-            row = await OutsourceSettlement.get(id=settlement_id, tenant_id=tenant_id)
-        return await cls._to_response(row, items)
+        raise BusinessLogicError("委外结算不再走提交审核")
 
     @classmethod
     async def delete(cls, tenant_id: int, settlement_id: int, current_user: User) -> None:

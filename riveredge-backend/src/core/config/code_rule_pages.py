@@ -1077,7 +1077,7 @@ CODE_RULE_PAGES: List[CodeRulePageConfig] = [
     {
         "page_code": "kuaizhizao-warehouse-batching-order",
         "page_name": "配料单",
-        "page_path": "/apps/kuaizhizao/warehouse-management/batching-center",
+        "page_path": "/apps/kuaizhizao/warehouse-management/line-side-prep",
         "code_field": "code",
         "code_field_label": "配料单编码",
         "module": "快格轻制造",

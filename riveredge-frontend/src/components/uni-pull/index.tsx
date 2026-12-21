@@ -4,6 +4,7 @@ import type { MenuProps } from 'antd';
 import type { ButtonProps } from 'antd';
 import { DownOutlined, FileSearchOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { stripNewShortcutHint } from '../../utils/globalNewShortcut';
 
 export interface UniPullMenuItem {
   key: string;
@@ -109,7 +110,9 @@ export const UniPullLoadButton: React.FC<UniPullLoadButtonProps> = ({
   compactKey = 'uni-pull-load-button',
 }) => {
   const { t } = useTranslation();
-  const resolvedLabel = label ?? t('components.uniPull.loadFromDocument');
+  const resolvedLabelRaw = label ?? t('components.uniPull.loadFromDocument');
+  const resolvedLabel =
+    typeof resolvedLabelRaw === 'string' ? stripNewShortcutHint(resolvedLabelRaw) : resolvedLabelRaw;
   const actionableItems = menuItems.filter((item) => item.type !== 'divider' && !item.disabled);
 
   if (actionableItems.length === 1 && actionableItems[0].onClick) {

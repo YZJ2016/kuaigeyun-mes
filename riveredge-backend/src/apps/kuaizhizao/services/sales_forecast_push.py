@@ -56,6 +56,8 @@ class ForecastLinePush:
     forecast_id: int
     forecast_code: str
     forecast_name: str
+    customer_id: Optional[int]
+    customer_name: Optional[str]
     item_id: int
     material_id: int
     material_code: str
@@ -71,6 +73,28 @@ class ForecastLinePush:
     remaining_quantity: Decimal
     buy_eligible: bool
     make_eligible: bool
+
+
+def resolve_forecast_lines_customer(
+    lines: Iterable[ForecastLinePush],
+) -> Optional[tuple[int, str]]:
+    """全部来源预测客户一致时返回 (customer_id, customer_name)；不一致或未填返回 None。
+
+    任一明细行缺客户即视为不一致：不私自取第一张预测的客户。
+    """
+    customer_ids: set[Optional[int]] = set()
+    name_by_id: Dict[int, str] = {}
+    for ln in lines:
+        cid = getattr(ln, "customer_id", None)
+        customer_ids.add(int(cid) if cid else None)
+        if cid and getattr(ln, "customer_name", None) and int(cid) not in name_by_id:
+            name_by_id[int(cid)] = str(ln.customer_name)
+    if len(customer_ids) != 1:
+        return None
+    only = next(iter(customer_ids))
+    if only is None:
+        return None
+    return only, name_by_id.get(only, "")
 
 
 @dataclass
@@ -288,6 +312,16 @@ async def load_forecast_push_lines(
                 forecast_id=int(forecast.id),
                 forecast_code=str(forecast.forecast_code or ""),
                 forecast_name=str(forecast.forecast_name or ""),
+                customer_id=(
+                    int(forecast.customer_id)
+                    if getattr(forecast, "customer_id", None)
+                    else None
+                ),
+                customer_name=(
+                    str(forecast.customer_name)
+                    if getattr(forecast, "customer_name", None)
+                    else None
+                ),
                 item_id=iid,
                 material_id=int(it.material_id or 0),
                 material_code=str(it.material_code or ""),
@@ -705,6 +739,19 @@ async def draft_sales_order_from_forecast(
         )
     primary = forecast_ids[0]
     code_label = "、".join(codes)
+    create_payload: Dict[str, Any] = {
+        "order_date": today.isoformat(),
+        "delivery_date": min(dates).isoformat() if dates else today.isoformat(),
+        "currency_code": "CNY",
+        "exchange_rate": 1,
+        "status": "草稿",
+        "notes": f"由销售预测 {code_label} 转入，请补客户与价格",
+        "items": items,
+    }
+    customer = resolve_forecast_lines_customer(ln for ln, _qty in selected)
+    if customer is not None:
+        create_payload["customer_id"] = customer[0]
+        create_payload["customer_name"] = customer[1]
     return {
         "target_type": "sales_order",
         "source_type": "sales_forecast",
@@ -715,15 +762,7 @@ async def draft_sales_order_from_forecast(
             "documentFlowSourceId": primary,
             "documentFlowSourceItemIds": [ln.item_id for ln, _qty in selected],
         },
-        "create_payload": {
-            "order_date": today.isoformat(),
-            "delivery_date": min(dates).isoformat() if dates else today.isoformat(),
-            "currency_code": "CNY",
-            "exchange_rate": 1,
-            "status": "草稿",
-            "notes": f"由销售预测 {code_label} 转入，请补客户与价格",
-            "items": items,
-        },
+        "create_payload": create_payload,
     }
 
 

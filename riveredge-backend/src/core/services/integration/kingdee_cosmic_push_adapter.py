@@ -262,6 +262,7 @@ _IM_BILL_QUERY_PATH: Dict[str, str] = {
     "im_otherinbill": "kapi/v2/im/im_otherinbill/query",
     "im_surplusbill": "kapi/v2/im/im_surplusbill/query",
     "im_deficitbill": "kapi/v2/im/im_deficitbill/query",
+    "im_transdirbill": "kapi/v2/im/im_transdirbill/query",
 }
 
 

@@ -8,6 +8,7 @@ import {
   List,
   Spin,
   Table,
+  Tooltip,
   Tree,
   Typography,
   theme,
@@ -33,7 +34,6 @@ import { ClauseManagementColumn } from './clauseManagementColumns';
 import PermissionGuard from '../../../../../components/permission/PermissionGuard';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { MarkerTag } from '../../../../../constants/statusBadges';
 import { formatDateTimeBySiteSetting } from '../../../../../utils/format';
@@ -206,9 +206,11 @@ const ClauseManagementPage: React.FC = () => {
     <Flex gap={4} wrap="wrap" justify="flex-end">
       {canCreate ? (
         <>
-          <Button size="small" type="primary" icon={<PlusOutlined />} onClick={openCreateClause}>
-            {withSingleNewShortcutHint(t('app.kuaizhizao.quality.clauseManagement.newClause'))}
-          </Button>
+          <Tooltip title={t('common.shortcutNewHover')}>
+            <Button size="small" type="primary" icon={<PlusOutlined />} onClick={openCreateClause}>
+              {t('app.kuaizhizao.quality.clauseManagement.newClause')}
+            </Button>
+          </Tooltip>
           {selectedStandard?.is_preset ? (
             <Button size="small" onClick={() => void handleLoadPreset()}>
               {t('app.kuaizhizao.quality.isoClauses.loadPreset')}

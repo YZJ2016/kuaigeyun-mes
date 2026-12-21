@@ -1,13 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ActionType, ProColumns, ProFormInstance } from '@ant-design/pro-components';
-import { App, Button, Input, Modal, Space, Spin, Typography } from 'antd';
-import {
-  ArrowLeftOutlined,
-  CheckOutlined,
-  CloseOutlined,
-  RollbackOutlined,
-  SendOutlined,
-} from '@ant-design/icons';
+import { App, Button, Space, Spin, Typography } from 'antd';
+import { ArrowLeftOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { rowActionKind } from '../../../../../components/uni-action';
@@ -28,8 +22,6 @@ import {
 import { getApiErrorMessage } from '../../../../../utils/errorHandler';
 import { UniTable } from '../../../../../components/uni-table';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
-import { hasReviewPermission } from '../../../../../utils/permissionContract';
-import { useCurrentUser } from '../../../../../hooks/useCurrentUser';
 import { MarkerTag, StatusTag } from '../../../../../constants/statusBadges';
 import { formatBusinessDateOnly } from '../../../../../utils/format';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
@@ -71,8 +63,6 @@ const OutsourceSettlementsPage: React.FC = () => {
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [editingForForm, setEditingForForm] = useState<OutsourceSettlement | null>(null);
   const perms = useResourcePermissions(RESOURCE);
-  const currentUser = useCurrentUser();
-  const canReview = hasReviewPermission(currentUser ?? undefined, RESOURCE);
   const actionRef = useRef<ActionType>();
   const tableRowsRef = useRef<OutsourceSettlement[]>([]);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -81,8 +71,6 @@ const OutsourceSettlementsPage: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const detailRetryIdRef = useRef<number | null>(null);
-  const [rejectOpen, setRejectOpen] = useState(false);
-  const [rejectRemarks, setRejectRemarks] = useState('');
 
   const settlementStatusValueEnum = useMemo(
     () => ({
@@ -112,11 +100,6 @@ const OutsourceSettlementsPage: React.FC = () => {
     setDetail(null);
     setDetailError(null);
     void loadDetail(row.id);
-  };
-
-  const refreshDetail = async (id: number) => {
-    setDetail(await outsourceSettlementApi.get(id));
-    actionRef.current?.reload();
   };
 
   const openEdit = (row: OutsourceSettlement) => {
@@ -333,17 +316,6 @@ const OutsourceSettlementsPage: React.FC = () => {
                   onClick={() => void openEdit(row)}
                 />
               ) : null,
-              perms.canAction?.('submit') && row.status === '草稿' ? (
-                <Button
-                  key="submit"
-                  {...rowActionKind('submit')}
-                  onClick={async () => {
-                    await outsourceSettlementApi.submit(row.id);
-                    messageApi.success(t('app.kuaizhizao.outsourceManagement.settlement.submitSuccess'));
-                    actionRef.current?.reload();
-                  }}
-                />
-              ) : null,
             ],
           },
         ],
@@ -444,103 +416,10 @@ const OutsourceSettlementsPage: React.FC = () => {
                   </Button>
                 ),
               },
-              {
-                key: 'submit',
-                visible: Boolean(detail && perms.canAction?.('submit') && detail.status === '草稿'),
-                render: (
-                  <Button
-                    icon={<SendOutlined />}
-                    onClick={async () => {
-                      if (!detail) return;
-                      await outsourceSettlementApi.submit(detail.id);
-                      await refreshDetail(detail.id);
-                      messageApi.success(t('app.kuaizhizao.outsourceManagement.settlement.submitSuccess'));
-                    }}
-                  >
-                    {t('components.uniAction.submit')}
-                  </Button>
-                ),
-              },
-              {
-                key: 'audit',
-                visible: Boolean(detail && detail.status === '待审核' && canReview),
-                render: (
-                  <Button
-                    type="primary"
-                    icon={<CheckOutlined />}
-                    onClick={async () => {
-                      if (!detail) return;
-                      await outsourceSettlementApi.audit(detail.id);
-                      await refreshDetail(detail.id);
-                      messageApi.success(t('app.kuaizhizao.outsourceManagement.settlement.auditSuccess'));
-                    }}
-                  >
-                    {t('components.uniAction.audit')}
-                  </Button>
-                ),
-              },
-              {
-                key: 'reject',
-                visible: Boolean(detail && detail.status === '待审核' && canReview),
-                render: (
-                  <Button
-                    danger
-                    icon={<CloseOutlined />}
-                    onClick={() => {
-                      setRejectRemarks('');
-                      setRejectOpen(true);
-                    }}
-                  >
-                    {t('components.uniAction.reject')}
-                  </Button>
-                ),
-              },
-              {
-                key: 'revoke',
-                visible: Boolean(detail && detail.status === '已审核' && canReview),
-                render: (
-                  <Button
-                    icon={<RollbackOutlined />}
-                    onClick={async () => {
-                      if (!detail) return;
-                      await outsourceSettlementApi.revoke(detail.id);
-                      await refreshDetail(detail.id);
-                      messageApi.success(t('app.kuaizhizao.outsourceManagement.settlement.revokeSuccess'));
-                    }}
-                  >
-                    {t('components.uniAction.revoke')}
-                  </Button>
-                ),
-              },
             ]}
           />
         }
       />
-
-      <Modal
-        open={rejectOpen}
-        title={t('app.kuaizhizao.outsourceManagement.settlement.rejectTitle')}
-        onCancel={() => setRejectOpen(false)}
-        destroyOnHidden
-        onOk={async () => {
-          if (!detail) return;
-          if (!rejectRemarks.trim()) {
-            messageApi.warning(t('app.kuaizhizao.outsourceManagement.settlement.rejectPlaceholder'));
-            return;
-          }
-          await outsourceSettlementApi.reject(detail.id, { review_remarks: rejectRemarks });
-          setRejectOpen(false);
-          await refreshDetail(detail.id);
-          messageApi.success(t('app.kuaizhizao.outsourceManagement.settlement.rejectSuccess'));
-        }}
-      >
-        <Input.TextArea
-          rows={3}
-          value={rejectRemarks}
-          onChange={(e) => setRejectRemarks(e.target.value)}
-          placeholder={t('app.kuaizhizao.outsourceManagement.settlement.rejectPlaceholder')}
-        />
-      </Modal>
     </ListPageTemplate>
   );
 };

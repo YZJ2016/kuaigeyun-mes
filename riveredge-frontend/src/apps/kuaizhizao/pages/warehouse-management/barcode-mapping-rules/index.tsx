@@ -10,7 +10,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInvalidateMenuBadgeCounts } from '../../../../../hooks/useInvalidateMenuBadgeCounts';
-import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormText, ProFormSelect, ProFormSwitch, ProFormDigit, ProFormTextArea } from '@ant-design/pro-components';
+import { ActionType, ProColumns, ProDescriptionsItemProps, ProForm, ProFormText, ProFormSelect, ProFormSwitch, ProFormTextArea } from '@ant-design/pro-components';
 import { App, Tag, Button, Space, Modal, Typography, Descriptions } from 'antd';
 import { EditOutlined, DeleteOutlined, PlusOutlined, EyeOutlined } from '@ant-design/icons';
 import { UniTable } from '../../../../../components/uni-table';
@@ -114,7 +114,6 @@ const BarcodeMappingRulesPage: React.FC = () => {
           material_code: detailData.material_code,
           material_name: detailData.material_name,
           is_enabled: detailData.is_enabled,
-          priority: detailData.priority,
           remarks: detailData.remarks,
           attachments: mapAttachmentsToUploadList(detailData.attachments),
         });
@@ -238,15 +237,6 @@ const BarcodeMappingRulesPage: React.FC = () => {
         </Tag>
       ),
     },
-    {
-      title: t('app.kuaizhizao.barcodeMapping.colPriority'),
-      dataIndex: 'priority',
-      width: 80,
-      minWidth: 80,
-      uniTableKeepWidth: true,
-      resizable: false,
-      align: 'right',
-    },
     ...buildDocumentAuditColumns<BarcodeMappingRule>(t),
     {
       title: t('common.actions'),
@@ -296,7 +286,6 @@ const BarcodeMappingRulesPage: React.FC = () => {
           </Tag>
         ),
       },
-      { title: t('app.kuaizhizao.barcodeMapping.colPriority'), dataIndex: 'priority' },
       { title: t('common.remark'), dataIndex: 'remarks', span: 2 },
     ],
     [t],
@@ -420,7 +409,6 @@ const BarcodeMappingRulesPage: React.FC = () => {
         initialValues={{
           barcode_type: '1d',
           is_enabled: true,
-          priority: 0,
         }}
       >
         <ProFormText
@@ -428,7 +416,7 @@ const BarcodeMappingRulesPage: React.FC = () => {
           label={t('app.kuaizhizao.barcodeMapping.colRuleName')}
           placeholder={t('app.kuaizhizao.barcodeMapping.enterRuleName')}
           rules={[{ required: true, message: t('app.kuaizhizao.barcodeMapping.enterRuleName') }]}
-          colProps={{ span: 24 }}
+          colProps={{ span: 12 }}
         />
         <ProFormSelect
           name="customer_id"
@@ -445,26 +433,7 @@ const BarcodeMappingRulesPage: React.FC = () => {
           }}
           colProps={{ span: 12 }}
         />
-        <ProFormSelect
-          name="barcode_type"
-          label={t('app.kuaizhizao.barcodeMapping.colBarcodeType')}
-          placeholder={t('app.kuaizhizao.barcodeMapping.selectBarcodeType')}
-          rules={[{ required: true, message: t('app.kuaizhizao.barcodeMapping.selectBarcodeType') }]}
-          options={[
-            { label: t('app.kuaizhizao.warehouseCommon.barcodeType1d'), value: '1d' },
-            { label: t('app.kuaizhizao.warehouseCommon.barcodeType2d'), value: '2d' },
-          ]}
-          colProps={{ span: 12 }}
-        />
-        <ProFormText
-          name="barcode_pattern"
-          label={t('app.kuaizhizao.barcodeMapping.barcodePatternLabel')}
-          placeholder={t('app.kuaizhizao.barcodeMapping.barcodePatternPlaceholder')}
-          rules={[{ required: true, message: t('app.kuaizhizao.barcodeMapping.enterBarcodePattern') }]}
-          colProps={{ span: 24 }}
-          extra={t('app.kuaizhizao.barcodeMapping.barcodePatternExtra')}
-        />
-        <ProForm.Item colProps={{ span: 24 }} style={{ marginBottom: 0 }}>
+        <ProForm.Item colProps={{ span: 12 }} style={{ marginBottom: 0 }}>
           <UniMaterialSelect
             name="material_id"
             label={t('app.kuaizhizao.barcodeMapping.mappedMaterial')}
@@ -487,17 +456,24 @@ const BarcodeMappingRulesPage: React.FC = () => {
             }}
           />
         </ProForm.Item>
-        <ProFormSwitch
-          name="is_enabled"
-          label={t('app.kuaizhizao.barcodeMapping.colEnabledStatus')}
+        <ProFormSelect
+          name="barcode_type"
+          label={t('app.kuaizhizao.barcodeMapping.colBarcodeType')}
+          placeholder={t('app.kuaizhizao.barcodeMapping.selectBarcodeType')}
+          rules={[{ required: true, message: t('app.kuaizhizao.barcodeMapping.selectBarcodeType') }]}
+          options={[
+            { label: t('app.kuaizhizao.warehouseCommon.barcodeType1d'), value: '1d' },
+            { label: t('app.kuaizhizao.warehouseCommon.barcodeType2d'), value: '2d' },
+          ]}
           colProps={{ span: 12 }}
         />
-        <ProFormDigit
-          name="priority"
-          label={t('app.kuaizhizao.barcodeMapping.colPriority')}
-          placeholder={t('app.kuaizhizao.barcodeMapping.priorityPlaceholder')}
-          fieldProps={{ min: 0 }}
-          colProps={{ span: 12 }}
+        <ProFormText
+          name="barcode_pattern"
+          label={t('app.kuaizhizao.barcodeMapping.barcodePatternLabel')}
+          placeholder={t('app.kuaizhizao.barcodeMapping.barcodePatternPlaceholder')}
+          rules={[{ required: true, message: t('app.kuaizhizao.barcodeMapping.enterBarcodePattern') }]}
+          colProps={{ span: 24 }}
+          extra={t('app.kuaizhizao.barcodeMapping.barcodePatternExtra')}
         />
         <DocumentAttachmentsField category="barcode_mapping_rule_attachments" />
         <ProFormTextArea
@@ -505,6 +481,11 @@ const BarcodeMappingRulesPage: React.FC = () => {
           label={t('common.remark')}
           placeholder={t('app.kuaizhizao.warehouseCommon.placeholderRemarks')}
           colProps={{ span: 24 }}
+        />
+        <ProFormSwitch
+          name="is_enabled"
+          label={t('app.kuaizhizao.barcodeMapping.colEnabledStatus')}
+          colProps={{ span: 12 }}
         />
       </FormModalTemplate>
 

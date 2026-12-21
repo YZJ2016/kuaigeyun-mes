@@ -76,9 +76,10 @@ const MasterDataApp: React.FC = () => {
       <Route path="warehouse/storage-areas" element={withPageSuspense(StorageAreasPage)} />
       <Route path="warehouse/storage-locations" element={withPageSuspense(StorageLocationsPage)} />
 
-      {/* 物料管理路由：新建/编辑须在列表前，与报价单等建单页一致 */}
+      {/* 物料管理路由：新建/编辑/详情须在列表前，与报价单等建单页一致 */}
       <Route path="materials/new" element={withPageSuspense(MaterialsManagementPage)} />
       <Route path="materials/:uuid/edit" element={withPageSuspense(MaterialsManagementPage)} />
+      <Route path="materials/:uuid" element={withPageSuspense(MaterialsManagementPage)} />
       <Route path="materials" element={withPageSuspense(MaterialsManagementPage)} />
       <Route path="materials/variant-attributes" element={withPageSuspense(VariantAttributesPage)} />
       <Route path="materials/units" element={withPageSuspense(UnitsPage)} />
@@ -112,8 +113,14 @@ const MasterDataApp: React.FC = () => {
       } />
       <Route path="process/sop/execution" element={withPageSuspense(SOPExecutionPage)} />
 
-      {/* 供应链路由 */}
+      {/* 供应链路由：新建/编辑/详情为独立页签（spec 390），须先于列表 */}
+      <Route path="supply-chain/customers/new" element={withPageSuspense(CustomersPage)} />
+      <Route path="supply-chain/customers/:uuid/edit" element={withPageSuspense(CustomersPage)} />
+      <Route path="supply-chain/customers/:uuid" element={withPageSuspense(CustomersPage)} />
       <Route path="supply-chain/customers" element={withPageSuspense(CustomersPage)} />
+      <Route path="supply-chain/suppliers/new" element={withPageSuspense(SuppliersPage)} />
+      <Route path="supply-chain/suppliers/:uuid/edit" element={withPageSuspense(SuppliersPage)} />
+      <Route path="supply-chain/suppliers/:uuid" element={withPageSuspense(SuppliersPage)} />
       <Route path="supply-chain/suppliers" element={withPageSuspense(SuppliersPage)} />
       <Route path="supply-chain/customer-price-books" element={withPageSuspense(CustomerPriceBooksPage)} />
       <Route path="supply-chain/supplier-price-books" element={withPageSuspense(SupplierPriceBooksPage)} />

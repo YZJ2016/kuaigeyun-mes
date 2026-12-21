@@ -17,6 +17,27 @@ import { useOptionalLinkedDocumentDetail } from '../linked-document-detail/Linke
 import { canOpenLinkedDocumentDetail } from '../../apps/kuaizhizao/utils/linkedDocumentDetail';
 import { renderDocumentStatusTag } from '../../utils/documentLifecycleStatusTag';
 import { formatBusinessDateOnly, formatCurrencyAmount, formatQuantity } from '../../utils/format';
+import { renderDocumentAmountDisplay } from '../../apps/kuaizhizao/utils/documentFieldDisplay';
+import {
+  KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE,
+  KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE,
+} from '../../constants/fieldPermissionResources';
+
+/** 关联单据金额：发票类按单据类型走发票字段权限，其他单据维持原展示 */
+const RELATION_AMOUNT_FIELD_RESOURCE: Record<string, string> = {
+  purchase_invoice: KUAICAIWU_PURCHASE_INVOICE_FIELD_RESOURCE,
+  sales_invoice: KUAICAIWU_SALES_INVOICE_FIELD_RESOURCE,
+};
+
+function renderRelatedDocumentAmount(
+  record: RelatedDocument,
+  value: number | string | null | undefined,
+): React.ReactNode {
+  if (value == null || value === '') return null;
+  const resource = RELATION_AMOUNT_FIELD_RESOURCE[String(record.document_type ?? '')];
+  if (!resource) return formatCurrencyAmount(value, '');
+  return renderDocumentAmountDisplay(value, resource, 'total_amount');
+}
 
 /**
  * 关联单据项
@@ -217,8 +238,8 @@ const DocumentRelationDisplay: React.FC<DocumentRelationDisplayProps> = ({
       dataIndex: 'amount',
       width: 120,
       align: 'right',
-      render: (value: number | string | null | undefined) =>
-        value == null || value === '' ? null : formatCurrencyAmount(value, ''),
+      render: (value: number | string | null | undefined, record: RelatedDocument) =>
+        renderRelatedDocumentAmount(record, value),
     },
     {
       title: '操作',

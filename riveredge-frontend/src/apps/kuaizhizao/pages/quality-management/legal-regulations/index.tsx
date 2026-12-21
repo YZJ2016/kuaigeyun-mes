@@ -8,7 +8,8 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Col, Empty, Row } from 'antd';
+import { App, Button, Col, Empty, Row, Tooltip } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { UniTable } from '../../../../../components/uni-table';
 import { rowActionKind } from '../../../../../components/uni-action';
@@ -16,7 +17,6 @@ import { FormModalTemplate, ListPageTemplate, MODAL_CONFIG } from '../../../../.
 import PermissionGuard from '../../../../../components/permission/PermissionGuard';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
 import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { alignProColumns, GLOBAL_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
 import { formatBusinessDateOnly } from '../../../../../utils/format';
 import { MarkerTag } from '../../../../../constants/statusBadges';
@@ -214,9 +214,11 @@ const LegalRegulationsPage: React.FC = () => {
             </Button>,
             ...(canCreate
               ? [
-                  <Button key="add" type="primary" onClick={openCreate}>
-                    {withSingleNewShortcutHint(t('app.kuaizhizao.quality.qms.createLegalRegulation'))}
-                  </Button>,
+                  <Tooltip key="add" title={t('common.shortcutNewHover')}>
+                    <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                      {t('app.kuaizhizao.quality.qms.createLegalRegulation')}
+                    </Button>
+                  </Tooltip>,
                 ]
               : []),
           ]}

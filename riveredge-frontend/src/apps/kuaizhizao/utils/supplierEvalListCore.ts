@@ -34,17 +34,6 @@ export function resolveSupplierEvaluationListParams(
   return resolveSupplierEvalPlanListParams(searchFormValues, pagination);
 }
 
-export function resolveSupplierEvalEnvListParams(
-  searchFormValues?: Record<string, unknown> | null,
-  pagination?: { current?: number; pageSize?: number },
-) {
-  return {
-    skip: ((pagination?.current ?? 1) - 1) * (pagination?.pageSize ?? 20),
-    limit: pagination?.pageSize ?? 20,
-    keyword: pickListSearchKeyword(searchFormValues),
-    doc_type: pickSearchString(searchFormValues, 'doc_type'),
-  };
-}
 
 export function resolveSupplierEvalTemplateListParams(
   searchFormValues?: Record<string, unknown> | null,

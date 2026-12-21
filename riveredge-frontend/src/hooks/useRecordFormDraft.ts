@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { getTenantId } from '../utils/auth';
 import { clearDocumentFormDraft, setDocumentFormDraft } from '../utils/documentFormDraftCache';
 
 /**
@@ -9,10 +10,14 @@ export function useRecordFormDraft(draftKey: string | null) {
   const snapshotRef = useRef<() => Record<string, unknown>>(() => ({}));
   const draftKeyRef = useRef(draftKey);
   draftKeyRef.current = draftKey;
+  // 挂载时的组织身份：切换组织后旧页卸载仍会触发本 effect，
+  // 此时若照写草稿会把上一组织的表单存到新组织名下（草稿键不含组织）。
+  const mountTenantIdRef = useRef(getTenantId());
 
   useEffect(() => {
     return () => {
       if (!draftKeyRef.current) return;
+      if (getTenantId() !== mountTenantIdRef.current) return;
       setDocumentFormDraft(draftKeyRef.current, snapshotRef.current());
     };
   }, []);

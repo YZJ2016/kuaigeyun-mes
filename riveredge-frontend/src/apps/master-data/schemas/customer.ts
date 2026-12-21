@@ -108,8 +108,29 @@ export const customerFormSchemaBasic: FieldConfig[] = [
   ...customerFormSchemaBasicTail,
 ];
 
-/** TAB：开票资料（与客户/供应商共用字段） */
-export const customerFormSchemaInvoice: FieldConfig[] = partnerInvoiceFormFields;
+/** TAB：开票资料（与客户/供应商共用字段；开票税率仅客户有，供应商不加） */
+export const customerFormSchemaInvoice: FieldConfig[] = [
+  ...partnerInvoiceFormFields,
+  {
+    name: 'invoiceTaxRate',
+    type: 'select',
+    labelKey: 'field.partner.invoiceTaxRate',
+    placeholderKey: 'field.partner.invoiceTaxRatePlaceholder',
+    extraKey: 'field.partner.invoiceTaxRateExtra',
+    extraAsTooltip: true,
+    // 选项 value 存 0–1 小数；labelKey 即显示文案（t 原样返回）
+    options: [
+      { labelKey: '0%', value: 0 },
+      { labelKey: '1%', value: 0.01 },
+      { labelKey: '3%', value: 0.03 },
+      { labelKey: '6%', value: 0.06 },
+      { labelKey: '9%', value: 0.09 },
+      { labelKey: '13%', value: 0.13 },
+    ],
+    allowClear: true,
+    colSpan: 12,
+  },
+];
 
 export const customerFormSchemaExtendedBusiness: FieldConfig[] = [
   {

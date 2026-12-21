@@ -1219,12 +1219,6 @@ const PartnerStatementsPage: React.FC = () => {
 
   return (
     <>
-      <Alert
-        type="info"
-        showIcon
-        style={{ marginBottom: 16 }}
-        title={t(`${PS}.dataSourceNote`)}
-      />
       <MultiTabListPageTemplate
         activeTabKey={activeTab}
         onTabChange={(k) => setActiveTab(k as 'Customer' | 'Supplier' | 'Outsource')}

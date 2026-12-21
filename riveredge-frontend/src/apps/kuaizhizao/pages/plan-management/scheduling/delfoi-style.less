@@ -100,27 +100,30 @@
 
 .scheduling-gantt-toolbar__bar {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   width: 100%;
   min-width: 0;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
 }
 
-.scheduling-gantt-toolbar__main,
-.scheduling-gantt-toolbar__filters {
-  display: inline-flex;
+.scheduling-gantt-toolbar__main {
+  display: flex;
   align-items: center;
-  flex-wrap: nowrap;
-  flex-shrink: 0;
-  white-space: nowrap;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .scheduling-gantt-toolbar__filters {
-  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .scheduling-gantt-toolbar__label {
@@ -136,12 +139,20 @@
 
 .scheduling-gantt-toolbar__title,
 .scheduling-gantt-toolbar__extra {
-  flex-wrap: nowrap !important;
   white-space: nowrap;
+}
+
+.scheduling-gantt-toolbar__title {
+  flex-wrap: nowrap;
 
   .ant-space-item {
     flex-shrink: 0;
   }
+}
+
+.scheduling-gantt-toolbar__extra {
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 
 .aps-gantt-card-compact {
@@ -666,13 +677,22 @@
   background: var(--ant-color-bg-container, #fff);
 }
 
+.scheduling-pending-pool__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+
 .scheduling-pending-pool__main {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: nowrap;
   overflow-x: auto;
-  margin-bottom: 8px;
   line-height: 22px;
   scrollbar-width: thin;
   white-space: nowrap;
@@ -1175,7 +1195,13 @@
 .scheduling-pending-pool__view-toggle {
   display: flex;
   justify-content: flex-end;
-  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.scheduling-load-table {
+  border: 1px solid var(--ant-color-border-secondary, var(--river-divider-color, #f0f0f0));
+  border-radius: @scheduling-radius;
+  background: var(--ant-color-bg-container, #fff);
 }
 
 .scheduling-pending-pool__card-toolbar {

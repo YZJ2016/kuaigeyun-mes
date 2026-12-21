@@ -198,7 +198,11 @@ const UniResizableHeaderCellInner: React.FC<Record<string, unknown>> = (props) =
       className={`${className || ''} uni-table-resizable-th${dragging ? ' uni-table-resizable-th--dragging' : ''}`.trim()}
       style={{ ...style, overflow: resize ? 'unset' : style?.overflow }}
     >
-      {children}
+      {/*
+       * overflow:unset 只为让把手伸出列边缘；表头文案必须仍被裁在格内。
+       * 否则横滚时非固定列表头文字会画进固定操作列区域（367）。
+       */}
+      <span className="uni-table-resizable-th-clip">{children}</span>
       {resize ? (
         <span
           className="uni-table-resize-handle"

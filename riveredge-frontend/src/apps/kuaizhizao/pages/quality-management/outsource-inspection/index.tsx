@@ -13,7 +13,7 @@ import {
   ProFormSelect,
   ProFormTextArea,
 } from '@ant-design/pro-components';
-import { App, Button, Space, Spin, Typography } from 'antd';
+import { App, Button, Space, Spin, Tooltip, Typography } from 'antd';
 import { ArrowLeftOutlined, EyeOutlined, PlusOutlined, RollbackOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -76,7 +76,7 @@ import { useAuditRequired } from '../../../../../hooks/useAuditRequired';
 import { useQualityStageCreateEnabled } from '../components/QualityMasterDataHint';
 import { createListAuditPhaseColumn } from '../../sales-management/shared/listAuditPhaseColumn';
 import PermissionGuard from '../../../../../components/permission/PermissionGuard';
-import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
+import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { alignProColumns, SALES_DOC_LIST_FIELD_RANK } from '../../sales-management/shared/documentFieldAlignment';
 import { buildDocumentAuditColumns } from '../../shared/documentAuditColumns';
 import { UniAuditBatchMenuButton, createUniAuditBatchHandlers } from '../../../../../components/uni-batch';
@@ -584,6 +584,8 @@ const OutsourceInspectionPage: React.FC = () => {
     defaultValue: '从委外收货取单',
   });
 
+  useNewShortcut(canCreate && stageEnabled ? pullFromReceiptQuery.openModal : undefined);
+
   const conductTemplateSource = conductRow ? getInspectionTemplateSource(conductRow) : null;
 
   const outsourceConductFormPageHeader = (
@@ -703,14 +705,15 @@ const OutsourceInspectionPage: React.FC = () => {
         toolBarActionsBeforeCreate={
           canCreate && stageEnabled
             ? [
-                <Button
-                  key="pull"
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  onClick={() => pullFromReceiptQuery.openModal()}
-                >
-                  {withSingleNewShortcutHint(pullLabel)}
-                </Button>,
+                <Tooltip key="pull" title={t('common.shortcutNewHover')}>
+                  <Button
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() => pullFromReceiptQuery.openModal()}
+                  >
+                    {pullLabel}
+                  </Button>
+                </Tooltip>,
               ]
             : []
         }

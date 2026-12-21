@@ -112,6 +112,9 @@ import { useNewShortcut } from '../../../../../hooks/useNewShortcut';
 import { withSingleNewShortcutHint } from '../../../../../utils/globalNewShortcut';
 import { buildDocumentListHelpViewConfig, DOCUMENT_LIST_HELP_KEYS } from '../../../../../components/page-help-wiki';
 import { useResourcePermissions } from '../../../../../hooks/useResourcePermissions';
+import { useToolbarSyncPushFlags } from '../../../../../hooks/useToolbarSyncPushFlags';
+import { SyncPushHubButton } from '../../../../../components/sync-push-hub';
+import InventoryTransferDocumentPushPanel from './InventoryTransferDocumentPushPanel';
 import { useCustomFields } from '../../../../../hooks/useCustomFields';
 import { useCustomFieldsForList } from '../../../../../hooks/useCustomFieldsForList';
 import {
@@ -240,6 +243,15 @@ const InventoryTransferPage: React.FC = () => {
   const quantityDecimals = useNumericPrecisionPlaces('quantity');
   const transferPerms = useResourcePermissions(INVENTORY_TRANSFER_RESOURCE);
   const canExecuteTransfer = transferPerms.canAction?.('execute') ?? false;
+  const toolbarSyncPush = useToolbarSyncPushFlags(INVENTORY_TRANSFER_RESOURCE);
+  const [selectedTransferRowKeys, setSelectedTransferRowKeys] = useState<React.Key[]>([]);
+  const selectedTransferIdsForPush = useMemo(
+    () =>
+      selectedTransferRowKeys
+        .map((key) => Number(key))
+        .filter((id) => Number.isFinite(id) && id > 0),
+    [selectedTransferRowKeys],
+  );
   const [searchParams] = useSearchParams();
   const { message: messageApi } = App.useApp();
   const actionRef = useRef<ActionType>(null);
@@ -2104,6 +2116,35 @@ const InventoryTransferPage: React.FC = () => {
           }
         }}
         enableRowSelection={true}
+        selectedRowKeys={selectedTransferRowKeys}
+        onRowSelectionChange={setSelectedTransferRowKeys}
+        showSyncButton={toolbarSyncPush.hubVisible && toolbarSyncPush.pushEnabled}
+        onSync={() => undefined}
+        syncToolbarExtra={
+          toolbarSyncPush.hubVisible && toolbarSyncPush.pushEnabled
+            ? () => (
+                <SyncPushHubButton
+                  syncEnabled={false}
+                  pushEnabled={toolbarSyncPush.pushEnabled}
+                  historySourceType="inventory_transfer"
+                  historyTargetProfiles={['kingdee_im_transdirbill']}
+                  size="medium"
+                  renderPushPanel={({ active, close }) => (
+                    <InventoryTransferDocumentPushPanel
+                      embedded
+                      open={active}
+                      onClose={close}
+                      transferIds={selectedTransferIdsForPush}
+                      onComplete={() => {
+                        actionRef.current?.reload?.();
+                        close();
+                      }}
+                    />
+                  )}
+                />
+              )
+            : undefined
+        }
         showDeleteButton={true}
         deleteButtonText={t('common.delete')}
         onDelete={async (keys) => {

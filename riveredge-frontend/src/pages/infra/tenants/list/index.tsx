@@ -825,6 +825,7 @@ const SuperAdminTenantList: React.FC = () => {
           plan: defaultPlan,
           sensitive_word_enabled: false,
           show_pro_badge: true,
+          float_button_enabled: false,
         });
     }, 0);
   };
@@ -846,6 +847,7 @@ const SuperAdminTenantList: React.FC = () => {
           plan: defaultPlan,
           sensitive_word_enabled: false,
           show_pro_badge: true,
+          float_button_enabled: false,
         });
     }, 0);
   };
@@ -876,6 +878,7 @@ const SuperAdminTenantList: React.FC = () => {
           expires_at: data.expires_at,
           sensitive_word_enabled: Boolean(data.sensitive_word_enabled),
           show_pro_badge: data.show_pro_badge !== false,
+          float_button_enabled: Boolean((data.settings as any)?.float_button_enabled),
         });
       }, 0);
     } catch (error: any) {
@@ -949,7 +952,9 @@ const SuperAdminTenantList: React.FC = () => {
           domain: values.domain,
           status: values.status,
           plan: values.plan,
-          settings: values.settings || {},
+          // 组织表 settings 为合并写（后端按键合并）：只提交本表单维护的键，
+          // 不传整包，避免空 settings 覆盖 bootstrap_completed 等初始化标记
+          settings: { float_button_enabled: Boolean(values.float_button_enabled) },
           max_users: values.max_users,
           max_storage: values.max_storage,
           expires_at: values.expires_at,
@@ -969,7 +974,7 @@ const SuperAdminTenantList: React.FC = () => {
           domain: values.domain,
           status: values.status || TenantStatus.ACTIVE,
           plan: (values.plan || defaultPlan) as TenantPlan,
-          settings: values.settings || {},
+          settings: { float_button_enabled: Boolean(values.float_button_enabled) },
           parent_tenant_id: createParentTenantId || undefined,
           max_users: values.max_users,
           max_storage: values.max_storage,
@@ -1037,12 +1042,16 @@ const SuperAdminTenantList: React.FC = () => {
             alignItems: 'center',
             verticalAlign: 'middle',
             gap: 6,
-            maxWidth: '100%',
+            // 不定死整格宽：maxWidth 100% 会让原子行内盒撑满单元格，
+            // 把展开钮和层级缩进挤到上一行。收缩交给单元格 overflow 裁剪。
+            minWidth: 0,
             lineHeight: '22px',
             whiteSpace: 'nowrap',
           }}
         >
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{record.name}</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+            {record.name}
+          </span>
           {defaultTenantId === record.id && (
             <Tooltip title={t('pages.infra.tenant.defaultLoginTag')}>
               <MarkerTag
@@ -1568,6 +1577,7 @@ const SuperAdminTenantList: React.FC = () => {
         plan: defaultPlan || undefined,
         sensitive_word_enabled: false,
         show_pro_badge: true,
+        float_button_enabled: false,
       }}
     >
         {!isEdit && createParentTenantId && (
@@ -1636,6 +1646,12 @@ const SuperAdminTenantList: React.FC = () => {
           name="show_pro_badge"
           label={t('pages.infra.tenant.formShowProBadge')}
           extra={t('pages.infra.tenant.formShowProBadgeExtra')}
+          colProps={{ span: 8 }}
+        />
+        <ProFormSwitch
+          name="float_button_enabled"
+          label={t('pages.infra.tenant.formFloatButtonEnabled')}
+          extra={t('pages.infra.tenant.formFloatButtonEnabledExtra')}
           colProps={{ span: 8 }}
         />
         <SafeProFormSelect

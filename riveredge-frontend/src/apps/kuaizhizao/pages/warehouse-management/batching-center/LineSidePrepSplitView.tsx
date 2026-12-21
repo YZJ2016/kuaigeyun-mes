@@ -129,16 +129,25 @@ const LineSidePrepSplitView: React.FC<Props> = ({
   }
 
   const leftList = (
-    <div style={{ padding: 8 }}>
+    <div style={{ padding: 8, display: 'flex', flexDirection: 'column', flex: 1, boxSizing: 'border-box' }}>
       {loading ? (
         <div style={{ display: 'flex', justifyContent: 'center', padding: '32px 0' }}>
           <Spin />
         </div>
       ) : suggestions.length === 0 ? (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={t('app.kuaizhizao.batchingCenter.panel.noPrepSuggestions')}
-        />
+        <div
+          style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={t('app.kuaizhizao.batchingCenter.panel.noPrepSuggestions')}
+          />
+        </div>
       ) : (
         suggestions.map((row) => {
           const key = itemKey(row)
@@ -306,7 +315,6 @@ const LineSidePrepSplitView: React.FC<Props> = ({
         leftContent: leftList,
       }}
       rightPanel={{
-        contentPadding: 12,
         content: rightContent,
         footer: <span>{suggestions.length}</span>,
       }}

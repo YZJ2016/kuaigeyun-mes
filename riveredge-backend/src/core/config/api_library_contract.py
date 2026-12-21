@@ -23,6 +23,7 @@ API_RELATED_DOCUMENT_SPECS: Tuple[Tuple[str, str], ...] = (
     ("finished_goods_receipt", "成品入库"),
     ("production_picking", "生产领料"),
     ("stocktaking", "盘点单"),
+    ("inventory_transfer", "库存调拨单"),
     ("work_order", "生产工单"),
     ("reporting_record", "报工记录"),
     ("material", "物料"),
@@ -57,6 +58,7 @@ IM_BILL_FORM_TO_RELATED_DOCUMENT: dict[str, str] = {
     "im_otherinbill": "other_inbound",
     "im_surplusbill": "stocktaking",
     "im_deficitbill": "stocktaking",
+    "im_transdirbill": "inventory_transfer",
 }
 
 
@@ -143,6 +145,13 @@ PRESET_CODE_SUFFIX_TO_RELATED_DOCUMENT: dict[str, Optional[str]] = {
     "batch_unaudit_im_deficitbill": "stocktaking",
     "batch_unsubmit_im_deficitbill": "stocktaking",
     "batch_delete_im_deficitbill": "stocktaking",
+    "batch_add_im_transdirbill": "inventory_transfer",
+    "batch_update_im_transdirbill": "inventory_transfer",
+    "batch_submit_im_transdirbill": "inventory_transfer",
+    "batch_audit_im_transdirbill": "inventory_transfer",
+    "batch_unaudit_im_transdirbill": "inventory_transfer",
+    "batch_unsubmit_im_transdirbill": "inventory_transfer",
+    "batch_delete_im_transdirbill": "inventory_transfer",
     "oauth_get_token": None,
 }
 
@@ -162,6 +171,8 @@ def infer_related_document_from_kingdee_api_path(path: str) -> Optional[str]:
         return "stocktaking"
     if "imdeficitbill" in hay:
         return "stocktaking"
+    if "imtransdirbill" in hay:
+        return "inventory_transfer"
     if "improdoutbill" in hay or "immaterialreqoutbill" in hay:
         return "production_picking"
     if "immdcproduceinbill" in hay or "improduceinbill" in hay:
